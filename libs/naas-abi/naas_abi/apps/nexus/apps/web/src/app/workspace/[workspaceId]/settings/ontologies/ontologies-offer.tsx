@@ -4,6 +4,9 @@ import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { translate, UserError, msg, useText, type Message, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
@@ -23,8 +26,8 @@ import { Notice } from '@/components/ui/notice';
 import { isNewOrganizationsTarget } from '@/lib/access-model/target';
 import { createOfferApi, type OfferApi, type OfferState, type OntologyRow } from '@/lib/access-model/workspace-offer';
 import {
-  ONTOLOGY_COLUMNS,
-  ONTOLOGY_EXPORT_HEADERS,
+  ONTOLOGY_COLUMN_SPECS,
+  ONTOLOGY_EXPORT_COLUMNS,
   ontologyBulkChanges,
   ontologyCellValues,
   ontologyExportRow,
@@ -35,14 +38,10 @@ import {
 
 const DEFAULT_API = createOfferApi();
 
-function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+function message(error: unknown, fallback: Message): Text {
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** The batch actions: offer the files selected, or take them back. */
-const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-  on ? 'Their workspaces may offer them, in one save.' : 'No workspace reads them any more, in one save.'
-);
 
 /**
  * Features › Ontologies above a workspace (#1913): the ontology files the workspaces of an
@@ -63,9 +62,17 @@ export function OntologiesOffer({
   pickerPrefix?: ReactNode;
   api?: OfferApi;
 }) {
+  const t = useTranslations('settings.workspace.ontologies');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: offer the files selected, or take them back. */
+  const bulkActions = useMemo(
+    () => onOffActions({ on: t('bulk.offer'), off: t('bulk.takeBack') }, (on) => (on ? t('bulk.onDetail') : t('bulk.offDetail'))),
+    [t]
+  );
   const [state, setState] = useState<OfferState | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -73,7 +80,7 @@ export function OntologiesOffer({
       setState(await api.read(target));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the ontology files.'));
+      setError(message(e, msg('settings.workspace.ontologies.errors.read')));
     }
   }, [api, target]);
 
@@ -86,11 +93,15 @@ export function OntologiesOffer({
   const newOrganizations = isNewOrganizationsTarget(target);
   const part = state?.ontologies ?? null;
   const rows = useMemo(() => part?.rows ?? [], [part]);
+  const columns = useMemo(
+    () => ONTOLOGY_COLUMN_SPECS.map((column) => ({ ...column, label: t(`columns.${column.id}`) })),
+    [t]
+  );
   const table = useSettingsTable({
     rows,
-    columns: ONTOLOGY_COLUMNS,
-    cellValues: ontologyCellValues,
-    searchTexts: ontologySearchTexts,
+    columns,
+    cellValues: (row, column) => ontologyCellValues(row, column, text),
+    searchTexts: (row) => ontologySearchTexts(row, text),
     initialSort: 'name',
   });
   const shown = table.shown;
@@ -100,7 +111,7 @@ export function OntologiesOffer({
   const offeredCount = rows.filter((row) => row.offered).length;
 
   /** One write of the offer for `changes`, then what it did said in `done`. */
-  const save = async (changes: Record<string, boolean>, done: string) => {
+  const save = async (changes: Record<string, boolean>, done: Text) => {
     if (Object.keys(changes).length === 0) {
       setNotice(done);
       return;
@@ -112,46 +123,55 @@ export function OntologiesOffer({
       setError('');
       setNotice(done);
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, msg('settings.workspace.ontologies.errors.save')));
     } finally {
       setSaving(false);
     }
   };
 
   const toggle = (row: OntologyRow, on: boolean) =>
-    void save({ [row.id]: on }, `${row.label}: ${on ? 'offered' : 'not offered'}.`);
+    void save({ [row.id]: on }, msg('settings.workspace.ontologies.saved', { name: row.label, on: String(on) }));
 
   const applyBulk = async (id: string) => {
     const on = id === 'on';
     const changes = ontologyBulkChanges(rows, selection.selected, on);
     const count = Object.keys(changes).length;
-    await save(changes, `${count} ontolog${count === 1 ? 'y' : 'ies'} ${on ? 'offered' : 'taken back'}.`);
+    await save(changes, msg('settings.workspace.ontologies.bulkSaved', { count, on: String(on) }));
   };
   const skipped = () => rows.filter((row) => selection.selected.has(row.id) && !row.editable).length;
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(ONTOLOGY_EXPORT_HEADERS, shown.map(ontologyExportRow), format, `ontologies_${date}`, 'Ontologies');
+    const headers = ONTOLOGY_EXPORT_COLUMNS.map((id) => t(`columns.${id}`));
+    downloadTableExport(
+      headers,
+      shown.map((row) => ontologyExportRow(row, text)),
+      format,
+      `ontologies_${date}`,
+      pages.item('ontologies')
+    );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Ontologies"
-        badge={part ? (part.every ? `Every file · ${rows.length}` : `${offeredCount} of ${rows.length} files`) : undefined}
+        title={pages.item('ontologies')}
+        badge={
+          part
+            ? part.every
+              ? t('badgeEvery', { count: rows.length })
+              : t('badgeSome', { offered: offeredCount, count: rows.length })
+            : undefined
+        }
         description={
           <>
-            The ontology files{' '}
-            {newOrganizations
-              ? 'a new organization starts offering its workspaces (a copy, made once)'
-              : 'the workspaces of this organization may offer'}
-            {accessHref && access ? (
-              <>
-                {' '}
-                (<Link href={accessHref}>{access.name}</Link>)
-              </>
-            ) : null}
-            . {part?.every ? 'Every file, the ones added later too: taking one back names the others.' : 'Each workspace picks among them.'}
+            {t.rich('description', {
+              target: newOrganizations ? 'newOrganizations' : 'organization',
+              access: accessHref && access ? 'yes' : 'no',
+              name: access?.name ?? '',
+              every: part?.every ? 'yes' : 'no',
+              link: (chunks) => (accessHref ? <Link href={accessHref}>{chunks}</Link> : chunks),
+            })}
           </>
         }
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
@@ -165,7 +185,7 @@ export function OntologiesOffer({
 
       {error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
       {part?.error && (
@@ -174,30 +194,30 @@ export function OntologiesOffer({
         </Notice>
       )}
       {state && !state.editable && (
-        <Notice>{access ? `Read-only: IAM does not let you change ${access.name}.` : 'No access policy yet.'}</Notice>
+        <Notice>{access ? t('readOnly', { name: access.name }) : t('noAccessPolicy')}</Notice>
       )}
-      <StatusLine marker="ontologies-notice">{notice}</StatusLine>
+      <StatusLine marker="ontologies-notice">{text(notice)}</StatusLine>
 
       {!state ? (
-        !error && <Loading label="Loading ontologies…" />
+        !error && <Loading label={t('loading')} />
       ) : !part || (rows.length === 0 && !part.error) ? (
-        <EmptyState framed title="No ontology file is listed on this deployment." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search ontologies, modules…"
+            searchPlaceholder={t('searchPlaceholder')}
             meta={<SettingsTableClear table={table} />}
           />
           <BulkBar
             selection={selection}
-            noun="ontology"
-            plural="ontologies"
-            actions={BULK_ACTIONS}
+            noun={t('noun')}
+            plural={t('plural')}
+            actions={bulkActions}
             onApply={applyBulk}
             skippedFor={skipped}
-            change="this change"
+            change={t('thisChange')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -208,13 +228,13 @@ export function OntologiesOffer({
                   <SelectAllCell
                     selection={selection}
                     keys={shown.filter((row) => row.editable).map((row) => row.id)}
-                    noun="ontology"
+                    noun={t('noun')}
                     disabled={saving}
                   />
                 }
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={ONTOLOGY_COLUMNS.length + 1} noun="ontologies" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={ONTOLOGY_COLUMN_SPECS.length + 1} noun={t('plural')} />}
                 {table.paged.pageRows.map((row) => {
                   const note = ontologyNote(row);
                   return (
@@ -229,11 +249,11 @@ export function OntologiesOffer({
                         <Checkbox
                           checked={row.offered}
                           disabled={saving || (row.offered ? !row.editable : !ontologyOpens(row))}
-                          aria-label={`Offer ${row.label}`}
+                          aria-label={t('offerItem', { name: row.label })}
                           data-offered={row.id}
                           onCheckedChange={(checked) => toggle(row, checked)}
                         />
-                        {note ? <p className="workspace-features-note">{note}</p> : null}
+                        {note ? <p className="workspace-features-note">{text(note)}</p> : null}
                       </td>
                     </tr>
                   );

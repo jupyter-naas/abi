@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import {
   Camera,
   Image as ImageIcon,
@@ -37,6 +39,9 @@ import { readableAccentChoices } from '@/lib/accent-contrast';
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { languageChange, languageOf } from './language';
+import { LanguageFieldCard } from '@/components/settings/language-field-card';
+import { reloadInNewLanguage } from '@/i18n/reload';
 import { organizationChoices } from './organization-choices';
 import { MoveOrganizationDialog } from './move-organization-dialog';
 import { moveTargets, refreshAfterMove, type MoveChoice } from './organization-move';
@@ -75,6 +80,9 @@ async function readApiError(response: Response, fallback: string): Promise<strin
  * colors.
  */
 export default function GeneralSettingsPage() {
+  const t = useTranslations('settings.workspace.general');
+  const tc = useTranslations('common');
+  const pages = useWorkspaceSettingsText();
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const updateWorkspaceTheme = useWorkspaceStore((state) => state.updateWorkspaceTheme);
@@ -90,9 +98,13 @@ export default function GeneralSettingsPage() {
   const savedName = workspace?.name ?? '';
   const savedDescription = workspace?.description ?? '';
   const savedGroup = workspace?.group ?? '';
+  const savedLanguage = languageOf(workspace?.language);
   const server = useMemo(
-    () => (workspace ? { name: savedName, description: savedDescription, group: savedGroup } : null),
-    [workspace, savedName, savedDescription, savedGroup]
+    () =>
+      workspace
+        ? { name: savedName, description: savedDescription, group: savedGroup, language: savedLanguage }
+        : null,
+    [workspace, savedName, savedDescription, savedGroup, savedLanguage]
   );
   const draft = usePageDraft(
     currentWorkspaceId ? { scope: `workspace:${currentWorkspaceId}`, page: 'general' } : null,
@@ -101,9 +113,11 @@ export default function GeneralSettingsPage() {
   const name = draft.values?.name ?? savedName;
   const description = draft.values?.description ?? savedDescription;
   const group = draft.values?.group ?? savedGroup;
+  const language = draft.values?.language ?? savedLanguage;
   const setName = (next: string) => draft.set({ name: next });
   const setDescription = (next: string) => draft.set({ description: next });
   const setGroup = (next: string) => draft.set({ group: next });
+  const setLanguage = (next: string) => draft.set({ language: next });
   const [existingGroups, setExistingGroups] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -190,7 +204,7 @@ export default function GeneralSettingsPage() {
   const currentBackgroundUrl = themeBackgroundUrl || driveBackgroundUrl;
 
   if (!workspace || !currentWorkspaceId) {
-    return <EmptyState framed title="No workspace selected" />;
+    return <EmptyState framed title={tc('noWorkspaceSelected')} />;
   }
 
   const logoSrc = assetUrl(theme.logoUrl);
@@ -207,7 +221,8 @@ export default function GeneralSettingsPage() {
     draft.dirty.length > 0 &&
     (trimmedName !== workspace.name ||
       trimmedDescription !== (workspace.description ?? '') ||
-      trimmedGroup !== (workspace.group ?? ''));
+      trimmedGroup !== (workspace.group ?? '') ||
+      language !== savedLanguage);
   const dirty = detailsDirty || wallpaperDirty;
   // The organization's colors first, then the presets they are not among.
   const colorChoices = [
@@ -231,20 +246,21 @@ export default function GeneralSettingsPage() {
   /** Save changes (top right): the workspace name, group and description, then the wallpaper. */
   const handleSaveDetails = async () => {
     if (!trimmedName) {
-      setDetailsError('The name cannot be empty.');
+      setDetailsError(t('errors.emptyName'));
       return;
     }
     setDetailsError(null);
     setSaving(true);
     try {
       if (wallpaperDirty && !(await wallpaperControl.current?.save())) {
-        throw new Error('The wallpaper could not be saved: see the Desktop wallpaper section.');
+        throw new Error(t('errors.wallpaper'));
       }
       if (!detailsDirty) {
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
         return;
       }
+      const languageChanged = languageChange(savedLanguage, language);
       const res = await authFetch(`/api/workspaces/${currentWorkspaceId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -252,19 +268,26 @@ export default function GeneralSettingsPage() {
           name: trimmedName,
           description: trimmedDescription,
           workspace_group: trimmedGroup,
+          ...languageChanged,
         }),
       });
-      if (!res.ok) throw new Error(await readApiError(res, 'Failed to save the workspace'));
+      if (!res.ok) throw new Error(await readApiError(res, t('errors.save')));
       updateWorkspace(currentWorkspaceId, {
         name: trimmedName,
         description: trimmedDescription,
         group: trimmedGroup || undefined,
+        ...('language' in languageChanged ? { language: language || undefined } : {}),
       });
       draft.discard();
+      if ('language' in languageChanged) {
+        // A new language: reload, so every label shows in it (#2186).
+        reloadInNewLanguage({ scopeChanged: true });
+        return;
+      }
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      setDetailsError(err instanceof Error ? err.message : 'Failed to save the workspace');
+      setDetailsError(err instanceof Error ? err.message : t('errors.save'));
     } finally {
       setSaving(false);
     }
@@ -276,11 +299,11 @@ export default function GeneralSettingsPage() {
     if (!file) return;
     setLogoError(null);
     if (!LOGO_TYPES.includes(file.type)) {
-      setLogoError('Please choose a PNG, JPG, GIF, WEBP or SVG image.');
+      setLogoError(t('errors.logoType'));
       return;
     }
     if (file.size > LOGO_MAX_BYTES) {
-      setLogoError('The logo must be less than 5MB.');
+      setLogoError(t('errors.logoSize'));
       return;
     }
     setUploading(true);
@@ -291,12 +314,12 @@ export default function GeneralSettingsPage() {
         method: 'POST',
         body: form,
       });
-      if (!res.ok) throw new Error(await readApiError(res, 'Failed to upload the logo'));
+      if (!res.ok) throw new Error(await readApiError(res, t('errors.upload')));
       const data: { logo_url: string } = await res.json();
       // The API already saved it (Workspace Files): update the store only.
       applyWorkspaceTheme(currentWorkspaceId, { logoUrl: data.logo_url });
     } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Failed to upload the logo');
+      setLogoError(err instanceof Error ? err.message : t('errors.upload'));
     } finally {
       setUploading(false);
     }
@@ -306,10 +329,10 @@ export default function GeneralSettingsPage() {
     setLogoError(null);
     try {
       const res = await authFetch(`/api/workspaces/${currentWorkspaceId}/logo`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(await readApiError(res, 'Failed to remove the logo'));
+      if (!res.ok) throw new Error(await readApiError(res, t('errors.removeLogo')));
       applyWorkspaceTheme(currentWorkspaceId, { logoUrl: '' });
     } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Failed to remove the logo');
+      setLogoError(err instanceof Error ? err.message : t('errors.removeLogo'));
     }
   };
 
@@ -321,7 +344,7 @@ export default function GeneralSettingsPage() {
   };
 
   // The Organization field: the workspace's own and, for who may move it, where it may go.
-  const ownChoices = organizationChoices(organizations, workspace);
+  const ownChoices = organizationChoices(organizations, workspace, t('noOrganization'));
   const moveTargetChoices = moveTargets(organizations, workspace, platformAdmin);
   const organizationFieldChoices =
     moveTargetChoices.length === 0
@@ -332,7 +355,7 @@ export default function GeneralSettingsPage() {
         ].sort((a, b) => a.label.localeCompare(b.label));
   const ownOrganization = ownChoices.find((choice) => choice.id === (workspace.organizationId ?? '')) ?? {
     id: '',
-    label: 'No organization',
+    label: t('noOrganization'),
   };
   const handleMoved = async (to: MoveChoice) => {
     await refreshAfterMove({
@@ -341,14 +364,14 @@ export default function GeneralSettingsPage() {
       invalidatePermissions: () => usePermissionCache.getState().invalidate(),
     });
     setMoveTo(null);
-    toast({ tone: 'success', title: `${workspace.name} moved to ${to.label}` });
+    toast({ tone: 'success', title: t('moved', { workspace: workspace.name, organization: to.label }) });
   };
 
   return (
     <div className="workspace-general space-y-6">
       <AccountPageHeader
-        title="General"
-        subtitle="The workspace's name, group, logo, description, desktop wallpaper, colors and config preseeding."
+        title={pages.item('general')}
+        subtitle={t('subtitle')}
         actions={
           canEdit ? (
             <button
@@ -362,7 +385,7 @@ export default function GeneralSettingsPage() {
               }
             >
               <Save size={16} />
-              {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+              {t('saveButton', { state: saved ? 'saved' : saving ? 'saving' : 'idle' })}
             </button>
           ) : undefined
         }
@@ -375,13 +398,15 @@ export default function GeneralSettingsPage() {
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
             {draft.conflicts.length > 0
-              ? `Changed elsewhere since you began editing: ${draft.conflicts
-                  .map((f) => ({ name: 'Name', description: 'Description', group: 'Workspace Group' })[f] ?? f)
-                  .join(', ')}. Saving keeps your version.`
-              : 'Unsaved changes.'}
+              ? t('draft.conflicts', {
+                  fields: draft.conflicts
+                    .map((f) => ({ name: tc('name'), description: tc('description'), group: t('fields.group'), language: t('language.title') })[f] ?? f)
+                    .join(', '),
+                })
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={discardDetails} className="org-settings-general-draft-discard">
-            Discard changes
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
@@ -399,7 +424,7 @@ export default function GeneralSettingsPage() {
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={logoSrc}
-              alt="Workspace logo"
+              alt={t('logo.alt')}
               className="account-profile-avatar-image workspace-logo-square"
             />
           ) : (
@@ -416,8 +441,8 @@ export default function GeneralSettingsPage() {
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
               className="account-profile-avatar-upload-button"
-              title="Upload a logo"
-              aria-label="Upload a logo"
+              title={t('logo.upload')}
+              aria-label={t('logo.upload')}
             >
               {uploading ? (
                 <RefreshCw size={16} className="account-profile-avatar-upload-button-spin" />
@@ -432,11 +457,10 @@ export default function GeneralSettingsPage() {
           <p className="account-profile-avatar-info-email">
             {workspace.slug ? `/${workspace.slug} · ` : ''}
             {workspace.id}
-            {workspace.currentUserRole ? ` · Your role: ${workspace.currentUserRole}` : ''}
+            {workspace.currentUserRole ? ` · ${t('yourRole', { role: workspace.currentUserRole })}` : ''}
           </p>
           <p className="account-profile-avatar-info-hint">
-            Logo: PNG, JPG, GIF, WEBP or SVG, max 5MB. Without a logo, the first letter of the
-            name is shown.
+            {t('logo.hint')}
           </p>
           {logoSrc && canEdit && (
             <button
@@ -445,7 +469,7 @@ export default function GeneralSettingsPage() {
               className="mt-1 flex items-center gap-1.5 px-3 py-2 text-sm text-red-500 transition-colors hover:bg-red-500/10"
             >
               <Trash2 size={14} />
-              Remove logo
+              {t('logo.remove')}
             </button>
           )}
         </div>
@@ -455,7 +479,7 @@ export default function GeneralSettingsPage() {
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-name">
-              Name
+              {tc('name')}
             </label>
             <input
               id="workspace-name"
@@ -469,7 +493,7 @@ export default function GeneralSettingsPage() {
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-slug">
-              Slug
+              {t('fields.slug')}
             </label>
             <input
               id="workspace-slug"
@@ -485,7 +509,7 @@ export default function GeneralSettingsPage() {
               read-only for a caller who may move it nowhere. */}
           <div className="account-profile-field" data-workspace-organization="">
             <label className="account-profile-field-label" htmlFor="workspace-organization">
-              Organization
+              {tc('organization')}
             </label>
             <select
               id="workspace-organization"
@@ -505,13 +529,13 @@ export default function GeneralSettingsPage() {
             </select>
             {moveTargetChoices.length > 0 ? (
               <p className="account-profile-field-hint">
-                Choose another organization to move this workspace there.
+                {t('fields.organizationHint')}
               </p>
             ) : null}
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="workspace-group">
-              Workspace Group
+              {t('fields.group')}
             </label>
             <WorkspaceGroupSelect
               id="workspace-group"
@@ -527,7 +551,7 @@ export default function GeneralSettingsPage() {
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
             <label className="account-profile-field-label" htmlFor="workspace-description">
-              Description
+              {tc('description')}
             </label>
             <span className="account-profile-bio-count">{description.length} / {DESCRIPTION_MAX_LENGTH}</span>
           </div>
@@ -535,7 +559,7 @@ export default function GeneralSettingsPage() {
             id="workspace-description"
             value={description}
             onChange={(event) => setDescription(event.target.value.slice(0, DESCRIPTION_MAX_LENGTH))}
-            placeholder="What is this workspace for?"
+            placeholder={t('fields.descriptionPlaceholder')}
             rows={4}
             maxLength={DESCRIPTION_MAX_LENGTH}
             disabled={!canEdit || saving}
@@ -544,21 +568,31 @@ export default function GeneralSettingsPage() {
         </div>
       </AccountSectionCard>
 
+      {/* #2186: the language of the people who chose none (Account › Appearance). Not set: the
+          organization's applies. */}
+      <LanguageFieldCard
+        id="workspace-language"
+        title={t('language.title')}
+        label={t('language.label')}
+        hint={t('language.hint')}
+        value={language}
+        onChange={setLanguage}
+        notSetLabel={t('language.notSet')}
+        disabled={!canEdit || saving}
+      />
+
       <Card
         title={
           <span className="flex items-center gap-2">
             <ImageIcon size={16} className="text-muted-foreground" />
-            Desktop wallpaper
+            {t('wallpaper.title')}
           </span>
         }
         actions={canEdit ? <div ref={setWallpaperActions} /> : undefined}
       >
         {canEdit ? (
           <>
-            <p className="mb-3 text-sm text-muted-foreground">
-              The Home desk background. PNG, JPEG, GIF, WEBP or AVIF, up to 10 MB. Drag to move,
-              Ctrl + scroll to zoom (50% to 400%); Save changes saves it with the rest of the page.
-            </p>
+            <p className="mb-3 text-sm text-muted-foreground">{t('wallpaper.hint')}</p>
             <BackgroundImageEditor
               key={wallpaperEditorKey}
               open
@@ -579,9 +613,7 @@ export default function GeneralSettingsPage() {
             />
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            Only workspace owners and admins can change the wallpaper.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('wallpaper.readOnly')}</p>
         )}
       </Card>
 
@@ -589,22 +621,22 @@ export default function GeneralSettingsPage() {
         title={
           <span className="flex items-center gap-2">
             <Palette size={16} className="text-muted-foreground" />
-            Colors
+            {t('colors.title')}
           </span>
         }
         actions={
           <Button variant="secondary" size="sm" onClick={handleResetColors}>
             <RefreshCw size={14} />
-            Reset colors
+            {t('colors.reset')}
           </Button>
         }
       >
         <div className="space-y-6">
-          <Field label="Primary Color" hint={`Current: ${theme.primaryColor}`}>
+          <Field label={t('colors.primary')} hint={t('colors.current', { color: theme.primaryColor })}>
             <ColorChoices choices={colorChoices} value={theme.primaryColor} onChange={handleColorChange} custom />
           </Field>
 
-          <Field label="Accent Color" hint={`Current: ${theme.accentColor || 'Not set'}`}>
+          <Field label={t('colors.accent')} hint={t('colors.current', { color: theme.accentColor || t('colors.notSet') })}>
             <ColorChoices
               choices={accentChoices}
               value={theme.accentColor ?? ''}

@@ -9,6 +9,13 @@ import {
   workspaceSettingsAccess,
 } from '@/components/shell/settings-nav';
 import { describeModuleResources, type WorkspaceResources } from '@/lib/workspace-resources';
+import { testTranslator } from '@/i18n/testing';
+import type { SettingsNavGroup, SettingsNavItem } from './settings-nav';
+
+// The English names of the pages and groups, as the settings column shows them.
+const t = testTranslator();
+const name = (item: SettingsNavItem) => t(`shell.settingsNav.items.${item.id}`);
+const groupName = (group: SettingsNavGroup) => t(`shell.settingsNav.groups.${group.id}`);
 
 function resources(over: Partial<WorkspaceResources> = {}): WorkspaceResources {
   return {
@@ -23,14 +30,14 @@ function resources(over: Partial<WorkspaceResources> = {}): WorkspaceResources {
 const IAM = { actions: { 'iam:ListPolicies': true, 'iam:ListGroups': true } };
 
 const labels = (groups: ReturnType<typeof visibleSettingsGroups>) =>
-  groups.flatMap((group) => group.items.map((item) => item.label));
+  groups.flatMap((group) => group.items.map((item) => name(item)));
 
 describe('workspace settings nav', () => {
   it('shows Orchestrations by its feature, with its own icon; Workflows is the platform\'s now', () => {
     const all = SETTINGS_GROUPS.flatMap((group) => group.items);
-    const orchestrations = all.find((item) => item.label === 'Orchestrations');
+    const orchestrations = all.find((item) => name(item) === 'Orchestrations');
     expect(orchestrations?.href).toBe('/settings/orchestrations');
-    expect(all.map((item) => item.label)).not.toContain('Workflows');
+    expect(all.map((item) => name(item))).not.toContain('Workflows');
     expect(settingsItemFor('/workspace/ws-1/settings/workflows')).toBeUndefined();
     const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
     expect(shown(['apps', 'settings'])).not.toContain('Orchestrations');
@@ -38,7 +45,7 @@ describe('workspace settings nav', () => {
   });
 
   it('shows Vectors, the offer of the platform\'s collections, by its feature', () => {
-    const vectors = SETTINGS_GROUPS.flatMap((group) => group.items).find((item) => item.label === 'Vectors');
+    const vectors = SETTINGS_GROUPS.flatMap((group) => group.items).find((item) => name(item) === 'Vectors');
     expect(vectors?.href).toBe('/settings/vectors');
     const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
     expect(shown(['datasets', 'settings'])).not.toContain('Vectors');
@@ -49,13 +56,13 @@ describe('workspace settings nav', () => {
     expect(
       labels(visibleSettingsGroups(resources(), undefined, SETTINGS_GROUPS, { access: IAM, readsAnalytics: true }))
     ).toEqual(
-      SETTINGS_GROUPS.flatMap((group) => group.items.map((item) => item.label))
+      SETTINGS_GROUPS.flatMap((group) => group.items.map((item) => name(item)))
     );
   });
 
   it('has no Drives: they are listed in Platform Settings › Drives', () => {
     const all = SETTINGS_GROUPS.flatMap((group) => group.items);
-    expect(all.map((item) => item.label)).not.toContain('Drives');
+    expect(all.map((item) => name(item))).not.toContain('Drives');
     expect(settingsItemFor('/workspace/ws-1/settings/drives')).toBeUndefined();
   });
 
@@ -70,16 +77,16 @@ describe('workspace settings nav', () => {
     expect(shown({ 'iam:ListAttachments': true })).toContain('Policies');
     expect(shown({ 'iam:ListGroups': true })).toEqual(expect.arrayContaining(['Groups']));
     expect(shown({ 'iam:Explain': true, 'nexus:ReadSystem': true })).not.toContain('Policies');
-    const access = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => g.label === 'Access');
-    expect(access?.items.map((item) => [item.label, item.href])).toEqual([
+    const access = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => groupName(g) === 'Access');
+    expect(access?.items.map((item) => [name(item), item.href])).toEqual([
       ['Policies', '/settings/policies'],
       ['Features', '/settings/features'],
       ['Core Services', '/settings/core-services'],
       ['Modules', '/settings/modules'],
     ]);
     // Groups sit with the people, under Users.
-    const general = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => g.label === 'General');
-    expect(general?.items.map((item) => item.label)).toEqual(['General', 'Users', 'Groups']);
+    const general = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => groupName(g) === 'General');
+    expect(general?.items.map((item) => name(item))).toEqual(['General', 'Users', 'Groups']);
     expect(labels(visibleSettingsGroups(resources(), undefined, SETTINGS_GROUPS, { access: IAM }))).not.toContain('Roles & permissions');
   });
 
@@ -112,7 +119,7 @@ describe('workspace settings nav', () => {
       'Analytics'
     );
     const groups = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { readsAnalytics: true });
-    expect(groups.find((group) => group.label === 'General')?.items.map((item) => item.label)).toContain('Analytics');
+    expect(groups.find((group) => groupName(group) === 'General')?.items.map((item) => name(item))).toContain('Analytics');
     expect(settingsItemFor('/workspace/ws-1/settings/analytics')?.needs).toBe('analytics');
   });
 
@@ -166,13 +173,13 @@ describe('workspace settings nav', () => {
   });
 
   it('finds the entry of a path, nested pages included', () => {
-    expect(settingsItemFor('/workspace/ws-1/settings/apps')?.label).toBe('Apps');
-    expect(settingsItemFor('/workspace/ws-1/settings/agents/a-1')?.label).toBe('Agents');
+    expect(settingsItemFor('/workspace/ws-1/settings/apps')?.id).toBe('apps');
+    expect(settingsItemFor('/workspace/ws-1/settings/agents/a-1')?.id).toBe('agents');
     expect(settingsItemFor('/workspace/ws-1/chat')).toBeUndefined();
   });
 
   it('has no Infrastructure: the map of the code is the platform\'s, in Platform › System', () => {
-    expect(visibleSettingsGroups(null).map((group) => group.label)).toEqual(['General', 'Access', 'Features']);
+    expect(visibleSettingsGroups(null).map((group) => groupName(group))).toEqual(['General', 'Access', 'Features']);
     expect(settingsItemFor('/workspace/ws-1/settings/infrastructure/layers')).toBeUndefined();
   });
 

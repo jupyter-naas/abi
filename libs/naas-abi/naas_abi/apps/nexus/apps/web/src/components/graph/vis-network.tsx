@@ -2,13 +2,15 @@
 
 import { useEffect, useLayoutEffect, useRef, useCallback, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Network, DataSet, type Options, type Node, type Edge } from 'vis-network/standalone';
 import 'vis-network/styles/vis-network.css';
 import type { GraphNode, GraphEdge } from '@/stores/knowledge-graph';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { logoDataUri as fetchLogoDataUri } from '@/lib/logo-data-uri';
-import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS } from '@/lib/bfo-buckets';
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, bfoBucketTag } from '@/lib/bfo-buckets';
 import { edgeSides } from './bfo-edge-rules';
 import { bfoZoneLayout, drawBfoZones, zoneBounds, zoneParents, type ZoneLayout } from './bfo-zone-layout';
 import { installOrthogonalEdges } from './orthogonal-network';
@@ -931,6 +933,8 @@ export function VisNetwork({
   interactive = true,
   overview = false,
 }: VisNetworkProps) {
+  const t = useTranslations('graph.visNetwork');
+  const text = useText();
   const fixedLayout = suppliedFixedLayout || bfoZones || (nodeSpacing !== undefined && !layoutDirection && !physicsEnabled);
   const containerRef = useRef<HTMLDivElement>(null);
   const zoneLayoutRef = useRef<ZoneLayout | null>(null);
@@ -1287,7 +1291,7 @@ export function VisNetwork({
       const color = String(edge.properties?.color || '#94a3b8');
       return {
         id: edge.id, from: edge.source, to: edge.target, label: edge.label, hidden: orthogonalEdges,
-        title: 'Source ledger connection', width: 1, dashes: [5, 5],
+        title: t('ledgerConnection'), width: 1, dashes: [5, 5],
         color: { color, highlight: color, hover: color, opacity: 0.55 },
         arrows: { to: { enabled: true, scaleFactor: 0.35 } },
         font: { size: 9, face: 'Inter, system-ui, sans-serif', color: '#8FA0B3', align: 'top', vadjust: -4, strokeWidth: 0 },
@@ -1345,7 +1349,7 @@ export function VisNetwork({
       selectionWidth: Math.max(baseWidth + 1, 3),
       dashes: isHierarchical,
     };
-  }, [anyEdgeSelected, parallelEdgeSmooth, systemOverview, processOverview, orthogonalEdges]);
+  }, [anyEdgeSelected, parallelEdgeSmooth, systemOverview, processOverview, orthogonalEdges, t]);
 
   const routedEdges = useMemo(() => orthogonalEdges ? edges.map(edge => ({
     id: edge.id, source: edge.source, target: edge.target, style: toVisEdge(edge),
@@ -1870,12 +1874,14 @@ export function VisNetwork({
   }, [edges, toVisEdge]);
 
   // BFO zones are painted under the nodes and edges, in canvas coordinates.
+  const zoneBuckets = useMemo(() => Object.fromEntries(Object.entries(BFO_BUCKET_BY_TYPE).map(([type, bucket]) =>
+    [type, { title: bfoBucketTag(bucket, text), color: bucket.color, border: bucket.border }])), [text]);
   const showZoneBands = bfoZonesVisible?.topLevel ?? true;
   const showZoneBuckets = bfoZonesVisible?.buckets ?? true;
   useEffect(() => {
     const net = networkRef.current;
     if (!net || !zoneLayout) return;
-    const draw = (ctx: CanvasRenderingContext2D) => drawBfoZones(ctx, zoneLayout, BFO_BUCKET_BY_TYPE, {
+    const draw = (ctx: CanvasRenderingContext2D) => drawBfoZones(ctx, zoneLayout, zoneBuckets, {
       dark: document.documentElement.classList.contains('dark'),
       bands: showZoneBands,
       zones: showZoneBuckets,
@@ -1888,7 +1894,7 @@ export function VisNetwork({
       net.off('beforeDrawing', draw);
       net.redraw();
     };
-  }, [zoneLayout, showZoneBands, showZoneBuckets]);
+  }, [zoneLayout, showZoneBands, showZoneBuckets, zoneBuckets]);
 
   useEffect(() => {
     const net = networkRef.current, container = containerRef.current;
@@ -2146,13 +2152,15 @@ export function BFOBucketFilters({
     position: { top: number; left: number };
   } | null>(null);
   const [expandedBuckets, setExpandedBuckets] = useState<Set<string>>(new Set());
+  const t = useTranslations('graph.visNetwork');
+  const text = useText();
 
   const displayActive = effectiveActiveBuckets ?? activeBuckets;
 
   return (
     <div className="absolute top-4 right-4 z-10 max-h-[calc(100vh-8rem)] w-44 overflow-y-auto rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        BFO 7 Buckets
+        {t('bfoBuckets')}
       </h4>
       <div className="flex flex-col gap-0.5">
         {BFO_BUCKET_DEFS.map((bucket) => {
@@ -2173,9 +2181,9 @@ export function BFOBucketFilters({
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setTooltip({
-                      label: bucket.label,
-                      type: bucket.type,
-                      description: bucket.description,
+                      label: text(bucket.label),
+                      type: text(bucket.name),
+                      description: text(bucket.description),
                       position: { top: rect.top, left: rect.left - 8 },
                     });
                   }}
@@ -2186,7 +2194,7 @@ export function BFOBucketFilters({
                     className="h-3 w-3 flex-shrink-0 rounded-full"
                     style={{ backgroundColor: colors.background }}
                   />
-                  <strong className="flex-1">{bucket.label}</strong>
+                  <strong className="flex-1">{text(bucket.label)}</strong>
                   {bucketNodes.length > 0 && (
                     <span className="text-[10px] text-muted-foreground">{bucketNodes.length}</span>
                   )}
@@ -2248,10 +2256,12 @@ export function BFOBucketFilters({
 
 // Static legend for pages that don't need interactive bucket filtering
 export function BFOLegend() {
+  const t = useTranslations('graph.visNetwork');
+  const text = useText();
   return (
     <div className="absolute top-4 right-4 z-10 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        BFO 7 Buckets
+        {t('bfoBuckets')}
       </h4>
       <div className="grid grid-cols-2 gap-2">
         {BFO_BUCKET_DEFS.map((bucket) => {
@@ -2259,7 +2269,7 @@ export function BFOLegend() {
           return (
             <div key={bucket.type} className="flex items-center gap-2">
               <div className="h-3 w-3 rounded-full" style={{ backgroundColor: colors.background }} />
-              <span className="text-xs"><strong>{bucket.label}</strong></span>
+              <span className="text-xs"><strong>{text(bucket.label)}</strong></span>
             </div>
           );
         })}

@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
+import { testText } from '@/i18n/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { ExplorerGraphMetrics, ExplorerOverview } from '@/lib/graph-explorer';
 import type { ApiDiscoveryInstance } from '../individuals-table';
+import { createFormatter } from 'next-intl';
+
+const english = testText();
+const format = createFormatter({ locale: 'en' });
 
 // The inspector reads the workspace's routes: not what these tests look at.
 vi.mock('../instance-inspector', () => ({
   InstanceInspector: ({ instance }: { instance: { uri: string } }) => `inspecting ${instance.uri}`,
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children?: React.ReactNode }) =>
-      createElement('a', { href, ...rest }, children),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 /** The instance reads: what was asked, and what the server answers (`respond`). */
 const server = vi.hoisted(() => ({
@@ -183,14 +182,14 @@ describe('KnowledgeGraphList', () => {
 
 describe('graphKpis', () => {
   it('reads the instances, triples and label coverage, then the breakdown', () => {
-    const { summary, breakdown } = graphKpis(overview(METRICS.slice(0, 1)));
-    expect(summary.map((k) => [k.label, k.value])).toEqual([
+    const { summary, breakdown } = graphKpis(overview(METRICS.slice(0, 1)), format);
+    expect(summary.map((k) => [english(k.label), k.value])).toEqual([
       ['Instances', '90'],
       ['Triples', '1,200'],
       ['Label coverage', '90%'],
     ]);
-    expect(summary[2].note).toBe('81 labeled · 9 missing');
-    expect(breakdown.map((k) => k.label)).toEqual([
+    expect(english(summary[2].note)).toBe('81 labeled · 9 missing');
+    expect(breakdown.map((k) => english(k.label))).toEqual([
       'Classes',
       'Named instances',
       'Predicates',
@@ -205,8 +204,9 @@ describe('graphKpis', () => {
       kpis: { ...KPIS, instances: null, labeled_instances: null },
       pending: [METRICS[0].uri],
     });
-    const { summary } = graphKpis(counting);
-    expect(summary[0]).toMatchObject({ value: '—', note: 'Counting…' });
+    const { summary } = graphKpis(counting, format);
+    expect(summary[0].value).toBe('—');
+    expect(english(summary[0].note)).toBe('Counting…');
     expect(summary[2].value).toBe('—');
   });
 });

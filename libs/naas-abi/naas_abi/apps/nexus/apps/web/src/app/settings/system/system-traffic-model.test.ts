@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { testText } from '@/i18n/testing';
+
+const en = testText();
 import {
   appendTraffic,
   liveSourceLabel,
@@ -94,11 +97,11 @@ describe('tracesLinkable', () => {
 
 describe('liveSourceLabel', () => {
   it('names the source and why the preferred one was skipped', () => {
-    expect(liveSourceLabel('traces', {})).toBe('Live from traces');
-    expect(liveSourceLabel('nats', {})).toBe('Live from the NATS bus');
-    expect(liveSourceLabel('nats', { tracing: 'connection refused' })).toBe(
+    expect(en(liveSourceLabel('traces', {}))).toBe('Live from traces');
+    expect(en(liveSourceLabel('nats', {}))).toBe('Live from the NATS bus');
+    expect(en(liveSourceLabel('nats', { tracing: 'connection refused' }))).toBe(
       'Live from the NATS bus (tracing unavailable: connection refused)',
     );
-    expect(liveSourceLabel(null, {})).toBe('Live');
+    expect(en(liveSourceLabel(null, {}))).toBe('Live');
   });
 });

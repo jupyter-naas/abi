@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsText, mapsUpstreamGet, type MapsText, type MapsTextKey } from '../_lib';
 import { mapsRoute } from '../_guard';
 
 export const runtime = 'nodejs';
@@ -9,22 +9,22 @@ export const dynamic = 'force-dynamic';
  * Prefers OpenAQ when OPENAQ_API_KEY is set; otherwise Open-Meteo PM2.5 city
  * samples so the Public layer still ships a working canvas.
  */
-const OPEN_METEO_CITIES: Array<{ lat: number; lng: number; label: string }> = [
-  { lat: 40.71, lng: -74.01, label: 'New York' },
-  { lat: 34.05, lng: -118.24, label: 'Los Angeles' },
-  { lat: 51.51, lng: -0.13, label: 'London' },
-  { lat: 48.86, lng: 2.35, label: 'Paris' },
-  { lat: 52.52, lng: 13.4, label: 'Berlin' },
-  { lat: 35.68, lng: 139.69, label: 'Tokyo' },
-  { lat: 28.61, lng: 77.21, label: 'Delhi' },
-  { lat: 19.43, lng: -99.13, label: 'Mexico City' },
-  { lat: -23.55, lng: -46.63, label: 'Sao Paulo' },
-  { lat: 30.04, lng: 31.24, label: 'Cairo' },
-  { lat: 1.35, lng: 103.82, label: 'Singapore' },
-  { lat: -33.87, lng: 151.21, label: 'Sydney' },
-  { lat: 39.9, lng: 116.4, label: 'Beijing' },
-  { lat: 6.52, lng: 3.38, label: 'Lagos' },
-  { lat: 41.01, lng: 28.98, label: 'Istanbul' },
+const OPEN_METEO_CITIES: Array<{ lat: number; lng: number; labelKey: MapsTextKey }> = [
+  { lat: 40.71, lng: -74.01, labelKey: 'places.newYork' },
+  { lat: 34.05, lng: -118.24, labelKey: 'places.losAngeles' },
+  { lat: 51.51, lng: -0.13, labelKey: 'places.london' },
+  { lat: 48.86, lng: 2.35, labelKey: 'places.paris' },
+  { lat: 52.52, lng: 13.4, labelKey: 'places.berlin' },
+  { lat: 35.68, lng: 139.69, labelKey: 'places.tokyo' },
+  { lat: 28.61, lng: 77.21, labelKey: 'places.delhi' },
+  { lat: 19.43, lng: -99.13, labelKey: 'places.mexicoCity' },
+  { lat: -23.55, lng: -46.63, labelKey: 'places.saoPaulo' },
+  { lat: 30.04, lng: 31.24, labelKey: 'places.cairo' },
+  { lat: 1.35, lng: 103.82, labelKey: 'places.singapore' },
+  { lat: -33.87, lng: 151.21, labelKey: 'places.sydney' },
+  { lat: 39.9, lng: 116.4, labelKey: 'places.beijing' },
+  { lat: 6.52, lng: 3.38, labelKey: 'places.lagos' },
+  { lat: 41.01, lng: 28.98, labelKey: 'places.istanbul' },
 ];
 
 function pmColor(pm25: number): string {
@@ -35,6 +35,7 @@ function pmColor(pm25: number): string {
 }
 
 async function handle() {
+  const t = await mapsText();
   const apiKey = process.env.OPENAQ_API_KEY?.trim();
 
   if (apiKey) {
@@ -66,8 +67,8 @@ async function handle() {
             id: String(loc.id ?? `${lat},${lng}`),
             lat,
             lng,
-            label: loc.name || loc.locality || 'OpenAQ station',
-            detail: `${loc.country?.name ?? loc.country?.code ?? 'Unknown'} · OpenAQ`,
+            label: loc.name || loc.locality || t('api.openaq.station'),
+            detail: `${loc.country?.name ?? loc.country?.code ?? t('api.openaq.unknownCountry')} · OpenAQ`,
             color: '#059669',
             size: 8,
           });
@@ -81,20 +82,20 @@ async function handle() {
     }
   }
 
-  const pins = await fetchOpenMeteo();
+  const pins = await fetchOpenMeteo(t);
   return mapsPinResponse(
     pins,
     {
       source: 'open-meteo',
       note: apiKey
-        ? 'OpenAQ empty or failed; showing Open-Meteo PM2.5 city samples.'
-        : 'OPENAQ_API_KEY unset; showing Open-Meteo PM2.5 city samples.',
+        ? t('api.openaq.fallbackFailed')
+        : t('api.openaq.fallbackNoKey'),
     },
     { cacheSeconds: 300 },
   );
 }
 
-async function fetchOpenMeteo() {
+async function fetchOpenMeteo(t: MapsText) {
   const pins: Array<{
     id: string;
     lat: number;
@@ -115,10 +116,10 @@ async function fetchOpenMeteo() {
         const pm25 = data.current?.pm2_5;
         if (typeof pm25 !== 'number') return;
         pins.push({
-          id: city.label,
+          id: city.labelKey,
           lat: city.lat,
           lng: city.lng,
-          label: city.label,
+          label: t(city.labelKey),
           detail: `PM2.5 ${pm25.toFixed(1)} µg/m³ · Open-Meteo`,
           color: pmColor(pm25),
         });

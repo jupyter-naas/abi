@@ -12,13 +12,7 @@ vi.mock('next/navigation', () => ({
   // The Policy picker atop the page opens it on another policy.
   useRouter: () => ({ push: () => undefined }),
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('@/lib/access-model/workspace-offer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/access-model/workspace-offer')>()),
   createOfferApi: () => ({ read: READ }),

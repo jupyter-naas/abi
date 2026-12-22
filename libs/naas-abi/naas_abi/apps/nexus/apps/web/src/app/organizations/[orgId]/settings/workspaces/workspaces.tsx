@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useFormatter, useTranslations } from 'next-intl';
+import { parseDate } from '@/i18n/format';
 import {
   ChevronDown,
   ChevronUp,
@@ -21,7 +23,7 @@ import { useOrganizationStore } from '@/stores/organization';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { matchesSearch } from '@/app/settings/lib/search';
@@ -31,13 +33,14 @@ import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { isOrgAdminRole, orgSettingsSectionPath } from '../lib/nav';
 import { featureLabel } from '@/lib/feature-labels';
+import { useText } from '@/i18n/message';
 import { BulkEditModal } from './bulk-edit-modal';
 import '../components/org-settings-components.css';
 import '../users/users.css';
 import './workspaces.css';
 import { SearchBox } from '@/components/ui/search-box';
 import { LoadError } from '@/components/ui/notice';
-import { countBadge, listStatus } from '@/lib/list-status';
+import { listStatus } from '@/lib/list-status';
 
 interface OrgWorkspace {
   id: string;
@@ -58,13 +61,14 @@ interface OrgWorkspace {
 type ColumnId = 'workspace' | 'group' | 'owner' | 'members' | 'features' | 'created';
 type SortDir = 'asc' | 'desc';
 
-const COLUMNS: { id: ColumnId; label: string; filterable: boolean }[] = [
-  { id: 'workspace', label: 'Workspace', filterable: true },
-  { id: 'group', label: 'Group', filterable: true },
-  { id: 'owner', label: 'Owner', filterable: true },
-  { id: 'members', label: 'Members', filterable: false },
-  { id: 'features', label: 'Features', filterable: true },
-  { id: 'created', label: 'Created', filterable: false },
+/** The table's columns, each named by `settings.organization.workspaces.columns.<id>`. */
+const COLUMNS: { id: ColumnId; filterable: boolean }[] = [
+  { id: 'workspace', filterable: true },
+  { id: 'group', filterable: true },
+  { id: 'owner', filterable: true },
+  { id: 'members', filterable: false },
+  { id: 'features', filterable: true },
+  { id: 'created', filterable: false },
 ];
 
 function groupOf(workspace: OrgWorkspace): string {
@@ -78,10 +82,6 @@ function assetUrl(url?: string | null): string {
 
 /** Feature chips shown in a row; the rest collapses into "+N" (all in the tooltip). */
 const FEATURES_SHOWN = 3;
-
-function featuresOf(workspace: OrgWorkspace): string[] {
-  return (workspace.features ?? []).map(featureLabel);
-}
 
 /** Workspace logo, else the org logo, else the emoji or initial (also when an image fails). */
 function WorkspaceLogo({ workspace }: { workspace: OrgWorkspace }) {
@@ -140,6 +140,14 @@ export default function OrganizationWorkspacesPage() {
     [router]
   );
   const orgId = params.orgId as string;
+  const t = useTranslations('settings.organization.workspaces');
+  const tc = useTranslations('common');
+  const text = useText();
+  const featuresOf = useCallback(
+    (workspace: OrgWorkspace): string[] => (workspace.features ?? []).map((feature) => text(featureLabel(feature))),
+    [text]
+  );
+  const format = useFormatter();
   const { fetchMembers, membersCache } = useOrganizationStore();
 
   const [workspaces, setWorkspaces] = useState<OrgWorkspace[]>([]);
@@ -175,7 +183,7 @@ export default function OrganizationWorkspacesPage() {
         ]);
         if (cancelled) return;
         if (!wsRes.ok) {
-          setLoadError(`Failed to load workspaces (HTTP ${wsRes.status}).`);
+          setLoadError(t('loadFailedStatus', { status: wsRes.status }));
           return;
         }
         setWorkspaces(await wsRes.json());
@@ -201,7 +209,7 @@ export default function OrganizationWorkspacesPage() {
           }
         }
       } catch {
-        if (!cancelled) setLoadError('Failed to load workspaces. Please try again.');
+        if (!cancelled) setLoadError(t('loadFailed'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -209,7 +217,7 @@ export default function OrganizationWorkspacesPage() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, fetchMembers, retry]);
+  }, [orgId, fetchMembers, retry, t]);
   // Never "No workspaces yet" while reading or after a failed read, nor a count before the list (#2064).
   const status = listStatus({ loading, error: loadError, count: workspaces.length });
 
@@ -232,15 +240,16 @@ export default function OrganizationWorkspacesPage() {
       if (columnId === 'group') return [groupOf(workspace)];
       if (columnId === 'features') {
         const features = featuresOf(workspace);
-        return features.length ? features : ['None'];
+        return features.length ? features : [tc('none')];
       }
       if (columnId === 'owner') return [ownerName(workspace)];
       if (columnId === 'members') {
         return [memberCounts ? String(memberCounts[workspace.id] || 0) : '—'];
       }
-      return [new Date(workspace.created_at).toLocaleDateString()];
+      const created = parseDate(workspace.created_at);
+      return [created ? format.dateTime(created, { year: 'numeric', month: 'numeric', day: 'numeric' }) : ''];
     },
-    [ownerName, memberCounts]
+    [ownerName, memberCounts, tc, format, featuresOf]
   );
 
   const visibleWorkspaces = useMemo(() => {
@@ -275,7 +284,7 @@ export default function OrganizationWorkspacesPage() {
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return rows;
-  }, [workspaces, search, columnFilters, cellValues, sortKey, sortDir, ownerName, memberCounts]);
+  }, [workspaces, search, columnFilters, cellValues, sortKey, sortDir, ownerName, memberCounts, featuresOf]);
 
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
@@ -308,7 +317,15 @@ export default function OrganizationWorkspacesPage() {
   const exportVisible = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     downloadTableExport(
-      ['Name', 'Slug', 'Group', 'Owner', 'Members', 'Features', 'Created'],
+      [
+        tc('name'),
+        t('export.slug'),
+        tc('group'),
+        tc('owner'),
+        tc('members'),
+        tc('features'),
+        tc('created'),
+      ],
       visibleWorkspaces.map((workspace) => [
         workspace.name,
         workspace.slug,
@@ -320,7 +337,7 @@ export default function OrganizationWorkspacesPage() {
       ]),
       format,
       `workspaces_${date}`,
-      'Workspaces'
+      tc('workspaces')
     );
   };
 
@@ -364,9 +381,7 @@ export default function OrganizationWorkspacesPage() {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => null);
-      throw new Error(
-        typeof data?.detail === 'string' ? data.detail : `Failed to update (HTTP ${res.status}).`
-      );
+      throw new Error(typeof data?.detail === 'string' ? data.detail : t('bulkFailed', { status: res.status }));
     }
     const data: { workspaces: OrgWorkspace[] } = await res.json();
     mergeWorkspaces(data.workspaces);
@@ -378,9 +393,9 @@ export default function OrganizationWorkspacesPage() {
     <div className="org-settings-users-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Workspaces"
-          badge={countBadge(status, workspaces.length, 'workspace')}
-          subtitle="Workspaces of this organization. Click a row to open its settings."
+          title={tc('workspaces')}
+          badge={status === 'ready' || status === 'empty' ? t('badge', { count: workspaces.length }) : undefined}
+          subtitle={t('subtitle')}
           actions={
             <>
               {/* Bulk edit: only shown once rows are selected with the checkboxes. */}
@@ -391,7 +406,7 @@ export default function OrganizationWorkspacesPage() {
                   onClick={() => setBulkOpen(true)}
                 >
                   <Pencil size={16} />
-                  Edit ({selectedVisible.length})
+                  {t('edit', { count: selectedVisible.length })}
                 </button>
               )}
               <DropdownMenu.Root>
@@ -402,7 +417,7 @@ export default function OrganizationWorkspacesPage() {
                     disabled={visibleWorkspaces.length === 0}
                   >
                     <Download size={16} />
-                    Export
+                    {tc('export')}
                     <ChevronDown size={14} />
                   </button>
                 </DropdownMenu.Trigger>
@@ -422,7 +437,7 @@ export default function OrganizationWorkspacesPage() {
                       className="org-settings-users-export-item"
                       onSelect={() => exportVisible('xlsx')}
                     >
-                      Excel (.xlsx)
+                      {t('export.excel')}
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
@@ -433,11 +448,11 @@ export default function OrganizationWorkspacesPage() {
                 onClick={() => router.push(createHref)}
                 disabled={!canManage}
                 title={
-                  canManage ? undefined : 'Only organization owners and admins can create workspaces'
+                  canManage ? undefined : t('createForbidden')
                 }
               >
                 <Plus size={16} />
-                Create workspace
+                {t('create')}
               </button>
             </>
           }
@@ -448,14 +463,13 @@ export default function OrganizationWorkspacesPage() {
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search name, slug, group, owner..."
-          label="Search workspaces"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
         />
 
         {(hasActiveFilters || search.trim()) && (
           <p className="org-settings-users-filter-meta">
-            {visibleWorkspaces.length} of {workspaces.length}{' '}
-            {workspaces.length === 1 ? 'workspace' : 'workspaces'}
+            {t('filtered', { shown: visibleWorkspaces.length, count: workspaces.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -464,22 +478,22 @@ export default function OrganizationWorkspacesPage() {
                 setColumnFilters({});
               }}
             >
-              Clear search and filters
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap">
           {status === 'error' ? null : status === 'loading' ? (
-            <div className="org-settings-loading">Loading workspaces...</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : status === 'empty' ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <FolderKanban size={24} />
               </div>
-              <p className="org-settings-empty-title">No workspaces yet</p>
+              <p className="org-settings-empty-title">{t('emptyTitle')}</p>
               <p className="org-settings-empty-body">
-                Use Create workspace at the top right to get started.
+                {t('emptyBody')}
               </p>
             </div>
           ) : (
@@ -495,8 +509,8 @@ export default function OrganizationWorkspacesPage() {
                         }}
                         onCheckedChange={toggleAll}
                         disabled={visibleIds.length === 0}
-                        aria-label={allSelected ? 'Deselect all' : 'Select all'}
-                        title={allSelected ? 'Deselect all' : 'Select all'}
+                        aria-label={allSelected ? t('deselectAll') : tc('selectAll')}
+                        title={allSelected ? t('deselectAll') : tc('selectAll')}
                       />
                     </th>
                   )}
@@ -510,9 +524,9 @@ export default function OrganizationWorkspacesPage() {
                             type="button"
                             className="org-settings-users-sort"
                             onClick={() => toggleSort(column.id)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
-                            <span>{column.label}</span>
+                            <span>{t(`columns.${column.id}`)}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
                             {sorted && sortDir === 'desc' && <ChevronDown size={12} />}
                           </button>
@@ -521,7 +535,7 @@ export default function OrganizationWorkspacesPage() {
                               type="button"
                               className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                               data-filter-trigger=""
-                              title="Filter"
+                              title={tc('filter')}
                               onClick={(event) => {
                                 if (openFilter?.id === column.id) {
                                   setOpenFilter(null);
@@ -542,7 +556,7 @@ export default function OrganizationWorkspacesPage() {
                         {openFilter?.id === column.id && (
                           <ColumnFilterPopover
                             columnId={column.id}
-                            label={column.label}
+                            label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
                             anchor={{ left: openFilter.left, top: openFilter.top }}
@@ -558,7 +572,7 @@ export default function OrganizationWorkspacesPage() {
                       </th>
                     );
                   })}
-                  <th aria-label="Actions" />
+                  <th aria-label={tc('actions')} />
                 </tr>
               </thead>
               <tbody>
@@ -568,7 +582,7 @@ export default function OrganizationWorkspacesPage() {
                       colSpan={COLUMNS.length + (canManage ? 2 : 1)}
                       className="org-settings-users-no-match"
                     >
-                      No workspaces match the current search and filters
+                      {t('noMatch')}
                     </td>
                   </tr>
                 )}
@@ -592,7 +606,7 @@ export default function OrganizationWorkspacesPage() {
                           <Checkbox
                             checked={selected.has(workspace.id)}
                             onCheckedChange={(checked) => toggleOne(workspace.id, checked)}
-                            aria-label={`Select ${workspace.name}`}
+                            aria-label={tc('selectNamed', { name: workspace.name })}
                           />
                         </td>
                       )}
@@ -621,7 +635,7 @@ export default function OrganizationWorkspacesPage() {
                       <td>
                         <span
                           className="org-workspaces-features"
-                          title={features.join(', ') || 'No features'}
+                          title={features.join(', ') || t('noFeatures')}
                         >
                           {features.length ? (
                             <>
@@ -637,7 +651,7 @@ export default function OrganizationWorkspacesPage() {
                               )}
                             </>
                           ) : (
-                            <span className="org-settings-users-email">None</span>
+                            <span className="org-settings-users-email">{tc('none')}</span>
                           )}
                         </span>
                       </td>
@@ -665,7 +679,7 @@ export default function OrganizationWorkspacesPage() {
                             }}
                           >
                             <ExternalLink size={14} />
-                            Open
+                            {tc('open')}
                           </Link>
                         </div>
                       </td>
@@ -678,10 +692,7 @@ export default function OrganizationWorkspacesPage() {
         </div>
 
         <p className="org-settings-footnote">
-          Members counts workspace members; org owners and admins reach every workspace anyway.
-          Workspaces inherit the organization branding unless they set their own logo. Features
-          lists the features the deployment enables; who may use each module and feature in a
-          workspace is decided by policies, on Roles &amp; permissions.
+          {t('footnote')}
         </p>
 
         <BulkEditModal

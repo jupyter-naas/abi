@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import {
-  applyFilters,
-  applySearch,
-  applySort,
-  facetValues,
-  groupRecords,
-  propertyText,
+  createAppsSchema,
   toRecord,
   toTenantRecord,
   type AppInfo,
   type AppRecord,
   type Filter,
 } from './types';
+
+/** The Apps database as an English page builds it. */
+const en = testTranslator('en');
+const { applyFilters, applySearch, applySort, facetValues, groupRecords, propertyText } = createAppsSchema({
+  property: (key) => en(`apps.properties.${key}`),
+  source: (source) => en(`apps.sources.${source}`),
+});
 
 const app = (overrides: Partial<AppInfo> & Pick<AppInfo, 'app_id' | 'name'>): AppInfo => ({
   module_path: 'naas_abi_marketplace.domains.intelligence',
@@ -159,7 +162,7 @@ describe('groupRecords', () => {
   it('splits by a property, alphabetically, with the empty bucket last', () => {
     const groups = groupRecords(records, 'module');
     expect(groups.map((g) => g.key)).toEqual(['intel', 'wsr', '__empty__']);
-    expect(groups[2].label).toBe('No module');
+    expect(groups[2].emptyOf).toBe('Module');
     expect(names(groups[2].records)).toEqual(['Docs']);
   });
 

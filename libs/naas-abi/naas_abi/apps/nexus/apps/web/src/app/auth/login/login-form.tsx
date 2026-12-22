@@ -3,7 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { Loader2, AlertCircle } from 'lucide-react';
+import { msg, useText, type Message } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useTenant } from '@/contexts/tenant-context';
@@ -30,9 +32,12 @@ export default function LoginForm() {
     isAuthenticated,
   } = useAuthStore();
   const tenant = useTenant();
+  const t = useTranslations('auth.login');
+  const tc = useTranslations('common');
+  const text = useText();
 
   const [email, setEmail] = useState(searchParams.get('email') ?? '');
-  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<Message | null>(null);
   const [mounted, setMounted] = useState(false);
   // The engine's identity providers: an email routes to one (its organization's
   // verified domain, else the default), and each can be picked directly.
@@ -73,11 +78,11 @@ export default function LoginForm() {
 
     const address = email.trim();
     if (!address) {
-      setFieldError('Email is required');
+      setFieldError(msg('auth.login.emailRequired'));
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
-      setFieldError('Enter a valid email address');
+      setFieldError(msg('auth.login.emailInvalid'));
       return;
     }
     setFieldError(null);
@@ -86,7 +91,7 @@ export default function LoginForm() {
     // the organization's verified domain routes, else the default provider.
     const provider = linkedProvider ?? (await routeLogin(address)) ?? defaultProvider;
     if (!provider) {
-      setFieldError('Choose how to sign in with one of the providers below.');
+      setFieldError(msg('auth.login.chooseProvider'));
       return;
     }
     setRedirecting(true);
@@ -191,7 +196,7 @@ export default function LoginForm() {
             style={{ borderRadius: cardRadius }}
           >
             <AlertCircle size={16} />
-            <span>{ssoError}</span>
+            <span>{text(ssoError)}</span>
           </div>
         )}
 
@@ -211,7 +216,7 @@ export default function LoginForm() {
             style={{ borderRadius: cardRadius }}
           >
             <AlertCircle size={16} />
-            <span>No identity provider is configured. Ask an administrator to set one up.</span>
+            <span>{t('noProvider')}</span>
           </div>
         ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -221,7 +226,7 @@ export default function LoginForm() {
               className="text-sm font-medium"
               style={{ color: textColor }}
             >
-              Email
+              {tc('email')}
             </label>
             <input
               id="email"
@@ -231,7 +236,7 @@ export default function LoginForm() {
                 setEmail(e.target.value);
                 if (fieldError) setFieldError(null);
               }}
-              placeholder="you@example.com"
+              placeholder={t('emailPlaceholder')}
               required
               disabled={isLoading || redirecting}
               className={cn(
@@ -250,7 +255,7 @@ export default function LoginForm() {
             />
             {fieldError && (
               <p id="email-error" className="text-xs text-destructive">
-                {fieldError}
+                {text(fieldError)}
               </p>
             )}
           </div>
@@ -274,10 +279,10 @@ export default function LoginForm() {
             {redirecting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Redirecting...
+                {t('redirecting')}
               </>
             ) : (
-              'Continue'
+              tc('continue')
             )}
           </button>
         </form>
@@ -287,7 +292,7 @@ export default function LoginForm() {
           <div className="mt-6 space-y-3">
             <div className="flex items-center gap-3 text-xs" style={{ color: mutedTextColor }}>
               <span className="h-px flex-1" style={{ backgroundColor: mutedTextColor, opacity: 0.3 }} />
-              or
+              {t('or')}
               <span className="h-px flex-1" style={{ backgroundColor: mutedTextColor, opacity: 0.3 }} />
             </div>
             {providers.map((provider) => (
@@ -302,7 +307,7 @@ export default function LoginForm() {
                 className="flex h-11 w-full items-center justify-center px-4 text-sm font-medium transition-all disabled:opacity-50"
                 style={{ borderRadius: buttonRadius, border: `1px solid ${mutedTextColor}`, color: textColor }}
               >
-                Continue with {provider.display_name}
+                {t('continueWith', { provider: provider.display_name })}
               </button>
             ))}
           </div>
@@ -310,19 +315,23 @@ export default function LoginForm() {
       </div>
       {tenant.show_terms_footer && (
         <p className="mt-8 text-center text-caption" style={{ color: subtitleColor }}>
-          By signing in, you agree to our{' '}
-          <Link href="/terms" className="hover:underline">
-            Terms of Service
-          </Link>
-          {' '}and{' '}
-          <Link href="/privacy" className="hover:underline">
-            Privacy Policy
-          </Link>
+          {t.rich('terms', {
+            terms: (chunks) => (
+              <Link href="/terms" className="hover:underline">
+                {chunks}
+              </Link>
+            ),
+            privacy: (chunks) => (
+              <Link href="/privacy" className="hover:underline">
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
       )}
       {tenant.show_powered_by && (
         <p className="mt-4 text-center text-caption" style={{ color: subtitleColor }}>
-          Powered by NEXUS
+          {t('poweredBy', { product: 'NEXUS' })}
         </p>
       )}
       {tenant.login_footer_text && (
@@ -334,35 +343,29 @@ export default function LoginForm() {
   );
 }
 
-/** What the login page shows for an identity provider's sign-in that failed. */
-export function ssoErrorMessage(code: string | null): string | null {
+const SSO_ERRORS = [
+  'email_in_use',
+  'suspended',
+  'expired_request',
+  'browser_mismatch',
+  'provider_unavailable',
+  'no_provider',
+  'unknown_provider',
+  'token_rejected',
+  'sign_in_failed',
+  'access_denied',
+] as const;
+
+type SsoError = (typeof SSO_ERRORS)[number];
+
+/** What the login page shows for an identity provider's sign-in that failed (`?sso_error=`). */
+export function ssoErrorMessage(code: string | null): Message | null {
   if (!code) return null;
-  switch (code) {
-    case 'email_in_use':
-      return 'This email already belongs to another account. Ask an administrator to link them.';
-    case 'suspended':
-      return 'This account is suspended.';
-    case 'expired_request':
-      return 'The sign-in expired. Please try again.';
-    case 'browser_mismatch':
-      return 'The sign-in was started in another browser. Please try again here.';
-    case 'provider_unavailable':
-      return 'The identity provider cannot be reached right now.';
-    case 'no_provider':
-      return 'No identity provider is configured.';
-    case 'unknown_provider':
-      return 'That identity provider is not configured.';
-    case 'token_rejected':
-      return 'The identity provider\'s sign-in could not be verified. Please try again.';
-    case 'sign_in_failed':
-      return 'The sign-in failed. Please try again.';
-    case 'access_denied':
-      return 'The sign-in was cancelled.';
-    default:
-      return 'The sign-in failed. Please try again.';
-  }
+  const known = (SSO_ERRORS as readonly string[]).includes(code) ? (code as SsoError) : 'sign_in_failed';
+  return msg(`auth.login.ssoErrors.${known}`);
 }
 
+// "Welcome" in many languages, typed one after the other: the same in every language of Nexus.
 const TYPING_WELCOME_PHRASES = [
   'स्वागत है',
   'Welcome',
@@ -378,6 +381,7 @@ const TYPING_WELCOME_PHRASES = [
 ];
 
 function TypingWelcome({ textColor, mutedColor }: { textColor: string; mutedColor: string }) {
+  const t = useTranslations('auth.login');
   const phrases = TYPING_WELCOME_PHRASES;
 
   const [phraseIndex, setPhraseIndex] = useState(0);
@@ -431,7 +435,7 @@ function TypingWelcome({ textColor, mutedColor }: { textColor: string; mutedColo
         />
       </h1>
       <p className="mt-2 text-sm" style={{ color: mutedColor }}>
-        Sign in to continue
+        {t('subtitle')}
       </p>
     </>
   );

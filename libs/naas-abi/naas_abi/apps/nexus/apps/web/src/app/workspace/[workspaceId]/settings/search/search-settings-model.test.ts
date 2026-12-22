@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { blankTopic } from '@/lib/search-topics';
+import { testText } from '@/i18n/testing';
 import { FEATURE_SCOPES, WEB_ENGINES } from '@/lib/search-scopes';
 import {
+  entryDescription,
   entrySwitchable,
   searchCellValues,
   searchEntries,
@@ -9,6 +11,9 @@ import {
   searchSearchTexts,
   searchSortValue,
 } from './search-settings-model';
+
+/** A `Text` in English, as `useText()` shows it. */
+const text = testText();
 
 const people = { ...blankTopic('people'), plural_label: 'People', source: 'builtin' as const };
 const projects = { ...blankTopic('project'), plural_label: 'Projects', enabled: false };
@@ -36,16 +41,16 @@ describe('the rows of Settings › Search', () => {
 
   it('types a topic by where it comes from, Draft while it is not saved', () => {
     const [builtin, draft] = entries();
-    expect(searchCellValues(builtin!, 'type')).toEqual(['Built-in']);
-    expect(searchCellValues(draft!, 'type')).toEqual(['Draft']);
-    expect(searchCellValues(draft!, 'enabled')).toEqual(['Disabled']);
+    expect(searchCellValues(builtin!, 'type', text)).toEqual(['Built-in']);
+    expect(searchCellValues(draft!, 'type', text)).toEqual(['Draft']);
+    expect(searchCellValues(draft!, 'enabled', text)).toEqual(['Disabled']);
   });
 
   it('a feature off in the workspace is never on, and says why', () => {
     const scope = FEATURE_SCOPES[0]!;
     const off = entries({ featureOn: false }).find((row) => row.id === scope.id)!;
-    expect(searchCellValues(off, 'enabled')).toEqual(['Disabled']);
-    expect(off.description).toContain('feature is off in this workspace');
+    expect(searchCellValues(off, 'enabled', text)).toEqual(['Disabled']);
+    expect(entryDescription(off, text)).toBe('Conversation titles — the Chats feature is off in this workspace');
     const disabled = entries({ off: [scope.id] }).find((row) => row.id === scope.id)!;
     expect(disabled.on).toBe(false);
     expect(entries().find((row) => row.id === scope.id)!.on).toBe(true);
@@ -55,14 +60,14 @@ describe('the rows of Settings › Search', () => {
     const rows = entries();
     const [topic] = rows;
     const engine = rows.at(-1)!;
-    expect(searchSortValue(topic!, 'group')).toBeLessThan(searchSortValue(engine, 'group') as number);
-    expect(searchCellValues(engine, 'group')).toEqual(['Web']);
-    expect(searchSearchTexts(engine)).toContain('Web engine');
-    expect(searchSearchTexts(engine).join(' ')).toContain('the query leaves Nexus');
+    expect(searchSortValue(topic!, 'group', text)).toBeLessThan(searchSortValue(engine, 'group', text) as number);
+    expect(searchCellValues(engine, 'group', text)).toEqual(['Web']);
+    expect(searchSearchTexts(engine, text)).toContain('Web engine');
+    expect(searchSearchTexts(engine, text).join(' ')).toContain('DuckDuckGo instant answers (free API) — the query leaves Nexus');
   });
 
   it('exports a row as the table shows it', () => {
-    expect(searchExportRow(entries()[0]!)).toEqual(['People', 'people', 'Custom', 'Built-in', 'Yes']);
+    expect(searchExportRow(entries()[0]!, text)).toEqual(['People', 'people', 'Custom', 'Built-in', 'Yes']);
   });
 
   it('switches a row only for an editor, a feature on here, a topic saved', () => {

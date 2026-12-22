@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { getLocale } from 'next-intl/server';
 import { nexusInternalApiBase } from '@/lib/internal-api';
 import { buildManifest, type TenantManifestBranding } from '@/lib/web-app-manifest';
 
@@ -22,5 +23,7 @@ async function fetchTenant(): Promise<TenantManifestBranding | null> {
  * `/manifest.webmanifest` and linked from every page by Next.
  */
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
-  return buildManifest(await fetchTenant());
+  // The tenant's name is a name, the same in every language; the manifest says which one it is in.
+  const [tenant, lang] = await Promise.all([fetchTenant(), getLocale()]);
+  return { ...buildManifest(tenant), lang };
 }

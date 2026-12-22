@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.core.languages import DEFAULT_LANGUAGE
 from naas_abi.apps.nexus.apps.api.app.models import (
     OrganizationDomainModel,
     OrganizationMemberModel,
@@ -111,6 +112,7 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             city=row.city,
             country=row.country,
             timezone=row.timezone or "UTC",
+            default_language=row.default_language or DEFAULT_LANGUAGE,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
@@ -179,6 +181,7 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             city=organization.city,
             country=organization.country,
             timezone=organization.timezone or "UTC",
+            default_language=organization.default_language or DEFAULT_LANGUAGE,
             created_at=organization.created_at,
             updated_at=organization.updated_at,
         )

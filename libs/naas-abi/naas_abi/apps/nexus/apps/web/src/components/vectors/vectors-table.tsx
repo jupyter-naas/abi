@@ -9,6 +9,8 @@
  */
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Spinner } from '@/components/ui/spinner';
@@ -23,7 +25,7 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
-import { cellText, formatCount, METADATA_LABEL, plural, pointMetadata } from './vectors-model';
+import { cellText, pointMetadata, type TextOf } from './vectors-model';
 import type { VectorDocument } from './vectors-types';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
@@ -44,11 +46,11 @@ interface VectorRow {
   document: VectorDocument;
 }
 
-/** The table's columns: '#', the id, each metadata key. */
-export function vectorColumns(keys: string[]): SettingsColumn<string>[] {
+/** The table's columns: '#', the id, each metadata key (`text`: the page's, `useText()`). */
+export function vectorColumns(keys: string[], text: TextOf = translate): SettingsColumn<string>[] {
   return [
     { id: ROW, label: '#', className: 'w-14' },
-    { id: ID, label: 'ID' },
+    { id: ID, label: text(msg('vectors.table.id')) },
     ...keys.map((key) => ({ id: metadataColumn(key), label: key })),
   ];
 }
@@ -93,7 +95,10 @@ export function VectorsTable({
   /** The export's file name, before its date. */
   exportName: string;
 }) {
-  const columns = useMemo(() => vectorColumns(fields), [fields]);
+  const t = useTranslations('vectors.table');
+  const tc = useTranslations('common');
+  const text = useText();
+  const columns = useMemo(() => vectorColumns(fields, text), [fields, text]);
   const dataColumns = useMemo(() => columns.filter((column) => column.id !== ROW), [columns]);
   const rows = useMemo<VectorRow[]>(() => documents.map((document, index) => ({ position: index + 1, document })), [documents]);
   // '#' first: the vectors open in the store's order, a header click sorts them otherwise.
@@ -121,7 +126,7 @@ export function VectorsTable({
   const selection = useRowSelection(keys);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<Text | null>(null);
   const selected = [...selection.selected];
 
   const exportShown = (format: UsersExportFormat) =>
@@ -130,7 +135,7 @@ export function VectorsTable({
       shown.map(({ document }) => dataColumns.map((c) => cellText(vectorCellValue(document, c.id)))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      'Vectors',
+      t('sheetName'),
     );
 
   const remove = async () => {
@@ -142,7 +147,7 @@ export function VectorsTable({
       selection.clear();
       setConfirming(false);
     } catch (failure) {
-      setDeleteError(failure instanceof Error ? failure.message : 'Could not delete the vectors.');
+      setDeleteError(failure instanceof Error && failure.message ? failure.message : msg('vectors.table.deleteFailed'));
     } finally {
       setDeleting(false);
     }
@@ -155,11 +160,11 @@ export function VectorsTable({
       <div className="vector-collection-bar">
         <span className="text-xs text-muted-foreground" data-loaded="">
           {total !== null && total > documents.length
-            ? `${formatCount(documents.length)} of ${formatCount(total)} vectors loaded`
-            : plural(documents.length, 'vector')}
+            ? t('loadedOf', { loaded: documents.length, count: total })
+            : t('count', { count: documents.length })}
           {' · '}
           <span data-metadata-label="">
-            Columns: {METADATA_LABEL.toLowerCase()} keys{metadataHint ? ` (${metadataHint})` : ''}
+            {metadataHint ? t('columnsHinted', { hint: metadataHint }) : t('columns')}
           </span>
           {table.narrowed ? (
             <>
@@ -180,22 +185,22 @@ export function VectorsTable({
               data-action="delete-selected"
             >
               <Trash2 size={14} aria-hidden="true" />
-              Delete {plural(selected.length, 'vector')}
+              {t('deleteSelected', { count: selected.length })}
             </Button>
           ) : null}
           <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />
         </span>
       </div>
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Vectors">
+        <table className="org-settings-users-table" aria-label={t('label')}>
           <SettingsTableHead
             table={table}
             leading={
-              canDelete ? <SelectAllCell selection={selection} keys={keys} noun="vector" disabled={deleting} /> : undefined
+              canDelete ? <SelectAllCell selection={selection} keys={keys} noun={t('noun')} disabled={deleting} /> : undefined
             }
           />
           <tbody>
-            {shown.length === 0 && <SettingsTableNoMatch colSpan={span} noun="vectors" />}
+            {shown.length === 0 && <SettingsTableNoMatch colSpan={span} noun={t('nounPlural')} />}
             {table.paged.pageRows.map(({ position, document }) => (
               <tr key={document.id} data-vector={document.id}>
                 {canDelete ? (
@@ -217,17 +222,17 @@ export function VectorsTable({
         <div className="flex justify-center">
           <Button variant="secondary" size="sm" onClick={onLoadMore} disabled={loadingMore} data-action="load-more">
             {loadingMore ? <Spinner size={14} /> : null}
-            Load more vectors
+            {t('loadMore')}
           </Button>
         </div>
       ) : null}
       <ConfirmDialog
         open={confirming}
-        title={`Delete ${plural(selected.length, 'vector')}?`}
-        description="They leave the collection for good: searches stop finding them."
-        confirmLabel="Delete"
+        title={t('deleteTitle', { count: selected.length })}
+        description={t('deleteDescription')}
+        confirmLabel={tc('delete')}
         busy={deleting}
-        error={deleteError}
+        error={deleteError ? text(deleteError) : null}
         onConfirm={() => void remove()}
         onCancel={() => setConfirming(false)}
       />

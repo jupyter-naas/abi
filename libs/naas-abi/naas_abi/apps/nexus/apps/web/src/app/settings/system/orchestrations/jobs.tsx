@@ -11,6 +11,8 @@ import './jobs.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AlertTriangle, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,12 +22,12 @@ import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
-import { SettingsBackButton, SettingsFilterSelect, countLabel } from '@/components/settings/settings-ui';
+import { SettingsBackButton, SettingsFilterSelect } from '@/components/settings/settings-ui';
 import { SettingsTableClear } from '@/components/settings/users-table/settings-table';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import type { Failure } from '../data/data-api';
-import { absoluteTime, plural } from '../data/data-model';
+import { absoluteTime } from '../data/data-model';
 import { useNow } from '../data/data-ui';
 import { createTracesApi, type TracesApi } from '../traces/traces-api';
 import { createJobsApi, type JobsApi } from './jobs-api';
@@ -66,7 +68,7 @@ import {
   type RunsCache,
 } from './jobs-gantt-model';
 import { RunsTable } from './runs-table';
-import { JOB_EXPORT_HEADERS, JobsTable, jobExportRow, useJobsTable } from './jobs-table';
+import { JOB_EXPORT_COLUMNS, JobsTable, jobExportRow, useJobsTable, useJobsTableText } from './jobs-table';
 import { CancelDialog, TriggerDialog } from './run-dialogs';
 import { RunPanel } from './run-panel';
 import { systemTracePath } from '../system-tabs';
@@ -95,23 +97,16 @@ interface TriggerRequest {
   workflow: boolean;
 }
 
-const VIEW_DESCRIPTIONS: Record<JobsLocation['view'], string> = {
-  overview: 'At a glance: the figures, the timeline, what runs next and the last runs',
-  jobs: 'The jobs and workflows of the modules: their schedules, runs and failures',
-  runs: 'Every run of the last 7 days (how long runs are kept), newest first: open one for its timeline, logs and result',
-};
-
-const VIEWS: { id: JobsLocation['view']; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'runs', label: 'Runs' },
-  { id: 'jobs', label: 'Jobs' },
-];
+/** The tabs, in order; each one's title and description are `settings.platform.system.orchestrations.views.<id>`
+ *  and `.viewDescriptions.<id>`. */
+const VIEWS: JobsLocation['view'][] = ['overview', 'runs', 'jobs'];
 
 /** Runs that failed since the admin last looked: the page's notification, one way to act on it. */
 function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: () => void }) {
+  const t = useTranslations('settings.platform.system.orchestrations.failures');
   const tz = useTimeZone();
   const jobs = [...new Set(failures.runs.map((r) => r.job))];
-  const named = jobs.slice(0, 3).join(', ') + (jobs.length > 3 ? ` and ${jobs.length - 3} more` : '');
+  const named = t('named', { names: jobs.slice(0, 3).join(', '), more: Math.max(0, jobs.length - 3) });
   const count = `${failures.count}${failures.more ? '+' : ''}`;
   return (
     <div data-failures>
@@ -123,11 +118,15 @@ function FailuresNotice({ failures, onShow }: { failures: JobFailures; onShow: (
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1">
-            {plural(failures.count, 'run', 'runs')}
-            {failures.more ? '+' : ''} failed{failures.since ? ` since ${absoluteTime(failures.since, tz)}` : ''} · {named}
+            {t('summary', {
+              count: failures.count,
+              more: failures.more ? 'true' : 'false',
+              since: failures.since ? absoluteTime(failures.since, tz) : 'none',
+              named,
+            })}
           </span>
           <Button variant="secondary" size="sm" onClick={onShow}>
-            Show {count} failed {failures.count === 1 && !failures.more ? 'run' : 'runs'}
+            {t('show', { count, plural: failures.count === 1 && !failures.more ? 'one' : 'other' })}
           </Button>
         </div>
       </Notice>
@@ -139,7 +138,7 @@ export function JobsTab({
   api: injected,
   tracesApi: injectedTraces,
   nonce = 0,
-  title = 'Orchestrations',
+  title: titleProp,
   description,
   failures = null,
   onFailuresSeen,
@@ -168,6 +167,12 @@ export function JobsTab({
   /** A run was started here (the workspace reads its overview again). */
   onStarted?: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations');
+  const tc = useTranslations('common');
+  const tViews = useTranslations('settings.platform.system.views');
+  const text = useText();
+  const format = useFormatter();
+  const title = titleProp ?? tViews('orchestrations.title');
   const api = useMemo(() => injected ?? createJobsApi(), [injected]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
   const router = useRouter();
@@ -414,7 +419,7 @@ export function JobsTab({
     setPending(result.data.key);
     go({ run: result.data.key });
     onStarted?.();
-    toast({ tone: 'success', title: `Started ${triggering.job}`, detail: 'Recorded in the audit log' });
+    toast({ tone: 'success', title: t('started', { job: triggering.job }), detail: t('auditRecorded') });
     return null;
   };
 
@@ -422,7 +427,7 @@ export function JobsTab({
     if (!cancelling) return null;
     const result = await api.cancel(cancelling.module_id, cancelling.run_id);
     if (!result.ok) return result;
-    toast({ tone: 'success', title: `Cancellation sent to ${cancelling.job}`, detail: 'The run stops at its next check' });
+    toast({ tone: 'success', title: t('cancelSent', { job: cancelling.job }), detail: t('cancelSentDetail') });
     setCancelling(null);
     return null;
   };
@@ -450,14 +455,15 @@ export function JobsTab({
     [jobs, location.module, location.type],
   );
   const table = useJobsTable(picked);
+  const tableWords = useJobsTableText();
   const modules = useMemo(() => {
     const listed = jobModules(jobs);
     // A module from a link that declares no job (anymore) stays pickable, to be cleared.
     if (location.module && !listed.some((m) => m.value === location.module)) {
       listed.push({ value: location.module, label: location.module });
     }
-    return [{ value: '', label: 'All modules' }, ...listed];
-  }, [jobs, location.module]);
+    return [{ value: '', label: t('allModules') }, ...listed];
+  }, [jobs, location.module, t]);
   const down = Object.entries(overview?.sources ?? {}).filter(([, s]) => !s.available);
 
   // What the person may do with each (a workspace says; the platform's page: everything).
@@ -470,7 +476,7 @@ export function JobsTab({
     const result = await api.pause(j.module_id, j.name, !j.paused);
     setPausing(null);
     if (!result.ok) {
-      toast({ tone: 'error', title: `Could not ${j.paused ? 'resume' : 'pause'} ${j.name}`, detail: result.reason });
+      toast({ tone: 'error', title: t('pauseFailed', { action: j.paused ? 'resume' : 'pause', name: j.name }), detail: result.reason });
       return;
     }
     setOverview((current) =>
@@ -478,8 +484,8 @@ export function JobsTab({
     );
     toast({
       tone: 'success',
-      title: result.data.paused ? `${j.name} paused` : `${j.name} resumed`,
-      detail: result.data.paused ? 'Its ticks are recorded skipped, for the whole platform' : 'Its schedule runs again',
+      title: result.data.paused ? t('pausedToast', { name: j.name }) : t('resumedToast', { name: j.name }),
+      detail: result.data.paused ? t('pausedDetail') : t('resumedDetail'),
     });
   };
   const runJob = summary ? (overview?.jobs.find((j) => j.key === `${summary.module_id}/${summary.job}`) ?? null) : null;
@@ -491,7 +497,13 @@ export function JobsTab({
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(JOB_EXPORT_HEADERS, table.shown.map((j) => jobExportRow(j, tz)), format, `orchestrations_${date}`, 'Orchestrations');
+    downloadTableExport(
+      JOB_EXPORT_COLUMNS.map((id) => t(`table.export.${id}`)),
+      table.shown.map((j) => jobExportRow(j, tableWords, tz)),
+      format,
+      `orchestrations_${date}`,
+      t('table.exportTitle'),
+    );
   };
 
   // The Runs tab: the orchestrations of the kind picked, their runs in the frame, its axis.
@@ -551,16 +563,16 @@ export function JobsTab({
   const pickerSelects = pickers ? (
     <>
       <SettingsFilterSelect
-        label="Module"
+        label={tc('module')}
         value={location.module ?? ''}
         onChange={(module) => go({ module: module || null })}
         options={modules}
       />
       <SettingsFilterSelect
-        label="Type"
+        label={tc('type')}
         value={location.type}
         onChange={(type) => go({ type: type as TypeFilter })}
-        options={TYPE_FILTERS}
+        options={TYPE_FILTERS.map((f) => ({ value: f.value, label: text(f.label) }))}
       />
     </>
   ) : null;
@@ -569,7 +581,11 @@ export function JobsTab({
     <PageHeader
       leading={<SettingsBackButton label={title} onClick={() => go({ job: null })} />}
       title={job?.name ?? splitKey(location.job)[1]}
-      badge={job ? `${KIND_LABELS[jobKind(job)]} · ${TYPE_LABELS[triggerClass(job)].toLowerCase()}` : undefined}
+      badge={
+        job
+          ? t('badge', { kind: text(KIND_LABELS[jobKind(job)]), type: text(TYPE_LABELS[triggerClass(job)]).toLowerCase() })
+          : undefined
+      }
       description={
         job ? (
           // The module on its line, the description below it.
@@ -588,7 +604,7 @@ export function JobsTab({
       actions={
         job && mayRun(job) ? (
           <Button size="sm" onClick={() => startTrigger(job)}>
-            <Play size={14} aria-hidden="true" /> Run now
+            <Play size={14} aria-hidden="true" /> {t('runNow')}
           </Button>
         ) : undefined
       }
@@ -596,21 +612,24 @@ export function JobsTab({
   ) : (
     <PageHeader
       // The tab's own title, under the tabs (the page is named by the shell and the sidebar).
-      title={VIEWS.find((v) => v.id === location.view)?.label ?? title}
+      title={t(`views.${location.view}`)}
       // One count: the orchestrations the pickers and the search keep, of all of them.
       badge={
         location.view === 'runs'
-          ? runsCount && countLabel(runsCount.shown, runsCount.total, 'run')
+          ? runsCount &&
+            (runsCount.shown === runsCount.total
+              ? t('countRuns', { total: runsCount.total })
+              : t('countRunsOf', { shown: runsCount.shown, total: runsCount.total }))
           : overview
-            ? countLabel(table.shown.length, jobs.length, 'orchestration')
+            ? table.shown.length === jobs.length
+              ? t('countJobs', { total: jobs.length })
+              : t('countJobsOf', { shown: table.shown.length, total: jobs.length })
             : undefined
       }
       description={
         location.view === 'jobs'
           ? description
-          : location.view === 'runs'
-            ? 'Every run of the last 7 days (how long runs are kept), newest first: open one for its timeline, logs and result'
-            : VIEW_DESCRIPTIONS[location.view]
+          : t(`viewDescriptions.${location.view}`)
       }
       actions={
         location.view === 'jobs' && overview ? (
@@ -628,10 +647,10 @@ export function JobsTab({
           {/* The tabs on top, the tab's title under them; a job's page has its own header. */}
           {!location.job && (
             <Tabs
-              label="Orchestrations views"
+              label={t('viewsLabel')}
               value={location.view}
               onChange={(view) => go({ view })}
-              items={VIEWS}
+              items={VIEWS.map((id) => ({ id, label: t(`views.${id}`) }))}
             />
           )}
           {header}
@@ -651,9 +670,9 @@ export function JobsTab({
                 onOpenRun={openRun}
               />
             ) : overview ? (
-              <Notice tone="warning">This job is not declared by any loaded or registered module anymore.</Notice>
+              <Notice tone="warning">{t('notDeclared')}</Notice>
             ) : (
-              <Loading label="Loading orchestrations…" />
+              <Loading label={t('loading')} />
             )
           ) : (
             <>
@@ -663,7 +682,7 @@ export function JobsTab({
                   {/* The frame's figures, right above its timeline (the bar picks the frame). */}
                   <OverviewKpis
                     runs={frameRuns}
-                    period={frameOffset === 0 ? `in the last ${ganttWindow} h` : `in this ${ganttWindow} h frame`}
+                    period={frameOffset === 0 ? t('periodLast', { hours: ganttWindow }) : t('periodFrame', { hours: ganttWindow })}
                   />
                   {timeline}
                   <div className="orch-overview-columns">
@@ -673,11 +692,11 @@ export function JobsTab({
                 </div>
               ) : location.view === 'jobs' ? (
                 <>
-                  <div className="orch-toolbar" role="toolbar" aria-label="Orchestrations toolbar">
+                  <div className="orch-toolbar" role="toolbar" aria-label={t('toolbar')}>
                     <SearchBox
                       ref={searchRef}
                       className="orch-search"
-                      placeholder="Search orchestrations…"
+                      placeholder={t('search')}
                       value={table.search}
                       onChange={table.setSearch}
                     />
@@ -702,22 +721,24 @@ export function JobsTab({
                       onStop={setCancelling}
                     />
                   ) : (
-                    <Loading label="Loading orchestrations…" />
+                    <Loading label={t('loading')} />
                   )}
                 </>
               ) : (
                 <div className="space-y-4">
                   {pickers && (
-                    <div className="orch-toolbar" role="toolbar" aria-label="Runs toolbar">
+                    <div className="orch-toolbar" role="toolbar" aria-label={t('runsToolbar')}>
                       <span className="orch-search" />
                       {pickerSelects}
                     </div>
                   )}
                   {location.statuses.length > 0 && (
                     <p className="text-xs text-muted-foreground" data-run-statuses="">
-                      Only the {location.statuses.map((s) => statusLabel(s).toLowerCase()).join(' and ')} runs.{' '}
+                      {t('onlyStatuses', {
+                        statuses: format.list(location.statuses.map((s) => text(statusLabel(s)).toLowerCase())),
+                      })}{' '}
                       <button type="button" className="data-text-button" onClick={() => go({ statuses: [] })}>
-                        Show every run
+                        {t('showEveryRun')}
                       </button>
                     </p>
                   )}

@@ -8,9 +8,10 @@
  */
 import { useMemo, useState } from 'react';
 import { Activity, LayoutGrid, List, Table2 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
-import { createSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
+import { createSchema, type DatabaseSchema, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
@@ -25,10 +26,11 @@ export interface TypeRecord {
   service: string;
   count: number;
   lastAt: string | null;
-  /** "Registered" when its class is loaded, "Log only" when only the log knows it. */
-  origin: string;
+  /** `registered` when its class is loaded, `logOnly` when only the log knows it. */
+  origin: TypeOrigin;
 }
 
+export type TypeOrigin = 'registered' | 'logOnly';
 export type TypeKey = 'label' | 'domain' | 'service' | 'count' | 'lastAt' | 'origin';
 export type TypeViewType = 'table' | 'list' | 'gallery';
 
@@ -51,36 +53,53 @@ export function typeRecords(rows: EventTypeRow[]): TypeRecord[] {
     service: row.service,
     count: row.count,
     lastAt: row.last_at,
-    origin: row.registered ? 'Registered' : 'Log only',
+    origin: row.registered ? 'registered' : 'logOnly',
   }));
 }
 
 const numberKey = (value: number): string => String(value).padStart(16, '0');
 
-const PROPERTIES: PropertyDef<TypeRecord, TypeKey>[] = [
-  { key: 'label', label: 'Type', type: 'title', values: (r) => [r.label] },
-  { key: 'domain', label: 'Domain', type: 'select', values: (r) => [r.domain] },
-  { key: 'service', label: 'Service', type: 'select', values: (r) => [r.service] },
-  {
-    key: 'count',
-    label: 'Stored',
-    type: 'text',
-    values: (r) => [r.count.toLocaleString('en-US')],
-    sortValue: (r) => numberKey(r.count),
-  },
-  {
-    key: 'lastAt',
-    label: 'Last seen',
-    type: 'date',
-    values: (r) => (r.lastAt ? [r.lastAt] : []),
-    sortValue: (r) => r.lastAt ?? '',
-  },
-  { key: 'origin', label: 'Origin', type: 'select', values: (r) => [r.origin], options: ['Registered', 'Log only'] },
-];
+/** The Types database's words in the page's language (`activity.types.db`), and its numbers. */
+export interface TypesText {
+  property: (key: TypeKey) => string;
+  viewType: (type: TypeViewType) => string;
+  view: (name: 'table' | 'byService' | 'gallery') => string;
+  origin: (origin: TypeOrigin) => string;
+  number: (value: number) => string;
+}
 
-export const TYPES_SCHEMA = createSchema<TypeRecord, TypeKey>(PROPERTIES);
+export function typesSchema(text: TypesText): DatabaseSchema<TypeRecord, TypeKey> {
+  const label = text.property;
+  return createSchema<TypeRecord, TypeKey>([
+    { key: 'label', label: label('label'), type: 'title', values: (r) => [r.label] },
+    { key: 'domain', label: label('domain'), type: 'select', values: (r) => [r.domain] },
+    { key: 'service', label: label('service'), type: 'select', values: (r) => [r.service] },
+    {
+      key: 'count',
+      label: label('count'),
+      type: 'text',
+      values: (r) => [text.number(r.count)],
+      sortValue: (r) => numberKey(r.count),
+    },
+    {
+      key: 'lastAt',
+      label: label('lastAt'),
+      type: 'date',
+      values: (r) => (r.lastAt ? [r.lastAt] : []),
+      sortValue: (r) => r.lastAt ?? '',
+    },
+    {
+      key: 'origin',
+      label: label('origin'),
+      type: 'select',
+      values: (r) => [text.origin(r.origin)],
+      options: [text.origin('registered'), text.origin('logOnly')],
+    },
+  ]);
+}
 
-const VIEW_TYPE_LABELS: Record<TypeViewType, string> = { table: 'Table', list: 'List', gallery: 'Gallery' };
+const TYPE_KEYS: TypeKey[] = ['label', 'domain', 'service', 'count', 'lastAt', 'origin'];
+const VIEW_TYPE_LIST: TypeViewType[] = ['table', 'list', 'gallery'];
 
 const DEFAULT_VISIBLE: Record<TypeViewType, TypeKey[]> = {
   table: ['domain', 'service', 'count', 'lastAt'],
@@ -88,50 +107,82 @@ const DEFAULT_VISIBLE: Record<TypeViewType, TypeKey[]> = {
   gallery: ['service', 'count', 'lastAt'],
 };
 
-export const TYPE_VIEWS: DatabaseViewsOptions<TypeKey, TypeViewType> = {
-  storagePrefix: 'nexus.activity.types.views.v1',
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: PROPERTIES.map((p) => p.key),
-  titleKey: 'label',
-  createView: (type, name) => ({
-    name,
-    type,
-    visible: [...DEFAULT_VISIBLE[type]],
-    filters: [],
-    sort: { property: 'count', direction: 'desc' },
-    groupBy: null,
-  }),
-  defaultViews: () => [
-    TYPE_VIEWS.createView('table', 'Table'),
-    { ...TYPE_VIEWS.createView('list', 'By service'), groupBy: 'service' },
-    TYPE_VIEWS.createView('gallery', 'Gallery'),
-  ],
-};
+export function typeViews(text: TypesText): DatabaseViewsOptions<TypeKey, TypeViewType> {
+  const options: DatabaseViewsOptions<TypeKey, TypeViewType> = {
+    storagePrefix: 'nexus.activity.types.views.v1',
+    viewTypeLabels: Object.fromEntries(VIEW_TYPE_LIST.map((type) => [type, text.viewType(type)])) as Record<TypeViewType, string>,
+    propertyKeys: TYPE_KEYS,
+    titleKey: 'label',
+    createView: (type, name) => ({
+      name,
+      type,
+      visible: [...DEFAULT_VISIBLE[type]],
+      filters: [],
+      sort: { property: 'count', direction: 'desc' },
+      groupBy: null,
+    }),
+    defaultViews: () => [
+      options.createView('table', text.view('table')),
+      { ...options.createView('list', text.view('byService')), groupBy: 'service' },
+      options.createView('gallery', text.view('gallery')),
+    ],
+  };
+  return options;
+}
 
-const VIEW_TYPES: ViewTypeDef<TypeViewType>[] = [
-  { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'list', label: VIEW_TYPE_LABELS.list, icon: List },
-  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
-];
+const VIEW_TYPE_ICONS: Record<TypeViewType, ViewTypeDef<TypeViewType>['icon']> = { table: Table2, list: List, gallery: LayoutGrid };
+
+/** In a component: the Types database's words and numbers in the page's language. */
+export function useTypesText(): TypesText {
+  const t = useTranslations('activity.types.db');
+  const format = useFormatter();
+  return useMemo(
+    () => ({
+      property: (key) => t(`properties.${key}`),
+      viewType: (type) => t(`viewTypes.${type}`),
+      view: (name) => t(`views.${name}`),
+      origin: (origin) => t(`origins.${origin}`),
+      number: (value) => format.number(value),
+    }),
+    [t, format],
+  );
+}
 
 /** The rows a view shows: its filters, the search, its sort, then its grouping. */
-export function typeGroups(records: TypeRecord[], view: ViewConfig<TypeKey, TypeViewType>, search: string) {
-  const { applyFilters, applySearch, applySort, groupRecords } = TYPES_SCHEMA;
+export function typeGroups(
+  schema: DatabaseSchema<TypeRecord, TypeKey>,
+  records: TypeRecord[],
+  view: ViewConfig<TypeKey, TypeViewType>,
+  search: string,
+) {
+  const { applyFilters, applySearch, applySort, groupRecords } = schema;
   return groupRecords(
     applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort),
     view.groupBy,
   );
 }
 
-function TypeValue({ record, propertyKey, timeZone }: { record: TypeRecord; propertyKey: TypeKey; timeZone?: string }) {
+function TypeValue({
+  record,
+  propertyKey,
+  schema,
+  timeZone,
+}: {
+  record: TypeRecord;
+  propertyKey: TypeKey;
+  schema: DatabaseSchema<TypeRecord, TypeKey>;
+  timeZone?: string;
+}) {
+  const t = useTranslations('activity.types');
+  const tc = useTranslations('common');
   if (propertyKey === 'lastAt') {
     return record.lastAt ? (
       <time dateTime={record.lastAt}>{absoluteTime(record.lastAt, timeZone)}</time>
     ) : (
-      <span className="text-muted-foreground">Never</span>
+      <span className="text-muted-foreground">{tc('never')}</span>
     );
   }
-  const text = TYPES_SCHEMA.propertyText(record, propertyKey);
+  const text = schema.propertyText(record, propertyKey);
   return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
 }
 
@@ -147,24 +198,32 @@ export function ActivityTypesDatabase({
   /** Open a type: its events. */
   onOpen: (uri: string) => void;
 }) {
-  const api = useDatabaseViews(scope, TYPE_VIEWS);
+  const t = useTranslations('activity.types');
+  const text = useTypesText();
+  const schema = useMemo(() => typesSchema(text), [text]);
+  const views = useMemo(() => typeViews(text), [text]);
+  const viewTypes = useMemo<ViewTypeDef<TypeViewType>[]>(
+    () => VIEW_TYPE_LIST.map((type) => ({ type, label: text.viewType(type), icon: VIEW_TYPE_ICONS[type] })),
+    [text],
+  );
+  const api = useDatabaseViews(scope, views);
   const [search, setSearch] = useState('');
   const records = useMemo(() => typeRecords(types), [types]);
   const view = api.activeView;
-  const shown = useMemo(() => typeGroups(records, view, search), [records, view, search]);
+  const shown = useMemo(() => typeGroups(schema, records, view, search), [schema, records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
 
   return (
     <div className="activity-types" data-types="">
       <ViewBar
         api={api}
-        schema={TYPES_SCHEMA}
-        viewTypes={VIEW_TYPES}
+        schema={schema}
+        viewTypes={viewTypes}
         records={records}
         search={search}
         onSearchChange={setSearch}
         count={count}
-        countLabel={(n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'type' : 'types'}`}
+        countLabel={(n) => t('count', { count: n })}
         defaultFilterProperty="service"
         groupedTypes={[]}
         defaultGroupBy="service"
@@ -174,10 +233,10 @@ export function ActivityTypesDatabase({
       />
       {api.hydrated ? (
         count === 0 ? (
-          <p className="activity-list-meta p-4">No event type matches this view. Change the search or the filters.</p>
+          <p className="activity-list-meta p-4">{t('noMatch')}</p>
         ) : (
           <DatabaseBody
-            schema={TYPES_SCHEMA}
+            schema={schema}
             view={view}
             groups={shown}
             facetRecords={records}
@@ -191,11 +250,15 @@ export function ActivityTypesDatabase({
                 titleHint={record.uri}
                 badges={[<Badge key="service">{record.service}</Badge>]}
                 facts={[
-                  { id: 'count', label: 'Stored', value: record.count.toLocaleString('en-US') },
-                  { id: 'last', label: 'Last seen', value: <TypeValue record={record} propertyKey="lastAt" timeZone={timeZone} /> },
+                  { id: 'count', label: text.property('count'), value: text.number(record.count) },
+                  {
+                    id: 'last',
+                    label: text.property('lastAt'),
+                    value: <TypeValue record={record} propertyKey="lastAt" schema={schema} timeZone={timeZone} />,
+                  },
                 ]}
                 data-type={record.uri}
-                aria-label={`Open ${record.label}`}
+                aria-label={t('open', { name: record.label })}
                 role="button"
                 tabIndex={0}
                 onClick={() => onOpen(record.uri)}
@@ -207,7 +270,7 @@ export function ActivityTypesDatabase({
                 }}
               />
             )}
-            renderValue={(record, key) => <TypeValue record={record} propertyKey={key} timeZone={timeZone} />}
+            renderValue={(record, key) => <TypeValue record={record} propertyKey={key} schema={schema} timeZone={timeZone} />}
           />
         )
       ) : null}

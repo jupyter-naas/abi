@@ -3,6 +3,7 @@
 /** A collapsible, typed JSON tree. Understands the document service's tagged values. */
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { CopyButton } from '@/components/ui/copy-button';
 
 const ARRAY_PAGE = 100;
@@ -24,6 +25,7 @@ function tagged(value: unknown): { tag: string; value: unknown } | null {
 }
 
 function Scalar({ value }: { value: unknown }) {
+  const t = useTranslations('settings.platform.system.data.viewers.json');
   const [open, setOpen] = useState(false);
   if (value === null) return <span className="json-null">null</span>;
   if (typeof value === 'boolean') return <span className="json-boolean">{String(value)}</span>;
@@ -35,7 +37,7 @@ function Scalar({ value }: { value: unknown }) {
         &quot;{clipped ? value.slice(0, STRING_CLIP) : value}
         {clipped && (
           <button type="button" className="json-more" onClick={() => setOpen(true)}>
-            … {value.length - STRING_CLIP} more
+            … {t('moreChars', { count: value.length - STRING_CLIP })}
           </button>
         )}
         &quot;
@@ -46,12 +48,14 @@ function Scalar({ value }: { value: unknown }) {
 }
 
 function Summary({ value }: { value: object }) {
-  if (Array.isArray(value)) return <span className="json-summary">[{value.length} items]</span>;
-  const count = Object.keys(value).length;
-  return <span className="json-summary">{`{${count} ${count === 1 ? 'key' : 'keys'}}`}</span>;
+  const t = useTranslations('settings.platform.system.data.viewers.json');
+  if (Array.isArray(value)) return <span className="json-summary">[{t('items', { count: value.length })}]</span>;
+  return <span className="json-summary">{`{${t('keys', { count: Object.keys(value).length })}}`}</span>;
 }
 
 function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: number }) {
+  const t = useTranslations('settings.platform.system.data.viewers.json');
+  const tc = useTranslations('common');
   const settings = useContext(Settings);
   const [open, setOpen] = useState(depth < settings.depth);
   const [shown, setShown] = useState(ARRAY_PAGE);
@@ -77,7 +81,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
         {name}
         <Scalar value={value} />
         <span className="json-row-copy hover-reveal">
-          <CopyButton value={typeof value === 'string' ? value : JSON.stringify(value)} label="Copy value" />
+          <CopyButton value={typeof value === 'string' ? value : JSON.stringify(value)} label={t('copyValue')} />
         </span>
       </div>
     );
@@ -96,7 +100,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
           type="button"
           className="json-caret"
           aria-expanded={open}
-          aria-label={open ? 'Collapse' : 'Expand'}
+          aria-label={open ? tc('collapse') : tc('expand')}
           onClick={() => setOpen(!open)}
         >
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -110,7 +114,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
           </button>
         )}
         <span className="json-row-copy hover-reveal">
-          <CopyButton value={JSON.stringify(value, null, 2)} label="Copy as JSON" />
+          <CopyButton value={JSON.stringify(value, null, 2)} label={t('copyAsJson')} />
         </span>
       </div>
       {open && (
@@ -133,7 +137,7 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
             <div className="json-row">
               <span className="json-indent" style={{ width: (depth + 1) * 14 }} />
               <button type="button" className="json-more" onClick={() => setShown(shown + ARRAY_PAGE)}>
-                Show {Math.min(hidden, ARRAY_PAGE)} more of {hidden}
+                {t('showMore', { count: Math.min(hidden, ARRAY_PAGE), hidden })}
               </button>
             </div>
           )}
@@ -150,6 +154,8 @@ function Node({ name, value, depth }: { name: ReactNode; value: unknown; depth: 
 
 /** ``value`` as a tree, expanded ``depth`` levels; expand or collapse everything at once. */
 export function JsonTree({ value, depth = 2, toolbar = true }: { value: unknown; depth?: number; toolbar?: boolean }) {
+  const t = useTranslations('settings.platform.system.data.viewers.json');
+  const tc = useTranslations('common');
   const [mode, setMode] = useState<{ depth: number; version: number }>({ depth, version: 0 });
   return (
     <div className="json-tree">
@@ -160,17 +166,17 @@ export function JsonTree({ value, depth = 2, toolbar = true }: { value: unknown;
             className="data-text-button"
             onClick={() => setMode({ depth: Infinity, version: mode.version + 1 })}
           >
-            <ChevronsUpDown size={13} aria-hidden="true" /> Expand all
+            <ChevronsUpDown size={13} aria-hidden="true" /> {t('expandAll')}
           </button>
           <button
             type="button"
             className="data-text-button"
             onClick={() => setMode({ depth: 1, version: mode.version + 1 })}
           >
-            <ChevronsDownUp size={13} aria-hidden="true" /> Collapse
+            <ChevronsDownUp size={13} aria-hidden="true" /> {tc('collapse')}
           </button>
           <span className="data-spacer" />
-          <CopyButton value={JSON.stringify(value, null, 2)} label="Copy JSON" />
+          <CopyButton value={JSON.stringify(value, null, 2)} label={t('copyJson')} />
         </div>
       )}
       <Settings.Provider value={{ depth: mode.depth }}>

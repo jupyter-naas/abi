@@ -7,6 +7,9 @@ import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, RelativeTime, StatusPill } from '../data-ui';
 import { StatusView, phaseTone } from '../viewers/status-view';
+import { useTranslations } from 'next-intl';
+import { msg } from '@/i18n/message';
+import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 const ENVIRONMENTS = 'environments';
@@ -16,15 +19,17 @@ function isTemplate(entry: ResourceEntry): boolean {
 }
 
 function AgentReadiness({ ready }: { ready: boolean }) {
+  const t = useTranslations('settings.platform.system.data.services.codingEnvironment');
   return (
     <Badge variant={ready ? 'success' : 'neutral'}>
-      <Bot size={11} aria-hidden="true" /> {ready ? 'Agent ready' : 'Agent not ready'}
+      <Bot size={11} aria-hidden="true" /> {ready ? t('agentReady') : t('agentNotReady')}
     </Badge>
   );
 }
 
 function Owner({ name }: { name: string | undefined }) {
-  if (!name) return <span className="data-muted">No owner recorded</span>;
+  const t = useTranslations('settings.platform.system.data.services.codingEnvironment');
+  if (!name) return <span className="data-muted">{t('noOwner')}</span>;
   return (
     <span className="data-codenv-owner">
       <Avatar name={name} />
@@ -33,6 +38,11 @@ function Owner({ name }: { name: string | undefined }) {
       </span>
     </span>
   );
+}
+
+function ReadOnlyBadge() {
+  const t = useTranslations('settings.platform.system.data.browser');
+  return <Badge>{t('readOnly')}</Badge>;
 }
 
 function RootCard({ entry }: { entry: ResourceEntry }) {
@@ -58,6 +68,8 @@ function EnvironmentCard({ entry }: { entry: ResourceEntry }) {
 }
 
 function EnvironmentPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.codingEnvironment');
+  const tc = useTranslations('common');
   const view = (detail.view ?? {}) as { phase?: string; fields?: Record<string, unknown>; created_at?: string | null };
   const a = detail.entry.attributes;
   if (isTemplate(detail.entry)) return <StatusView fields={view.fields} />;
@@ -67,12 +79,12 @@ function EnvironmentPreview({ detail }: { detail: ResourceDetail }) {
         <AgentReadiness ready={a.ready === 'yes'} />
         {view.created_at && (
           <span className="data-muted">
-            Created <RelativeTime iso={view.created_at} />
+            {t.rich('createdAt', { time: () => <RelativeTime iso={view.created_at} /> })}
           </span>
         )}
       </div>
       <div className="data-codenv-owner-block">
-        <span className="data-section-title">Owner</span>
+        <span className="data-section-title">{tc('owner')}</span>
         <Owner name={a.owner} />
       </div>
       <StatusView fields={view.fields} />
@@ -82,56 +94,56 @@ function EnvironmentPreview({ detail }: { detail: ResourceDetail }) {
 
 export const codingEnvironmentView: ServiceView = {
   name: 'coding_environment',
-  label: 'Coding environments',
-  description: 'Developer workspaces provisioned on the orchestrator, across every user, and the templates they start from.',
+  label: navLabel('codingEnvironments'),
+  description: dm('services.codingEnvironment.description'),
   icon: TerminalSquare,
-  noun: { one: 'environment', many: 'environments' },
+  noun: noun('environment'),
   entryIcon: (entry) => {
     if (entry.kind === 'container') return entry.id === ENVIRONMENTS ? Monitor : LayoutTemplate;
     return isTemplate(entry) ? LayoutTemplate : Monitor;
   },
   nounFor: (entry) => {
-    if (entry.kind === 'container') return { one: 'group', many: 'groups' };
-    return isTemplate(entry) ? { one: 'template', many: 'templates' } : { one: 'environment', many: 'environments' };
+    if (entry.kind === 'container') return noun('group');
+    return isTemplate(entry) ? noun('template') : noun('environment');
   },
   level: (depth, parent) => {
     if (depth === 0) {
       return {
-        noun: { one: 'group', many: 'groups' },
+        noun: noun('group'),
         layout: 'cards',
         card: (entry) => <RootCard entry={entry} />,
       };
     }
     if (parent === ENVIRONMENTS) {
       return {
-        noun: { one: 'environment', many: 'environments' },
+        noun: noun('environment'),
         layout: 'cards',
         card: (entry) => <EnvironmentCard entry={entry} />,
         columns: [
           {
             id: 'template',
-            label: 'Template',
+            label: dm('services.codingEnvironment.template'),
             width: '1fr',
             render: (e) => <span className="data-mono">{e.attributes.template || '—'}</span>,
           },
-          { id: 'created', label: 'Created', width: '1fr', render: (e) => <RelativeTime iso={e.modified} /> },
+          { id: 'created', label: msg('common.created'), width: '1fr', render: (e) => <RelativeTime iso={e.modified} /> },
         ],
-        emptyTitle: 'No coding environment',
-        emptyText: 'Workspaces show up here once a user provisions one from a template.',
+        emptyTitle: dm('services.codingEnvironment.environmentsEmptyTitle'),
+        emptyText: dm('services.codingEnvironment.environmentsEmptyText'),
       };
     }
     return {
-      noun: { one: 'template', many: 'templates' },
+      noun: noun('template'),
       columns: [
         {
           id: 'version',
-          label: 'Active version',
+          label: dm('services.codingEnvironment.activeVersion'),
           width: 'minmax(140px, 0.5fr)',
           render: (e) => <span className="data-mono">{e.attributes.active_version}</span>,
         },
       ],
-      emptyTitle: 'No template',
-      emptyText: 'The orchestrator offers no template to provision workspaces from.',
+      emptyTitle: dm('services.codingEnvironment.templatesEmptyTitle'),
+      emptyText: dm('services.codingEnvironment.templatesEmptyText'),
     };
   },
   summary: (entry) => (isTemplate(entry) ? undefined : entry.attributes.summary),
@@ -139,20 +151,24 @@ export const codingEnvironmentView: ServiceView = {
     entry.kind === 'item' && !isTemplate(entry) ? (
       <StatusPill
         tone={phaseTone(entry.attributes.phase)}
-        label={entry.attributes.phase ?? 'unknown'}
+        label={entry.attributes.phase ?? msg('common.unknown')}
         pulse={phaseTone(entry.attributes.phase) === 'info'}
       />
     ) : isTemplate(entry) ? (
-      <Badge>Read-only</Badge>
+      <ReadOnlyBadge />
     ) : null,
   facts: (detail) =>
     isTemplate(detail.entry)
-      ? [{ label: 'Active version', value: <span className="data-mono">{detail.entry.attributes.active_version}</span> }]
+      ? [
+          {
+            label: dm('services.codingEnvironment.activeVersion'),
+            value: <span className="data-mono">{detail.entry.attributes.active_version}</span>,
+          },
+        ]
       : [
-          { label: 'Template', value: detail.entry.attributes.template || '—' },
-          { label: 'Created', value: <RelativeTime iso={detail.entry.modified} /> },
+          { label: dm('services.codingEnvironment.template'), value: detail.entry.attributes.template || '—' },
+          { label: msg('common.created'), value: <RelativeTime iso={detail.entry.modified} /> },
         ],
   preview: (detail) => (detail.view?.type === 'status' ? <EnvironmentPreview detail={detail} /> : null),
-  deleteWarning: () =>
-    'This destroys the workspace on the orchestrator: its disk, running processes and any work not pushed from it are lost.',
+  deleteWarning: () => dm('services.codingEnvironment.deleteWarning'),
 };

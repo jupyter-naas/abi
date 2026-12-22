@@ -7,22 +7,27 @@ import { clampSlideIndex, parseSlidesOutline } from '@/components/slides/slides-
 import { openSlidesAgentPane } from '@/lib/create-slides-project';
 import { patchSlidesProject } from '@/lib/slides-project-actions';
 import { SLIDES_DECK_UPDATED_EVENT, useSlidesStore, type SlidesSidebarView } from '@/stores/slides';
+import { msg } from '@/i18n/message';
 import { OfficeSection, type OfficeSectionConfig } from './office-section';
 
 export const SLIDES_SECTION: OfficeSectionConfig<SlidesSidebarView> = {
   kind: SLIDES_KIND,
   useStore: useSlidesStore,
   updatedEvent: SLIDES_DECK_UPDATED_EVENT,
-  label: 'Slides',
-  description: 'Presentations in this workspace',
+  label: msg('shell.sidebar.office.slides.label'),
+  description: msg('shell.sidebar.office.slides.description'),
+  search: {
+    label: msg('shell.sidebar.office.slides.searchLabel'),
+    placeholder: msg('shell.sidebar.office.slides.searchPlaceholder'),
+  },
   views: {
-    tree: { id: 'decks', label: 'Decks' },
+    tree: { id: 'decks', label: msg('shell.sidebar.office.slides.treeView') },
     detail: {
       id: 'filmstrip',
-      label: 'Filmstrip',
+      label: msg('shell.sidebar.office.slides.detailView'),
       icon: <LayoutGrid size={14} />,
-      loading: 'Loading slides…',
-      empty: 'Open a deck to see slides.',
+      loading: msg('shell.sidebar.office.slides.detailLoading'),
+      empty: msg('shell.sidebar.office.slides.detailEmpty'),
     },
   },
   patch: patchSlidesProject,

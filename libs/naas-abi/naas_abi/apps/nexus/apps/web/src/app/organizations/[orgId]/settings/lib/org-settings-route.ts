@@ -1,4 +1,4 @@
-import { orgSettingsNav } from './nav';
+import { orgSettingsNav, type OrgSettingsSlug } from './nav';
 
 export interface OrgSettingsRoute {
   /** On an organization settings route at all. */
@@ -9,13 +9,11 @@ export interface OrgSettingsRoute {
   isDetail: boolean;
   /** Section slug from the URL, or null for the settings index. */
   section: string | null;
-  /** Human label for the active section, if any. */
-  sectionLabel: string | null;
+  /** The open section, when it is one of Organization settings' (`OrgSettingsSlug`). */
+  knownSection: OrgSettingsSlug | null;
 }
 
-const navBySlug = Object.fromEntries(
-  orgSettingsNav.map((item) => [item.slug, item.label])
-);
+const SLUGS: ReadonlySet<string> = new Set(orgSettingsNav.map((item) => item.slug));
 
 const ORG_SETTINGS_SEGMENT =
   /^\/organizations\/([^/?#]+)\/settings(?:\/([^/?#]+))?(?:[/?#]|$)/;
@@ -29,7 +27,7 @@ export function parseOrgSettingsRoute(
       orgId: null,
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      knownSection: null,
     };
   }
 
@@ -40,7 +38,7 @@ export function parseOrgSettingsRoute(
       orgId: null,
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      knownSection: null,
     };
   }
 
@@ -51,6 +49,6 @@ export function parseOrgSettingsRoute(
     orgId,
     isDetail: section !== null,
     section,
-    sectionLabel: section ? navBySlug[section] ?? null : null,
+    knownSection: section && SLUGS.has(section) ? (section as OrgSettingsSlug) : null,
   };
 }

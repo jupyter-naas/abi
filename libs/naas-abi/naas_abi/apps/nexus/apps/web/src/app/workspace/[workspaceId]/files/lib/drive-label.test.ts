@@ -1,3 +1,4 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { FileView } from '@/lib/file-views';
@@ -50,12 +51,13 @@ describe('the views of the file system', () => {
   });
 
   it('are labelled by view, never as a drive, and Organization Files not by the organization', () => {
-    expect(viewLabel(ALL_VIEWS)).toBe('All Views');
-    expect(viewLabel('my-files')).toBe('My Files');
-    expect(viewLabel('workspace-files')).toBe('Workspace Files');
-    expect(viewLabel('organization-files')).toBe('Organization Files');
-    expect(viewLabel('platform-files')).toBe('Platform Files');
-    expect(viewLabel('system-files')).toBe('System Files');
+    const name = (source: string) => testText()(viewLabel(source));
+    expect(name(ALL_VIEWS)).toBe('All Views');
+    expect(name('my-files')).toBe('My Files');
+    expect(name('workspace-files')).toBe('Workspace Files');
+    expect(name('organization-files')).toBe('Organization Files');
+    expect(name('platform-files')).toBe('Platform Files');
+    expect(name('system-files')).toBe('System Files');
   });
 
   it('are rooted where the storage keeps them', () => {
@@ -112,7 +114,7 @@ describe('old sources (deep links, starred items) open the right view', () => {
 
 describe('the Drive and View dropdowns', () => {
   it('offer All Drives, then File System', () => {
-    expect(FILES_DRIVES.map((d) => d.label)).toEqual(['All Drives', 'File System']);
+    expect(FILES_DRIVES.map((d) => testText()(d.label))).toEqual(['All Drives', 'File System']);
   });
 
   it('list the same views under All Drives and File System (one drive today)', () => {
@@ -122,7 +124,7 @@ describe('the Drive and View dropdowns', () => {
   });
 
   it('offer All Views first, then only the views the caller may open, in order', () => {
-    expect(viewChoices(VIEWS, 'all')).toEqual([
+    expect(viewChoices(VIEWS, 'all').map((c) => ({ value: c.value, label: testText()(c.label) }))).toEqual([
       { value: 'all', label: 'All Views' },
       { value: 'my-files', label: 'My Files' },
       { value: 'workspace-files', label: 'Workspace Files' },
@@ -136,7 +138,7 @@ describe('the Drive and View dropdowns', () => {
 
 describe('All Views', () => {
   it('is one folder per view the caller may open, each opening into its view', () => {
-    expect(viewFolders(VIEWS, 'all')).toEqual([
+    expect(viewFolders(VIEWS, 'all').map((f) => ({ source: f.source, label: testText()(f.label) }))).toEqual([
       { source: 'my-files', label: 'My Files' },
       { source: 'workspace-files', label: 'Workspace Files' },
       { source: 'organization-files', label: 'Organization Files' },

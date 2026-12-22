@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { LayoutGrid, Search } from 'lucide-react';
 import { ALL_VIEW_LIMIT } from '@/components/search/scope-views';
 import { TopicIcon } from '@/components/search/topic-icon';
@@ -22,6 +24,9 @@ import { getWorkspacePath } from './utils';
  * Counts are the current query's hits in the All view.
  */
 export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.search');
+  const tc = useTranslations('common');
+  const text = useText();
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
   const route = readSearchRoute(useSearchParams());
@@ -47,16 +52,16 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
     <CollapsibleSection
       id="search"
       icon={<Search size={18} />}
-      label="Search"
-      description="Search people, organizations and more"
+      label={t('title')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/search')}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
       <Link href={href(null)} aria-current={active === null ? 'page' : undefined} className="shell-sidebar-home">
         <LayoutGrid size={14} aria-hidden="true" />
-        <span>All topics</span>
-        <span className="text-micro text-muted-foreground">{onCount}/{scopes.length} on</span>
+        <span>{t('allTopics')}</span>
+        <span className="text-micro text-muted-foreground">{t('onCount', { on: onCount, total: scopes.length })}</span>
       </Link>
 
       {scopeGroups(scopes).map(group => {
@@ -64,7 +69,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
         return (
           <div key={group.id} className="shell-sidebar-home-gutter mb-2 space-y-0.5">
             <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-muted-foreground">
-              <span>{group.label}</span>
+              <span>{text(group.label)}</span>
               {(group.id === 'web' ? webEngines.length : group.scopes.length) > 1 && (
                 <button type="button" className="text-micro hover:text-foreground"
                   onClick={() => {
@@ -72,7 +77,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
                     webEngines.filter(e => e.enabled === allOn).forEach(e => toggleSource(e.id));
                     invalidate(WEB_SCOPE);
                   }}>
-                  {allOn ? 'None' : 'All'}
+                  {allOn ? tc('none') : tc('all')}
                 </button>
               )}
             </div>
@@ -92,13 +97,13 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
               return (
                 <div key={scope.id}>
                   <div className={rowClass(active === scope.id)}>
-                    <Link href={href(scope.id)} aria-current={active === scope.id ? 'page' : undefined} title={scope.description}
+                    <Link href={href(scope.id)} aria-current={active === scope.id ? 'page' : undefined} title={text(scope.description)}
                       className={cn('flex min-w-0 flex-1 items-center gap-2', !on && 'text-muted-foreground')}>
                       <TopicIcon name={scope.icon} className="flex-shrink-0" />
-                      <span className="flex-1 truncate">{scope.label}</span>
+                      <span className="flex-1 truncate">{text(scope.label)}</span>
                       {hits !== null && <span className="text-micro text-muted-foreground">{hits}</span>}
                     </Link>
-                    <ScopeSwitch label={scope.label} on={on} onChange={() => setScopeOn(scope.id, !on)} />
+                    <ScopeSwitch label={text(scope.label)} on={on} onChange={() => setScopeOn(scope.id, !on)} />
                   </div>
                 </div>
               );
@@ -120,13 +125,14 @@ function rowClass(isActive: boolean) {
 
 /** Includes a scope in the "All" view. Square, like the search chips. */
 function ScopeSwitch({ label, on, onChange }: { label: string; on: boolean; onChange: () => void }) {
+  const t = useTranslations('shell.sidebar.search');
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={`Search ${label}`}
-      title={on ? `Searched in All — click to leave ${label} out` : `Left out of All — click to search ${label}`}
+      aria-label={t('scopeSwitch', { name: label })}
+      title={on ? t('scopeOnTitle', { name: label }) : t('scopeOffTitle', { name: label })}
       onClick={onChange}
       className={cn('relative h-[14px] w-[25px] flex-shrink-0 rounded-none transition-colors', on ? 'bg-workspace-accent' : 'bg-muted-foreground/30')}
     >

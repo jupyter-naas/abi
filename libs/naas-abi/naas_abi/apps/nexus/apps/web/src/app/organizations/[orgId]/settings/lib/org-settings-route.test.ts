@@ -9,7 +9,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      knownSection: null,
     });
   });
 
@@ -19,7 +19,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: true,
       section: 'branding',
-      sectionLabel: 'Branding',
+      knownSection: 'branding',
     });
   });
 
@@ -29,7 +29,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'abc',
       isDetail: true,
       section: 'general',
-      sectionLabel: 'General',
+      knownSection: 'general',
     });
   });
 
@@ -39,7 +39,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: true,
       section: 'users',
-      sectionLabel: 'Users',
+      knownSection: 'users',
     });
   });
 
@@ -51,7 +51,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: true,
       section: 'users',
-      sectionLabel: 'Users',
+      knownSection: 'users',
     });
   });
 
@@ -61,15 +61,15 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: true,
       section: 'policies',
-      sectionLabel: 'Policies',
+      knownSection: 'policies',
     });
     expect(parseOrgSettingsRoute('/organizations/org-1/settings/policies/builtin.owner')).toMatchObject({
       section: 'policies',
-      sectionLabel: 'Policies',
+      knownSection: 'policies',
     });
     expect(parseOrgSettingsRoute('/organizations/org-1/settings/groups/grp_1')).toMatchObject({
       section: 'groups',
-      sectionLabel: 'Groups',
+      knownSection: 'groups',
     });
   });
 
@@ -79,7 +79,7 @@ describe('parseOrgSettingsRoute', () => {
       orgId: 'org-1',
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      knownSection: null,
     });
   });
 
@@ -88,20 +88,14 @@ describe('parseOrgSettingsRoute', () => {
       'billing'
     );
     expect(
-      parseOrgSettingsRoute('/organizations/org-1/settings/workspaces#list').sectionLabel
-    ).toBe('Workspaces');
+      parseOrgSettingsRoute('/organizations/org-1/settings/workspaces#list').knownSection
+    ).toBe('workspaces');
   });
 
   it('still labels hidden sections for deep links', () => {
-    expect(parseOrgSettingsRoute('/organizations/org-1/settings/domains').sectionLabel).toBe(
-      'Domains'
-    );
-    expect(parseOrgSettingsRoute('/organizations/org-1/settings/services').sectionLabel).toBe(
-      'Services'
-    );
-    expect(parseOrgSettingsRoute('/organizations/org-1/settings/billing').sectionLabel).toBe(
-      'Billing'
-    );
+    expect(parseOrgSettingsRoute('/organizations/org-1/settings/domains').knownSection).toBe('domains');
+    expect(parseOrgSettingsRoute('/organizations/org-1/settings/services').knownSection).toBe('services');
+    expect(parseOrgSettingsRoute('/organizations/org-1/settings/billing').knownSection).toBe('billing');
   });
 
   it('does not claim the organizations picker or tenant portal', () => {

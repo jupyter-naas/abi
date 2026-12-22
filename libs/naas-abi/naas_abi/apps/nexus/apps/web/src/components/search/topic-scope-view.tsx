@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Contact, List } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { searchHref, type SearchRoute, type SearchTopic, type TopicDetail, type TopicResultItem } from '@/lib/search-topics';
-import { topicsApi } from '@/lib/search-topics-api';
+import { TopicApiError, topicsApi } from '@/lib/search-topics-api';
 import { useSearchScopesStore } from '@/stores/search-scopes';
 import { TopicDetailView } from './topic-detail';
 import { TopicIcon } from './topic-icon';
@@ -28,6 +30,15 @@ export function TopicScopeView({ workspaceId, topic, route, canEdit, highlight =
   highlight?: string;
   onTab: (tab: SearchRoute['tab']) => void;
 }) {
+  const t = useTranslations('search.topic');
+  const tc = useTranslations('common');
+  const text = useText();
+  /** What to say of a failed request: the API's detail, else the catalog's message. */
+  const failure = useCallback(
+    (error: unknown, fallback: Message) =>
+      error instanceof TopicApiError ? text(error.text) : error instanceof Error ? error.message : text(fallback),
+    [text],
+  );
   const [results, setResults] = useState<{ items: TopicResultItem[]; hasMore: boolean; total: number | null; sparql: string; error: string | null; loading: boolean }>(
     { items: [], hasMore: false, total: null, sparql: '', error: null, loading: false },
   );
@@ -50,9 +61,9 @@ export function TopicScopeView({ workspaceId, topic, route, canEdit, highlight =
       }));
     } catch (error) {
       if (seq !== resultsSeq.current) return;
-      setResults(r => ({ ...r, loading: false, error: error instanceof Error ? error.message : 'Search failed' }));
+      setResults(r => ({ ...r, loading: false, error: failure(error, msg('search.scopeViews.failed')) }));
     }
-  }, [workspaceId, topic, route.q]);
+  }, [workspaceId, topic, route.q, failure]);
   useEffect(() => { void fetchResults(0); }, [fetchResults, nonce]);
 
   const [detail, setDetail] = useState<{ data: TopicDetail | null; loading: boolean; error: string | null }>({ data: null, loading: false, error: null });
@@ -62,21 +73,21 @@ export function TopicScopeView({ workspaceId, topic, route, canEdit, highlight =
     setDetail(d => ({ data: d.data?.uri === route.item ? d.data : null, loading: true, error: null }));
     topicsApi.detail(workspaceId, topic.id, route.item)
       .then(data => { if (!cancelled) setDetail({ data, loading: false, error: null }); })
-      .catch(error => { if (!cancelled) setDetail({ data: null, loading: false, error: error instanceof Error ? error.message : 'Could not load details' }); });
+      .catch(error => { if (!cancelled) setDetail({ data: null, loading: false, error: failure(error, msg('search.topic.detailFailed')) }); });
     return () => { cancelled = true; };
-  }, [workspaceId, topic, route.item, nonce]);
+  }, [workspaceId, topic, route.item, nonce, failure]);
 
   const hrefFor = (uri: string) => searchHref(workspaceId, { ...route, scope: topic.id, item: uri, tab: 'details' });
   const linkFor = (topicId: string, uri: string) => searchHref(workspaceId, { scope: topicId, item: uri, tab: 'details' });
   // Back to the list keeps the opened individual, so its tab still holds it.
   const backHref = searchHref(workspaceId, { ...route, scope: topic.id, tab: 'results' });
-  const detailLabel = topic.detail_label || 'Details';
+  const detailLabel = topic.detail_label || tc('details');
 
   return (
     <>
       <div className="flex items-center gap-1 border-b text-sm" role="tablist">
-        <SubTab active={route.tab === 'results'} onClick={() => onTab('results')}><List size={14} /> Results</SubTab>
-        <SubTab active={route.tab === 'ontology'} onClick={() => onTab('ontology')}><BookOpen size={14} /> Ontology</SubTab>
+        <SubTab active={route.tab === 'results'} onClick={() => onTab('results')}><List size={14} /> {t('results')}</SubTab>
+        <SubTab active={route.tab === 'ontology'} onClick={() => onTab('ontology')}><BookOpen size={14} /> {tc('ontology')}</SubTab>
         <SubTab active={route.tab === 'details'} onClick={() => onTab('details')}><Contact size={14} /> {detailLabel}</SubTab>
       </div>
 
@@ -88,7 +99,7 @@ export function TopicScopeView({ workspaceId, topic, route, canEdit, highlight =
         ) : (
           <div className="flex min-h-48 flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
             <TopicIcon name={topic.icon} size={28} className="mb-2 opacity-50" />
-            Open a {topic.label.toLowerCase()} from the results to see its {detailLabel.toLowerCase()} here.
+            {t('openHint', { noun: topic.label.toLowerCase(), detail: detailLabel.toLowerCase() })}
           </div>
         )
       ) : (

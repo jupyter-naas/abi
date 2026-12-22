@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   CalendarDays,
   CircleDot,
@@ -77,6 +78,12 @@ export function TaskCreateDialog({
   const [content, setContent] = useState('');
   const [githubIssue, setGithubIssue] = useState('');
   const [saving, setSaving] = useState(false);
+  const t = useTranslations('tasks.create');
+  const tDrawer = useTranslations('tasks.drawer');
+  const tProperties = useTranslations('tasks.properties');
+  const tScopes = useTranslations('tasks.scopes');
+  const tSidebar = useTranslations('shell.sidebar.tasks');
+  const tc = useTranslations('common');
 
   const toggleAssignee = (userId: string) =>
     setAssignees((prev) => (prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]));
@@ -107,7 +114,7 @@ export function TaskCreateDialog({
   return (
     <Dialog
       size="lg"
-      aria-label="New task"
+      aria-label={tSidebar('newTask')}
       className="tasks-dialog"
       title={
         <input
@@ -116,8 +123,8 @@ export function TaskCreateDialog({
           className="tasks-drawer-title w-full"
           value={title}
           maxLength={300}
-          aria-label="Title"
-          placeholder="Task title"
+          aria-label={tc('title')}
+          placeholder={t('titlePlaceholder')}
           onChange={(e) => setTitle(e.target.value)}
         />
       }
@@ -126,10 +133,10 @@ export function TaskCreateDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button type="submit" form={FORM_ID} disabled={saving || !title.trim() || !isGithubIssueUrl(githubIssue)}>
-            Create task
+            {t('submit')}
           </Button>
         </>
       }
@@ -144,7 +151,7 @@ export function TaskCreateDialog({
       >
         {/* Every property a person sets; workspace and audit fields are set by the server. */}
         <div className="tasks-drawer-fields tasks-create-props">
-          <PropLabel icon={CircleDot} htmlFor="tasks-new-stage">Stage</PropLabel>
+          <PropLabel icon={CircleDot} htmlFor="tasks-new-stage">{tProperties('stage')}</PropLabel>
           <select
             id="tasks-new-stage"
             className="tasks-drawer-select"
@@ -156,7 +163,7 @@ export function TaskCreateDialog({
             ))}
           </select>
 
-          <PropLabel icon={Users}>Assignees</PropLabel>
+          <PropLabel icon={Users}>{tProperties('assignees')}</PropLabel>
           <div className="tasks-drawer-chips">
             {assignees.map((id) => (
               <span key={id} className="tasks-drawer-chip">
@@ -165,7 +172,7 @@ export function TaskCreateDialog({
                 <button
                   type="button"
                   className="tasks-drawer-chip-remove"
-                  title={`Unassign ${memberName(id)}`}
+                  title={tDrawer('unassign', { name: memberName(id) })}
                   onClick={() => toggleAssignee(id)}
                 >
                   <X size={11} />
@@ -176,13 +183,13 @@ export function TaskCreateDialog({
               width="w-72"
               trigger={({ toggle }) => (
                 <button type="button" className="tasks-column-add tasks-column-add-inline" onClick={toggle}>
-                  <Plus size={12} /> Assign
+                  <Plus size={12} /> {tDrawer('assign')}
                 </button>
               )}
             >
               <div className="space-y-0.5">
                 {members.length === 0 && (
-                  <p className="px-2 py-1 text-xs text-muted-foreground">No workspace members found.</p>
+                  <p className="px-2 py-1 text-xs text-muted-foreground">{tDrawer('noMembers')}</p>
                 )}
                 {members.map((member) => (
                   <button
@@ -202,28 +209,28 @@ export function TaskCreateDialog({
             </Popover>
           </div>
 
-          <PropLabel icon={Flag} htmlFor="tasks-new-priority">Priority</PropLabel>
+          <PropLabel icon={Flag} htmlFor="tasks-new-priority">{tProperties('priority')}</PropLabel>
           <select
             id="tasks-new-priority"
             className="tasks-drawer-select"
             value={priority}
             onChange={(e) => setPriority(e.target.value)}
           >
-            <option value="">No priority</option>
+            <option value="">{tSidebar('noPriority')}</option>
             {settings.priorities.map((p) => (
               <option key={p.key} value={p.key}>{p.label}</option>
             ))}
           </select>
 
-          <PropLabel icon={Tag}>Labels</PropLabel>
+          <PropLabel icon={Tag}>{tProperties('labels')}</PropLabel>
           <ChipEditor
             values={taskLabels}
             suggestions={Array.from(new Set([...settings.suggested_labels, ...labels]))}
-            placeholder="Add a label"
+            placeholder={tDrawer('addLabel')}
             onChange={setTaskLabels}
           />
 
-          <PropLabel icon={CalendarDays} htmlFor="tasks-new-due">Due date</PropLabel>
+          <PropLabel icon={CalendarDays} htmlFor="tasks-new-due">{tProperties('due_date')}</PropLabel>
           <input
             id="tasks-new-due"
             type="date"
@@ -232,17 +239,17 @@ export function TaskCreateDialog({
             onChange={(e) => setDueDate(e.target.value)}
           />
 
-          <PropLabel icon={CircleDot} htmlFor="tasks-new-github">GitHub issue</PropLabel>
+          <PropLabel icon={CircleDot} htmlFor="tasks-new-github">{tProperties('github_issue')}</PropLabel>
           <GithubIssueInput id="tasks-new-github" value={githubIssue} onChange={setGithubIssue} />
 
-          <PropLabel icon={Repeat} htmlFor="tasks-new-iteration">Iteration</PropLabel>
+          <PropLabel icon={Repeat} htmlFor="tasks-new-iteration">{tProperties('iteration')}</PropLabel>
           <select
             id="tasks-new-iteration"
             className="tasks-drawer-select"
             value={iteration}
             onChange={(e) => setIteration(e.target.value)}
           >
-            <option value="">Backlog</option>
+            <option value="">{tScopes('backlog')}</option>
             {scopeIterationLabel && <option value={SCOPE_ITERATION}>{scopeIterationLabel}</option>}
             {[...iterations].reverse().map((it) => (
               <option key={it.id} value={it.id}>
@@ -253,12 +260,12 @@ export function TaskCreateDialog({
         </div>
 
         <div>
-          <p className="tasks-drawer-section-title">Content</p>
+          <p className="tasks-drawer-section-title">{tc('content')}</p>
           <MarkdownEditor
             value={content}
             maxLength={20000}
-            ariaLabel="Content"
-            placeholder="Context, acceptance criteria, links… Markdown supported."
+            ariaLabel={tc('content')}
+            placeholder={tDrawer('contentPlaceholder')}
             onChange={setContent}
           />
         </div>

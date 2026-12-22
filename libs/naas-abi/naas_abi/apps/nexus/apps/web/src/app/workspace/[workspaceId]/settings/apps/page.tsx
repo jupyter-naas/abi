@@ -2,6 +2,8 @@
 
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { useState, useEffect, useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { useParams, useSearchParams } from 'next/navigation';
 import { AppWindow, Globe, Tag, ExternalLink } from 'lucide-react';
 import { useAppsStore, type AppItem } from '@/stores/apps';
@@ -27,12 +29,13 @@ import { useModuleItems } from '@/components/settings/use-module-items';
 import { WorkspacePolicyPicker } from '@/components/settings/settings-policy-picker';
 import type { OfferKind } from '@/lib/access-model/workspace-offer';
 import {
-  APP_COLUMNS,
-  APP_EXPORT_HEADERS,
+  APP_COLUMN_IDS,
+  APP_EXPORT_COLUMNS,
   appCellValues,
   appExportRow,
   appRows,
   appSearchTexts,
+  type AppEnabledText,
   appSource,
 } from './apps-model';
 
@@ -78,6 +81,9 @@ function AppLogo({ app }: { app: AppItem }) {
  * enabled or disabled together.
  */
 export default function AppsSettingsPage() {
+  const t = useTranslations('settings.workspace.apps');
+  const tc = useTranslations('common');
+  const pages = useWorkspaceSettingsText();
   const params = useParams();
   const workspaceId = params?.workspaceId as string | undefined;
   const [mounted, setMounted] = useState(false);
@@ -104,10 +110,18 @@ export default function AppsSettingsPage() {
   }, [workspaceId, fetchApps]);
 
   const rows = useMemo(() => appRows(apps, catalog.items), [apps, catalog.items]);
+  const columns = useMemo(
+    () => APP_COLUMN_IDS.map((id) => ({ id, label: id === 'enabled' ? tc('enabled') : t(`columns.${id}`) })),
+    [t, tc]
+  );
+  const enabled = useMemo<AppEnabledText>(
+    () => (item) => (!item || item.offered ? tc('enabled') : tc('disabled')),
+    [tc]
+  );
   const table = useSettingsTable({
     rows,
-    columns: APP_COLUMNS,
-    cellValues: appCellValues,
+    columns,
+    cellValues: (row, column) => appCellValues(row, column, enabled),
     searchTexts: appSearchTexts,
     initialSort: 'app',
   });
@@ -122,18 +136,27 @@ export default function AppsSettingsPage() {
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(APP_EXPORT_HEADERS, shown.map(appExportRow), format, `apps_${date}`, 'Apps');
+    const headers = APP_EXPORT_COLUMNS.map((id) =>
+      id === 'description' || id === 'enabled' ? tc(id) : t(`columns.${id}`)
+    );
+    downloadTableExport(
+      headers,
+      shown.map((row) => appExportRow(row, enabled)),
+      format,
+      `apps_${date}`,
+      pages.item('apps')
+    );
   };
 
   if (!mounted) {
-    return <Loading label="Loading apps…" />;
+    return <Loading label={t('loading')} />;
   }
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Apps"
-        badge={`${rows.length} ${rows.length === 1 ? 'app' : 'apps'}`}
+        title={pages.item('apps')}
+        badge={t('count', { count: rows.length })}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/apps']}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
@@ -143,32 +166,32 @@ export default function AppsSettingsPage() {
       <ModuleItemsStatus state={catalog} />
 
       {loading && rows.length === 0 ? (
-        <Loading label="Loading apps…" />
+        <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
         <EmptyState framed
           icon={<AppWindow size={40} className="opacity-40" />}
-          title="No apps in this workspace"
-          description="No module of this workspace has an app you may open. Policies, in Access › Policies, decide who opens which app."
+          title={t('empty.title')}
+          description={t('empty.description')}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search apps..."
+            searchPlaceholder={t('search')}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
-          <EnableBulkBar state={catalog} selection={selection} noun="app" />
+          <EnableBulkBar state={catalog} selection={selection} noun={t('noun')} plural={t('plural')} />
 
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
               <SettingsTableHead
                 table={table}
-                leading={<SelectAllCell selection={selection} keys={selectable} noun="app" disabled={locked} />}
+                leading={<SelectAllCell selection={selection} keys={selectable} noun={t('noun')} disabled={locked} />}
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={APP_COLUMNS.length + 1} noun="apps" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={APP_COLUMN_IDS.length + 1} noun={t('plural')} />}
                 {table.paged.pageRows.map((app) => (
                   <tr key={app.key ?? app.app_id} data-app={app.key ?? app.app_id}>
                     <SelectRowCell
@@ -189,7 +212,7 @@ export default function AppsSettingsPage() {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-muted-foreground hover:text-foreground"
-                                title="Open in new tab"
+                                title={tc('openInNewTab')}
                               >
                                 <ExternalLink size={12} />
                               </a>

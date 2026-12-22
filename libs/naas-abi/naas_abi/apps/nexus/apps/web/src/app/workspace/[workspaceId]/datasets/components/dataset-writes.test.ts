@@ -3,6 +3,14 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { DatasetInfo } from '@/components/datasets/datasets-types';
+import { testText } from '@/i18n/testing';
+import type { Message } from '@/i18n/message';
+
+/** A message as an English page shows it. */
+const en = (message: Message | null | undefined) =>
+  message ? testText()(message) : message;
+const enAll = (problems: Partial<Record<string, Message>>) =>
+  Object.fromEntries(Object.entries(problems).map(([key, value]) => [key, en(value)]));
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), pathname: '/workspace/ws-1/datasets/sales/orders' }));
 vi.mock('next/navigation', () => ({
@@ -98,8 +106,9 @@ describe('the File menu', () => {
     const open = vi.fn();
     const ids = (entries: ReturnType<typeof fileMenuWriteEntries>) =>
       entries.filter((e) => e.kind !== 'separator').map((e) => e.id);
-    expect(ids(fileMenuWriteEntries({ canWrite: true, namespace: 'sales', name: null, open }))).toEqual(['new-table']);
-    expect(fileMenuWriteEntries({ canWrite: false, namespace: 'sales', name: 'orders', open })).toEqual([]);
+    const label = (id: string) => id;
+    expect(ids(fileMenuWriteEntries({ canWrite: true, namespace: 'sales', name: null, open, label }))).toEqual(['new-table']);
+    expect(fileMenuWriteEntries({ canWrite: false, namespace: 'sales', name: 'orders', open, label })).toEqual([]);
   });
 
   it('opens the delete confirm with the row count', async () => {
@@ -116,8 +125,8 @@ describe('the File menu', () => {
 
 describe('the delete message', () => {
   it('says how many rows go, or all of them when unknown', () => {
-    expect(deleteTableMessage('orders', 1)).toBe('Drops orders and its 1 row. Jobs and queries reading it fail afterwards.');
-    expect(deleteTableMessage('orders', null)).toBe(
+    expect(en(deleteTableMessage('orders', 1))).toBe('Drops orders and its 1 row. Jobs and queries reading it fail afterwards.');
+    expect(en(deleteTableMessage('orders', null))).toBe(
       'Drops orders and all its rows. Jobs and queries reading it fail afterwards.',
     );
   });
@@ -128,23 +137,23 @@ describe('CSV checks', () => {
 
   it('names what stops a new table', () => {
     expect(newTableProblems({ namespace: 'sales', name: 'invoices', csv: 'id,name\n1,a\n' }, tables)).toEqual({});
-    expect(newTableProblems({ namespace: '', name: '9x', csv: '' }, tables)).toEqual({
+    expect(enAll(newTableProblems({ namespace: '', name: '9x', csv: '' }, tables))).toEqual({
       namespace: 'Name the namespace.',
       name: 'Letters, digits and "_", starting with a letter.',
       csv: 'Start with a header row naming the columns, e.g. id,name.',
     });
-    expect(newTableProblems({ namespace: 'sales', name: 'orders', csv: 'id,id' }, tables)).toEqual({
+    expect(enAll(newTableProblems({ namespace: 'sales', name: 'orders', csv: 'id,id' }, tables))).toEqual({
       name: 'sales already has a table named orders.',
       csv: 'The column "id" appears twice in the header.',
     });
-    expect(newTableProblems({ namespace: 'sales', name: 't', csv: 'id,my col' }, tables).csv).toBe(
+    expect(en(newTableProblems({ namespace: 'sales', name: 't', csv: 'id,my col' }, tables).csv)).toBe(
       'The column "my col" must start with a letter, then letters, digits or "_".',
     );
   });
 
   it('checks an upload as Platform does', () => {
     expect(uploadProblem('# rows: 2\nid,name\n1,a\n')).toBeNull();
-    expect(uploadProblem('id,,name')).toBe('The header row has an empty column name.');
+    expect(en(uploadProblem('id,,name'))).toBe('The header row has an empty column name.');
   });
 });
 

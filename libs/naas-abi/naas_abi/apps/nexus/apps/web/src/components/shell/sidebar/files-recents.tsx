@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronRight, Clock, File } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { authFetch } from '@/stores/auth';
@@ -40,6 +41,8 @@ export function FilesRecents({
   iconSize: number;
   onOpen: (file: FileInfo) => void;
 }) {
+  const t = useTranslations('shell.sidebar.files.recents');
+  const tc = useTranslations('common');
   const [expanded, setExpanded] = useState(true);
   const [shown, setShown] = useState(RECENTS_FIRST);
   const [files, setFiles] = useState<FileInfo[]>([]);
@@ -100,13 +103,13 @@ export function FilesRecents({
       >
         <ChevronRight size={12} className={cn('transition-transform', expanded && 'rotate-90')} />
         <Clock size={11} className="text-muted-foreground" />
-        <span className="flex-1 truncate text-left">Recents</span>
+        <span className="flex-1 truncate text-left">{t('title')}</span>
       </button>
       {expanded && (
         <div className="ml-3 space-y-0.5">
           {status === 'error' ? (
             <p className="flex items-center gap-1 px-2 py-1 text-caption text-muted-foreground" role="alert">
-              <span className="flex-1">Could not load recent files</span>
+              <span className="flex-1">{t('loadFailed')}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -115,17 +118,17 @@ export function FilesRecents({
                 }}
                 className="rounded px-1 hover:bg-workspace-accent-10 hover:text-foreground"
               >
-                Retry
+                {tc('retry')}
               </button>
             </p>
           ) : status === 'loading' && files.length === 0 ? (
             <p className="px-2 py-1 text-caption text-muted-foreground" role="status">
-              Loading…
+              {tc('loading')}
             </p>
           ) : files.length === 0 ? (
-            <p className="px-2 py-1 text-caption text-muted-foreground">No recent files</p>
+            <p className="px-2 py-1 text-caption text-muted-foreground">{t('empty')}</p>
           ) : visible.length === 0 ? (
-            <p className="px-2 py-1 text-caption text-muted-foreground">No matching recent files</p>
+            <p className="px-2 py-1 text-caption text-muted-foreground">{t('noMatches')}</p>
           ) : (
             visible.map((file) => (
               <div key={file.path} data-ontology-tree-row className="flex items-center gap-0.5">
@@ -157,7 +160,7 @@ export function FilesRecents({
                   onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
                   className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
-                  See more
+                  {t('seeMore')}
                 </button>
               )}
               {less && (
@@ -167,7 +170,7 @@ export function FilesRecents({
                   onClick={() => setShown(RECENTS_FIRST)}
                   className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
-                  See less
+                  {t('seeLess')}
                 </button>
               )}
             </div>

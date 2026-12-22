@@ -82,6 +82,10 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086, ``core/languages.py``). Never empty in the API:
+    # null (an organization from before #2186) reads as ``en``.
+    default_language = Column(String(16), nullable=True)
 
     # Identity (Organization Settings > General), edited in the app: never seeded.
     legal_name = Column(String(200), nullable=True)
@@ -192,6 +196,9 @@ class UserModel(Base):
     bio = Column(String, nullable=True)
     linkedin_url = Column(String, nullable=True)  # migration 0063
     github_handle = Column(String, nullable=True)  # migration 0063
+    # The web app's language the person chose (Account > Appearance, migration 0084,
+    # ``core/languages.py``); null: none, the defaults apply.
+    language = Column(String(16), nullable=True)
     is_superadmin = Column(Boolean, nullable=False, default=False, server_default="false")
     # A user signed in through an identity provider: one row per (issuer, sub),
     # whose id is its IAM principal id. The rows of the old built-in login keep
@@ -306,6 +313,9 @@ class WorkspaceModel(Base):
     font_family = Column(String, nullable=True)  # Custom font family name
     description = Column(Text, nullable=True)  # Settings → General
     workspace_group = Column(String(100), nullable=True)  # workspace lists ("Others" if empty)
+    # The web app's language for the people of the workspace who chose none (migration 0087,
+    # ``core/languages.py``); null: Not set, the organization's applies.
+    language = Column(String(16), nullable=True)
     # JSON {feature: bool} saved in Organization Settings; NULL = config overrides.
     feature_overrides = Column(Text, nullable=True)
     # JSON catalog chosen at workspace create (agents, apps, ontologies, …).

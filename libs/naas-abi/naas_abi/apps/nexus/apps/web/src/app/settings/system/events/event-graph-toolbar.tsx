@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { SearchBox } from '@/components/ui/search-box';
 import { cn } from '@/lib/utils';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
@@ -55,6 +57,9 @@ function FilterDropdown({
   onSelectAll: () => void;
   onClearAll: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tc = useTranslations('common');
+  const text = useText();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const ref = useDismissOnOutside(open, () => setOpen(false));
@@ -77,7 +82,7 @@ function FilterDropdown({
           open && 'bg-workspace-accent-10 border-workspace-accent text-workspace-accent',
         )}
       >
-        <span>{summary}</span>
+        <span>{text(summary)}</span>
         <ChevronDown size={11} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
@@ -85,7 +90,7 @@ function FilterDropdown({
         <div className="absolute left-0 top-full z-30 mt-1 max-h-80 w-72 overflow-y-auto rounded-lg border bg-background p-1.5 shadow-lg">
           <ul className="space-y-0.5">
             {groups.length === 0 && (
-              <li className="px-1.5 py-2 text-[11px] text-muted-foreground">Nothing to filter</li>
+              <li className="px-1.5 py-2 text-[11px] text-muted-foreground">{t('nothingToFilter')}</li>
             )}
             {groups.map((group) => {
               const def = BFO_BUCKET_BY_TYPE[group.bucket] ?? BFO_BUCKET_BY_TYPE.Unknown;
@@ -114,7 +119,7 @@ function FilterDropdown({
                       type="button"
                       disabled={group.instances.length === 0}
                       aria-expanded={isExpanded}
-                      aria-label={`Show ${group.label} instances`}
+                      aria-label={t('showInstances', { type: group.label })}
                       onClick={() =>
                         setExpanded((prev) => {
                           const next = new Set(prev);
@@ -150,7 +155,7 @@ function FilterDropdown({
                         </li>
                       ))}
                       {group.instances.length === 0 && (
-                        <li className="px-1.5 py-0.5 text-[11px] text-muted-foreground">No instances</li>
+                        <li className="px-1.5 py-0.5 text-[11px] text-muted-foreground">{t('noInstances')}</li>
                       )}
                     </ul>
                   )}
@@ -164,14 +169,14 @@ function FilterDropdown({
               onClick={onSelectAll}
               className="flex-1 rounded px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
             >
-              Select all
+              {tc('selectAll')}
             </button>
             <button
               type="button"
               onClick={onClearAll}
               className="flex-1 rounded px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
             >
-              Clear all
+              {t('clearAll')}
             </button>
           </div>
         </div>
@@ -202,6 +207,8 @@ export function TemporalSlicer({
   /** Over the canvas's bottom, or above the canvas, in the flow (`top`). */
   placement?: 'top' | 'bottom';
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tc = useTranslations('common');
   const edge = placement === 'top' ? 'relative flex-shrink-0' : 'pointer-events-auto absolute inset-x-3 bottom-3';
   const bounds = useMemo(() => {
     if (!range) return null;
@@ -213,8 +220,8 @@ export function TemporalSlicer({
   if (!bounds) {
     return (
       <div className={`${edge} z-20 flex items-center gap-2 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
-        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Temporal</span>
-        <span className="text-[11px] text-muted-foreground">No range</span>
+        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('temporal')}</span>
+        <span className="text-[11px] text-muted-foreground">{t('noRange')}</span>
       </div>
     );
   }
@@ -228,7 +235,7 @@ export function TemporalSlicer({
   return (
     <div className={`${edge} z-20 flex items-center gap-3 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
       <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
-        Temporal
+        {t('temporal')}
       </span>
       <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
         {formatRangeBound(new Date(startValue).toISOString())}
@@ -242,7 +249,7 @@ export function TemporalSlicer({
         />
         <input
           type="range"
-          aria-label="Range start"
+          aria-label={t('rangeStart')}
           min={bounds.min}
           max={bounds.max}
           step={1000}
@@ -255,7 +262,7 @@ export function TemporalSlicer({
         />
         <input
           type="range"
-          aria-label="Range end"
+          aria-label={t('rangeEnd')}
           min={bounds.min}
           max={bounds.max}
           step={1000}
@@ -277,7 +284,7 @@ export function TemporalSlicer({
         onClick={() => onChange(null, null)}
         className="flex-shrink-0 rounded border px-1.5 py-0.5 text-[10px] hover:bg-workspace-accent-10 hover:text-workspace-accent disabled:opacity-40"
       >
-        Reset
+        {tc('reset')}
       </button>
     </div>
   );
@@ -300,6 +307,8 @@ export function EventGraphToolbar({
   onPickProcess: (uri: string) => void;
   layout: string;
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tCommon = useTranslations('common');
   const [suggestOpen, setSuggestOpen] = useState(false);
   const searchRef = useDismissOnOutside(suggestOpen, () => setSuggestOpen(false));
 
@@ -336,17 +345,17 @@ export function EventGraphToolbar({
             setSuggestOpen(true);
           }}
           onFocus={() => setSuggestOpen(true)}
-          placeholder="Search processes…"
+          placeholder={t('searchProcesses')}
         />
         {suggestOpen && (
           <ul className="absolute left-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
             {suggestions === null && (
               <li className="px-2 py-1.5 text-[11px] text-muted-foreground">
-                Type at least {SEARCH_MIN_CHARS} characters to search
+                {t('typeAtLeast', { count: SEARCH_MIN_CHARS })}
               </li>
             )}
             {suggestions?.length === 0 && (
-              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No matches</li>
+              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">{t('noMatches')}</li>
             )}
             {suggestions?.map((instance) => (
               <li key={instance.id}>
@@ -368,7 +377,7 @@ export function EventGraphToolbar({
       </div>
 
       <FilterDropdown
-        title="Processes"
+        title={tCommon('processes')}
         groups={model.processGroups}
         instances={model.processInstances}
         hiddenTypes={filters.hiddenProcessTypes}
@@ -385,7 +394,7 @@ export function EventGraphToolbar({
       />
 
       <FilterDropdown
-        title="Classes"
+        title={tCommon('classes')}
         groups={model.classGroups}
         instances={model.classInstances}
         hiddenTypes={filters.hiddenClassTypes}

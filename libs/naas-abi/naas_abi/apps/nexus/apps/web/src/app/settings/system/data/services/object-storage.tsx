@@ -15,6 +15,8 @@ import {
 import { detectLanguage, formatBytes, isImage } from '../data-model';
 import type { ResourceEntry } from '../data-types';
 import { RelativeTime } from '../data-ui';
+import { dm, navLabel, noun, Say } from '../data-text';
+import type { Text } from '@/i18n/message';
 import type { ServiceView } from './types';
 
 const CODE = /\.(py|ts|tsx|js|jsx|mjs|go|rs|java|sh|sql|yaml|yml|toml|ini|html|css|xml)$/i;
@@ -32,47 +34,56 @@ export function fileIcon(entry: ResourceEntry): LucideIcon {
   return File;
 }
 
-function kindLabel(entry: ResourceEntry): string {
-  if (entry.kind === 'container') return 'Folder';
+function kindLabel(entry: ResourceEntry): Text {
+  if (entry.kind === 'container') return dm('services.objectStorage.folder');
   const ext = entry.name.includes('.') ? entry.name.split('.').pop() : '';
-  return ext ? ext.toUpperCase() : (entry.attributes.media_type ?? 'File');
+  return ext ? ext.toUpperCase() : (entry.attributes.media_type ?? dm('services.objectStorage.file'));
 }
 
 export const objectStorageView: ServiceView = {
   name: 'object_storage',
-  label: 'Object storage',
-  description: 'Files and blobs written by modules, Nexus files and uploads.',
+  label: navLabel('objectStorage'),
+  description: dm('services.objectStorage.description'),
   icon: HardDrive,
-  noun: { one: 'file', many: 'files' },
+  noun: noun('file'),
   entryIcon: fileIcon,
-  nounFor: (entry) => (entry.kind === 'container' ? { one: 'folder', many: 'folders' } : { one: 'file', many: 'files' }),
+  nounFor: (entry) => (entry.kind === 'container' ? noun('folder') : noun('file')),
   level: () => ({
-    noun: { one: 'item', many: 'items' },
+    noun: noun('item'),
     columns: [
-      { id: 'kind', label: 'Kind', width: '88px', render: (e) => <span className="data-muted">{kindLabel(e)}</span> },
+      {
+        id: 'kind',
+        label: dm('columns.kind'),
+        width: '88px',
+        render: (e) => (
+          <span className="data-muted">
+            <Say text={kindLabel(e)} />
+          </span>
+        ),
+      },
       {
         id: 'size',
-        label: 'Size',
+        label: dm('columns.size'),
         width: '88px',
         align: 'end',
         render: (e) => <span className="data-num">{e.kind === 'item' ? formatBytes(e.size) : ''}</span>,
       },
-      { id: 'modified', label: 'Modified', width: '120px', render: (e) => <RelativeTime iso={e.modified} /> },
+      { id: 'modified', label: dm('columns.modified'), width: '120px', render: (e) => <RelativeTime iso={e.modified} /> },
     ],
-    emptyTitle: 'This folder is empty',
-    emptyText: 'Drop files here to upload them, or create a file.',
+    emptyTitle: dm('services.objectStorage.emptyTitle'),
+    emptyText: dm('services.objectStorage.emptyText'),
   }),
   facts: (detail) => [
-    { label: 'Size', value: formatBytes(detail.entry.size) },
-    { label: 'Type', value: detail.entry.attributes.media_type ?? kindLabel(detail.entry) },
-    { label: 'Modified', value: <RelativeTime iso={detail.entry.modified} /> },
+    { label: dm('columns.size'), value: formatBytes(detail.entry.size) },
+    { label: dm('columns.type'), value: detail.entry.attributes.media_type ?? <Say text={kindLabel(detail.entry)} /> },
+    { label: dm('columns.modified'), value: <RelativeTime iso={detail.entry.modified} /> },
   ],
-  createLabel: 'New file',
+  createLabel: dm('services.objectStorage.create'),
   acceptsDrops: true,
   editor: {
     language: (id) => detectLanguage(id),
     namePlaceholder: 'notes.md',
     allowUpload: true,
   },
-  deleteWarning: () => 'The object is removed from storage. Anything reading it gets "not found" afterwards.',
+  deleteWarning: () => dm('services.objectStorage.deleteWarning'),
 };

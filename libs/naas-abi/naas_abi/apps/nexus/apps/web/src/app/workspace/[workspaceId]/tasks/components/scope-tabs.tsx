@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, type DragEvent } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isRecordDrag, readDraggedRecordId } from '@/components/database-view/drag';
 import { Popover } from '@/components/database-view/primitives';
-import { SCOPE_LABELS, type TasksScope } from '@/lib/tasks';
+import type { TasksScope } from '@/lib/tasks';
 
 export interface LayoutOption<T extends string> {
   type: T;
@@ -55,6 +56,9 @@ export function ScopeTabs<T extends string>({
   onChangeLayout: (type: T) => void;
   onDropTask: (taskId: string, scope: TasksScope) => void;
 }) {
+  const t = useTranslations('tasks.tabs');
+  const tc = useTranslations('common');
+  const tScopes = useTranslations('tasks.scopes');
   const [dropTarget, setDropTarget] = useState<TasksScope | null>(null);
   const [dragging, setDragging] = useState<TasksScope | null>(null);
   const optionOf = (scope: TasksScope) => layouts.find((l) => l.type === layoutOf(scope)) ?? layouts[0];
@@ -70,7 +74,7 @@ export function ScopeTabs<T extends string>({
               role="tab"
               aria-selected={scope === active}
               draggable
-              title="Drag to reorder the tabs"
+              title={t('dragToReorder')}
               className={cn(
                 'tasks-tab',
                 scope === active && 'tasks-tab-active',
@@ -107,7 +111,7 @@ export function ScopeTabs<T extends string>({
               }}
             >
               <Icon size={13} aria-hidden="true" />
-              {SCOPE_LABELS[scope]}
+              {tScopes(scope)}
               <span className="tasks-tab-count">{counts[scope]}</span>
             </button>
             {scope === active && (
@@ -117,8 +121,8 @@ export function ScopeTabs<T extends string>({
                   <button
                     type="button"
                     className="tasks-tab-caret"
-                    title="Layout"
-                    aria-label="Change layout"
+                    title={tc('layout')}
+                    aria-label={t('changeLayout')}
                     onClick={toggle}
                   >
                     <ChevronDown size={12} />
@@ -128,7 +132,7 @@ export function ScopeTabs<T extends string>({
                 {(close) => (
                   <div className="space-y-1">
                     <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Layout
+                      {tc('layout')}
                     </p>
                     {layouts.map(({ type, label, icon: LayoutIcon }) => (
                       <button

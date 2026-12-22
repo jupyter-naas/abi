@@ -6,7 +6,7 @@ import type { TracesApi } from '../traces/traces-api';
 import { TRACE_ID, trace } from '../traces/traces-fixtures';
 import { badgeVariant, mount, type Mounted } from '../system-render';
 import type { JobsApi } from './jobs-api';
-import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
+import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures.testkit';
 import type { Failure } from '../data/data-api';
 import type { JobsOverview, JobView, RunDetail, RunStep, RunSummary } from './jobs-types';
 import { JobsTab } from './jobs';

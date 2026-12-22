@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
 import { RolePickerDialog } from '@/components/people/role-picker-dialog';
 import { IamAdminError } from '@/lib/iam-admin/api';
@@ -11,7 +13,7 @@ import { GROUP_KIND_LABELS, groupKind } from '@/lib/access-model/levels';
 import type { AccessViewProps } from '../access-props';
 import { PLATFORM, ownerOf } from '../access-scope';
 import { offeredTo } from '../attachments/attach-form';
-import { holdingRows, levelLabel, scopesOf } from '../holdings/holdings-model';
+import { holdingRows, scopesOf, useLevelText } from '../holdings/holdings-model';
 import { HoldingsTable } from '../holdings/holdings-table';
 import { ConfirmDetach } from '../holdings/confirm-detach';
 import { InstanceHeader } from '../instance-header';
@@ -24,8 +26,6 @@ import { Card } from '@/components/ui/card';
 const message = (e: unknown) => (e instanceof IamAdminError || e instanceof Error ? e.message : String(e));
 
 const memberLabel = (p: PrincipalView) => p.display_name || p.email || p.name || p.id;
-
-const KIND_LABEL: Record<string, string> = { user: 'Person', service_account: 'Service account', group: 'Group' };
 
 // An IAM id typed for a member: a person's or a service account's.
 const MEMBER_ID = /^(usr|sa)_[A-Za-z0-9]+$/;
@@ -68,6 +68,11 @@ export function GroupPage({
   /** A group to be, made: its page opens. */
   onCreated?: (id: string) => void;
 }) {
+  const t = useTranslations('access.groups.page');
+  const levelLabel = useLevelText();
+  const tg = useTranslations('access.groups');
+  const tc = useTranslations('common');
+  const text = useText();
   const isNew = groupId === null;
   const [group, setGroup] = useState<GroupView | null>(null);
   const [held, setHeld] = useState<AttachmentView[] | null>(isNew ? [] : null);
@@ -180,7 +185,7 @@ export function GroupPage({
   if (!isNew && !group) {
     return (
       <div className="access-group-detail">
-        {error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">Loading…</p>}
+        {error ? <p className="access-source-note" role="alert">{error}</p> : <p className="access-empty">{tc('loading')}</p>}
       </div>
     );
   }
@@ -194,7 +199,7 @@ export function GroupPage({
     isNew ? draftPolicies.map((p) => p.id) : (held ?? []).filter((a) => (a.scope ?? null) === (scope.value ?? null)).map((a) => a.policy_id),
   );
   const morePolicies = attachable.filter((p) => !heldHere.has(p.id));
-  const kind = group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom;
+  const kind = text(group ? GROUP_KIND_LABELS[groupKind(group)] : GROUP_KIND_LABELS.custom);
 
   const addMember = async (member: AttachCandidate) => {
     if (isNew) {
@@ -206,7 +211,7 @@ export function GroupPage({
     setGroup(next);
     setDialog(null);
     setError(null);
-    setNotice(`${member.label} added to the group.`);
+    setNotice(t('memberAdded', { name: member.label }));
     await onChanged();
   };
 
@@ -216,7 +221,7 @@ export function GroupPage({
       setDraftMembers((current) => current.filter((m) => m.id !== member.id));
       return;
     }
-    await run(() => api.removeMember(group!.id, member.id), `${member.label} removed from the group.`);
+    await run(() => api.removeMember(group!.id, member.id), t('memberRemoved', { name: member.label }));
   };
 
   const addPolicies = async (picked: { id: string }[]) => {
@@ -231,7 +236,7 @@ export function GroupPage({
     }
     setDialog(null);
     setError(null);
-    setNotice(policies.length === 1 ? `${policies[0].name} attached at ${scope.label}.` : `${policies.length} policies attached at ${scope.label}.`);
+    setNotice(t('policiesAttached', { count: policies.length, name: policies[0]?.name ?? '', where: scope.label }));
     await loadHeld();
   };
 
@@ -261,7 +266,7 @@ export function GroupPage({
       onCreated?.(made);
     } catch (e) {
       // Made, but a policy or a member was refused: said here, its page a click away.
-      setError(made ? `The group was created, but: ${message(e)}` : message(e));
+      setError(made ? t('createdBut', { error: message(e) }) : message(e));
     } finally {
       setCreating(false);
     }
@@ -282,7 +287,7 @@ export function GroupPage({
       setName(renamed.name ?? '');
       setDescription(renamed.description ?? '');
       setError(null);
-      setNotice('Saved.');
+      setNotice(tc('savedDot'));
       await onChanged();
     } catch (e) {
       setError(message(e));
@@ -314,7 +319,7 @@ export function GroupPage({
           {error}{' '}
           {madeId && (
             <button type="button" className="access-holding-link" onClick={() => onCreated?.(madeId)}>
-              Open the group
+              {t('openGroup')}
             </button>
           )}
         </p>
@@ -328,7 +333,7 @@ export function GroupPage({
       {/* The page's own top: its name, its id, what it is; Create or Save at its right. Info,
           below, has no title of its own. */}
       <InstanceHeader
-        name={isNew ? name.trim() || 'New group' : group!.name}
+        name={isNew ? name.trim() || t('newGroup') : group!.name}
         id={isNew ? null : group!.id}
         badge={
           <span className="platform-users-badge access-policy-badge" data-group-kind="">
@@ -337,36 +342,36 @@ export function GroupPage({
         }
         meta={
           <>
-            <span>Owned by {ownerName}</span>
-            {!isNew && !owned && <span>· read-only here: it changes at its level</span>}
+            <span>{t('ownedBy', { name: ownerName })}</span>
+            {!isNew && !owned && <span>{t('readOnlyHere')}</span>}
           </>
         }
         actions={
           isNew ? (
             <button type="button" className="org-settings-primary-button" onClick={() => void create()} disabled={creating || !name.trim()} data-action="create">
-              {creating ? 'Creating…' : 'Create group'}
+              {creating ? tc('creating') : tg('create')}
             </button>
           ) : renames ? (
             <button type="button" className="org-settings-primary-button" onClick={() => void save()} disabled={saving || (!nameChanged && !descriptionChanged)} data-action="save">
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? tc('saving') : tc('save')}
             </button>
           ) : undefined
         }
       />
-      {isNew && <p className="text-sm text-muted-foreground">Name the group, then attach its policies and add its members below.</p>}
+      {isNew && <p className="text-sm text-muted-foreground">{t('newIntro')}</p>}
 
       <Card>
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="group-name">
-              Name
+              {tc('name')}
             </label>
             <input
               id="group-name"
               type="text"
               className={`account-profile-field-input${nameFixed ? ' account-profile-field-input-readonly' : ''}`}
-              aria-label="Group name"
-              placeholder="Its name, e.g. Analysts"
+              aria-label={t('nameAria')}
+              placeholder={t('namePlaceholder')}
               maxLength={128}
               value={name}
               autoFocus={isNew}
@@ -380,13 +385,13 @@ export function GroupPage({
           </div>
           <div className="account-profile-field access-group-description-field">
             <label className="account-profile-field-label" htmlFor="group-description">
-              Description
+              {tc('description')}
             </label>
             <textarea
               id="group-description"
               className={`account-profile-field-input access-group-description${nameFixed ? ' account-profile-field-input-readonly' : ''}`}
-              aria-label="Group description"
-              placeholder={nameFixed ? '' : 'What the group is for, e.g. The analysts of the sales team'}
+              aria-label={t('descriptionAria')}
+              placeholder={nameFixed ? '' : t('descriptionPlaceholder')}
               maxLength={1000}
               rows={2}
               value={description}
@@ -402,29 +407,29 @@ export function GroupPage({
       </Card>
 
       <Card
-        title="Policies"
+        title={tc('policies')}
         description={
           isNew
-            ? `The policies it will hold, at ${scope.label}.`
+            ? t('policies.descNew', { where: scope.label })
             : ownedAbove
-              ? 'Owned above: its policies change at its level.'
-              : 'The policies it holds, at every level you may list.'
+              ? t('policies.descAbove')
+              : t('policies.descHeld')
         }
         // A group owned above this level (an organization's, seen from a workspace) is read-only
         // here: its policies change where it is owned, as its members do.
-        actions={!ownedAbove && can('iam:AttachPolicy') ? addButton('Attach policies', 'add-policies', () => setDialog('policies'), creating || morePolicies.length === 0) : undefined}
+        actions={!ownedAbove && can('iam:AttachPolicy') ? addButton(t('policies.attach'), 'add-policies', () => setDialog('policies'), creating || morePolicies.length === 0) : undefined}
       >
         {isNew ? (
           draftPolicies.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No policy yet.</p>
+            <p className="text-sm text-muted-foreground">{t('policies.none')}</p>
           ) : (
             <div className="access-table-wrap">
-              <table className="access-table" aria-label="Policies">
+              <table className="access-table" aria-label={tc('policies')}>
                 <thead>
                   <tr>
-                    <th>Policy</th>
-                    <th title="Where it applies">Scope</th>
-                    <th aria-label="Actions" />
+                    <th>{tc('policy')}</th>
+                    <th title={t('policies.scopeTitle')}>{tc('scope')}</th>
+                    <th aria-label={tc('actions')} />
                   </tr>
                 </thead>
                 <tbody>
@@ -436,10 +441,10 @@ export function GroupPage({
                         <button
                           type="button"
                           className="access-button"
-                          aria-label={`Remove ${p.name}`}
+                          aria-label={t('policies.removeNamed', { name: p.name })}
                           onClick={() => setDraftPolicies((current) => current.filter((q) => q.id !== p.id))}
                         >
-                          Remove
+                          {tc('remove')}
                         </button>
                       </td>
                     </tr>
@@ -449,7 +454,7 @@ export function GroupPage({
             </div>
           )
         ) : held === null ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">{tc('loading')}</p>
         ) : (
           <HoldingsTable
             rows={rows}
@@ -458,31 +463,31 @@ export function GroupPage({
             here={here}
             onDetach={(a) => void detach(a)}
             readOnly={ownedAbove}
-            empty="Nothing you may list is attached to this group."
+            empty={t('policies.empty')}
           />
         )}
       </Card>
 
       <Card
-        title="Members"
-        description={owned || isNew ? 'Who is in the group: each holds what it holds.' : 'Owned elsewhere: its members change at its level.'}
+        title={tc('members')}
+        description={owned || isNew ? t('members.descOwned') : t('members.descElsewhere')}
         actions={
           changesMembers && can('iam:AddGroupMember')
-            ? addButton('Add member', 'add-members', () => setDialog('members'), creating)
+            ? addButton(t('members.add'), 'add-members', () => setDialog('members'), creating)
             : undefined
         }
       >
         {members.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No members{isNew ? ' yet' : ''}.</p>
+          <p className="text-sm text-muted-foreground">{isNew ? t('members.noneYet') : t('members.none')}</p>
         ) : (
           <div className="access-table-wrap">
-            <table className="access-table" aria-label="Members">
+            <table className="access-table" aria-label={tc('members')}>
               <thead>
                 <tr>
-                  <th>Member</th>
-                  <th>Kind</th>
-                  {!isNew && <th>Joined at</th>}
-                  <th aria-label="Actions" />
+                  <th>{tc('member')}</th>
+                  <th>{t('members.kind')}</th>
+                  {!isNew && <th>{t('members.joined')}</th>}
+                  <th aria-label={tc('actions')} />
                 </tr>
               </thead>
               <tbody>
@@ -490,7 +495,7 @@ export function GroupPage({
                   <tr key={m.id} data-member={m.id}>
                     <td>
                       {open?.person && m.kind !== 'group' && !isNew ? (
-                        <button type="button" className="access-holding-link" aria-label={`Open ${m.label}`} onClick={() => open.person?.(m.id, m.label)}>
+                        <button type="button" className="access-holding-link" aria-label={t('members.openNamed', { name: m.label })} onClick={() => open.person?.(m.id, m.label)}>
                           {m.label}
                         </button>
                       ) : (
@@ -498,22 +503,22 @@ export function GroupPage({
                       )}
                       <span className="block text-xs text-muted-foreground">{m.email || m.id}</span>
                     </td>
-                    <td>{KIND_LABEL[m.kind ?? 'user'] ?? m.kind}</td>
+                    <td>{t('memberKind', { kind: m.kind ?? 'user' })}</td>
                     {!isNew && (
-                      <td data-joined={m.joinedAt ?? ''} title={m.joinedAt ? undefined : 'Joined before IAM kept the date'}>
+                      <td data-joined={m.joinedAt ?? ''} title={m.joinedAt ? undefined : t('members.joinedUnknown')}>
                         {joinedDay(m.joinedAt)}
                       </td>
                     )}
                     <td className="text-right">
                       {changesMembers && (isNew || can('iam:RemoveGroupMember')) &&
                         (isNew ? (
-                          <button type="button" className="access-button" aria-label={`Remove ${m.label}`} disabled={creating} onClick={() => void removeMember(m)}>
-                            Remove
+                          <button type="button" className="access-button" aria-label={t('members.removeNamed', { name: m.label })} disabled={creating} onClick={() => void removeMember(m)}>
+                            {tc('remove')}
                           </button>
                         ) : (
                           <ConfirmDetach
-                            verb="Remove"
-                            label={`Remove ${m.label}`}
+                            verb="remove"
+                            label={t('members.removeNamed', { name: m.label })}
                             confirming={confirming === m.id}
                             onAsk={() => setConfirming(m.id)}
                             onKeep={() => setConfirming(null)}
@@ -531,31 +536,35 @@ export function GroupPage({
         {mapsIdp && (
           <div className="mt-4 space-y-2" data-idp-mappings="">
             <p className="text-xs text-muted-foreground">
-              Identity provider group claims: people whose provider sends one of them join this group when they sign in.
+              {t('idp.intro')}
             </p>
             <ul className="access-group-list">
               {group!.idp_mappings.map((m) => (
                 <li key={`${m.provider}/${m.claim_value}`} className="access-group-item" data-mapping={`${m.provider}/${m.claim_value}`}>
                   <span>
-                    <span className="access-mono">{m.claim_value}</span> from {m.provider}
+                    {t.rich('idp.from', {
+                      claim: m.claim_value,
+                      provider: m.provider,
+                      mono: (chunks) => <span className="access-mono">{chunks}</span>,
+                    })}
                   </span>
                   {can('iam:UnmapIdpGroup') && (
-                    <button type="button" className="access-button" aria-label={`Unmap ${m.claim_value}`} onClick={() =>
+                    <button type="button" className="access-button" aria-label={t('idp.unmapNamed', { claim: m.claim_value })} onClick={() =>
                       void (async () => {
                         const ok = await confirm({
-                          title: `Remove the claim ${m.claim_value} from ${m.provider}?`,
-                          description: 'People whose provider sends it no longer join this group when they sign in.',
-                          confirmLabel: 'Remove',
+                          title: t('idp.unmapTitle', { claim: m.claim_value, provider: m.provider }),
+                          description: t('idp.unmapDescription'),
+                          confirmLabel: tc('remove'),
                         });
                         if (ok) await run(() => api.unmapIdpGroup(group!.id, m));
                       })()
                     }>
-                      Remove
+                      {tc('remove')}
                     </button>
                   )}
                 </li>
               ))}
-              {group!.idp_mappings.length === 0 && <li className="access-empty">No mapping.</li>}
+              {group!.idp_mappings.length === 0 && <li className="access-empty">{t('idp.none')}</li>}
             </ul>
             {can('iam:MapIdpGroup') && (
               <form
@@ -567,17 +576,17 @@ export function GroupPage({
                   void run(() => api.mapIdpGroup(group!.id, { provider, claim_value: value })).then(() => setClaim(''));
                 }}
               >
-                <select className="access-input" aria-label="Identity provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
-                  {providers.providers.length === 0 && <option value="">No provider configured</option>}
+                <select className="access-input" aria-label={tc('identityProvider')} value={provider} onChange={(e) => setProvider(e.target.value)}>
+                  {providers.providers.length === 0 && <option value="">{t('idp.noProvider')}</option>}
                   {providers.providers.map((p) => (
                     <option key={p.name} value={p.name}>
                       {p.display_name || p.name}
                     </option>
                   ))}
                 </select>
-                <input className="access-input access-input-grow" aria-label="Group claim value" placeholder="Value of the group claim" value={claim} onChange={(e) => setClaim(e.target.value)} />
+                <input className="access-input access-input-grow" aria-label={t('idp.claimAria')} placeholder={t('idp.claimPlaceholder')} value={claim} onChange={(e) => setClaim(e.target.value)} />
                 <button type="submit" className="access-button access-button-primary" disabled={!claim.trim() || !provider}>
-                  Map group
+                  {t('idp.map')}
                 </button>
               </form>
             )}
@@ -588,9 +597,9 @@ export function GroupPage({
       {confirmDialog}
       <AttachDialog
         open={dialog === 'members'}
-        title="Add members"
-        where={isNew ? 'the new group' : (group?.name ?? '')}
-        description="Type a name, an email or an id: whom you pick joins the group."
+        title={t('addMembers.title')}
+        where={isNew ? t('addMembers.whereNew') : (group?.name ?? '')}
+        description={t('addMembers.description')}
         candidates={addable}
         typed={(id) => (MEMBER_ID.test(id) && !inGroup.has(id) ? { id, label: id, kind: id.startsWith('sa_') ? 'service_account' : 'user' } : null)}
         onClose={() => setDialog(null)}
@@ -599,7 +608,7 @@ export function GroupPage({
       {dialog === 'policies' && (
         <RolePickerDialog
           open
-          title="Attach policies"
+          title={t('policies.attach')}
           options={morePolicies.map((p) => ({ kind: 'policy' as const, id: p.id, name: p.name }))}
           onClose={() => setDialog(null)}
           onAdd={addPolicies}

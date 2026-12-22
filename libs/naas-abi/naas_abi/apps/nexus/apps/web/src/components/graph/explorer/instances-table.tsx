@@ -7,6 +7,7 @@
  * `ServerTablePager`), the headers sort and filter that page, and the table says so.
  */
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -49,18 +50,10 @@ export function instanceLabel(instance: ApiDiscoveryInstance): string {
 /** A row's key: an instance shows once per graph it is in. */
 export const instanceKey = (instance: ApiDiscoveryInstance) => `${instance.graph_uri ?? ''}:${instance.uri}`;
 
-/** The columns, `graph` only when the rows may come from several graphs. */
-export function instanceColumns(showGraph: boolean): SettingsColumn<InstanceColumn>[] {
-  return [
-    { id: 'label', label: 'Label' },
-    { id: 'class', label: 'Class' },
-    ...(showGraph ? [{ id: 'graph' as const, label: 'Graph' }] : []),
-    { id: 'uri', label: 'URI' },
-    { id: 'bucket', label: 'Bucket' },
-    { id: 'outgoing', label: 'Outgoing', className: 'w-24' },
-    { id: 'incoming', label: 'Incoming', className: 'w-24' },
-    { id: 'properties', label: 'Properties', className: 'w-24' },
-  ];
+/** The columns, `graph` only when the rows may come from several graphs; `label` names each. */
+export function instanceColumns(showGraph: boolean, label: (column: InstanceColumn) => string): SettingsColumn<InstanceColumn>[] {
+  const ids: InstanceColumn[] = ['label', 'class', ...(showGraph ? (['graph'] as const) : []), 'uri', 'bucket', 'outgoing', 'incoming', 'properties'];
+  return ids.map((id) => (id in COUNTS ? { id, label: label(id), className: 'w-24' } : { id, label: label(id) }));
 }
 
 /** A cell as text: what its funnel, its sort and the export read; '' is empty. */
@@ -123,7 +116,9 @@ export function InstancesTable({
    */
   onExporter?: (exporter: InstancesExporter | null) => void;
 }) {
-  const columns = useMemo(() => instanceColumns(showGraph), [showGraph]);
+  const t = useTranslations('graph.instancesTable');
+  const tc = useTranslations('common');
+  const columns = useMemo(() => instanceColumns(showGraph, (column) => t(`columns.${column}`)), [showGraph, t]);
   const table = useSettingsTable({
     rows: instances,
     columns,
@@ -149,7 +144,7 @@ export function InstancesTable({
       shown.map((row) => columns.map((c) => instanceCell(row, c.id, graphLabels))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      'Instances',
+      tc('instances'),
     );
 
   // The latest rows shown, read when the header's Export is used.
@@ -164,12 +159,10 @@ export function InstancesTable({
     <div className="knowledge-graph-instances-table space-y-4" data-instances-table>
       <div className="flex items-center justify-between gap-3">
         <p className="data-grid-footer m-0 text-xs text-muted-foreground" data-field="instances-shown">
-          {instances.length.toLocaleString()} {instances.length === 1 ? 'instance' : 'instances'} on this page
+          {t('onPage', { count: instances.length })}
           {note ? <> · {note}</> : null}
           {' · '}
-          <span title="The server pages the instances; a header sorts and filters the page shown.">
-            headers sort and filter this page
-          </span>
+          <span title={t('pagingTitle')}>{t('paging')}</span>
           {table.narrowed ? (
             <>
               {' · '}
@@ -180,10 +173,10 @@ export function InstancesTable({
         {onExporter ? null : <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       </div>
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Instances">
+        <table className="org-settings-users-table" aria-label={tc('instances')}>
           <SettingsTableHead table={table} />
           <tbody>
-            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="instances" />}
+            {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun={t('noun')} />}
             {shown.map((instance) => {
               const key = instanceKey(instance);
               const label = instanceLabel(instance);

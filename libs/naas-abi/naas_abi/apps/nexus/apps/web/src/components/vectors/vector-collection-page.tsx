@@ -15,6 +15,8 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Boxes, Braces, FileQuestion, Info, Ruler, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Select } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -32,7 +34,6 @@ import { VectorSearchPanel, type SearchRun } from './vector-search';
 import {
   EMPTY_SEARCH,
   formatCount,
-  METADATA_LABEL,
   metadataKeys,
   modelLock,
   modelOptionLabel,
@@ -58,7 +59,8 @@ export function collectionTab(value: string | null | undefined): CollectionTab {
 /** Vectors read per page of the API. */
 export const PAGE_LIMIT = 50;
 
-function message(failure: unknown, fallback: string): string {
+/** The API's reason as it words it (D6); else, an error of the browser, the page's `fallback`. */
+function message(failure: unknown, fallback: Message): Text {
   return failure instanceof Error && failure.message ? failure.message : fallback;
 }
 
@@ -74,7 +76,7 @@ export function useVectorPages(api: VectorsApi, name: string) {
   const [firstFields, setFirstFields] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -92,7 +94,7 @@ export function useVectorPages(api: VectorsApi, name: string) {
         setFirstFields(metadataKeys(page.vectors));
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(message(failure, 'Could not read the vectors.'));
+        if (!controller.signal.aborted) setError(message(failure, msg('vectors.collection.errors.readVectors')));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -112,7 +114,7 @@ export function useVectorPages(api: VectorsApi, name: string) {
       });
       setNextCursor(page.next_cursor);
     } catch (failure) {
-      setError(message(failure, 'Could not read more vectors.'));
+      setError(message(failure, msg('vectors.collection.errors.readMore')));
     } finally {
       setLoadingMore(false);
     }
@@ -130,7 +132,7 @@ export function useVectorPages(api: VectorsApi, name: string) {
 /** The model registry's embedding models, read once per page. */
 function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
   const [models, setModels] = useState<EmbeddingModelOption[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
@@ -140,7 +142,7 @@ function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
         if (!controller.signal.aborted) setModels(found);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(message(failure, 'Could not read the embedding models.'));
+        if (!controller.signal.aborted) setError(message(failure, msg('vectors.collection.errors.readModels')));
       });
     return () => controller.abort();
   }, [api, wanted]);
@@ -148,7 +150,7 @@ function useEmbeddingModels(api: VectorsApi, wanted: boolean) {
 }
 
 /** The picker's empty choice: the collection has no model (semantic search off). */
-export const NOT_SET = 'No model';
+export const NOT_SET: Message = msg('vectors.model.noModel');
 
 /**
  * The Info tab's model picker. A collection without a model must take one: no "No model" to keep,
@@ -167,6 +169,10 @@ export function CollectionModelForm({
   collection: VectorCollection;
   onChanged: (collection: VectorCollection) => void;
 }) {
+  const t = useTranslations('vectors.collection.model');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const { models, error: listError } = useEmbeddingModels(api, true);
   const current = collection.embedding_model ?? '';
   const unset = !current;
@@ -181,7 +187,7 @@ export function CollectionModelForm({
   const preferred = unset ? (offered.find((m) => m.default) ?? offered[0])?.id ?? '' : current;
   const [choice, setChoice] = useState(preferred);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   useEffect(() => setChoice(preferred), [preferred]);
 
   const save = async () => {
@@ -194,7 +200,7 @@ export function CollectionModelForm({
       setCorrecting(false);
       onChanged(after);
     } catch (failure) {
-      setError(message(failure, 'Could not set the model.'));
+      setError(message(failure, msg('vectors.collection.errors.setModel')));
     } finally {
       setSaving(false);
     }
@@ -204,12 +210,12 @@ export function CollectionModelForm({
     return (
       <div className="vector-model-form" data-model-form="">
         <p className="text-xs text-muted-foreground" data-model-locked="">
-          {locked}
-          {canCorrect ? null : ' A platform admin can correct a wrong model in Platform Settings › Vectors.'}
+          {text(locked)}
+          {canCorrect ? null : ` ${t('adminCanCorrect')}`}
         </p>
         {canCorrect ? (
           <Button size="sm" variant="secondary" onClick={() => setCorrecting(true)} data-action="correct-model">
-            Correct the model
+            {t('correct')}
           </Button>
         ) : null}
       </div>
@@ -220,29 +226,22 @@ export function CollectionModelForm({
     <div className="vector-model-form" data-model-form="">
       {correcting ? (
         <div data-model-correcting="">
-          <Notice tone="warning">
-            Only to fix a wrong record: its {formatCount(collection.vectors)} vectors are left as they are. Semantic
-            search embeds queries with the model you choose: if their vectors were not made with it, results are
-            wrong.
-          </Notice>
+          <Notice tone="warning">{t('correctWarning', { count: collection.vectors })}</Notice>
         </div>
       ) : null}
       {unset ? (
         <div data-model-required="">
-          <Notice tone="warning">
-            This collection has no embedding model: semantic search is off. Choose the model its
-            vectors were made with.
-          </Notice>
+          <Notice tone="warning">{t('required')}</Notice>
         </div>
       ) : null}
       <Select
-        aria-label="Embedding model"
+        aria-label={t('label')}
         value={choice}
         onChange={(event) => setChoice(event.target.value)}
         disabled={saving || models === null}
         data-field="embedding-model"
       >
-        {unset ? null : <option value="">{NOT_SET}</option>}
+        {unset ? null : <option value="">{text(NOT_SET)}</option>}
         {listed.map((id) => (
           <option key={id} value={id}>
             {id}
@@ -250,12 +249,12 @@ export function CollectionModelForm({
         ))}
         {offered.map((model) => (
           <option key={model.id} value={model.id}>
-            {modelOptionLabel(model)}
+            {modelOptionLabel(model, text)}
           </option>
         ))}
         {others.map((model) => (
           <option key={model.id} value={model.id} disabled>
-            {modelOptionLabel(model)}
+            {modelOptionLabel(model, text)}
           </option>
         ))}
       </Select>
@@ -267,7 +266,7 @@ export function CollectionModelForm({
         data-action="set-model"
       >
         {saving ? <Spinner size={14} /> : null}
-        {correcting ? 'Correct model' : unset ? 'Set model' : 'Save'}
+        {correcting ? t('correctSave') : unset ? t('set') : tc('save')}
       </Button>
       {correcting ? (
         <Button
@@ -281,13 +280,15 @@ export function CollectionModelForm({
           disabled={saving}
           data-action="cancel-correct-model"
         >
-          Cancel
+          {tc('cancel')}
         </Button>
       ) : null}
       {models !== null && offered.length === 0 ? (
-        <span className="text-xs text-muted-foreground">No model of the registry has {formatCount(collection.dimension)} dimensions.</span>
+        <span className="text-xs text-muted-foreground">
+          {t('noneOfDimension', { dimension: formatCount(collection.dimension, format) })}
+        </span>
       ) : null}
-      {listError || error ? <Notice tone="error">{error ?? listError}</Notice> : null}
+      {listError || error ? <Notice tone="error">{text(error ?? listError)}</Notice> : null}
     </div>
   );
 }
@@ -331,7 +332,7 @@ export function VectorCollectionPage({
   canWrite = false,
   canDrop = false,
   onBack,
-  backLabel = 'Vectors',
+  backLabel: givenBackLabel,
   tab: shownTab,
   onTabChange,
   onDropped,
@@ -341,6 +342,11 @@ export function VectorCollectionPage({
   search = null,
   onSearched,
 }: VectorCollectionPageProps) {
+  const t = useTranslations('vectors.collection');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const backLabel = givenBackLabel ?? t('backLabel');
   const [ownTab, setOwnTab] = useState<CollectionTab>(DEFAULT_COLLECTION_TAB);
   const tab = shownTab ?? ownTab;
   const openTab = useCallback(
@@ -354,7 +360,7 @@ export function VectorCollectionPage({
   // The collection: its figures, its placement, the model its vectors record.
   const [collection, setCollection] = useState<VectorCollection | null>(null);
   const [describing, setDescribing] = useState(true);
-  const [describeError, setDescribeError] = useState<{ message: string; status: number } | null>(null);
+  const [describeError, setDescribeError] = useState<{ message: Text; status: number } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setCollection(null);
@@ -367,7 +373,7 @@ export function VectorCollectionPage({
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted)
-          setDescribeError({ message: message(failure, 'Could not read the collection.'), status: statusOf(failure) });
+          setDescribeError({ message: message(failure, msg('vectors.collection.errors.read')), status: statusOf(failure) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setDescribing(false);
@@ -381,7 +387,9 @@ export function VectorCollectionPage({
   // The search form, kept across tabs.
   const [draft, setDraft] = useState<SearchDraft>(EMPTY_SEARCH);
 
-  const placement = collection ? (placementOf ?? ((c: VectorCollection) => placementLabel(c, workspaceId)))(collection) : null;
+  const placement = collection
+    ? (placementOf ?? ((c: VectorCollection) => placementLabel(c, workspaceId, text)))(collection)
+    : null;
   // A workspace writes its own collections only: the others are read-only there (the API says so too).
   const writable =
     canWrite && !!collection && (api.scope !== 'workspace' || (!!workspaceId && collection.workspace_id === workspaceId));
@@ -400,7 +408,7 @@ export function VectorCollectionPage({
 
   const [dropping, setDropping] = useState(false);
   const [confirmDrop, setConfirmDrop] = useState(false);
-  const [dropError, setDropError] = useState<string | null>(null);
+  const [dropError, setDropError] = useState<Text | null>(null);
   const drop = async () => {
     setDropping(true);
     setDropError(null);
@@ -409,7 +417,7 @@ export function VectorCollectionPage({
       setConfirmDrop(false);
       onDropped?.();
     } catch (failure) {
-      setDropError(message(failure, 'Could not delete the collection.'));
+      setDropError(message(failure, msg('vectors.collection.errors.drop')));
     } finally {
       setDropping(false);
     }
@@ -419,7 +427,7 @@ export function VectorCollectionPage({
     <PageHeader
       leading={onBack ? <SettingsBackButton label={backLabel} onClick={onBack} /> : undefined}
       title={name}
-      description={placement ? `${placement} · vector collection` : undefined}
+      description={placement ? t('subtitle', { placement }) : undefined}
       actions={actions}
     />
   );
@@ -431,12 +439,12 @@ export function VectorCollectionPage({
         <EmptyState
           framed
           icon={<FileQuestion size={20} />}
-          title="Collection not found"
-          description={`${name} does not exist, or it is not shown here.`}
+          title={t('notFoundTitle')}
+          description={t('notFoundDescription', { name })}
           action={
             onBack ? (
               <Button variant="secondary" size="sm" onClick={onBack}>
-                Back to {backLabel}
+                {t('backTo', { label: backLabel })}
               </Button>
             ) : undefined
           }
@@ -447,25 +455,25 @@ export function VectorCollectionPage({
 
   const fields = pages.firstFields;
   const items: TabItem<CollectionTab>[] = [
-    { id: 'search', label: 'Search', icon: <Search size={14} aria-hidden="true" /> },
+    { id: 'search', label: t('tabs.search'), icon: <Search size={14} aria-hidden="true" /> },
     {
       id: 'table',
-      label: 'Table',
+      label: t('tabs.table'),
       icon: <Rows3 size={14} aria-hidden="true" />,
-      count: collection ? formatCount(collection.vectors) : undefined,
+      count: collection ? formatCount(collection.vectors, format) : undefined,
     },
-    { id: 'info', label: 'Info', icon: <Info size={14} aria-hidden="true" /> },
+    { id: 'info', label: t('tabs.info'), icon: <Info size={14} aria-hidden="true" /> },
   ];
 
   let panel: ReactNode;
   if (tab === 'table') {
     panel = pages.loading ? (
-      <Loading label="Loading vectors…" />
+      <Loading label={t('loadingVectors')} />
     ) : pages.documents.length === 0 && !pages.error ? (
-      <EmptyState framed icon={<Rows3 size={20} />} title="No vectors yet" description="The collection is empty." />
+      <EmptyState framed icon={<Rows3 size={20} />} title={t('emptyTitle')} description={t('emptyDescription')} />
     ) : (
       <>
-        {pages.error ? <Notice tone="error">{pages.error}</Notice> : null}
+        {pages.error ? <Notice tone="error">{text(pages.error)}</Notice> : null}
         <VectorsTable
           documents={pages.documents}
           fields={allFields}
@@ -482,7 +490,7 @@ export function VectorCollectionPage({
     );
   } else if (tab === 'search') {
     panel = describing ? (
-      <Loading label="Loading the collection…" />
+      <Loading label={t('loading')} />
     ) : (
       <VectorSearchPanel
         api={api}
@@ -496,19 +504,19 @@ export function VectorCollectionPage({
     );
   } else {
     panel = describing ? (
-      <Loading label="Loading the collection…" />
+      <Loading label={t('loading')} />
     ) : (
       <div className="vector-collection-panel" data-info="">
         <dl className="vector-info">
-          <dt>Name</dt>
+          <dt>{tc('name')}</dt>
           <dd className="vector-id">{name}</dd>
-          <dt>Placement</dt>
+          <dt>{t('info.placement')}</dt>
           <dd>{placement ?? '—'}</dd>
-          <dt>Embedding model</dt>
+          <dt>{t('info.model')}</dt>
           <dd data-embedding-model="">
-            <div>{collection?.embedding_model || 'None'}</div>
+            <div>{collection?.embedding_model || tc('none')}</div>
             <div className="text-xs text-muted-foreground" data-model-status="">
-              {modelStatusLabel(collection ?? {})}
+              {text(modelStatusLabel(collection ?? {}))}
             </div>
             {writable && collection ? (
               <CollectionModelForm
@@ -521,30 +529,31 @@ export function VectorCollectionPage({
               />
             ) : collection && !collection.embedding_model ? (
               <p className="text-xs text-muted-foreground" data-model-required="">
-                {!collection.workspace_id ? (
-                  <>
-                    A platform collection: a platform admin sets its model in{' '}
-                    <a className="underline" href={`/settings/data/vector-store?collection=${encodeURIComponent(name)}&tab=info`}>
-                      Platform Settings › Vectors
-                    </a>
-                    .
-                  </>
-                ) : (
-                  'The owners and admins of the workspace it is placed in set its model.'
-                )}
+                {!collection.workspace_id
+                  ? t.rich('info.platformModel', {
+                      link: (chunks) => (
+                        <a
+                          className="underline"
+                          href={`/settings/data/vector-store?collection=${encodeURIComponent(name)}&tab=info`}
+                        >
+                          {chunks}
+                        </a>
+                      ),
+                    })
+                  : t('info.workspaceModel')}
               </p>
             ) : null}
           </dd>
-          <dt>Distance</dt>
+          <dt>{t('info.distance')}</dt>
           <dd>{collection?.distance ?? '—'}</dd>
-          <dt>Dimension</dt>
-          <dd>{formatCount(collection?.dimension)}</dd>
-          <dt>Vectors</dt>
-          <dd>{formatCount(collection?.vectors)}</dd>
+          <dt>{t('info.dimension')}</dt>
+          <dd>{formatCount(collection?.dimension, format)}</dd>
+          <dt>{t('info.vectors')}</dt>
+          <dd>{formatCount(collection?.vectors, format)}</dd>
         </dl>
         {canDrop ? (
           <div className="vector-danger" data-drop-collection="">
-            <p>Deleting the collection drops every vector in it, wherever it is used.</p>
+            <p>{t('dropWarning')}</p>
             <Button
               variant="destructive"
               size="sm"
@@ -555,7 +564,7 @@ export function VectorCollectionPage({
               data-action="drop-collection"
             >
               <Trash2 size={14} aria-hidden="true" />
-              Delete collection
+              {t('drop')}
             </Button>
           </div>
         ) : null}
@@ -566,30 +575,36 @@ export function VectorCollectionPage({
   return (
     <div className="vector-collection" data-scope={api.scope}>
       {header}
-      {describeError ? <Notice tone="error">{describeError.message}</Notice> : null}
-      <div className="vector-collection-stats" aria-label="Collection figures">
-        <KpiCard label="Vectors" value={formatCount(collection?.vectors)} icon={Boxes} />
-        <KpiCard label="Dimension" value={formatCount(collection?.dimension)} icon={Ruler} />
-        <KpiCard label="Distance" value={collection?.distance ?? '—'} icon={Sigma} />
+      {describeError ? <Notice tone="error">{text(describeError.message)}</Notice> : null}
+      <div className="vector-collection-stats" aria-label={t('figures')}>
+        <KpiCard label={t('info.vectors')} value={formatCount(collection?.vectors, format)} icon={Boxes} />
+        <KpiCard label={t('info.dimension')} value={formatCount(collection?.dimension, format)} icon={Ruler} />
+        <KpiCard label={t('info.distance')} value={collection?.distance ?? '—'} icon={Sigma} />
         <KpiCard
-          label={`${METADATA_LABEL} fields`}
-          value={fields ? formatCount(fields.length) : '—'}
+          label={t('metadataFields')}
+          value={fields ? formatCount(fields.length, format) : '—'}
           icon={Braces}
-          hint={fields ? `${METADATA_LABEL} keys of the first page${metadataHint ? ` (${metadataHint})` : ''}` : undefined}
+          hint={
+            fields
+              ? metadataHint
+                ? t('metadataFieldsHintHinted', { hint: metadataHint })
+                : t('metadataFieldsHint')
+              : undefined
+          }
         />
       </div>
-      <Tabs items={items} value={tab} onChange={openTab} label="Collection views" />
+      <Tabs items={items} value={tab} onChange={openTab} label={t('views')} />
       <div className="vector-collection-panel" role="tabpanel" aria-label={tab}>
         {panel}
       </div>
       <ConfirmDialog
         open={confirmDrop}
-        title={`Delete ${name}?`}
-        description="The collection and every vector in it are dropped for good."
-        confirmLabel="Delete collection"
+        title={t('dropTitle', { name })}
+        description={t('dropDescription')}
+        confirmLabel={t('drop')}
         confirmText={name}
         busy={dropping}
-        error={dropError}
+        error={dropError ? text(dropError) : null}
         onConfirm={() => void drop()}
         onCancel={() => setConfirmDrop(false)}
       />

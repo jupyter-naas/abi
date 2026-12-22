@@ -6,16 +6,23 @@
  */
 import type { ChatDetail } from './types';
 
-export const FEEDBACK_TYPE_LABELS: Record<string, string> = {
-  inaccurate: 'Inaccurate response',
-  off_topic: 'Off topic',
-  hallucination: 'Hallucination / made-up information',
-  incomplete: 'Incomplete response',
-  unjustified_refusal: 'Unjustified refusal',
-  tone: 'Inappropriate style or tone',
-  harmful: 'Harmful or problematic content',
-  other: 'Other',
-};
+/** The feedback types the chat offers; the message view names them (`analytics.chatDetail.feedbackTypes`). */
+export const FEEDBACK_TYPES = [
+  'inaccurate',
+  'off_topic',
+  'hallucination',
+  'incomplete',
+  'unjustified_refusal',
+  'tone',
+  'harmful',
+  'other',
+] as const;
+
+export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
+
+export function isFeedbackType(value: string): value is FeedbackType {
+  return (FEEDBACK_TYPES as readonly string[]).includes(value);
+}
 
 export function buildChatExportText(conversation: ChatDetail, exportedAt: string = new Date().toISOString()): string {
   const SEP_TOP = '='.repeat(80);

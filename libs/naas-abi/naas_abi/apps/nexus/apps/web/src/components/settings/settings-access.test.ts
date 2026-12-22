@@ -63,6 +63,7 @@ vi.mock('@/stores/auth', async (importOriginal) => {
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
+import { useText } from '@/i18n/message';
 
 /**
  * `tabs`: their labels, none with one level; `opens`: where each tab leads. `level`: the
@@ -80,13 +81,14 @@ type Seen = {
 function Probe() {
   const { tabs, level } = useSettingsTabs();
   const settings = useSettingsHref();
+  const text = useText();
   const seen: Seen = {
     settings,
-    tabs: tabs.map((tab) => tab.label),
-    opens: Object.fromEntries(tabs.map((tab) => [tab.label, tab.href])),
-    level: level?.label ?? null,
+    tabs: tabs.map((tab) => text(tab.label)),
+    opens: Object.fromEntries(tabs.map((tab) => [text(tab.label), tab.href])),
+    level: level ? text(level.label) : null,
     column: Object.fromEntries(
-      (level?.groups ?? []).map((group) => [group.label ?? level?.label, group.links.map((link) => link.label)])
+      (level?.groups ?? []).map((group) => [text(group.label ?? level?.label), group.links.map((link) => link.label)])
     ),
   };
   return createElement('pre', null, JSON.stringify(seen));

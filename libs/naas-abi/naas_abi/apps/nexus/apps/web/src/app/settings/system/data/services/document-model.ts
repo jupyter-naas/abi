@@ -1,4 +1,6 @@
 /** Pure helpers for the document view (no React). */
+import type { Text } from '@/i18n/message';
+import { dm } from '../data-text';
 import type { ResourceEntry } from '../data-types';
 
 export type DocumentLevel = 'namespace' | 'collection' | 'document';
@@ -19,23 +21,26 @@ export function namespaceLabel(namespace: string): { lead: string; context: stri
 }
 
 /** Where a namespace comes from, judged by its module path. */
-export function namespaceKind(namespace: string): string {
-  if (namespace.startsWith('naas_abi_core')) return 'Core';
-  if (namespace === 'naas_abi' || namespace.startsWith('naas_abi.')) return 'Platform';
-  if (namespace.startsWith('naas_abi_marketplace')) return 'Marketplace';
-  if (namespace.startsWith('operations.projects.')) return 'Project';
+export function namespaceKind(namespace: string): Text {
+  if (namespace.startsWith('naas_abi_core')) return dm('services.document.origins.core');
+  if (namespace === 'naas_abi' || namespace.startsWith('naas_abi.')) return dm('services.document.origins.platform');
+  if (namespace.startsWith('naas_abi_marketplace')) return dm('services.document.origins.marketplace');
+  if (namespace.startsWith('operations.projects.')) return dm('services.document.origins.project');
   const [first] = namespace.split('.');
-  return first ? first.replace(/^\w/, (c) => c.toUpperCase()) : 'Module';
+  // The module's own name, as its path spells it.
+  return first ? first.replace(/^\w/, (c) => c.toUpperCase()) : dm('services.document.origins.module');
 }
 
-const PURPOSES: [RegExp, string][] = [
-  [/^agent_runs(_|$)/, 'Agent runs'],
-  [/^agent_events(_|$)/, 'Agent events'],
-  [/^agent_claims(_|$)/, 'Agent claims'],
-  [/^job_runs(_|$)/, 'Job runs'],
-  [/^langgraph_checkpoints/, 'LangGraph checkpoints'],
-  [/^langgraph_writes/, 'LangGraph writes'],
-  [/^langgraph_(blobs|items|parts)/, 'LangGraph values'],
+type Purpose = 'agentRuns' | 'agentEvents' | 'agentClaims' | 'jobRuns' | 'checkpoints' | 'writes' | 'values';
+
+const PURPOSES: [RegExp, Purpose][] = [
+  [/^agent_runs(_|$)/, 'agentRuns'],
+  [/^agent_events(_|$)/, 'agentEvents'],
+  [/^agent_claims(_|$)/, 'agentClaims'],
+  [/^job_runs(_|$)/, 'jobRuns'],
+  [/^langgraph_checkpoints/, 'checkpoints'],
+  [/^langgraph_writes/, 'writes'],
+  [/^langgraph_(blobs|items|parts)/, 'values'],
 ];
 
 /** Document checkpointer collections, any schema version (``_v1`` full snapshots,
@@ -57,23 +62,36 @@ export function checkpointKind(id: string): 'checkpoint' | 'write' | null {
 }
 
 /** The group a checkpoint row belongs to: its thread (ids are often long hashes) and agent. */
-export function threadLabel(entry: ResourceEntry): string {
+function threadValues(entry: ResourceEntry) {
   const thread = entry.attributes.thread ?? '';
-  const short = thread.length > 18 ? `${thread.slice(0, 12)}…` : thread || 'no thread';
-  return entry.attributes.agent ? `Thread ${short} · ${entry.attributes.agent}` : `Thread ${short}`;
+  const short = thread.length > 18 ? `${thread.slice(0, 12)}…` : thread;
+  const agent = entry.attributes.agent ?? '';
+  return { thread: short, agent, hasThread: short ? 'true' : 'false', hasAgent: agent ? 'true' : 'false' };
+}
+
+export function threadLabel(entry: ResourceEntry): Text {
+  return dm('services.document.threadLabel', threadValues(entry));
+}
+
+/** The thread and its agent, without the word (a fact labelled Thread). */
+export function threadName(entry: ResourceEntry): Text {
+  return dm('services.document.threadName', threadValues(entry));
 }
 
 /** "Step 3 · loop", or ``null`` when the API sent no step. */
-export function checkpointTitle(entry: ResourceEntry): string | null {
-  if (checkpointKind(entry.id) === 'write') return entry.attributes.channel ? `Write to ${entry.attributes.channel}` : null;
+export function checkpointTitle(entry: ResourceEntry): Text | null {
+  if (checkpointKind(entry.id) === 'write') {
+    return entry.attributes.channel ? dm('services.document.writeTo', { channel: entry.attributes.channel }) : null;
+  }
   const step = entry.attributes.step;
   if (step === undefined) return null;
-  return entry.attributes.source ? `Step ${step} · ${entry.attributes.source}` : `Step ${step}`;
+  const source = entry.attributes.source ?? '';
+  return dm('services.document.step', { step, source, hasSource: source ? 'true' : 'false' });
 }
 
 /** What a well-known collection holds (SDK agents, jobs, checkpoints), or ``null``. */
-export function collectionPurpose(name: string): string | null {
-  for (const [pattern, label] of PURPOSES) if (pattern.test(name)) return label;
+export function collectionPurpose(name: string): Text | null {
+  for (const [pattern, purpose] of PURPOSES) if (pattern.test(name)) return dm(`services.document.purposes.${purpose}`);
   return null;
 }
 
@@ -118,27 +136,28 @@ export function deriveColumnKeys(entries: ResourceEntry[], max = 3): string[] {
 }
 
 /** An error to show, or ``null`` when ``text`` can be saved as a document. */
-export function validateDocument(text: string): string | null {
-  if (!text.trim()) return 'A document is a JSON object, e.g. {"name": "…"}.';
+export function validateDocument(text: string): Text | null {
+  if (!text.trim()) return dm('services.document.validation.empty', { example: '{"name": "…"}' });
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    return `Not valid JSON: ${error instanceof Error ? error.message : String(error)}`;
+    // The parser's own message (the browser's language), after ours.
+    return dm('services.document.validation.notJson', { error: error instanceof Error ? error.message : String(error) });
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return 'A document must be a JSON object ({…}), not an array or a single value.';
+    return dm('services.document.validation.notObject', { braces: '{…}' });
   }
   const tag = (value as Record<string, unknown>).$t;
   if (tag !== undefined && Object.keys(value as object).length === 2 && '$v' in (value as object)) {
-    return 'The top level cannot be a tagged value; wrap it in an object.';
+    return dm('services.document.validation.tagged');
   }
   return null;
 }
 
-export function validateDocumentId(name: string): string | null {
-  if (name !== name.trim()) return 'No leading or trailing spaces.';
-  if (name.includes('\u0000')) return 'An id cannot contain NUL characters.';
+export function validateDocumentId(name: string): Text | null {
+  if (name !== name.trim()) return dm('services.document.validation.spaces');
+  if (name.includes('\u0000')) return dm('services.document.validation.nul');
   return null;
 }
 
@@ -160,10 +179,14 @@ export function collectionSpec(entry: { attributes: Record<string, string> }): C
 }
 
 /** One line per declared field ("email: string, unique") and unique group. */
-export function describeSpec(spec: CollectionSpecView): string[] {
-  const lines = spec.fields.map((f) => {
-    const traits = [f.unique ? 'unique' : '', f.indexed ? 'indexed' : ''].filter(Boolean);
-    return `${f.name}: ${f.type}${traits.length ? `, ${traits.join(', ')}` : ''}`;
-  });
-  return [...lines, ...spec.unique_together.map((group) => `unique together: ${group.join(' + ')}`)];
+export function describeSpec(spec: CollectionSpecView): Text[] {
+  const lines = spec.fields.map((f) =>
+    dm('services.document.specField', {
+      name: f.name,
+      type: f.type,
+      unique: f.unique ? 'true' : 'false',
+      indexed: f.indexed ? 'true' : 'false',
+    }),
+  );
+  return [...lines, ...spec.unique_together.map((group) => dm('services.document.specUnique', { fields: group.join(' + ') }))];
 }

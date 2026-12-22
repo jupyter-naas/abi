@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 
 /** Width of the settings nav (Organization and Platform Settings share it). */
@@ -60,6 +61,7 @@ export function SettingsLayoutNav({
   resizable?: boolean;
   children: React.ReactNode;
 }) {
+  const t = useTranslations('access.kit.levels');
   const [width, setWidth] = useSettingsNavWidth();
   const { isDragging, handleDragStart } = useColumnResize(width, setWidth);
 
@@ -72,7 +74,7 @@ export function SettingsLayoutNav({
       {resizable && (
         <ColumnResizeHandle
           onMouseDown={handleDragStart}
-          label="Drag to resize settings navigation"
+          label={t('resizeNav')}
           isActive={isDragging}
         />
       )}

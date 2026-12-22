@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Loading } from '@/components/ui/spinner';
 import { useCodeStore } from '@/stores/code';
 
@@ -36,6 +37,7 @@ export function selectedRepoTarget({
  * path opens the Code home.
  */
 export function SelectedRepoRedirect({ tab }: { tab: string }) {
+  const t = useTranslations('code');
   const params = useParams();
   const search = useSearchParams();
   const router = useRouter();
@@ -48,5 +50,5 @@ export function SelectedRepoRedirect({ tab }: { tab: string }) {
     if (target) router.replace(target);
   }, [workspaceId, repoId, defaultRepoChecked, router, search, tab]);
 
-  return <Loading label="Redirecting…" className="h-full" />;
+  return <Loading label={t('redirecting')} className="h-full" />;
 }

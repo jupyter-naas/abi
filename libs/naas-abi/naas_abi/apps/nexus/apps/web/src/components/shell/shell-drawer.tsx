@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { escapeIsFree } from '@/lib/escape-key';
 import { cn } from '@/lib/utils';
 import { InShellDrawer } from './shell-panes';
@@ -25,6 +26,7 @@ export function ShellDrawer({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const t = useTranslations('shell.drawer');
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -41,7 +43,7 @@ export function ShellDrawer({
       <button
         type="button"
         tabIndex={-1}
-        aria-label={`Close ${label}`}
+        aria-label={t('closeNamed', { name: label })}
         onClick={onClose}
         data-shell-backdrop=""
         className="absolute inset-0 z-[100] cursor-default bg-black/20 animate-in fade-in duration-200 motion-reduce:animate-none"

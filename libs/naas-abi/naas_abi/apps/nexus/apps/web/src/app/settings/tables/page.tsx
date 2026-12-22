@@ -3,6 +3,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
+import type { Formatter } from '@/i18n/format';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertCircle,
@@ -17,7 +20,7 @@ import {
   downloadJsonExport,
   downloadWorkbookExport,
 } from '@/components/settings/users-table/users-table-export';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -37,16 +40,17 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 import { countFacets, readApiError } from '../lib/page-helpers';
 import { SearchBox } from '@/components/ui/search-box';
 
-function formatCount(value: number | null): string {
-  return value === null ? '—' : value.toLocaleString();
+function formatCount(format: Formatter, value: number | null): string {
+  return value === null ? '—' : format.number(value);
 }
 
-const COLUMNS: { id: ColumnId; label: string; numeric?: boolean }[] = [
-  { id: 'table', label: 'Table' },
-  { id: 'section', label: 'Section' },
-  { id: 'description', label: 'Description' },
-  { id: 'rows', label: 'Rows', numeric: true },
-  { id: 'columns', label: 'Columns', numeric: true },
+/** The columns, by id: the page names each (`settings.platform.tables.columns`). */
+const COLUMNS: { id: ColumnId; numeric?: boolean }[] = [
+  { id: 'table' },
+  { id: 'section' },
+  { id: 'description' },
+  { id: 'rows', numeric: true },
+  { id: 'columns', numeric: true },
 ];
 
 /** One row of the page: a registered table and its counts (null when missing here). */
@@ -76,13 +80,17 @@ function compareRows(a: DashboardRow, b: DashboardRow, columnId: ColumnId): numb
  * as they were when a table is closed.
  */
 export default function NexusTablesPage() {
+  const t = useTranslations('settings.platform.tables');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const text = useText();
   const router = useRouter();
   const [summaries, setSummaries] = useState<PlatformTableSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState<Text>('');
   const [schemas, setSchemas] = useState<Record<string, SchemaState>>({});
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
-  const [exportError, setExportError] = useState('');
+  const [exportError, setExportError] = useState<Text>('');
   const {
     search,
     setSearch,
@@ -105,13 +113,13 @@ export default function NexusTablesPage() {
         const res = await authFetch('/api/admin/tables');
         if (cancelled) return;
         if (!res.ok) {
-          setLoadError(await readApiError(res, `Failed to load tables (HTTP ${res.status}).`));
+          setLoadError(await readApiError(res, msg('settings.platform.tables.loadFailedStatus', { status: res.status })));
           return;
         }
         const tables: PlatformTableSummary[] = await res.json();
         setSummaries(tables);
       } catch {
-        if (!cancelled) setLoadError('Failed to load tables. Please try again.');
+        if (!cancelled) setLoadError(msg('settings.platform.tables.loadFailed'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -185,7 +193,8 @@ export default function NexusTablesPage() {
       const tables = await mapWithLimit(names, 4, async (name) => {
         const res = await authFetch(`/api/admin/tables/${encodeURIComponent(name)}`);
         if (!res.ok) {
-          throw new Error(await readApiError(res, `Failed to export ${name} (HTTP ${res.status}).`));
+          const reason = await readApiError(res, msg('settings.platform.tables.exportTableFailed', { name, status: res.status }));
+          throw typeof reason === 'string' ? new Error(reason) : new UserError(reason);
         }
         const table: ExportedTable = await res.json();
         setExporting((current) => (current ? { ...current, done: current.done + 1 } : current));
@@ -196,7 +205,13 @@ export default function NexusTablesPage() {
       if (format === 'json') downloadJsonExport(buildJsonExport(tables, now), basename);
       else downloadWorkbookExport(buildWorkbookSheets(tables), basename);
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : 'Failed to export the tables.');
+      setExportError(
+        error instanceof UserError
+          ? error.text
+          : error instanceof Error
+            ? error.message
+            : msg('settings.platform.tables.exportFailed')
+      );
     } finally {
       setExporting(null);
     }
@@ -229,13 +244,9 @@ export default function NexusTablesPage() {
     <div className="org-settings-users-page platform-dashboard-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Nexus tables"
-          badge={
-            loading
-              ? undefined
-              : `${totals.tables} ${totals.tables === 1 ? 'table' : 'tables'} · ${totals.rows.toLocaleString()} rows`
-          }
-          subtitle="Every table of the Nexus database, its rows and its schema"
+          title={t('title')}
+          badge={loading ? undefined : t('badge', { tables: totals.tables, rows: totals.rows })}
+          subtitle={t('subtitle')}
           actions={
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
@@ -249,7 +260,7 @@ export default function NexusTablesPage() {
                   ) : (
                     <Download size={16} />
                   )}
-                  {exporting ? `Exporting ${exporting.done}/${exporting.total}` : 'Export'}
+                  {exporting ? t('exporting', { done: exporting.done, total: exporting.total }) : tc('export')}
                   <ChevronDown size={14} />
                 </button>
               </DropdownMenu.Trigger>
@@ -269,7 +280,7 @@ export default function NexusTablesPage() {
                     className="org-settings-users-export-item"
                     onSelect={() => void exportAllTables('xlsx')}
                   >
-                    Excel (.xlsx), one sheet per table
+                    {t('excelPerTable')}
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
@@ -280,20 +291,20 @@ export default function NexusTablesPage() {
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search tables, sections and descriptions…"
-          label="Search tables"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
         />
 
         {(loadError || exportError) && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError || exportError}</span>
+            <span>{text(loadError || exportError)}</span>
           </div>
         )}
 
         {(hasActiveFilters || search.trim()) && (
           <p className="org-settings-users-filter-meta">
-            {visibleRows.length} of {dashboardRows.length} tables
+            {t('filteredCount', { shown: visibleRows.length, total: dashboardRows.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -302,14 +313,14 @@ export default function NexusTablesPage() {
                 setColumnFilters(() => ({}));
               }}
             >
-              Clear search and filters
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap">
           {loading ? (
-            <div className="org-settings-loading">Loading tables…</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : (
             <table className="org-settings-users-table">
               <thead>
@@ -326,9 +337,9 @@ export default function NexusTablesPage() {
                             type="button"
                             className="org-settings-users-sort"
                             onClick={() => toggleSort(column.id)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
-                            <span>{column.label}</span>
+                            <span>{t(`columns.${column.id}`)}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
                             {sorted && sortDir === 'desc' && <ChevronDown size={12} />}
                           </button>
@@ -336,7 +347,7 @@ export default function NexusTablesPage() {
                             type="button"
                             className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                             data-filter-trigger=""
-                            title="Filter"
+                            title={tc('filter')}
                             onClick={(event) => {
                               if (openFilter?.id === column.id) {
                                 setOpenFilter(null);
@@ -352,7 +363,7 @@ export default function NexusTablesPage() {
                         {openFilter?.id === column.id && (
                           <ColumnFilterPopover
                             columnId={column.id}
-                            label={column.label}
+                            label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
                             anchor={{ left: openFilter.left, top: openFilter.top }}
@@ -374,7 +385,7 @@ export default function NexusTablesPage() {
                 {visibleRows.length === 0 && (
                   <tr>
                     <td colSpan={COLUMNS.length} className="org-settings-users-no-match">
-                      No tables match the current search and filters
+                      {t('noMatch')}
                     </td>
                   </tr>
                 )}
@@ -392,8 +403,8 @@ export default function NexusTablesPage() {
                               type="button"
                               className="platform-dashboard-schema-toggle"
                               aria-expanded={isOpen}
-                              aria-label={isOpen ? `Hide the schema of ${row.name}` : `Show the schema of ${row.name}`}
-                              title={isOpen ? 'Hide schema' : 'Show schema'}
+                              aria-label={isOpen ? t('hideSchemaOf', { name: row.name }) : t('showSchemaOf', { name: row.name })}
+                              title={isOpen ? t('hideSchema') : t('showSchema')}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 void toggleSchema(row.name);
@@ -414,9 +425,9 @@ export default function NexusTablesPage() {
                                 <span
                                   className="platform-users-badge"
                                   data-field="derived"
-                                  title="Derived from the triple store: rebuilt there, read-only here"
+                                  title={t('derivedTitle')}
                                 >
-                                  Derived
+                                  {t('derived')}
                                 </span>
                               )}
                             </span>
@@ -424,8 +435,8 @@ export default function NexusTablesPage() {
                         </td>
                         <td className="platform-dashboard-description">{row.section}</td>
                         <td className="platform-dashboard-description">{row.description}</td>
-                        <td className="platform-dashboard-number">{formatCount(row.rows)}</td>
-                        <td className="platform-dashboard-number">{formatCount(row.columns)}</td>
+                        <td className="platform-dashboard-number">{formatCount(format, row.rows)}</td>
+                        <td className="platform-dashboard-number">{formatCount(format, row.columns)}</td>
                       </tr>
                       {isOpen && (
                         <tr className="platform-dashboard-schema">

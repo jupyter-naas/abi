@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { fileSize } from '@/i18n/format';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input, Select } from '@/components/ui/input';
@@ -18,34 +21,10 @@ import { LayoutApiError } from '../lib/layouts-api';
 
 type Template = 'countries' | 'palette' | 'geojson' | 'tile';
 
-const TEMPLATE_OPTIONS: { value: Template; label: string; hint: string }[] = [
-  {
-    value: 'countries',
-    label: 'Countries (theme colors)',
-    hint: 'Natural Earth country borders in the workspace theme, no street tiles.',
-  },
-  {
-    value: 'palette',
-    label: 'Countries (custom palette)',
-    hint: 'Natural Earth countries with your own fill, border and ocean colors (light mode).',
-  },
-  {
-    value: 'geojson',
-    label: 'Custom GeoJSON',
-    hint: 'Upload polygon boundaries (e.g. regions); no OSM underneath.',
-  },
-  {
-    value: 'tile',
-    label: 'Tile server',
-    hint: 'An https:// XYZ tile template with {z} {x} {y} (and optional {s}).',
-  },
-];
+/** Styles offered, in order; labels and hints: `maps.newBasemap.templates`. */
+const TEMPLATES: readonly Template[] = ['countries', 'palette', 'geojson', 'tile'];
 
-const CATEGORY_OPTIONS: { value: BasemapCategory; label: string }[] = [
-  { value: 'standard', label: 'Standard' },
-  { value: 'organization', label: 'Organization' },
-  { value: 'custom', label: 'Custom' },
-];
+const CATEGORIES: readonly BasemapCategory[] = ['standard', 'organization', 'custom'];
 
 const DEFAULT_PALETTE: Required<BasemapPalette> = {
   fill: '#e2e8f0',
@@ -70,7 +49,8 @@ function templateOf(renderer: BasemapRenderer | undefined): Template {
   return renderer.palette ? 'palette' : 'countries';
 }
 
-function errorText(error: unknown, fallback: string): string {
+/** The API's errors as it sent them, else ours. */
+function apiErrorText(error: unknown, fallback: Message): Text {
   if (error instanceof LayoutApiError && error.errors.length) return error.errors.join('\n');
   return error instanceof Error ? error.message : fallback;
 }
@@ -95,6 +75,11 @@ export function MapsNewBasemapModal({
   basemap?: WorkspaceBasemap | null;
   onCreated?: (basemapId: string) => void;
 }) {
+  const t = useTranslations('maps.newBasemap');
+  const tc = useTranslations('common');
+  const tCategory = useTranslations('maps.basemapsSettings.category');
+  const text = useText();
+  const format = useFormatter();
   const loadLayouts = useMapsStore((s) => s.loadLayouts);
   const editing = basemap !== null;
   const [title, setTitle] = useState('');
@@ -106,7 +91,7 @@ export function MapsNewBasemapModal({
   const [tileUrl, setTileUrl] = useState('');
   const [attribution, setAttribution] = useState('');
   const [preview, setPreview] = useState<File | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -141,7 +126,7 @@ export function MapsNewBasemapModal({
 
   if (!open) return null;
 
-  const buildRenderer = (): BasemapRenderer | string => {
+  const buildRenderer = (): BasemapRenderer | Message => {
     if (template === 'countries') return { kind: 'countries' };
     if (template === 'palette') {
       const previous = basemap?.renderer.kind === 'countries' ? basemap.renderer : undefined;
@@ -160,11 +145,11 @@ export function MapsNewBasemapModal({
     try {
       const parsed = JSON.parse(geoJsonRaw) as GeoJSON.FeatureCollection;
       if (parsed.type !== 'FeatureCollection' || !Array.isArray(parsed.features)) {
-        return 'Expected a GeoJSON FeatureCollection.';
+        return msg('maps.newBasemap.notFeatureCollection');
       }
       return { kind: 'geojson', feature_collection: parsed };
     } catch {
-      return 'Invalid GeoJSON JSON.';
+      return msg('maps.newBasemap.invalidGeoJson');
     }
   };
 
@@ -172,19 +157,19 @@ export function MapsNewBasemapModal({
     setError(null);
     if (!file) return setPreview(null);
     if (!(BASEMAP_PREVIEW_TYPES as readonly string[]).includes(file.type)) {
-      return setError('Preview must be PNG, JPEG, WebP or SVG.');
+      return setError(msg('maps.newBasemap.previewType'));
     }
     if (file.size > BASEMAP_PREVIEW_MAX_BYTES) {
-      return setError(`Preview must be under ${BASEMAP_PREVIEW_MAX_BYTES / 1000} KB.`);
+      return setError(msg('maps.newBasemap.previewSize', { size: fileSize(format, BASEMAP_PREVIEW_MAX_BYTES) }));
     }
     setPreview(file);
   };
 
   const onSubmit = async () => {
     const trimmed = title.trim();
-    if (!trimmed) return setError('Title is required.');
+    if (!trimmed) return setError(msg('maps.newBasemap.titleRequired'));
     const renderer = buildRenderer();
-    if (typeof renderer === 'string') return setError(renderer);
+    if ('key' in renderer) return setError(renderer);
     setBusy(true);
     setError(null);
     try {
@@ -194,7 +179,7 @@ export function MapsNewBasemapModal({
       onCreated?.(basemapId);
       onClose();
     } catch (e) {
-      setError(errorText(e, 'Could not save the basemap'));
+      setError(apiErrorText(e, msg('maps.newBasemap.saveFailed')));
       setBusy(false);
     }
   };
@@ -214,43 +199,39 @@ export function MapsNewBasemapModal({
   return (
     <Dialog
       size="xl"
-      title={editing ? 'Edit basemap' : 'New basemap'}
-      description={
-        <>
-          Saved for every member of this workspace. Id: <code>{basemapId}</code>
-        </>
-      }
+      title={editing ? t('editTitle') : t('newTitle')}
+      description={t.rich('description', { id: basemapId, code: (chunks) => <code>{chunks}</code> })}
       onClose={onClose}
       onSubmit={busy ? undefined : () => void onSubmit()}
       data-testid="maps-new-basemap-modal"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={() => void onSubmit()} disabled={busy}>
-            {editing ? 'Save changes' : 'Save basemap'}
+            {editing ? t('saveChanges') : t('save')}
           </Button>
         </>
       }
     >
       <label className="maps-form-field">
-        <span className="maps-form-field__label">Name</span>
-        <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="EMEA footprint" />
+        <span className="maps-form-field__label">{tc('name')}</span>
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('namePlaceholder')} />
       </label>
       <div className="flex gap-3">
         <label className="maps-form-field flex-1">
-          <span className="maps-form-field__label">Picker column</span>
+          <span className="maps-form-field__label">{t('column')}</span>
           <Select value={category} onChange={(e) => setCategory(e.target.value as BasemapCategory)}>
-            {CATEGORY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
+            {CATEGORIES.map((value) => (
+              <option key={value} value={value}>
+                {tCategory(value)}
               </option>
             ))}
           </Select>
         </label>
         <label className="maps-form-field w-24">
-          <span className="maps-form-field__label">Order</span>
+          <span className="maps-form-field__label">{t('order')}</span>
           <Input
             type="number"
             value={order}
@@ -259,23 +240,23 @@ export function MapsNewBasemapModal({
         </label>
       </div>
       <label className="maps-form-field">
-        <span className="maps-form-field__label">Style</span>
+        <span className="maps-form-field__label">{t('style')}</span>
         <Select value={template} onChange={(e) => setTemplate(e.target.value as Template)}>
-          {TEMPLATE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
+          {TEMPLATES.map((value) => (
+            <option key={value} value={value}>
+              {t(`templates.${value}.label`)}
             </option>
           ))}
         </Select>
         <span className="maps-form-field__hint">
-          {TEMPLATE_OPTIONS.find((option) => option.value === template)?.hint}
+          {t(`templates.${template}.hint`, { placeholders: '{z} {x} {y}', optional: '{s}' })}
         </span>
       </label>
       {template === 'palette' || template === 'geojson' ? (
         <div className="flex flex-wrap gap-4">
-          {paletteField('fill', 'Land')}
-          {paletteField('stroke', 'Borders')}
-          {paletteField('background', 'Ocean')}
+          {paletteField('fill', t('palette.fill'))}
+          {paletteField('stroke', t('palette.stroke'))}
+          {paletteField('background', t('palette.background'))}
         </div>
       ) : null}
       {template === 'geojson' ? (
@@ -293,7 +274,7 @@ export function MapsNewBasemapModal({
       {template === 'tile' ? (
         <>
           <label className="maps-form-field">
-            <span className="maps-form-field__label">Tile URL</span>
+            <span className="maps-form-field__label">{t('tileUrl')}</span>
             <Input
               value={tileUrl}
               onChange={(e) => setTileUrl(e.target.value)}
@@ -301,23 +282,25 @@ export function MapsNewBasemapModal({
             />
           </label>
           <label className="maps-form-field">
-            <span className="maps-form-field__label">Attribution</span>
+            <span className="maps-form-field__label">{t('attribution')}</span>
             <Input value={attribution} onChange={(e) => setAttribution(e.target.value)} />
           </label>
         </>
       ) : null}
       <label className="maps-form-field">
         <span className="maps-form-field__label">
-          Preview image {editing && basemap?.preview_content_type ? '(replace)' : ''}
+          {editing && basemap?.preview_content_type ? t('previewReplace') : t('preview')}
         </span>
         <input
           type="file"
           accept={BASEMAP_PREVIEW_TYPES.join(',')}
           onChange={(e) => onPickPreview(e.target.files?.[0] ?? null)}
         />
-        <span className="maps-form-field__hint">PNG, JPEG, WebP or SVG, square, up to 512 KB.</span>
+        <span className="maps-form-field__hint">
+          {t('previewHint', { size: fileSize(format, BASEMAP_PREVIEW_MAX_BYTES) })}
+        </span>
       </label>
-      {error ? <p className="maps-form-field__error whitespace-pre-line">{error}</p> : null}
+      {error ? <p className="maps-form-field__error whitespace-pre-line">{text(error)}</p> : null}
     </Dialog>
   );
 }

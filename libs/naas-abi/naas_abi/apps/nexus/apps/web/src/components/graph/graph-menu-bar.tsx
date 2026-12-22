@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { graphMode } from '@/lib/graph-explorer';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph';
 import { useGraphExplorerStore } from '@/stores/graph-explorer';
@@ -15,7 +16,10 @@ export function GraphMenuBar() {
   const path = usePathname();
   const router = useRouter();
   const query = useSearchParams();
-  const [error, setError] = useState('');
+  const t = useTranslations('graph.graphMenuBar');
+  const tc = useTranslations('common');
+  /** What failed, shown beside the menus: the refresh, or clearing or deleting the graph. */
+  const [error, setError] = useState<'' | 'refresh' | 'clear' | 'delete'>('');
   const [busy, setBusy] = useState(false);
   const { confirm, dialog } = useConfirm();
   const root = `/workspace/${workspaceId}/graph`;
@@ -35,7 +39,7 @@ export function GraphMenuBar() {
       window.dispatchEvent(new Event('graph-cache-refresh'));
       window.dispatchEvent(new Event('views-changed'));
     } catch {
-      setError('Refresh failed. Please try again.');
+      setError('refresh');
     } finally {
       setBusy(false);
     }
@@ -44,12 +48,9 @@ export function GraphMenuBar() {
     if (!selected || !editable) return;
     if (
       !(await confirm({
-        title: `${action === 'clear' ? 'Clear' : 'Delete'} graph “${selected.label}”?`,
-        description:
-          action === 'clear'
-            ? 'Remove all triples from this graph. The graph will remain. This cannot be undone.'
-            : 'Remove this graph and all its triples. This cannot be undone.',
-        confirmLabel: action === 'clear' ? 'Clear Graph' : 'Delete Graph',
+        title: t('confirmTitle', { action, name: selected.label }),
+        description: t('confirmDescription', { action }),
+        confirmLabel: t('confirmLabel', { action }),
         destructive: true,
       }))
     )
@@ -72,7 +73,7 @@ export function GraphMenuBar() {
       window.dispatchEvent(new Event('graph-list-update'));
       window.dispatchEvent(new Event('graph-cache-refresh'));
     } catch {
-      setError(`Could not ${action} the graph. Please try again.`);
+      setError(action);
     } finally {
       setBusy(false);
     }
@@ -87,39 +88,39 @@ export function GraphMenuBar() {
   const inGraph = graphs[0] ? `?graph=${encodeURIComponent(graphs[0])}` : '';
   const locked = !editable || busy;
   const fileItems: MenuEntry[] = [
-    { id: 'create-graph', label: 'Create New Graph', onSelect: () => router.push(`${root}/create-graph`) },
-    { id: 'create-individual', label: 'Create New Instance', onSelect: () => router.push(`${root}/create-individual${inGraph}`) },
+    { id: 'create-graph', label: t('file.createGraph'), onSelect: () => router.push(`${root}/create-graph`) },
+    { id: 'create-individual', label: t('file.createInstance'), onSelect: () => router.push(`${root}/create-individual${inGraph}`) },
     { id: 'sep-io', kind: 'separator' },
-    { id: 'import', label: 'Import Triples…', onSelect: () => router.push(`${root}/import`) },
-    { id: 'export', label: 'Export Triples…', onSelect: () => router.push(`${root}/export`) },
+    { id: 'import', label: t('file.import'), onSelect: () => router.push(`${root}/import`) },
+    { id: 'export', label: t('file.export'), onSelect: () => router.push(`${root}/export`) },
     { id: 'sep-graph', kind: 'separator' },
-    { id: 'edit', label: 'Edit Graph…', disabled: locked, onSelect: () => router.push(`${root}/create-graph?edit=${encodeURIComponent(selected!.uri)}`) },
-    { id: 'clear', label: 'Clear Graph…', disabled: locked, onSelect: () => void remove('clear') },
-    { id: 'delete', label: 'Delete Graph…', disabled: locked, onSelect: () => void remove('delete') },
+    { id: 'edit', label: t('file.edit'), disabled: locked, onSelect: () => router.push(`${root}/create-graph?edit=${encodeURIComponent(selected!.uri)}`) },
+    { id: 'clear', label: t('file.clear'), disabled: locked, onSelect: () => void remove('clear') },
+    { id: 'delete', label: t('file.delete'), disabled: locked, onSelect: () => void remove('delete') },
   ];
   const viewItems: MenuEntry[] = [
-    ...['Explorer', 'Composer'].map((mode) => ({
-      id: mode.toLowerCase(),
-      label: mode,
-      checked: graphMode(path) === mode.toLowerCase(),
-      onSelect: () => router.push(`${root}/${mode.toLowerCase()}`),
+    ...(['explorer', 'composer'] as const).map((mode) => ({
+      id: mode,
+      label: t('view.mode', { mode }),
+      checked: graphMode(path) === mode,
+      onSelect: () => router.push(`${root}/${mode}`),
     })),
     { id: 'sep-open', kind: 'separator' },
-    { id: 'network', label: 'Open Network', onSelect: openNetwork },
-    { id: 'individuals', label: 'Manage Instances', onSelect: () => router.push(`${root}/individuals${inGraph}`) },
+    { id: 'network', label: t('view.openNetwork'), onSelect: openNetwork },
+    { id: 'individuals', label: t('view.manageInstances'), onSelect: () => router.push(`${root}/individuals${inGraph}`) },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: busy ? 'Refreshing…' : 'Refresh', disabled: busy, onSelect: () => void refresh() },
+    { id: 'refresh', label: busy ? tc('refreshing') : tc('refresh'), disabled: busy, onSelect: () => void refresh() },
   ];
   return (
     <>
       <MenuBar
-        label="Knowledge Graph menus"
-        title="Knowledge Graph"
+        label={t('menusLabel')}
+        title={t('title')}
         className="flex-wrap"
-        trailing={error ? <span role="alert" className="ml-2 text-xs text-destructive">{error}</span> : null}
+        trailing={error ? <span role="alert" className="ml-2 text-xs text-destructive">{t('failed', { action: error })}</span> : null}
       >
-        <Menu label="File" items={fileItems} />
-        <Menu label="View" items={viewItems} />
+        <Menu label={tc('file')} items={fileItems} />
+        <Menu label={t('view.label')} items={viewItems} />
       </MenuBar>
       {dialog}
     </>

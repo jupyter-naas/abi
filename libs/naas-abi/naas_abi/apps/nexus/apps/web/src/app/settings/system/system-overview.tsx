@@ -1,36 +1,41 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { formatCount, sourceLabel } from './system-format';
 import type { Overview } from './system-types';
 import { StatusDot } from './system-ui';
+import { useText } from '@/i18n/message';
 
 export function SystemOverview({ overview }: { overview: Overview }) {
+  const t = useTranslations('settings.platform.system.overview');
+  const tc = useTranslations('common');
+  const text = useText();
   const remoteTotal = Object.values(overview.remote_modules).reduce((n, c) => n + c, 0);
   const ready = overview.remote_modules.READY ?? 0;
   const server = overview.server;
 
   return (
     <div className="system-tab-body">
-      <Card title="At a glance">
+      <Card title={t('atAGlance')}>
         <div className="system-kpis">
           <KpiCard
-            label="Kernel services serving"
+            label={t('kernelServing')}
             value={`${overview.serving_services} / ${overview.kernel_services}`}
-            hint={`${overview.service_instances} NATS instances`}
+            hint={t('natsInstances', { count: overview.service_instances })}
           />
-          <KpiCard label="Requests served" value={formatCount(overview.requests)} hint="since each instance started" />
-          <KpiCard label="Engine modules" value={overview.engine_modules} />
-          <KpiCard label="Remote modules" value={remoteTotal} hint={`${ready} ready of ${remoteTotal}`} />
+          <KpiCard label={t('requestsServed')} value={formatCount(overview.requests)} hint={t('sinceStarted')} />
+          <KpiCard label={t('engineModules')} value={overview.engine_modules} />
+          <KpiCard label={t('remoteModules')} value={remoteTotal} hint={t('readyOf', { ready, total: remoteTotal })} />
           <KpiCard
             label="NATS"
             value={server ? server.version : '–'}
-            hint={server ? `${server.connections} connections · up ${server.uptime}` : 'monitoring unavailable'}
+            hint={server ? t('natsHint', { connections: server.connections, uptime: server.uptime }) : t('monitoringUnavailable')}
           />
           <KpiCard
-            label="Tracing"
-            value={overview.telemetry?.enabled ? 'On' : 'Off'}
+            label={t('tracing')}
+            value={overview.telemetry?.enabled ? t('on') : tc('off')}
             hint={
               overview.telemetry?.enabled ? (
                 <>
@@ -39,30 +44,30 @@ export function SystemOverview({ overview }: { overview: Overview }) {
                     <>
                       {' · '}
                       <a className="system-link" data-trace-ui href={overview.telemetry.ui_url} target="_blank" rel="noreferrer">
-                        Open Jaeger
+                        {t('openJaeger')}
                       </a>
                     </>
                   )}
                 </>
               ) : (
-                'telemetry.enabled is off'
+                t('telemetryOff')
               )
             }
           />
           <KpiCard
             label="JetStream"
-            value={`${overview.jetstream_streams} streams`}
-            hint={`${overview.jetstream_consumers} consumers · ${formatCount(overview.jetstream_messages)} messages`}
+            value={t('streams', { count: overview.jetstream_streams })}
+            hint={t('jetstreamHint', { consumers: overview.jetstream_consumers, messages: formatCount(overview.jetstream_messages) })}
           />
         </div>
       </Card>
-      <Card title="Sources" description="Where this dashboard reads from.">
+      <Card title={t('sources')} description={t('sourcesDescription')}>
         <ul className="system-sources">
           {Object.entries(overview.sources).map(([source, status]) => (
             <li key={source} className="system-source-row" data-source={source}>
               <StatusDot tone={status.available ? 'ok' : 'error'} />
-              <span className="system-source-name">{sourceLabel(source)}</span>
-              <span className="system-source-reason">{status.available ? 'Reachable' : status.reason}</span>
+              <span className="system-source-name">{text(sourceLabel(source))}</span>
+              <span className="system-source-reason">{status.available ? t('reachable') : status.reason}</span>
             </li>
           ))}
         </ul>

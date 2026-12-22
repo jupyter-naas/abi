@@ -102,3 +102,18 @@ async def test_the_time_zone_is_utc_until_set_then_kept(db: AsyncSession) -> Non
     )
     assert updated is not None and updated.timezone == "Europe/Paris"
     assert (await adapter.get_organization_by_id("org-a")).timezone == "Europe/Paris"
+
+
+@pytest.mark.asyncio
+async def test_the_language_reads_as_english_until_set_then_is_kept(db: AsyncSession) -> None:
+    adapter = OrganizationSecondaryAdapterPostgres(db=db)
+    before = await adapter.get_organization_by_id("org-a")
+    # The row holds none (an organization from before #2186): it reads as English.
+    assert before is not None and before.default_language == "en"
+    updated = await adapter.update_organization(
+        "org-a",
+        OrganizationUpdateInput(default_language="fr", set_fields={"default_language"}),
+    )
+    assert updated is not None and updated.default_language == "fr"
+    kept = await adapter.get_organization_by_id("org-a")
+    assert kept is not None and kept.default_language == "fr"

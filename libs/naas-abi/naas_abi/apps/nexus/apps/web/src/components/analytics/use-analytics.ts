@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { authFetch, useAuthStore } from '@/stores/auth';
+import type { Text } from '@/i18n/message';
 import { AnalyticsHttpError, readAnalyticsJson } from './api';
 import { analyticsUrl, type AnalyticsFilters, type AnalyticsScope } from './scope';
 
@@ -21,7 +22,8 @@ export function useAuthHydrated(): boolean {
 export interface AnalyticsRead<T> {
   data: T | null;
   loading: boolean;
-  error: string | null;
+  /** What the page shows of a failed read: the API's detail, or a message of the catalog. */
+  error: Text | null;
   /** The HTTP status of a refused read (403, 404), null otherwise. */
   status: number | null;
 }
@@ -69,7 +71,7 @@ export function useAnalytics<T>(
       .catch((e: unknown) => {
         if (cancelled) return;
         const status = e instanceof AnalyticsHttpError ? e.status : null;
-        const message = e instanceof Error ? e.message : String(e);
+        const message: Text = e instanceof AnalyticsHttpError ? e.text : e instanceof Error ? e.message : String(e);
         setState({ resource, data: null, loading: false, error: message, status });
       });
     return () => {

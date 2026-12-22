@@ -2,12 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ChevronRight, Search } from 'lucide-react';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useOntologyStore } from '@/stores/ontology';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { cn } from '@/lib/utils';
 import { groupClassesByBfoBucket, referencedClasses } from '@/lib/ontology-bfo-groups';
+import { bfoBucketTag } from '@/lib/bfo-buckets';
 import { buildDictionaryTree, dictionaryKindLabel, groupDictionaryTermsByKind, type DictionaryNode, type DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { clearDictionarySidebarFilters, dictionaryFilters, dictionaryFiltersRoute, termRoute } from '@/lib/ontology-navigation';
 import { termPageRoute } from '@/lib/ontology-page';
@@ -22,19 +25,20 @@ import { OntologyFilePicker } from './ontology-file-picker';
 import { SearchPicker } from './search-picker';
 import { useOntologyTreeKeyboard } from '@/hooks/use-ontology-tree-keyboard';
 
-const TYPE_OPTIONS: Array<{value: DictionaryTerm['type']; label: string}> = [
-  {value: 'entity', label: 'Classes'},
-  {value: 'relationship', label: 'Object Properties'},
-  {value: 'attribute', label: 'Data Properties'},
-  {value: 'annotation', label: 'Annotation Properties'},
-  {value: 'individual', label: 'Individuals'},
-];
+/** The term types the dictionary filters on; their names are `dictionary.types.<type>`. */
+const TYPE_VALUES = ['entity', 'relationship', 'attribute', 'annotation', 'individual'] as const satisfies readonly DictionaryTerm['type'][];
+type FilterType = (typeof TYPE_VALUES)[number];
+const isFilterType = (value: string): value is FilterType => (TYPE_VALUES as readonly string[]).includes(value);
 
 export function OntologyDictionary({files, filesLoading, filesError}: {
   files: DictionaryFile[]; filesLoading: boolean; filesError: string | null;
 }) {
+  const t = useTranslations('shell.sidebar.ontology.dictionary');
+  const text = useText();
+  const tc = useTranslations('common');
   const keyboard = useOntologyTreeKeyboard();
   const router = useRouter();
+  const typeOptions = TYPE_VALUES.map(value => ({ value, label: t(`types.${value}`) }));
   const searchParams = useSearchParams();
   const workspaceId = useWorkspaceStore(state => state.currentWorkspaceId);
   const refresh = useOntologyStore(state => state.graphRefreshTrigger);
@@ -65,7 +69,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
   const classesInScope = !kinds.length || kinds.includes('entity');
   const layout = (!systemMode && preferredLayout === 'buckets') || (!classesInScope && preferredLayout === 'bfo') ? 'alphabetical' : preferredLayout;
   const bucketsView = layout === 'buckets';
-  const typeLabel = !kinds.length ? 'All types' : kinds.length === 1 ? TYPE_OPTIONS.find(option => option.value === kinds[0])!.label : `${kinds.length} types selected`;
+  const typeLabel = !kinds.length ? t('allTypes') : kinds.length === 1 && isFilterType(kinds[0]) ? t(`types.${kinds[0]}`) : t('typesSelected', { count: kinds.length });
   function updateTypes(type?: DictionaryTerm['type']) {
     const current = dictionaryFilters(latestQuery.current);
     const selected = !type ? [] : current.includes(type) ? current.filter(value => value !== type) : [...current, type];
@@ -130,8 +134,8 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
       className={cn('ontology-dictionary-tree-term rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
       <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-left">{term.name}</span>
-      {term.referenced && <span className="ml-1 shrink-0 text-muted-foreground" title="Declared elsewhere; the selection points at it">(referenced)</span>}
-      <span className="sr-only">{dictionaryKindLabel(term.type)}</span>
+      {term.referenced && <span className="ml-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
+      <span className="sr-only">{text(dictionaryKindLabel(term.type))}</span>
     </button>;
   }
 
@@ -140,11 +144,11 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     const open = !closed.has(node.id);
     return <li key={node.id} data-ontology-tree-row>
       <div className="flex items-center" style={{ paddingLeft: indent + Math.min(depth, 6) * 12 }}>
-        {node.children.length > 0 ? <button type="button" data-ontology-tree-toggle aria-label={`${open ? 'Collapse' : 'Expand'} ${node.name}`} aria-expanded={open}
+        {node.children.length > 0 ? <button type="button" data-ontology-tree-toggle aria-label={open ? t('collapseNode', { name: node.name }) : t('expandNode', { name: node.name })} aria-expanded={open}
           onClick={() => toggleNode(node.id)}
           className="ontology-dictionary-tree-disclosure"><ChevronRight size={12} className={cn(open && 'rotate-90')} /></button>
           : <span className="ontology-dictionary-tree-spacer" aria-hidden />}
-        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? `${node.name}\n${node.term.id}\nReferenced by the selection, declared in an import` : 'Parent declared outside this selection'}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span className="min-w-0 truncate">{node.name}</span><span className="ml-1 shrink-0 text-xs">{node.term ? '(referenced)' : '(parent)'}</span></button>}
+        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? t('referencedNodeTitle', { name: node.name, id: node.term.id }) : t('parentOutside')}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span className="min-w-0 truncate">{node.name}</span><span className="ml-1 shrink-0 text-xs">{node.term ? t('referenced') : t('parent')}</span></button>}
       </div>
       {open && node.children.length > 0 && <ul>{node.children.map(child => renderNode(child, depth + 1, itemPath, indent))}</ul>}
     </li>;
@@ -152,7 +156,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
 
   /** Hierarchy view: OWL kind sections, subclass tree inside each (not one global A–Z root list). */
   function renderHierarchyKindGroups() {
-    if (!hierarchyKindGroups.length) return <p className="text-xs text-muted-foreground">No matching terms.</p>;
+    if (!hierarchyKindGroups.length) return <p className="text-xs text-muted-foreground">{t('noMatching')}</p>;
     return <ul>{hierarchyKindGroups.map((group) => {
       const id = `hierarchy-kind:${group.kind}`;
       const open = !closed.has(id);
@@ -172,25 +176,25 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
 
   /** A–Z view: one flat list sorted by name (types mixed; use the type filter to narrow). */
   function renderAlphabeticalList() {
-    if (!azTerms.length) return <p className="text-xs text-muted-foreground">No matching terms.</p>;
+    if (!azTerms.length) return <p className="text-xs text-muted-foreground">{t('noMatching')}</p>;
     return <ul className="ontology-dictionary-az-list">{azTerms.map((term) => (
       <li className="flex w-full min-w-0 justify-start" key={`${term.type}:${term.id}`} data-ontology-tree-row>{renderTerm(term, `${term.type}:${term.id}`, true)}</li>
     ))}</ul>;
   }
 
   function renderBfoGroups() {
-    if (!bfoGroups.some(group => group.terms.length)) return <p className="text-xs text-muted-foreground">No classes to group.</p>;
+    if (!bfoGroups.some(group => group.terms.length)) return <p className="text-xs text-muted-foreground">{t('noClassesToGroup')}</p>;
     return <ul>{bfoGroups.map(({ bucket, terms: grouped, tree: groupTree }) => {
       const id = `bfo:${bucket.type}`;
       const open = !closed.has(id) && grouped.length > 0;
       return <li key={id} data-ontology-tree-row>
         <button type="button" data-ontology-tree-item={id} data-ontology-tree-toggle aria-expanded={open} onClick={() => toggleNode(id)}
-          title={bucket.uri ? `${bucket.type}\n${bucket.uri}` : bucket.description}
+          title={bucket.uri ? `${text(bucket.name)}\n${bucket.uri}` : text(bucket.description)}
           disabled={!grouped.length}
           className={cn('ontology-dictionary-kind-toggle', !grouped.length && 'opacity-60')}>
           <ChevronRight size={10} className={cn('shrink-0 transition-transform', open && 'rotate-90', !grouped.length && 'invisible')} aria-hidden />
           <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} />
-          <span className="min-w-0 truncate">{bucket.type === 'Unknown' || bucket.type === 'Entity' ? bucket.type : `${bucket.label} · ${bucket.type}`}</span>
+          <span className="min-w-0 truncate">{bfoBucketTag(bucket, text)}</span>
           <span className="ml-auto shrink-0 text-muted-foreground">{grouped.length}</span>
         </button>
         {open && <ul>{groupTree.map(node => renderNode(node, 0, [id], 8))}</ul>}
@@ -202,31 +206,31 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     <div className="search-picker-stack">
       <OntologySystemPicker />
       <OntologyFilePicker key={workspaceId} files={files} value={selectedFiles} onToggle={updateFiles} onClear={() => updateFiles()} loading={filesLoading} error={filesError} />
-      <SearchPicker key={`types:${workspaceId}`} items={TYPE_OPTIONS} value={kinds}
+      <SearchPicker key={`types:${workspaceId}`} items={typeOptions} value={kinds}
         onToggle={type => updateTypes(type as DictionaryTerm['type'])} onClear={() => updateTypes()}
-        loading={false} error={null} label={typeLabel} noun="types" allLabel="All types" />
+        loading={false} error={null} label={typeLabel} noun={t('typesNoun')} allLabel={t('allTypes')} />
     </div>
     <label className="relative block"><Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
-      <input aria-label={bucketsView ? 'Search system elements' : 'Search types and definitions'} placeholder={bucketsView ? 'Search system elements…' : 'Search types and definitions…'} value={query} onChange={event => setQuery(event.target.value)}
+      <input aria-label={bucketsView ? t('searchSystem') : t('searchTerms')} placeholder={bucketsView ? t('searchSystemPlaceholder') : t('searchTermsPlaceholder')} value={query} onChange={event => setQuery(event.target.value)}
         className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs" /></label>
     {hasSidebarFilters && (
       <div className="flex justify-start">
         <button type="button" className="text-xs text-workspace-accent hover:underline" onClick={clearAllFilters}>
-          Clear all filters
+          {tc('clearAllFilters')}
         </button>
       </div>
     )}
-    <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
+    <div className="flex flex-wrap gap-1" aria-label={t('viewLabel')}>
       {(['alphabetical', 'hierarchy', ...(classesInScope ? ['bfo' as const] : []), ...(systemMode ? ['buckets' as const] : [])] as const).map(value => <button key={value} type="button" aria-pressed={layout === value} onClick={() => { setLayout(value); if (bucketsView !== (value === 'buckets')) setQuery(''); }}
         className={cn('rounded-md px-2 py-1 text-xs', layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted')}>
-        {value === 'alphabetical' ? 'A–Z' : value === 'hierarchy' ? 'Hierarchy' : value === 'bfo' ? 'BFO 7B' : '7 buckets'}</button>)}
+        {t(`layouts.${value}`)}</button>)}
     </div>
-    {loading ? <p role="status" className="text-xs text-muted-foreground">Loading terms…</p>
-      : error ? <div role="alert" className="text-xs text-destructive">{error} <button type="button" onClick={() => { if (workspaceId) void load(workspaceId, refresh, true); }} className="underline">Retry</button></div>
-      : <>{!bucketsView && <p className="text-xs text-muted-foreground" aria-live="polite">{matches.length} of {fileTerms.length} terms</p>}
-        {!bucketsView && matches.length === 0 && <p className="text-xs text-muted-foreground">{selectedFiles.length ? 'No matching terms in the selected files.' : terms.length ? 'No matching terms.' : 'No declared terms in the workspace ontology files.'}</p>}
-        {errors.length > 0 && <div role="alert" className="space-y-1 text-xs text-destructive"><p>Incomplete dictionary: {errors.length} files could not be read.</p>{errors.map(source => <p key={source.path}>{source.name}: {source.message}</p>)}<button type="button" className="underline" onClick={() => { if (workspaceId) void load(workspaceId, refresh, true); }}>Retry</button></div>}
-        {bucketsView ? <OntologySystemTree key={workspaceId} query={query} /> : <nav {...keyboard} aria-label="Ontology terms">{layout === 'alphabetical' ? renderAlphabeticalList()
+    {loading ? <p role="status" className="text-xs text-muted-foreground">{t('loadingTerms')}</p>
+      : error ? <div role="alert" className="text-xs text-destructive">{error} <button type="button" onClick={() => { if (workspaceId) void load(workspaceId, refresh, true); }} className="underline">{tc('retry')}</button></div>
+      : <>{!bucketsView && <p className="text-xs text-muted-foreground" aria-live="polite">{t('matchCount', { matches: matches.length, total: fileTerms.length })}</p>}
+        {!bucketsView && matches.length === 0 && <p className="text-xs text-muted-foreground">{selectedFiles.length ? t('noMatchingInFiles') : terms.length ? t('noMatching') : t('noDeclaredTerms')}</p>}
+        {errors.length > 0 && <div role="alert" className="space-y-1 text-xs text-destructive"><p>{t('incomplete', { count: errors.length })}</p>{errors.map(source => <p key={source.path}>{source.name}: {source.message}</p>)}<button type="button" className="underline" onClick={() => { if (workspaceId) void load(workspaceId, refresh, true); }}>{tc('retry')}</button></div>}
+        {bucketsView ? <OntologySystemTree key={workspaceId} query={query} /> : <nav {...keyboard} aria-label={t('treeLabel')}>{layout === 'alphabetical' ? renderAlphabeticalList()
           : layout === 'bfo' ? renderBfoGroups()
           : renderHierarchyKindGroups()}</nav>}</>}
   </div>;

@@ -1,3 +1,4 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -42,9 +43,13 @@ describe('officeCreateTemplateId', () => {
 
 describe('officeCreateStatus', () => {
   it('names the workspace wait first, then the surface', () => {
-    expect(officeCreateStatus('document', 'creating')).toBe('Creating workspace…');
-    expect(officeCreateStatus('deck', 'creating')).toBe('Creating workspace…');
-    expect(officeCreateStatus('document', 'opening')).toBe('Opening document…');
-    expect(officeCreateStatus('deck', 'opening')).toBe('Opening presentation…');
+    const en = (kind: 'document' | 'deck', phase: 'creating' | 'opening') => {
+      const message = officeCreateStatus(kind, phase);
+      return testText()(message);
+    };
+    expect(en('document', 'creating')).toBe('Creating workspace…');
+    expect(en('deck', 'creating')).toBe('Creating workspace…');
+    expect(en('document', 'opening')).toBe('Opening document…');
+    expect(en('deck', 'opening')).toBe('Opening presentation…');
   });
 });

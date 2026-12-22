@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import {
   AlertCircle,
   Check,
@@ -98,6 +100,7 @@ function ClassPicker({
   disabled?: boolean;
   onChange: (classUri: string) => void;
 }) {
+  const t = useTranslations('graph.createIndividual');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number } | null>(
@@ -170,7 +173,7 @@ function ClassPicker({
         )}
       >
         <span className={cn('truncate text-left', !selectedClass && 'text-muted-foreground')}>
-          {selectedClass ? `${selectedClass.label} (${selectedClass.count})` : 'Select a class'}
+          {selectedClass ? t('classOption', { label: selectedClass.label, count: selectedClass.count }) : t('selectClass')}
         </span>
         <ChevronDown size={16} className={cn('shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
       </button>
@@ -196,7 +199,7 @@ function ClassPicker({
                   setOpen(false);
                 }
               }}
-              placeholder="Search classes..."
+              placeholder={t('searchClasses')}
               className="mb-1 w-full rounded border-0 bg-muted px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary/30"
             />
             <div className="max-h-60 overflow-y-auto">
@@ -205,7 +208,7 @@ function ClassPicker({
                 onClick={() => handlePick('')}
                 className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
               >
-                <span className="text-muted-foreground">Clear selection</span>
+                <span className="text-muted-foreground">{t('clearSelection')}</span>
                 {!value && <Check size={14} className="text-muted-foreground" />}
               </button>
               {filtered.map((cls) => {
@@ -227,7 +230,7 @@ function ClassPicker({
                 );
               })}
               {filtered.length === 0 && (
-                <p className="px-3 py-2 text-sm text-muted-foreground">No matching class</p>
+                <p className="px-3 py-2 text-sm text-muted-foreground">{t('noMatchingClass')}</p>
               )}
             </div>
           </div>
@@ -239,23 +242,25 @@ function ClassPicker({
 }
 
 function BfoBucketMeta({ bfoParentIri, bfoParentLabel }: { bfoParentIri: string; bfoParentLabel: string }) {
+  const t = useTranslations('graph.createIndividual');
+  const text = useText();
   const bucket = getBfoBucket(bfoParentIri);
   if (!bfoParentIri && !bfoParentLabel) {
     return (
-      <p className="text-xs text-muted-foreground">BFO bucket: not classified</p>
+      <p className="text-xs text-muted-foreground">{t('bucketNotClassified')}</p>
     );
   }
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>BFO bucket:</span>
+      <span>{t('bucketLabel')}</span>
       {bucket ? (
         <span
           className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium text-foreground"
           style={{ borderColor: bucket.border, backgroundColor: `${bucket.color}18` }}
         >
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: bucket.color }} />
-          {bucket.label}
-          <span className="font-normal text-muted-foreground">({bucket.type})</span>
+          {text(bucket.label)}
+          <span className="font-normal text-muted-foreground">({text(bucket.name)})</span>
         </span>
       ) : (
         <span className="rounded-full border px-2 py-0.5 text-foreground">
@@ -270,6 +275,10 @@ export default function CreateIndividualPage() {
   const params = useParams();
   const router = useRouter();
   const workspaceId = params.workspaceId as string;
+  const t = useTranslations('graph.createIndividual');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const requestedGraph = useSearchParams().get('graph');
   const { selectedGraphId, selectGraph, setVisibleGraphs } = useKnowledgeGraphStore();
 
@@ -290,7 +299,7 @@ export default function CreateIndividualPage() {
   const [graphUri, setGraphUri] = useState('');
   const [propertyValues, setPropertyValues] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [created, setCreated] = useState<CreatedIndividual | null>(null);
 
   const writableGraphs = useMemo(
@@ -304,7 +313,7 @@ export default function CreateIndividualPage() {
       const res = await authFetch(
         `${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}`,
       );
-      if (!res.ok) throw new Error(`Failed to load graphs (${res.status})`);
+      if (!res.ok) throw new Error(String(res.status));
       const packs = (await res.json()) as ApiGraphPack[];
       const all: ApiGraphInfo[] = [];
       const seen = new Set<string>();
@@ -329,7 +338,7 @@ export default function CreateIndividualPage() {
       const res = await authFetch(
         `${getApiUrl()}/api/graph/discovery/classes/all?workspace_id=${encodeURIComponent(workspaceId)}`,
       );
-      if (!res.ok) throw new Error(`Failed to load classes (${res.status})`);
+      if (!res.ok) throw new Error(String(res.status));
       const data = (await res.json()) as ApiDiscoveryClass[];
       setClasses(Array.isArray(data) ? data : []);
     } catch {
@@ -496,11 +505,13 @@ export default function CreateIndividualPage() {
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        const message =
+        // The API's words are shown as received (D6).
+        setError(
           typeof payload?.detail === 'string'
             ? payload.detail
-            : `Failed to create individual (${res.status})`;
-        throw new Error(message);
+            : msg('graph.createIndividual.createFailedStatus', { status: res.status }),
+        );
+        return;
       }
       const data = (await res.json()) as CreatedIndividual;
       setCreated(data);
@@ -510,8 +521,8 @@ export default function CreateIndividualPage() {
         setVisibleGraphs([graph.id]);
       }
       window.dispatchEvent(new CustomEvent('graph-list-update'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create individual');
+    } catch {
+      setError(msg('graph.createIndividual.createFailed'));
     } finally {
       setCreating(false);
     }
@@ -523,16 +534,16 @@ export default function CreateIndividualPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="New Individual" />
+      <Header title={t('title')} />
       <div className="flex flex-1 flex-col overflow-y-auto bg-card p-6">
         <div className="mx-auto w-full max-w-2xl">
           <div className="mb-6 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <UserPlus size={24} className="text-workspace-accent" />
               <div>
-                <h2 className="text-lg font-semibold">New Individual</h2>
+                <h2 className="text-lg font-semibold">{t('title')}</h2>
                 <p className="text-sm text-muted-foreground">
-                  Add an OWL NamedIndividual with class-specific data properties.
+                  {t('intro')}
                 </p>
               </div>
             </div>
@@ -540,7 +551,7 @@ export default function CreateIndividualPage() {
               type="button"
               onClick={handleCancel}
               className="rounded p-2 text-muted-foreground hover:bg-muted"
-              title="Close"
+              title={tc('close')}
             >
               <X size={20} />
             </button>
@@ -549,15 +560,15 @@ export default function CreateIndividualPage() {
           {created ? (
             <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
               <p className="text-sm font-medium text-foreground">
-                Individual &quot;{created.label}&quot; created successfully.
+                {t('createdSuccess', { name: created.label })}
               </p>
               <p className="text-xs text-muted-foreground">
-                Type: {created.type || 'owl:NamedIndividual'}
+                {t('typeLine', { type: created.type || 'owl:NamedIndividual' })}
               </p>
               <p className="break-all text-xs text-muted-foreground">{created.id}</p>
               {created.properties && Object.keys(created.properties).length > 1 && (
                 <div className="rounded border bg-background/60 p-3 text-xs">
-                  <p className="mb-2 font-medium text-foreground">Properties</p>
+                  <p className="mb-2 font-medium text-foreground">{t('properties')}</p>
                   <div className="space-y-1 text-muted-foreground">
                     {Object.entries(created.properties)
                       .filter(([key]) => key !== 'http://www.w3.org/2000/01/rdf-schema#label')
@@ -576,41 +587,41 @@ export default function CreateIndividualPage() {
                   onClick={resetForm}
                   className="flex-1 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
                 >
-                  Create another
+                  {t('createAnother')}
                 </button>
                 <button
                   type="button"
                   onClick={openExplore}
                   className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-workspace-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
                 >
-                  Open in Explore
+                  {t('openInExplore')}
                 </button>
               </div>
             </div>
           ) : (
             <div className="space-y-6">
               <div>
-                <label className="mb-2 block text-sm font-medium">Label *</label>
+                <label className="mb-2 block text-sm font-medium">{t('label')}</label>
                 <input
                   type="text"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  placeholder="e.g., Acme Corporation"
+                  placeholder={t('labelPlaceholder')}
                   className="w-full rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Class
+                  {tc('class')}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    (aggregated across all graphs)
+                    {t('classAggregated')}
                   </span>
                 </label>
                 {classesLoading ? (
                   <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
                     <Loader2 size={14} className="animate-spin" />
-                    Loading classes...
+                    {t('loadingClasses')}
                   </div>
                 ) : (
                   <ClassPicker
@@ -624,7 +635,7 @@ export default function CreateIndividualPage() {
                     {classMetaLoading ? (
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <Loader2 size={12} className="animate-spin" />
-                        Loading class metadata...
+                        {t('loadingClassMeta')}
                       </div>
                     ) : (
                       <BfoBucketMeta
@@ -637,15 +648,15 @@ export default function CreateIndividualPage() {
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Graph *</label>
+                <label className="mb-2 block text-sm font-medium">{t('graph')}</label>
                 {graphsLoading ? (
                   <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
                     <Loader2 size={14} className="animate-spin" />
-                    Loading graphs...
+                    {t('loadingGraphs')}
                   </div>
                 ) : writableGraphs.length === 0 ? (
                   <p className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-                    No writable graphs available. Admin graphs (schema, nexus) cannot be selected.
+                    {t('noWritableGraphs')}
                   </p>
                 ) : (
                   <select
@@ -661,28 +672,28 @@ export default function CreateIndividualPage() {
                   </select>
                 )}
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Admin graphs are excluded from this list.
+                  {t('adminExcluded')}
                 </p>
               </div>
 
               <div className="rounded-lg border">
                 <div className="flex items-center gap-2 border-b px-4 py-3">
                   <Tag size={16} className="text-workspace-accent" />
-                  <span className="font-medium">Properties</span>
+                  <span className="font-medium">{t('properties')}</span>
                 </div>
                 <div className="p-4">
                   {!classUri ? (
                     <p className="text-sm text-muted-foreground">
-                      Select a class to see allowed data properties.
+                      {t('selectClassForProperties')}
                     </p>
                   ) : propertiesLoading ? (
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <Loader2 size={14} className="animate-spin" />
-                      Loading properties for selected class...
+                      {t('loadingProperties')}
                     </div>
                   ) : datatypeProperties.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No datatype properties declared for this class in the schema graph.
+                      {t('noDatatypeProperties')}
                     </p>
                   ) : (
                     <div className="space-y-4">
@@ -703,7 +714,7 @@ export default function CreateIndividualPage() {
                                 [prop.uri]: e.target.value,
                               }))
                             }
-                            placeholder={`Value for ${prop.label}`}
+                            placeholder={t('valueFor', { property: prop.label })}
                             className="w-full rounded-lg border bg-background px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
                           />
                         </div>
@@ -716,7 +727,7 @@ export default function CreateIndividualPage() {
               <div className="rounded-lg border">
                 <div className="flex items-center gap-2 border-b px-4 py-3">
                   <GitBranch size={16} className="text-green-500" />
-                  <span className="font-medium">Relations</span>
+                  <span className="font-medium">{t('relations')}</span>
                   {classUri && (
                     <button
                       type="button"
@@ -725,34 +736,32 @@ export default function CreateIndividualPage() {
                       className="ml-auto flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                       title={
                         objectProperties.length === 0
-                          ? 'No object properties declared for this class'
-                          : 'Add a relation'
+                          ? t('noObjectPropertiesTitle')
+                          : t('addRelation')
                       }
                     >
                       <Plus size={12} />
-                      Add
+                      {tc('add')}
                     </button>
                   )}
                 </div>
                 <div className="p-4">
                   {!classUri ? (
                     <p className="text-sm text-muted-foreground">
-                      Select a class to see allowed object properties and ranges.
+                      {t('selectClassForRelations')}
                     </p>
                   ) : objectPropertiesLoading ? (
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <Loader2 size={14} className="animate-spin" />
-                      Loading relations for selected class...
+                      {t('loadingRelations')}
                     </div>
                   ) : objectProperties.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No object properties or restrictions declared for this class in the schema
-                      graph.
+                      {t('noObjectProperties')}
                     </p>
                   ) : relationRows.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      Add relations using object properties allowed for this class. Range targets
-                      are filtered from class restrictions and declared ranges.
+                      {t('relationsHint')}
                     </p>
                   ) : (
                     <div className="space-y-3">
@@ -766,10 +775,8 @@ export default function CreateIndividualPage() {
                         }));
                         const rangeHint =
                           selectedProperty && selectedProperty.range_options.length > 0
-                            ? selectedProperty.range_options
-                                .map((option) => option.label)
-                                .join(', ')
-                            : 'Any individual in this graph';
+                            ? format.list(selectedProperty.range_options.map((option) => option.label))
+                            : t('anyIndividual');
                         return (
                           <div
                             key={row.id}
@@ -779,9 +786,9 @@ export default function CreateIndividualPage() {
                               <SearchablePicker
                                 value={row.predicateUri}
                                 options={propertyOptions}
-                                placeholder="Search relation..."
-                                searchPlaceholder="Search relation label..."
-                                emptyMessage="No matching relations"
+                                placeholder={t('searchRelation')}
+                                searchPlaceholder={t('searchRelationLabel')}
+                                emptyMessage={t('noMatchingRelations')}
                                 onChange={(predicateUri) =>
                                   updateRelationRow(row.id, { predicateUri })
                                 }
@@ -798,14 +805,14 @@ export default function CreateIndividualPage() {
                               <button
                                 type="button"
                                 onClick={() => removeRelationRow(row.id)}
-                                title="Remove relation"
+                                title={t('removeRelation')}
                                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
                               >
                                 <Trash2 size={14} />
                               </button>
                             </div>
                             <p className="text-xs text-muted-foreground">
-                              Allowed range: {rangeHint}
+                              {t('allowedRange', { range: rangeHint })}
                             </p>
                           </div>
                         );
@@ -818,7 +825,7 @@ export default function CreateIndividualPage() {
               {error && (
                 <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                   <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                  {error}
+                  {text(error)}
                 </div>
               )}
 
@@ -828,7 +835,7 @@ export default function CreateIndividualPage() {
                   onClick={handleCancel}
                   className="flex-1 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
                 >
-                  Cancel
+                  {tc('cancel')}
                 </button>
                 <button
                   type="button"
@@ -840,7 +847,7 @@ export default function CreateIndividualPage() {
                   )}
                 >
                   {creating ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-                  Create Individual
+                  {t('createIndividual')}
                 </button>
               </div>
             </div>

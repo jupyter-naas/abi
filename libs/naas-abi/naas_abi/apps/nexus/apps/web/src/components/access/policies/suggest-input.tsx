@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { useText } from '@/i18n/message';
 import type { Suggestion } from './policy-editor-model';
 
 /**
@@ -26,6 +27,7 @@ export function SuggestInput({
   placeholder?: string;
   disabled?: boolean;
 }) {
+  const text = useText();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const shown = open && suggestions.length > 0;
@@ -74,9 +76,9 @@ export function SuggestInput({
                 }}
               >
                 <span className="access-policy-suggestion-value">{suggestion.value}</span>
-                {suggestion.badge && <span className="access-policy-badge">{suggestion.badge}</span>}
+                {suggestion.badge && <span className="access-policy-badge">{text(suggestion.badge)}</span>}
                 {suggestion.detail && (
-                  <span className="access-policy-suggestion-detail">{suggestion.detail}</span>
+                  <span className="access-policy-suggestion-detail">{text(suggestion.detail)}</span>
                 )}
               </button>
             </li>

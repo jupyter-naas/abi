@@ -1,14 +1,15 @@
+import { useTranslations } from 'next-intl';
+
 /** Shown on Settings > Services pages to users who are not platform admins. */
 export function ServicesForbidden() {
+  const t = useTranslations('settings.organization.services.forbidden');
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-      <h2 className="text-lg font-semibold">Forbidden</h2>
+      <h2 className="text-lg font-semibold">{t('title')}</h2>
       <p className="max-w-md text-sm text-muted-foreground">
-        Platform admin role required. Ask a platform admin to grant it in Platform Settings
-        &gt; Users, or list the account under
-        <code className="mx-1 bg-muted px-1 py-0.5">users:</code>
-        with <code className="mx-1 bg-muted px-1 py-0.5">is_superadmin: true</code>
-        in the config and restart the API.
+        {t.rich('body', {
+          code: (chunks) => <code className="mx-1 bg-muted px-1 py-0.5">{chunks}</code>,
+        })}
       </p>
     </div>
   );

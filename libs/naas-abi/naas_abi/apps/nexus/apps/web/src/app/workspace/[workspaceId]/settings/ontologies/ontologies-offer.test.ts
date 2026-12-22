@@ -10,13 +10,7 @@ import {
 import { OntologiesOffer } from './ontologies-offer';
 import { ontologyBulkChanges, ontologyNote } from './ontologies-offer-model';
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const SCOPE = 'abi:nexus:organization/acme';
 

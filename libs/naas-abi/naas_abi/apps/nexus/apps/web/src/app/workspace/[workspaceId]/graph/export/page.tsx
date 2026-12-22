@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { errorText, msg, UserError, useText, type Text } from '@/i18n/message';
+import { dateTime } from '@/i18n/format';
 import { GraphHeader as Header } from '@/components/graph/graph-header';
 import { AlertCircle, CheckCircle2, Clock, Download, FileText, GitBranch, Loader2, RefreshCw, Tag, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -39,61 +42,37 @@ interface ApiGraphKpis {
   classes: number;
 }
 
-const FORMAT_META: Record<ExportFormat, { label: string; description: string; extension: string }> = {
-  ttl: {
-    label: 'Turtle',
-    description: 'Human-readable RDF syntax. Compact and widely supported.',
-    extension: '.ttl',
-  },
-  owl: {
-    label: 'OWL',
-    description: 'Web Ontology Language. Best for ontology tooling.',
-    extension: '.owl',
-  },
-  nt: {
-    label: 'N-Triples',
-    description: 'Simple line-based format. Easy to parse programmatically.',
-    extension: '.nt',
-  },
-};
+/** The serialization formats; their names (`EXPORT_FORMAT_LABELS`) are technical, their descriptions the catalog's. */
+const FORMATS: { id: ExportFormat; extension: string }[] = [
+  { id: 'ttl', extension: '.ttl' },
+  { id: 'owl', extension: '.owl' },
+  { id: 'nt', extension: '.nt' },
+];
 
-function formatKpiCount(count?: number): string {
-  if (count == null) return '—';
-  return count.toLocaleString();
-}
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function StatusBadge({ status, error }: { status: ExportStatus; error?: string }) {
+function StatusBadge({ status, error }: { status: ExportStatus; error?: Text }) {
+  const t = useTranslations('graph.export');
+  const tc = useTranslations('common');
+  const text = useText();
   if (status === 'processing') {
     return (
       <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Loader2 size={13} className="animate-spin" />
-        Processing
+        {t('processing')}
       </span>
     );
   }
   if (status === 'error') {
     return (
-      <span className="flex items-center gap-1.5 text-sm text-red-500" title={error}>
+      <span className="flex items-center gap-1.5 text-sm text-red-500" title={error ? text(error) : undefined}>
         <AlertCircle size={13} />
-        Error
+        {tc('error')}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5 text-sm text-green-600">
       <CheckCircle2 size={13} />
-      Ready
+      {t('ready')}
     </span>
   );
 }
@@ -101,6 +80,11 @@ function StatusBadge({ status, error }: { status: ExportStatus; error?: string }
 export default function ExportPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
+  const t = useTranslations('graph.export');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const formatKpiCount = (count?: number) => (count == null ? '—' : format.number(count));
 
   const { selectedGraphId } = useKnowledgeGraphStore();
   const records = useGraphExportStore(
@@ -113,10 +97,10 @@ export default function ExportPage() {
 
   const [graphPacks, setGraphPacks] = useState<ApiGraphPack[]>([]);
   const [graphsLoading, setGraphsLoading] = useState(true);
-  const [graphsError, setGraphsError] = useState<string | null>(null);
+  const [graphsError, setGraphsError] = useState<Text | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<ExportFormat>('ttl');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<Text | null>(null);
   const [graphKpis, setGraphKpis] = useState<ApiGraphKpis | null>(null);
   const [kpisLoading, setKpisLoading] = useState(false);
   const [selectedExportUri, setSelectedExportUri] = useState<string | null>(null);
@@ -163,11 +147,11 @@ export default function ExportPage() {
       const res = await authFetch(
         `${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}&include_roles=true`
       );
-      if (!res.ok) throw new Error(`Failed to load graphs (${res.status})`);
+      if (!res.ok) throw new UserError(msg('graph.export.loadGraphsFailedStatus', { status: res.status }));
       const data = (await res.json()) as ApiGraphPack[];
       setGraphPacks(data);
     } catch (err) {
-      setGraphsError(err instanceof Error ? err.message : 'Failed to load graphs');
+      setGraphsError(errorText(err, msg('graph.export.loadGraphsFailed')));
       setGraphPacks([]);
     } finally {
       setGraphsLoading(false);
@@ -191,7 +175,7 @@ export default function ExportPage() {
         const res = await authFetch(
           `${getApiUrl()}/api/graph/kpis?workspace_id=${encodeURIComponent(workspaceId)}&graph_uri=${encodeURIComponent(activeGraph.uri)}`
         );
-        if (!res.ok) throw new Error(`Failed to load graph KPIs (${res.status})`);
+        if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as ApiGraphKpis;
         if (!cancelled) setGraphKpis(data);
       } catch {
@@ -230,8 +214,7 @@ export default function ExportPage() {
     try {
       await downloadExport(workspaceId, record);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Download failed';
-      setDownloadError(msg);
+      setDownloadError(errorText(err, msg('graph.export.downloadFailed')));
     } finally {
       setDownloadingId(null);
     }
@@ -244,7 +227,7 @@ export default function ExportPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Export Graph" />
+      <Header title={t('title')} />
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -256,13 +239,13 @@ export default function ExportPage() {
               <div className="flex h-full items-center justify-center">
                 <div className="max-w-md text-center">
                   <AlertCircle size={32} className="mx-auto mb-3 text-red-500" />
-                  <p className="mb-2 text-sm">{graphsError}</p>
+                  <p className="mb-2 text-sm">{text(graphsError)}</p>
                   <button
                     onClick={() => void loadGraphs()}
                     className="mx-auto flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
                   >
                     <RefreshCw size={14} />
-                    Retry
+                    {tc('retry')}
                   </button>
                 </div>
               </div>
@@ -270,15 +253,15 @@ export default function ExportPage() {
               <div className="mx-auto max-w-5xl space-y-10">
                 <div className="space-y-8">
                   <div>
-                    <h2 className="text-base font-semibold">Export Graph</h2>
+                    <h2 className="text-base font-semibold">{t('title')}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Pick a graph and a serialization format, then prepare a download.
+                      {t('intro')}
                     </p>
                   </div>
 
                   <div className="space-y-2">
                     <label htmlFor="export-graph" className="text-xs font-medium text-muted-foreground">
-                      Graph
+                      {tc('graph')}
                     </label>
                     {allGraphs.length > 0 ? (
                       <select
@@ -294,7 +277,7 @@ export default function ExportPage() {
                         ))}
                       </select>
                     ) : (
-                      <p className="text-sm text-muted-foreground">No graph selected</p>
+                      <p className="text-sm text-muted-foreground">{t('noGraph')}</p>
                     )}
                   </div>
 
@@ -307,21 +290,21 @@ export default function ExportPage() {
                       ) : graphKpis ? (
                         <>
                           <KpiCard
-                            label="Individuals"
-                            value={graphKpis.individuals.toLocaleString()}
-                            hint="Unique OWL NamedIndividuals in this graph"
+                            label={tc('individuals')}
+                            value={format.number(graphKpis.individuals)}
+                            hint={t('individualsHint')}
                             icon={Users}
                           />
                           <KpiCard
-                            label="Relations"
-                            value={graphKpis.relations.toLocaleString()}
-                            hint="Object property links between individuals"
+                            label={t('relations')}
+                            value={format.number(graphKpis.relations)}
+                            hint={t('relationsHint')}
                             icon={GitBranch}
                           />
                           <KpiCard
-                            label="Properties"
-                            value={graphKpis.properties.toLocaleString()}
-                            hint="Literal data values attached to individuals"
+                            label={t('properties')}
+                            value={format.number(graphKpis.properties)}
+                            hint={t('propertiesHint')}
                             icon={Tag}
                           />
                         </>
@@ -330,11 +313,11 @@ export default function ExportPage() {
                   )}
 
                   <div className="space-y-2">
-                    <span className="text-xs font-medium text-muted-foreground">Format</span>
+                    <span className="text-xs font-medium text-muted-foreground">{t('format')}</span>
                     {/* One card a row on a phone: three side by side leave each a word wide. */}
                     <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
-                      {(Object.entries(FORMAT_META) as [ExportFormat, typeof FORMAT_META[ExportFormat]][]).map(
-                        ([fmt, meta]) => (
+                      {FORMATS.map(
+                        ({ id: fmt, extension }) => (
                           <button
                             key={fmt}
                             type="button"
@@ -349,13 +332,13 @@ export default function ExportPage() {
                             <div className="flex w-full items-center justify-between">
                               <span className="flex items-center gap-2 text-sm font-medium">
                                 <FileText size={14} />
-                                {meta.label}
+                                {EXPORT_FORMAT_LABELS[fmt]}
                               </span>
                               <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                                {meta.extension}
+                                {extension}
                               </span>
                             </div>
-                            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{meta.description}</p>
+                            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t(`formats.${fmt}`)}</p>
                           </button>
                         )
                       )}
@@ -375,46 +358,45 @@ export default function ExportPage() {
                       {isExporting ? (
                         <>
                           <Loader2 size={14} className="animate-spin" />
-                          Exporting…
+                          {t('exporting')}
                         </>
                       ) : (
                         <>
                           <Download size={14} />
-                          Export as {FORMAT_META[selectedFormat].extension}
+                          {t('exportAs', { extension: FORMATS.find((item) => item.id === selectedFormat)?.extension ?? '' })}
                         </>
                       )}
                     </button>
 
                     <p className="text-xs text-muted-foreground">
-                      Exports are prepared in the background. Download them from the history table below.
-                      Files remain available for 7 days.
+                      {t('backgroundNote')}
                     </p>
                   </div>
                 </div>
 
                 {downloadError && (
                   <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                    {downloadError}
+                    {text(downloadError)}
                   </div>
                 )}
 
                 {records.length > 0 && (
                   <div className="space-y-3">
                     <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                      Export History
+                      {t('history')}
                     </h3>
                     <div className="overflow-hidden rounded-lg border">
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="border-b bg-muted/30">
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Date</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Graph</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Format</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Individuals</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Relations</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Properties</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Status</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Download</th>
+                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
+                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
+                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('format')}</th>
+                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('individuals')}</th>
+                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('relations')}</th>
+                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('properties')}</th>
+                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
+                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('download')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">
@@ -425,7 +407,7 @@ export default function ExportPage() {
                               <td className="px-4 py-3 text-muted-foreground">
                                 <span className="flex items-center gap-1.5">
                                   <Clock size={12} />
-                                  {formatDate(record.createdAt)}
+                                  {dateTime(format, record.createdAt)}
                                 </span>
                               </td>
                               <td className="px-4 py-3 font-medium">{record.graphLabel}</td>
@@ -452,14 +434,14 @@ export default function ExportPage() {
                                       'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted',
                                       downloadingId === record.id && 'cursor-not-allowed opacity-50'
                                     )}
-                                    title={`Download ${record.graphLabel} (${EXPORT_FORMAT_LABELS[record.format]})`}
+                                    title={t('downloadTitle', { graph: record.graphLabel, format: EXPORT_FORMAT_LABELS[record.format] })}
                                   >
                                     {downloadingId === record.id ? (
                                       <Loader2 size={12} className="animate-spin" />
                                     ) : (
                                       <Download size={12} />
                                     )}
-                                    Download
+                                    {tc('download')}
                                   </button>
                                 )}
                               </td>

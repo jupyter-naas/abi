@@ -14,7 +14,8 @@ import {
   type ViewConfig,
 } from '@/components/database-view/model';
 import type { DatabaseViewsOptions } from '@/components/database-view/use-database-views';
-import { choiceLabel, githubIssueRef, parseIsoDate, type TasksSettings, type Task } from '@/lib/tasks';
+import { mediumDate, type Formatter } from '@/i18n/format';
+import { choiceLabel, formatDay, githubIssueRef, type TasksSettings, type Task } from '@/lib/tasks';
 
 export type TaskPropertyKey =
   | 'title'
@@ -45,72 +46,76 @@ export interface TaskSchemaContext {
   iterationLabel: (iterationId: string) => string;
   /** Stages and priorities, in their configured order. */
   settings: Pick<TasksSettings, 'stages' | 'priorities'>;
+  /** A property's name in the page's language (`tasks.properties.<key>`). */
+  label: (key: TaskPropertyKey) => string;
+  /** Writes dates in the page's language. */
+  format: Formatter;
 }
 
 const one = (value: string | null | undefined): string[] => (value ? [value] : []);
 
-export function formatDate(value: string | null): string {
+/** "Oct 24, 2026", "24 oct. 2026": a calendar day (YYYY-MM-DD) or a UTC timestamp's day. */
+export function formatDate(format: Formatter, value: string | null): string {
   if (!value) return '';
   // Dates (YYYY-MM-DD) are calendar days; timestamps are UTC instants.
-  const date = value.length === 10 ? parseIsoDate(value) : new Date(value.endsWith('Z') ? value : `${value}Z`);
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return value.length === 10 ? formatDay(format, value) : mediumDate(format, value);
 }
 
 export function createTaskSchema(ctx: TaskSchemaContext): TaskSchema {
   const properties: PropertyDef<Task, TaskPropertyKey>[] = [
-    { key: 'title', label: 'Title', type: 'title', values: (t) => one(t.title) },
+    { key: 'title', label: ctx.label('title'), type: 'title', values: (t) => one(t.title) },
     {
       key: 'stage',
-      label: 'Stage',
+      label: ctx.label('stage'),
       type: 'select',
       values: (t) => one(choiceLabel(ctx.settings.stages, t.stage)),
       options: ctx.settings.stages.map((s) => s.label),
     },
     {
       key: 'assignees',
-      label: 'Assignees',
+      label: ctx.label('assignees'),
       type: 'person',
       values: (t) => t.assignee_ids.map(ctx.memberName),
     },
     {
       key: 'priority',
-      label: 'Priority',
+      label: ctx.label('priority'),
       type: 'select',
       values: (t) => one(choiceLabel(ctx.settings.priorities, t.priority)),
       options: ctx.settings.priorities.map((p) => p.label),
     },
-    { key: 'workspace', label: 'Workspace', type: 'select', values: (t) => one(ctx.workspaceName(t.workspace_id)) },
-    { key: 'labels', label: 'Labels', type: 'multi', values: (t) => t.labels.filter(Boolean) },
+    { key: 'workspace', label: ctx.label('workspace'), type: 'select', values: (t) => one(ctx.workspaceName(t.workspace_id)) },
+    { key: 'labels', label: ctx.label('labels'), type: 'multi', values: (t) => t.labels.filter(Boolean) },
     // Shown, filtered and grouped as "owner/repo#42"; the task stores the URL.
-    { key: 'github_issue', label: 'GitHub issue', type: 'url', values: (t) => one(githubIssueRef(t.github_issue_url)) },
+    { key: 'github_issue', label: ctx.label('github_issue'), type: 'url', values: (t) => one(githubIssueRef(t.github_issue_url)) },
     {
       key: 'due_date',
-      label: 'Due date',
+      label: ctx.label('due_date'),
       type: 'date',
-      values: (t) => one(formatDate(t.due_date)),
+      values: (t) => one(formatDate(ctx.format, t.due_date)),
       sortValue: (t) => t.due_date ?? '',
     },
     {
       key: 'iteration',
-      label: 'Iteration',
+      label: ctx.label('iteration'),
       type: 'select',
       values: (t) => one(t.iteration_id ? ctx.iterationLabel(t.iteration_id) : ''),
     },
-    { key: 'content', label: 'Content', type: 'text', values: (t) => one(t.content.trim()) },
-    { key: 'created_by', label: 'Created by', type: 'person', values: (t) => one(t.created_by && ctx.memberName(t.created_by)) },
+    { key: 'content', label: ctx.label('content'), type: 'text', values: (t) => one(t.content.trim()) },
+    { key: 'created_by', label: ctx.label('created_by'), type: 'person', values: (t) => one(t.created_by && ctx.memberName(t.created_by)) },
     {
       key: 'created_at',
-      label: 'Created',
+      label: ctx.label('created_at'),
       type: 'date',
-      values: (t) => one(formatDate(t.created_at)),
+      values: (t) => one(formatDate(ctx.format, t.created_at)),
       sortValue: (t) => t.created_at ?? '',
     },
-    { key: 'updated_by', label: 'Last updated by', type: 'person', values: (t) => one(t.updated_by && ctx.memberName(t.updated_by)) },
+    { key: 'updated_by', label: ctx.label('updated_by'), type: 'person', values: (t) => one(t.updated_by && ctx.memberName(t.updated_by)) },
     {
       key: 'updated_at',
-      label: 'Last updated',
+      label: ctx.label('updated_at'),
       type: 'date',
-      values: (t) => one(formatDate(t.updated_at)),
+      values: (t) => one(formatDate(ctx.format, t.updated_at)),
       sortValue: (t) => t.updated_at ?? '',
     },
   ];
@@ -122,12 +127,14 @@ export const TASK_PROPERTY_KEYS: TaskPropertyKey[] = [
   'content', 'created_by', 'created_at', 'updated_by', 'updated_at',
 ];
 
-export const TASK_VIEW_TYPE_LABELS: Record<TaskViewType, string> = {
-  board: 'Board',
-  table: 'Table',
-  gallery: 'Gallery',
-  calendar: 'Calendar',
-};
+/** The layouts, in the order the tabs offer them; each is named `tasks.viewTypes.<type>`. */
+export const TASK_VIEW_TYPES: TaskViewType[] = ['board', 'table', 'gallery', 'calendar'];
+
+/**
+ * The saved views' default names. The tabs replace the saved-view tabs on Tasks, so no page shows
+ * them: the layout ids stand in.
+ */
+const VIEW_DEFAULT_NAMES: Record<TaskViewType, string> = { board: 'board', table: 'table', gallery: 'gallery', calendar: 'calendar' };
 
 const DEFAULT_VISIBLE: Record<TaskViewType, TaskPropertyKey[]> = {
   board: ['assignees', 'priority', 'labels', 'due_date'],
@@ -147,14 +154,14 @@ function createTaskView(type: TaskViewType, name: string): Omit<TaskViewConfig, 
   };
 }
 
-/** One saved view (properties, filters, sort, grouping) per user and workspace. */
+/** One saved view (properties, filters, sort, grouping) per user and workspace; its name (an id) is not shown. */
 function taskViews(
   storagePrefix: string,
   initial: Omit<TaskViewConfig, 'id'>,
 ): DatabaseViewsOptions<TaskPropertyKey, TaskViewType> {
   return {
     storagePrefix,
-    viewTypeLabels: TASK_VIEW_TYPE_LABELS,
+    viewTypeLabels: VIEW_DEFAULT_NAMES,
     propertyKeys: TASK_PROPERTY_KEYS,
     titleKey: 'title',
     createView: createTaskView,
@@ -163,11 +170,11 @@ function taskViews(
 }
 
 /** The current, last and next iterations: stage columns, most urgent first. */
-export const ITERATION_VIEWS = taskViews('nexus.tasks.iteration-view', createTaskView('board', 'Current iteration'));
+export const ITERATION_VIEWS = taskViews('nexus.tasks.iteration-view', createTaskView('board', 'iteration'));
 
 /** Inbox: one group per day the requests came in, newest day and request first. */
 export const INBOX_VIEWS = taskViews('nexus.tasks.inbox-view.v2', {
-  ...createTaskView('table', 'Inbox'),
+  ...createTaskView('table', 'inbox'),
   visible: ['assignees', 'priority', 'labels', 'created_by', 'created_at'],
   sort: { property: 'created_at', direction: 'desc' },
   groupBy: 'created_at',
@@ -175,7 +182,7 @@ export const INBOX_VIEWS = taskViews('nexus.tasks.inbox-view.v2', {
 
 /** Backlog: one group per priority, Urgent to Low, newest first within each. */
 export const BACKLOG_VIEWS = taskViews('nexus.tasks.backlog-view.v2', {
-  ...createTaskView('table', 'Backlog'),
+  ...createTaskView('table', 'backlog'),
   visible: ['stage', 'assignees', 'priority', 'labels', 'due_date'],
   sort: { property: 'created_at', direction: 'desc' },
   groupBy: 'priority',

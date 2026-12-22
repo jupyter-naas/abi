@@ -45,6 +45,8 @@ export interface CountryClusterOptions {
   centers?: CountryCenterIndex | null;
   /** Group into countries (default) or continents (countries without one stay alone). */
   area?: MapsGroupArea;
+  /** "12 locations" in the page's language; the English default is for tests. */
+  locationCount?: (count: number) => string;
 }
 
 type ClusterBadge = NonNullable<MapsPinMarker['clusterLayers']>[number];
@@ -126,10 +128,11 @@ export function clusterPinsByCountry(
     const lng = center?.lng ?? members.reduce((sum, p) => sum + p.lng, 0) / members.length;
     const layers = countryClusterLayers(members, opts);
     const total = layers.reduce((sum, layer) => sum + layer.count, 0);
+    const locationCount = opts.locationCount ?? ((count: number) => `${count} location${count === 1 ? '' : 's'}`);
     const detail =
       layers.length > 1 || layers[0]?.title
-        ? layers.map((l) => `${l.count} ${l.title ?? 'locations'}`).join(' · ')
-        : `${total} location${total === 1 ? '' : 's'}`;
+        ? layers.map((l) => (l.title ? `${l.count} ${l.title}` : locationCount(l.count))).join(' · ')
+        : locationCount(total);
     clustered.push({
       id: `country-cluster:${key}`,
       lat,

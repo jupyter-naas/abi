@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { Activity, Globe, Lock, MessageSquare, ThumbsDown, ThumbsUp, TrendingUp, Users } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { BarList, type BarItem } from '../bar-list';
 import { Card } from '../card';
 import { ConversationsTable } from '../conversations-table';
@@ -10,7 +11,6 @@ import { KpiCard } from '../kpi-card';
 import { LineChart } from '../line-chart';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../states';
 import { useAnalytics } from '../use-analytics';
-import { perBucket } from './overview-tab';
 import { ChatDetailView } from './chat-detail';
 import type { AnalyticsTabProps } from '../tabs';
 import type { ChatAnalyticsResponse, UsersDirectoryEntry } from '../types';
@@ -28,6 +28,9 @@ export function ChatsTab({
   canReadMessages,
   directory,
 }: AnalyticsTabProps & { canReadMessages: boolean; directory: UsersDirectoryEntry[] }) {
+  const t = useTranslations('analytics.chats');
+  const tc = useTranslations('analytics.common');
+  const format = useFormatter();
   const { data, loading, error } = useAnalytics<ChatAnalyticsResponse>(scope, '/chat-analytics', filters);
   const [openId, setOpenId] = useState<string | null>(null);
   const [barFilter, setBarFilter] = useState<{ col: 'agents' | 'tools'; value: string } | null>(null);
@@ -42,7 +45,7 @@ export function ChatsTab({
     [userIdByEmail, onUserPick]
   );
   const canPickUser = useCallback((email: string) => userIdByEmail.has(email), [userIdByEmail]);
-  const formatInZone = useCallback((iso: string) => formatDateTime(iso, timeZone), [timeZone]);
+  const formatInZone = useCallback((iso: string) => formatDateTime(format, iso, timeZone), [format, timeZone]);
 
   function handleBarClick(col: 'agents' | 'tools', value: string) {
     setBarFilter((prev) => (prev?.col === col && prev.value === value ? null : { col, value }));
@@ -62,54 +65,54 @@ export function ChatsTab({
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <KpiCard label="Chats" value={formatNumber(k.num_chats)} icon={MessageSquare} />
-        <KpiCard label="Messages" value={formatNumber(k.num_messages)} icon={Activity} />
-        <KpiCard label="Likes" value={formatNumber(k.messages_liked)} icon={ThumbsUp} />
-        <KpiCard label="Dislikes" value={formatNumber(k.messages_disliked)} icon={ThumbsDown} />
-        <KpiCard label="Agents used" value={k.agents_used} icon={Users} />
-        <KpiCard label="Most used agent" value={k.most_agent_used ?? '—'} icon={TrendingUp} />
-        <KpiCard label="Tools used" value={k.tools_used} icon={Globe} />
-        <KpiCard label="Most used tool" value={k.most_tool_used ?? '—'} icon={TrendingUp} />
+        <KpiCard label={t('chats')} value={formatNumber(format, k.num_chats)} icon={MessageSquare} />
+        <KpiCard label={t('messages')} value={formatNumber(format, k.num_messages)} icon={Activity} />
+        <KpiCard label={t('likes')} value={formatNumber(format, k.messages_liked)} icon={ThumbsUp} />
+        <KpiCard label={t('dislikes')} value={formatNumber(format, k.messages_disliked)} icon={ThumbsDown} />
+        <KpiCard label={t('agentsUsed')} value={format.number(k.agents_used)} icon={Users} />
+        <KpiCard label={t('mostUsedAgent')} value={k.most_agent_used ?? '—'} icon={TrendingUp} />
+        <KpiCard label={t('toolsUsed')} value={format.number(k.tools_used)} icon={Globe} />
+        <KpiCard label={t('mostUsedTool')} value={k.most_tool_used ?? '—'} icon={TrendingUp} />
       </div>
 
       {isEmpty ? (
-        <Card title="No chat activity in this period">
-          <EmptyBlock>Try another period or remove the filters.</EmptyBlock>
+        <Card title={t('emptyTitle')}>
+          <EmptyBlock>{tc('tryAnother')}</EmptyBlock>
         </Card>
       ) : (
         <>
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card title="Chats over time" subtitle={`Conversations ${perBucket(granularity)}`}>
-              <LineChart data={data.chats_over_time} granularity={granularity} label="chats" />
+            <Card title={t('chatsOverTime')} subtitle={t('chatsOverTimeHint', { granularity })}>
+              <LineChart data={data.chats_over_time} granularity={granularity} unit="chats" />
             </Card>
-            <Card title="Messages over time" subtitle={`Messages sent ${perBucket(granularity)}`}>
-              <LineChart data={data.messages_over_time} granularity={granularity} label="messages" />
+            <Card title={t('messagesOverTime')} subtitle={t('messagesOverTimeHint', { granularity })}>
+              <LineChart data={data.messages_over_time} granularity={granularity} unit="messages" />
             </Card>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card title="Agent usage" subtitle="Messages per agent — click to filter the conversations">
+            <Card title={t('agentUsage')} subtitle={t('agentUsageHint')}>
               <div className="max-h-[200px] overflow-y-auto">
                 <BarList
                   items={data.top_agents.map<BarItem>((a) => ({
                     key: a.agent,
                     label: a.agent,
-                    sublabel: `${a.chats} chat${a.chats === 1 ? '' : 's'}`,
+                    sublabel: t('agentChats', { count: a.chats }),
                     value: a.messages,
                   }))}
-                  valueLabel={(v) => `${formatNumber(v)} msgs`}
-                  emptyText="No agent data."
+                  valueLabel={(v) => t('messagesShort', { count: v })}
+                  emptyText={t('noAgentData')}
                   activeKey={barFilter?.col === 'agents' ? barFilter.value : null}
                   onItemClick={(item) => handleBarClick('agents', item.key)}
                 />
               </div>
             </Card>
-            <Card title="Tool usage" subtitle="Most invoked tools — click to filter the conversations">
+            <Card title={t('toolUsage')} subtitle={t('toolUsageHint')}>
               <div className="max-h-[200px] overflow-y-auto">
                 <BarList
-                  items={data.top_tools.map<BarItem>((t) => ({ key: t.tool_name, label: t.tool_name, value: t.uses }))}
-                  valueLabel={(v) => `${formatNumber(v)} uses`}
-                  emptyText="No tool data."
+                  items={data.top_tools.map<BarItem>((tool) => ({ key: tool.tool_name, label: tool.tool_name, value: tool.uses }))}
+                  valueLabel={(v) => t('uses', { count: v })}
+                  emptyText={t('noToolData')}
                   activeKey={barFilter?.col === 'tools' ? barFilter.value : null}
                   onItemClick={(item) => handleBarClick('tools', item.key)}
                 />
@@ -118,20 +121,16 @@ export function ChatsTab({
           </div>
 
           <Card
-            title="Conversations"
-            subtitle={
-              canReadMessages
-                ? `${data.top_chats.length.toLocaleString()} conversation(s) in this period — click one to read it`
-                : `${data.top_chats.length.toLocaleString()} conversation(s) in this period`
-            }
+            title={t('conversations')}
+            subtitle={t('conversationsHint', { count: data.top_chats.length, readable: canReadMessages ? 'true' : 'false' })}
             action={
               canReadMessages ? undefined : (
                 <span
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-                  title="Reading or exporting messages needs the ReadAnalyticsConversation right"
+                  title={t('metadataOnlyTitle')}
                 >
                   <Lock size={12} aria-hidden />
-                  Metadata only
+                  {t('metadataOnly')}
                 </span>
               )
             }

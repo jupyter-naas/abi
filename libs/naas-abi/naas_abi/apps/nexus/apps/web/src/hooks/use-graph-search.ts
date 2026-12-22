@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { authFetch, hasSession, useAuthStore } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
+import { errorText, msg, UserError, useText, type Message } from '@/i18n/message';
 
 export interface GraphSearchHit {
   uri: string; label: string; kind: 'class' | 'individual';
@@ -21,13 +22,14 @@ export const GRAPH_SEARCH_PATH = '/api/graph/terms/search';
 
 /** Search objects directly; cancel and hide old results when the user or scope changes. */
 export function useGraphSearch(workspaceId: string, graphs: string[], classes: string[], query: string) {
+  const text = useText();
   const userId = useAuthStore(s => s.user?.id);
   const signedIn = useAuthStore(s => hasSession(s));
   const args = graphSearchQuery(workspaceId, graphs, classes, query);
   const key = JSON.stringify([userId, signedIn, args]);
   const enabled = query.trim().length >= 2;
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{key: string; results: GraphSearchHit[]; error: string | null; loading: boolean}>({key: '', results: [], error: null, loading: false});
+  const [state, setState] = useState<{key: string; results: GraphSearchHit[]; error: Message | null; loading: boolean}>({key: '', results: [], error: null, loading: false});
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -35,11 +37,11 @@ export function useGraphSearch(workspaceId: string, graphs: string[], classes: s
     const timer = window.setTimeout(() => {
       void authFetch(`${getApiUrl()}${GRAPH_SEARCH_PATH}?${args}`, {signal: controller.signal})
         .then(async response => {
-          if (!response.ok) throw new Error(response.status === 403 ? 'This graph selection is unavailable. Choose All Graphs to reset.' : 'Search could not load. Please try again.');
+          if (!response.ok) throw new UserError(response.status === 403 ? msg('shell.sidebar.graph.request.unavailable') : msg('shell.sidebar.graph.search.failed'));
           const data = await response.json() as { results: GraphSearchHit[] };
           if (!controller.signal.aborted) setState({key, results: data.results, error: null, loading: false});
         }).catch((error: unknown) => {
-          if (!controller.signal.aborted) setState({key, results: [], error: error instanceof Error ? error.message : 'Search could not load.', loading: false});
+          if (!controller.signal.aborted) setState({key, results: [], error: errorText(error, msg('shell.sidebar.graph.search.failedShort')), loading: false});
         });
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -51,7 +53,7 @@ export function useGraphSearch(workspaceId: string, graphs: string[], classes: s
   }, []);
   return {
     results: enabled && state.key === key ? state.results : [],
-    error: enabled && state.key === key ? state.error : null,
+    error: enabled && state.key === key && state.error ? text(state.error) : null,
     loading: enabled && (state.key !== key || state.loading),
     retry: () => setAttempt(value => value + 1),
   };
@@ -82,7 +84,7 @@ function readListingPage(workspaceId: string, graphs: string[], classes: string[
   if (!pending) {
     // Shared by every reader of the page: no one reader's abort cancels it.
     pending = authFetch(`${getApiUrl()}${GRAPH_SEARCH_PATH}?${params}`).then(async (response) => {
-      if (!response.ok) throw new Error('The instances could not load.');
+      if (!response.ok) throw new UserError(msg('shell.sidebar.graph.listing.failed'));
       return (await response.json()) as ListingPage;
     });
     reading.set(id, pending);
@@ -100,8 +102,9 @@ function readListingPage(workspaceId: string, graphs: string[], classes: string[
  * when the index cannot list them yet.
  */
 export function useIndividualsListing(workspaceId: string, graphs: string[], classes: string[], enabled: boolean) {
+  const text = useText();
   const key = JSON.stringify([workspaceId, graphs, classes]);
-  const [state, setState] = useState<{ key: string; items: GraphSearchHit[]; more: boolean; loading: boolean; error: string | null; unindexed: boolean }>(() => {
+  const [state, setState] = useState<{ key: string; items: GraphSearchHit[]; more: boolean; loading: boolean; error: Message | null; unindexed: boolean }>(() => {
     const saved = listings.get(key);
     return saved ? { key, items: saved.items, more: saved.more, loading: false, error: null, unindexed: saved.unindexed } : { key: '', items: [], more: false, loading: false, error: null, unindexed: false };
   });
@@ -128,10 +131,10 @@ export function useIndividualsListing(workspaceId: string, graphs: string[], cla
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setState((current) => ({ ...current, key, loading: false, error: error instanceof Error ? error.message : 'The instances could not load.' }));
+          setState((current) => ({ ...current, key, loading: false, error: errorText(error, msg('shell.sidebar.graph.listing.failed')) }));
       });
     return () => controller.abort();
   }, [key, count, enabled, workspaceId]);
   const current = state.key === key ? state : { key, items: [], more: false, loading: enabled, error: null, unindexed: false };
-  return { ...current, loadMore: () => setPages({ key, count: count + 1 }) };
+  return { ...current, error: current.error ? text(current.error) : null, loadMore: () => setPages({ key, count: count + 1 }) };
 }

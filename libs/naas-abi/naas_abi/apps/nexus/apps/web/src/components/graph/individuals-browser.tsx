@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { GraphHeader as Header } from '@/components/graph/graph-header';
 import {IndividualsTable} from '@/components/graph/individuals-table';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
@@ -140,6 +142,10 @@ export default function IndividualsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const workspaceId = params.workspaceId as string;
+  const t = useTranslations('graph.individualsBrowser');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const loadIcons = useOntologyIconsStore(state => state.load);
   useEffect(() => { void loadIcons(workspaceId); }, [workspaceId, loadIcons]);
   const preSelectedUri = searchParams?.get('selected') ?? null;
@@ -217,10 +223,10 @@ export default function IndividualsPage() {
     () =>
       BFO_BUCKET_DEFS.filter((b) => b.uri).map((bucket) => ({
         uri: bucket.uri,
-        label: bucket.label,
-        hint: bucket.type,
+        label: text(bucket.label),
+        hint: text(bucket.name),
       })),
-    []
+    [text]
   );
 
   const allClassesSelected = useMemo(
@@ -251,16 +257,16 @@ export default function IndividualsPage() {
       const res = await authFetch(
         `${getApiUrl()}/api/graph/list?workspace_id=${encodeURIComponent(workspaceId)}`
       );
-      if (!res.ok) throw new Error(`Failed to load graphs (${res.status})`);
+      if (!res.ok) throw new Error(t('graphsFailedStatus', { status: res.status }));
       const data = (await res.json()) as ApiGraphPack[];
       setGraphPacks(Array.isArray(data) ? data : []);
     } catch (err) {
-      setGraphsError(err instanceof Error ? err.message : 'Failed to load graphs');
+      setGraphsError(err instanceof Error ? err.message : t('graphsFailed'));
       setGraphPacks([]);
     } finally {
       setGraphsLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, t]);
 
   useEffect(() => {
     void loadGraphs();
@@ -344,7 +350,7 @@ export default function IndividualsPage() {
             search: submittedSearch,
           }),
         });
-        if (!res.ok) throw new Error(`Search failed (${res.status})`);
+        if (!res.ok) throw new Error(t('searchFailedStatus', { status: res.status }));
         const data = (await res.json()) as ApiDiscoveryInstance[];
         if (!cancelled) {
           setInstances(data);
@@ -357,7 +363,7 @@ export default function IndividualsPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setInstancesError(err instanceof Error ? err.message : 'Search failed');
+          setInstancesError(err instanceof Error ? err.message : t('searchFailed'));
           setInstances([]);
         }
       } finally {
@@ -375,6 +381,7 @@ export default function IndividualsPage() {
     hasActiveFilter,
     classUrisToFetch,
     preSelectedUri,
+    t,
   ]);
 
   const filteredInstances = useMemo(() => {
@@ -588,7 +595,7 @@ export default function IndividualsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Instances" />
+      <Header title={tc('instances')} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 
@@ -608,13 +615,13 @@ export default function IndividualsPage() {
                     className="mx-auto flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
                   >
                     <RefreshCw size={14} />
-                    Retry
+                    {tc('retry')}
                   </button>
                 </div>
               </div>
             ) : !activeGraph ? (
               <div className="flex flex-1 items-center justify-center">
-                <p className="text-sm text-muted-foreground">No graphs available in this workspace.</p>
+                <p className="text-sm text-muted-foreground">{t('noGraphsInWorkspace')}</p>
               </div>
             ) : (
               <>
@@ -623,10 +630,10 @@ export default function IndividualsPage() {
                   <div className="border-b p-4">
                     <div className="mb-3 flex items-center gap-2">
                       <Users size={18} className="text-orange-500 dark:text-orange-400" />
-                      <h2 className="font-semibold">Instances</h2>
+                      <h2 className="font-semibold">{tc('instances')}</h2>
                       {hasActiveFilter && (
                         <span className="text-xs text-muted-foreground">
-                          ({filteredInstances.length.toLocaleString()})
+                          ({format.number(filteredInstances.length)})
                         </span>
                       )}
                       {hasActiveFilter && filteredInstances.length > 0 && (
@@ -637,11 +644,11 @@ export default function IndividualsPage() {
                             checked={allFilteredChecked}
                             onChange={toggleAllFiltered}
                             className="h-4 w-4 cursor-pointer rounded accent-workspace-accent"
-                            title="Select all visible instances"
+                            title={t('selectAllVisible')}
                           />
                           {checkedUris.size > 0 && (
                             <span className="text-xs text-muted-foreground">
-                              {checkedUris.size} selected
+                              {t('selected', { count: checkedUris.size })}
                             </span>
                           )}
                         </div>
@@ -662,7 +669,7 @@ export default function IndividualsPage() {
                             handleSubmitSearch(search);
                           }
                         }}
-                        placeholder="Search instances — press Enter"
+                        placeholder={t('searchPlaceholder')}
                         className="w-full rounded-md border bg-background py-1.5 pl-8 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary"
                       />
                       {(search || submittedSearch) && (
@@ -672,7 +679,7 @@ export default function IndividualsPage() {
                             setSearch('');
                             handleSubmitSearch('');
                           }}
-                          title="Clear search"
+                          title={tc('clearSearch')}
                           className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         >
                           <X size={14} />
@@ -684,7 +691,7 @@ export default function IndividualsPage() {
                       <div className="flex gap-2">
                         <div className="flex-1">
                           <CheckboxFilter
-                            label="Graph"
+                            label={tc('graph')}
                             loading={graphsLoading}
                             options={allGraphs.map((g) => ({
                               uri: g.uri,
@@ -705,23 +712,23 @@ export default function IndividualsPage() {
                                 if (g) handleGraphChange(g);
                               }
                             }}
-                            emptyMessage="No graphs available."
+                            emptyMessage={t('noGraphs')}
                           />
                         </div>
                         <div className="flex-1">
                           <CheckboxFilter
-                            label="Buckets"
+                            label={t('buckets')}
                             options={bucketOptions}
                             selected={selectedBucketUris}
                             onToggle={toggleBucket}
                             onSetSelected={setSelectedBucketUris}
-                            emptyMessage="No buckets available."
+                            emptyMessage={t('noBuckets')}
                           />
                         </div>
                       </div>
 
                       <CheckboxFilter
-                        label="Classes"
+                        label={tc('classes')}
                         loading={classesLoading}
                         options={classes.map((cls) => ({
                           uri: cls.uri,
@@ -731,8 +738,8 @@ export default function IndividualsPage() {
                         selected={selectedClassUris}
                         onToggle={toggleClass}
                         onSetSelected={setSelectedClassUris}
-                        emptyMessage="No classes found."
-                        emptySummary="Select a class"
+                        emptyMessage={t('noClasses')}
+                        emptySummary={t('selectClass')}
                       />
                     </div>
                   </div>
@@ -746,17 +753,16 @@ export default function IndividualsPage() {
                   <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
                     {!hasActiveFilter ? (
                       <p className="px-2 py-8 text-center text-sm text-muted-foreground">
-                        Type a search and press Enter, or select one or more classes (use
-                        Select all) to display results.
+                        {t('emptyHint')}
                       </p>
                     ) : instancesLoading && filteredInstances.length === 0 ? (
                       <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
                         <Loader2 size={16} className="animate-spin" />
-                        <span className="text-sm">Loading…</span>
+                        <span className="text-sm">{tc('loading')}</span>
                       </div>
                     ) : instancesByClass.size === 0 ? (
                       <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-                        No instances found.
+                        {t('noInstances')}
                       </p>
                     ) : (
                       Array.from(instancesByClass.entries()).map(([cls, classInstances]) => {
@@ -873,10 +879,9 @@ export default function IndividualsPage() {
                             <Users size={32} className="text-orange-500 dark:text-orange-400" />
                           </div>
                         </div>
-                        <h2 className="mb-2 text-lg font-semibold">Instances</h2>
+                        <h2 className="mb-2 text-lg font-semibold">{tc('instances')}</h2>
                         <p className="mb-6 max-w-md text-muted-foreground">
-                          Select an instance from the left panel to view its data and object
-                          properties, or create a new instance.
+                          {t('selectHint')}
                         </p>
                         <div className="flex justify-center">
                           <button
@@ -888,7 +893,7 @@ export default function IndividualsPage() {
                             )}
                           >
                             <UserPlus size={16} />
-                            New Instance
+                            {t('newInstance')}
                           </button>
                         </div>
                       </div>

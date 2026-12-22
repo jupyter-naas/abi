@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { FileCog } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
@@ -21,17 +22,20 @@ interface WorkspaceConfiguration {
   seeds: SeedRow[];
 }
 
-const SEED_KIND_LABELS: Record<string, string> = {
-  default_agent: 'Default agent',
-  agent: 'Agent',
-  app: 'App',
-  ontology: 'Ontology',
-  graph_read_all: 'Graph (read all)',
-  graph_read: 'Graph (read)',
-  graph_write: 'Graph (write)',
-  map_feed: 'Map feed',
-  basemap: 'Basemap',
-};
+/** The kinds of seed the page names (`settings.workspace.general.configuration.kinds`); others show as sent. */
+const SEED_KINDS = [
+  'default_agent',
+  'agent',
+  'app',
+  'ontology',
+  'graph_read_all',
+  'graph_read',
+  'graph_write',
+  'map_feed',
+  'basemap',
+] as const;
+type SeedKind = (typeof SEED_KINDS)[number];
+const isSeedKind = (kind: string): kind is SeedKind => (SEED_KINDS as readonly string[]).includes(kind);
 
 /**
  * Config preseeding (Settings > General, admins): what the deployment config loads into the
@@ -39,6 +43,8 @@ const SEED_KIND_LABELS: Record<string, string> = {
  * and follow it after an API restart. The modules it offers are Access › Modules.
  */
 export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string }) {
+  const t = useTranslations('settings.workspace.general.configuration');
+  const tc = useTranslations('common');
   const [config, setConfig] = useState<WorkspaceConfiguration | null>(null);
   const [error, setError] = useState('');
 
@@ -48,7 +54,7 @@ export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string })
     setError('');
     (async () => {
       const res = await authFetch(`/api/workspaces/${workspaceId}/configuration`);
-      if (!res.ok) throw new Error(`Could not load the workspace configuration (HTTP ${res.status}).`);
+      if (!res.ok) throw new Error(t('loadFailedStatus', { status: res.status }));
       return (await res.json()) as WorkspaceConfiguration;
     })()
       .then((next) => {
@@ -59,14 +65,14 @@ export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string })
           setError(
             err instanceof Error && err.message
               ? err.message
-              : 'Could not load the workspace configuration.'
+              : t('loadFailed')
           );
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [workspaceId]);
+  }, [workspaceId, t]);
 
   return (
     <>
@@ -77,34 +83,34 @@ export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string })
         title={
           <span className="flex items-center gap-2">
             <FileCog size={16} className="text-muted-foreground" />
-            Config preseeding
+            {t('title')}
           </span>
         }
-        description="Loaded from the deployment config on API boot. Read-only here: change the config and restart the API."
+        description={t('description')}
       >
         {!config ? (
-          !error && <p className="text-sm text-muted-foreground">Loading seeds...</p>
+          !error && <p className="text-sm text-muted-foreground">{t('loading')}</p>
         ) : config.seeds.length === 0 ? (
           <EmptyState framed
             icon={<FileCog size={20} />}
-            title="No config preseeding"
-            description="The deployment config does not preload this workspace."
+            title={t('empty.title')}
+            description={t('empty.description')}
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 pr-3 font-medium">Type</th>
-                  <th className="py-2 pr-3 font-medium">Seeded</th>
-                  <th className="py-2 font-medium">Config path</th>
+                  <th className="py-2 pr-3 font-medium">{tc('type')}</th>
+                  <th className="py-2 pr-3 font-medium">{t('columns.seeded')}</th>
+                  <th className="py-2 font-medium">{t('columns.path')}</th>
                 </tr>
               </thead>
               <tbody>
                 {config.seeds.map((row) => (
                   <tr key={row.source} className="border-t border-border">
                     <td className="whitespace-nowrap py-2 pr-3 text-muted-foreground">
-                      {SEED_KIND_LABELS[row.kind] ?? row.kind}
+                      {isSeedKind(row.kind) ? t(`kinds.${row.kind}`) : row.kind}
                     </td>
                     <td className="break-all py-2 pr-3 font-medium text-foreground">
                       {row.value}

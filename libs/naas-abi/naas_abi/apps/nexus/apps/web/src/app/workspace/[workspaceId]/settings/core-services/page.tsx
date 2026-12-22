@@ -5,6 +5,7 @@
  * policy picked in the header ("<W> access" by default, `?policy=`). `CoreServices`.
  */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams } from 'next/navigation';
 import { usePagePolicy } from '@/components/settings/settings-policy-picker';
 import { Loading } from '@/components/ui/spinner';
@@ -27,8 +28,9 @@ function Services() {
 }
 
 export default function CoreServicesSettingsPage() {
+  const t = useTranslations('settings.workspace.coreServices');
   return (
-    <Suspense fallback={<Loading label="Loading services…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Services />
     </Suspense>
   );

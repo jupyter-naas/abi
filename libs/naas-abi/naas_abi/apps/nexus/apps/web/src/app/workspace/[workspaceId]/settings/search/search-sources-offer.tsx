@@ -4,6 +4,9 @@ import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { translate, UserError, useText } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { ownerHref } from '@/components/access/policies/policy-owners';
 import { TopicIcon } from '@/components/search/topic-icon';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
@@ -24,10 +27,11 @@ import { Notice } from '@/components/ui/notice';
 import { isNewOrganizationsTarget } from '@/lib/access-model/target';
 import { createOfferApi, type OfferApi, type OfferState } from '@/lib/access-model/workspace-offer';
 import {
-  SOURCE_COLUMNS,
-  SOURCE_EXPORT_HEADERS,
   sourceBulkChanges,
   sourceCellValues,
+  sourceColumns,
+  sourceDescription,
+  sourceExportHeaders,
   sourceExportRow,
   sourceNote,
   sourceRows,
@@ -35,17 +39,14 @@ import {
   sourceSortValue,
   type SourceRow,
 } from './search-sources-offer-model';
+import { entryTypeLabel } from './search-settings-model';
+import { scopeGroupLabel } from '@/lib/search-scopes';
 
 const DEFAULT_API = createOfferApi();
 
 function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof UserError ? translate(error.text) : error instanceof Error && error.message ? error.message : fallback;
 }
-
-/** The batch actions: offer the sources selected, or take them back. */
-const BULK_ACTIONS = onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-  on ? 'Their workspaces may offer them to their search, in one save.' : 'No workspace searches them any more, in one save.'
-);
 
 /**
  * Features › Search above a workspace (#1913): the search sources the workspaces of an
@@ -66,6 +67,15 @@ export function SearchSourcesOffer({
   pickerPrefix?: ReactNode;
   api?: OfferApi;
 }) {
+  const t = useTranslations('settings.workspace.search.sourcesOffer');
+  const ts = useTranslations('settings.workspace.search');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: offer the sources selected, or take them back. */
+  const bulkActions = useMemo(
+    () => onOffActions({ on: t('bulk.offer'), off: t('bulk.takeBack') }, (on) => (on ? t('bulk.offerDetail') : t('bulk.takeBackDetail'))),
+    [t],
+  );
   const [state, setState] = useState<OfferState | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -76,9 +86,9 @@ export function SearchSourcesOffer({
       setState(await api.read(target));
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read the search sources.'));
+      setError(message(e, t('errors.read')));
     }
-  }, [api, target]);
+  }, [api, target, t]);
 
   useEffect(() => {
     setState(null);
@@ -88,12 +98,13 @@ export function SearchSourcesOffer({
 
   const newOrganizations = isNewOrganizationsTarget(target);
   const rows = useMemo(() => (state ? sourceRows(state) : []), [state]);
+  const columns = useMemo(() => sourceColumns(text), [text]);
   const table = useSettingsTable({
     rows,
-    columns: SOURCE_COLUMNS,
-    cellValues: sourceCellValues,
-    sortValue: sourceSortValue,
-    searchTexts: sourceSearchTexts,
+    columns,
+    cellValues: (row: SourceRow, column) => sourceCellValues(row, column, text),
+    sortValue: (row: SourceRow, column) => sourceSortValue(row, column, text),
+    searchTexts: (row: SourceRow) => sourceSearchTexts(row, text),
     initialSort: 'group',
   });
   const shown = table.shown;
@@ -115,49 +126,46 @@ export function SearchSourcesOffer({
       setError('');
       setNotice(done);
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, t('errors.save')));
     } finally {
       setSaving(false);
     }
   };
 
   const toggle = (row: SourceRow, on: boolean) =>
-    void save({ [row.id]: on }, `${row.name}: ${on ? 'offered' : 'not offered'}.`);
+    void save({ [row.id]: on }, t('notice.toggled', { name: text(row.name), state: on ? 'on' : 'off' }));
 
   const applyBulk = async (id: string) => {
     const on = id === 'on';
     const changes = sourceBulkChanges(rows, selection.selected, on);
     const count = Object.keys(changes).length;
-    await save(changes, `${count} source${count === 1 ? '' : 's'} ${on ? 'offered' : 'taken back'}.`);
+    await save(changes, t('notice.bulk', { count, state: on ? 'on' : 'off' }));
   };
   const skipped = () => rows.filter((row) => selection.selected.has(row.id) && !row.editable).length;
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(SOURCE_EXPORT_HEADERS, shown.map(sourceExportRow), format, `search_sources_${date}`, 'Search');
+    downloadTableExport(
+      sourceExportHeaders(text),
+      shown.map((row) => sourceExportRow(row, text)),
+      format,
+      `search_sources_${date}`,
+      pages.item('search'),
+    );
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Search"
+        title={pages.item('search')}
         // One total: how many sources are offered (the Offered column says which).
-        badge={state ? `${offeredCount} of ${rows.length} sources` : undefined}
-        description={
-          <>
-            The search sources{' '}
-            {newOrganizations
-              ? 'a new organization starts offering its workspaces (a copy, made once)'
-              : 'the workspaces of this organization may offer'}
-            {accessHref && access ? (
-              <>
-                {' '}
-                (<Link href={accessHref}>{access.name}</Link>)
-              </>
-            ) : null}
-            . Each workspace picks among them, and keeps its own topics.
-          </>
-        }
+        badge={state ? t('badge', { offered: offeredCount, total: rows.length }) : undefined}
+        description={t.rich('description', {
+          target: newOrganizations ? 'new' : 'organization',
+          policy: accessHref && access ? 'yes' : 'no',
+          name: access?.name ?? '',
+          link: (chunks) => <Link href={accessHref ?? ''}>{chunks}</Link>,
+        })}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
 
@@ -173,27 +181,28 @@ export function SearchSourcesOffer({
         </Notice>
       )}
       {state && !state.editable && (
-        <Notice>{access ? `Read-only: IAM does not let you change ${access.name}.` : 'No access policy yet.'}</Notice>
+        <Notice>{access ? t('readOnly', { name: access.name }) : t('noPolicy')}</Notice>
       )}
       <StatusLine marker="search-notice">{notice}</StatusLine>
 
       {!state ? (
-        !error && <Loading label="Loading search sources…" />
+        !error && <Loading label={t('loading')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search features and engines..."
+            searchPlaceholder={t('searchPlaceholder')}
             meta={<SettingsTableClear table={table} />}
           />
           <BulkBar
             selection={selection}
-            noun="source"
-            actions={BULK_ACTIONS}
+            noun={t('bulk.noun')}
+            plural={t('bulk.plural')}
+            actions={bulkActions}
             onApply={applyBulk}
             skippedFor={skipped}
-            change="this change"
+            change={ts('bulk.change')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -204,44 +213,46 @@ export function SearchSourcesOffer({
                   <SelectAllCell
                     selection={selection}
                     keys={shown.filter((row) => row.editable).map((row) => row.id)}
-                    noun="source"
+                    noun={t('bulk.noun')}
                     disabled={saving}
                   />
                 }
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={SOURCE_COLUMNS.length + 1} noun="sources" />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun={t('bulk.plural')} />}
                 {table.paged.pageRows.map((row) => {
                   const note = sourceNote(row);
+                  const name = text(row.name);
+                  const description = sourceDescription(row, text);
                   return (
                     <tr key={row.id} data-source={row.id} className="align-top">
-                      <SelectRowCell selection={selection} rowKey={row.id} label={row.name} disabled={saving || !row.editable} />
+                      <SelectRowCell selection={selection} rowKey={row.id} label={name} disabled={saving || !row.editable} />
                       <td>
                         <div className="flex items-center gap-3">
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted">
                             <TopicIcon name={row.icon} />
                           </div>
                           <div className="min-w-0">
-                            <div className="font-medium">{row.name}</div>
-                            <div className="truncate text-xs text-muted-foreground" title={row.description}>
-                              {row.description}
+                            <div className="font-medium">{name}</div>
+                            <div className="truncate text-xs text-muted-foreground" title={description}>
+                              {description}
                             </div>
                           </div>
                         </div>
                       </td>
                       <td>
-                        <Badge variant="outline">{row.group}</Badge>
+                        <Badge variant="outline">{text(scopeGroupLabel(row.group))}</Badge>
                       </td>
-                      <td className="text-muted-foreground">{row.type}</td>
+                      <td className="text-muted-foreground">{text(entryTypeLabel(row.type))}</td>
                       <td>
                         <Checkbox
                           checked={row.offered}
                           disabled={!row.editable || saving || (!row.offered && row.closedBy !== null)}
-                          aria-label={`Offer ${row.name}`}
+                          aria-label={t('offerLabel', { name })}
                           data-offered={row.id}
                           onCheckedChange={(checked) => toggle(row, checked)}
                         />
-                        {note ? <p className="workspace-features-note">{note}</p> : null}
+                        {note ? <p className="workspace-features-note">{text(note)}</p> : null}
                       </td>
                     </tr>
                   );

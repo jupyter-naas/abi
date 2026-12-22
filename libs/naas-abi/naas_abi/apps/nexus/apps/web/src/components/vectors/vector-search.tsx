@@ -17,6 +17,8 @@
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -34,7 +36,6 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import type { VectorsApi } from './vectors-api';
 import {
   formatScore,
-  METADATA_LABEL,
   shownMetadataJson,
   hitText,
   hitTitle,
@@ -43,6 +44,7 @@ import {
   searchQuery,
   TEXT_SEARCH_UNAVAILABLE,
   type SearchDraft,
+  type TextOf,
   type TextSearchMode,
 } from './vectors-model';
 import type { VectorCollection, VectorHit, VectorSearchResult } from './vectors-types';
@@ -67,17 +69,22 @@ export interface SearchRun {
 const runKey = (run: SearchRun) => `${run.mode}\u0000${run.text}`;
 
 /** What "More" says it opens. */
-export const FULL_TEXT_HINT = 'The full text of the indexed document';
+export const FULL_TEXT_HINT: Message = msg('vectors.search.fullTextHint');
 
-/** The results' columns; a keyword search is unranked: no score. `hint`: next to Metadata. */
-export function hitColumns(ranked: boolean, hint?: string | null): SettingsColumn<HitColumn>[] {
+/**
+ * The results' columns; a keyword search is unranked: no score. `hint`: next to Metadata.
+ * `text`: the page's (`useText()`).
+ */
+export function hitColumns(ranked: boolean, hint?: string | null, text: TextOf = translate): SettingsColumn<HitColumn>[] {
   return [
     { id: 'rank', label: '#', className: 'w-14' },
-    ...(ranked ? [{ id: 'score' as const, label: 'Score', className: 'w-24' }] : []),
-    { id: 'title', label: 'Title', className: 'vector-hits-col-title' },
+    ...(ranked ? [{ id: 'score' as const, label: text(msg('vectors.search.columns.score')), className: 'w-24' }] : []),
+    { id: 'title', label: text(msg('vectors.search.columns.title')), className: 'vector-hits-col-title' },
     {
       id: 'metadata',
-      label: hint ? `${METADATA_LABEL} (${hint})` : METADATA_LABEL,
+      label: hint
+        ? text(msg('vectors.search.columns.metadataHinted', { hint }))
+        : text(msg('vectors.search.columns.metadata')),
       sortable: false,
       className: 'vector-hits-col-metadata',
     },
@@ -111,9 +118,11 @@ export function SearchResults({
   /** The text searched: its words are marked in the hits. */
   query?: string;
 }) {
+  const t = useTranslations('vectors.search');
+  const text = useText();
   const ranked = result.mode !== 'keyword';
   const terms = useMemo(() => queryTerms(query), [query]);
-  const columns = useMemo(() => hitColumns(ranked, metadataHint), [ranked, metadataHint]);
+  const columns = useMemo(() => hitColumns(ranked, metadataHint, text), [ranked, metadataHint, text]);
   const rows = useMemo<HitRow[]>(
     () =>
       result.hits.map((hit, index) => ({
@@ -149,14 +158,14 @@ export function SearchResults({
     });
 
   if (result.hits.length === 0)
-    return <EmptyState framed icon={<Search size={20} />} title="No match" description="No vector of the collection matches this query." />;
+    return <EmptyState framed icon={<Search size={20} />} title={t('noMatchTitle')} description={t('noMatchDescription')} />;
   return (
     <div className="space-y-3" data-search-results="">
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table vector-hits-table" aria-label="Search results">
+        <table className="org-settings-users-table vector-hits-table" aria-label={t('results')}>
           <SettingsTableHead table={table} />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun="results" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} noun={t('resultsNoun')} />}
             {table.paged.pageRows.map((row) => {
               const open = opened.has(row.hit.id);
               return (
@@ -177,7 +186,7 @@ export function SearchResults({
                         className={open ? 'vector-hit-text' : 'vector-hit-preview'}
                         data-hit-preview={open ? undefined : ''}
                         data-hit-text={open ? row.hit.id : undefined}
-                        aria-label={open ? FULL_TEXT_HINT : undefined}
+                        aria-label={open ? text(FULL_TEXT_HINT) : undefined}
                       >
                         <Marked text={row.text} terms={terms} />
                       </div>
@@ -188,10 +197,10 @@ export function SearchResults({
                         className="vector-hit-more"
                         onClick={() => toggle(row.hit.id)}
                         aria-expanded={open}
-                        title={FULL_TEXT_HINT}
+                        title={text(FULL_TEXT_HINT)}
                         data-action="show-text"
                       >
-                        {open ? 'Less' : 'More'}
+                        {open ? t('less') : t('more')}
                       </button>
                     ) : null}
                   </td>
@@ -249,7 +258,10 @@ export function VectorSearchPanel({
   const [result, setResult] = useState<VectorSearchResult | null>(null);
   // The text of the results shown: its words are marked in them.
   const [searchedText, setSearchedText] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Text | null>(null);
+  const t = useTranslations('vectors.search');
+  const tc = useTranslations('common');
+  const text = useText();
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
   // The last search run (or taken from the URL): the URL echoing it back runs nothing.
@@ -279,7 +291,7 @@ export function VectorSearchPanel({
     } catch (failure) {
       if (!mine.signal.aborted) {
         setResult(null);
-        setProblem(failure instanceof Error ? failure.message : 'The search failed.');
+        setProblem(failure instanceof Error && failure.message ? failure.message : msg('vectors.search.errors.failed'));
       }
     } finally {
       if (!mine.signal.aborted) setRunning(false);
@@ -303,8 +315,8 @@ export function VectorSearchPanel({
   }, [initialText, initialMode, keywordSearch, collection.name]);
 
   const modes: TabItem<TextSearchMode>[] = [
-    { id: 'semantic', label: 'Semantic' },
-    ...(keywordSearch ? [{ id: 'keyword' as const, label: 'Keyword' }] : []),
+    { id: 'semantic', label: t('modes.semantic') },
+    ...(keywordSearch ? [{ id: 'keyword' as const, label: t('modes.keyword') }] : []),
   ];
   const set = (patch: Partial<SearchDraft>) => {
     setProblem(null);
@@ -331,21 +343,21 @@ export function VectorSearchPanel({
               if (draft.text.trim()) void run({ mode: next });
             }}
             variant="segmented"
-            label="Search mode"
+            label={t('mode')}
             className="w-fit"
           />
         ) : null}
         <div className="vector-search-row">
-          <Field label={mode === 'keyword' ? 'Keywords' : 'Text'} htmlFor={inputId} className="vector-search-text">
+          <Field label={mode === 'keyword' ? t('keywords') : t('text')} htmlFor={inputId} className="vector-search-text">
             <Input
               id={inputId}
               value={draft.text}
               onChange={(event) => set({ text: event.target.value })}
-              placeholder={mode === 'keyword' ? 'python acme' : 'Someone who led data projects'}
+              placeholder={mode === 'keyword' ? t('keywordsPlaceholder') : t('textPlaceholder')}
               data-field="text"
             />
           </Field>
-          <Field label="Top k" htmlFor={kId}>
+          <Field label={t('topK')} htmlFor={kId}>
             <Input
               id={kId}
               inputMode="numeric"
@@ -356,7 +368,7 @@ export function VectorSearchPanel({
             />
           </Field>
           {mode === 'semantic' ? (
-            <Field label="Min score" htmlFor={minId}>
+            <Field label={t('minScore')} htmlFor={minId}>
               <Input
                 id={minId}
                 inputMode="decimal"
@@ -370,27 +382,21 @@ export function VectorSearchPanel({
           ) : null}
           <Button type="submit" disabled={running} data-action="search">
             {running ? <Spinner size={14} /> : <Search size={14} aria-hidden="true" />}
-            Search
+            {tc('search')}
           </Button>
         </div>
         <p className="vector-search-hint">
-          {mode === 'keyword'
-            ? 'Every word, in any case, in the text fields.'
-            : "Embedded with the collection's model, then ranked by its distance."}
+          {mode === 'keyword' ? t('keywordHint') : t('semanticHint')}
         </p>
         {mode === 'semantic' && !textSearch ? (
           <p className="text-xs text-muted-foreground" data-text-search="off">
-            {TEXT_SEARCH_UNAVAILABLE}
+            {text(TEXT_SEARCH_UNAVAILABLE)}
           </p>
         ) : null}
         {mode === 'keyword' ? (
           <details className="vector-search-options" data-keyword-options="">
-            <summary>Metadata fields and filters</summary>
-            <Field
-              label="Text fields"
-              htmlFor={fieldsId}
-              hint="Metadata keys, comma separated; text when empty."
-            >
+            <summary>{t('options')}</summary>
+            <Field label={t('fields')} htmlFor={fieldsId} hint={t('fieldsHint')}>
               <Input
                 id={fieldsId}
                 value={draft.fields}
@@ -400,7 +406,7 @@ export function VectorSearchPanel({
                 data-field="fields"
               />
             </Field>
-            <Field label="Exact filters" htmlFor={filtersId} hint="One a line: metadata key = value.">
+            <Field label={t('filters')} htmlFor={filtersId} hint={t('filtersHint')}>
               <Textarea
                 id={filtersId}
                 value={draft.filters}
@@ -412,7 +418,7 @@ export function VectorSearchPanel({
             </Field>
           </details>
         ) : null}
-        {problem ? <Notice tone="error">{problem}</Notice> : null}
+        {problem ? <Notice tone="error">{text(problem)}</Notice> : null}
       </form>
       {result ? <SearchResults result={result} metadataHint={metadataHint} query={searchedText} /> : null}
     </div>

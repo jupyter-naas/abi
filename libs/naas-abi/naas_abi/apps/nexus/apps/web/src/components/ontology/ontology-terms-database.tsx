@@ -7,27 +7,25 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowUpRight, LayoutGrid, List, Share2, Table2 } from 'lucide-react';
-import type { RecordGroup, ViewConfig } from '@/components/database-view/model';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import type { DatabaseSchema, RecordGroup, ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { DASHBOARD_KINDS, type DashboardRestriction } from '@/lib/ontology-dashboard';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
-import { TERMS_SCHEMA, limitGroups, termCatalogViewsFor, termGroups, termNetworkViewsFor, termRecords, termViewsFor, type TermKey, type TermRecord, type TermViewType, type TermsKind } from '@/lib/ontology-page';
+import { useTermsSchema, limitGroups, termCatalogViewsFor, termGroups, termNetworkViewsFor, termRecords, termViewsFor, type TermKey, type TermRecord, type TermViewType, type TermsKind } from '@/lib/ontology-page';
 import { OntologyFileNetwork } from './ontology-file-network';
 import { OntologyTopicIcon } from './ontology-topic-icon';
 import './ontology-dashboard.css';
 import './ontology-page.css';
 
 const PAGE_SIZE = 48;
-const VIEW_TYPES: ViewTypeDef<TermViewType>[] = [
-  { type: 'gallery', label: 'Gallery', icon: LayoutGrid },
-  { type: 'table', label: 'Table', icon: Table2 },
-  { type: 'list', label: 'List', icon: List },
-  { type: 'network', label: 'Network', icon: Share2 },
-];
-const CATALOG_VIEW_TYPES = VIEW_TYPES.filter((item) => item.type === 'gallery' || item.type === 'table');
-const NETWORK_VIEW_TYPES = VIEW_TYPES.filter((item) => item.type === 'network');
+const VIEW_ICONS = { gallery: LayoutGrid, table: Table2, list: List, network: Share2 } as const;
+const ALL_TYPES = ['gallery', 'table', 'list', 'network'] as const;
+const CATALOG_TYPES = ['gallery', 'table'] as const;
+const NETWORK_TYPES = ['network'] as const;
 const DRAWN_TYPES: TermViewType[] = ['network'];
 
 function isListed(view: ViewConfig<TermKey, TermViewType>): view is ViewConfig<TermKey, 'table' | 'list'> {
@@ -36,13 +34,17 @@ function isListed(view: ViewConfig<TermKey, TermViewType>): view is ViewConfig<T
 const tint = (color: string) => ({ '--tile-color': color } as CSSProperties);
 const family = (type: TermRecord['type']) => DASHBOARD_KINDS.find(item => item.type === type) || DASHBOARD_KINDS[0];
 
-function PropertyText({ record, propertyKey }: { record: TermRecord; propertyKey: TermKey }) {
-  const text = TERMS_SCHEMA.propertyText(record, propertyKey);
+type TermsSchema = DatabaseSchema<TermRecord, TermKey>;
+
+function PropertyText({ schema, record, propertyKey }: { schema: TermsSchema; record: TermRecord; propertyKey: TermKey }) {
+  const text = schema.propertyText(record, propertyKey);
   return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
 }
 
 /** Today's type tile (a restriction reads subject → property constraint target). */
-function TermTile({ record, index, visible, onOpen }: { record: TermRecord; index: number; visible: TermKey[]; onOpen: () => void }) {
+function TermTile({ schema, record, index, visible, onOpen }: { schema: TermsSchema; record: TermRecord; index: number; visible: TermKey[]; onOpen: () => void }) {
+  const t = useTranslations('ontology.ontologyTermsDatabase');
+  const text = useText();
   const kind = family(record.type);
   const restriction = record.type === 'restriction';
   const label = restriction ? `${record.name} → ${record.property} ${record.constraint} ${record.target}` : record.name;
@@ -52,18 +54,19 @@ function TermTile({ record, index, visible, onOpen }: { record: TermRecord; inde
     <OntologyTopicIcon subject={record.term} className="ontology-dashboard-tile-icon" />
     <strong>{label}</strong>
     {visible.map(key => {
-      const text = TERMS_SCHEMA.propertyText(record, key);
-      return text ? <span key={key} className="ontology-page-tile-fact" title={`${TERMS_SCHEMA.propertyByKey[key].label}: ${text}`}>{text}</span> : null;
+      const value = schema.propertyText(record, key);
+      return value ? <span key={key} className="ontology-page-tile-fact" title={t('factTitle', { label: schema.propertyByKey[key].label, value })}>{value}</span> : null;
     })}
-    <span className="ontology-dashboard-tile-meta">{kind.label}<ArrowUpRight size={12} /></span>
+    <span className="ontology-dashboard-tile-meta">{text(kind.label)}<ArrowUpRight size={12} /></span>
   </button>;
 }
 
-function TermGallery({ groups, visible, onOpen }: { groups: RecordGroup<TermRecord>[]; visible: TermKey[]; onOpen: (record: TermRecord) => void }) {
+function TermGallery({ schema, groups, visible, onOpen }: { schema: TermsSchema; groups: RecordGroup<TermRecord>[]; visible: TermKey[]; onOpen: (record: TermRecord) => void }) {
+  const t = useTranslations('ontology.ontologyTermsDatabase');
   let index = 0;
   return <>{groups.map(group => {
-    const grid = <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Terms' : group.label}>
-      {group.records.map(record => <TermTile key={record.key} record={record} index={index++} visible={visible} onOpen={() => onOpen(record)} />)}
+    const grid = <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? t('terms') : group.label}>
+      {group.records.map(record => <TermTile key={record.key} schema={schema} record={record} index={index++} visible={visible} onOpen={() => onOpen(record)} />)}
     </div>;
     return group.key === '__all__' ? <div key={group.key}>{grid}</div>
       : <section className="ontology-dashboard-group" key={group.key} aria-label={group.label}><h3>{group.label}<span>{group.records.length}</span></h3>{grid}</section>;
@@ -95,7 +98,13 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
     onExploreTerm: (term: DictionaryTerm) => void;
   };
 }) {
-  const api = useDatabaseViews(workspaceId, network ? termNetworkViewsFor(kind) : catalog ? termCatalogViewsFor(kind) : termViewsFor(kind));
+  const t = useTranslations('ontology.ontologyTermsDatabase');
+  const tc = useTranslations('common');
+  const allViewTypes = useMemo(() => new Map(ALL_TYPES.map((type): [TermViewType, ViewTypeDef<TermViewType>] => [type, { type, label: t(`views.${type}`), icon: VIEW_ICONS[type] }])), [t]);
+  const text = useText();
+  const schema = useTermsSchema();
+  const viewOptions = useMemo(() => (network ? termNetworkViewsFor(kind, text) : catalog ? termCatalogViewsFor(kind, text) : termViewsFor(kind, text)), [network, catalog, kind, text]);
+  const api = useDatabaseViews(workspaceId, viewOptions);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [zones, setZones] = useState(true);
@@ -115,7 +124,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view.type]);
 
-  const shown = useMemo(() => termGroups(records, view, search), [records, view, search]);
+  const shown = useMemo(() => termGroups(records, view, search, schema), [records, view, search, schema]);
   const sourceTerms = graph?.fileTerms;
   const sourceRestrictions = graph?.restrictions;
   const classRecords = useMemo(
@@ -124,9 +133,9 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   );
   const drawnClasses = useMemo(() => {
     if (!sourceTerms) return [];
-    const kept = new Set(termGroups(classRecords, view, search).flatMap((group) => group.records.map((record) => record.iri)));
+    const kept = new Set(termGroups(classRecords, view, search, schema).flatMap((group) => group.records.map((record) => record.iri)));
     return sourceTerms.filter((term) => term.type !== 'entity' || kept.has(term.id));
-  }, [sourceTerms, classRecords, view, search]);
+  }, [sourceTerms, classRecords, view, search, schema]);
   const drawnRestrictions = useMemo(() => {
     if (!sourceRestrictions) return [];
     const subjects = new Set(drawnClasses.filter((term) => term.type === 'entity').map((term) => term.id));
@@ -135,19 +144,19 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
   const networkCount = drawnClasses.filter((term) => term.type === 'entity').length;
   const count = view.type === 'network' ? networkCount : shown.reduce((n, group) => n + group.records.length, 0);
   const visibleGroups = useMemo(() => limitGroups(shown, limit), [shown, limit]);
-  const noun = view.type === 'network' ? ['class', 'classes'] : kind === 'restriction' ? ['restriction', 'restrictions'] : ['type', 'types'];
+  const noun = view.type === 'network' ? 'class' : kind === 'restriction' ? 'restriction' : 'type';
 
-  const viewTypes = network ? NETWORK_VIEW_TYPES : catalog ? CATALOG_VIEW_TYPES : VIEW_TYPES;
+  const viewTypes = (network ? NETWORK_TYPES : catalog ? CATALOG_TYPES : ALL_TYPES).map((type) => allViewTypes.get(type)!);
   return <div className={view.type === 'network' && !catalog ? 'ontology-page-database is-network' : 'ontology-page-database'}>
-    <ViewBar api={api} schema={TERMS_SCHEMA} viewTypes={viewTypes} records={records} search={search}
+    <ViewBar api={api} schema={schema} viewTypes={viewTypes} records={records} search={search}
       onSearchChange={value => { setSearch(value); setLimit(PAGE_SIZE); }}
-      count={count} countLabel={n => `${n} ${n === 1 ? noun[0] : noun[1]}`}
+      count={count} countLabel={n => t('count', { noun, count: n })}
       defaultFilterProperty={kind === 'all' ? 'type' : kind === 'restriction' ? 'property' : 'definition'}
       groupedTypes={[]} drawnTypes={network || catalog ? [] : DRAWN_TYPES} annotatedTypes={network ? ['network'] : []} iconOnly singleRow flush
-      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label="Graph">
-        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>Zone</button>
-        <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>Restrictions</button>
-        <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>Object properties</button>
+      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
+        <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{tc('zone')}</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>{tc('restrictions')}</button>
+        <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>{t('objectProperties')}</button>
       </div>} />
     {(network || !catalog) && view.type === 'network' && graph && workspaceId ? api.hydrated && (
       <OntologyFileNetwork
@@ -166,18 +175,18 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
         onOpenTerm={graph.onOpenTerm}
         onExploreTerm={graph.onExploreTerm}
       />
-    ) : view.type === 'network' ? <p className="ontology-dashboard-empty">No classes to draw.</p> : null}
+    ) : view.type === 'network' ? <p className="ontology-dashboard-empty">{t('noClassesToDraw')}</p> : null}
     {view.type !== 'network' && (api.hydrated || !workspaceId ? count === 0
-      ? <p className="ontology-dashboard-empty">{records.length ? `No ${noun[0]} matches this view. Change the search or the filters.` : emptyLabel}</p>
+      ? <p className="ontology-dashboard-empty">{records.length ? t('noMatch', { noun }) : emptyLabel}</p>
       : <>
-        {view.type === 'gallery' ? <TermGallery groups={visibleGroups} visible={view.visible} onOpen={onOpen} />
-          : isListed(view) ? <DatabaseBody schema={TERMS_SCHEMA} view={view} groups={visibleGroups} facetRecords={records} onViewChange={api.updateActiveView}
+        {view.type === 'gallery' ? <TermGallery schema={schema} groups={visibleGroups} visible={view.visible} onOpen={onOpen} />
+          : isListed(view) ? <DatabaseBody schema={schema} view={view} groups={visibleGroups} facetRecords={records} onViewChange={api.updateActiveView}
             getId={record => record.key} onOpen={onOpen}
-            renderCard={(record, visible) => <TermTile record={record} index={0} visible={visible} onOpen={() => onOpen(record)} />}
+            renderCard={(record, visible) => <TermTile schema={schema} record={record} index={0} visible={visible} onOpen={() => onOpen(record)} />}
             renderLeading={record => <OntologyTopicIcon subject={record.term} className="ontology-page-row-icon" />}
-            renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />} /> : null}
+            renderValue={(record, key) => <PropertyText schema={schema} record={record} propertyKey={key} />} /> : null}
         {count > limit && <button type="button" className="ontology-dashboard-more" onClick={() => setLimit(limit + PAGE_SIZE)}>
-          Show more {noun[1]} ({limit} of {count})</button>}
+          {t('showMore', { noun, shown: limit, total: count })}</button>}
       </> : null)}
   </div>;
 }

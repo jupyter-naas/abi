@@ -1,31 +1,34 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { BarList } from '../bar-list';
 import { Card } from '../card';
-import { formatNumber } from '../format';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../states';
 import { useAnalytics } from '../use-analytics';
 import type { AnalyticsTabProps } from '../tabs';
 import type { PagesResponse } from '../types';
 
 export function PagesTab({ scope, filters }: AnalyticsTabProps) {
+  const t = useTranslations('analytics.pages');
+  const tc = useTranslations('analytics.common');
+  const tCommon = useTranslations('common');
   const { data, loading, error } = useAnalytics<PagesResponse>(scope, '/pages', filters);
   if (loading && !data) return <LoadingBlock />;
   if (error) return <ErrorBlock message={error} />;
   const pages = data?.pages ?? [];
   return (
-    <Card title="Pages" subtitle="Page views and unique visitors">
+    <Card title={t('title')} subtitle={t('subtitle')}>
       {pages.length === 0 ? (
-        <EmptyBlock>No page views in this period.</EmptyBlock>
+        <EmptyBlock>{t('empty')}</EmptyBlock>
       ) : (
         <BarList
           items={pages.map((p) => ({
             key: p.page_path,
             label: p.page_title,
-            sublabel: `${p.page_path} · ${p.unique_users} unique users`,
+            sublabel: t('sublabel', { path: p.page_path, count: p.unique_users }),
             value: p.views,
           }))}
-          valueLabel={(v) => `${formatNumber(v)} views`}
+          valueLabel={(v) => tCommon('viewCount', { count: v })}
         />
       )}
     </Card>

@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { Header } from '@/components/shell/header';
 import { Popover } from '@/components/database-view/primitives';
-import { TASK_EVENT_GROUPS, TASK_EVENT_LABELS } from '@/lib/task-events';
+import { useText } from '@/i18n/message';
+import { TASK_EVENT_GROUPS } from '@/lib/task-events';
 import {
   MAX_FEED_LIMIT,
   MIN_FEED_LIMIT,
@@ -14,7 +16,8 @@ import {
   TASK_PALETTE,
   DONE_STAGE,
   INBOX_STAGE,
-  WEEKDAY_NAMES,
+  WEEKDAYS,
+  weekdayName,
   tasksPath,
   tasksSettingsPath,
   type TaskChoice,
@@ -59,6 +62,7 @@ function ColorPicker({
   disabled: boolean;
   onChange: (color: TaskColor) => void;
 }) {
+  const t = useTranslations('tasks.settings.colors');
   return (
     <Popover
       width="w-44"
@@ -66,23 +70,23 @@ function ColorPicker({
         <button
           type="button"
           className={`tasks-swatch tasks-dot-${value}`}
-          title={`Color: ${value}`}
-          aria-label={`Color: ${value}`}
+          title={t('current', { color: t(`names.${value}`) })}
+          aria-label={t('current', { color: t(`names.${value}`) })}
           disabled={disabled}
           onClick={toggle}
         />
       )}
     >
       {(close) => (
-        <div className="tasks-settings-swatches" role="radiogroup" aria-label="Color">
+        <div className="tasks-settings-swatches" role="radiogroup" aria-label={t('label')}>
           {TASK_PALETTE.map((color) => (
             <button
               key={color}
               type="button"
               role="radio"
               aria-checked={color === value}
-              title={color}
-              aria-label={color}
+              title={t(`names.${color}`)}
+              aria-label={t(`names.${color}`)}
               className={`tasks-swatch tasks-dot-${color}`}
               onClick={() => {
                 onChange(color);
@@ -101,24 +105,24 @@ function ColorPicker({
  * go; ``fixedEnds`` keeps the first and last rows where they are.
  */
 function ChoiceList({
-  title,
-  description,
-  noun,
+  kind,
   choices,
   locked,
   fixedEnds,
   disabled,
   onChange,
 }: {
-  title: string;
-  description: string;
-  noun: string;
+  /** Which list: its title, hints and buttons come from `tasks.settings.<kind>`. */
+  kind: 'stages' | 'priorities';
   choices: TaskChoice[];
   locked: string[];
   fixedEnds: boolean;
   disabled: boolean;
   onChange: (choices: TaskChoice[]) => void;
 }) {
+  const t = useTranslations(`tasks.settings.${kind}`);
+  const tSettings = useTranslations('tasks.settings');
+  const tCommon = useTranslations('common');
   const update = (index: number, patch: Partial<TaskChoice>) =>
     onChange(choices.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   const move = (index: number, delta: number) => {
@@ -129,7 +133,8 @@ function ChoiceList({
   const first = fixedEnds ? 1 : 0;
   const last = fixedEnds ? choices.length - 2 : choices.length - 1;
   const add = () => {
-    const fresh: TaskChoice = { key: '', label: `New ${noun}`, color: 'slate' };
+    // The new row's name is the person's to change: it is saved in their language.
+    const fresh: TaskChoice = { key: '', label: t('newName'), color: 'slate' };
     // New stages go before Done; new priorities at the end.
     onChange(fixedEnds ? [...choices.slice(0, -1), fresh, choices[choices.length - 1]] : [...choices, fresh]);
   };
@@ -137,8 +142,8 @@ function ChoiceList({
   return (
     <section className="tasks-settings-section">
       <div>
-        <h2 className="tasks-settings-title">{title}</h2>
-        <p className="tasks-settings-hint">{description}</p>
+        <h2 className="tasks-settings-title">{t('title')}</h2>
+        <p className="tasks-settings-hint">{t('description')}</p>
       </div>
       <ol className="tasks-settings-list">
         {choices.map((choice, index) => {
@@ -151,15 +156,15 @@ function ChoiceList({
                 value={choice.label}
                 maxLength={40}
                 disabled={disabled}
-                aria-label={`${noun} name`}
+                aria-label={t('nameLabel')}
                 onChange={(e) => update(index, { label: e.target.value })}
               />
-              {isLocked && <span className="tasks-settings-badge">System</span>}
+              {isLocked && <span className="tasks-settings-badge">{tCommon('system')}</span>}
               <span className="tasks-settings-row-actions">
                 <button
                   type="button"
                   className="tasks-icon-button"
-                  title="Move up"
+                  title={tSettings('moveUp')}
                   disabled={disabled || isLocked || index <= first}
                   onClick={() => move(index, -1)}
                 >
@@ -168,7 +173,7 @@ function ChoiceList({
                 <button
                   type="button"
                   className="tasks-icon-button"
-                  title="Move down"
+                  title={tSettings('moveDown')}
                   disabled={disabled || isLocked || index >= last}
                   onClick={() => move(index, 1)}
                 >
@@ -177,7 +182,7 @@ function ChoiceList({
                 <button
                   type="button"
                   className="tasks-icon-button"
-                  title={isLocked ? `${choice.label} is required` : `Remove ${noun}`}
+                  title={isLocked ? tSettings('required', { name: choice.label }) : t('remove')}
                   disabled={disabled || isLocked || choices.length <= 1}
                   onClick={() => onChange(choices.filter((_, i) => i !== index))}
                 >
@@ -189,7 +194,7 @@ function ChoiceList({
         })}
       </ol>
       <button type="button" className="tasks-column-add tasks-column-add-inline" disabled={disabled} onClick={add}>
-        <Plus size={12} /> Add {noun}
+        <Plus size={12} /> {t('add')}
       </button>
     </section>
   );
@@ -205,6 +210,7 @@ function LabelEditor({
   onChange: (labels: string[]) => void;
 }) {
   const [draft, setDraft] = useState('');
+  const t = useTranslations('tasks.settings.labels');
   const add = () => {
     const value = draft.split(/\s+/).join(' ').trim();
     setDraft('');
@@ -219,7 +225,7 @@ function LabelEditor({
             <button
               type="button"
               className="tasks-drawer-chip-remove"
-              title={`Remove ${label}`}
+              title={t('remove', { label })}
               onClick={() => onChange(labels.filter((l) => l !== label))}
             >
               <X size={11} />
@@ -232,7 +238,7 @@ function LabelEditor({
           className="tasks-drawer-chip-input"
           value={draft}
           maxLength={40}
-          placeholder="Add a label, then Enter"
+          placeholder={t('placeholder')}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -255,6 +261,10 @@ export default function TasksSettingsPage() {
   const [draft, setDraft] = useState<Draft>(() => toDraft(settings));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const t = useTranslations('tasks.settings');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
 
   useEffect(() => {
     if (workspaceId) void load(workspaceId, { force: true });
@@ -287,8 +297,8 @@ export default function TasksSettingsPage() {
   return (
     <div className="tasks-page">
       <Header
-        title="Tasks settings"
-        subtitle="Iterations, stages, priorities, labels and activity feed of this workspace's tasks"
+        title={t('title')}
+        subtitle={t('subtitle')}
         nav={
           <TasksMenuBar
             onNewTask={() => router.push(tasksPath(workspaceId, { newTask: true }))}
@@ -298,33 +308,31 @@ export default function TasksSettingsPage() {
       />
       {error && (
         <div className="tasks-error" role="alert">
-          <span>{error}</span>
-          <button type="button" className="tasks-error-dismiss" title="Dismiss" onClick={clearError}>
+          <span>{text(error)}</span>
+          <button type="button" className="tasks-error-dismiss" title={tc('dismiss')} onClick={clearError}>
             <X size={12} />
           </button>
         </div>
       )}
       {loaded && !settings.can_edit && (
         <div className="tasks-notice" role="status">
-          <span>Only workspace owners and admins can change these settings.</span>
+          <span>{t('readOnly')}</span>
         </div>
       )}
 
       <div className="tasks-page-scroll">
         <div className="tasks-settings">
           <Link href={tasksPath(workspaceId)} className="tasks-settings-back">
-            <ArrowLeft size={13} /> Back to tasks
+            <ArrowLeft size={13} /> {t('back')}
           </Link>
 
           <section className="tasks-settings-section">
             <div>
-              <h2 className="tasks-settings-title">Iterations</h2>
-              <p className="tasks-settings-hint">
-                A change applies from the end of the current iteration; existing iterations keep their dates.
-              </p>
+              <h2 className="tasks-settings-title">{t('iterations.title')}</h2>
+              <p className="tasks-settings-hint">{t('iterations.description')}</p>
             </div>
             <div className="tasks-drawer-fields">
-              <label className="tasks-drawer-label" htmlFor="tasks-settings-weeks">Length</label>
+              <label className="tasks-drawer-label" htmlFor="tasks-settings-weeks">{t('iterations.length')}</label>
               <select
                 id="tasks-settings-weeks"
                 className="tasks-drawer-select"
@@ -334,11 +342,11 @@ export default function TasksSettingsPage() {
               >
                 {[1, 2, 3, 4].map((weeks) => (
                   <option key={weeks} value={weeks}>
-                    {weeks} {weeks === 1 ? 'week' : 'weeks'}
+                    {t('iterations.weeks', { count: weeks })}
                   </option>
                 ))}
               </select>
-              <label className="tasks-drawer-label" htmlFor="tasks-settings-start">Starts on</label>
+              <label className="tasks-drawer-label" htmlFor="tasks-settings-start">{t('iterations.startsOn')}</label>
               <select
                 id="tasks-settings-start"
                 className="tasks-drawer-select"
@@ -346,17 +354,15 @@ export default function TasksSettingsPage() {
                 disabled={disabled}
                 onChange={(e) => set({ iteration_start_day: Number(e.target.value) })}
               >
-                {WEEKDAY_NAMES.map((name, index) => (
-                  <option key={name} value={index}>{name}</option>
+                {WEEKDAYS.map((day) => (
+                  <option key={day} value={day}>{weekdayName(format, day)}</option>
                 ))}
               </select>
             </div>
           </section>
 
           <ChoiceList
-            title="Stages"
-            description="Stages in order, shown as columns in the Board layout. Inbox (triage) and Done are required; add your own stages between them. A stage still used by tasks cannot be removed."
-            noun="stage"
+            kind="stages"
             choices={draft.stages}
             locked={[INBOX_STAGE, DONE_STAGE]}
             fixedEnds
@@ -373,13 +379,11 @@ export default function TasksSettingsPage() {
 
           <section className="tasks-settings-section">
             <div>
-              <h2 className="tasks-settings-title">New tasks</h2>
-              <p className="tasks-settings-hint">
-                Stage of a task created in an iteration, or moved out of Inbox. Save new stages before picking them.
-              </p>
+              <h2 className="tasks-settings-title">{t('newTasks.title')}</h2>
+              <p className="tasks-settings-hint">{t('newTasks.description')}</p>
             </div>
             <div className="tasks-drawer-fields">
-              <label className="tasks-drawer-label" htmlFor="tasks-settings-default-stage">Starts in</label>
+              <label className="tasks-drawer-label" htmlFor="tasks-settings-default-stage">{t('newTasks.startsIn')}</label>
               <select
                 id="tasks-settings-default-stage"
                 className="tasks-drawer-select"
@@ -397,9 +401,7 @@ export default function TasksSettingsPage() {
           </section>
 
           <ChoiceList
-            title="Priorities"
-            description="Most urgent first: sorting and grouping by priority follow this order. A priority still used by tasks cannot be removed."
-            noun="priority"
+            kind="priorities"
             choices={draft.priorities}
             locked={[]}
             fixedEnds={false}
@@ -409,8 +411,8 @@ export default function TasksSettingsPage() {
 
           <section className="tasks-settings-section">
             <div>
-              <h2 className="tasks-settings-title">Suggested labels</h2>
-              <p className="tasks-settings-hint">Offered when labelling a task; any other label can still be typed.</p>
+              <h2 className="tasks-settings-title">{t('labels.title')}</h2>
+              <p className="tasks-settings-hint">{t('labels.description')}</p>
             </div>
             <LabelEditor
               labels={draft.suggested_labels}
@@ -421,14 +423,11 @@ export default function TasksSettingsPage() {
 
           <section className="tasks-settings-section">
             <div>
-              <h2 className="tasks-settings-title">Activity feed</h2>
-              <p className="tasks-settings-hint">
-                The latest task events of the workspace, newest first, in the Tasks sidebar. Turned off, the sidebar
-                lists the tasks instead.
-              </p>
+              <h2 className="tasks-settings-title">{t('feed.title')}</h2>
+              <p className="tasks-settings-hint">{t('feed.description')}</p>
             </div>
             <div className="tasks-drawer-fields">
-              <label className="tasks-drawer-label" htmlFor="tasks-settings-feed">Show in sidebar</label>
+              <label className="tasks-drawer-label" htmlFor="tasks-settings-feed">{t('feed.show')}</label>
               <label className="tasks-settings-check">
                 <input
                   id="tasks-settings-feed"
@@ -437,9 +436,9 @@ export default function TasksSettingsPage() {
                   disabled={disabled}
                   onChange={(e) => set({ feed_enabled: e.target.checked })}
                 />
-                {draft.feed_enabled ? 'On' : 'Off'}
+                {draft.feed_enabled ? t('feed.on') : tc('off')}
               </label>
-              <label className="tasks-drawer-label" htmlFor="tasks-settings-feed-limit">Events shown</label>
+              <label className="tasks-drawer-label" htmlFor="tasks-settings-feed-limit">{t('feed.limit')}</label>
               <input
                 id="tasks-settings-feed-limit"
                 type="number"
@@ -453,8 +452,8 @@ export default function TasksSettingsPage() {
             </div>
             <div className="tasks-settings-event-groups">
               {TASK_EVENT_GROUPS.map((group) => (
-                <fieldset key={group.label} className="tasks-settings-event-group" disabled={disabled || !draft.feed_enabled}>
-                  <legend className="tasks-drawer-label">{group.label}</legend>
+                <fieldset key={group.id} className="tasks-settings-event-group" disabled={disabled || !draft.feed_enabled}>
+                  <legend className="tasks-drawer-label">{t(`feed.groups.${group.id}`)}</legend>
                   {group.fields.map((field) => (
                     <label key={field} className="tasks-settings-check">
                       <input
@@ -469,7 +468,7 @@ export default function TasksSettingsPage() {
                           })
                         }
                       />
-                      {TASK_EVENT_LABELS[field]}
+                      {t(`feed.kinds.${field}`)}
                     </label>
                   ))}
                 </fieldset>
@@ -479,14 +478,14 @@ export default function TasksSettingsPage() {
 
           {settings.can_edit && (
             <div className="tasks-settings-actions">
-              {saved && !dirty && <span className="tasks-settings-hint">Saved.</span>}
+              {saved && !dirty && <span className="tasks-settings-hint">{tc('savedDot')}</span>}
               <button
                 type="button"
                 className="tasks-button"
                 disabled={!dirty || saving}
                 onClick={() => setDraft(toDraft(settings))}
               >
-                Discard changes
+                {tc('discardChanges')}
               </button>
               <button
                 type="button"
@@ -494,7 +493,7 @@ export default function TasksSettingsPage() {
                 disabled={!dirty || saving}
                 onClick={() => void save()}
               >
-                {saving ? 'Saving…' : 'Save settings'}
+                {saving ? tc('saving') : t('save')}
               </button>
             </div>
           )}

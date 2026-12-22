@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { AlertCircle, Camera, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { authFetch, useAuthStore } from '@/stores/auth';
@@ -34,14 +36,11 @@ import '../users.css';
 const BIO_MAX_LENGTH = 2000;
 const INTEREST_MAX_LENGTH = 1000;
 
-/** Single-line fields, in form order (bio is the textarea below them). */
-const TEXT_FIELDS: { field: MemberProfileField; label: string; placeholder: string }[] = [
-  { field: 'organization', label: 'Organization', placeholder: 'Organization' },
-  { field: 'job_title', label: 'Job title', placeholder: 'Job title' },
-  { field: 'service_line', label: 'Service line', placeholder: 'Service line' },
-  { field: 'country', label: 'Country', placeholder: 'Country' },
-  { field: 'interest', label: 'Interest', placeholder: 'Interests' },
-];
+type TextField = Exclude<MemberProfileField, 'bio'>;
+
+/** Single-line fields, in form order (bio is the textarea below them); their label and placeholder
+ *  are `settings.organization.userProfile.fields.<field>`. */
+const TEXT_FIELDS: readonly TextField[] = ['organization', 'job_title', 'service_line', 'country', 'interest'];
 
 function photoUrl(avatar?: string | null) {
   if (!avatar) return '';
@@ -76,6 +75,9 @@ export default function OrgUserProfilePage() {
   const router = useRouter();
   const orgId = params.orgId as string;
   const userId = params.userId as string;
+  const t = useTranslations('settings.organization.userProfile');
+  const tc = useTranslations('common');
+  const text = useText();
   const authUser = useAuthStore((state) => state.user);
   const {
     updateMemberProfile,
@@ -109,18 +111,18 @@ export default function OrgUserProfilePage() {
         return;
       }
       if (!res.ok) {
-        setLoadError(await readApiError(res, `Failed to load this user (HTTP ${res.status}).`));
+        setLoadError(await readApiError(res, t('loadFailedStatus', { status: res.status })));
         return;
       }
       const data: MemberDetails = await res.json();
       // The draft (usePageDraft) rebases on it: fields edited and not saved stay.
       setDetails(data);
     } catch {
-      setLoadError('Failed to load this user. Please try again.');
+      setLoadError(t('loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [orgId, userId]);
+  }, [orgId, userId, t]);
 
   useEffect(() => {
     if (orgId && userId) void load();
@@ -145,15 +147,15 @@ export default function OrgUserProfilePage() {
   );
 
 
-  if (loading) return <p className="text-sm text-muted-foreground">Loading user...</p>;
+  if (loading) return <p className="text-sm text-muted-foreground">{t('loading')}</p>;
   if (!details) {
     return (
       <div className="access-instance-page">
         <PersonBack onClick={() => router.push(orgSettingsSectionPath(orgId, 'users'))} />
-        {refused && <p className="text-sm text-muted-foreground">Only the organization’s admins see its people.</p>}
+        {refused && <p className="text-sm text-muted-foreground">{t('refused')}</p>}
         {!refused && (
           <Notice tone="error" icon={<AlertCircle size={14} />}>
-            {loadError || 'User not found.'}
+            {loadError || t('notFound')}
           </Notice>
         )}
       </div>
@@ -169,7 +171,7 @@ export default function OrgUserProfilePage() {
   // Their Role (level, org admin, workspaces, groups, policies) is saved in its own section.
   const dirty = Object.keys(changes).length > 0;
   // Always the account name (users.name): an organization cannot rename someone.
-  const displayName = account.name || account.email || 'Unknown';
+  const displayName = account.name || account.email || tc('unknown');
   const orgAvatarUrl = photoUrl(orgProfile.avatar);
 
   const handleSave = async () => {
@@ -184,7 +186,7 @@ export default function OrgUserProfilePage() {
       });
       await load();
       if (failed) {
-        setError(failed);
+        setError(text(failed));
         return;
       }
       pageDraft.discard();
@@ -198,7 +200,14 @@ export default function OrgUserProfilePage() {
   const handleRemove = async () => {
     // The workspaces they joined themselves (not those an org admin reaches anyway).
     const ownWorkspaces = workspaces.filter((w) => w.source === 'workspace').map((w) => w.name);
-    if (!(await confirm(removalConfirmation(displayName, ownWorkspaces)))) {
+    const removal = removalConfirmation(displayName, ownWorkspaces);
+    if (
+      !(await confirm({
+        title: text(removal.title),
+        description: text(removal.description),
+        confirmLabel: text(removal.confirmLabel),
+      }))
+    ) {
       return;
     }
     setError('');
@@ -209,7 +218,7 @@ export default function OrgUserProfilePage() {
       await fetchMembers(orgId);
       router.push(orgSettingsSectionPath(orgId, 'users'));
     } catch (err) {
-      setError(formatError(err, 'Failed to remove this user'));
+      setError(formatError(err, t('removeFailed')));
       setRemoving(false);
     }
   };
@@ -218,11 +227,11 @@ export default function OrgUserProfilePage() {
     const file = event.target.files?.[0];
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(file.type)) {
-      setError('Please upload a valid image file (PNG, JPG, GIF, or WEBP)');
+      setError(t('picture.invalidType'));
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      setError('File size must be less than 2MB');
+      setError(t('picture.tooLarge'));
       return;
     }
     setError('');
@@ -231,7 +240,7 @@ export default function OrgUserProfilePage() {
       await uploadMemberAvatar(orgId, member.user_id, file);
       await load();
     } catch (err) {
-      setError(formatError(err, 'Failed to upload the picture'));
+      setError(formatError(err, t('picture.uploadFailed')));
     } finally {
       setUploading(false);
       if (event.target) event.target.value = '';
@@ -244,14 +253,14 @@ export default function OrgUserProfilePage() {
       await removeMemberAvatar(orgId, member.user_id);
       await load();
     } catch (err) {
-      setError(formatError(err, 'Failed to remove the picture'));
+      setError(formatError(err, t('picture.removeFailed')));
     }
   };
 
-  const textField = ({ field, label, placeholder }: (typeof TEXT_FIELDS)[number]) => (
+  const textField = (field: TextField) => (
     <div key={field} className="account-profile-field">
       <label className="account-profile-field-label" htmlFor={`org-member-${field}`}>
-        {label}
+        {t(`fields.${field}.label`)}
       </label>
       <input
         id={`org-member-${field}`}
@@ -260,7 +269,7 @@ export default function OrgUserProfilePage() {
         onChange={(event) =>
           setField(field, field === 'interest' ? event.target.value.slice(0, INTEREST_MAX_LENGTH) : event.target.value)
         }
-        placeholder={placeholder}
+        placeholder={t(`fields.${field}.placeholder`)}
         className="account-profile-field-input"
       />
     </div>
@@ -310,8 +319,8 @@ export default function OrgUserProfilePage() {
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
               className="account-profile-avatar-upload-button"
-              title="Upload a picture for this organization"
-              aria-label="Upload a picture for this organization"
+              title={t('picture.upload')}
+              aria-label={t('picture.upload')}
               data-action="upload-picture"
             >
               {uploading ? (
@@ -325,7 +334,7 @@ export default function OrgUserProfilePage() {
         meta={
           <>
             {account.email ? <span>{account.email}</span> : null}
-            <span className="block">Organization picture (max 2MB): their account shows it when it has none.</span>
+            <span className="block">{t('picture.hint')}</span>
             {orgAvatarUrl ? (
               <button
                 type="button"
@@ -334,7 +343,7 @@ export default function OrgUserProfilePage() {
                 data-action="remove-picture"
               >
                 <X size={12} />
-                Remove picture
+                {t('picture.remove')}
               </button>
             ) : null}
           </>
@@ -352,18 +361,18 @@ export default function OrgUserProfilePage() {
               data-action="save-profile"
             >
               <Save size={16} />
-              {saved ? 'Saved!' : saving ? 'Saving...' : 'Save changes'}
+              {saved ? tc('savedBang') : saving ? t('saving') : tc('saveChanges')}
             </button>
             <button
               type="button"
               onClick={() => void handleRemove()}
               disabled={!canRemove || removing}
               className="org-member-detail-remove-button"
-              title={isSelf ? 'You cannot remove yourself' : undefined}
+              title={isSelf ? t('cannotRemoveSelf') : undefined}
               data-action="remove-member"
             >
               <Trash2 size={16} />
-              {removing ? 'Removing...' : 'Remove from organization'}
+              {removing ? t('removing') : t('remove')}
             </button>
           </>
         }
@@ -378,13 +387,17 @@ export default function OrgUserProfilePage() {
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
             {pageDraft.conflicts.length > 0
-              ? `Changed elsewhere since you began editing: ${pageDraft.conflicts
-                  .map((f) => TEXT_FIELDS.find((t) => t.field === f)?.label ?? 'Bio')
-                  .join(', ')}. Saving keeps your version.`
-              : 'Unsaved changes.'}
+              ? t('draft.conflicts', {
+                  fields: pageDraft.conflicts
+                    .map((f) =>
+                      (TEXT_FIELDS as readonly string[]).includes(f) ? t(`fields.${f as TextField}.label`) : t('bio')
+                    )
+                    .join(', '),
+                })
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={pageDraft.discard} className="org-settings-general-draft-discard">
-            Discard changes
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
@@ -393,14 +406,14 @@ export default function OrgUserProfilePage() {
           own profile changes them), then their profile in this organization. */}
       <Card bodyClassName="space-y-6 p-4">
         <div className="account-profile-form-grid" data-section="profile">
-          {readOnlyField('name', 'Name', account.name ?? '', 'The account name (Account Settings > Profile)')}
-          {readOnlyField('email', 'Email', account.email ?? '')}
+          {readOnlyField('name', tc('name'), account.name ?? '', t('accountNameHint'))}
+          {readOnlyField('email', tc('email'), account.email ?? '')}
           {TEXT_FIELDS.map(textField)}
         </div>
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
             <label className="account-profile-field-label" htmlFor="org-member-bio">
-              Bio
+              {t('bio')}
             </label>
             <span
               className={
@@ -416,7 +429,7 @@ export default function OrgUserProfilePage() {
             id="org-member-bio"
             value={draft.bio}
             onChange={(event) => setField('bio', event.target.value.slice(0, BIO_MAX_LENGTH))}
-            placeholder={account.bio ?? 'Bio in this organization'}
+            placeholder={account.bio ?? t('bioPlaceholder')}
             rows={8}
             maxLength={BIO_MAX_LENGTH}
             className="account-profile-field-textarea"

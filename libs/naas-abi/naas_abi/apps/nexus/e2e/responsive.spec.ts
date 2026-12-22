@@ -16,6 +16,12 @@ import { LIMITS, auditPage, watchConsole } from './responsive-audit';
  * The workspace is `NEXUS_E2E_WORKSPACE`, else the first one the API lists; the chat and the
  * document are the workspace's first. A screen whose item is missing is skipped. Read-only: the
  * pages are only opened. Run it: AGENTS.md › Testing and verification › Responsive checks.
+ *
+ * `NEXUS_E2E_LANGUAGE` runs the same screens in another language (#2138, #2186): the person's
+ * choice, set as the `nexus-language` cookie. `fr` needs an account that chose French (Account ›
+ * Appearance), which the page mirrors in that cookie; `en-XA` is the pseudo-language (development
+ * only, any account). Each screen then also checks `<html lang>` and keeps a
+ * screenshot, `<language>-<screen>.png`, beside the test's results.
  */
 
 type Screen = 'phone' | 'tablet' | 'desktop';
@@ -42,13 +48,23 @@ const ROUTES: Route[] = [
   { name: 'settings list', phone: 'gate', path: (t) => ws(t, '/settings/agents') },
 ];
 
-const BOTTOM_BAR = 'nav[aria-label="Primary"]';
+const BOTTOM_BAR = 'nav[data-mobile-bottom-nav]';
 const FOOTER = '[data-platform-status-footer]';
 const GATE = '[data-desktop-only-gate]';
 // Loading indicators (the perf spec's): the page is measured once they are gone.
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
 
 let targets: Targets | undefined;
+
+const LANGUAGE = process.env.NEXUS_E2E_LANGUAGE || '';
+const PSEUDO = 'en-XA';
+// The language is the person's choice (#2186): its cookie. The browser's language no longer counts
+// inside the app. A language Nexus has must also be the signed-in account's own (Account ›
+// Appearance), which the page mirrors in that cookie: an account that chose none clears it. The
+// pseudo-language is a browser's own and is never mirrored.
+test.beforeEach(async ({ context, baseURL }) => {
+  if (LANGUAGE) await context.addCookies([{ name: 'nexus-language', value: LANGUAGE, url: baseURL! }]);
+});
 
 test.beforeAll(async ({ playwright }, testInfo) => {
   const api = await playwright.request.newContext({
@@ -74,7 +90,7 @@ test.beforeAll(async ({ playwright }, testInfo) => {
 /** Wait for the page to stop loading; a page that keeps a spinner is measured as it is. */
 async function settle(page: Page): Promise<void> {
   await page
-    .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*Loading/.test(document.body.innerText), LOADING, {
+    .waitForFunction((loading) => !document.querySelector(loading) && !/^\s*(Loading|Chargement|\[Ļóáðíñĝ)/.test(document.body.innerText), LOADING, {
       timeout: 30_000,
       polling: 250,
     })
@@ -116,5 +132,10 @@ for (const route of ROUTES) {
     expect.soft(audit.clipped, 'controls clipped at the right edge of a header or toolbar').toEqual([]);
     expect.soft(audit.squeezed, 'title rows squeezed by their actions').toEqual([]);
     expect.soft(consoleErrors(), 'console errors').toEqual([]);
+
+    if (LANGUAGE) {
+      expect.soft(await page.evaluate(() => document.documentElement.lang), '<html lang>').toBe(LANGUAGE);
+      await page.screenshot({ path: testInfo.outputPath(`${LANGUAGE}-${route.name.replace(/\W+/g, '-')}.png`) });
+    }
   });
 }

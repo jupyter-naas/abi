@@ -6,8 +6,10 @@
  * right.
  */
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { CalendarClock, Compass, Network, Route, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useText } from '@/i18n/message';
 import { SHOWN_EXPLORATION_MODES, type ExplorationMode } from '@/lib/graph-exploration';
 
 export const MODE_ICONS: Record<ExplorationMode, LucideIcon> = { explore: Compass, clusters: Network, paths: Route, timeline: CalendarClock };
@@ -39,10 +41,12 @@ export function NetworkBar({
   /** The mode tabs; an instance's page shows Explore alone, without them. */
   modes?: boolean;
 }) {
+  const t = useTranslations('graph.networkBar');
+  const text = useText();
   return (
     <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
       <div className="flex min-w-0 flex-1 items-center">
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Network modes">
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label={t('modes')}>
           {(modes ? SHOWN_EXPLORATION_MODES : []).map((item, index) => {
             const Icon = MODE_ICONS[item.id];
             const active = item.id === mode;
@@ -52,7 +56,7 @@ export function NetworkBar({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                title={item.description}
+                title={text(item.description)}
                 onClick={() => onMode(item.id)}
                 className={cn(
                   'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
@@ -61,9 +65,9 @@ export function NetworkBar({
                 )}
               >
                 <Icon size={13} aria-hidden />
-                {item.label}
+                {text(item.label)}
                 {item.planned ? (
-                  <span className="graph-mode-planned" title={`Planned for ${item.planned}`}>
+                  <span className="graph-mode-planned" title={t('plannedFor', { when: item.planned })}>
                     {item.planned}
                   </span>
                 ) : null}
@@ -87,6 +91,7 @@ export function NetworkBar({
 
 /** A tab that leads elsewhere (never the active one where it is drawn). */
 export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: boolean }) {
+  const t = useTranslations('graph.networkBar');
   const Icon = tab.icon;
   return (
     <button
@@ -104,7 +109,7 @@ export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: bool
       <Icon size={13} aria-hidden />
       {tab.label}
       {tab.badge ? (
-        <span className="graph-mode-planned" title={`Planned for ${tab.badge}`}>
+        <span className="graph-mode-planned" title={t('plannedFor', { when: tab.badge })}>
           {tab.badge}
         </span>
       ) : null}

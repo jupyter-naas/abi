@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Box, ChevronRight, LayoutGrid, Search, X } from 'lucide-react';
 import { SearchPicker } from '@/components/shell/sidebar/search-picker';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
@@ -29,18 +30,27 @@ import { useGraphSearch, useIndividualsListing } from '@/hooks/use-graph-search'
 import { useWorkspaceDictionary } from '@/hooks/use-class-buckets';
 import { useGraphKpis } from '@/hooks/use-graph-kpis';
 import { bfoBucketName } from '@/lib/bfo-buckets';
+import { useText } from '@/i18n/message';
 import { graphClassBuckets, individualPageQuery } from '@/lib/graph-explorer-page';
 import { ExplorerClassInstances } from './explorer-class-instances';
 import './graph-explorer.css';
 
-/** "N individuals", or "n of N individuals" when graphs or classes are picked. */
-export function individualsCount(total: number | null | undefined, selected: number | null | undefined): string {
-  if (total == null) return 'Counting instances…';
-  if (selected == null) return `${total.toLocaleString()} instances`;
-  return `${selected.toLocaleString()} of ${total.toLocaleString()} instances`;
-}
-
 export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
+  const t = useTranslations('shell.sidebar.graph.explorer');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  /** "N instances", or "n of N instances" when graphs or classes are picked. */
+  const individualsCount = (total: number | null | undefined, selected: number | null | undefined): string => {
+    if (total == null) return t('countingInstances');
+    if (selected == null) return tc('instanceCount', { count: total });
+    return t('instancesOf', { selected, count: total });
+  };
+  /** The graphs an instance is in: its graph's name, or "N graphs". */
+  const graphsHint = (uris: string[]) => {
+    const hint = instanceGraphsHint(uris, graphLabels);
+    return { text: text(hint.text), title: hint.title };
+  };
   const router = useRouter();
   const query = useSearchParams().toString();
   const path = usePathname();
@@ -205,20 +215,21 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   }, [searching, hits.loading, searchGroups]);
   const graphPickerProps = {
     loading: list.loading && workspaceGraphs.length === 0,
-    error: list.error,
+    error: list.error ? text(list.error) : null,
   };
-  const classPickerProps = { loading: request.loading, error: request.error };
+  const classPickerProps = { loading: request.loading, error: request.error ? text(request.error) : null };
   const graphLabel =
-    scope.graphs.length === 0
-      ? 'All Graphs'
-      : scope.graphs.length === 1
-        ? workspaceGraphs.find((g) => g.uri === scope.graphs[0])?.label || '1 graph'
-        : `${scope.graphs.length} graphs`;
-  const classLabel = !scope.classes.length
-    ? 'All Classes'
-    : scope.classes.length === 1
-      ? classes.find((c) => c.uri === scope.classes[0])?.label || '1 class'
-      : `${scope.classes.length} classes`;
+    scope.graphs.length === 1
+      ? workspaceGraphs.find((g) => g.uri === scope.graphs[0])?.label || tc('graphCount', { count: 1 })
+      : scope.graphs.length
+        ? tc('graphCount', { count: scope.graphs.length })
+        : t('allGraphs');
+  const classLabel =
+    scope.classes.length === 1
+      ? classes.find((c) => c.uri === scope.classes[0])?.label || tc('classCount', { count: 1 })
+      : scope.classes.length
+        ? tc('classCount', { count: scope.classes.length })
+        : t('allClasses');
   const isExplorer = path.endsWith('/explorer');
   const instances = (uri: string, label: string) =>
     openClasses.has(uri) ? (
@@ -248,7 +259,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               type="button"
               className="graph-explorer-disclosure"
               data-ontology-tree-toggle
-              aria-label={`${(node.children.length ? childrenOpen : instancesOpen) ? 'Collapse' : 'Expand'} ${node.name}`}
+              aria-label={t((node.children.length ? childrenOpen : instancesOpen) ? 'collapseNode' : 'expandNode', { name: node.name })}
               aria-expanded={node.children.length ? childrenOpen : instancesOpen}
               onClick={() => {
                 if (node.children.length) {
@@ -301,7 +312,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       return (
         <p className="graph-explorer-message">
           <Box size={14} />
-          No matching classes.
+          {t('noMatchingClasses')}
         </p>
       );
     return (
@@ -309,7 +320,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         {bfoGroups.map(({ bucket, terms: grouped, tree: bucketTree }) => {
           const id = `bfo:${bucket.type}`;
           const open = grouped.length > 0 && (search !== '' || !closed.has(id));
-          const label = bfoBucketName(bucket);
+          const label = bfoBucketName(bucket, text);
           return (
             <li key={id} data-ontology-tree-row>
               <div className="graph-explorer-tree-row">
@@ -320,7 +331,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                   data-ontology-tree-toggle
                   aria-expanded={open}
                   disabled={!grouped.length}
-                  title={bucket.uri ? `${bucket.type}\n${bucket.uri}` : bucket.description}
+                  title={bucket.uri ? `${text(bucket.name)}\n${bucket.uri}` : text(bucket.description)}
                   onClick={() => toggleClosed(id)}
                 >
                   <ChevronRight size={12} aria-hidden="true" style={{ transform: open ? 'rotate(90deg)' : undefined, visibility: grouped.length ? undefined : 'hidden' }} />
@@ -336,6 +347,14 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       </ul>
     );
   }
+  const individualsLine = individualsCount(
+    allKpis?.named_individuals,
+    scope.classes.length
+      ? classes.filter((c) => scope.classes.includes(c.uri)).reduce((total, c) => total + c.count, 0)
+      : scope.graphs.length
+        ? scopedKpis?.named_individuals
+        : undefined,
+  );
   return (
     <>
     <button
@@ -345,7 +364,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       onClick={() => navigate({ graph: null, view: null, class: null, classFilter: null, page: null })}
     >
       <LayoutGrid size={14} aria-hidden="true" />
-      <span>All graphs</span>
+      <span>{t('allGraphsHome')}</span>
     </button>
     <div className="graph-explorer-sidebar">
       <div className="graph-explorer-sidebar-tools">
@@ -360,8 +379,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             detail: graphModule(g.uri, g.owner_workspace_name) ?? undefined,
           }))}
           value={scope.graphs}
-          noun="graphs"
-          allLabel="All Graphs"
+          noun={t('graphsNoun')}
+          allLabel={t('allGraphs')}
           label={graphLabel}
           onClear={() => navigate({ graph: null, class: null, page: null })}
           onToggle={(uri) =>
@@ -380,11 +399,11 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               value: c.uri,
               label: c.label,
               title: c.uri,
-              detail: `${c.count.toLocaleString()} instances`,
+              detail: tc('instanceCount', { count: c.count }),
             }))}
           value={scope.classes}
-          noun="classes"
-          allLabel="All Classes"
+          noun={t('classesNoun')}
+          allLabel={t('allClasses')}
           label={classLabel}
           onClear={() =>
             navigate({ classFilter: null, class: null, view: 'instances', page: null })
@@ -402,8 +421,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
       <label className="relative block">
         <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
         <input
-          aria-label="Search instances and classes"
-          placeholder="Search instances and classes…"
+          aria-label={t('searchLabel')}
+          placeholder={t('searchPlaceholder')}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -415,7 +434,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
           }}
           className={`w-full rounded-md border bg-background py-2 pl-7 text-xs ${searching ? 'pr-7' : 'pr-2'}`}
         />
-        {searching && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
+        {searching && <button type="button" aria-label={tc('clearSearch')} onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
       </label>
       {searching || scope.graphs.length || scope.classes.length ? (
         <div className="flex justify-start">
@@ -427,14 +446,14 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               navigate({ graph: null, classFilter: null, class: null, find: null, page: null });
             }}
           >
-            Clear all filters
+            {tc('clearAllFilters')}
           </button>
         </div>
       ) : null}
       </div>
       {searching ? (
-        <section {...treeKeyboard} className="graph-explorer-class-list graph-explorer-search-results" aria-label="Search results" aria-busy={hits.loading}>
-          {search.trim().length < 2 ? <p className="graph-explorer-message">Type at least two characters.</p> : hits.loading ? <p className="graph-explorer-message" role="status">Searching…</p> : hits.error ? <p className="graph-explorer-message" role="alert">{hits.error} <button onClick={hits.retry}>Retry</button></p> : (
+        <section {...treeKeyboard} className="graph-explorer-class-list graph-explorer-search-results" aria-label={t('searchResults')} aria-busy={hits.loading}>
+          {search.trim().length < 2 ? <p className="graph-explorer-message">{t('typeTwoCharacters')}</p> : hits.loading ? <p className="graph-explorer-message" role="status">{tc('searching')}</p> : hits.error ? <p className="graph-explorer-message" role="alert">{hits.error} <button onClick={hits.retry}>{tc('retry')}</button></p> : (
             <>
               {searchGroups.length ? (
                 <ul>
@@ -449,7 +468,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                               type="button"
                               className="graph-explorer-disclosure"
                               data-ontology-tree-toggle
-                              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${group.class_label}`}
+                              aria-label={t(expanded ? 'collapseNode' : 'expandNode', { name: group.class_label })}
                               aria-expanded={expanded}
                               onClick={() => toggleClass(group.class_uri)}
                             >
@@ -512,8 +531,8 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                                       />
                                       <span>{hit.label}</span>
                                       {showSearchGraphHint || (hit.graph_uris?.length ?? 0) > 1 ? (
-                                        <small className="graph-explorer-graph-hint" title={instanceGraphsHint(hit.graph_uris ?? [hit.graph_uri], graphLabels).title} data-instance-graphs={(hit.graph_uris ?? [hit.graph_uri]).length}>
-                                          {instanceGraphsHint(hit.graph_uris ?? [hit.graph_uri], graphLabels).text}
+                                        <small className="graph-explorer-graph-hint" title={graphsHint(hit.graph_uris ?? [hit.graph_uri]).title} data-instance-graphs={(hit.graph_uris ?? [hit.graph_uri]).length}>
+                                          {graphsHint(hit.graph_uris ?? [hit.graph_uri]).text}
                                         </small>
                                       ) : null}
                                     </button>
@@ -539,58 +558,45 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                 </ul>
               ) : (
                 <p className="graph-explorer-message">
-                  No matching instances or classes in the selected graphs.
+                  {t('noMatchingInstancesOrClasses')}
                 </p>
               )}
             </>
           )}
         </section>
       ) : <>
-      <div className="graph-explorer-tabs" aria-label="Class list layout">
-        {[
-          ['az', 'A-Z'],
-          ['hierarchy', 'Hierarchy'],
-          ['bfo', 'BFO 7B'],
-        ].map(([value, label]) => (
+      <div className="graph-explorer-tabs" aria-label={t('listLayout')}>
+        {(['az', 'hierarchy', 'bfo'] as const).map((value) => (
           <button
             type="button"
             key={value}
             aria-pressed={value === 'hierarchy' ? scope.hierarchy : value === 'bfo' ? scope.bfo : !scope.hierarchy && !scope.bfo}
             onClick={() => navigate({ list: value })}
           >
-            {label}
+            {t(`layouts.${value}`)}
           </button>
         ))}
       </div>
       <p className="graph-explorer-list-count">
         {request.loading
-          ? 'Loading classes…'
-          : `${individualsCount(
-              allKpis?.named_individuals,
-              scope.classes.length
-                ? classes.filter((c) => scope.classes.includes(c.uri)).reduce((total, c) => total + c.count, 0)
-                : scope.graphs.length
-                  ? scopedKpis?.named_individuals
-                  : undefined,
-            )}${
-              request.data?.pending?.length
-                ? ` · counting ${request.data.pending.length} more graph${request.data.pending.length > 1 ? 's' : ''}…`
-                : ''
-            }`}
+          ? t('loadingClasses')
+          : request.data?.pending?.length
+            ? t('countWithPending', { count: individualsLine, pending: request.data.pending.length })
+            : individualsLine}
       </p>
       {request.error ? (
         <p className="graph-explorer-message" role="alert">
-          {request.error} <button onClick={request.retry}>Retry</button>
+          {text(request.error)} <button onClick={request.retry}>{tc('retry')}</button>
         </p>
       ) : (
-        <section {...treeKeyboard} className="graph-explorer-class-list" aria-label="Classes and instances">
+        <section {...treeKeyboard} className="graph-explorer-class-list" aria-label={t('classesAndInstances')}>
           {scope.bfo ? (
             renderBuckets()
           ) : scope.hierarchy ? (
             <ul>{tree.map((node) => renderNode(node, ''))}</ul>
           ) : !listing.unindexed ? (
             <>
-              <ul aria-label="Instances A-Z">
+              <ul aria-label={t('instancesAz')}>
                 {listingRows.map((hit) => (
                   <li key={hit.uri} data-ontology-tree-row>
                     <div className="graph-explorer-tree-row graph-explorer-flat-row">
@@ -599,14 +605,14 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                         data-ontology-tree-item={`${hit.graph_uri}:${hit.uri}`}
                         data-ontology-tree-select
                         aria-current={selectedUri === hit.uri ? 'page' : undefined}
-                        title={`${hit.label}\n${hit.class_label} · ${instanceGraphsHint(hit.graph_uris, graphLabels).title.replace(/\n/g, ', ')}`}
+                        title={`${hit.label}\n${hit.class_label} · ${graphsHint(hit.graph_uris).title.replace(/\n/g, ', ')}`}
                         onClick={() => openInstance(hit)}
                       >
                         <OntologyTopicIcon subject={{ id: hit.class_uri, name: hit.class_label, type: 'entity' }} />
                         <span>{hit.label}</span>
                         {hit.graph_uris.length > 1 ? (
                           <small className="graph-explorer-graph-hint" data-instance-graphs={hit.graph_uris.length}>
-                            {instanceGraphsHint(hit.graph_uris, graphLabels).text}
+                            {graphsHint(hit.graph_uris).text}
                           </small>
                         ) : null}
                       </button>
@@ -617,13 +623,13 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               {listing.error ? (
                 <p className="graph-explorer-message" role="alert">{listing.error}</p>
               ) : listing.loading ? (
-                <p className="graph-explorer-message" role="status">Loading instances…</p>
+                <p className="graph-explorer-message" role="status">{t('loadingInstances')}</p>
               ) : listing.more ? (
                 <button type="button" className="graph-explorer-more" onClick={listing.loadMore}>
-                  Show more instances
+                  {t('showMoreInstances')}
                 </button>
               ) : !listing.items.length ? (
-                <p className="graph-explorer-message">No instances in the selected graphs.</p>
+                <p className="graph-explorer-message">{t('noInstances')}</p>
               ) : null}
             </>
           ) : (
@@ -638,7 +644,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                           type="button"
                           className="graph-explorer-disclosure"
                           data-ontology-tree-toggle
-                          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${c.label}`}
+                          aria-label={t(expanded ? 'collapseNode' : 'expandNode', { name: c.label })}
                           aria-expanded={expanded}
                           onClick={() => toggleClass(c.uri)}
                         >
@@ -660,7 +666,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
                       >
                         <OntologyTopicIcon subject={{ id: c.uri, name: c.label, type: 'entity' }} />
                         <span>{c.label}</span>
-                        <small>{c.count.toLocaleString()}</small>
+                        <small>{format.number(c.count)}</small>
                       </button>
                     </div>
                     {instances(c.uri, c.label)}
@@ -675,7 +681,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
             (scope.hierarchy ? tree.length === 0 : alphabetical.length === 0) && (
               <p className="graph-explorer-message">
                 <Box size={14} />
-                No matching classes.
+                {t('noMatchingClasses')}
               </p>
             )}
         </section>

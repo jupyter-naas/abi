@@ -1,4 +1,8 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
+
+// Labels are messages of the catalog: compared in English.
+const en = testText();
 import {
   autoPauseReason,
   decodeJobsLocation,
@@ -22,7 +26,7 @@ import {
   truncatedResult,
 } from './jobs-model';
 import { STATUS_FILTERS } from './runs-list';
-import { job, run, step, workflowJob } from './jobs-fixtures';
+import { job, run, step, workflowJob } from './jobs-fixtures.testkit';
 
 describe('jobs model', () => {
   it("tells an automatic pause from a person's, and says why in one line", () => {
@@ -34,12 +38,12 @@ describe('jobs model', () => {
       since: '2026-12-11T09:00:00Z',
       probe_at: null,
     };
-    expect(pauseLabel(job())).toBeNull();
-    expect(pauseLabel(job({ paused: true }))).toBe('Paused');
-    expect(pauseLabel(job({ paused: true, pause: { ...pause, automatic: false } }))).toBe('Paused');
-    expect(pauseLabel(job({ paused: true, pause }))).toBe('Paused automatically');
-    expect(autoPauseReason(pause, 'UTC')).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
-    expect(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' })).toBe('1 failed run');
+    expect(en(pauseLabel(job()))).toBeNull();
+    expect(en(pauseLabel(job({ paused: true })))).toBe('Paused');
+    expect(en(pauseLabel(job({ paused: true, pause: { ...pause, automatic: false } })))).toBe('Paused');
+    expect(en(pauseLabel(job({ paused: true, pause })))).toBe('Paused automatically');
+    expect(en(autoPauseReason(pause, 'UTC'))).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
+    expect(en(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' }))).toBe('1 failed run');
   });
 
   it('formats durations and delays', () => {
@@ -84,7 +88,7 @@ describe('jobs model', () => {
   });
 
   it('treats skipped runs as nothing to do, never as failures', () => {
-    expect(statusLabel('SKIPPED')).toBe('Skipped');
+    expect(en(statusLabel('SKIPPED'))).toBe('Skipped');
     expect(statusTone('SKIPPED')).toBe('neutral');
     const h = health([run(), run({ status: 'SKIPPED', duration_ms: 5 }), run({ status: 'FAILED', duration_ms: 1000 })]);
     expect(h).toMatchObject({ total: 2, succeeded: 1, failed: 1, rate: 0.5, averageMs: 2000 });
@@ -211,8 +215,8 @@ describe('the orchestrations dashboard', () => {
     expect(f.upNext.map((j) => j.key)).toEqual(['b/busy', 'a/failing']);
 
     const now = Date.parse('2026-10-02T10:55:30+00:00');
-    expect(untilText('2026-10-02T11:00:00+00:00', now)).toBe('in 4 min');
-    expect(untilText('2026-10-02T10:00:00+00:00', now)).toBe('due now');
-    expect(untilText(null, now)).toBe('—');
+    expect(en(untilText('2026-10-02T11:00:00+00:00', now))).toBe('in 4 min');
+    expect(en(untilText('2026-10-02T10:00:00+00:00', now))).toBe('due now');
+    expect(en(untilText(null, now))).toBe('—');
   });
 });

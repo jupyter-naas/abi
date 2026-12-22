@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { GraphPreview, graphParts, magnitude, tripleStoreView } from './triple-store';
+import { en } from '../data-text.testkit';
 
 const FOAF = 'http://xmlns.com/foaf/0.1/';
 const PEOPLE = 'http://example.org/people/';
@@ -101,9 +102,9 @@ describe('knowledge graph view', () => {
   it('only accepts absolute IRIs as graph names, and states what deleting does', () => {
     const validate = tripleStoreView.editor?.validateName;
     expect(validate?.('http://ontology.naas.ai/graph/new')).toBeNull();
-    expect(validate?.('my graph')).toMatch(/absolute IRI/);
-    expect(validate?.('http://x.org/<bad>')).not.toBeNull();
-    expect(tripleStoreView.deleteWarning?.(graph(`${PEOPLE}g`, { triples: '1500' }))).toContain('1,500');
+    expect(en(validate?.('my graph'))).toMatch(/absolute IRI/);
+    expect(en(validate?.('http://x.org/<bad>'))).not.toBeNull();
+    expect(en(tripleStoreView.deleteWarning?.(graph(`${PEOPLE}g`, { triples: '1500' })))).toContain('1,500');
     expect(tripleStoreView.editor?.template?.('')).toContain('@prefix rdfs:');
   });
 });

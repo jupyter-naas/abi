@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, ChevronUp, Filter as FilterIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -56,6 +57,16 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   renderColumnMarker?: (group: RecordGroup<R>) => ReactNode;
 }
 
+/** A group's name in the page's language: its value, or "No status" for the rows without one. */
+export function useGroupLabel(): <R>(group: RecordGroup<R>) => string {
+  const t = useTranslations('ui.databaseView');
+  return useCallback(
+    <R,>(group: RecordGroup<R>) =>
+      group.emptyOf !== undefined ? t('emptyGroup', { property: group.emptyOf.toLowerCase() }) : group.label,
+    [t],
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Group wrapper
 // ---------------------------------------------------------------------------
@@ -71,6 +82,7 @@ function GroupSection<R>({
   onToggle: () => void;
   children: ReactNode;
 }) {
+  const groupLabel = useGroupLabel();
   // Ungrouped views render their rows straight through, no header.
   if (group.key === '__all__') return <>{children}</>;
 
@@ -81,7 +93,7 @@ function GroupSection<R>({
         className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight size={12} className={cn('transition-transform', !collapsed && 'rotate-90')} />
-        <span>{group.label}</span>
+        <span>{groupLabel(group)}</span>
         <span className="text-xs text-muted-foreground/70">{group.records.length}</span>
       </button>
       {!collapsed && children}
@@ -165,6 +177,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
   records: R[];
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
 }) {
+  const tc = useTranslations('common');
   const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
   const loadFacets = useCallback(
     async (_column: string, query: string): Promise<FacetBucket[]> => {
@@ -192,7 +205,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
           type="button"
           className="org-settings-users-sort"
           data-sort={propertyKey}
-          title="Sort"
+          title={tc('sort')}
           onClick={() =>
             onViewChange({
               sort:
@@ -212,7 +225,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
           type="button"
           className={`org-settings-users-filter${isBlank(state) ? '' : ' is-active'}`}
           data-filter-trigger={propertyKey}
-          title="Filter"
+          title={tc('filter')}
           onClick={(event) => {
             if (open) {
               setOpen(null);
@@ -323,6 +336,8 @@ function BoardView<R, K extends string, T extends ViewLayout>({
   view, groups, getId, renderCard, onMoveToGroup, renderColumnFooter, renderColumnMarker,
   draggableRows, fitColumns,
 }: DatabaseBodyProps<R, K, T>) {
+  const tc = useTranslations('common');
+  const groupLabel = useGroupLabel();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const byId = new Map(groups.flatMap((g) => g.records.map((r) => [getId(r), r] as const)));
@@ -367,7 +382,7 @@ function BoardView<R, K extends string, T extends ViewLayout>({
         >
           <div className="flex items-center gap-2 px-1">
             {renderColumnMarker?.(group)}
-            <span className="truncate text-sm font-medium">{group.label || 'All'}</span>
+            <span className="truncate text-sm font-medium">{groupLabel(group) || tc('all')}</span>
             <span className="text-xs text-muted-foreground">{group.records.length}</span>
           </div>
           {group.records.length > 0 && (

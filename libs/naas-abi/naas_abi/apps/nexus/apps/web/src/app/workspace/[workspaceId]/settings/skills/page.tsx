@@ -2,6 +2,9 @@
 
 import { StatusLine } from '@/components/ui/status-line';
 import { useEffect, useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { BulkBar, SelectAllCell, SelectRowCell, onOffActions, useRowSelection } from '@/components/settings/bulk-access';
 import { useParams, useRouter } from 'next/navigation';
 import { Plus, Trash2, XCircle, Zap } from 'lucide-react';
@@ -22,23 +25,27 @@ import { downloadTableExport, type UsersExportFormat } from '@/components/settin
 import { useSkillsStore } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
 import {
-  SCOPE_LABELS,
-  SKILL_COLUMNS,
-  SKILL_EXPORT_HEADERS,
+  SKILL_COLUMN_SPECS,
+  SKILL_EXPORT_COLUMNS,
   lastUsedDay,
   skillCellValues,
   skillExportRow,
   skillSearchTexts,
   skillSortValue,
+  type SkillText,
 } from './skills-model';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
-
-/** The batch actions: enable or disable the skills selected. */
-const BULK_ACTIONS = onOffActions({ on: 'Enable', off: 'Disable' });
 
 export default function SkillsSettingsPage() {
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
+  const t = useTranslations('settings.workspace.skills');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const pages = useWorkspaceSettingsText();
+  /** The batch actions: enable or disable the skills selected. */
+  const bulkActions = useMemo(() => onOffActions({ on: t('enable'), off: t('disable') }), [t]);
   const params = useParams();
   const router = useRouter();
   const workspaceId = params.workspaceId as string;
@@ -46,8 +53,8 @@ export default function SkillsSettingsPage() {
   const { skillsByWorkspace, fetchSkills, updateSkill, deleteSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
 
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const [actionError, setActionError] = useState<Text | null>(null);
+  const [notice, setNotice] = useState<Text>('');
   const [switching, setSwitching] = useState(false);
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
   useEffect(() => {
@@ -59,18 +66,45 @@ export default function SkillsSettingsPage() {
     [skillsByWorkspace, workspaceId]
   );
 
+  const cellText = useMemo<SkillText>(
+    () => ({
+      scope: (scope) => t(`scopes.${scope}`),
+      status: (on) => (on ? tc('enabled') : tc('disabled')),
+      yesNo: (on) => (on ? tc('yes') : tc('no')),
+      never: tc('never'),
+      format,
+    }),
+    [t, tc, format]
+  );
+  const columns = useMemo(
+    () =>
+      SKILL_COLUMN_SPECS.map((column) => ({
+        ...column,
+        label: column.id === 'enabled' ? tc('enabled') : t(`columns.${column.id}`),
+      })),
+    [t, tc]
+  );
   const table = useSettingsTable({
     rows: skills,
-    columns: SKILL_COLUMNS,
-    cellValues: skillCellValues,
-    searchTexts: skillSearchTexts,
-    sortValue: skillSortValue,
+    columns,
+    cellValues: (skill, column) => skillCellValues(skill, column, cellText),
+    searchTexts: (skill) => skillSearchTexts(skill, cellText),
+    sortValue: (skill, column) => skillSortValue(skill, column, cellText),
     initialSort: 'skill',
   });
 
-  const exportShown = (format: UsersExportFormat) => {
+  const exportShown = (exportFormat: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(SKILL_EXPORT_HEADERS, table.shown.map(skillExportRow), format, `skills_${date}`, 'Skills');
+    const headers = SKILL_EXPORT_COLUMNS.map((id) =>
+      id === 'description' ? tc('description') : id === 'enabled' ? tc('enabled') : t(`columns.${id}`)
+    );
+    downloadTableExport(
+      headers,
+      table.shown.map((skill) => skillExportRow(skill, cellText)),
+      exportFormat,
+      `skills_${date}`,
+      pages.item('skills')
+    );
   };
 
   // A table of switches: each change saved at once, and said.
@@ -80,9 +114,9 @@ export default function SkillsSettingsPage() {
     try {
       await updateSkill(id, { enabled });
       const skill = skills.find((s) => s.id === id);
-      setNotice(`/${skill?.slug ?? id} ${enabled ? 'enabled' : 'disabled'}.`);
+      setNotice(msg('settings.workspace.skills.toggled', { slug: skill?.slug ?? id, on: String(enabled) }));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to update skill');
+      setActionError(err instanceof Error ? err.message : msg('settings.workspace.skills.updateFailed'));
     }
   };
 
@@ -102,10 +136,14 @@ export default function SkillsSettingsPage() {
         await updateSkill(skill.id, { enabled });
         done += 1;
       }
-      setNotice(`${done} skill${done === 1 ? '' : 's'} ${enabled ? 'enabled' : 'disabled'}.`);
+      setNotice(msg('settings.workspace.skills.bulkDone', { count: done, on: String(enabled) }));
     } catch (err) {
       setActionError(
-        `${err instanceof Error ? err.message : 'Failed to update skill'} (${done} of ${picked.length} changed)`
+        msg('settings.workspace.skills.bulkFailed', {
+          reason: err instanceof Error ? err.message : t('updateFailed'),
+          done,
+          total: picked.length,
+        })
       );
     } finally {
       setSwitching(false);
@@ -113,34 +151,30 @@ export default function SkillsSettingsPage() {
   };
 
   const handleDelete = async (id: string, slug: string) => {
-    const ok = await confirmDelete({ title: `Delete skill "/${slug}"?`, confirmLabel: 'Delete' });
+    const ok = await confirmDelete({ title: t('deleteConfirm', { slug }), confirmLabel: tc('delete') });
     if (!ok) return;
     setActionError(null);
     try {
       await deleteSkill(id);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to delete skill');
+      setActionError(err instanceof Error ? err.message : msg('settings.workspace.skills.deleteFailed'));
     }
   };
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Skills"
+        title={pages.item('skills')}
         // One total: how many skills (the Enabled column says which are on).
-        badge={`${skills.length} skill${skills.length === 1 ? '' : 's'}`}
-        description={
-          <>
-            Reusable prompts, run in the chat with /&lt;slug&gt;; /create-skill writes one for you
-          </>
-        }
+        badge={t('count', { count: skills.length })}
+        description={<>{t('description')}</>}
         secondary={[settingsExportItem({ onExport: exportShown, disabled: table.shown.length === 0 })]}
         actions={
           <>
             {/* A page, as Create workspace: the skill's page opens once it is created. */}
             <Button onClick={() => router.push(policyHref(`/workspace/${workspaceId}/settings/skills/new`))} data-action="create">
               <Plus size={16} />
-              Create skill
+              {t('create')}
             </Button>
           </>
         }
@@ -148,25 +182,26 @@ export default function SkillsSettingsPage() {
 
       {actionError && (
         <Notice tone="error" icon={<XCircle size={14} />}>
-          {actionError}
+          {text(actionError)}
         </Notice>
       )}
-      <StatusLine marker="skills-notice">{notice}</StatusLine>
+      <StatusLine marker="skills-notice">{text(notice)}</StatusLine>
 
       <SettingsTableToolbar
         search={table.search}
         onSearchChange={table.setSearch}
-        searchPlaceholder="Search skills..."
+        searchPlaceholder={t('search')}
         // No count above the search: the badge says how many, the pager how many are shown.
         meta={<SettingsTableClear table={table} />}
       />
       <BulkBar
         selection={selection}
-        noun="skill"
-        actions={BULK_ACTIONS}
+        noun={t('noun')}
+        plural={t('plural')}
+        actions={bulkActions}
         onApply={applyBulk}
         skippedFor={() => skills.filter((s) => selection.selected.has(s.id) && !canModifySkill(s)).length}
-        change="this change"
+        change={t('thisChange')}
         disabled={switching}
       />
 
@@ -178,21 +213,21 @@ export default function SkillsSettingsPage() {
               <SelectAllCell
                 selection={selection}
                 keys={table.shown.filter(canModifySkill).map((skill) => skill.id)}
-                noun="skill"
+                noun={t('noun')}
                 disabled={switching}
               />
             }
-            trailing={<th aria-label="Actions" className="w-24" />}
+            trailing={<th aria-label={tc('actions')} className="w-24" />}
           />
           <tbody>
             {skills.length === 0 ? (
               <tr>
-                <td colSpan={SKILL_COLUMNS.length + 2} className="org-settings-users-no-match">
-                  No skills yet. Type /create-skill in the chat, or create one here.
+                <td colSpan={SKILL_COLUMN_SPECS.length + 2} className="org-settings-users-no-match">
+                  {t('empty')}
                 </td>
               </tr>
             ) : (
-              table.shown.length === 0 && <SettingsTableNoMatch colSpan={SKILL_COLUMNS.length + 2} noun="skills" />
+              table.shown.length === 0 && <SettingsTableNoMatch colSpan={SKILL_COLUMN_SPECS.length + 2} noun={t('plural')} />
             )}
             {table.paged.pageRows.map((skill) => {
               const canModify = skill.scope !== 'user' || skill.userId === currentUserId;
@@ -224,16 +259,16 @@ export default function SkillsSettingsPage() {
                   </td>
                   <td className="font-mono text-primary">/{skill.slug}</td>
                   <td>
-                    <Badge variant="outline">{SCOPE_LABELS[skill.scope]}</Badge>
+                    <Badge variant="outline">{t(`scopes.${skill.scope}`)}</Badge>
                   </td>
-                  <td className="text-muted-foreground">{lastUsedDay(skill) || '—'}</td>
+                  <td className="text-muted-foreground">{lastUsedDay(skill, format) || '—'}</td>
                   <td data-field="enabled" onClick={(e) => e.stopPropagation()}>
                     <Checkbox
                       checked={skill.enabled}
                       onCheckedChange={(checked) => handleToggleEnabled(skill.id, checked)}
                       disabled={!canModify}
-                      aria-label={skill.enabled ? 'Disable' : 'Enable'}
-                      title={skill.enabled ? 'Disable' : 'Enable'}
+                      aria-label={skill.enabled ? t('disable') : t('enable')}
+                      title={skill.enabled ? t('disable') : t('enable')}
                     />
                   </td>
                   <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
@@ -242,7 +277,7 @@ export default function SkillsSettingsPage() {
                         variant="destructive-ghost"
                         size="icon"
                         onClick={() => handleDelete(skill.id, skill.slug)}
-                        title="Delete"
+                        title={tc('delete')}
                       >
                         <Trash2 size={14} />
                       </Button>

@@ -6,14 +6,16 @@
  * runtime runs it) or only agents and the API run it. Which workspaces may run each is their
  * own offer's: Settings › Modules, and Settings › Orchestrations.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Workflow } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { UserError, useText } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
-import { SettingsTableToolbar, countLabel } from '@/components/settings/settings-ui';
+import { SettingsTableToolbar } from '@/components/settings/settings-ui';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -24,9 +26,9 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import {
-  CATALOG_COLUMNS,
-  CATALOG_EXPORT_HEADERS,
+  CATALOG_EXPORT_COLUMNS,
   catalogCellValues,
+  catalogColumns,
   catalogExportRow,
   catalogKey,
   catalogSearchTexts,
@@ -36,8 +38,13 @@ import {
 } from './workflows-catalog-model';
 
 export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => Promise<CatalogWorkflow[]> }) {
+  const t = useTranslations('settings.platform.workflows');
+  const tc = useTranslations('common');
+  const text = useText();
   const [rows, setRows] = useState<CatalogWorkflow[] | null>(null);
   const [error, setError] = useState('');
+  const words = useMemo(() => ({ shown: t('shown'), apiOnly: t('apiOnly') }), [t]);
+  const columns = useMemo(() => catalogColumns((id) => t(`columns.${id}`)), [t]);
   useEffect(() => {
     let alive = true;
     load()
@@ -45,57 +52,67 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
       .catch((e: unknown) => {
         if (!alive) return;
         setRows([]);
-        setError(e instanceof Error ? e.message : 'Could not load the workflows.');
+        setError(e instanceof UserError ? text(e.text) : e instanceof Error ? e.message : t('loadFailed'));
       });
     return () => {
       alive = false;
     };
-  }, [load]);
+  }, [load, t, text]);
 
   const table = useSettingsTable({
     rows: rows ?? [],
-    columns: CATALOG_COLUMNS,
-    cellValues: catalogCellValues,
+    columns,
+    cellValues: (row: CatalogWorkflow, column) => catalogCellValues(row, column, words),
     searchTexts: catalogSearchTexts,
     initialSort: 'module',
   });
   const all = rows ?? [];
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(CATALOG_EXPORT_HEADERS, table.shown.map(catalogExportRow), format, `workflows_${date}`, 'Workflows');
+    downloadTableExport(
+      CATALOG_EXPORT_COLUMNS.map((id) => t(`exportColumns.${id}`)),
+      table.shown.map((row) => catalogExportRow(row, words)),
+      format,
+      `workflows_${date}`,
+      tc('workflows')
+    );
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Workflows"
-        badge={rows ? countLabel(table.shown.length, all.length, 'workflow') : undefined}
-        description="Every workflow and pipeline of the platform's modules, and whether Orchestrations shows it. Workspaces enable them in their own settings."
+        title={tc('workflows')}
+        badge={
+          rows
+            ? t('count', { shown: table.shown.length, total: all.length, filtered: table.shown.length === all.length ? 'no' : 'yes' })
+            : undefined
+        }
+        description={t('description')}
         actions={<UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />}
       />
       {error && <Notice tone="error">{error}</Notice>}
       {rows === null ? (
-        <Loading label="Loading workflows…" />
+        <Loading label={t('loading')} />
       ) : all.length === 0 ? (
         <EmptyState
           framed
           icon={<Workflow size={40} className="opacity-40" />}
-          title="No workflows"
-          description="The platform's modules declare no workflow or pipeline."
+          title={t('emptyTitle')}
+          description={t('emptyDescription')}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search workflows..."
+            searchPlaceholder={t('searchPlaceholder')}
             meta={<SettingsTableClear table={table} />}
           />
           <div className="org-settings-users-table-wrap">
-            <table className="org-settings-users-table" aria-label="Workflows">
+            <table className="org-settings-users-table" aria-label={tc('workflows')}>
               <SettingsTableHead table={table} />
               <tbody>
-                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={CATALOG_COLUMNS.length} noun="workflows" />}
+                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length} />}
                 {table.paged.pageRows.map((row) => (
                   <tr key={catalogKey(row)} data-workflow={catalogKey(row)}>
                     <td className="align-top">
@@ -111,7 +128,7 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
                     </td>
                     <td className="truncate text-muted-foreground">{row.module_id}</td>
                     <td>
-                      <Badge variant={row.orchestration ? 'info' : 'neutral'}>{orchestrationLabel(row)}</Badge>
+                      <Badge variant={row.orchestration ? 'info' : 'neutral'}>{orchestrationLabel(row, words)}</Badge>
                     </td>
                   </tr>
                 ))}

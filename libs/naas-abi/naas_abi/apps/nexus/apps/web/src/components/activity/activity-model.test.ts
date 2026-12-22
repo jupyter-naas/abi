@@ -18,8 +18,10 @@ import {
   timelineBars,
   typeLabel,
   typeService,
-  typesBadge,
 } from './activity-model';
+import { testTranslator, testText } from '@/i18n/testing';
+
+const t = testTranslator('en');
 import type { EventSummary } from './activity-types';
 
 const KV = 'http://ontology.naas.ai/abi/keyvalue/KeyValueSet';
@@ -117,8 +119,9 @@ describe('the frame', () => {
   });
 
   it('names its period', () => {
-    expect(framePeriod('24', 0)).toBe('in the last 24 h');
-    expect(framePeriod('24', 2)).toBe('in this 24 h frame');
+    const english = testText();
+    expect(english(framePeriod('24', 0))).toBe('in the last 24 h');
+    expect(english(framePeriod('24', 2))).toBe('in this 24 h frame');
   });
 });
 
@@ -132,8 +135,8 @@ describe('types and events', () => {
     expect(isErrorType('http://ontology.naas.ai/abi/ActionDenied')).toBe(false);
     expect(isErrorType(BUS_ERROR)).toBe(true);
     expect(isErrorType(KV)).toBe(false);
-    expect(typesBadge(1)).toBe('1 event type');
-    expect(typesBadge(1200)).toBe('1,200 event types');
+    expect(t('activity.typesBadge', { count: 1 })).toBe('1 event type');
+    expect(t('activity.typesBadge', { count: 1200 })).toBe('1,200 event types');
   });
 
   it("heads IAM's action records with their action, outcome and policy (#1865)", () => {

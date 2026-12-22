@@ -1,31 +1,13 @@
 import type { SidebarSection } from '@/stores/workspace';
 
 /**
- * Shared between SectionPanel (which renders each section's content) and
- * TopNav (which now paints the active section's title, since the panel no
- * longer carries its own title row).
+ * Every section of the second sidebar. Their titles are the navigation's, in the page's language:
+ * `useNavText().section(id)` (`../nav-registry`), as TopNav paints the active one.
  */
-export const SECTION_LABELS: Record<SidebarSection, string> = {
-  home: 'Home',
-  workspaces: 'Workspaces',
-  maps: 'Maps',
-  search: 'Search',
-  chat: 'Chat',
-  ontology: 'Ontology',
-  graph: 'Knowledge Graph',
-  files: 'Files',
-  datasets: 'Datasets',
-  vectors: 'Vectors',
-  code: 'Code',
-  slides: 'Slides',
-  sheets: 'Sheets',
-  tasks: 'Tasks',
-  orchestrations: 'Orchestrations',
-  documents: 'Documents',
-  apps: 'Apps',
-  marketplace: 'Marketplace',
-  settings: 'Settings',
-};
+export const SIDEBAR_SECTIONS: readonly SidebarSection[] = [
+  'home', 'workspaces', 'maps', 'search', 'chat', 'ontology', 'graph', 'files', 'datasets', 'vectors',
+  'code', 'slides', 'sheets', 'tasks', 'orchestrations', 'documents', 'apps', 'marketplace', 'settings',
+];
 
 /** Panel titles that open the section home. Slides goes to the cover gallery. */
 export const SECTION_HOME_HREF: Partial<Record<SidebarSection, string>> = {

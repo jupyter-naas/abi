@@ -9,7 +9,7 @@ Guidance for coding agents in `/Users/XXXX/abi`.
 - Core-free packages (SDK modules over NATS, never importing `naas_abi_core`): `libs/naas-abi-sdk`, `libs/naas-abi-proto`, and `libs/naas-abi-idp`, the built-in OIDC identity provider ([AGENTS.md](libs/naas-abi-idp/AGENTS.md)).
 - Root project links local packages via editable `tool.uv.sources` in `pyproject.toml`.
 - Python target is `>=3.10,<4`.
-- Frontend: Next.js app at `libs/naas-abi/naas_abi/apps/nexus/apps/web` (requires `pnpm`).
+- Frontend: Next.js app at `libs/naas-abi/naas_abi/apps/nexus/apps/web` (requires `pnpm`). It speaks English and French: every label a person reads comes from `apps/web/messages/en.json` and `fr.json` (next-intl), never a literal in the code, and a test fails the pull request otherwise. Before building a page, read "Decision: every label comes from the catalog (#2138)" in `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md` and the checklist in `apps/web/src/i18n/README.md`.
 
 ## Navigating the Codebase (read this first)
 

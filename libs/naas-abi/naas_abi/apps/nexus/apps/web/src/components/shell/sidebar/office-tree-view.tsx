@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { File, FileCode2, Folder, Image as ImageIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TreeRow, TreeTwisty, treeRowClass } from '@/components/ui/tree-row';
@@ -28,14 +29,16 @@ import {
 
 type TreeKind = Pick<
   OfficeKind,
-  'id' | 'testIdPrefix' | 'fileName' | 'itemTestId' | 'icon' | 'treeRootLabel' | 'allRowLabel' | 'emptyLabel'
+  'id' | 'testIdPrefix' | 'fileName' | 'itemTestId' | 'icon' | 'treeRootLabel'
 >;
 
 /** Line for an empty list or a tree still loading: same density as a row, nothing to click. */
 const NOTE_CLASS = 'px-2 py-1 text-xs leading-[18px] text-muted-foreground';
 
-function toggleLabel(expanded: boolean, name: string): string {
-  return `${expanded ? 'Collapse' : 'Expand'} ${name}`;
+/** "Collapse Decks" / "Expand Decks": the disclosure button's name. */
+function useToggleLabel(): (expanded: boolean, name: string) => string {
+  const t = useTranslations('shell.sidebar.tree');
+  return (expanded, name) => (expanded ? t('collapseItem', { name }) : t('expandItem', { name }));
 }
 
 function FileIcon({ node, fileName }: { node: OfficeTreeFileNode; fileName: string }) {
@@ -78,6 +81,7 @@ function ItemRow({
   onOpenItem: (item: OfficeTreeItemNode) => void;
   actions: RowActions;
 }) {
+  const toggleLabel = useToggleLabel();
   const { onStartRename, onRename, onCancelRename, onArchive } = actions;
   const renaming = actions.renamingSlug === item.slug;
   const [showMenu, setShowMenu] = useState(false);
@@ -174,6 +178,7 @@ function FileRows({
   expandedDirs: string[];
   onToggleDir: (path: string) => void;
 }) {
+  const toggleLabel = useToggleLabel();
   return (
     <ul className="ml-3 list-none space-y-0.5 p-0">
       {nodes.map((node) => {
@@ -269,6 +274,7 @@ export type OfficeTreeViewProps = RowActions & {
 export function OfficeAllRow({ kind, rootHref, currentPath }: Pick<OfficeTreeViewProps, 'kind' | 'rootHref' | 'currentPath'>) {
   const onGallery = isOfficeGalleryPath(currentPath, rootHref);
   const AllIcon = kind.icon;
+  const tKinds = useTranslations('documents.office.kinds');
   return (
     <Link
       href={rootHref}
@@ -277,7 +283,7 @@ export function OfficeAllRow({ kind, rootHref, currentPath }: Pick<OfficeTreeVie
       className="shell-sidebar-home"
     >
       <AllIcon size={14} aria-hidden="true" />
-      <span>{kind.allRowLabel}</span>
+      <span>{tKinds(`${kind.id}.allRow`)}</span>
     </Link>
   );
 }
@@ -294,16 +300,19 @@ export function OfficeTreeView({
   expandedDirs,
   onToggleDir,
   onOpenItem,
-  emptyLabel = kind.emptyLabel,
+  emptyLabel,
   hideRoot,
   flat = false,
   hideAllRow = false,
   ...actions
 }: OfficeTreeViewProps) {
+  const toggleLabel = useToggleLabel();
+  const tTree = useTranslations('shell.sidebar.tree');
+  const tKinds = useTranslations('documents.office.kinds');
   const list =
     items.length === 0 ? (
       <li>
-        <p className={NOTE_CLASS}>{emptyLabel}</p>
+        <p className={NOTE_CLASS}>{emptyLabel ?? tKinds(`${kind.id}.empty`)}</p>
       </li>
     ) : (
       items.map((item) => {
@@ -331,7 +340,7 @@ export function OfficeTreeView({
                   onToggleDir={onToggleDir}
                 />
               ) : (
-                <p className={cn('ml-3', NOTE_CLASS, 'pl-6')}>Loading</p>
+                <p className={cn('ml-3', NOTE_CLASS, 'pl-6')}>{tTree('loading')}</p>
               )
             ) : null}
           </li>

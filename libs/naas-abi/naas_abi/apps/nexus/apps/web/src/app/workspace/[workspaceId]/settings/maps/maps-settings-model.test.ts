@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkspaceFeedLayer } from '@/app/workspace/[workspaceId]/maps/lib/layouts';
 import type { FeedVisibilityRow } from '@/app/workspace/[workspaceId]/maps/lib/maps-feed-visibility';
 import type { MapsAccessItem } from '@/app/workspace/[workspaceId]/maps/lib/permissions-api';
+import { testText } from '@/i18n/testing';
 import {
   feedCellValues,
   feedExportRow,
@@ -14,6 +15,9 @@ import {
   mapsFeedEntries,
   mapsLayerEntries,
 } from './maps-settings-model';
+
+/** A `Text` in English, as `useText()` shows it. */
+const text = testText();
 
 const feedRow = (over: Partial<FeedVisibilityRow> & Pick<FeedVisibilityRow, 'id' | 'group'>): FeedVisibilityRow => ({
   title: over.id,
@@ -40,10 +44,10 @@ const NAMES = new Map([
 
 describe('the Access cell', () => {
   it('reads as the access editor shows it', () => {
-    expect(mapsAccessText(undefined, NAMES)).toBe('—');
-    expect(mapsAccessText(access({ item_id: 'a' }), NAMES)).toBe('This workspace only');
-    expect(mapsAccessText(access({ item_id: 'a', editable: false, owner: 'ws-2' }), NAMES)).toBe('Shared from Beta');
-    expect(mapsAccessText(access({ item_id: 'a', owner: '', all_workspaces: true }), NAMES)).toBe('All workspaces');
+    expect(text(mapsAccessText(undefined, NAMES))).toBe('—');
+    expect(text(mapsAccessText(access({ item_id: 'a' }), NAMES))).toBe('This workspace only');
+    expect(text(mapsAccessText(access({ item_id: 'a', editable: false, owner: 'ws-2' }), NAMES))).toBe('Shared from Beta');
+    expect(text(mapsAccessText(access({ item_id: 'a', owner: '', all_workspaces: true }), NAMES))).toBe('All workspaces');
   });
 });
 
@@ -63,20 +67,20 @@ describe('the Feed Layers table', () => {
   const [p, e, r, u] = entries;
 
   it('keeps the groups in their listed order, unavailable feeds last', () => {
-    expect(entries.map((entry) => feedSortValue(entry, 'group'))).toEqual([0, 1, 2, 3]);
-    expect(feedSortValue(u!, 'layers')).toBe(-1);
-    expect(feedSortValue(p!, 'layers')).toBe(3);
+    expect(entries.map((entry) => feedSortValue(entry, 'group', text))).toEqual([0, 1, 2, 3]);
+    expect(feedSortValue(u!, 'layers', text)).toBe(-1);
+    expect(feedSortValue(p!, 'layers', text)).toBe(3);
   });
 
   it('filters on group, layers, access and enabled: an unavailable feed is disabled and in no group', () => {
-    expect(feedCellValues(p!, 'access')).toEqual(['Shared with Beta']);
-    expect(feedCellValues(e!, 'access')).toEqual(['All workspaces']);
-    expect(feedCellValues(r!, 'access')).toEqual(['—']);
-    expect(feedCellValues(e!, 'enabled')).toEqual(['Disabled']);
-    expect(feedCellValues(u!, 'group')).toEqual(['No group']);
-    expect(feedCellValues(u!, 'enabled')).toEqual(['Disabled']);
-    expect(feedCellValues(u!, 'access')).toEqual(['No workspace']);
-    expect(feedCellValues(u!, 'layers')).toEqual(['—']);
+    expect(feedCellValues(p!, 'access', text)).toEqual(['Shared with Beta']);
+    expect(feedCellValues(e!, 'access', text)).toEqual(['All workspaces']);
+    expect(feedCellValues(r!, 'access', text)).toEqual(['—']);
+    expect(feedCellValues(e!, 'enabled', text)).toEqual(['Disabled']);
+    expect(feedCellValues(u!, 'group', text)).toEqual(['No group']);
+    expect(feedCellValues(u!, 'enabled', text)).toEqual(['Disabled']);
+    expect(feedCellValues(u!, 'access', text)).toEqual(['No workspace']);
+    expect(feedCellValues(u!, 'layers', text)).toEqual(['—']);
   });
 
   it('without the right to edit, a feed of the workspace shows no access', () => {
@@ -88,13 +92,13 @@ describe('the Feed Layers table', () => {
       find: () => access({ item_id: 'ports' }),
       names: NAMES,
     });
-    expect(own!.access).toBe('—');
+    expect(text(own!.access)).toBe('—');
   });
 
   it('searches the name, id, group and source; exports a row as shown', () => {
-    expect(feedSearchTexts(e!)).toEqual(['env', 'env', 'Environment', 'Built-in']);
-    expect(feedExportRow(p!)).toEqual(['ports', 'ports', 'Places', 'SPARQL feed', '3', 'Shared with Beta', 'Yes']);
-    expect(feedExportRow(u!)).toEqual(['gone', 'gone', '', 'Not available in this workspace', '', 'No workspace', 'No']);
+    expect(feedSearchTexts(e!, text)).toEqual(['env', 'env', 'Environment', 'Built-in']);
+    expect(feedExportRow(p!, text)).toEqual(['ports', 'ports', 'Places', 'SPARQL feed', '3', 'Shared with Beta', 'Yes']);
+    expect(feedExportRow(u!, text)).toEqual(['gone', 'gone', '', 'Not available in this workspace', '', 'No workspace', 'No']);
   });
 });
 
@@ -112,13 +116,13 @@ describe("a feed's Layers table", () => {
 
   it('orders by order then title, and knows which are hidden', () => {
     expect(rows.map((row) => row.id)).toEqual(['p', 'a', 'b']);
-    expect(rows.map((row) => layerCellValues(row, 'shown')[0])).toEqual(['Shown', 'Shown', 'Hidden']);
-    expect(layerSortValue(rows[0]!, 'order')).toBe(1);
+    expect(rows.map((row) => layerCellValues(row, 'shown', text)[0])).toEqual(['Shown', 'Shown', 'Hidden']);
+    expect(layerSortValue(rows[0]!, 'order', text)).toBe(1);
   });
 
   it('filters feature types, Every feature for none; searches seeded layers', () => {
-    expect(layerCellValues(rows[1]!, 'types')).toEqual(['Every feature']);
-    expect(layerCellValues(rows[2]!, 'types')).toEqual(['Bridge']);
-    expect(layerSearchTexts(rows[0]!)).toContain('seeded');
+    expect(layerCellValues(rows[1]!, 'types', text)).toEqual(['Every feature']);
+    expect(layerCellValues(rows[2]!, 'types', text)).toEqual(['Bridge']);
+    expect(layerSearchTexts(rows[0]!, text)).toContain('seeded');
   });
 });

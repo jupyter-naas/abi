@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
@@ -9,9 +10,13 @@ import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane'
 import { panelSectionOnPage } from '../home-route';
 import { useInShellDrawer } from '../shell-panes';
 
-const sectionLoading = () => (
-  <div className="px-2 py-3 text-xs text-muted-foreground">Loading…</div>
-);
+// Rendered by next/dynamic as a component while a section's code loads.
+function SectionLoading() {
+  const t = useTranslations('shell.sidebar.panel');
+  const tc = useTranslations('common');
+  return <div className="px-2 py-3 text-xs text-muted-foreground">{tc('loading')}</div>;
+}
+const sectionLoading = () => <SectionLoading />;
 
 const ChatSection = dynamic(
   () => import('@/app/workspace/[workspaceId]/chat/components/chat-section').then((m) => m.ChatSection),
@@ -161,6 +166,7 @@ export function SectionPanel() {
   const setSectionPanelWidth = useWorkspaceStore((s) => s.setSectionPanelWidth);
   const isOpen = activePanelSection !== null;
   const { isDragging, handleDragStart } = useColumnResize(sectionPanelWidth, setSectionPanelWidth);
+  const t = useTranslations('shell.sidebar.panel');
 
   return (
     <>
@@ -188,7 +194,7 @@ export function SectionPanel() {
         )}
       </div>
       {isOpen && !drawer && (
-        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize column" isActive={isDragging} />
+        <ColumnResizeHandle onMouseDown={handleDragStart} label={t('resizeColumn')} isActive={isDragging} />
       )}
     </>
   );

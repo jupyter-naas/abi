@@ -10,6 +10,8 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { BFO_BUCKET_DEFS, bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
 import type { ExplorerOverview, KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { bucketDistribution } from '@/lib/graph-exploration';
@@ -22,15 +24,10 @@ const TOP = 50;
 const ACCENT = 'var(--workspace-accent, var(--color-primary))';
 
 export type CompositionSet = 'buckets' | 'classes' | 'relations';
-export const COMPOSITION_SETS: Array<{ id: CompositionSet; label: string }> = [
-  { id: 'buckets', label: 'BFO 7 buckets' },
-  { id: 'classes', label: 'Classes' },
-  { id: 'relations', label: 'Relationships' },
-];
+/** The chart's groups; their names are the catalog's (`graph.graphKnowledgeComposition.sets`). */
+export const COMPOSITION_SETS: CompositionSet[] = ['buckets', 'classes', 'relations'];
 
 type Bar = { key: string; name: string; title?: string; count: number; color: string; border: string; onOpen?: () => void; action?: string };
-
-const percent = (count: number, total: number) => (total ? Math.round((count / total) * 100) : 0);
 
 /** One group of the chart: its name, a way to its view, its bars (the widest is the largest). */
 function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
@@ -41,9 +38,11 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
   bars: Bar[];
   /** What the percentages are of. */
   total: number;
-  noun: string;
+  noun: 'instances' | 'relations';
   empty?: ReactNode;
 }) {
+  const t = useTranslations('graph.graphKnowledgeComposition');
+  const format = useFormatter();
   const widest = Math.max(1, ...bars.map((bar) => bar.count));
   const sum = bars.reduce((total, bar) => total + bar.count, 0);
   return (
@@ -54,8 +53,8 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
             {title}
           </h3>
           {bars.length ? (
-            <span className="graph-composition-sum" title={`${sum.toLocaleString()} ${noun} in the bars below`}>
-              {sum.toLocaleString()}
+            <span className="graph-composition-sum" title={t('sumTitle', { count: sum, unit: noun })}>
+              {format.number(sum)}
             </span>
           ) : null}
         </div>
@@ -68,7 +67,7 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
       {bars.length ? (
         <ul className="ontology-metadata-kind-bars">
           {bars.map((bar) => {
-            const share = `${bar.count.toLocaleString()} (${percent(bar.count, total)}%)`;
+            const share = t('share', { count: bar.count, share: total ? bar.count / total : 0 });
             const body = (
               <>
                 <div className="ontology-metadata-kind-head">
@@ -86,11 +85,11 @@ function BarsGroup({ id, title, open, openLabel, bars, total, noun, empty }: {
             return (
               <li key={bar.key}>
                 {bar.onOpen ? (
-                  <button type="button" className="ontology-bfo-bucket-row-button" aria-label={`${bar.name}: ${share} of ${noun}. ${bar.action}`} onClick={bar.onOpen}>
+                  <button type="button" className="ontology-bfo-bucket-row-button" aria-label={t('barAction', { name: bar.name, share, unit: noun, action: bar.action ?? '' })} onClick={bar.onOpen}>
                     {body}
                   </button>
                 ) : (
-                  <div className="ontology-bfo-bucket-row-button graph-composition-static" aria-label={`${bar.name}: ${share} of ${noun}`}>
+                  <div className="ontology-bfo-bucket-row-button graph-composition-static" aria-label={t('bar', { name: bar.name, share, unit: noun })}>
                     {body}
                   </div>
                 )}
@@ -135,11 +134,14 @@ export function GraphKnowledgeComposition({
   /** An individual's own page; none on the platform. */
   onOpenIndividual?: (uri: string) => void;
 }) {
+  const t = useTranslations('graph.graphKnowledgeComposition');
+  const tc = useTranslations('common');
+  const text = useText();
   const [detail, setDetail] = useState<CompositionDetail | null>(null);
   // As an ontology's "To complete": every group shows while no filter is on; a filter keeps its groups.
   const [active, setActive] = useState<CompositionSet[]>([]);
   const toggle = (id: CompositionSet) => setActive((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
-  const shown: CompositionSet[] = active.length ? active : COMPOSITION_SETS.map((set) => set.id);
+  const shown: CompositionSet[] = active.length ? active : COMPOSITION_SETS;
   const individuals = useMemo(() => overview.classes.reduce((sum, item) => sum + Math.max(0, item.count), 0), [overview.classes]);
   const buckets = useMemo(() => {
     const counted = new Map(bucketDistribution(overview.classes, bucketOf).map((entry) => [entry.bucket.type, entry.count]));
@@ -155,14 +157,14 @@ export function GraphKnowledgeComposition({
   const sizes: Record<CompositionSet, number> = { buckets: buckets.length, classes: classes.length, relations: Math.min(TOP, (relations ?? []).length) };
 
   return (
-    <article className="ontology-hierarchy-bfo-card graph-composition" aria-label="Composition">
-      <div className="ontology-hierarchy-gap-quick graph-composition-filters" role="group" aria-label="Data shown">
+    <article className="ontology-hierarchy-bfo-card graph-composition" aria-label={t('label')}>
+      <div className="ontology-hierarchy-gap-quick graph-composition-filters" role="group" aria-label={t('dataShown')}>
         {COMPOSITION_SETS.map((set) => {
-          const count = sizes[set.id];
-          const on = active.includes(set.id);
+          const count = sizes[set];
+          const on = active.includes(set);
           return (
-            <button key={set.id} type="button" className="ontology-quick-filter" aria-pressed={on} disabled={count === 0 && !on} onClick={() => toggle(set.id)}>
-              {set.label}
+            <button key={set} type="button" className="ontology-quick-filter" aria-pressed={on} disabled={count === 0 && !on} onClick={() => toggle(set)}>
+              {t(`sets.${set}`)}
             </button>
           );
         })}
@@ -171,15 +173,15 @@ export function GraphKnowledgeComposition({
         {shown.includes('buckets') ? (
           <BarsGroup
             id="graph-composition-buckets"
-            title="BFO 7 buckets"
+            title={t('sets.buckets')}
             open={onOpenClusters}
-            openLabel="Open Clusters"
+            openLabel={t('openClusters')}
             total={individuals}
             noun="instances"
             bars={buckets.map(({ bucket, count }) => ({
               key: bucket.type,
-              name: bfoBucketName(bucket),
-              title: bucket.description,
+              name: bfoBucketName(bucket, text),
+              title: text(bucket.description),
               count,
               color: bucket.color,
               border: bucket.border,
@@ -187,30 +189,30 @@ export function GraphKnowledgeComposition({
                 ? () =>
                     setDetail({
                       key: bucket.type,
-                      name: bfoBucketName(bucket),
+                      name: bfoBucketName(bucket, text),
                       count,
-                      noun: 'instances',
+                      unit: 'instances',
                       color: bucket.color,
                       border: bucket.border,
                       classUris: overview.classes
                         .filter((item) => item.count > 0 && bucketOf(item.uri).type === bucket.type)
                         .map((item) => item.uri)
                         .slice(0, CLASS_URIS_LIMIT),
-                      openLabel: 'Open its clusters',
+                      openLabel: t('openItsClusters'),
                       onOpenGraph: () => onOpenBucket(bucket.type),
                     })
                 : undefined,
-              action: 'Show its instances',
+              action: t('showInstances'),
             }))}
-            empty={<p className="graph-browser-muted">Counting…</p>}
+            empty={<p className="graph-browser-muted">{tc('counting')}</p>}
           />
         ) : null}
         {shown.includes('classes') ? (
           <BarsGroup
             id="graph-composition-classes"
-            title="Classes"
+            title={tc('classes')}
             open={onOpenIndividuals}
-            openLabel="Open Instances"
+            openLabel={t('openInstances')}
             total={individuals}
             noun="instances"
             bars={classes.map((item) => {
@@ -227,25 +229,25 @@ export function GraphKnowledgeComposition({
                     key: item.uri,
                     name: labels.get(item.uri) || item.label,
                     count: item.count,
-                    noun: 'instances',
+                    unit: 'instances',
                     color: bucket.color,
                     border: bucket.border,
                     classUris: [item.uri],
-                    openLabel: 'Explore in the graph',
+                    openLabel: t('exploreInGraph'),
                     onOpenGraph: () => onOpenClass(item.uri),
                   }),
-                action: 'Show its instances',
+                action: t('showInstances'),
               };
             })}
-            empty={<p className="graph-browser-muted">Counting…</p>}
+            empty={<p className="graph-browser-muted">{tc('counting')}</p>}
           />
         ) : null}
         {shown.includes('relations') ? (
           <BarsGroup
             id="graph-composition-relations"
-            title="Relationships"
+            title={t('sets.relations')}
             open={onOpenNetwork}
-            openLabel="Open Graphs"
+            openLabel={t('openGraphs')}
             total={relationTotal}
             noun="relations"
             bars={(relations ?? []).slice(0, TOP).map((item) => ({
@@ -260,18 +262,18 @@ export function GraphKnowledgeComposition({
                   key: item.uri,
                   name: item.label,
                   count: item.count,
-                  noun: 'relations',
+                  unit: 'relations',
                   color: ACCENT,
                   border: ACCENT,
                   classUris: [],
                   predicate: item.uri,
-                  openLabel: 'Open in Graphs',
+                  openLabel: t('openInGraphs'),
                   onOpenGraph: onOpenNetwork,
                 }),
-              action: 'Show the instances it links from',
+              action: t('showLinkedFrom'),
             }))}
             empty={
-              <p className="graph-browser-muted">{relations === null ? 'Computed with this graph’s next count refresh.' : 'No relation between instances.'}</p>
+              <p className="graph-browser-muted">{relations === null ? t('relationsPending') : t('noRelations')}</p>
             }
           />
         ) : null}

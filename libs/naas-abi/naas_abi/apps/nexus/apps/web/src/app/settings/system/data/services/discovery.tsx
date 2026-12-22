@@ -9,6 +9,9 @@ import { Badge } from '@/components/ui/badge';
 import { StatusPill, useNow, type Tone } from '../data-ui';
 import { JsonTree } from '../viewers/json-tree';
 import { StatusView, phaseTone } from '../viewers/status-view';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 const WARN_SECONDS = 60;
@@ -27,20 +30,21 @@ export function leaseTone(seconds: number | null): Tone {
   return 'success';
 }
 
-export function leaseLabel(seconds: number | null): string {
+export function leaseLabel(seconds: number | null): Text {
   if (seconds === null) return '—';
-  if (seconds <= 0) return `expired ${formatDuration(-seconds)} ago`;
-  return `renews within ${formatDuration(seconds)}`;
+  if (seconds <= 0) return dm('services.discovery.leaseExpired', { duration: formatDuration(-seconds) });
+  return dm('services.discovery.leaseRenews', { duration: formatDuration(seconds) });
 }
 
 /** The lease expiry, ticking every second: green, amber near expiry, red once expired. */
 export function LeaseCountdown({ iso }: { iso: string | undefined }) {
+  const text = useText();
   const now = useNow(1000);
   const seconds = secondsLeft(iso, now);
   return (
     <span className={`data-discovery-lease data-discovery-lease-${leaseTone(seconds)}`} title={iso}>
       <Hourglass size={12} aria-hidden="true" />
-      {leaseLabel(seconds)}
+      {text(leaseLabel(seconds))}
     </span>
   );
 }
@@ -79,23 +83,25 @@ function Chips({ values, tone = 'neutral', max = 6 }: { values: string[]; tone?:
 }
 
 function ModuleCard({ entry }: { entry: ResourceEntry }) {
+  const t = useTranslations('settings.platform.system.data.services.discovery');
+  const tc = useTranslations('common');
   const a = entry.attributes;
   return (
     <div className="data-discovery-card">
       <span className="data-discovery-pills">
         {statusMix(a.status).map(([status, count]) => (
-          <StatusPill key={status} tone={phaseTone(status)} label={`${count} ${status.toLowerCase()}`} />
+          <StatusPill key={status} tone={phaseTone(status)} label={t('statusCount', { count, status: status.toLowerCase() })} />
         ))}
       </span>
       {list(a.agents).length > 0 && (
         <span className="data-discovery-row">
-          <span className="data-discovery-label">Agents</span>
+          <span className="data-discovery-label">{tc('agents')}</span>
           <Chips values={list(a.agents)} tone="info" />
         </span>
       )}
       {list(a.jobs).length > 0 && (
         <span className="data-discovery-row">
-          <span className="data-discovery-label">Jobs</span>
+          <span className="data-discovery-label">{t('jobs')}</span>
           <Chips values={list(a.jobs)} />
         </span>
       )}
@@ -119,6 +125,7 @@ interface Agent {
 }
 
 function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.discovery');
   const view = (detail.view ?? {}) as {
     phase?: string;
     fields?: Record<string, unknown>;
@@ -138,7 +145,7 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
       </div>
       <StatusView fields={fields} />
       <section className="data-section">
-        <h4 className="data-section-title">Agents · {view.agents?.length ?? 0}</h4>
+        <h4 className="data-section-title">{t('agentsCount', { count: view.agents?.length ?? 0 })}</h4>
         {view.agents?.length ? (
           <div className="data-discovery-agents">
             {view.agents.map((agent) => (
@@ -150,11 +157,11 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
             ))}
           </div>
         ) : (
-          <p className="data-muted">This instance exposes no agent.</p>
+          <p className="data-muted">{t('noAgent')}</p>
         )}
       </section>
       <section className="data-section">
-        <h4 className="data-section-title">Jobs · {view.jobs?.length ?? 0}</h4>
+        <h4 className="data-section-title">{t('jobsCount', { count: view.jobs?.length ?? 0 })}</h4>
         {view.jobs?.length ? (
           <table className="data-kv data-discovery-jobs">
             <tbody>
@@ -165,9 +172,9 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
                     <Chips values={job.triggers ?? []} />
                     <span className="data-muted">
                       {[
-                        job.max_concurrency ? `×${job.max_concurrency} concurrent` : '',
-                        job.max_attempts ? `${job.max_attempts} attempts` : '',
-                        job.timeout_seconds ? `timeout ${formatDuration(job.timeout_seconds)}` : '',
+                        job.max_concurrency ? t('concurrent', { count: job.max_concurrency }) : '',
+                        job.max_attempts ? t('attempts', { count: job.max_attempts }) : '',
+                        job.timeout_seconds ? t('timeout', { duration: formatDuration(job.timeout_seconds) }) : '',
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -178,18 +185,18 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
             </tbody>
           </table>
         ) : (
-          <p className="data-muted">No scheduled or triggered job.</p>
+          <p className="data-muted">{t('noJob')}</p>
         )}
       </section>
       {view.dependencies && view.dependencies.length > 0 && (
         <section className="data-section">
-          <h4 className="data-section-title">Depends on</h4>
+          <h4 className="data-section-title">{t('dependsOn')}</h4>
           <Chips values={view.dependencies.map((d) => `${d.module_id} v${d.contract_major}`)} max={20} />
         </section>
       )}
       {descriptor !== undefined && (
         <section className="data-section">
-          <h4 className="data-section-title">Descriptor</h4>
+          <h4 className="data-section-title">{t('descriptor')}</h4>
           <JsonTree value={descriptor} depth={1} />
         </section>
       )}
@@ -199,83 +206,82 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
 
 export const discoveryView: ServiceView = {
   name: 'discovery',
-  label: 'Discovery',
-  description: 'Remote modules registered on the NATS network, their instances and leases.',
+  label: navLabel('discovery'),
+  description: dm('services.discovery.description'),
   icon: Radar,
-  noun: { one: 'instance', many: 'instances' },
+  noun: noun('instance'),
   entryIcon: (entry) => (entry.kind === 'container' ? Boxes : Server),
-  nounFor: (entry) =>
-    entry.kind === 'container' ? { one: 'module', many: 'modules' } : { one: 'instance', many: 'instances' },
-  deleteLabel: 'Evict',
+  nounFor: (entry) => (entry.kind === 'container' ? noun('module') : noun('instance')),
+  deleteVerb: 'evict',
   level: (depth) =>
     depth === 0
       ? {
-          noun: { one: 'module', many: 'modules' },
+          noun: noun('module'),
           layout: 'cards',
           card: (entry) => <ModuleCard entry={entry} />,
           columns: [
             {
               id: 'instances',
-              label: 'Instances',
+              label: dm('services.discovery.instances'),
               width: '80px',
               render: (e) => <span className="data-num">{e.attributes.instances ?? '—'}</span>,
             },
-            { id: 'lease', label: 'Lease', width: '160px', render: (e) => <LeaseCountdown iso={e.attributes.lease_expires_at} /> },
+            { id: 'lease', label: dm('services.discovery.lease'), width: '160px', render: (e) => <LeaseCountdown iso={e.attributes.lease_expires_at} /> },
             {
               id: 'versions',
-              label: 'Version',
+              label: dm('services.discovery.version'),
               width: '100px',
               render: (e) => <span className="data-mono">{e.attributes.versions || '—'}</span>,
             },
           ],
-          emptyTitle: 'No module registered',
-          emptyText:
-            'Remote SDK modules appear here once they register with discovery on the NATS network (run_module with a discovery project).',
+          emptyTitle: dm('services.discovery.modulesEmptyTitle'),
+          emptyText: dm('services.discovery.modulesEmptyText'),
         }
       : {
-          noun: { one: 'instance', many: 'instances' },
+          noun: noun('instance'),
           columns: [
             {
               id: 'status',
-              label: 'Status',
+              label: msg('common.status'),
               width: '120px',
-              render: (e) => <StatusPill tone={phaseTone(e.attributes.status)} label={e.attributes.status ?? 'unknown'} />,
+              render: (e) => (
+                <StatusPill tone={phaseTone(e.attributes.status)} label={e.attributes.status ?? msg('common.unknown')} />
+              ),
             },
             {
               id: 'version',
-              label: 'Version',
+              label: dm('services.discovery.version'),
               width: '96px',
               render: (e) => <span className="data-mono">{e.attributes.version}</span>,
             },
-            { id: 'lease', label: 'Lease', width: '170px', render: (e) => <LeaseCountdown iso={e.attributes.lease_expires_at} /> },
+            { id: 'lease', label: dm('services.discovery.lease'), width: '170px', render: (e) => <LeaseCountdown iso={e.attributes.lease_expires_at} /> },
             {
               id: 'agents',
-              label: 'Agents',
+              label: dm('services.discovery.agents'),
               width: '64px',
               align: 'end',
               render: (e) => <span className="data-num">{list(e.attributes.agents).length}</span>,
             },
             {
               id: 'jobs',
-              label: 'Jobs',
+              label: dm('services.discovery.jobs'),
               width: '56px',
               align: 'end',
               render: (e) => <span className="data-num">{list(e.attributes.jobs).length}</span>,
             },
           ],
-          emptyTitle: 'No live instance',
-          emptyText: 'Every instance of this module has unregistered or let its lease expire.',
+          emptyTitle: dm('services.discovery.instancesEmptyTitle'),
+          emptyText: dm('services.discovery.instancesEmptyText'),
         },
   summary: (entry) => entry.attributes.summary,
   facts: (detail) => [
     {
-      label: 'Status',
+      label: msg('common.status'),
       value: <StatusPill tone={phaseTone(detail.entry.attributes.status)} label={detail.entry.attributes.status ?? '—'} />,
     },
-    { label: 'Version', value: <span className="data-mono">{detail.entry.attributes.version}</span> },
-    { label: 'Lease', value: <LeaseCountdown iso={detail.entry.attributes.lease_expires_at} /> },
+    { label: dm('services.discovery.version'), value: <span className="data-mono">{detail.entry.attributes.version}</span> },
+    { label: dm('services.discovery.lease'), value: <LeaseCountdown iso={detail.entry.attributes.lease_expires_at} /> },
   ],
   preview: (detail) => (detail.view?.type === 'status' ? <DiscoveryPreview detail={detail} /> : null),
-  deleteWarning: () =>
-    'This evicts the registration from discovery. A module that is still alive registers again under the same instance id on its next heartbeat, so evict crashed or stuck instances.',
+  deleteWarning: () => dm('services.discovery.deleteWarning'),
 };

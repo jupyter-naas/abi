@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { formatter } from '@/i18n/format';
+import type { Message } from '@/i18n/message';
+import { type TestLocale, testText } from '@/i18n/testing';
 import { describeTaskEvent, TASK_EVENT_GROUPS, type TaskEventNames } from './task-events';
 import { TASK_ACTIVITY_FIELDS, type TaskActivity } from './tasks';
+
+/** A summary as the page shows it, in English unless said otherwise. */
+const say = (message: Message, locale: TestLocale = 'en') =>
+  testText(locale)(message);
 
 const names: TaskEventNames = {
   member: (id) => ({ 'u-1': 'Ada', 'u-2': 'Grace', 'u-3': 'Linus' })[id] ?? 'Former member',
@@ -20,12 +27,15 @@ const event = (field: string, old_value: unknown = null, new_value: unknown = nu
   created_at: '2026-10-24T09:00:00',
 });
 
-const feed = (e: TaskActivity) => describeTaskEvent(e, names, { withTask: true });
+const feed = (e: TaskActivity, locale: TestLocale = 'en') =>
+  say(describeTaskEvent(e, names, { withTask: true, format: formatter(locale) }), locale);
 
 describe('task event summaries', () => {
   it('names the task in the feed and says "it" on the task itself', () => {
     expect(feed(event('stage', 'ready', 'review'))).toBe('moved “Spec” from Ready to Review');
-    expect(describeTaskEvent(event('stage', 'ready', 'review'), names)).toBe('moved it from Ready to Review');
+    expect(say(describeTaskEvent(event('stage', 'ready', 'review'), names, { format: formatter('en') }))).toBe(
+      'moved it from Ready to Review',
+    );
   });
 
   it('says who was assigned and unassigned', () => {
@@ -58,6 +68,19 @@ describe('task event summaries', () => {
     expect(feed(event('comment_replied', 'u-2', 'Agreed'))).toBe('replied to Grace on “Spec”: “Agreed”');
     expect(feed(event('comment_removed', 'Oops', 'u-1'))).toBe('removed their comment on “Spec”');
     expect(feed(event('comment_removed', 'Spam', 'u-2'))).toBe('removed Grace’s comment on “Spec”');
+  });
+
+  it('dates the due date and names an untitled task', () => {
+    expect(feed(event('due_date', null, '2026-11-02'))).toBe('set the due date on “Spec” to Nov 2, 2026');
+    expect(feed({ ...event('deleted'), task_title: '' })).toBe('deleted “Untitled task”');
+  });
+
+  it('speaks the page language', () => {
+    expect(feed(event('stage', 'ready', 'review'), 'fr')).toBe('a déplacé «\u00a0Spec\u00a0» de Ready à Review');
+    expect(feed(event('assignees', [], ['u-2', 'u-3']), 'fr')).toBe('a assigné Grace et Linus à «\u00a0Spec\u00a0»');
+    expect(feed(event('due_date', null, '2026-11-02'), 'fr')).toBe(
+      'a fixé l’échéance de «\u00a0Spec\u00a0» au 2 nov. 2026',
+    );
   });
 
   it('lists every event kind once in the settings groups', () => {

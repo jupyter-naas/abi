@@ -2,11 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import { Loader2, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
-import { countLabel, settingsTable } from '@/components/settings/settings-ui';
+import { settingsTable } from '@/components/settings/settings-ui';
 import { cn } from '@/lib/utils';
 import { useMapsStore, workspaceLayoutsOf } from '@/stores/maps';
 import { basemapsApi, type BasemapCategory, type WorkspaceBasemap } from '../lib/basemaps-api';
@@ -18,15 +20,11 @@ import { MapsAccessCell, type MapsPermissions } from './maps-settings-access';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 
-const CATEGORY_LABEL: Record<BasemapCategory, string> = {
-  standard: 'Standard',
-  organization: 'Organization',
-  custom: 'Custom',
-};
+const CATEGORIES: readonly BasemapCategory[] = ['standard', 'organization', 'custom'];
+const RENDERERS = ['tile', 'countries', 'geojson'] as const;
 
-const RENDERER_LABEL = { tile: 'Tiles', countries: 'Countries', geojson: 'GeoJSON' } as const;
-
-function errorText(error: unknown, fallback: string): string {
+/** The API's errors as it sent them, else ours. */
+function apiErrorText(error: unknown, fallback: Message): Text {
   if (error instanceof LayoutApiError && error.errors.length) return error.errors.join('\n');
   return error instanceof Error ? error.message : fallback;
 }
@@ -47,6 +45,9 @@ export function MapsSettingsBasemapsSection({
   canEdit: boolean;
   permissions?: MapsPermissions;
 }) {
+  const t = useTranslations('maps.basemapsSettings');
+  const tc = useTranslations('common');
+  const text = useText();
   const showAccess = canEdit && permissions !== undefined;
   const catalog = useMapsStore((s) => workspaceLayoutsOf(s, workspaceId));
   const applyLayouts = useMapsStore((s) => s.applyLayouts);
@@ -55,7 +56,7 @@ export function MapsSettingsBasemapsSection({
   const [editing, setEditing] = useState<WorkspaceBasemap | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   const rows = catalog.basemaps;
   const hidden = useMemo(() => new Set(catalog.hiddenBasemaps), [catalog.hiddenBasemaps]);
@@ -78,7 +79,7 @@ export function MapsSettingsBasemapsSection({
         workspaceDefaultBasemapId: result.workspace_default_basemap_id,
       });
     } catch (e) {
-      setError(errorText(e, 'Could not change the default basemap'));
+      setError(apiErrorText(e, msg('maps.basemapsSettings.defaultFailed')));
     } finally {
       setBusyId(null);
     }
@@ -93,7 +94,7 @@ export function MapsSettingsBasemapsSection({
       // Hiding or showing the workspace default changes which basemap maps open on.
       if (row.id === storedDefault) await loadLayouts(workspaceId, true);
     } catch (e) {
-      setError(errorText(e, 'Could not change the basemap'));
+      setError(apiErrorText(e, msg('maps.basemapsSettings.toggleFailed')));
     } finally {
       setBusyId(null);
     }
@@ -101,9 +102,9 @@ export function MapsSettingsBasemapsSection({
 
   const remove = async (row: WorkspaceBasemap) => {
     const ok = await confirm({
-      title: `Delete “${row.title}”?`,
-      description: 'The basemap is removed from the map type picker for every member of this workspace.',
-      confirmLabel: 'Delete',
+      title: t('deleteTitle', { title: row.title }),
+      description: t('deleteDescription'),
+      confirmLabel: tc('delete'),
       destructive: true,
     });
     if (!ok) return;
@@ -113,7 +114,7 @@ export function MapsSettingsBasemapsSection({
       await basemapsApi.remove(workspaceId, row.id);
       await loadLayouts(workspaceId, true);
     } catch (e) {
-      setError(errorText(e, 'Could not delete the basemap'));
+      setError(apiErrorText(e, msg('maps.basemapsSettings.deleteFailed')));
     } finally {
       setBusyId(null);
     }
@@ -128,36 +129,40 @@ export function MapsSettingsBasemapsSection({
     <>
       {confirmDialog}
       <Card
-        title="Basemaps"
-        description="Background map styles in the map type control, shared by every member of the workspace. Built-in and deployment basemaps can be renamed, restyled or hidden; custom ones can also be deleted."
+        title={t('title')}
+        description={t('description')}
         actions={
           canEdit ? (
             <Button variant="secondary" onClick={() => openEditor(null)}>
-              <Plus size={16} /> New basemap
+              <Plus size={16} /> {t('new')}
             </Button>
           ) : undefined
         }
       >
         {!canEdit ? (
-          <Notice>Only workspace owners and admins can change basemaps.</Notice>
+          <Notice>{t('adminOnly')}</Notice>
         ) : null}
         {error ? (
           <Notice tone="error">
-            <span role="alert" className="whitespace-pre-line">{error}</span>
+            <span role="alert" className="whitespace-pre-line">{text(error)}</span>
           </Notice>
         ) : null}
 
         <p className="mb-3 text-sm text-muted-foreground">
-          {countLabel(shownCount, rows.length, 'basemap')} shown in the map type picker.
+          {shownCount === rows.length
+            ? t('shownAll', { total: rows.length })
+            : t('shownSome', { shown: shownCount, total: rows.length })}
         </p>
 
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">
-            Maps open on <span className="font-medium text-foreground">{defaultTitle}</span>
-            {storedDefault !== null && !storedDefaultIdle ? ', the workspace default' : ', the deployment default'}
-            , unless a member picks another basemap in this workspace.
+            {t.rich('opensOn', {
+              title: defaultTitle,
+              source: storedDefault !== null && !storedDefaultIdle ? 'workspace' : 'deployment',
+              strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+            })}
             {storedDefaultIdle
-              ? ` The workspace default “${storedDefaultRow?.title ?? storedDefault}” is hidden or no longer available.`
+              ? ` ${t('defaultIdle', { title: storedDefaultRow?.title ?? storedDefault })}`
               : ''}
           </span>
           {canEdit && storedDefault !== null ? (
@@ -166,10 +171,10 @@ export function MapsSettingsBasemapsSection({
               size="sm"
               disabled={busyId !== null}
               onClick={() => void setDefault(null)}
-              title="Open maps on the deployment default basemap"
+              title={t('resetHint')}
             >
               {busyId === 'default' ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-              Reset to deployment default
+              {t('reset')}
             </Button>
           ) : null}
         </div>
@@ -178,13 +183,13 @@ export function MapsSettingsBasemapsSection({
           <table className={cn(settingsTable.table, 'table-fixed')}>
             <thead>
               <tr className={settingsTable.headRow}>
-                <th className={settingsTable.th}>Name</th>
-                <th className={cn(settingsTable.th, 'w-32')}>Column</th>
-                <th className={cn(settingsTable.th, 'w-28')}>Style</th>
-                {showAccess ? <th className={cn(settingsTable.th, 'w-44')}>Access</th> : null}
-                <th className={cn(settingsTable.th, 'w-24')}>Enabled</th>
-                <th className={cn(settingsTable.th, 'w-32')}>Default</th>
-                <th className={cn(settingsTable.th, 'w-24')} aria-label="Actions" />
+                <th className={settingsTable.th}>{tc('name')}</th>
+                <th className={cn(settingsTable.th, 'w-32')}>{t('columns.column')}</th>
+                <th className={cn(settingsTable.th, 'w-28')}>{t('columns.style')}</th>
+                {showAccess ? <th className={cn(settingsTable.th, 'w-44')}>{t('columns.access')}</th> : null}
+                <th className={cn(settingsTable.th, 'w-24')}>{tc('enabled')}</th>
+                <th className={cn(settingsTable.th, 'w-32')}>{t('columns.default')}</th>
+                <th className={cn(settingsTable.th, 'w-24')} aria-label={tc('actions')} />
               </tr>
             </thead>
             <tbody>
@@ -192,7 +197,7 @@ export function MapsSettingsBasemapsSection({
                 <tr>
                   <td colSpan={showAccess ? 7 : 6} className={cn(settingsTable.td, 'text-muted-foreground')}>
                     <Loader2 size={14} className="mr-2 inline animate-spin" />
-                    Loading…
+                    {tc('loading')}
                   </td>
                 </tr>
               ) : null}
@@ -215,17 +220,19 @@ export function MapsSettingsBasemapsSection({
                           </div>
                           <div className="truncate font-mono text-xs text-muted-foreground" title={row.id}>
                             {row.id}
-                            {row.system ? ' · seeded' : ''}
-                            {row.shared_from ? ' · shared' : ''}
+                            {row.system ? ` · ${t('seeded')}` : ''}
+                            {row.shared_from ? ` · ${t('shared')}` : ''}
                           </div>
                         </div>
                       </div>
                     </td>
                     <td className={cn(settingsTable.td, 'truncate text-muted-foreground')}>
-                      {CATEGORY_LABEL[row.category] ?? row.category}
+                      {CATEGORIES.includes(row.category) ? t(`category.${row.category}`) : row.category}
                     </td>
                     <td className={cn(settingsTable.td, 'truncate text-muted-foreground')}>
-                      {RENDERER_LABEL[row.renderer.kind] ?? row.renderer.kind}
+                      {(RENDERERS as readonly string[]).includes(row.renderer.kind)
+                        ? t(`renderer.${row.renderer.kind as (typeof RENDERERS)[number]}`)
+                        : row.renderer.kind}
                     </td>
                     {showAccess && permissions ? (
                       <td className={cn(settingsTable.td, 'max-w-0 text-xs')}>
@@ -243,7 +250,7 @@ export function MapsSettingsBasemapsSection({
                           checked={shown}
                           disabled={!canEdit || busy}
                           onCheckedChange={() => void toggleShown(row)}
-                          aria-label={`${row.title} enabled in the map type picker`}
+                          aria-label={t('enabledLabel', { title: row.title })}
                         />
                         {busy ? <Loader2 size={12} className="animate-spin text-muted-foreground" /> : null}
                       </span>
@@ -252,9 +259,9 @@ export function MapsSettingsBasemapsSection({
                       {row.id === defaultId ? (
                         <Badge
                           variant="primary"
-                          title={storedDefault === defaultId ? 'Workspace default' : 'Deployment default'}
+                          title={storedDefault === defaultId ? t('workspaceDefault') : t('deploymentDefault')}
                         >
-                          Default
+                          {t('columns.default')}
                         </Badge>
                       ) : canEdit && shown ? (
                         <Button
@@ -262,9 +269,9 @@ export function MapsSettingsBasemapsSection({
                           size="sm"
                           disabled={busyId !== null}
                           onClick={() => void setDefault(row.id)}
-                          aria-label={`Make ${row.title} the workspace default`}
+                          aria-label={t('makeDefaultLabel', { title: row.title })}
                         >
-                          Make default
+                          {t('makeDefault')}
                         </Button>
                       ) : null}
                     </td>
@@ -275,8 +282,8 @@ export function MapsSettingsBasemapsSection({
                             variant="ghost"
                             size="icon"
                             onClick={() => openEditor(row)}
-                            aria-label={`Edit ${row.title}`}
-                            title="Edit"
+                            aria-label={t('editLabel', { title: row.title })}
+                            title={tc('edit')}
                           >
                             <Pencil size={14} />
                           </Button>
@@ -285,12 +292,8 @@ export function MapsSettingsBasemapsSection({
                             size="icon"
                             disabled={busy || row.system}
                             onClick={() => void remove(row)}
-                            aria-label={`Delete ${row.title}`}
-                            title={
-                              row.system
-                                ? 'Provided by the deployment: hide it, or narrow its Access, instead of deleting it'
-                                : 'Delete'
-                            }
+                            aria-label={t('deleteLabel', { title: row.title })}
+                            title={row.system ? t('systemNoDelete') : tc('delete')}
                           >
                             <Trash2 size={14} />
                           </Button>

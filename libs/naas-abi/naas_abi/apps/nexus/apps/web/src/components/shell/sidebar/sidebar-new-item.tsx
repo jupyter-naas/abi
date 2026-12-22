@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import './sidebar-new-item.css';
@@ -44,7 +45,7 @@ export function SidebarNewItem({
   menuOptions,
   menuOpen,
   onMenuOpenChange,
-  menuEmptyLabel = 'No templates loaded',
+  menuEmptyLabel: menuEmptyText,
 }: {
   label: string;
   icon?: ReactNode;
@@ -60,6 +61,8 @@ export function SidebarNewItem({
   onMenuOpenChange?: (open: boolean) => void;
   menuEmptyLabel?: string;
 }) {
+  const t = useTranslations('shell.sidebar.newItem');
+  const menuEmptyLabel = menuEmptyText ?? t('noTemplates');
   const rootRef = useRef<HTMLDivElement>(null);
   const hasMenu = Boolean(menuLabel && onMenuOpenChange);
 

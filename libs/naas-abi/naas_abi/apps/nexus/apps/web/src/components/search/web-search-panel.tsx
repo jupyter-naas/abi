@@ -6,6 +6,8 @@
  * from the page's search box; sources are toggled here or in the sidebar.
  */
 import { useEffect, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import Image from 'next/image';
 import {
   Search as SearchIcon,
@@ -24,7 +26,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { WEB_SCOPE } from '@/lib/search-scopes';
-import { useSearchStore, WEB_ENGINE_IDS, type SearchSource, type SearchResult } from '@/stores/search';
+import { sourceDescription, useSearchStore, WEB_ENGINE_IDS, type SearchSource, type SearchResult } from '@/stores/search';
 import { useSearchScopesStore } from '@/stores/search-scopes';
 
 // Icon map for sources
@@ -59,6 +61,7 @@ function SourceToggle({
   onToggle: () => void;
 }) {
   const IconComponent = iconMap[source.icon] || Globe;
+  const text = useText();
 
   return (
     <button
@@ -69,7 +72,7 @@ function SourceToggle({
           ? 'bg-workspace-accent text-white'
           : 'bg-secondary hover:bg-secondary/80'
       )}
-      title={source.description}
+      title={text(sourceDescription(source))}
     >
       <IconComponent size={14} />
       {source.name}
@@ -78,6 +81,7 @@ function SourceToggle({
 }
 
 function ResultCard({ result, source, rank }: { result: SearchResult; source?: SearchSource; rank: number }) {
+  const format = useFormatter();
   const IconComponent = source ? iconMap[source.icon] || Globe : Globe;
   const imageUrl = result.metadata?.image as string | undefined;
   const colorClass = sourceColors[result.sourceId] || 'bg-muted text-muted-foreground';
@@ -120,7 +124,7 @@ function ResultCard({ result, source, rank }: { result: SearchResult; source?: S
             </span>
             {result.relevance !== undefined && (
               <span className="ml-auto text-xs font-medium text-workspace-accent">
-                {Math.round(result.relevance * 100)}%
+                {format.number(result.relevance, { style: 'percent', maximumFractionDigits: 0 })}
               </span>
             )}
           </div>
@@ -157,6 +161,10 @@ function ResultCard({ result, source, rank }: { result: SearchResult; source?: S
 }
 
 export function WebSearchPanel({ query }: { query: string }) {
+  const t = useTranslations('search.web');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const text = useText();
   const [showFilters, setShowFilters] = useState(false);
   const { sources, query: lastQuery, results, loading, error, toggleSource, search } = useSearchStore();
 
@@ -169,16 +177,22 @@ export function WebSearchPanel({ query }: { query: string }) {
   const allowedEngineIds = useSearchStore((s) => s.allowedEngineIds);
   const engines = sources.filter((s) => (allowedEngineIds ?? WEB_ENGINE_IDS).includes(s.id));
   const enabledSources = engines.filter((s) => s.enabled);
-  const groups: [string, SearchSource[]][] = [['Web engines', engines]];
+  const groups: [string, SearchSource[]][] = [[t('engines'), engines]];
   const sortedResults = [...results].sort((a, b) => (b.relevance || 0) - (a.relevance || 0));
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {loading ? 'Searching…' : sortedResults.length > 0 && lastQuery
-            ? <>Found <span className="font-medium text-foreground">{sortedResults.length}</span> results for &ldquo;{lastQuery}&rdquo;</>
-            : enabledSources.length ? `Searching ${enabledSources.map((s) => s.name).join(' and ')}` : 'No web engine is switched on'}
+          {loading ? tc('searching') : sortedResults.length > 0 && lastQuery
+            ? t.rich('found', {
+                count: sortedResults.length,
+                query: lastQuery,
+                strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+              })
+            : enabledSources.length
+              ? t('searchingEngines', { engines: format.list(enabledSources.map((s) => s.name)) })
+              : t('noEngine')}
         </p>
         <button
           type="button"
@@ -189,7 +203,7 @@ export function WebSearchPanel({ query }: { query: string }) {
           )}
         >
           <Filter size={14} />
-          Engines ({enabledSources.length})
+          {t('enginesCount', { count: enabledSources.length })}
         </button>
       </div>
 
@@ -209,7 +223,7 @@ export function WebSearchPanel({ query }: { query: string }) {
       )}
 
       {error && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-red-500">{error}</div>
+        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-red-500">{text(error)}</div>
       )}
 
       {sortedResults.length > 0 ? (
@@ -225,11 +239,11 @@ export function WebSearchPanel({ query }: { query: string }) {
         </div>
       ) : lastQuery && !loading ? (
         <div className="rounded-lg border bg-card p-6 text-center text-muted-foreground">
-          No results found for &ldquo;{lastQuery}&rdquo;. Try different keywords or enable more sources.
+          {t('noResults', { query: lastQuery })}
         </div>
       ) : !query.trim() ? (
         <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-          Type in the search box to search Wikipedia and DuckDuckGo.
+          {t('hint')}
         </div>
       ) : null}
     </div>

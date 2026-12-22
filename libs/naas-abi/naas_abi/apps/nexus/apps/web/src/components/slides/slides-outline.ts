@@ -1,3 +1,5 @@
+import { msg } from '@/i18n/message';
+import { officeApiError } from '@/components/office/office-page';
 import { authFetch } from '@/stores/auth';
 import { slidesApiErrorMessage } from '@/lib/create-slides-project';
 
@@ -19,11 +21,8 @@ export type SlideMutationResult = {
   slides?: SlideOutlineItem[];
 };
 
-export const SLIDE_LAYOUTS: { id: SlideLayout; label: string }[] = [
-  { id: 'content', label: 'Content' },
-  { id: 'cover', label: 'Cover' },
-  { id: 'section-divider', label: 'Section' },
-];
+/** The slide layouts, in order; their names are `slides.menu.layouts.<id>`. */
+export const SLIDE_LAYOUTS: { id: SlideLayout }[] = [{ id: 'content' }, { id: 'cover' }, { id: 'section-divider' }];
 
 const SECTION_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
 const ID_RE = /\bid\s*=\s*["']([^"']+)["']/i;
@@ -106,7 +105,7 @@ async function postSlideMutation(
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(slidesApiErrorMessage(payload.detail, `Slide ${action} failed (${res.status})`));
+    throw officeApiError(slidesApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }

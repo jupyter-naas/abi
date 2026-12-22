@@ -8,6 +8,8 @@
  */
 import { useId, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { errorText, msg, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -39,6 +41,9 @@ export function NewOntologyDialog({
   onClose: () => void;
   onCreated: (created: CreatedOntology) => void;
 }) {
+  const t = useTranslations('ontology.newOntologyDialog');
+  const tc = useTranslations('common');
+  const text = useText();
   const ids = useId();
   const [label, setLabel] = useState('');
   const [name, setName] = useState('');
@@ -53,7 +58,7 @@ export function NewOntologyDialog({
   const { options, loading } = useAccessOptions(workspaceId, 'ontologies');
 
   const shownName = nameTouched ? name : suggestOntologyName(label);
-  const localError = shownName ? ontologyNameError(shownName) : null;
+  const localError = shownName ? text(ontologyNameError(shownName)) : null;
   const canSubmit = Boolean(label.trim() && shownName && !localError && !saving);
 
   const submit = async () => {
@@ -80,14 +85,15 @@ export function NewOntologyDialog({
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         const said = createErrorOf(res.status, payload?.detail, targets.length > 0);
-        if (said.field === 'name') setNameError(said.message);
-        else if (said.field === 'access') setAccessError(said.message);
-        else setFormError(said.message);
+        const shown = text(said.message);
+        if (said.field === 'name') setNameError(shown);
+        else if (said.field === 'access') setAccessError(shown);
+        else setFormError(shown);
         return;
       }
       onCreated((await res.json()) as CreatedOntology);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Failed to create the ontology.');
+      setFormError(text(errorText(error, msg('ontology.newOntologyDialog.failed'))));
     } finally {
       setSaving(false);
     }
@@ -95,8 +101,8 @@ export function NewOntologyDialog({
 
   return (
     <Dialog
-      title="New ontology"
-      description="An ontology of this workspace: add classes and properties to it, download it as Turtle."
+      title={t('title')}
+      description={t('description')}
       size="lg"
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -104,21 +110,21 @@ export function NewOntologyDialog({
       data-new-ontology=""
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>{tc('cancel')}</Button>
           <Button onClick={() => void submit()} disabled={!canSubmit}>
             {saving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-            Create ontology
+            {t('create')}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Label" htmlFor={`${ids}-label`}>
+        <Field label={tc('label')} htmlFor={`${ids}-label`}>
           <Input
             id={`${ids}-label`}
             data-autofocus=""
             value={label}
-            placeholder="e.g. Sales pipeline"
+            placeholder={t('labelPlaceholder')}
             onChange={(e) => {
               setLabel(e.target.value);
               setNameError(null);
@@ -126,15 +132,15 @@ export function NewOntologyDialog({
           />
         </Field>
         <Field
-          label="Name"
+          label={tc('name')}
           htmlFor={`${ids}-name`}
           error={nameError || localError}
-          hint="PascalCase, the last part of its IRI. Suggested from the label."
+          hint={t('nameHint')}
         >
           <Input
             id={`${ids}-name`}
             value={shownName}
-            placeholder="SalesPipeline"
+            placeholder={t('namePlaceholder')}
             aria-invalid={nameError || localError ? true : undefined}
             onChange={(e) => {
               setNameTouched(true);
@@ -143,7 +149,7 @@ export function NewOntologyDialog({
             }}
           />
         </Field>
-        <Field label="Description" htmlFor={`${ids}-description`} hint="Optional.">
+        <Field label={tc('description')} htmlFor={`${ids}-description`} hint={t('optionalHint')}>
           <Textarea
             id={`${ids}-description`}
             rows={3}

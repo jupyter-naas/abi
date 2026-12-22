@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
@@ -22,7 +24,22 @@ export function openOntologyPath(query: string): string | null {
   return params.get('dashboardFile') || (ontologyBrowser(query) === 'dictionary' ? null : params.get('ontology'));
 }
 
+/** The views the View menu opens; their names are `ontology.views`. */
+type OntologyMenuView = 'system' | 'details' | 'network' | 'overview' | (typeof termTabs)[number];
+
+/** A refresh the API refused, with its status. */
+class RefreshFailed extends Error {
+  constructor(readonly status: number) {
+    super(`refresh ${status}`);
+  }
+}
+
 export function OntologyMenuBar() {
+  const t = useTranslations('ontology.menu');
+  const tViews = useTranslations('ontology.views');
+  const tSpacing = useTranslations('ontology.spacing');
+  const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const searchParams = useSearchParams();
   const spacing = ontologySpacing(searchParams?.toString() || '');
@@ -60,50 +77,50 @@ export function OntologyMenuBar() {
     setRefreshing(true); setRefreshError(null);
     try {
       const response = await authFetch(`${getApiUrl()}/api/ontology/cache/clear${ontologyApiQuery()}`, { method: 'POST' });
-      if (!response.ok) throw new Error(`Refresh failed (${response.status}).`);
+      if (!response.ok) throw new RefreshFailed(response.status);
       useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
     } catch (error) {
-      setRefreshError(error instanceof Error ? error.message : 'Refresh failed. Try again.');
+      setRefreshError(error instanceof RefreshFailed ? t('refreshFailedStatus', { status: error.status }) : t('refreshFailed'));
     } finally { setRefreshing(false); }
   }
   const fileItems: MenuEntry[] = [
-    { id: 'new-class', label: 'New Class', disabled: !terms.enabled, onSelect: () => setNewTerm('class') },
-    { id: 'new-property', label: 'New Object Property', disabled: !terms.enabled, onSelect: () => setNewTerm('property') },
-    ...(terms.enabled ? [] : [{ id: 'no-create', kind: 'note' as const, label: terms.note }]),
+    { id: 'new-class', label: t('newClass'), disabled: !terms.enabled, onSelect: () => setNewTerm('class') },
+    { id: 'new-property', label: t('newObjectProperty'), disabled: !terms.enabled, onSelect: () => setNewTerm('property') },
+    ...(terms.enabled ? [] : [{ id: 'no-create', kind: 'note' as const, label: text(terms.note) }]),
     { id: 'sep-io', kind: 'separator' },
-    { id: 'import', label: 'Import Ontology…', onSelect: () => filePage('import') },
-    { id: 'export', label: 'Export Ontology…', onSelect: () => filePage('export') },
+    { id: 'import', label: t('importOntology'), onSelect: () => filePage('import') },
+    { id: 'export', label: t('exportOntology'), onSelect: () => filePage('export') },
   ];
-  const views = dictionary ? [['system', 'System'], ['details', 'Details'], ['network', 'Network'], ['overview', 'Dashboard']] : [['network', 'Network'], ['overview', 'Dashboard'], ...termTabs];
+  const views: OntologyMenuView[] = dictionary ? ['system', 'details', 'network', 'overview'] : ['network', 'overview', ...termTabs];
   const viewItems: MenuEntry[] = [
-    { id: 'sidebar', kind: 'heading', label: 'Sidebar' },
-    { id: 'files', label: 'Files', checked: !dictionary, onSelect: () => selectBrowser('files') },
-    { id: 'dictionary', label: 'Dictionary', checked: dictionary, onSelect: () => selectBrowser('dictionary') },
+    { id: 'sidebar', kind: 'heading', label: t('sidebar') },
+    { id: 'files', label: tc('files'), checked: !dictionary, onSelect: () => selectBrowser('files') },
+    { id: 'dictionary', label: t('dictionary'), checked: dictionary, onSelect: () => selectBrowser('dictionary') },
     { id: 'sep-views', kind: 'separator' },
-    ...views.map(([view, label]) => ({ id: `view-${view}`, label, onSelect: () => navigate(view) })),
+    ...views.map(view => ({ id: `view-${view}`, label: tViews(view), onSelect: () => navigate(view) })),
     { id: 'sep-connectors', kind: 'separator' },
-    { id: 'connectors', kind: 'heading', label: 'Connectors' },
-    { id: 'orthogonal', label: 'Right angles', checked: !curved, onSelect: () => setConnectors('orthogonal') },
-    { id: 'curved', label: 'Curves', checked: curved, onSelect: () => setConnectors('curved') },
+    { id: 'connectors', kind: 'heading', label: t('connectors') },
+    { id: 'orthogonal', label: t('rightAngles'), checked: !curved, onSelect: () => setConnectors('orthogonal') },
+    { id: 'curved', label: t('curves'), checked: curved, onSelect: () => setConnectors('curved') },
     { id: 'sep-spacing', kind: 'separator' },
     {
-      id: 'spacing', kind: 'submenu', label: 'Spacing', value: spacing.label,
+      id: 'spacing', kind: 'submenu', label: tc('spacing'), value: tSpacing(spacing.value),
       items: ONTOLOGY_SPACING.map(option => ({
-        id: option.value, label: option.label, checked: option.value === spacing.value,
+        id: option.value, label: tSpacing(option.value), checked: option.value === spacing.value,
         onSelect: () => router.replace(`${root}?${ontologySpacingRoute(query, option.value)}`, { scroll: false }),
       })),
     },
     { id: 'sep-refresh', kind: 'separator' },
-    { id: 'refresh', label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, onSelect: () => void refresh() },
+    { id: 'refresh', label: refreshing ? tc('refreshing') : tc('refresh'), disabled: refreshing, onSelect: () => void refresh() },
   ];
   return <MenuBar
-    label="Ontology menus"
-    title="Ontology"
+    label={t('label')}
+    title={tc('ontology')}
     className="flex-wrap"
     trailing={refreshError && <span role="alert" className="ml-2 text-xs text-destructive">{refreshError}</span>}
   >
-    <Menu label="File" items={fileItems} />
-    <Menu label="View" items={viewItems} />
+    <Menu label={tc('file')} items={fileItems} />
+    <Menu label={t('view')} items={viewItems} />
     {newTerm && openPath && <NewTermDialog kind={newTerm} ontology={openPath} onClose={() => setNewTerm(null)}
       onCreated={() => { setNewTerm(null); useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 })); }} />}
   </MenuBar>;

@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { usePageDraft } from '@/hooks/use-page-state';
@@ -13,16 +16,10 @@ import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
 import { useSkillsStore, type SkillScope } from '@/stores/skills';
 import { useAuthStore } from '@/stores/auth';
-import { SCOPE_LABELS } from '../skills-model';
 
-const FIELD_LABELS: Record<string, string> = {
-  name: 'Name',
-  slug: 'Slug',
-  description: 'Description',
-  prompt: 'Prompt',
-  scope: 'Visibility',
-  enabled: 'Enabled',
-};
+/** The fields of the form, by the key of their name in the catalog. */
+type FieldId = 'name' | 'slug' | 'description' | 'prompt' | 'scope' | 'enabled';
+const FIELD_IDS: readonly string[] = ['name', 'slug', 'description', 'prompt', 'scope', 'enabled'];
 
 /**
  * A skill's page under Workspace settings › Skills: the header of an instance's page (its name, its
@@ -33,6 +30,14 @@ export default function SkillEditorPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const skillId = params.skillId as string;
+  const t = useTranslations('settings.workspace.skills');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  const fieldLabel = (id: FieldId) =>
+    id === 'name' || id === 'description' || id === 'enabled'
+      ? tc(id)
+      : t(`fields.${id === 'scope' ? 'visibility' : id}`);
 
   const { skillsByWorkspace, fetchSkills, updateSkill } = useSkillsStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
@@ -42,7 +47,7 @@ export default function SkillEditorPage() {
     [skillsByWorkspace, workspaceId, skillId]
   );
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -96,34 +101,34 @@ export default function SkillEditorPage() {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save skill');
+      setError(err instanceof Error ? err.message : msg('settings.workspace.skills.detail.saveFailed'));
     } finally {
       setSaving(false);
     }
   };
 
   if (!skill || !values) {
-    return <Loading label="Loading skill…" />;
+    return <Loading label={t('detail.loading')} />;
   }
 
   return (
     <div className="space-y-6">
-      <InstanceBack href={`/workspace/${workspaceId}/settings/skills`} label="skills" />
+      <InstanceBack href={`/workspace/${workspaceId}/settings/skills`} label={pages.item('skills')} />
       <InstanceHeader
         name={skill.name}
         id={skill.id}
         slug={skill.slug}
-        meta={<span>{SCOPE_LABELS[skill.scope]}</span>}
+        meta={<span>{t(`scopes.${skill.scope}`)}</span>}
         actions={
           <FormSaveButton dirty={dirty} saving={saving} saved={saved} onSave={() => void handleSave()} disabled={!canModify} />
         }
       />
 
-      {!canModify && <Notice>Only the creator can modify this private skill.</Notice>}
-      {error && <Notice tone="error">{error}</Notice>}
+      {!canModify && <Notice>{t('detail.creatorOnly')}</Notice>}
+      {error && <Notice tone="error">{text(error)}</Notice>}
       <UnsavedBar
         show={dirty}
-        conflicts={draft.conflicts.map((field) => FIELD_LABELS[field] ?? field)}
+        conflicts={draft.conflicts.map((field) => (FIELD_IDS.includes(field) ? fieldLabel(field as FieldId) : field))}
         onDiscard={draft.discard}
         disabled={saving}
       />
@@ -131,19 +136,19 @@ export default function SkillEditorPage() {
       <Card>
         <div className="grid gap-4">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Name">
+            <Field label={tc('name')}>
               <Input
                 type="text"
-                aria-label="Name"
+                aria-label={tc('name')}
                 value={values.name}
                 onChange={(e) => set({ name: e.target.value })}
                 disabled={!canModify}
               />
             </Field>
-            <Field label="Slug">
+            <Field label={t('fields.slug')}>
               <Input
                 type="text"
-                aria-label="Slug"
+                aria-label={t('fields.slug')}
                 value={values.slug}
                 onChange={(e) => set({ slug: e.target.value })}
                 disabled={!canModify}
@@ -151,18 +156,18 @@ export default function SkillEditorPage() {
               />
             </Field>
           </div>
-          <Field label="Description">
+          <Field label={tc('description')}>
             <Input
               type="text"
-              aria-label="Description"
+              aria-label={tc('description')}
               value={values.description}
               onChange={(e) => set({ description: e.target.value })}
               disabled={!canModify}
             />
           </Field>
-          <Field label="Prompt">
+          <Field label={t('fields.prompt')}>
             <Textarea
-              aria-label="Prompt"
+              aria-label={t('fields.prompt')}
               value={values.prompt}
               onChange={(e) => set({ prompt: e.target.value })}
               disabled={!canModify}
@@ -170,24 +175,24 @@ export default function SkillEditorPage() {
             />
           </Field>
           <div className="flex items-end gap-6">
-            <Field label="Visibility">
+            <Field label={t('fields.visibility')}>
               <Select
-                aria-label="Visibility"
+                aria-label={t('fields.visibility')}
                 value={values.scope}
                 onChange={(e) => set({ scope: e.target.value })}
                 disabled={!canModify}
                 className="w-auto"
               >
-                <option value="user">Private (only me)</option>
-                <option value="workspace">Workspace</option>
-                <option value="organization">Organization</option>
+                <option value="user">{t('scopeOptions.user')}</option>
+                <option value="workspace">{tc('workspace')}</option>
+                <option value="organization">{tc('organization')}</option>
               </Select>
             </Field>
             <Checkbox
               checked={values.enabled}
               onCheckedChange={(checked) => set({ enabled: checked })}
               disabled={!canModify}
-              label="Enabled"
+              label={tc('enabled')}
               className="h-9"
             />
           </div>

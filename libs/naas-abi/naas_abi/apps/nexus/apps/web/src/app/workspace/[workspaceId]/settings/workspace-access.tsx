@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { AlertCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { AccessPage, type AccessHrefs } from '@/components/access/access-page';
 import { AccessHeaderSlot } from '@/components/access/access-list';
 import {
@@ -12,7 +13,7 @@ import {
   type ContainerAccessPage,
 } from '@/components/access/access-paths';
 import { workspaceAccessScope } from '@/components/access/access-scope';
-import { accessSection } from '@/components/access/access-sections';
+import { useAccessSectionLabel } from '@/components/access/access-sections';
 import '@/components/access/access-base.css';
 import '@/components/access/access.css';
 import { ViewAsControl } from '@/components/access/people/view-as-control';
@@ -32,26 +33,24 @@ import { workspaceOrganization } from '@/components/shell/settings-nav';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { authFetch, useAuthStore } from '@/stores/auth';
 
-const SUBTITLES: Record<ContainerAccessPage, string> = {
-  policies: 'The policies of this workspace, and who holds each',
-  groups: 'Groups of people of this workspace, and what each holds',
-};
-
 /** The workspace the address names (by its id or its slug; IAM names it by its id) and its
  *  scope, null while the workspaces are read. */
 function useWorkspaceScope() {
+  const t = useTranslations('settings.workspace.workspaceAccess');
+  const tCommon = useTranslations('common');
   const workspaceId = useParams()?.workspaceId as string;
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === workspaceId || w.slug === workspaceId));
   const org = workspaceOrganization(workspace);
   const id = workspace?.id;
-  const name = workspace?.name || 'This workspace';
+  const name = workspace?.name || tCommon('thisWorkspace');
   const scope = useMemo(() => (id ? workspaceAccessScope(org, id, name) : null), [org, id, name]);
   return { workspaceId, scope };
 }
 
 function RefreshButton({ onClick }: { onClick: () => void }) {
+  const tc = useTranslations('common');
   return (
-    <Button variant="secondary" size="sm" data-action="refresh" onClick={onClick} title="Refresh" aria-label="Refresh">
+    <Button variant="secondary" size="sm" data-action="refresh" onClick={onClick} title={tc('refresh')} aria-label={tc('refresh')}>
       <RefreshCw className="h-4 w-4" />
     </Button>
   );
@@ -64,6 +63,9 @@ function RefreshButton({ onClick }: { onClick: () => void }) {
  * under Members.
  */
 export function WorkspaceAccess({ section }: { section: ContainerAccessPage }) {
+  const sectionLabel = useAccessSectionLabel();
+  const t = useTranslations('settings.workspace.workspaceAccess');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const { workspaceId, scope } = useWorkspaceScope();
@@ -88,9 +90,9 @@ export function WorkspaceAccess({ section }: { section: ContainerAccessPage }) {
     <div className="access-settings-page">
       {!alone && (
       <SettingsPageHeader
-        title={accessSection(section).label}
+        title={sectionLabel(section)}
         badge={badge ?? undefined}
-        description={SUBTITLES[section]}
+        description={t(`subtitles.${section}`)}
         actions={
           <>
             <RefreshButton onClick={() => setNonce((n) => n + 1)} />
@@ -112,7 +114,7 @@ export function WorkspaceAccess({ section }: { section: ContainerAccessPage }) {
           nonce={nonce}
         />
       ) : (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{tc('loading')}</p>
       )}
     </div>
   );
@@ -129,13 +131,8 @@ type MemberProfile = {
   organization_profile: Record<'organization' | 'job_title' | 'service_line' | 'country' | 'interest' | 'bio' | 'avatar', string | null> | null;
 };
 
-const PROFILE_ROWS: { key: 'organization' | 'job_title' | 'service_line' | 'country' | 'interest'; label: string }[] = [
-  { key: 'organization', label: 'Organization' },
-  { key: 'job_title', label: 'Job title' },
-  { key: 'service_line', label: 'Service line' },
-  { key: 'country', label: 'Country' },
-  { key: 'interest', label: 'Interest' },
-];
+/** The organization profile's fields, shown read-only (their names: `settings.workspace.workspaceAccess.profile`). */
+const PROFILE_ROWS = ['organization', 'job_title', 'service_line', 'country', 'interest'] as const;
 
 const pictureUrl = (avatar?: string | null) => (avatar ? (avatar.startsWith('/') ? `${getApiUrl()}${avatar}` : avatar) : null);
 
@@ -146,6 +143,8 @@ const pictureUrl = (avatar?: string | null) => (avatar ? (avatar.startsWith('/')
  * them again in place.
  */
 export function WorkspacePerson() {
+  const t = useTranslations('settings.workspace.workspaceAccess');
+  const tc = useTranslations('common');
   const router = useRouter();
   const { workspaceId, scope } = useWorkspaceScope();
   const personId = pageFocus(usePathname(), `/workspace/${workspaceId}/settings/users`);
@@ -171,7 +170,7 @@ export function WorkspacePerson() {
           );
           if (!response.ok) {
             const detail = await response.json().then((b) => (typeof b?.detail === 'string' ? b.detail : ''), () => '');
-            throw new Error(detail || 'Could not remove them from the workspace.');
+            throw new Error(detail || t('remove.failed'));
           }
           router.push(usersPath);
         }
@@ -201,10 +200,9 @@ export function WorkspacePerson() {
   const removeFromWorkspace = async () => {
     if (!leave || !person) return;
     const ok = await confirm({
-      title: `Remove ${person.name || person.email || 'them'} from this workspace?`,
-      description:
-        'They leave it: its groups, their level and the policies attached to them here. Their account and their other workspaces stay.',
-      confirmLabel: 'Remove from workspace',
+      title: t('remove.title', { name: person.name || person.email || '', named: person.name || person.email ? 'yes' : 'no' }),
+      description: t('remove.description'),
+      confirmLabel: t('remove.confirm'),
     });
     if (!ok) return;
     setRemoveError('');
@@ -212,7 +210,7 @@ export function WorkspacePerson() {
     try {
       await leave();
     } catch (e) {
-      setRemoveError(e instanceof Error ? e.message : 'Could not remove them from the workspace.');
+      setRemoveError(e instanceof Error ? e.message : t('remove.failed'));
       setRemoving(false);
     }
   };
@@ -237,7 +235,7 @@ export function WorkspacePerson() {
     <div className="access-instance-page">
       <PersonBack onClick={() => router.push(usersPath)} />
       <InstanceHeader
-        name={profile?.name || person?.name || 'Loading…'}
+        name={profile?.name || person?.name || tc('loading')}
         id={personId}
         meta={profile?.email || person?.email ? <span>{profile?.email || person?.email}</span> : undefined}
         // Their picture in the organization, else their account's, else their initial.
@@ -265,15 +263,15 @@ export function WorkspacePerson() {
               className="org-member-detail-remove-button"
               title={
                 isSelf
-                  ? 'You cannot remove yourself'
+                  ? t('remove.self')
                   : !managesMembers
-                    ? 'Only the workspace’s admins remove someone from it'
+                    ? t('remove.adminsOnly')
                     : undefined
               }
               data-action="remove-from-workspace"
             >
               <Trash2 size={16} />
-              {removing ? 'Removing...' : 'Remove from workspace'}
+              {removing ? t('remove.removing') : t('remove.confirm')}
             </button>
           </>
         }
@@ -287,15 +285,15 @@ export function WorkspacePerson() {
           person page shows it, where its admins change it). */}
       <Card bodyClassName="space-y-6 p-4">
         <div className="account-profile-form-grid" data-person-info={personId} data-section="profile">
-          {readOnly('name', 'Name', profile?.name || person?.name || '')}
-          {readOnly('email', 'Email', profile?.email || person?.email || '')}
+          {readOnly('name', tc('name'), profile?.name || person?.name || '')}
+          {readOnly('email', tc('email'), profile?.email || person?.email || '')}
           {profile?.organization_profile &&
-            PROFILE_ROWS.map(({ key, label }) => readOnly(key, label, profile.organization_profile?.[key] ?? ''))}
+            PROFILE_ROWS.map((key) => readOnly(key, t(`profile.${key}`), profile.organization_profile?.[key] ?? ''))}
         </div>
         {profile?.organization_profile && (
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="person-bio">
-              Bio
+              {t('profile.bio')}
             </label>
             <textarea
               id="person-bio"

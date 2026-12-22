@@ -12,6 +12,7 @@ import { StatusLine } from '@/components/ui/status-line';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { AlertCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Checkbox } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
@@ -32,47 +33,21 @@ import {
   type FeatureAccessApi,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-api';
 import {
-  featureDescription,
   type FeatureAccessState,
   type FeatureRow,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
+import { useFeatureDescription } from '@/app/workspace/[workspaceId]/settings/features/feature-access';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 
 const DEFAULT_API = createFeatureAccessApi();
 
 type ColumnId = 'feature' | 'description' | 'offered';
-const COLUMNS: { id: ColumnId; label: string }[] = [
-  { id: 'feature', label: 'Feature' },
-  { id: 'description', label: 'Description' },
-  { id: 'offered', label: 'Offered' },
-];
+const COLUMN_IDS: ColumnId[] = ['feature', 'description', 'offered'];
 
-const offeredLabel = (row: FeatureRow) => (row.choice === 'everyone' ? 'Offered' : 'Not offered');
+/** What the page says, by target: the platform's offer (`platform`), or the one new organizations copy. */
+const WORDING_KEYS = { [PLATFORM_TARGET]: 'platform', [NEW_ORGANIZATIONS_TARGET]: 'newOrganizations' } as const;
 
-/** What the page says, by target: the platform's offer, or the one new organizations copy. */
-const WORDING = {
-  [PLATFORM_TARGET]: {
-    description: 'What the platform offers every organization: an organization offers its workspaces only these',
-    readFailed: 'Could not read what the platform offers.',
-    actions: onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-      on
-        ? 'Every organization may offer them to its workspaces, in one save.'
-        : 'No organization offers them any more, and nobody uses them, in one save.'
-    ),
-  },
-  [NEW_ORGANIZATIONS_TARGET]: {
-    description:
-      'What a new organization starts offering its workspaces: copied once when it is made, organizations made before keep their own',
-    readFailed: 'Could not read what new organizations offer.',
-    actions: onOffActions({ on: 'Offer', off: 'Take back' }, (on) =>
-      on
-        ? 'Organizations made from now on offer them, in one save; those made before keep their own.'
-        : 'Organizations made from now on do not offer them, in one save; those made before keep their own.'
-    ),
-  },
-} as const;
-
-type FeaturesTarget = keyof typeof WORDING;
+type FeaturesTarget = keyof typeof WORDING_KEYS;
 
 function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -87,7 +62,25 @@ export function PlatformFeatures({
   pickerPrefix?: ReactNode;
   target?: FeaturesTarget;
 }) {
-  const wording = WORDING[target];
+  const featureDescription = useFeatureDescription();
+  const t = useTranslations('settings.platform.access.features');
+  const tc = useTranslations('common');
+  const wordingKey = WORDING_KEYS[target];
+  const wording = useMemo(
+    () => ({
+      description: t(`${wordingKey}.description`),
+      readFailed: t(`${wordingKey}.readFailed`),
+      actions: onOffActions({ on: t('offer'), off: t('takeBack') }, (on) =>
+        on ? t(`${wordingKey}.offerDetail`) : t(`${wordingKey}.takeBackDetail`)
+      ),
+    }),
+    [t, wordingKey]
+  );
+  const columns = useMemo(() => COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })), [t]);
+  const offeredLabel = useCallback(
+    (row: FeatureRow) => (row.choice === 'everyone' ? t('offered') : t('notOffered')),
+    [t]
+  );
   const [state, setState] = useState<FeatureAccessState | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -109,7 +102,7 @@ export function PlatformFeatures({
   const rows = useMemo(() => state?.features ?? [], [state]);
   const table = useSettingsTable({
     rows,
-    columns: COLUMNS,
+    columns,
     cellValues: (row: FeatureRow, column: ColumnId) =>
       column === 'feature' ? [row.label] : column === 'description' ? [featureDescription(row.key)] : [offeredLabel(row)],
     searchTexts: (row: FeatureRow) => [row.label, row.key, featureDescription(row.key), offeredLabel(row)],
@@ -133,10 +126,10 @@ export function PlatformFeatures({
       if (refused.length > 0) setError(refused.join(' '));
       else {
         setError('');
-        setNotice(`${changes.length} feature${changes.length === 1 ? '' : 's'} ${on ? 'offered' : 'taken back'}.`);
+        setNotice(t(on ? 'offeredNotice' : 'takenBackNotice', { count: changes.length }));
       }
     } catch (e) {
-      setError(message(e, 'Could not save.'));
+      setError(message(e, t('saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -150,8 +143,8 @@ export function PlatformFeatures({
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Features"
-        badge={state ? `${rows.length} features` : undefined}
+        title={tc('features')}
+        badge={state ? t('badge', { count: rows.length }) : undefined}
         description={wording.description}
       />
       {pickerPrefix ? <div className="-mt-3 flex flex-wrap items-center gap-4">{pickerPrefix}</div> : null}
@@ -162,24 +155,25 @@ export function PlatformFeatures({
       )}
       <StatusLine marker="platform-features-notice">{notice}</StatusLine>
       {!state ? (
-        !error && <Loading label="Loading features…" />
+        !error && <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No feature." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search feature, offered, not offered…"
+            searchPlaceholder={t('searchPlaceholder')}
             meta={<SettingsTableClear table={table} />}
           />
           <BulkBar
             selection={selection}
-            noun="feature"
+            noun={t('noun')}
+            plural={t('plural')}
             actions={wording.actions}
             onApply={(id) => save([...selection.selected], id === 'on')}
             skippedFor={() => rows.filter((row) => selection.selected.has(row.key) && !row.editable).length}
-            change="this change"
+            change={t('thisChange')}
             disabled={saving}
           />
           <div className="org-settings-users-table-wrap">
@@ -190,15 +184,15 @@ export function PlatformFeatures({
                   <SelectAllCell
                     selection={selection}
                     keys={table.shown.filter((row) => row.editable).map((row) => row.key)}
-                    noun="feature"
+                    noun={t('noun')}
                     disabled={saving}
                   />
                 }
-                trailing={hasPages ? <th aria-label="Configure" /> : undefined}
+                trailing={hasPages ? <th aria-label={t('configure')} /> : undefined}
               />
               <tbody>
                 {table.shown.length === 0 && (
-                  <SettingsTableNoMatch colSpan={COLUMNS.length + (hasPages ? 2 : 1)} noun="features" />
+                  <SettingsTableNoMatch colSpan={columns.length + (hasPages ? 2 : 1)} noun={t('plural')} />
                 )}
                 {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-feature={row.key} className="align-top">
@@ -210,7 +204,7 @@ export function PlatformFeatures({
                         <Checkbox
                           checked={row.choice === 'everyone'}
                           disabled={!row.editable || saving}
-                          aria-label={`Offer ${row.label}`}
+                          aria-label={t('offerRow', { name: row.label })}
                           data-offered={row.key}
                           onCheckedChange={(checked) => void save([row.key], checked)}
                         />
@@ -219,7 +213,7 @@ export function PlatformFeatures({
                       {!row.editable && row.reason ? <p className="workspace-features-note">{row.reason}</p> : null}
                       {row.editable && !row.offered ? (
                         <p className="workspace-features-note">
-                          The platform does not offer it: offer it there (Platform) first.
+                          {t('notOfferedByPlatform')}
                         </p>
                       ) : null}
                     </td>
@@ -229,7 +223,7 @@ export function PlatformFeatures({
                           const href = platformFeaturePage(row.key, target);
                           return href ? (
                             <Link href={href} className="text-xs text-primary hover:underline" data-action="configure">
-                              Configure {row.label} →
+                              {t('configureRow', { name: row.label })}
                             </Link>
                           ) : null;
                         })()}

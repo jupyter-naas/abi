@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { History, MessageSquare, MoreHorizontal, Plus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { downloadConversationTranscript } from '@/lib/chat-transcript-export';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -37,6 +38,8 @@ const ChatInterface = dynamic(
  */
 export function AIPane() {
   // In a tablet drawer (#2101): capped by the drawer, no resize handle.
+  const t = useTranslations('shell.aiPane');
+  const tc = useTranslations('common');
   const drawer = useInShellDrawer();
   const [mounted, setMounted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -199,7 +202,7 @@ export function AIPane() {
     <>
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       {!drawer && (
-        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize chat pane" isActive={isDragging} />
+        <ColumnResizeHandle onMouseDown={handleDragStart} label={t('resize')} isActive={isDragging} />
       )}
       <aside
         className="flex h-full shrink-0 flex-col border-l border-border/50 bg-background"
@@ -211,7 +214,7 @@ export function AIPane() {
           <div
             className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
             role="tablist"
-            aria-label="Open chats"
+            aria-label={t('openChats')}
           >
             {showNewChatTab && (
               <div
@@ -224,7 +227,7 @@ export function AIPane() {
               >
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 py-2">
                   <MessageSquare size={12} className="shrink-0 text-muted-foreground" />
-                  <span className="truncate font-medium">New chat</span>
+                  <span className="truncate font-medium">{t('newChat')}</span>
                 </span>
                 <button
                   type="button"
@@ -234,8 +237,8 @@ export function AIPane() {
                   }}
                   className="rounded p-0.5 text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-foreground group-hover/tab:opacity-100 focus-visible:opacity-100"
                   style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-                  title="Close chat pane"
-                  aria-label="Close chat pane"
+                  title={t('close')}
+                  aria-label={t('close')}
                 >
                   <X size={12} />
                 </button>
@@ -261,7 +264,7 @@ export function AIPane() {
                     className="min-w-0 flex-1 truncate py-2 text-left font-medium"
                     title={tab.title}
                   >
-                    {tab.title || 'Chat'}
+                    {tab.title || t('untitled')}
                   </button>
                   <button
                     type="button"
@@ -275,8 +278,8 @@ export function AIPane() {
                       active && 'opacity-70'
                     )}
                     style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-                    title="Close tab"
-                    aria-label={`Close ${tab.title || 'chat'}`}
+                    title={t('closeTab')}
+                    aria-label={t('closeNamed', { title: tab.title || t('untitled') })}
                   >
                     <X size={12} />
                   </button>
@@ -291,8 +294,8 @@ export function AIPane() {
               onClick={handleNewChat}
               className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="New chat"
-              aria-label="New chat"
+              title={t('newChat')}
+              aria-label={t('newChat')}
             >
               <Plus size={16} />
             </button>
@@ -307,8 +310,8 @@ export function AIPane() {
                 showHistory && 'bg-muted text-foreground'
               )}
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="Chat history"
-              aria-label="Chat history"
+              title={t('history')}
+              aria-label={t('history')}
               aria-expanded={showHistory}
             >
               <History size={16} />
@@ -324,8 +327,8 @@ export function AIPane() {
                 showOverflow && 'bg-muted text-foreground'
               )}
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="More"
-              aria-label="More chat actions"
+              title={tc('more')}
+              aria-label={t('moreActions')}
               aria-expanded={showOverflow}
               aria-haspopup="menu"
             >
@@ -336,8 +339,8 @@ export function AIPane() {
               onClick={toggleContextPanel}
               className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               style={{ borderRadius: 'var(--org-border-radius, 0px)' }}
-              title="Close chat pane"
-              aria-label="Close chat pane"
+              title={t('close')}
+              aria-label={t('close')}
             >
               <X size={16} />
             </button>
@@ -345,10 +348,10 @@ export function AIPane() {
             {showHistory && (
               <div className="absolute right-1 top-full z-40 mt-1 w-72 max-h-80 overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
                 <div className="px-3 py-1.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
-                  Recent
+                  {t('recent')}
                 </div>
                 {recentConversations.length === 0 ? (
-                  <p className="px-3 py-2 text-xs text-muted-foreground">No chat history yet</p>
+                  <p className="px-3 py-2 text-xs text-muted-foreground">{t('noHistory')}</p>
                 ) : (
                   recentConversations.map((conv) => {
                     const isActive = paneConversationId === conv.id;
@@ -374,7 +377,7 @@ export function AIPane() {
                             isOpen ? 'text-workspace-accent' : 'text-muted-foreground'
                           )}
                         />
-                        <span className="min-w-0 flex-1 truncate">{conv.title || 'Chat'}</span>
+                        <span className="min-w-0 flex-1 truncate">{conv.title || t('untitled')}</span>
                       </button>
                     );
                   })
@@ -385,7 +388,7 @@ export function AIPane() {
             {showOverflow && (
               <div
                 role="menu"
-                aria-label="Chat actions"
+                aria-label={t('actions')}
                 className="absolute right-1 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
               >
                 <button
@@ -400,7 +403,7 @@ export function AIPane() {
                       : 'cursor-not-allowed text-muted-foreground'
                   )}
                 >
-                  Export transcript
+                  {t('exportTranscript')}
                 </button>
                 <button
                   type="button"
@@ -414,7 +417,7 @@ export function AIPane() {
                       : 'cursor-not-allowed text-muted-foreground'
                   )}
                 >
-                  Export as text
+                  {t('exportText')}
                 </button>
               </div>
             )}

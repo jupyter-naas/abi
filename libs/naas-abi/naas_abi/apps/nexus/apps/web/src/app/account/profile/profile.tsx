@@ -1,8 +1,10 @@
 'use client';
 
 import { useMemo, useState, useRef } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Camera, Save, X, RefreshCw } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
+import { msg } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { useAuthStore, type User } from '@/stores/auth';
@@ -20,15 +22,6 @@ type ProfileFields = {
   bio: string;
   linkedin_url: string;
   github_handle: string;
-};
-
-const FIELD_LABELS: Record<keyof ProfileFields, string> = {
-  name: 'Full Name',
-  organization: 'Organization',
-  job_title: 'Job title',
-  bio: 'Bio',
-  linkedin_url: 'LinkedIn profile',
-  github_handle: 'GitHub username',
 };
 
 const EMPTY_PROFILE: ProfileFields = {
@@ -59,8 +52,9 @@ type FastApiValidationError = {
   msg?: string;
 };
 
-function formatApiError(err: unknown, fallback: string): string {
-  if (!err || typeof err !== 'object') return fallback;
+/** What the API said went wrong (as received), or null when it said nothing readable. */
+function formatApiError(err: unknown): string | null {
+  if (!err || typeof err !== 'object') return null;
   const detail = (err as { detail?: unknown }).detail;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) {
@@ -74,10 +68,13 @@ function formatApiError(err: unknown, fallback: string): string {
       .filter(Boolean);
     if (messages.length) return messages.join('\n');
   }
-  return fallback;
+  return null;
 }
 
 export default function ProfilePage() {
+  const t = useTranslations('account.profile');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const authUser = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   // The server's snapshot is the user as the store holds it; the edits are a draft over it, so
@@ -98,12 +95,12 @@ export default function ProfilePage() {
 
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'];
     if (!validTypes.includes(file.type)) {
-      toast.error('Not an image', 'Upload a PNG, JPG, GIF or WEBP file.');
+      toast.error(msg('account.profile.avatar.notImage'), msg('account.profile.avatar.notImageDetail'));
       return;
     }
 
     if (file.size > 2 * 1024 * 1024) {
-      toast.error('Image too large', 'The file must be under 2 MB.');
+      toast.error(msg('account.profile.avatar.tooLarge'), msg('account.profile.avatar.tooLargeDetail'));
       return;
     }
 
@@ -129,11 +126,11 @@ export default function ProfilePage() {
         }
       } else {
         const error = await response.json().catch(() => ({}));
-        toast.error('Upload failed', formatApiError(error, 'Unknown error'));
+        toast.error(msg('account.profile.avatar.uploadFailed'), formatApiError(error) ?? msg('account.profile.unknownError'));
       }
     } catch (error) {
       console.error('Upload error:', error);
-      toast.error('Failed to upload avatar');
+      toast.error(msg('account.profile.avatar.uploadError'));
     } finally {
       setUploading(false);
       if (event.target) {
@@ -153,11 +150,11 @@ export default function ProfilePage() {
         }
       } else {
         const error = await response.json().catch(() => ({}));
-        toast.error('Remove failed', formatApiError(error, 'Unknown error'));
+        toast.error(msg('account.profile.avatar.removeFailed'), formatApiError(error) ?? msg('account.profile.unknownError'));
       }
     } catch (error) {
       console.error('Remove avatar error:', error);
-      toast.error('Failed to remove avatar');
+      toast.error(msg('account.profile.avatar.removeError'));
     }
   };
 
@@ -181,7 +178,7 @@ export default function ProfilePage() {
 
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
-        toast.error('Failed to save profile', formatApiError(err, 'Unknown error'));
+        toast.error(msg('account.profile.saveFailed'), formatApiError(err) ?? msg('account.profile.unknownError'));
         return;
       }
 
@@ -206,15 +203,15 @@ export default function ProfilePage() {
       setTimeout(() => setSaved(false), 2000);
     } catch (e) {
       console.error(e);
-      toast.error('Failed to save profile');
+      toast.error(msg('account.profile.saveFailed'));
     }
   };
 
   return (
     <div className="account-profile-page">
       <AccountPageHeader
-        title="Profile"
-        subtitle="Manage your personal information"
+        title={tc('profile')}
+        subtitle={t('subtitle')}
         actions={
           <button
             type="button"
@@ -228,7 +225,7 @@ export default function ProfilePage() {
             }
           >
             <Save size={16} />
-            {saved ? 'Saved!' : 'Save Changes'}
+            {saved ? tc('savedBang') : t('save')}
           </button>
         }
       />
@@ -237,11 +234,13 @@ export default function ProfilePage() {
         <div className="account-profile-draft" role="status">
           <p className="account-profile-draft-text">
             {draft.conflicts.length > 0
-              ? `Changed elsewhere since you began editing: ${draft.conflicts.map((f) => FIELD_LABELS[f]).join(', ')}. Saving keeps your version.`
-              : 'Unsaved changes.'}
+              ? t('draft.conflicts', {
+                  fields: format.list(draft.conflicts.map((field) => t(`fields.${field}`))),
+                })
+              : tc('unsavedChanges')}
           </p>
           <button type="button" onClick={draft.discard} className="account-profile-draft-discard">
-            Discard changes
+            {tc('discardChanges')}
           </button>
         </div>
       ) : null}
@@ -271,7 +270,7 @@ export default function ProfilePage() {
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
             className="account-profile-avatar-upload-button"
-            title="Upload avatar"
+            title={t('avatar.upload')}
           >
             {uploading ? (
               <RefreshCw size={16} className="account-profile-avatar-upload-button-spin" />
@@ -284,7 +283,7 @@ export default function ProfilePage() {
           <h3 className="account-profile-avatar-info-name">{name}</h3>
           <p className="account-profile-avatar-info-email">{email}</p>
           <p className="account-profile-avatar-info-hint">
-            Click camera icon to upload avatar (max 2MB)
+            {t('avatar.hint')}
           </p>
           {avatarUrl && (
             <button
@@ -292,7 +291,7 @@ export default function ProfilePage() {
               className="account-profile-avatar-remove-button"
             >
               <X size={12} />
-              Remove picture
+              {t('avatar.remove')}
             </button>
           )}
         </div>
@@ -301,7 +300,7 @@ export default function ProfilePage() {
       <AccountSectionCard padded stack>
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
-            <label className="account-profile-field-label">Full Name</label>
+            <label className="account-profile-field-label">{t('fields.name')}</label>
             <input
               type="text"
               value={name}
@@ -310,7 +309,7 @@ export default function ProfilePage() {
             />
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">Email</label>
+            <label className="account-profile-field-label">{tc('email')}</label>
             <input
               type="email"
               value={email}
@@ -319,53 +318,53 @@ export default function ProfilePage() {
               className="account-profile-field-input account-profile-field-input-readonly"
             />
             <p className="account-profile-field-hint">
-              Your identity provider manages your email address, so it can&apos;t be changed here.
+              {t('emailHint')}
             </p>
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">Organization</label>
+            <label className="account-profile-field-label">{tc('organization')}</label>
             <input
               type="text"
               value={organization}
               onChange={(e) => draft.set({ organization: e.target.value })}
-              placeholder="Your organization"
+              placeholder={t('placeholders.organization')}
               className="account-profile-field-input"
             />
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">Job title</label>
+            <label className="account-profile-field-label">{t('fields.job_title')}</label>
             <input
               type="text"
               value={jobTitle}
               onChange={(e) => draft.set({ job_title: e.target.value })}
-              placeholder="Your job title"
+              placeholder={t('placeholders.jobTitle')}
               className="account-profile-field-input"
             />
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">LinkedIn profile</label>
+            <label className="account-profile-field-label">{t('fields.linkedin_url')}</label>
             <input
               type="url"
               value={linkedinUrl}
               onChange={(e) => draft.set({ linkedin_url: e.target.value })}
-              placeholder="https://www.linkedin.com/in/your-name"
+              placeholder={t('placeholders.linkedin')}
               className="account-profile-field-input"
             />
           </div>
           <div className="account-profile-field">
-            <label className="account-profile-field-label">GitHub username</label>
+            <label className="account-profile-field-label">{t('fields.github_handle')}</label>
             <input
               type="text"
               value={githubHandle}
               onChange={(e) => draft.set({ github_handle: e.target.value })}
-              placeholder="your-github-username"
+              placeholder={t('placeholders.github')}
               className="account-profile-field-input"
             />
           </div>
         </div>
         <div className="account-profile-field">
           <div className="account-profile-bio-header">
-            <label className="account-profile-field-label">Bio</label>
+            <label className="account-profile-field-label">{t('fields.bio')}</label>
             <span
               className={
                 bio.length > BIO_MAX_LENGTH
@@ -373,13 +372,13 @@ export default function ProfilePage() {
                   : 'account-profile-bio-count'
               }
             >
-              {bio.length} / {BIO_MAX_LENGTH}
+              {t('bioCount', { count: bio.length, max: BIO_MAX_LENGTH })}
             </span>
           </div>
           <textarea
             value={bio}
             onChange={(e) => draft.set({ bio: e.target.value.slice(0, BIO_MAX_LENGTH) })}
-            placeholder="Tell us about yourself..."
+            placeholder={t('placeholders.bio')}
             rows={12}
             maxLength={BIO_MAX_LENGTH}
             className="account-profile-field-textarea"
@@ -388,7 +387,7 @@ export default function ProfilePage() {
       </AccountSectionCard>
       {/* No API deletes one's own account: say who does. */}
       <p className="account-profile-deletion-note" data-account-deletion-note="">
-        A platform administrator deletes accounts, from Settings › Users. Ask yours to delete this one.
+        {t('deletionNote')}
       </p>
     </div>
   );

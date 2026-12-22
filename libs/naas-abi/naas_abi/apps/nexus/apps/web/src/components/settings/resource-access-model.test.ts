@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import {
   graphLevelFits,
   resourceCellValues,
@@ -9,7 +10,18 @@ import {
   resourceSearchTexts,
   withOntologies,
   type ResourceEntry,
+  type ResourceText,
 } from './resource-access-model';
+
+const en = testTranslator('en');
+/** The table's words in English, as the page gives them. */
+const text: ResourceText = {
+  access: (access) => en(`settings.workspace.shared.resourceAccess.access.${access}`),
+  yesNo: (value) => en(value ? 'common.yes' : 'common.no'),
+  availability: (available) =>
+    en(available ? 'settings.workspace.shared.resourceAccess.available' : 'settings.workspace.shared.resourceAccess.unavailable'),
+};
+const heading = (id: string) => id;
 
 const entry = (over: Partial<ResourceEntry> & Pick<ResourceEntry, 'id'>): ResourceEntry => ({
   name: over.id,
@@ -27,8 +39,8 @@ describe('what the draft gives each resource', () => {
   it('ontologies: enabled or not', () => {
     const [on, off] = resourceRows('ontologies', [people, gone], { enabled: ['people'] });
     expect([on!.access, off!.access]).toEqual(['enabled', 'disabled']);
-    expect(resourceCellValues(on!, 'enabled')).toEqual(['Enabled']);
-    expect(resourceCellValues(off!, 'availability')).toEqual(['Unavailable']);
+    expect(resourceCellValues(on!, 'enabled', text)).toEqual(['Enabled']);
+    expect(resourceCellValues(off!, 'availability', text)).toEqual(['Unavailable']);
   });
 
   it('ontologies: every file enables each row; taking one back names the others (#2016)', () => {
@@ -47,8 +59,8 @@ describe('what the draft gives each resource', () => {
     });
     expect(rows.map((row) => row.access)).toEqual(['edit', 'read', 'edit', 'read']);
     const [, readOnly] = rows;
-    expect(resourceCellValues(readOnly!, 'read')).toEqual(['Yes']);
-    expect(resourceCellValues(readOnly!, 'edit')).toEqual(['No']);
+    expect(resourceCellValues(readOnly!, 'read', text)).toEqual(['Yes']);
+    expect(resourceCellValues(readOnly!, 'edit', text)).toEqual(['No']);
     expect(resourceRows('graphs', [mine], {})[0]!.access).toBe('none');
     expect(resourceRows('graphs', [people], { read_all: true })[0]!.access).toBe('read');
   });
@@ -69,20 +81,20 @@ describe('what the draft gives each resource', () => {
 
 describe('the resource table (as Settings › Users)', () => {
   it('has the columns of its kind', () => {
-    expect(resourceColumns('ontologies').map((c) => c.id)).toEqual(['name', 'enabled', 'availability']);
-    expect(resourceColumns('graphs').map((c) => c.id)).toEqual(['name', 'read', 'edit', 'availability']);
+    expect(resourceColumns('ontologies', heading).map((c) => c.id)).toEqual(['name', 'enabled', 'availability']);
+    expect(resourceColumns('graphs', heading).map((c) => c.id)).toEqual(['name', 'read', 'edit', 'availability']);
   });
 
   it('searches the name, the description, the access and the availability', () => {
     const [row] = resourceRows('graphs', [{ ...gone, description: 'Old data' }], { read: ['gone'] });
-    expect(resourceSearchTexts(row!)).toEqual(['Gone', 'Old data', 'Read only', 'Unavailable']);
+    expect(resourceSearchTexts(row!, text)).toEqual(['Gone', 'Old data', 'Read only', 'Unavailable']);
   });
 
   it('exports a row as the table shows it', () => {
     const [graph] = resourceRows('graphs', [people], { write: ['people'] });
-    expect(resourceExportHeaders('graphs')).toHaveLength(resourceExportRow('graphs', graph!).length);
-    expect(resourceExportRow('graphs', graph!)).toEqual(['People', 'people', '', 'Yes', 'Yes', 'Available']);
+    expect(resourceExportHeaders('graphs', heading)).toHaveLength(resourceExportRow('graphs', graph!, text).length);
+    expect(resourceExportRow('graphs', graph!, text)).toEqual(['People', 'people', '', 'Yes', 'Yes', 'Available']);
     const [ontology] = resourceRows('ontologies', [people], {});
-    expect(resourceExportRow('ontologies', ontology!)).toEqual(['People', 'people', '', 'No', 'Available']);
+    expect(resourceExportRow('ontologies', ontology!, text)).toEqual(['People', 'people', '', 'No', 'Available']);
   });
 });

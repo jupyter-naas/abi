@@ -1,6 +1,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 
 export interface AppsMenuBarProps {
@@ -37,17 +39,20 @@ export function AppsMenuBar({
   leading,
   trailing,
 }: AppsMenuBarProps) {
+  const t = useTranslations('apps.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
   const fileItems: MenuEntry[] = [
-    { id: 'new', label: 'New App', disabled: !onNewApp || newAppDisabled, onSelect: () => onNewApp?.() },
+    { id: 'new', label: t('newApp'), disabled: !onNewApp || newAppDisabled, onSelect: () => onNewApp?.() },
     ...(fileExtras?.length ? [{ id: 'sep-extras', kind: 'separator' } as const, ...fileExtras] : []),
   ];
 
   return (
-    <MenuBar label="Apps menus" title="Apps" leading={leading} trailing={trailing} testId="apps-menu-bar" className="flex-wrap">
-      <Menu label="File" items={fileItems} testId="apps-menu-file" itemTestIdPrefix="apps-menuitem-" />
+    <MenuBar label={t('label')} title={nav.label('apps')} leading={leading} trailing={trailing} testId="apps-menu-bar" className="flex-wrap">
+      <Menu label={tc('file')} items={fileItems} testId="apps-menu-file" itemTestIdPrefix="apps-menuitem-" />
       {editItems?.length || editDisabled ? (
         <Menu
-          label="Edit"
+          label={t('edit')}
           items={editItems ?? []}
           disabled={editDisabled}
           title={editDisabled ? editDisabledTitle : undefined}

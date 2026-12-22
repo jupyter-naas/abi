@@ -24,6 +24,22 @@
 
 <!-- version list -->
 
+## v7.7.0 (2026-12-22)
+
+### Bug Fixes
+
+- **marketplace**: Reuse main's DeepSeek and Qwen embedding canonical ids for Scaleway
+  ([`ab118a3`](https://github.com/jupyter-naas/abi/commit/ab118a3af0cc8f4a4e39703927968d2d1f7d1b5f))
+
+
+## v7.6.0 (2026-12-22)
+
+### Features
+
+- **openrouter**: Refresh models from the OpenRouter catalog, add qwen
+  ([`5adec76`](https://github.com/jupyter-naas/abi/commit/5adec765f502b5e9e8a176e75f03f2f92b9dab2f))
+
+
 ## v7.5.1 (2026-12-21)
 
 ### Bug Fixes

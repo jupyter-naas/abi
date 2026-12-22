@@ -1,6 +1,7 @@
 'use client';
 
 import { Activity, Clock, Eye, Globe, Layers, Repeat, TrendingUp, Users } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { BarList, type BarItem } from '../bar-list';
 import { Card } from '../card';
 import { EventIcon, formatEventName } from '../event-icon';
@@ -13,12 +14,11 @@ import { useAnalytics } from '../use-analytics';
 import type { AnalyticsTabProps } from '../tabs';
 import type { AnalyticsEvent, OverviewResponse } from '../types';
 
-/** Per hour or per day, as the period's buckets are. */
-export function perBucket(granularity: 'hour' | 'day'): string {
-  return granularity === 'hour' ? 'per hour' : 'per day';
-}
-
 export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick }: AnalyticsTabProps) {
+  const t = useTranslations('analytics.overview');
+  const tc = useTranslations('analytics.common');
+  const tCommon = useTranslations('common');
+  const format = useFormatter();
   const { data, loading, error } = useAnalytics<OverviewResponse>(scope, '/overview', filters);
 
   if (loading && !data) return <LoadingBlock />;
@@ -33,19 +33,23 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
   return (
     <div className="space-y-6">
       <div className={workspaces ? 'grid grid-cols-2 gap-4 md:grid-cols-4' : 'grid grid-cols-2 gap-4 md:grid-cols-3'}>
-        <KpiCard label="Active users" value={formatNumber(k.active_users)} icon={Users} />
-        <KpiCard label="Sessions" value={formatNumber(k.total_sessions)} icon={Activity} />
-        <KpiCard label="Avg. sessions / user" value={k.avg_sessions_per_user.toFixed(1)} icon={Repeat} />
-        <KpiCard label="Page views" value={formatNumber(k.total_page_views)} icon={Eye} />
-        <KpiCard label="Avg. session duration" value={formatDuration(k.avg_session_duration_seconds)} icon={Clock} />
-        <KpiCard label="Returning users" value={formatNumber(k.returning_users)} icon={TrendingUp} />
+        <KpiCard label={t('activeUsers')} value={formatNumber(format, k.active_users)} icon={Users} />
+        <KpiCard label={t('sessions')} value={formatNumber(format, k.total_sessions)} icon={Activity} />
+        <KpiCard
+          label={t('sessionsPerUser')}
+          value={format.number(k.avg_sessions_per_user, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+          icon={Repeat}
+        />
+        <KpiCard label={t('pageViews')} value={formatNumber(format, k.total_page_views)} icon={Eye} />
+        <KpiCard label={t('sessionDuration')} value={formatDuration(format, k.avg_session_duration_seconds)} icon={Clock} />
+        <KpiCard label={t('returningUsers')} value={formatNumber(format, k.returning_users)} icon={TrendingUp} />
         {workspaces && (
           <>
-            <KpiCard label="Workspaces used" value={formatNumber(k.workspaces_used)} icon={Layers} />
+            <KpiCard label={t('workspacesUsed')} value={formatNumber(format, k.workspaces_used)} icon={Layers} />
             <KpiCard
-              label="Most active workspace"
+              label={t('mostActiveWorkspace')}
               value={k.most_active_workspace?.name ?? '—'}
-              hint={k.most_active_workspace ? `${formatNumber(k.most_active_workspace.events)} events` : undefined}
+              hint={k.most_active_workspace ? tc('events', { count: k.most_active_workspace.events }) : undefined}
               icon={Globe}
             />
           </>
@@ -53,34 +57,34 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
       </div>
 
       {isEmpty ? (
-        <Card title="No activity in this period">
-          <EmptyBlock>Try another period or remove the filters.</EmptyBlock>
+        <Card title={t('emptyTitle')}>
+          <EmptyBlock>{tc('tryAnother')}</EmptyBlock>
         </Card>
       ) : (
         <>
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card title="Sessions over time" subtitle={`Distinct sessions ${perBucket(buckets)}`}>
-              <LineChart data={data.sessions_over_time} granularity={buckets} label="sessions" />
+            <Card title={t('sessionsOverTime')} subtitle={t('sessionsOverTimeHint', { granularity: buckets })}>
+              <LineChart data={data.sessions_over_time} granularity={buckets} unit="sessions" />
             </Card>
-            <Card title="Active users over time" subtitle={`Users with at least one event ${perBucket(buckets)}`}>
-              <LineChart data={data.active_users_over_time} granularity={buckets} label="users" />
+            <Card title={t('usersOverTime')} subtitle={t('usersOverTimeHint', { granularity: buckets })}>
+              <LineChart data={data.active_users_over_time} granularity={buckets} unit="users" />
             </Card>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card title="Top users by activity" subtitle="Click a user to see their activity">
+            <Card title={t('topUsers')} subtitle={t('topUsersHint')}>
               <BarList
                 items={data.top_users.map<BarItem>((u) => ({
                   key: u.user_id,
-                  label: u.platform_admin ? `${u.user_email} (admin)` : u.user_email,
-                  sublabel: `${u.sessions} sessions · ${u.page_views} views`,
+                  label: u.platform_admin ? t('admin', { email: u.user_email }) : u.user_email,
+                  sublabel: t('userSublabel', { sessions: u.sessions, views: u.page_views }),
                   value: u.total_events,
                 }))}
                 onItemClick={(item) => onUserPick(item.key)}
-                valueLabel={(v) => `${formatNumber(v)} events`}
+                valueLabel={(v) => tc('events', { count: v })}
               />
             </Card>
-            <Card title="Most viewed pages">
+            <Card title={t('topPages')}>
               <BarList
                 items={data.top_pages.map<BarItem>((p) => ({
                   key: p.page_path,
@@ -88,7 +92,7 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
                   sublabel: p.page_path,
                   value: p.views,
                 }))}
-                valueLabel={(v) => `${formatNumber(v)} views`}
+                valueLabel={(v) => tCommon('viewCount', { count: v })}
               />
             </Card>
           </div>
@@ -96,21 +100,21 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
           <div className="grid gap-6 lg:grid-cols-5">
             {workspaces && (
               <div className="lg:col-span-2">
-                <Card title="Workspace activity">
+                <Card title={t('workspaceActivity')}>
                   <BarList
                     items={data.workspace_activity.map<BarItem>((w) => ({
                       key: w.workspace_id,
                       label: w.workspace_name,
-                      sublabel: `${w.active_users} users · ${w.sessions} sessions`,
+                      sublabel: t('workspaceSublabel', { users: w.active_users, sessions: w.sessions }),
                       value: w.events,
                     }))}
-                    valueLabel={(v) => `${formatNumber(v)} events`}
+                    valueLabel={(v) => tc('events', { count: v })}
                   />
                 </Card>
               </div>
             )}
             <div className={workspaces ? 'lg:col-span-3' : 'lg:col-span-5'}>
-              <Card title="Recent activity" subtitle="Most recent events of the members">
+              <Card title={t('recentActivity')} subtitle={t('recentActivityHint')}>
                 <RecentActivityList events={data.recent_activity} timeZone={timeZone} onUserPick={onUserPick} />
               </Card>
             </div>
@@ -130,7 +134,9 @@ function RecentActivityList({
   timeZone: string;
   onUserPick: (userId: string) => void;
 }) {
-  if (events.length === 0) return <EmptyBlock>No recent events.</EmptyBlock>;
+  const t = useTranslations('analytics.overview');
+  const format = useFormatter();
+  if (events.length === 0) return <EmptyBlock>{t('noRecentEvents')}</EmptyBlock>;
   const sorted = events.slice().sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   return (
     <ul className="-mx-5 -my-5 divide-y divide-border/50">
@@ -152,13 +158,13 @@ function RecentActivityList({
                   {e.user_email ?? e.user_id}
                 </button>
               ) : (
-                <span>{e.user_email ?? 'anonymous'}</span>
+                <span>{e.user_email ?? t('anonymous')}</span>
               )}
               {e.workspace_name && <span> · {e.workspace_name}</span>}
             </div>
           </div>
           <span className="flex-shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-            {formatDateTime(e.timestamp, timeZone)}
+            {formatDateTime(format, e.timestamp, timeZone)}
           </span>
         </li>
       ))}

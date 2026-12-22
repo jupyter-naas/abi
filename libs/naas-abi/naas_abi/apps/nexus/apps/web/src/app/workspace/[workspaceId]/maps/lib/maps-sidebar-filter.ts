@@ -3,8 +3,12 @@
  * only narrow what the sidebar lists, never which layers are on the map.
  */
 
+import { msg, type Text } from '@/i18n/message';
 import { groupLayerEntries, type LayoutEntry } from './layouts';
-import { DEFAULT_LAYER_GROUP, layerGroupKey } from './maps-layer-groups';
+import { DEFAULT_LAYER_GROUP, layerGroupKey, layerGroupText } from './maps-layer-groups';
+
+/** Shows a text in the page's language (`useText()` in the sidebar). */
+export type SidebarText = (text: Text) => string;
 
 export interface SidebarFilterOption {
   value: string;
@@ -28,21 +32,18 @@ function entryGroupKey(entry: LayoutEntry): string {
   return layerGroupKey(entry.group?.trim() || DEFAULT_LAYER_GROUP);
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
-}
-
-export function sidebarGroupOptions(entries: LayoutEntry[]): SidebarFilterOption[] {
+export function sidebarGroupOptions(entries: LayoutEntry[], text: SidebarText): SidebarFilterOption[] {
   return groupLayerEntries(entries).map((group) => ({
     value: group.id,
-    label: group.label,
-    detail: plural(new Set(group.entries.map(entryFeedKey)).size, 'feed'),
+    label: text(layerGroupText(group.label)),
+    detail: text(msg('shell.sidebar.maps.filter.feedCount', { count: new Set(group.entries.map(entryFeedKey)).size })),
   }));
 }
 
 /** Feeds sorted by title, limited to the selected groups. */
 export function sidebarFeedOptions(
   entries: LayoutEntry[],
+  text: SidebarText,
   groups: readonly string[] = [],
 ): SidebarFilterOption[] {
   const feeds = new Map<string, { label: string; group: string; layers: number }>();
@@ -63,7 +64,9 @@ export function sidebarFeedOptions(
     .map(([value, feed]) => ({
       value,
       label: feed.label,
-      detail: `${feed.group} · ${plural(feed.layers, 'layer')}`,
+      detail: text(
+        msg('shell.sidebar.maps.filter.feedDetail', { group: text(layerGroupText(feed.group)), count: feed.layers }),
+      ),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
 }
@@ -81,13 +84,12 @@ export function filterSidebarEntries(entries: LayoutEntry[], filter: SidebarFilt
 export function sidebarFilterLabel(
   value: readonly string[],
   options: readonly SidebarFilterOption[],
-  noun: string,
+  kind: 'groups' | 'feeds',
+  text: SidebarText,
 ): string {
-  if (!value.length) return `All ${noun}`;
-  if (value.length === 1) {
-    return options.find((option) => option.value === value[0])?.label ?? `1 ${noun.replace(/s$/, '')} selected`;
-  }
-  return `${value.length} ${noun} selected`;
+  if (!value.length) return text(msg(`shell.sidebar.maps.filter.${kind}.all`));
+  const named = value.length === 1 ? options.find((option) => option.value === value[0])?.label : undefined;
+  return named ?? text(msg(`shell.sidebar.maps.filter.${kind}.selected`, { count: value.length }));
 }
 
 export function toggleValue(values: readonly string[], value: string): string[] {

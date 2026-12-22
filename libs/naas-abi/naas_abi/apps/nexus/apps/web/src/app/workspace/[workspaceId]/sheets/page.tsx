@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { Header } from '@/components/shell/header';
@@ -40,6 +42,9 @@ function withTemplateParts(rows: SheetsSeedTemplate[]): SheetsSeedTemplate[] {
 }
 
 export default function SheetsIndexPage() {
+  const t = useTranslations('sheets.index');
+  const nav = useNavText();
+  const name = nav.label('sheets');
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -77,9 +82,7 @@ export default function SheetsIndexPage() {
   );
   const { active, archived } = partitionSheetsProjects(projects);
   // The title's badge: what the database below holds.
-  const badge = `${active.length} ${active.length === 1 ? 'workbook' : 'workbooks'}${
-    archived.length > 0 ? ` · ${archived.length} archived` : ''
-  }`;
+  const badge = t('badge', { count: active.length, archived: archived.length });
 
   const onCreateFromTemplate = useCallback(
     async (templateId?: string) => {
@@ -89,11 +92,11 @@ export default function SheetsIndexPage() {
       try {
         await startNewWorkbook(workspaceId, (href) => router.push(href), templateId);
       } catch (e) {
-        setError(sheetsApiErrorMessage((e as Error).message, 'Could not create the workbook.'));
+        setError(sheetsApiErrorMessage((e as Error).message, '') || t('createFailed'));
         setCreating(false);
       }
     },
-    [workspaceId, creating, router],
+    [workspaceId, creating, router, t],
   );
 
   const load = useCallback(
@@ -187,7 +190,7 @@ export default function SheetsIndexPage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="Sheets"
+        title={name}
         nav={<SheetsMenuBar onNewWorkbook={() => setChooserOpen(true)} />}
       />
 
@@ -207,7 +210,7 @@ export default function SheetsIndexPage() {
             target={open}
             projects={projects}
             templates={templates}
-            backLabel="Sheets"
+            backLabel={name}
             creating={creating}
             onBack={() => setOpen(null)}
             onOpenItem={openInEditor}
@@ -216,20 +219,20 @@ export default function SheetsIndexPage() {
         ) : (
           <>
             <PageHeader
-              title="Sheets"
-              description="The workbooks of this workspace"
+              title={name}
+              description={t('description')}
               badge={loading ? undefined : badge}
               actions={
                 <Button size="sm" disabled={creating} onClick={() => setChooserOpen(true)}>
                   <Plus size={14} aria-hidden="true" />
-                  New workbook
+                  {t('new')}
                 </Button>
               }
             />
             {loading ? (
               <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
                 <Loader2 size={16} className="mr-2 animate-spin" />
-                Loading sheets…
+                {t('loading')}
               </div>
             ) : (
               <OfficeProjectsDatabase

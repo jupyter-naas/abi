@@ -8,16 +8,18 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUpRight, LayoutGrid, Table2 } from 'lucide-react';
-import { createSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
+import { useFormatter, useTranslations } from 'next-intl';
+import { createSchema, type DatabaseSchema, type PropertyDef, type RecordGroup, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
-import { DatabaseBody } from '@/components/database-view/views';
+import { DatabaseBody, useGroupLabel } from '@/components/database-view/views';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { readGraph } from '@/hooks/use-graph-request';
+import { errorText, msg, useText, type Message } from '@/i18n/message';
 import { bfoBucketName } from '@/lib/bfo-buckets';
 import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import type { GraphIndividual, IndividualRecord } from '@/lib/graph-explorer-page';
@@ -33,43 +35,61 @@ export type IndividualKey = 'name' | 'class' | 'bucket' | 'iri' | 'outgoing' | '
 export type IndividualViewType = 'gallery' | 'table';
 
 const numberKey = (value: number | null): string => (value === null ? '' : String(value).padStart(16, '0'));
-const count = (value: number | null) => (value === null ? [] : [value.toLocaleString()]);
-const bucketName = (record: IndividualRecord) =>
-  bfoBucketName(record.bucket);
 
-const PROPERTIES: PropertyDef<IndividualRecord, IndividualKey>[] = [
-  { key: 'name', label: 'Instance', type: 'title', values: (r) => [r.label] },
-  { key: 'class', label: 'Class', type: 'select', values: (r) => (r.classLabel ? [r.classLabel] : []) },
-  { key: 'bucket', label: 'BFO 7 buckets', type: 'select', values: (r) => [bucketName(r)] },
-  { key: 'iri', label: 'IRI', type: 'text', values: (r) => [r.uri] },
-  { key: 'outgoing', label: 'Outgoing', type: 'text', values: (r) => count(r.outgoing), sortValue: (r) => numberKey(r.outgoing) },
-  { key: 'incoming', label: 'Incoming', type: 'text', values: (r) => count(r.incoming), sortValue: (r) => numberKey(r.incoming) },
-  { key: 'properties', label: 'Properties', type: 'text', values: (r) => count(r.properties), sortValue: (r) => numberKey(r.properties) },
-];
+/** The keys of an individual's properties, in their order. */
+export const INDIVIDUAL_KEYS: IndividualKey[] = ['name', 'class', 'bucket', 'iri', 'outgoing', 'incoming', 'properties'];
 
-export const INDIVIDUALS_SCHEMA = createSchema<IndividualRecord, IndividualKey>(PROPERTIES);
+export type IndividualsSchema = DatabaseSchema<IndividualRecord, IndividualKey>;
 
-const VIEW_TYPE_LABELS: Record<IndividualViewType, string> = { gallery: 'Gallery', table: 'Table' };
+/** The individuals' columns, in the page's language (names, bucket names, counts). */
+export function useIndividualsSchema(): IndividualsSchema {
+  const t = useTranslations('graph.graphIndividualsDatabase.columns');
+  const tCommon = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  return useMemo(() => {
+    const count = (value: number | null) => (value === null ? [] : [format.number(value)]);
+    const properties: PropertyDef<IndividualRecord, IndividualKey>[] = [
+      { key: 'name', label: tCommon('instance'), type: 'title', values: (r) => [r.label] },
+      { key: 'class', label: tCommon('class'), type: 'select', values: (r) => (r.classLabel ? [r.classLabel] : []) },
+      { key: 'bucket', label: t('bucket'), type: 'select', values: (r) => [bfoBucketName(r.bucket, text)] },
+      { key: 'iri', label: t('iri'), type: 'text', values: (r) => [r.uri] },
+      { key: 'outgoing', label: t('outgoing'), type: 'text', values: (r) => count(r.outgoing), sortValue: (r) => numberKey(r.outgoing) },
+      { key: 'incoming', label: t('incoming'), type: 'text', values: (r) => count(r.incoming), sortValue: (r) => numberKey(r.incoming) },
+      { key: 'properties', label: t('properties'), type: 'text', values: (r) => count(r.properties), sortValue: (r) => numberKey(r.properties) },
+    ];
+    return createSchema<IndividualRecord, IndividualKey>(properties);
+  }, [t, text, format]);
+}
+
 const DEFAULT_VISIBLE: Record<IndividualViewType, IndividualKey[]> = {
   gallery: [],
   table: ['class', 'bucket', 'iri', 'outgoing', 'incoming', 'properties'],
 };
-const OPTIONS: DatabaseViewsOptions<IndividualKey, IndividualViewType> = {
-  // v2: Table comes first.
-  storagePrefix: 'nexus.graph.individuals.views.v2',
-  viewTypeLabels: VIEW_TYPE_LABELS,
-  propertyKeys: PROPERTIES.map((p) => p.key),
-  titleKey: 'name',
-  createView: (type, name) => ({ name, type, visible: DEFAULT_VISIBLE[type], filters: [], sort: null, groupBy: null }),
-  defaultViews: () => (['table', 'gallery'] as const).map((type) => OPTIONS.createView(type, VIEW_TYPE_LABELS[type])),
-};
-const VIEW_TYPES: ViewTypeDef<IndividualViewType>[] = [
-  { type: 'table', label: VIEW_TYPE_LABELS.table, icon: Table2 },
-  { type: 'gallery', label: VIEW_TYPE_LABELS.gallery, icon: LayoutGrid },
-];
+const VIEW_ICONS = { table: Table2, gallery: LayoutGrid } as const;
 
-function individualGroups(records: IndividualRecord[], view: ViewConfig<IndividualKey, IndividualViewType>, search: string) {
-  const { applyFilters, applySearch, applySort, groupRecords } = INDIVIDUALS_SCHEMA;
+/** The saved views' options and the view types, named in the page's language. */
+function useIndividualViews() {
+  const t = useTranslations('graph.graphIndividualsDatabase.views');
+  const tCommon = useTranslations('common');
+  return useMemo(() => {
+    const labels: Record<IndividualViewType, string> = { gallery: tCommon('gallery'), table: tCommon('table') };
+    const options: DatabaseViewsOptions<IndividualKey, IndividualViewType> = {
+      // v2: Table comes first.
+      storagePrefix: 'nexus.graph.individuals.views.v2',
+      viewTypeLabels: labels,
+      propertyKeys: INDIVIDUAL_KEYS,
+      titleKey: 'name',
+      createView: (type, name) => ({ name, type, visible: DEFAULT_VISIBLE[type], filters: [], sort: null, groupBy: null }),
+      defaultViews: () => (['table', 'gallery'] as const).map((type) => options.createView(type, labels[type])),
+    };
+    const types: ViewTypeDef<IndividualViewType>[] = (['table', 'gallery'] as const).map((type) => ({ type, label: labels[type], icon: VIEW_ICONS[type] }));
+    return { options, types };
+  }, [t]);
+}
+
+function individualGroups(schema: IndividualsSchema, records: IndividualRecord[], view: ViewConfig<IndividualKey, IndividualViewType>, search: string) {
+  const { applyFilters, applySearch, applySort, groupRecords } = schema;
   return groupRecords(applySort(applySearch(applyFilters(records, view.filters, view.columnFilters), search), view.sort), view.groupBy);
 }
 
@@ -83,20 +103,24 @@ function limitGroups(groups: RecordGroup<IndividualRecord>[], limit: number) {
   });
 }
 
-function PropertyText({ record, propertyKey }: { record: IndividualRecord; propertyKey: IndividualKey }) {
+function PropertyText({ schema, record, propertyKey }: { schema: IndividualsSchema; record: IndividualRecord; propertyKey: IndividualKey }) {
+  const text = useText();
   if (propertyKey === 'bucket')
     return (
       <span className="inline-flex min-w-0 items-center gap-1.5">
         <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: record.bucket.color, borderColor: record.bucket.border }} aria-hidden />
-        <span className="truncate">{bucketName(record)}</span>
+        <span className="truncate">{bfoBucketName(record.bucket, text)}</span>
       </span>
     );
-  const text = INDIVIDUALS_SCHEMA.propertyText(record, propertyKey);
-  return <span className={text ? undefined : 'text-muted-foreground'}>{text || '—'}</span>;
+  const value = schema.propertyText(record, propertyKey);
+  return <span className={value ? undefined : 'text-muted-foreground'}>{value || '—'}</span>;
 }
 
 /** An individual as a Terms tile: its index and bucket, its class's icon, its name, its class. */
-function IndividualTile({ record, index, visible, onOpen }: { record: IndividualRecord; index: number; visible: IndividualKey[]; onOpen: () => void }) {
+function IndividualTile({ schema, record, index, visible, onOpen }: { schema: IndividualsSchema; record: IndividualRecord; index: number; visible: IndividualKey[]; onOpen: () => void }) {
+  const t = useTranslations('graph.graphIndividualsDatabase');
+  const tCommon = useTranslations('common');
+  const text = useText();
   return (
     <button
       type="button"
@@ -108,22 +132,22 @@ function IndividualTile({ record, index, visible, onOpen }: { record: Individual
     >
       <span className="ontology-dashboard-tile-index">
         {String(index + 1).padStart(2, '0')}
-        <span>{record.bucket.label}</span>
+        <span>{text(record.bucket.label)}</span>
       </span>
       <OntologyTopicIcon subject={{ id: record.classUri, name: record.classLabel || record.label, type: 'entity' }} className="ontology-dashboard-tile-icon" />
       <strong>{record.label}</strong>
       {visible
         .filter((key) => key !== 'name')
         .map((key) => {
-          const text = key === 'bucket' ? bucketName(record) : INDIVIDUALS_SCHEMA.propertyText(record, key);
-          return text ? (
-            <span key={key} className="ontology-page-tile-fact" title={`${INDIVIDUALS_SCHEMA.propertyByKey[key].label}: ${text}`}>
-              {text}
+          const value = key === 'bucket' ? bfoBucketName(record.bucket, text) : schema.propertyText(record, key);
+          return value ? (
+            <span key={key} className="ontology-page-tile-fact" title={t('factTitle', { label: schema.propertyByKey[key].label, value })}>
+              {value}
             </span>
           ) : null;
         })}
       <span className="ontology-dashboard-tile-meta">
-        {record.classLabel || 'Instance'}
+        {record.classLabel || tCommon('instance')}
         <ArrowUpRight size={12} />
       </span>
     </button>
@@ -136,9 +160,10 @@ function IndividualTile({ record, index, visible, onOpen }: { record: Individual
  * server's search, over the whole graph); `null` reads nothing.
  */
 export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: string, search: string | null = '') {
+  const text = useText();
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify([target, graphUri, attempt, search]);
-  const [state, setState] = useState<{ key: string; items: GraphIndividual[]; truncated: boolean; error: string | null; loading: boolean }>({
+  const [state, setState] = useState<{ key: string; items: GraphIndividual[]; truncated: boolean; error: Message | null; loading: boolean }>({
     key: '', items: [], truncated: false, error: null, loading: true,
   });
   useEffect(() => {
@@ -163,13 +188,13 @@ export function useGraphIndividuals(target: KnowledgeGraphTarget, graphUri: stri
       if (!controller.signal.aborted) setState({ key, items, truncated: more, error: null, loading: false });
     })().catch((error: unknown) => {
       if (!controller.signal.aborted)
-        setState({ key, items: [], truncated: false, error: error instanceof Error ? error.message : 'Could not load the instances.', loading: false });
+        setState({ key, items: [], truncated: false, error: errorText(error, msg('graph.graphIndividualsDatabase.loadFailed')), loading: false });
     });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the target, the graph and the attempt
   }, [key]);
   const current = state.key === key ? state : { key, items: [], truncated: false, error: null, loading: search !== null };
-  return { ...current, retry: () => setAttempt((value) => value + 1) };
+  return { ...current, error: current.error ? text(current.error) : null, retry: () => setAttempt((value) => value + 1) };
 }
 
 export function GraphIndividualsDatabase({
@@ -208,7 +233,12 @@ export function GraphIndividualsDatabase({
   exportName?: string;
   onOpen?: (record: IndividualRecord) => void;
 }) {
-  const views = useDatabaseViews(workspaceId, OPTIONS);
+  const t = useTranslations('graph.graphIndividualsDatabase');
+  const tc = useTranslations('common');
+  const groupLabel = useGroupLabel();
+  const schema = useIndividualsSchema();
+  const { options, types } = useIndividualViews();
+  const views = useDatabaseViews(workspaceId, options);
   // The page's URL says which type of view shows; a view picked in the bar tells it back.
   const { hydrated, activeView: current, views: saved, selectView } = views;
   useEffect(() => {
@@ -230,7 +260,7 @@ export function GraphIndividualsDatabase({
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(SHOWN);
   const view = api.activeView;
-  const shown = useMemo(() => individualGroups(records, view, search), [records, view, search]);
+  const shown = useMemo(() => individualGroups(schema, records, view, search), [schema, records, view, search]);
   const total = shown.reduce((n, group) => n + group.records.length, 0);
   const visibleGroups = useMemo(() => limitGroups(shown, limit), [shown, limit]);
   const open = onOpen ?? (() => undefined);
@@ -238,13 +268,13 @@ export function GraphIndividualsDatabase({
 
   /** The rows of the view, every one of them (not only those shown), with its columns. */
   const exportRows = (format: UsersExportFormat) => {
-    const columns = PROPERTIES.filter((property) => property.key === 'name' || view.visible.includes(property.key));
+    const columns = schema.properties.filter((property) => property.key === 'name' || view.visible.includes(property.key));
     downloadTableExport(
       columns.map((property) => property.label),
       shown.flatMap((group) => group.records).map((record) => columns.map((property) => property.values(record).join(', '))),
       format,
       `${exportName}_${new Date().toISOString().slice(0, 10)}`,
-      'Instances',
+      tc('instances'),
     );
   };
 
@@ -252,8 +282,8 @@ export function GraphIndividualsDatabase({
     <div className="ontology-page-database graph-individuals-database">
       <ViewBar
         api={api}
-        schema={INDIVIDUALS_SCHEMA}
-        viewTypes={VIEW_TYPES}
+        schema={schema}
+        viewTypes={types}
         records={records}
         search={search}
         onSearchChange={(value) => {
@@ -263,7 +293,7 @@ export function GraphIndividualsDatabase({
         }}
         actions={view.type === 'table' ? <UsersExportMenu onExport={exportRows} disabled={total === 0} iconOnly /> : undefined}
         count={total}
-        countLabel={(n) => `${n.toLocaleString()} ${n === 1 ? 'instance' : 'instances'}`}
+        countLabel={(n) => tc('instanceCount', { count: n })}
         defaultFilterProperty="class"
         groupedTypes={[]}
         iconOnly
@@ -274,38 +304,40 @@ export function GraphIndividualsDatabase({
       {truncated ? (
         <p className="text-xs text-muted-foreground" role="status">
           {searchedServer
-            ? `The instances of the whole graph whose name or IRI holds the search${records.length >= INDIVIDUALS_LIMIT ? ` (the first ${INDIVIDUALS_LIMIT.toLocaleString()})` : ''}.`
-            : `The first ${INDIVIDUALS_LIMIT.toLocaleString()} instances of this graph: the search reads all of them.`}
+            ? records.length >= INDIVIDUALS_LIMIT
+              ? t('searchedServerFirst', { count: INDIVIDUALS_LIMIT })
+              : t('searchedServer')
+            : t('truncated', { count: INDIVIDUALS_LIMIT })}
         </p>
       ) : null}
       {error ? (
         <Notice tone="error">
           {error}{' '}
           <button type="button" className="underline" onClick={onRetry}>
-            Retry
+            {tc('retry')}
           </button>
         </Notice>
       ) : (loading && records.length === 0) || !(api.hydrated || !workspaceId) ? (
-        <Loading label="Loading instances…" />
+        <Loading label={t('loading')} />
       ) : total === 0 ? (
-        <p className="ontology-dashboard-empty">{records.length ? 'No instance matches this view. Change the search or the filters.' : 'This graph holds no instances.'}</p>
+        <p className="ontology-dashboard-empty">{records.length ? t('noMatch') : t('empty')}</p>
       ) : (
         <>
           {view.type === 'gallery' ? (
             visibleGroups.map((group) => {
               const grid = (
-                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? 'Instances' : group.label}>
+                <div className="ontology-dashboard-grid" aria-label={group.key === '__all__' ? tc('instances') : groupLabel(group)}>
                   {group.records.map((record) => (
-                    <IndividualTile key={record.key} record={record} index={index++} visible={view.visible} onOpen={() => open(record)} />
+                    <IndividualTile key={record.key} schema={schema} record={record} index={index++} visible={view.visible} onOpen={() => open(record)} />
                   ))}
                 </div>
               );
               return group.key === '__all__' ? (
                 <div key={group.key}>{grid}</div>
               ) : (
-                <section className="ontology-dashboard-group" key={group.key} aria-label={group.label}>
+                <section className="ontology-dashboard-group" key={group.key} aria-label={groupLabel(group)}>
                   <h3>
-                    {group.label}
+                    {groupLabel(group)}
                     <span>{group.records.length}</span>
                   </h3>
                   {grid}
@@ -314,7 +346,7 @@ export function GraphIndividualsDatabase({
             })
           ) : (
             <DatabaseBody
-              schema={INDIVIDUALS_SCHEMA}
+              schema={schema}
               view={view}
               groups={visibleGroups}
               facetRecords={records}
@@ -322,16 +354,16 @@ export function GraphIndividualsDatabase({
               getId={(record) => record.key}
               onOpen={open}
               titleWidth="25%"
-              renderCard={(record, visible) => <IndividualTile record={record} index={0} visible={visible} onOpen={() => open(record)} />}
+              renderCard={(record, visible) => <IndividualTile schema={schema} record={record} index={0} visible={visible} onOpen={() => open(record)} />}
               renderLeading={(record) => (
                 <OntologyTopicIcon subject={{ id: record.classUri, name: record.classLabel || record.label, type: 'entity' }} className="ontology-page-row-icon" />
               )}
-              renderValue={(record, key) => <PropertyText record={record} propertyKey={key} />}
+              renderValue={(record, key) => <PropertyText schema={schema} record={record} propertyKey={key} />}
             />
           )}
           {total > limit ? (
             <button type="button" className="ontology-dashboard-more" onClick={() => setLimit(limit + SHOWN)}>
-              Show more instances ({limit} of {total})
+              {t('showMore', { shown: limit, count: total })}
             </button>
           ) : null}
         </>

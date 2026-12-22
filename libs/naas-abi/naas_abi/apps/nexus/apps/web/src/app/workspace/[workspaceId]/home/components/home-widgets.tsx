@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { UserError } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
@@ -27,7 +29,6 @@ import {
   saveHomeWidgets,
   updateWidget,
   visibleWidgets,
-  widgetKind,
   widgetSpan,
   type DeskBox,
   type HomeWidget,
@@ -115,6 +116,9 @@ export function HomeWidgets({
   const [saving, setSaving] = useState(false);
   const [configuring, setConfiguring] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('home.widgets');
+  const tc = useTranslations('common');
+  const kindLabel = (type: HomeWidget['type']) => t(`kinds.${type}.label`);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Columns of the desk, and their pitch: the cells stretch so the columns fill its width. */
   const [{ columns, pitch }, setGrid] = useState({ columns: 10, pitch: DESK_PITCH });
@@ -194,10 +198,10 @@ export function HomeWidgets({
         setSaved(await saveHomeWidgets(workspaceId, layout));
       } catch (error) {
         setSaved(before);
-        toast({ tone: 'error', title: 'Widget not saved', detail: error instanceof Error ? error.message : undefined });
+        toast({ tone: 'error', title: t('notSaved'), detail: error instanceof UserError ? error.text : error instanceof Error ? error.message : undefined });
       }
     },
-    [saved, withCells, workspaceId],
+    [saved, withCells, workspaceId, t],
   );
 
   const apply = useCallback(
@@ -219,11 +223,11 @@ export function HomeWidgets({
       setSaved(await saveHomeWidgets(workspaceId, withCells(draft)));
       onEditingChange(false);
     } catch (error) {
-      toast({ tone: 'error', title: 'Widgets not saved', detail: error instanceof Error ? error.message : undefined });
+      toast({ tone: 'error', title: t('allNotSaved'), detail: error instanceof UserError ? error.text : error instanceof Error ? error.message : undefined });
     } finally {
       setSaving(false);
     }
-  }, [draft, onEditingChange, withCells, workspaceId]);
+  }, [draft, onEditingChange, withCells, workspaceId, t]);
 
   const add = (type: HomeWidget['type']) => {
     const kind = kinds.find((k) => k.type === type);
@@ -325,11 +329,9 @@ export function HomeWidgets({
 
   const askRemove = async (widget: HomeWidget) => {
     const ok = await confirm({
-      title: `Remove the ${widgetKind(widget.type)?.label.toLowerCase() ?? 'widget'} widget?`,
-      description: editing
-        ? 'It leaves the desk when you click Done.'
-        : 'It leaves the Home of everyone in this workspace.',
-      confirmLabel: 'Remove',
+      title: t('removeTitle', { kind: kindLabel(widget.type).toLowerCase() }),
+      description: editing ? t('removeWhenDone') : t('removeForEveryone'),
+      confirmLabel: tc('remove'),
     });
     if (ok) apply((widgets) => removeWidget(widgets, widget.id));
   };
@@ -351,8 +353,8 @@ export function HomeWidgets({
       >
         <button
           type="button"
-          aria-label={`Edit ${widgetKind(widget.type)?.label}`}
-          title="Edit"
+          aria-label={t('editKind', { kind: kindLabel(widget.type) })}
+          title={tc('edit')}
           data-testid={`home-widget-edit-${widget.id}`}
           onClick={() => setConfiguring(widget.id)}
           className={squareButton}
@@ -361,8 +363,8 @@ export function HomeWidgets({
         </button>
         <button
           type="button"
-          aria-label={`Remove ${widgetKind(widget.type)?.label}`}
-          title="Remove"
+          aria-label={t('removeKind', { kind: kindLabel(widget.type) })}
+          title={tc('remove')}
           data-testid={`home-widget-remove-${widget.id}`}
           onClick={() => void askRemove(widget)}
           className={cn(squareButton, 'hover:bg-red-600/90')}
@@ -386,7 +388,7 @@ export function HomeWidgets({
 
   const gallery = editing ? (
     <section
-      aria-label="Widget gallery"
+      aria-label={t('gallery')}
       data-testid="home-widgets-gallery"
       className={cn(
         'bg-black/55 p-3 text-white shadow-2xl backdrop-blur-xl',
@@ -394,13 +396,13 @@ export function HomeWidgets({
       )}
     >
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">Add a widget</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">{t('addOne')}</span>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={cancel} disabled={saving}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button size="sm" onClick={() => void done()} disabled={saving} data-testid="home-widgets-done">
-            {saving ? 'Saving…' : 'Done'}
+            {saving ? tc('saving') : tc('done')}
           </Button>
         </div>
       </div>
@@ -416,8 +418,8 @@ export function HomeWidgets({
             >
               <Plus size={14} className="mt-0.5 shrink-0 text-white/70" />
               <span className="min-w-0">
-                <span className="block text-[13px] font-medium">{kind.label}</span>
-                <span className="block truncate text-[12px] text-white/65">{kind.description}</span>
+                <span className="block text-[13px] font-medium">{kindLabel(kind.type)}</span>
+                <span className="block truncate text-[12px] text-white/65">{t(`kinds.${kind.type}.description`)}</span>
               </span>
             </button>
           </li>
@@ -442,7 +444,7 @@ export function HomeWidgets({
         data-testid="home-widgets-add"
         data-desk-corner
       >
-        <Plus size={14} /> Add widgets
+        <Plus size={14} /> {t('add')}
       </button>
     ) : null;
 
@@ -515,7 +517,7 @@ export function HomeWidgets({
               }}
             />
           )}
-          <div aria-label="Widgets" data-testid="home-widgets">
+          <div aria-label={t('label')} data-testid="home-widgets">
             {placed.map((widget) => {
               const { w, h } = widgetSpan(widget.size);
               const dragging = drag?.id === widget.id;
@@ -540,7 +542,7 @@ export function HomeWidgets({
                     }
                   }}
                   onKeyDown={(event) => onKey(event, widget)}
-                  aria-label={canEdit ? `${widgetKind(widget.type)?.label}: drag it, or Alt and the arrow keys` : undefined}
+                  aria-label={canEdit ? t('dragHint', { kind: kindLabel(widget.type) }) : undefined}
                   className={cn(
                     cardClass,
                     'absolute',

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import {
   LayoutGrid, ArrowLeft, ExternalLink, Info, KeyRound, Copy, Check, Tag, Search, ChevronRight,
 } from 'lucide-react';
@@ -19,7 +20,7 @@ import {
   type AppInfo, type AppRecord,
 } from '@/app/workspace/[workspaceId]/apps/components/types';
 import {
-  APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetLabel, appsFacetOptions,
+  APPS_FACET_KEYS, APPS_SIDEBAR_LAYOUTS, APPS_SIDEBAR_LAYOUT_KEY, appsFacetOptions,
   filterByFacets, groupAppsByModule, matchesAppsSearch, parseAppsFacets, parseAppsSidebarLayout,
   toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey, type AppsSidebarLayout,
 } from '@/app/workspace/[workspaceId]/apps/lib/apps-facets';
@@ -33,6 +34,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 function CopyButton({ value, secret }: { value: string; secret?: boolean }) {
+  const t = useTranslations('shell.sidebar.apps');
   const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const handleCopy = () => {
@@ -48,7 +50,7 @@ function CopyButton({ value, secret }: { value: string; secret?: boolean }) {
       </span>
       {secret && (
         <button onClick={() => setRevealed(v => !v)} className="text-xs text-muted-foreground hover:text-foreground px-1">
-          {revealed ? 'hide' : 'show'}
+          {revealed ? t('conceal') : t('reveal')}
         </button>
       )}
       <button onClick={handleCopy} className="p-0.5 text-muted-foreground hover:text-foreground">
@@ -69,6 +71,8 @@ function MetaRow({ label, value }: { label: string; value: string }) {
 
 /** Metadata for one app. Only rendered when the user explicitly asks for it. */
 function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void }) {
+  const t = useTranslations('shell.sidebar.apps');
+  const tc = useTranslations('common');
   return (
     <div className="flex flex-col h-full overflow-y-auto">
       <button
@@ -76,7 +80,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         className="flex items-center gap-1.5 px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground transition-colors border-b border-border/50"
       >
         <ArrowLeft size={12} />
-        <span>All apps</span>
+        <span>{t('allApps')}</span>
       </button>
 
       {/* Avatar + name */}
@@ -98,7 +102,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         {mod.description && (
           <div className="space-y-1">
             <p className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <Info size={10} /> About
+              <Info size={10} /> {t('about')}
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">{mod.description}</p>
           </div>
@@ -108,17 +112,17 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         {(mod.demo_login || mod.demo_password) && (
           <div className="border border-workspace-accent/20 bg-workspace-accent/5 p-2.5 space-y-2 rounded">
             <p className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-workspace-accent">
-              <KeyRound size={10} /> Demo access
+              <KeyRound size={10} /> {t('demoAccess')}
             </p>
             {mod.demo_login && (
               <div className="space-y-0.5">
-                <p className="text-xs text-muted-foreground">Login</p>
+                <p className="text-xs text-muted-foreground">{t('login')}</p>
                 <CopyButton value={mod.demo_login} />
               </div>
             )}
             {mod.demo_password && (
               <div className="space-y-0.5">
-                <p className="text-xs text-muted-foreground">Password</p>
+                <p className="text-xs text-muted-foreground">{t('password')}</p>
                 <CopyButton value={mod.demo_password} secret />
               </div>
             )}
@@ -126,18 +130,18 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         )}
 
         {/* Meta */}
-        {mod.module_name && <MetaRow label="Module" value={mod.module_name} />}
-        {mod.maintainer && <MetaRow label="Maintainer" value={mod.maintainer} />}
-        {mod.author && <MetaRow label="Author" value={mod.author} />}
-        {mod.tier && <MetaRow label="Tier" value={mod.tier} />}
-        {mod.version && <MetaRow label="Version" value={mod.version} />}
-        {mod.license && <MetaRow label="License" value={mod.license} />}
+        {mod.module_name && <MetaRow label={tc('module')} value={mod.module_name} />}
+        {mod.maintainer && <MetaRow label={t('meta.maintainer')} value={mod.maintainer} />}
+        {mod.author && <MetaRow label={t('meta.author')} value={mod.author} />}
+        {mod.tier && <MetaRow label={tc('tier')} value={mod.tier} />}
+        {mod.version && <MetaRow label={tc('version')} value={mod.version} />}
+        {mod.license && <MetaRow label={tc('license')} value={mod.license} />}
         {mod.keywords && mod.keywords.length > 0 && (
-          <MetaRow label="Keywords" value={mod.keywords.join(', ')} />
+          <MetaRow label={t('meta.keywords')} value={mod.keywords.join(', ')} />
         )}
         {mod.module_path && (
           <div className="space-y-0.5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Module path</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('meta.modulePath')}</p>
             <p className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
           </div>
         )}
@@ -150,7 +154,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
             rel="noopener noreferrer"
             className="flex w-full items-center justify-center gap-1.5 py-2 text-xs font-semibold bg-workspace-accent text-white hover:bg-workspace-accent/90 transition-colors rounded"
           >
-            <ExternalLink size={12} /> Open in new tab
+            <ExternalLink size={12} /> {tc('openInNewTab')}
           </a>
         )}
       </div>
@@ -159,6 +163,9 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
 }
 
 export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const t = useTranslations('shell.sidebar.apps');
+  const tCommon = useTranslations('common');
+  const tApps = useTranslations('apps.facets');
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const openAppModule = useWorkspaceStore((s) => s.openAppModule);
   const setOpenAppModule = useWorkspaceStore((s) => s.setOpenAppModule);
@@ -244,7 +251,10 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     [apps, tenant.apps],
   );
 
-  const facetOptions = useMemo(() => appsFacetOptions(records, facets), [records, facets]);
+  const facetOptions = useMemo(
+    () => appsFacetOptions(records, facets, (count) => tApps('appCount', { count })),
+    [records, facets, tApps],
+  );
   const shown = useMemo(
     () => filterByFacets(records, facets).filter((record) => matchesAppsSearch(record, query)),
     [records, facets, query],
@@ -301,7 +311,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
         </Link>
         <button
           onClick={() => openDetail(record)}
-          title="App details"
+          title={t('appDetails')}
           className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100"
         >
           <Info size={12} />
@@ -310,7 +320,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     );
   };
   const appLinks = (detailOnly ? shown : records).map(renderLink);
-  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown) : [];
+  const moduleGroups = detailOnly && layout === 'modules' ? groupAppsByModule(shown, tApps('external')) : [];
 
   // In detailOnly mode (SectionPanel), show the full dual-mode panel
   if (detailOnly) {
@@ -337,7 +347,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
           className="shell-sidebar-home"
         >
           <LayoutGrid size={14} aria-hidden="true" />
-          <span>All apps</span>
+          <span>{t('allApps')}</span>
         </Link>
         <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
           <div className="search-picker-stack">
@@ -350,24 +360,30 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
                 onClear={() => setFacet(key, [])}
                 loading={false}
                 error={null}
-                label={appsFacetLabel(key, facets[key], facetOptions[key])}
-                allLabel={key === 'category' ? 'All categories' : 'All modules'}
-                noun={key === 'category' ? 'categories' : 'modules'}
+                label={
+                  facets[key].length === 0
+                    ? t(`facets.${key}.all`)
+                    : facets[key].length > 1
+                      ? t(`facets.${key}.count`, { count: facets[key].length })
+                      : (facetOptions[key].find((o) => o.value === facets[key][0])?.label ?? facets[key][0])
+                }
+                allLabel={t(`facets.${key}.all`)}
+                noun={t(`facets.${key}.noun`)}
               />
             ))}
           </div>
           <label className="relative block">
             <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
             <input
-              aria-label="Search apps"
-              placeholder="Search apps…"
+              aria-label={t('searchLabel')}
+              placeholder={t('searchPlaceholder')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
             />
           </label>
-          <div className="flex flex-wrap gap-1" aria-label="Sidebar view">
-            {APPS_SIDEBAR_LAYOUTS.map(({ value, label }) => (
+          <div className="flex flex-wrap gap-1" aria-label={t('sidebarView')}>
+            {APPS_SIDEBAR_LAYOUTS.map(({ value }) => (
               <button
                 key={value}
                 type="button"
@@ -378,13 +394,13 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   layout === value ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:bg-muted',
                 )}
               >
-                {label}
+                {t(`layouts.${value}`)}
               </button>
             ))}
           </div>
         </div>
         {shown.length === 0 && records.length > 0 && (
-          <p className="px-3 py-1 text-xs text-muted-foreground">No matching apps.</p>
+          <p className="px-3 py-1 text-xs text-muted-foreground">{t('noMatches')}</p>
         )}
         {layout === 'modules'
           ? moduleGroups.map((group) => {
@@ -417,8 +433,8 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     <CollapsibleSection
       id="apps"
       icon={<LayoutGrid size={18} />}
-      label="Apps"
-      description="Web apps from your installed modules"
+      label={tCommon('apps')}
+      description={t('description')}
       href={basePath}
       collapsed={collapsed}
     >

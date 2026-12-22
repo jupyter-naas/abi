@@ -1,6 +1,9 @@
 'use client';
 
 import { Building2, Folder, HardDrive, Server, User, Users } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { ALL_VIEWS, viewLabel } from '../lib/drive-label';
 import type { FileViewSource } from '../lib/drive-label';
 import './files-components.css';
 
@@ -29,15 +32,18 @@ export function FilesViewsRoot({
   loading: boolean;
   onOpen: (source: FileViewSource) => void;
 }) {
+  const t = useTranslations('files.viewsRoot');
+  const tc = useTranslations('common');
+  const text = useText();
   if (folders.length === 0) {
     return (
       <p className="files-views-root-empty" role="status">
-        {loading ? 'Loading…' : 'No view of the files is open to you here.'}
+        {loading ? tc('loading') : t('empty')}
       </p>
     );
   }
   return (
-    <ul className="files-views-root" aria-label="All Views" data-testid="files-views-root">
+    <ul className="files-views-root" aria-label={text(viewLabel(ALL_VIEWS))} data-testid="files-views-root">
       {folders.map((folder) => (
         <li key={folder.source}>
           <button
@@ -48,7 +54,7 @@ export function FilesViewsRoot({
           >
             <Folder size={18} className="files-views-root-folder" aria-hidden />
             <FileViewIcon source={folder.source} size={14} className="files-views-root-icon" />
-            <span className="files-views-root-label">{folder.label}</span>
+            <span className="files-views-root-label">{text(viewLabel(folder.source))}</span>
           </button>
         </li>
       ))}

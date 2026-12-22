@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useTranslations } from 'next-intl';
 import { Save, RotateCcw, Check, AlertCircle } from 'lucide-react';
 import { useIntegrationsStore, type ProviderConfig } from '@/stores/integrations';
 
@@ -75,6 +76,8 @@ function yamlToProviders(yaml: string): ProviderConfig[] | null {
 }
 
 export function YamlEditor() {
+  const t = useTranslations('settings.workspace.shared.yamlEditor');
+  const tc = useTranslations('common');
   const { providers } = useIntegrationsStore();
   const [content, setContent] = useState('');
   const [saved, setSaved] = useState(false);
@@ -92,7 +95,7 @@ export function YamlEditor() {
       setError(null);
       setTimeout(() => setSaved(false), 2000);
     } else {
-      setError('Invalid YAML format');
+      setError(t('invalid'));
     }
   };
 
@@ -105,7 +108,7 @@ export function YamlEditor() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">
-          Edit provider configuration as YAML. For full editing, use the Lab module.
+          {t('intro')}
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -113,14 +116,14 @@ export function YamlEditor() {
             className="flex items-center gap-2 px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary"
           >
             <RotateCcw size={14} />
-            Reset
+            {tc('reset')}
           </button>
           <button
             onClick={handleSave}
             className="flex items-center gap-2 bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             {saved ? <Check size={14} /> : <Save size={14} />}
-            {saved ? 'Saved!' : 'Save'}
+            {saved ? tc('savedBang') : tc('save')}
           </button>
         </div>
       </div>
@@ -142,7 +145,7 @@ export function YamlEditor() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Note: API keys are partially hidden for security. Edit individual models in table view to update keys.
+        {t('note')}
       </p>
     </div>
   );

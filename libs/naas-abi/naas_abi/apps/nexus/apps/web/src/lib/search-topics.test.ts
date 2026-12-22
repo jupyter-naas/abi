@@ -1,5 +1,7 @@
 import { test } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
 import assert from 'node:assert/strict';
+import { formatter } from '@/i18n/format';
 import {
   formatPeriod, initials, readSearchRoute, resolveScope, safeImage, searchHref,
 } from './search-topics';
@@ -46,9 +48,14 @@ test('only loadable images are rendered', () => {
 });
 
 test('periods and initials', () => {
-  assert.equal(formatPeriod('2019-10-01', null), 'Oct 2019 – present');
-  assert.equal(formatPeriod('2019-10-01', '2022-12-31'), 'Oct 2019 – Dec 2022');
-  assert.equal(formatPeriod(null, null), null);
+  const t = testTranslator('en', 'search.period');
+  const format = formatter('en');
+  assert.equal(formatPeriod('2019-10-01', null, format, t), 'Oct 2019 – present');
+  assert.equal(formatPeriod('2019-10-01', '2022-12-31', format, t), 'Oct 2019 – Dec 2022');
+  assert.equal(formatPeriod(null, '2022-12-31', format, t), 'until Dec 2022');
+  assert.equal(formatPeriod(null, null, format, t), null);
+  const tFr = testTranslator('fr', 'search.period');
+  assert.equal(formatPeriod('2019-10-01', null, formatter('fr'), tFr), 'oct. 2019 – aujourd’hui');
   assert.equal(initials('Alice  Dupont'), 'AD');
   assert.equal(initials(''), '?');
 });

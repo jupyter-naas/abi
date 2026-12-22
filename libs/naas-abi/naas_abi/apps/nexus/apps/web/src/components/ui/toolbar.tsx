@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button, type ButtonProps } from './button';
@@ -54,6 +55,8 @@ export interface ToolbarItem {
   menu?: MenuEntry[];
   /** Pushes it, and the items after it, to the row's end. */
   end?: boolean;
+  /** Takes the room the row has left (an open search field). Folding counts its CSS min-width. */
+  grow?: boolean;
 }
 
 /** The ⋯ button's width before it was ever drawn: an icon button. */
@@ -89,7 +92,7 @@ export function foldItems(widths: number[], foldable: boolean[], room: number, g
 export function ToolbarItems({
   items,
   collapseOnPhone = false,
-  label = 'More',
+  label,
   more,
   className,
   testId,
@@ -104,13 +107,15 @@ export function ToolbarItems({
   /** Names the row; the ⋯ button is `${testId}-more`. */
   testId?: string;
 }) {
+  const t = useTranslations('common');
+  const moreLabel = label ?? t('more');
   const rootRef = useRef<HTMLDivElement>(null);
   // Last drawn width of each item and of the ⋯ button: a folded item has none to read.
   const widths = useRef(new Map<string, number>());
   const moreWidth = useRef(MORE_WIDTH);
   const [fitFolded, setFitFolded] = useState<ReadonlySet<string>>(() => new Set());
   // What to measure: the items' ids, and which of them may fold (the open tab may not).
-  const ids = items.map((item) => item.id).join('|');
+  const ids = items.map((item) => (item.grow ? `${item.id}+` : item.id)).join('|');
   const foldableIds = items.filter((item) => item.menu).map((item) => item.id).join('|');
   const measureRef = useRef(() => {});
 
@@ -123,7 +128,12 @@ export function ToolbarItems({
       for (const element of root.querySelectorAll<HTMLElement>(':scope > [data-toolbar-item]')) {
         const id = element.dataset.toolbarItem ?? '';
         shown.push(id);
-        if (element.dataset.folded === undefined) widths.current.set(id, element.getBoundingClientRect().width);
+        if (element.dataset.folded !== undefined) continue;
+        // A growing item is as wide as the room it is given: it needs only its min-width.
+        const width = element.dataset.grow === undefined
+          ? element.getBoundingClientRect().width
+          : parseFloat(getComputedStyle(element).minWidth) || 0;
+        widths.current.set(id, width);
       }
       const drawn = root.querySelector<HTMLElement>(':scope > [data-toolbar-more]')?.getBoundingClientRect().width;
       if (drawn) moreWidth.current = drawn;
@@ -165,9 +175,10 @@ export function ToolbarItems({
           key={item.id}
           data-toolbar-item={item.id}
           data-folded={isFolded(item) ? '' : undefined}
+          data-grow={item.grow ? '' : undefined}
           // A class, not `hidden`: the attribute loses to `flex` in the cascade.
           className={cn(
-            isFolded(item) ? 'hidden' : 'flex shrink-0 items-center',
+            isFolded(item) ? 'hidden' : item.grow ? 'flex min-w-40 flex-1 items-center' : 'flex shrink-0 items-center',
             collapseOnPhone && item.menu && 'phone:hidden',
             index === firstEnd && 'ml-auto',
           )}
@@ -189,7 +200,7 @@ export function ToolbarItems({
             items={menu}
             testId={testId ? `${testId}-more` : undefined}
             trigger={
-              <Button variant="ghost" {...more} size="icon" aria-label={label} title={label}>
+              <Button variant="ghost" {...more} size="icon" aria-label={moreLabel} title={moreLabel}>
                 <MoreHorizontal size={16} />
               </Button>
             }

@@ -14,18 +14,29 @@
  * Its ontology files (`ontologies`) are switched here (`PUT /offer/ontologies`) as in Settings ›
  * Ontologies: an organization's admins add one, a workspace admin may take one back.
  */
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, type Message } from '@/i18n/message';
 import { targetApiPath } from './target';
 import { authFetch } from '@/stores/auth';
 
 export type OfferKind = 'agents' | 'apps' | 'workflows' | 'pipelines' | 'jobs';
 
-export const OFFER_KINDS: { kind: OfferKind; label: string; type: string }[] = [
-  { kind: 'agents', label: 'Agents', type: 'agent' },
-  { kind: 'apps', label: 'Apps', type: 'app' },
-  { kind: 'workflows', label: 'Workflows', type: 'workflow' },
-  { kind: 'pipelines', label: 'Pipelines', type: 'pipeline' },
-  { kind: 'jobs', label: 'Jobs', type: 'job' },
+/** The kinds, in order, and the resource type each lists (`agent`, `app`…). A kind's name is
+ *  `useOfferKindLabel()`'s. */
+export const OFFER_KINDS: { kind: OfferKind; type: string }[] = [
+  { kind: 'agents', type: 'agent' },
+  { kind: 'apps', type: 'app' },
+  { kind: 'workflows', type: 'workflow' },
+  { kind: 'pipelines', type: 'pipeline' },
+  { kind: 'jobs', type: 'job' },
 ];
+
+/** A kind's name in the page's language (`access.workspaceOffer.kinds`). */
+export function useOfferKindLabel(): (kind: OfferKind) => string {
+  const t = useTranslations('access.workspaceOffer.kinds');
+  return useMemo(() => (kind: OfferKind) => t(kind), [t]);
+}
 
 /** The item name that offers a module whole. */
 export const WHOLE_MODULE = '*';
@@ -158,19 +169,17 @@ export type GraphsSummary = {
   allow_create: boolean;
 };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** The Graphs part in words, one line each. */
-export function graphsSummaryLines(graphs: GraphsSummary): string[] {
+/** The Graphs part in words, one message each. */
+export function graphsSummaryLines(graphs: GraphsSummary): Message[] {
   const lines = [
     graphs.read === 0
-      ? 'No graph of another workspace or of the platform is given.'
-      : `${plural(graphs.read, 'graph', 'graphs')} given to read, ${graphs.write} of them to write.`,
+      ? msg('access.workspaceOffer.graphs.none')
+      : msg('access.workspaceOffer.graphs.given', { read: graphs.read, write: graphs.write }),
   ];
-  if (graphs.read_all) lines.push('Every graph of its organization is read, the ones made later too.');
-  if (graphs.read_all && graphs.write_all) lines.push('Every graph of its organization is written too.');
-  if (!graphs.include_owned) lines.push('Its own graphs are excluded.');
-  if (!graphs.allow_create) lines.push('Creating graphs is closed.');
+  if (graphs.read_all) lines.push(msg('access.workspaceOffer.graphs.readAll'));
+  if (graphs.read_all && graphs.write_all) lines.push(msg('access.workspaceOffer.graphs.writeAll'));
+  if (!graphs.include_owned) lines.push(msg('access.workspaceOffer.graphs.ownExcluded'));
+  if (!graphs.allow_create) lines.push(msg('access.workspaceOffer.graphs.createClosed'));
   return lines;
 }
 
@@ -193,19 +202,19 @@ export type MapsKindSummary = {
 /** The Maps part: the platform's feeds and basemaps it uses, and those shared with it. */
 export type MapsSummary = { feeds: MapsKindSummary; basemaps: MapsKindSummary };
 
-function mapsKindLines(kind: MapsKindSummary, one: string, many: string): string[] {
-  const lines: string[] = [];
-  if (kind.every) lines.push(`Every ${one} of the platform, the ones added later too.`);
-  else if (kind.named > 0) lines.push(`${plural(kind.named, one, many)} of the platform.`);
-  else lines.push(`No ${one} of the platform.`);
-  if (kind.every && kind.closed > 0) lines.push(`${plural(kind.closed, one, many)} of the platform not used here.`);
-  if (kind.shared > 0) lines.push(`${plural(kind.shared, one, many)} shared by other workspaces.`);
+function mapsKindLines(kind: MapsKindSummary, of: 'feeds' | 'basemaps'): Message[] {
+  const lines: Message[] = [];
+  if (kind.every) lines.push(msg(`access.workspaceOffer.maps.${of}.every`));
+  else if (kind.named > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.named`, { count: kind.named }));
+  else lines.push(msg(`access.workspaceOffer.maps.${of}.none`));
+  if (kind.every && kind.closed > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.closed`, { count: kind.closed }));
+  if (kind.shared > 0) lines.push(msg(`access.workspaceOffer.maps.${of}.shared`, { count: kind.shared }));
   return lines;
 }
 
-/** The Maps part in words, one line each: its feeds, then its basemaps. */
-export function mapsSummaryLines(maps: MapsSummary): string[] {
-  return [...mapsKindLines(maps.feeds, 'map feed', 'map feeds'), ...mapsKindLines(maps.basemaps, 'basemap', 'basemaps')];
+/** The Maps part in words, one message each: its feeds, then its basemaps. */
+export function mapsSummaryLines(maps: MapsSummary): Message[] {
+  return [...mapsKindLines(maps.feeds, 'feeds'), ...mapsKindLines(maps.basemaps, 'basemaps')];
 }
 
 /** Where the Maps part is changed (Settings › Maps, each item's Access). */
@@ -246,7 +255,17 @@ export class OfferError extends Error {
 
 type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
-async function failure(response: Response, fallback: string): Promise<OfferError> {
+/** A refusal with no words of its own: a message of the catalog (a `UserError`), with its status. */
+class OfferRefusal extends UserError {
+  readonly status: number;
+
+  constructor(text: Message, status: number) {
+    super(text);
+    this.status = status;
+  }
+}
+
+async function failure(response: Response, fallback: Message): Promise<OfferError | OfferRefusal> {
   let detail = '';
   try {
     const raw = (await response.json())?.detail;
@@ -255,8 +274,8 @@ async function failure(response: Response, fallback: string): Promise<OfferError
   } catch {
     // no JSON body
   }
-  if (!detail && response.status === 403) detail = 'You may not change what this workspace offers.';
-  return new OfferError(detail || fallback, response.status);
+  if (detail) return new OfferError(detail, response.status);
+  return new OfferRefusal(response.status === 403 ? msg('access.offer.apiErrors.forbidden') : fallback, response.status);
 }
 
 export function createOfferApi(fetcher: Fetcher = authFetch) {
@@ -267,7 +286,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
   return {
     read: async (workspaceId: string, policyId?: string | null): Promise<OfferState> => {
       const response = await fetcher(`${path(workspaceId)}${of(policyId)}`);
-      if (!response.ok) throw await failure(response, `Could not read the workspace's offer (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.read', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** One write of "<W> access": every change or none (403, 422 name why). */
@@ -277,7 +296,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the offer (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.save', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Offer or stop offering sources of the search, in one write of "<W> access" (or `policyId`). */
@@ -291,7 +310,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the search sources (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveSearchSources', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** The chat models the workspace uses (`['*']`: every one) and its default model (`policyId`:
@@ -307,7 +326,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ models, default: defaultModel }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the models (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveModels', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Give (or stop giving) files outside the workspace, in one write of "<W> access" (or `policyId`). */
@@ -321,7 +340,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(changes),
       });
-      if (!response.ok) throw await failure(response, `Could not save the files (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveFiles', { status: response.status }));
       return (await response.json()) as OfferState;
     },
     /** Offer or stop offering ontology files (`{row id: offered}`), in one write of "<W> access"
@@ -332,7 +351,7 @@ export function createOfferApi(fetcher: Fetcher = authFetch) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes }),
       });
-      if (!response.ok) throw await failure(response, `Could not save the ontologies (HTTP ${response.status}).`);
+      if (!response.ok) throw await failure(response, msg('access.offer.apiErrors.saveOntologies', { status: response.status }));
       return (await response.json()) as OfferState;
     },
   };

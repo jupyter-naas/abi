@@ -142,6 +142,9 @@ export interface LayoutEntry extends MapsDataset {
   ownIcon?: boolean;
 }
 
+/** Kinds of layer that get a description of their kind when they have none of their own. */
+export type FallbackDescriptionKind = 'stored' | 'feed' | 'workspace' | 'imported';
+
 export function buildLayoutEntries(
   builtins: MapsDataset[],
   graphLayers: (MapsDataset & { graphUri: string })[],
@@ -155,9 +158,12 @@ export function buildLayoutEntries(
     feedLayers?: readonly WorkspaceFeedLayer[];
     /** Object URLs of stored feed logos (`logo_path`), by feed id, once loaded. */
     logoUrls?: Readonly<Record<string, string>>;
+    /** The description of a layer that has none, by its kind, in the page's language. */
+    kindDescription?: (kind: FallbackDescriptionKind) => string;
   } = {},
 ): LayoutEntry[] {
   const colors = _options.colors ?? {};
+  const kindDescription = _options.kindDescription ?? (() => '');
   const taken = new Set<string>([ALL_LAYERS_ID]);
   const entries: LayoutEntry[] = [];
   const add = (entry: LayoutEntry) => {
@@ -205,7 +211,7 @@ export function buildLayoutEntries(
       description:
         layer.description
         || feed.description
-        || (stored ? 'Stored layer' : apiFeed ? 'Feed layer' : 'Workspace layer (SPARQL)'),
+        || kindDescription(stored ? 'stored' : apiFeed ? 'feed' : 'workspace'),
       icon: layer.icon || feed.icon || 'MapPin',
       group: layoutGroup(feed),
       order: layer.order,
@@ -231,7 +237,7 @@ export function buildLayoutEntries(
     add({
       id: layer.id,
       title: layer.title,
-      description: layer.description || 'Imported GeoJSON (this browser)',
+      description: layer.description || kindDescription('imported'),
       icon: layer.icon || 'Layers',
       group: layer.group.trim() || DEFAULT_LAYER_GROUP,
       order: layer.order,

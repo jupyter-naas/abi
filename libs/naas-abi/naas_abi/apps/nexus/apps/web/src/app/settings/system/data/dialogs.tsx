@@ -3,6 +3,8 @@
 /** Destructive confirmation and the value editor (create or replace), on the kit's dialog. */
 import { useState, type KeyboardEvent } from 'react';
 import { AlertTriangle, Eye, EyeOff, FileUp, Pencil, Plus, Trash2, UploadCloud } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -30,16 +32,28 @@ function ErrorLine({ failure }: { failure: Failure | null }) {
 
 const invalid = (bad: boolean) => (bad ? { 'aria-invalid': true, className: 'border-destructive' } : {});
 
-function ConfirmInput({ id, verb, value, onChange }: { id: string; verb: string; value: string; onChange: (value: string) => void }) {
+function ConfirmInput({
+  id,
+  action,
+  value,
+  onChange,
+}: {
+  id: string;
+  /** What typing the id confirms: deleting or evicting the entry, or replacing its value. */
+  action: 'delete' | 'evict' | 'replace';
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const t = useTranslations('settings.platform.system.data.dialogs');
   return (
-    <Field label={<>Type <code className="font-mono">{id}</code> to {verb}</>}>
+    <Field label={t.rich('typeToConfirm', { action, id: () => <code className="font-mono">{id}</code> })}>
       <Input
         {...invalid(Boolean(value) && !confirmed(value, id))}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         autoComplete="off"
         spellCheck={false}
-        aria-label="Type the id to confirm"
+        aria-label={t('typeIdLabel')}
         data-autofocus
       />
     </Field>
@@ -49,18 +63,22 @@ function ConfirmInput({ id, verb, value, onChange }: { id: string; verb: string;
 export function DeleteDialog({
   entry,
   noun,
-  verb = 'Delete',
+  verb: verbProp = 'delete',
   warning,
   onConfirm,
   onClose,
 }: {
   entry: ResourceEntry;
   noun: string;
+  /** ``evict`` (or the former ``Evict``) evicts; anything else deletes. */
   verb?: string;
   warning?: string;
   onConfirm: (typed: string) => Promise<Failure | null>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.dialogs');
+  const tc = useTranslations('common');
+  const verb = verbProp.toLowerCase() === 'evict' ? 'evict' : 'delete';
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -74,7 +92,7 @@ export function DeleteDialog({
   };
   return (
     <Dialog
-      title={`${verb} ${noun}`}
+      title={t('deleteTitle', { verb, noun })}
       description={entry.name}
       icon={<Trash2 size={18} />}
       tone="danger"
@@ -83,23 +101,23 @@ export function DeleteDialog({
       footer={
         <>
           <span className="data-modal-hint">
-            Recorded in the audit log · <Kbd>⌘</Kbd>
+            {t('recorded')} · <Kbd>⌘</Kbd>
             <Kbd>↵</Kbd>
           </span>
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button variant="destructive" disabled={!ready} onClick={submit}>
             {busy ? <Spinner size={14} /> : null}
-            {busy ? `${verb === 'Delete' ? 'Deleting' : `${verb}ing`}…` : `${verb} ${noun}`}
+            {busy ? t('deleting', { verb }) : t('deleteTitle', { verb, noun })}
           </Button>
         </>
       }
     >
-      <p className="text-muted-foreground">{warning ? `${warning} This cannot be undone.` : 'This cannot be undone.'}</p>
+      <p className="text-muted-foreground">{warning ? t('warningUndone', { warning }) : t('undone')}</p>
       <div className="data-id-box">
         <code className="data-mono">{entry.id}</code>
-        <CopyButton value={entry.id} label="Copy id" />
+        <CopyButton value={entry.id} label={t('copyId')} />
       </div>
       <form
         onSubmit={(e) => {
@@ -107,7 +125,7 @@ export function DeleteDialog({
           void submit();
         }}
       >
-        <ConfirmInput id={entry.id} verb={`${verb.toLowerCase()} it`} value={typed} onChange={setTyped} />
+        <ConfirmInput id={entry.id} action={verb} value={typed} onChange={setTyped} />
       </form>
       <ErrorLine failure={failure} />
     </Dialog>
@@ -143,10 +161,13 @@ export function EditorDialog({
   ) => Promise<Result<ResourceEntry>>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.dialogs');
+  const tc = useTranslations('common');
+  const text = useText();
   const editing = request.mode === 'edit';
   const spec = view.editor ?? { language: () => 'plaintext' };
   const [name, setName] = useState('');
-  const [text, setText] = useState(request.initial);
+  const [value, setValue] = useState(request.initial);
   const [file, setFile] = useState<File | null>(null);
   const [tab, setTab] = useState<'write' | 'upload'>('write');
   const [typed, setTyped] = useState('');
@@ -161,7 +182,7 @@ export function EditorDialog({
   const id = editing ? (request.entry?.id ?? '') : childId(request.parent, name || (file?.name ?? ''));
   const language = spec.language(id || name, request.entry);
   const nameError = !editing && name ? (spec.validateName?.(name) ?? null) : null;
-  const valueError = tab === 'write' && text ? (spec.validate?.(text) ?? null) : null;
+  const valueError = tab === 'write' && value ? (spec.validate?.(value) ?? null) : null;
   const hasName = editing || Boolean(name.trim() || (tab === 'upload' && file));
   const asksExpiry = expiry && !editing;
   const ttl = asksExpiry ? ttlSeconds(ttlAmount, ttlUnit) : undefined;
@@ -178,7 +199,7 @@ export function EditorDialog({
     if (!ready) return;
     setBusy(true);
     setFailure(null);
-    const body: Blob | string = tab === 'upload' && file ? file : text;
+    const body: Blob | string = tab === 'upload' && file ? file : value;
     const options = asksExpiry ? (ttl ? { ttlSeconds: ttl } : {}) : undefined;
     const result = await onSave(id, body, mustConfirm ? typed : undefined, options);
     setBusy(false);
@@ -186,7 +207,7 @@ export function EditorDialog({
     if (result.status === 409 && result.confirm) {
       setMustConfirm(result.confirm);
       setTyped('');
-      setFailure({ ...result, reason: `${result.confirm} already exists. Type its id to replace it.` });
+      setFailure({ ...result, reason: t('replaceConfirm', { id: result.confirm }) });
       return;
     }
     setFailure(result);
@@ -199,7 +220,8 @@ export function EditorDialog({
     }
   };
 
-  const title = editing ? `Edit ${request.entry?.name ?? ''}` : `New ${view.noun.one}`;
+  const viewLabel = text(view.label);
+  const title = editing ? t('editTitle', { name: request.entry?.name ?? '' }) : t('newTitle', { one: text(view.noun.one) });
   return (
     <Dialog
       // On the whole dialog: the footer buttons and the panel itself, not only the fields.
@@ -209,9 +231,9 @@ export function EditorDialog({
         editing ? (
           <code className="data-mono">{request.entry?.id}</code>
         ) : request.parent ? (
-          <>in {request.parentLabel}</>
+          t('inParent', { parent: request.parentLabel })
         ) : (
-          view.label
+          viewLabel
         )
       }
       icon={editing ? <Pencil size={18} /> : <Plus size={18} />}
@@ -221,15 +243,15 @@ export function EditorDialog({
       footer={
         <>
           <span className="data-modal-hint">
-            {writeFormat ? <>Format: {writeFormat}</> : <>Saved as text</>} · <Kbd>⌘</Kbd>
-            <Kbd>S</Kbd> to save
+            {writeFormat ? t('format', { format: writeFormat }) : t('savedAsText')} ·{' '}
+            {t.rich('saveKeys', { keys: () => (<><Kbd>⌘</Kbd><Kbd>S</Kbd></>) })}
           </span>
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button disabled={!ready} onClick={save}>
             {busy ? <Spinner size={14} /> : null}
-            {busy ? 'Saving…' : mustConfirm ? 'Replace' : editing ? 'Save' : 'Create'}
+            {busy ? tc('saving') : mustConfirm ? t('replace') : editing ? tc('save') : tc('create')}
           </Button>
         </>
       }
@@ -237,52 +259,52 @@ export function EditorDialog({
       <div className="space-y-3">
         {!editing && (
           <label className="data-editor-name">
-            <span className="data-editor-name-prefix">{request.parent ? `${request.parentLabel} /` : 'Name'}</span>
+            <span className="data-editor-name-prefix">{request.parent ? `${request.parentLabel} /` : tc('name')}</span>
             <Input
               {...invalid(Boolean(nameError))}
               value={name}
-              placeholder={spec.namePlaceholder ?? `${view.noun.one} name`}
+              placeholder={spec.namePlaceholder ? text(spec.namePlaceholder) : t('namePlaceholder', { one: text(view.noun.one) })}
               onChange={(e) => setName(e.target.value)}
               autoComplete="off"
               spellCheck={false}
-              aria-label="Name"
+              aria-label={tc('name')}
               data-autofocus
             />
           </label>
         )}
-        {nameError && <p className="data-field-error">{nameError}</p>}
+        {nameError && <p className="data-field-error">{text(nameError)}</p>}
         {spec.allowUpload && (
           <Tabs
             variant="segmented"
-            label="Value source"
+            label={t('valueSource')}
             className="w-fit"
             value={tab}
             onChange={setTab}
             items={[
-              { id: 'write', label: 'Write', icon: <Pencil size={13} aria-hidden="true" /> },
-              { id: 'upload', label: 'Upload a file', icon: <FileUp size={13} aria-hidden="true" /> },
+              { id: 'write', label: t('write'), icon: <Pencil size={13} aria-hidden="true" /> },
+              { id: 'upload', label: t('uploadFile'), icon: <FileUp size={13} aria-hidden="true" /> },
             ]}
           />
         )}
         {tab === 'write' && compact ? (
-          <Field label="Value">
+          <Field label={t('value')}>
             <span className="data-editor-value-row">
               <Textarea
                 className={cn('data-editor-textarea', !shown && 'data-editor-textarea-hidden')}
-                value={text}
+                value={value}
                 rows={3}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => setValue(e.target.value)}
                 autoComplete="off"
                 spellCheck={false}
-                aria-label="Value"
+                aria-label={t('value')}
                 data-autofocus={editing ? true : undefined}
               />
               {spec.secret && (
                 <Button
                   variant="secondary"
                   size="icon"
-                  aria-label={shown ? 'Hide value' : 'Show value'}
-                  title={shown ? 'Hide value' : 'Show value'}
+                  aria-label={shown ? t('hideValue') : t('showValue')}
+                  title={shown ? t('hideValue') : t('showValue')}
                   onClick={() => setShown(!shown)}
                 >
                   {shown ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
@@ -292,46 +314,46 @@ export function EditorDialog({
           </Field>
         ) : tab === 'write' ? (
           <div className="data-editor-code">
-            <CodeView value={text} language={language} readOnly={false} onChange={setText} />
+            <CodeView value={value} language={language} readOnly={false} onChange={setValue} />
           </div>
         ) : (
           <label className="data-dropzone">
             <UploadCloud size={22} aria-hidden="true" />
-            <span>{file ? `${file.name} · ${formatBytes(file.size)}` : 'Choose a file to upload'}</span>
+            <span>{file ? `${file.name} · ${formatBytes(file.size)}` : t('chooseFile')}</span>
             <input
               type="file"
               className="sr-only"
-              aria-label="File to upload"
+              aria-label={t('fileToUpload')}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
           </label>
         )}
-        {valueError && <p className="data-field-error">{valueError}</p>}
+        {valueError && <p className="data-field-error">{text(valueError)}</p>}
         {asksExpiry && (
           <div className="data-editor-expiry">
             <label className="text-xs text-muted-foreground" htmlFor="data-editor-expiry">
-              Expires after
+              {t('expiresAfter')}
             </label>
             <Input
               id="data-editor-expiry"
               {...invalid(ttl === null)}
               value={ttlAmount}
-              placeholder="never"
+              placeholder={t('never')}
               inputMode="numeric"
               onChange={(e) => setTtlAmount(e.target.value)}
-              aria-label="Expires after"
+              aria-label={t('expiresAfter')}
             />
-            <Select value={ttlUnit} onChange={(e) => setTtlUnit(e.target.value as TtlUnit)} aria-label="Expiry unit">
-              {Object.keys(TTL_UNITS).map((unit) => (
+            <Select value={ttlUnit} onChange={(e) => setTtlUnit(e.target.value as TtlUnit)} aria-label={t('expiryUnit')}>
+              {(Object.keys(TTL_UNITS) as TtlUnit[]).map((unit) => (
                 <option key={unit} value={unit}>
-                  {unit}
+                  {t('ttlUnit', { unit })}
                 </option>
               ))}
             </Select>
           </div>
         )}
-        {ttl === null && <p className="data-field-error">The expiry must be a whole number above zero.</p>}
-        {mustConfirm && <ConfirmInput id={mustConfirm} verb="replace its value" value={typed} onChange={setTyped} />}
+        {ttl === null && <p className="data-field-error">{t('expiryInvalid')}</p>}
+        {mustConfirm && <ConfirmInput id={mustConfirm} action="replace" value={typed} onChange={setTyped} />}
         <ErrorLine failure={failure} />
       </div>
     </Dialog>
@@ -352,6 +374,8 @@ export function CreateDialog({
   onSave: (id: string, body: Blob | string) => Promise<Result<ResourceEntry>>;
   onClose: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.data.dialogs');
+  const text = useText();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const submit = async (id: string, body: Blob | string) => {
@@ -364,8 +388,8 @@ export function CreateDialog({
   };
   return (
     <Dialog
-      title={view.createLabel ?? `New ${view.noun.one}`}
-      description={parent ? <>in {parentLabel}</> : view.label}
+      title={view.createLabel ? text(view.createLabel) : t('newTitle', { one: text(view.noun.one) })}
+      description={parent ? t('inParent', { parent: parentLabel }) : text(view.label)}
       icon={<Plus size={18} />}
       size="lg"
       onClose={onClose}

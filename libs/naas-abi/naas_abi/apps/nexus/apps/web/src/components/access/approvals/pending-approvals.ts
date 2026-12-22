@@ -10,10 +10,13 @@ import type { IamAdminApi } from '@/lib/iam-admin/api';
 
 const POLL_MS = 60_000;
 
-/** The nav item's badge for `count` pending manifests; none while nothing waits. */
-export function pendingApprovalsBadge(count: number | null): { text: string; title: string } | null {
+/** The nav item's badge for `count` pending manifests, titled by `title`; none while nothing waits. */
+export function pendingApprovalsBadge(
+  count: number | null,
+  title: (count: number) => string,
+): { text: string; title: string } | null {
   if (!count) return null;
-  return { text: String(count), title: `${count} ${count === 1 ? 'module waits' : 'modules wait'} for approval` };
+  return { text: String(count), title: title(count) };
 }
 
 /** How many manifests are pending, polled every minute while `enabled`. */

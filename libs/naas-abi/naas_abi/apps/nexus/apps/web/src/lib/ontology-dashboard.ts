@@ -1,16 +1,18 @@
+import { msg } from '@/i18n/message';
 import type { DictionaryLink, DictionaryTerm } from './ontology-dictionary-tree';
 import { dictionaryFilesRoute, type DictionaryFile } from './ontology-file-filter';
 import { termKey } from './ontology-context';
 import { dictionaryFilter, dictionaryFilterRoute } from './ontology-navigation';
 
+/** The kinds the dashboards count; `label` is a catalog message, shown with `useText()`. */
 export const DASHBOARD_KINDS = [
-  { type: 'ontology', label: 'Ontology', symbol: 'On', color: '#64748b' },
-  { type: 'entity', label: 'Class', symbol: 'Cl', color: '#3b82f6' },
-  { type: 'relationship', label: 'Object Property', symbol: 'Op', color: '#16a34a' },
-  { type: 'attribute', label: 'Data Property', symbol: 'Dp', color: '#9333ea' },
-  { type: 'annotation', label: 'Annotation Property', symbol: 'An', color: '#d97706' },
-  { type: 'individual', label: 'Individuals', symbol: 'In', color: '#64748b' },
-  { type: 'restriction', label: 'OWL Restriction', symbol: 'Re', color: '#e11d48' },
+  { type: 'ontology', label: msg('ontology.dashboard.kinds.ontology'), symbol: 'On', color: '#64748b' },
+  { type: 'entity', label: msg('ontology.dashboard.kinds.entity'), symbol: 'Cl', color: '#3b82f6' },
+  { type: 'relationship', label: msg('ontology.dashboard.kinds.relationship'), symbol: 'Op', color: '#16a34a' },
+  { type: 'attribute', label: msg('ontology.dashboard.kinds.attribute'), symbol: 'Dp', color: '#9333ea' },
+  { type: 'annotation', label: msg('ontology.dashboard.kinds.annotation'), symbol: 'An', color: '#d97706' },
+  { type: 'individual', label: msg('ontology.dashboard.kinds.individual'), symbol: 'In', color: '#64748b' },
+  { type: 'restriction', label: msg('ontology.dashboard.kinds.restriction'), symbol: 'Re', color: '#e11d48' },
 ] as const;
 export type DashboardKind = typeof DASHBOARD_KINDS[number]['type'];
 /** Kinds that are not dictionary term types: selected with ``dashboardType`` instead of the term filter. */
@@ -24,10 +26,11 @@ export type DashboardFile = DictionaryFile & { description?: string };
 export type DashboardTile = DashboardFile & { symbol: string; index: number; terms: DictionaryTerm[]; failed: boolean };
 export type OntologyDeclaration = Pick<DictionaryTerm, 'id' | 'name' | 'sources' | 'metadata' | 'description'> & { type: 'ontology' };
 
+/** The literals the coverage counts; the views name them (`ONTOLOGY_METADATA_LABELS`). */
 export const DASHBOARD_METADATA = [
-  { key: 'label', label: 'RDFS:label', predicate: 'rdfs:label' },
-  { key: 'definition', label: 'SKOS definition', predicate: 'skos:definition' },
-  { key: 'example', label: 'SKOS example', predicate: 'skos:example' },
+  { key: 'label', predicate: 'rdfs:label' },
+  { key: 'definition', predicate: 'skos:definition' },
+  { key: 'example', predicate: 'skos:example' },
 ] as const;
 
 /** A declaration in several files counts once; file filters also scope its annotations. */

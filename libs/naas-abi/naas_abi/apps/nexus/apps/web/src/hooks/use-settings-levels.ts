@@ -2,9 +2,15 @@
 
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { accountSettingsNav } from '@/app/account/lib/nav';
-import { orgSettingsNavForRole, type OrgSettingsNavItem } from '@/app/organizations/[orgId]/settings/lib/nav';
+import {
+  orgSettingsNavForRole,
+  useOrgSettingsNavLabel,
+  type OrgSettingsNavItem,
+} from '@/app/organizations/[orgId]/settings/lib/nav';
 import { visiblePlatformSettingsGroups } from '@/app/settings/lib/nav';
+import { usePlatformSettingsNavText } from '@/app/settings/lib/nav-text';
 import { organizationContainer, workspaceContainer } from '@/components/access/access-scope';
 import {
   currentSettingsLevel,
@@ -16,6 +22,8 @@ import {
 import {
   SETTINGS_GROUPS,
   accessSettingsItems,
+  labelSettingsGroups,
+  useWorkspaceSettingsText,
   visibleSettingsGroups,
   workspaceOrganization,
 } from '@/components/shell/settings-nav';
@@ -43,6 +51,10 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
   levels: SettingsLevel[];
   pagesReady: boolean;
 } {
+  const tAccount = useTranslations('shell.accountNav');
+  const orgLabel = useOrgSettingsNavLabel();
+  const workspaceText = useWorkspaceSettingsText();
+  const platformText = usePlatformSettingsNavText();
   const workspace = useWorkspaceStore((s) => s.workspaces.find((w) => w.id === s.currentWorkspaceId));
   const flags = workspace?.featureFlags;
   const workspaceAccess = useWorkspaceSettingsAccess();
@@ -112,6 +124,7 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
       organization?.items ??
       (listed
         ? orgSettingsNavForRole(listed.role, {
+            label: orgLabel,
             access: orgIam,
             readsAnalytics: orgAnalytics,
             accessKnown: askOrgIam && !orgIamLoading,
@@ -119,13 +132,16 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
           })
         : []);
     return settingsLevels({
-      account: accountSettingsNav,
-      workspace: workspace && workspaceGroups ? { id: workspace.id, name: workspace.name, groups: workspaceGroups } : null,
+      account: accountSettingsNav((id) => tAccount(id)),
+      workspace:
+        workspace && workspaceGroups
+          ? { id: workspace.id, name: workspace.name, groups: labelSettingsGroups(workspaceGroups, workspaceText) }
+          : null,
       organization: activeId
         ? { id: activeId, name: listed?.name ?? activeId, items: organizationItems, current: activeId === workspaceOrgId }
         : null,
       otherOrganizations: orgs.filter((o) => o.id !== activeId).map((o) => ({ id: o.id, name: o.name })),
-      platform: platformStatus === 'ready' ? visiblePlatformSettingsGroups(actions) : [],
+      platform: platformStatus === 'ready' ? visiblePlatformSettingsGroups(actions, platformText) : [],
     });
   }, [
     workspace,
@@ -148,6 +164,10 @@ export function useSettingsLevels({ organization }: { organization?: PageOrganiz
     orgs,
     platformStatus,
     actions,
+    tAccount,
+    orgLabel,
+    workspaceText,
+    platformText,
   ]);
   return { levels, pagesReady };
 }

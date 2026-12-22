@@ -4,6 +4,8 @@ import './data/data.css';
 
 import { Fragment, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { createDataApi, type DataApi } from './data/data-api';
@@ -39,6 +41,9 @@ export function SystemModules({
   api?: DataApi;
   onChanged?: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.modules');
+  const tc = useTranslations('common');
+  const text = useText();
   const api = useMemo(() => injected ?? createDataApi(), [injected]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [evicting, setEvicting] = useState<ResourceEntry | null>(null);
@@ -55,20 +60,20 @@ export function SystemModules({
 
   return (
     <div className="system-tab-body">
-      <Card title="Engine modules" description="Loaded in the engine process this API runs in." bodyClassName="space-y-3">
+      <Card title={t('engineTitle')} description={t('engineDescription')} bodyClassName="space-y-3">
         {view.engine.length === 0 ? (
-          <p className="system-empty">No modules loaded.</p>
+          <p className="system-empty">{t('noEngine')}</p>
         ) : (
           <div className="system-table-wrap">
             <table className="system-table">
               <thead>
                 <tr>
-                  <th>Module</th>
-                  <th>Name</th>
-                  <th className="system-num">Agents</th>
-                  <th className="system-num">Orchestrations</th>
-                  <th className="system-num">Ontologies</th>
-                  <th>Jobs</th>
+                  <th>{tc('module')}</th>
+                  <th>{tc('name')}</th>
+                  <th className="system-num">{tc('agents')}</th>
+                  <th className="system-num">{t('orchestrations')}</th>
+                  <th className="system-num">{tc('ontologies')}</th>
+                  <th>{t('jobs')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -88,23 +93,23 @@ export function SystemModules({
         )}
       </Card>
 
-      <Card title="Remote modules" description="Registered in NATS discovery, one row per module." bodyClassName="space-y-3">
+      <Card title={t('remoteTitle')} description={t('remoteDescription')} bodyClassName="space-y-3">
         <SourceNotes sources={view.sources} />
         {groups.length === 0 ? (
           view.sources.discovery?.available !== false && (
-            <p className="system-empty">No module instance is registered.</p>
+            <p className="system-empty">{t('noRemote')}</p>
           )
         ) : (
           <div className="system-table-wrap">
             <table className="system-table">
               <thead>
                 <tr>
-                  <th>Module</th>
-                  <th>Instances</th>
-                  <th>Version</th>
-                  <th>Agents</th>
-                  <th>Jobs</th>
-                  <th>Next lease expiry</th>
+                  <th>{tc('module')}</th>
+                  <th>{tc('instances')}</th>
+                  <th>{tc('version')}</th>
+                  <th>{tc('agents')}</th>
+                  <th>{t('jobs')}</th>
+                  <th>{t('nextLeaseExpiry')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -128,7 +133,7 @@ export function SystemModules({
                         <td className="system-mono">{group.versions.join(', ')}</td>
                         <td><Chips values={group.agents} /></td>
                         <td><JobList jobs={group.jobs} /></td>
-                        <td>{formatExpiry(group.soonestExpiry)}</td>
+                        <td>{text(formatExpiry(group.soonestExpiry))}</td>
                       </tr>
                       {isOpen && (
                         <tr className="system-table-detail">
@@ -136,12 +141,12 @@ export function SystemModules({
                             <table className="system-table system-table-nested">
                               <thead>
                                 <tr>
-                                  <th>Instance</th>
-                                  <th>Status</th>
-                                  <th>Version</th>
-                                  <th>Contract</th>
-                                  <th>Lease expiry</th>
-                                  <th aria-label="Actions" />
+                                  <th>{tc('instance')}</th>
+                                  <th>{tc('status')}</th>
+                                  <th>{tc('version')}</th>
+                                  <th>{t('contract')}</th>
+                                  <th>{t('leaseExpiry')}</th>
+                                  <th aria-label={tc('actions')} />
                                 </tr>
                               </thead>
                               <tbody>
@@ -151,16 +156,16 @@ export function SystemModules({
                                     <td><Status tone={moduleTone(instance.status)} label={instance.status} /></td>
                                     <td className="system-mono">{instance.package_version}</td>
                                     <td>v{instance.contract_major}</td>
-                                    <td>{formatExpiry(instance.expires_at)}</td>
+                                    <td>{text(formatExpiry(instance.expires_at))}</td>
                                     <td className="system-num">
                                       <Button
                                         variant="destructive-ghost"
                                         size="sm"
-                                        aria-label={`Evict ${instance.instance_id}`}
-                                        title="Remove this registration (crashed or stuck instances)"
+                                        aria-label={t('evictLabel', { instance: instance.instance_id })}
+                                        title={t('evictTitle')}
                                         onClick={() => setEvicting(instanceEntry(group.module_id, instance.instance_id))}
                                       >
-                                        <Trash2 size={13} aria-hidden="true" /> Evict
+                                        <Trash2 size={13} aria-hidden="true" /> {t('evict')}
                                       </Button>
                                     </td>
                                   </tr>
@@ -181,9 +186,9 @@ export function SystemModules({
       {evicting && (
         <DeleteDialog
           entry={evicting}
-          noun="instance"
-          verb="Evict"
-          warning="Its registration is removed from discovery. A live process registers again under the same instance id on its next heartbeat, so evicting is for crashed or stuck registrations; runs it owns are not stopped."
+          noun={t('evictNoun')}
+          verb="evict"
+          warning={t('evictWarning')}
           onConfirm={evict}
           onClose={() => setEvicting(null)}
         />

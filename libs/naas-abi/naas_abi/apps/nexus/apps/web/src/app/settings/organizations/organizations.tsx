@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertCircle,
@@ -19,7 +21,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -35,9 +37,8 @@ import {
   matchesOrganization,
   NEW_ORGANIZATION_PATH,
   ORGANIZATION_COLUMNS,
-  ORGANIZATION_EXPORT_HEADERS,
+  ORGANIZATION_EXPORT_COLUMNS,
   organizationCellValues,
-  organizationCount,
   organizationExportRow,
   organizationLocation,
   sortOrganizationsBy,
@@ -72,8 +73,11 @@ function OrganizationRow({
   navigate: (href: string) => void;
   onChanged: () => void;
 }) {
+  const t = useTranslations('settings.platform.organizations');
+  const tc = useTranslations('common');
+  const text = useText();
   const [panel, setPanel] = useState<Panel>({ mode: 'none' });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [busy, setBusy] = useState(false);
   const href = organizationSettingsHref(organization.id);
 
@@ -114,7 +118,7 @@ function OrganizationRow({
       <tr
         data-org={organization.id}
         className="org-settings-users-row-link"
-        title="Open its settings"
+        title={t('openSettings')}
         onClick={(event) => {
           // The row's own buttons, links and forms keep their action.
           if ((event.target as HTMLElement).closest('button, a, input, form')) return;
@@ -163,8 +167,8 @@ function OrganizationRow({
               href={href}
               className="org-settings-users-edit"
               data-action="settings"
-              title="Settings"
-              aria-label={`Open the settings of ${organization.name}`}
+              title={tc('settings')}
+              aria-label={t('openSettingsOf', { name: organization.name })}
             >
               <Settings size={16} />
             </Link>
@@ -172,8 +176,8 @@ function OrganizationRow({
               type="button"
               className="org-settings-users-edit"
               data-action="rename"
-              title="Rename"
-              aria-label={`Rename ${organization.name}`}
+              title={tc('rename')}
+              aria-label={t('renameOf', { name: organization.name })}
               onClick={() => {
                 setError(null);
                 setPanel({ mode: 'rename', name: organization.name });
@@ -185,8 +189,8 @@ function OrganizationRow({
               type="button"
               className="org-settings-users-remove"
               data-action="delete"
-              title="Delete"
-              aria-label={`Delete ${organization.name}`}
+              title={tc('delete')}
+              aria-label={tc('deleteNamed', { name: organization.name })}
               onClick={() => {
                 setError(null);
                 setPanel({ mode: 'delete', typed: '' });
@@ -210,7 +214,7 @@ function OrganizationRow({
               >
                 <input
                   className="platform-users-input"
-                  aria-label={`New name of ${organization.name}`}
+                  aria-label={t('newNameOf', { name: organization.name })}
                   data-field="rename"
                   value={panel.name}
                   onChange={(event) => setPanel({ mode: 'rename', name: event.target.value })}
@@ -221,10 +225,10 @@ function OrganizationRow({
                   data-action="save"
                   disabled={busy || !panel.name.trim()}
                 >
-                  Save
+                  {tc('save')}
                 </button>
                 <button type="button" className="platform-users-button" onClick={() => setPanel({ mode: 'none' })}>
-                  Cancel
+                  {tc('cancel')}
                 </button>
               </form>
             )}
@@ -237,12 +241,11 @@ function OrganizationRow({
                 }}
               >
                 <span className="platform-users-confirm-text">
-                  Type <strong>{organization.name}</strong> to delete it. An organization is deleted once it has
-                  no workspace left.
+                  {t.rich('deleteConfirm', { name: organization.name, strong: (chunks) => <strong>{chunks}</strong> })}
                 </span>
                 <input
                   className="platform-users-input"
-                  aria-label={`Type ${organization.name} to confirm`}
+                  aria-label={t('typeToConfirm', { name: organization.name })}
                   data-field="confirm"
                   value={panel.typed}
                   onChange={(event) => setPanel({ mode: 'delete', typed: event.target.value })}
@@ -253,16 +256,16 @@ function OrganizationRow({
                   data-action="confirm-delete"
                   disabled={busy || !deleteConfirmed(organization, panel.typed)}
                 >
-                  Delete organization
+                  {t('deleteOrganization')}
                 </button>
                 <button type="button" className="platform-users-button" onClick={() => setPanel({ mode: 'none' })}>
-                  Cancel
+                  {tc('cancel')}
                 </button>
               </form>
             )}
             {error && (
               <p className="platform-users-error" role="alert">
-                {error}
+                {text(error)}
               </p>
             )}
           </td>
@@ -280,8 +283,12 @@ export function PlatformOrganizations({
   fetcher?: Fetcher;
   navigate?: (href: string) => void;
 }) {
+  const t = useTranslations('settings.platform.organizations');
+  const tc = useTranslations('common');
+  const tTables = useTranslations('settings.platform.tables');
+  const text = useText();
   const [organizations, setOrganizations] = useState<PlatformOrganization[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Text | null>(null);
   const [reloads, setReloads] = useState(0);
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<OrganizationColumnId>('name');
@@ -339,11 +346,11 @@ export function PlatformOrganizations({
   const exportVisible = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     downloadTableExport(
-      ORGANIZATION_EXPORT_HEADERS,
+      ORGANIZATION_EXPORT_COLUMNS.map((id) => t(`exportColumns.${id}`)),
       visible.map(organizationExportRow),
       format,
       `organizations_${date}`,
-      'Organizations'
+      t('title')
     );
   };
 
@@ -363,9 +370,9 @@ export function PlatformOrganizations({
     <div className="org-settings-users-page platform-users-page platform-orgs-page">
       <div className="org-settings-users-main">
         <OrgSettingsPageHeader
-          title="Organizations"
-          badge={organizations ? organizationCount(organizations.length) : undefined}
-          subtitle="Every organization of the platform: open its settings, rename it, delete it once it has no workspace left"
+          title={t('title')}
+          badge={organizations ? t('count', { count: organizations.length }) : undefined}
+          subtitle={t('subtitle')}
           actions={
             <>
               <button
@@ -373,8 +380,8 @@ export function PlatformOrganizations({
                 className="org-settings-users-secondary-button"
                 data-action="refresh"
                 onClick={() => reload()}
-                title="Refresh"
-                aria-label="Refresh"
+                title={tc('refresh')}
+                aria-label={tc('refresh')}
               >
                 <RefreshCw size={16} />
               </button>
@@ -387,7 +394,7 @@ export function PlatformOrganizations({
                     disabled={visible.length === 0}
                   >
                     <Download size={16} />
-                    Export
+                    {tc('export')}
                     <ChevronDown size={14} />
                   </button>
                 </DropdownMenu.Trigger>
@@ -397,7 +404,7 @@ export function PlatformOrganizations({
                       CSV
                     </DropdownMenu.Item>
                     <DropdownMenu.Item className="org-settings-users-export-item" onSelect={() => exportVisible('xlsx')}>
-                      Excel (.xlsx)
+                      {tTables('table.excel')}
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
@@ -408,7 +415,7 @@ export function PlatformOrganizations({
                 data-action="new"
               >
                 <Plus size={16} />
-                Create organization
+                {t('create')}
               </Link>
             </>
           }
@@ -417,20 +424,20 @@ export function PlatformOrganizations({
         {loadError && (
           <div className="org-settings-users-alert" role="alert">
             <AlertCircle size={16} />
-            <span>{loadError}</span>
+            <span>{text(loadError)}</span>
           </div>
         )}
 
         <SearchBox
           value={search}
           onChange={setSearch}
-          placeholder="Search name, slug, ID, legal name, location, website…"
-          label="Search organizations"
+          placeholder={t('searchPlaceholder')}
+          label={t('searchLabel')}
         />
 
         {filtered && (
           <p className="org-settings-users-filter-meta">
-            {visible.length} of {organizationCount(all.length)}
+            {t('filteredCount', { shown: visible.length, total: all.length })}
             <button
               type="button"
               className="org-settings-users-filter-clear"
@@ -439,20 +446,20 @@ export function PlatformOrganizations({
                 setFilters({});
               }}
             >
-              Clear search and filters
+              {tc('clearSearchAndFilters')}
             </button>
           </p>
         )}
 
         <div className="org-settings-users-table-wrap">
           {organizations === null && !loadError ? (
-            <div className="org-settings-loading">Loading organizations…</div>
+            <div className="org-settings-loading">{t('loading')}</div>
           ) : organizations !== null && organizations.length === 0 ? (
             <div className="org-settings-empty">
               <div className="org-settings-empty-icon">
                 <Building2 size={24} />
               </div>
-              <p className="org-settings-empty-title">No organizations yet</p>
+              <p className="org-settings-empty-title">{t('empty')}</p>
             </div>
           ) : organizations !== null ? (
             <table className="org-settings-users-table">
@@ -469,9 +476,9 @@ export function PlatformOrganizations({
                             className="org-settings-users-sort"
                             data-sort={column.id}
                             onClick={() => toggleSort(column.id)}
-                            title="Sort"
+                            title={tc('sort')}
                           >
-                            <span>{column.label}</span>
+                            <span>{t(`columns.${column.id}`)}</span>
                             {sorted && sortDir === 'asc' && <ChevronUp size={12} />}
                             {sorted && sortDir === 'desc' && <ChevronDown size={12} />}
                           </button>
@@ -480,7 +487,7 @@ export function PlatformOrganizations({
                             className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                             data-filter-trigger=""
                             data-filter={column.id}
-                            title="Filter"
+                            title={tc('filter')}
                             onClick={(event) => {
                               if (openFilter?.id === column.id) {
                                 setOpenFilter(null);
@@ -496,7 +503,7 @@ export function PlatformOrganizations({
                         {openFilter?.id === column.id && (
                           <ColumnFilterPopover
                             columnId={column.id}
-                            label={column.label}
+                            label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
                             anchor={{ left: openFilter.left, top: openFilter.top }}
@@ -516,14 +523,14 @@ export function PlatformOrganizations({
                       </th>
                     );
                   })}
-                  <th aria-label="Actions" />
+                  <th aria-label={tc('actions')} />
                 </tr>
               </thead>
               <tbody>
                 {visible.length === 0 && (
                   <tr>
                     <td colSpan={ORGANIZATION_COLUMNS.length + 1} className="org-settings-users-no-match">
-                      No organizations match the current search and filters
+                      {t('noMatch')}
                     </td>
                   </tr>
                 )}
@@ -542,8 +549,7 @@ export function PlatformOrganizations({
         </div>
 
         <p className="org-settings-footnote">
-          A row opens the organization&apos;s own settings: its general information, branding, members and
-          workspaces. An organization is deleted only once it has no workspace left.
+          {t('footnote')}
         </p>
       </div>
     </div>

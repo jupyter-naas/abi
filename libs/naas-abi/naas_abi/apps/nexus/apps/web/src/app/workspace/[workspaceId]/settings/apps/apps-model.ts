@@ -3,15 +3,14 @@
  * Pure: the view is `page.tsx`.
  */
 import type { AppItem } from '@/stores/apps';
-import { enabledLabel, moduleItemKey, type ModuleItem } from '@/components/settings/module-items-model';
+import { moduleItemKey, type ModuleItem } from '@/components/settings/module-items-model';
 
 export type AppColumnId = 'app' | 'category' | 'source' | 'enabled';
-export const APP_COLUMNS: { id: AppColumnId; label: string }[] = [
-  { id: 'app', label: 'App' },
-  { id: 'category', label: 'Category' },
-  { id: 'source', label: 'Source' },
-  { id: 'enabled', label: 'Enabled' },
-];
+/** The table's columns, headed in the page's words. */
+export const APP_COLUMN_IDS: readonly AppColumnId[] = ['app', 'category', 'source', 'enabled'];
+
+/** What the Enabled column says of a row's item (none: always enabled), in the page's words. */
+export type AppEnabledText = (item: ModuleItem | null) => string;
 
 /**
  * A row of the apps table: an app the caller may open (`listed`), or a module's app they may not
@@ -73,10 +72,10 @@ export function appRows(apps: AppItem[], items: readonly ModuleItem[] = []): App
 }
 
 /** What a column filter sees of a row (no category for an app the caller may not open). */
-export function appCellValues(app: AppRow, column: AppColumnId): string[] {
+export function appCellValues(app: AppRow, column: AppColumnId, enabled: AppEnabledText): string[] {
   if (column === 'app') return [app.name];
   if (column === 'category') return app.category ? [app.category] : [];
-  if (column === 'enabled') return [enabledLabel(app.item ?? null)];
+  if (column === 'enabled') return [enabled(app.item ?? null)];
   return [appSource(app)];
 }
 
@@ -85,9 +84,10 @@ export function appSearchTexts(app: AppItem): string[] {
   return [app.name, app.description ?? '', app.category, appSource(app)];
 }
 
-export const APP_EXPORT_HEADERS = ['App', 'Description', 'Category', 'Source', 'URL', 'Enabled'];
+/** The export's columns, headed in the page's words. */
+export const APP_EXPORT_COLUMNS = ['app', 'description', 'category', 'source', 'url', 'enabled'] as const;
 
 /** A row of the CSV / Excel export. */
-export function appExportRow(app: AppRow): string[] {
-  return [app.name, app.description ?? '', app.category, appSource(app), app.url ?? '', enabledLabel(app.item ?? null)];
+export function appExportRow(app: AppRow, enabled: AppEnabledText): string[] {
+  return [app.name, app.description ?? '', app.category, appSource(app), app.url ?? '', enabled(app.item ?? null)];
 }

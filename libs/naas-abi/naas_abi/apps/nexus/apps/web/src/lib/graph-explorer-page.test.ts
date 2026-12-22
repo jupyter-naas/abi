@@ -14,6 +14,9 @@ import {
   presentIndividualsNetwork,
 } from './graph-explorer-page';
 import type { ExplorerClass } from './graph-explorer';
+import { testText } from '@/i18n/testing';
+
+const text = testText();
 
 const BFO = 'http://purl.obolibrary.org/obo/';
 const G = 'http://ontology.naas.ai/graph/icade';
@@ -55,7 +58,7 @@ describe('individual page', () => {
     const query = individualPageQuery(`graph=${G}&view=individuals`, 'urn:a', { from: 'individuals' });
     expect(individualPage(query)).toEqual({ uri: 'urn:a', graph: G });
     const back = individualReturn(query);
-    expect(back.label).toBe('Instances');
+    expect(text(back.label)).toBe('Instances');
     expect(new URLSearchParams(back.query).get('view')).toBe('individuals');
     expect(new URLSearchParams(back.query).has('selected')).toBe(false);
   });
@@ -64,7 +67,7 @@ describe('individual page', () => {
     const first = individualPageQuery(`graph=${G}&view=individuals&mode=clusters`, 'urn:a', { from: 'individuals' });
     const second = individualPageQuery(first, 'urn:b');
     expect(individualPage(second)?.uri).toBe('urn:b');
-    expect(individualReturn(second).label).toBe('Instances');
+    expect(text(individualReturn(second).label)).toBe('Instances');
     // Back where it was opened from: the same view of the Individuals tab.
     expect(individualsView(individualReturn(second).query)).toBe('clusters');
   });
@@ -72,7 +75,7 @@ describe('individual page', () => {
   it('opened from the sidebar across graphs, carries its graph and goes back to the instances', () => {
     const query = individualPageQuery('classFilter=urn:Client&view=instances', 'urn:a', { from: null, graph: G });
     expect(individualPage(query)).toEqual({ uri: 'urn:a', graph: G });
-    expect(individualReturn(query).label).toBe('Instances');
+    expect(text(individualReturn(query).label)).toBe('Instances');
     expect(new URLSearchParams(individualReturn(query).query).get('view')).toBe('instances');
   });
 
@@ -192,8 +195,8 @@ describe('graph network view', () => {
       bucketOf,
       G,
     );
-    expect(presentIndividualsNetwork(network, records, [])).toBe(network);
-    const shown = presentIndividualsNetwork(network, records, ['class', 'outgoing', 'properties', 'iri']);
+    expect(presentIndividualsNetwork(network, records, [], text)).toBe(network);
+    const shown = presentIndividualsNetwork(network, records, ['class', 'outgoing', 'properties', 'iri'], text);
     expect(shown.nodes[0].properties.detail).toBe('Client organisation · 2 outgoing · 1 property · urn:a');
     // No count read: the line is left out.
     expect(shown.nodes[1].properties.detail).toBe('Current Mandate · urn:b');

@@ -6,6 +6,7 @@
  * for its holders (`?policy=`), laid out as Settings › Users.
  */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Loading } from '@/components/ui/spinner';
 import { policyOfSearch } from '@/components/settings/settings-policy';
@@ -30,8 +31,9 @@ function Vectors() {
 }
 
 export default function VectorsSettingsPage() {
+  const t = useTranslations('settings.workspace.vectors');
   return (
-    <Suspense fallback={<Loading label="Loading collections…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Vectors />
     </Suspense>
   );

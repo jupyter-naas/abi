@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { viewFlagActive } from '@/lib/view-flag';
 import { authFetch } from '@/stores/auth';
@@ -58,7 +59,8 @@ export function WorkspaceOwnerSelect({
   /** Who is picked: the workspace's owner (General), or its workspace admin (creation). */
   role?: 'owner' | 'admin';
 }) {
-  const noun = role === 'admin' ? 'Workspace admin' : 'Workspace owner';
+  const t = useTranslations('settings.organization.workspaces.ownerSelect');
+  const noun = t(`noun.${role}`);
   const [members, setMembers] = useState<OrgMemberOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -113,12 +115,10 @@ export function WorkspaceOwnerSelect({
 
   const selected = members.find((member) => member.userId === value);
   const triggerLabel = loading
-    ? 'Loading members…'
+    ? t('loading')
     : selected
       ? memberLabel(selected)
-      : role === 'admin'
-        ? 'Select the workspace admin…'
-        : 'Select owner…';
+      : t(`select.${role}`);
 
   const optionCount = options.length;
   const active = optionCount ? Math.min(activeIndex, optionCount - 1) : 0;
@@ -220,7 +220,7 @@ export function WorkspaceOwnerSelect({
           'search-picker-trigger account-profile-field-input min-h-9 justify-between text-sm text-foreground',
           value && 'is-filtered'
         )}
-        aria-label={`${noun}: ${triggerLabel}`}
+        aria-label={t('triggerLabel', { noun, value: triggerLabel })}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
@@ -263,10 +263,10 @@ export function WorkspaceOwnerSelect({
                     pick(active);
                   }
                 }}
-                placeholder="Search members…"
+                placeholder={t('searchPlaceholder')}
                 className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none focus-visible:ring-0 placeholder:text-muted-foreground"
                 role="combobox"
-                aria-label="Search organization members"
+                aria-label={t('searchLabel')}
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={listId}
@@ -312,12 +312,12 @@ export function WorkspaceOwnerSelect({
               </div>
               {!loading && !options.length && (
                 <p role="status" className="px-3 py-4 text-xs text-muted-foreground">
-                  No matching members.
+                  {t('noMatch')}
                 </p>
               )}
               {loading && (
                 <p role="status" className="px-3 py-4 text-xs text-muted-foreground">
-                  Loading members…
+                  {t('loading')}
                 </p>
               )}
             </div>

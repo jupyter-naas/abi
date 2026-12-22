@@ -3,6 +3,8 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useDismiss } from '@/hooks/use-dismiss';
 import { Filter, Search } from 'lucide-react';
+import { msg, useText, type Text } from '@/i18n/message';
+import { useTranslations } from 'next-intl';
 
 export type MapsRegionFilter =
   | { mode: 'all' }
@@ -20,12 +22,12 @@ export function isRegionFilterActive(filter: MapsRegionFilter): boolean {
 export function mapsRegionFilterLabel(
   selected: MapsRegionFilter,
   allCount: number,
-): string {
-  if (selected.mode === 'all') return 'All regions';
-  if (selected.mode === 'none') return 'No regions';
+): Text {
+  if (selected.mode === 'all') return msg('maps.regionFilter.all');
+  if (selected.mode === 'none') return msg('maps.regionFilter.none');
   if (selected.regions.size === 1) return [...selected.regions][0];
-  if (selected.regions.size === allCount) return 'All regions';
-  return `${selected.regions.size} regions`;
+  if (selected.regions.size === allCount) return msg('maps.regionFilter.all');
+  return msg('maps.regionFilter.some', { count: selected.regions.size });
 }
 
 export interface MapsRegionFilterControlProps {
@@ -45,6 +47,9 @@ export function MapsRegionFilterControl({
   onOpenChange,
 }: MapsRegionFilterControlProps) {
   const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, onOpenChange);
+  const t = useTranslations('maps.regionFilter');
+  const tc = useTranslations('common');
+  const text = useText();
   const panelId = useId();
   const [draft, setDraft] = useState('');
 
@@ -94,14 +99,14 @@ export function MapsRegionFilterControl({
         onClick={() => onOpenChange(!open)}
       >
         <Filter size={15} aria-hidden />
-        {mapsRegionFilterLabel(selected, regions.length)}
+        {text(mapsRegionFilterLabel(selected, regions.length))}
       </button>
       {open ? (
         <div
           id={panelId}
           className="maps-region-filter__panel"
           role="dialog"
-          aria-label="Filter by region"
+          aria-label={t('filterBy')}
           onMouseDown={(event) => event.stopPropagation()}
         >
           <label className="maps-region-filter__search">
@@ -109,8 +114,8 @@ export function MapsRegionFilterControl({
             <input
               type="text"
               value={draft}
-              placeholder="Search regions…"
-              aria-label="Search regions"
+              placeholder={t('searchPlaceholder')}
+              aria-label={t('searchLabel')}
               autoComplete="off"
               onChange={(event) => setDraft(event.target.value)}
             />
@@ -121,14 +126,14 @@ export function MapsRegionFilterControl({
               className="maps-region-filter__reset"
               onClick={() => onChange({ mode: 'all' })}
             >
-              Select all
+              {tc('selectAll')}
             </button>
             <button
               type="button"
               className="maps-region-filter__reset"
               onClick={() => onChange({ mode: 'none' })}
             >
-              Deselect all
+              {t('deselectAll')}
             </button>
           </div>
           <ul className="maps-region-filter__list">
@@ -145,7 +150,7 @@ export function MapsRegionFilterControl({
               </li>
             ))}
             {!filtered.length ? (
-              <li className="maps-region-filter__empty">No region matches</li>
+              <li className="maps-region-filter__empty">{t('noMatch')}</li>
             ) : null}
           </ul>
         </div>

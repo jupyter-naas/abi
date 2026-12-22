@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// Labels built outside React read the page's catalog through the registry: English here.
+vi.mock('@/i18n/registry', async (original) => {
+  const { testTranslator } = await import('@/i18n/testing');
+  return { ...(await original<typeof import('@/i18n/registry')>()), registeredTranslator: () => testTranslator('en') };
+});
 import {
   BFO_COLUMNS,
   EVENT_GRAPH_BUCKETS,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ownerHref } from '@/components/access/policies/policy-owners';
+import { testText } from '@/i18n/testing';
 import {
   changesFrom,
   choicesOf,
@@ -17,7 +18,14 @@ import {
   sortedRows,
   type FeatureAccessState,
   type FeatureRow,
+  type RowNote,
 } from './feature-access-model';
+
+/** A `Text` in English, as `useText()` shows it. */
+const text = testText();
+/** A row's notes as the page shows them. */
+const shownNotes = (notes: RowNote[]) =>
+  notes.map((note) => ({ ...note, text: text(note.text), ...(note.link ? { link: text(note.link) } : {}) }));
 
 const SCOPE = 'abi:nexus:organization/acme/nexus:workspace/ws1';
 
@@ -84,7 +92,7 @@ describe('what a row may choose', () => {
 
   it('Nobody says nobody in the workspace uses it, admins included', () => {
     const nobody = choicesOf(row({ key: 'chat', label: 'Chat' })).find((c) => c.value === 'nobody');
-    expect(nobody?.hint).toMatch(/admins included/);
+    expect(text(nobody!.hint)).toMatch(/admins included/);
   });
 });
 
@@ -134,7 +142,7 @@ describe('one Access column: None takes the feature out, any other level puts it
 describe('what a row says beside its choice', () => {
   it('not offered: names the access policy, with a link to widen it when IAM lets the caller', () => {
     const graph = row({ key: 'graph', label: 'Graph', offered: false });
-    expect(rowNotes(graph, STATE)).toEqual([
+    expect(shownNotes(rowNotes(graph, STATE))).toEqual([
       {
         tone: 'warning',
         text: 'Not offered in this workspace: Alpha access does not allow it.',
@@ -156,7 +164,7 @@ describe('what a row says beside its choice', () => {
       editable: false,
       reason: 'Feature · Chat was changed on its policy page: change it there.',
     });
-    expect(rowNotes(chat, STATE)).toEqual([
+    expect(shownNotes(rowNotes(chat, STATE))).toEqual([
       {
         tone: 'info',
         text: 'Feature · Chat was changed on its policy page: read-only here.',
@@ -168,7 +176,7 @@ describe('what a row says beside its choice', () => {
 
   it('any other refusal: the API reason, as it says it', () => {
     const chat = row({ key: 'chat', label: 'Chat', editable: false, held: false, reason: 'You do not hold Chat here.' });
-    expect(rowNotes(chat, STATE)).toEqual([{ tone: 'info', text: 'You do not hold Chat here.' }]);
+    expect(shownNotes(rowNotes(chat, STATE))).toEqual([{ tone: 'info', text: 'You do not hold Chat here.' }]);
     expect(rowNotes(row({ key: 'chat', label: 'Chat' }), STATE)).toEqual([]);
   });
 });
@@ -184,7 +192,7 @@ describe('the other policies naming a feature', () => {
         { id: 'pol_no', name: 'No chat', owner_scope: SCOPE, effect: 'Deny', attached: true },
       ],
     });
-    expect(otherPolicies(chat).map(({ text, href }) => ({ text, href }))).toEqual([
+    expect(otherPolicies(chat).map((other) => ({ text: text(other.text), href: other.href }))).toEqual([
       { text: 'Also denied by No chat', href: ownerHref(SCOPE, 'pol_no') },
       { text: 'Also granted by Chat + Files', href: ownerHref(SCOPE, 'pol_cf') },
       { text: 'Also granted by Marketplace (attached nowhere)', href: ownerHref(SCOPE, 'pol_mkt') },
@@ -198,23 +206,30 @@ describe('the features table (as Settings › Users)', () => {
   const graph = row({ key: 'graph', label: 'Graph', choice: 'everyone', offered: false });
 
   it('filters a column on what a row holds: its description, its access (None when not offered)', () => {
-    expect(featureCellValues(chat, 'access', 'write')).toEqual(['Write']);
-    expect(featureCellValues(maps, 'access', 'admin')).toEqual(['None']);
-    expect(featureCellValues(chat, 'access', null)).toEqual([]);
-    expect(featureCellValues(maps, 'description')).toEqual([featureDescription('maps')]);
-    expect(featureDescription('maps')).not.toBe('');
+    expect(featureCellValues(chat, 'access', 'write', text)).toEqual(['Write']);
+    expect(featureCellValues(maps, 'access', 'admin', text)).toEqual(['None']);
+    expect(featureCellValues(chat, 'access', null, text)).toEqual([]);
+    expect(featureCellValues(maps, 'description', null, text)).toEqual(['Maps, their feeds and layers.']);
+    expect(featureDescription('maps')).not.toBeNull();
+    expect(featureDescription('unknown')).toBeNull();
   });
 
   it('searches the name, the description and not offered', () => {
-    expect(featureSearchTexts(maps).join(' ')).toContain('feeds');
-    expect(featureSearchTexts(graph)).toContain('not offered');
-    expect(featureSearchTexts(chat)).not.toContain('enabled');
+    expect(featureSearchTexts(maps, text).join(' ')).toContain('feeds');
+    expect(featureSearchTexts(graph, text)).toContain('not offered');
+    expect(featureSearchTexts(chat, text)).not.toContain('enabled');
   });
 
   it('exports a row as the table shows it, and opens each feature on its own page', () => {
-    expect(featureExportRow(maps, 'admin')).toEqual(['Maps', 'maps', featureDescription('maps'), 'None', 'Yes']);
-    expect(featureExportRow(chat, 'write')[3]).toBe('Write');
-    expect(featureExportRow(graph, null)).toEqual(['Graph', 'graph', featureDescription('graph'), '', 'No']);
+    expect(featureExportRow(maps, 'admin', text)).toEqual(['Maps', 'maps', 'Maps, their feeds and layers.', 'None', 'Yes']);
+    expect(featureExportRow(chat, 'write', text)[3]).toBe('Write');
+    expect(featureExportRow(graph, null, text)).toEqual([
+      'Graph',
+      'graph',
+      'The knowledge graph: its views and graph explorer.',
+      '',
+      'No',
+    ]);
     expect(featurePage('ws1', 'agents')).toBe('/workspace/ws1/settings/agents');
     expect(featurePage('ws1', 'code')).toBeNull();
   });

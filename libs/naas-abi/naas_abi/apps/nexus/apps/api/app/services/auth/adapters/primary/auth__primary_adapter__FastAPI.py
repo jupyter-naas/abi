@@ -112,6 +112,7 @@ async def update_me(
             bio=updates.bio,
             linkedin_url=updates.linkedin_url,
             github_handle=updates.github_handle,
+            language=updates.language,
         )
     except UserNotFoundError as exc:
         raise HTTPException(status_code=404, detail="User not found") from exc

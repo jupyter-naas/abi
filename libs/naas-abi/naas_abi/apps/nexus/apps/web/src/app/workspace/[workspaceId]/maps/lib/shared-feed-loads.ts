@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import { fetchMapsFeedPins, type MapsFeedResult } from './maps-feed';
 
 /**
@@ -45,7 +46,7 @@ export function sharedFeedLoad(
   let entry = loads.get(key);
   if (!entry || Date.now() - entry.at > TTL_MS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error('Map feed request timed out.')), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(new UserError(msg('maps.feedCanvas.timedOut'))), TIMEOUT_MS);
     // Revalidate with the ETag instead of downloading an unchanged object again.
     const promise = fetchMapsFeedPins(url, controller.signal, headers, 'no-cache').finally(() =>
       clearTimeout(timer),

@@ -65,6 +65,7 @@ import { PLATFORM_FEATURE_PAGES } from '../features/features-paths';
 
 export { platformFeaturePage } from '../features/features-paths';
 import { safeDecode } from './page-helpers';
+import type { CatalogMessages } from '@/i18n/messages';
 import { SERVICE_PAGES, servicePagePath, servicePagesIn } from './service-pages';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
@@ -86,24 +87,55 @@ export type PlatformSettingsNeed = { action: string } | { anyOf: readonly string
 
 export const READ_SYSTEM: PlatformSettingsNeed = { action: 'nexus:ReadSystem' };
 
+/** An item's name: a key of `settings.platform.nav.items` (the catalog), several items may share one. */
+export type PlatformNavItemKey = keyof CatalogMessages['settings']['platform']['nav']['items'];
+
+/** A group's heading: a key of `settings.platform.nav.groups`. */
+export type PlatformNavGroupKey = keyof CatalogMessages['settings']['platform']['nav']['groups'];
+
 export type PlatformSettingsNavItem = {
   id: string;
-  label: string;
+  /** Its name, translated where the column shows it (`usePlatformSettingsNavText`). */
+  labelKey: PlatformNavItemKey;
   href: string;
   icon: LucideIcon;
   needs: PlatformSettingsNeed;
 };
 
-export type PlatformSettingsNavGroup = {
+export type PlatformSettingsNavGroupDef = {
   /** Shown above the items; null: no heading (the first group, named by the Platform tab). */
-  label: string | null;
+  labelKey: PlatformNavGroupKey | null;
   items: PlatformSettingsNavItem[];
+};
+
+/** A group with its heading and its items' names in the page's language: what the column shows. */
+export type PlatformSettingsNavGroup = {
+  label: string | null;
+  items: (PlatformSettingsNavItem & { label: string })[];
+};
+
+/** The names of the column's groups and items, in the page's language (`usePlatformSettingsNavText`). */
+export type PlatformNavText = {
+  group: (key: PlatformNavGroupKey) => string;
+  item: (key: PlatformNavItemKey) => string;
 };
 
 /** The caller's actions, as `GET /api/iam/admin/access` answers them. */
 export type PlatformActions = Record<string, boolean>;
 
 export const PLATFORM_SETTINGS_INDEX = '/settings';
+
+const SYSTEM_LABELS: Record<SystemView, PlatformNavItemKey> = {
+  overview: 'overview',
+  services: 'services',
+  orchestrations: 'orchestrations',
+  agents: 'agents',
+  modules: 'modules',
+  nats: 'nats',
+  traces: 'traces',
+  events: 'activity',
+  requests: 'requests',
+};
 
 const SYSTEM_ICONS: Record<SystemView, LucideIcon> = {
   overview: Gauge,
@@ -139,7 +171,7 @@ function systemItem(id: SystemView): PlatformSettingsNavItem {
   const view = SYSTEM_VIEWS.find((v) => v.id === id) ?? SYSTEM_VIEWS[0];
   return {
     id: `system-${view.id}`,
-    label: view.label,
+    labelKey: SYSTEM_LABELS[view.id],
     href: systemViewPath(view.id),
     icon: SYSTEM_ICONS[view.id],
     needs: READ_SYSTEM,
@@ -150,7 +182,7 @@ function serviceItem(service: string): PlatformSettingsNavItem {
   const page = SERVICE_PAGES.find((p) => p.service === service);
   return {
     id: `service-${service}`,
-    label: page?.label ?? service,
+    labelKey: page?.labelKey ?? 'unknownService',
     href: servicePagePath(service),
     icon: SERVICE_ICONS[service],
     needs: READ_SYSTEM,
@@ -159,7 +191,7 @@ function serviceItem(service: string): PlatformSettingsNavItem {
 
 export const NEXUS_TABLES_ITEM: PlatformSettingsNavItem = {
   id: 'tables',
-  label: 'Nexus tables',
+  labelKey: 'tables',
   href: PLATFORM_TABLES_PATH,
   icon: Table2,
   needs: READ_SYSTEM,
@@ -168,7 +200,7 @@ export const NEXUS_TABLES_ITEM: PlatformSettingsNavItem = {
 /** The site's identity, which every organization on the platform shares. */
 export const GENERAL_ITEM: PlatformSettingsNavItem = {
   id: 'general',
-  label: 'General',
+  labelKey: 'general',
   href: PLATFORM_GENERAL_PATH,
   icon: Globe,
   needs: READ_SYSTEM,
@@ -177,7 +209,7 @@ export const GENERAL_ITEM: PlatformSettingsNavItem = {
 /** The design kit, every component in its states: the reference a new page is built from. */
 export const THEME_ITEM: PlatformSettingsNavItem = {
   id: 'theme',
-  label: 'Theme',
+  labelKey: 'theme',
   href: PLATFORM_THEME_PATH,
   icon: Palette,
   needs: READ_SYSTEM,
@@ -185,7 +217,7 @@ export const THEME_ITEM: PlatformSettingsNavItem = {
 
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   id: 'organizations',
-  label: 'Organizations',
+  labelKey: 'organizations',
   href: PLATFORM_ORGANIZATIONS_PATH,
   icon: Building2,
   needs: READ_SYSTEM,
@@ -195,7 +227,7 @@ export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
  *  who holds what (`iam:ListAttachments`) opens it too: the people who hold something. */
 export const USERS_ITEM: PlatformSettingsNavItem = {
   id: 'users',
-  label: 'Users',
+  labelKey: 'users',
   href: PLATFORM_USERS_PATH,
   icon: Users,
   needs: { anyOf: ['nexus:ListUsers', 'iam:ListAttachments'] },
@@ -205,7 +237,7 @@ export const USERS_ITEM: PlatformSettingsNavItem = {
 /** Resources › Workflows: every workflow and pipeline of the modules, read only. */
 export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
   id: 'workflows',
-  label: 'Workflows',
+  labelKey: 'workflows',
   href: PLATFORM_WORKFLOWS_PATH,
   icon: Workflow,
   needs: READ_SYSTEM,
@@ -213,10 +245,18 @@ export const WORKFLOWS_ITEM: PlatformSettingsNavItem = {
 
 export const DRIVES_ITEM: PlatformSettingsNavItem = {
   id: 'drives',
-  label: 'Drives',
+  labelKey: 'drives',
   href: PLATFORM_DRIVES_PATH,
   icon: Archive,
   needs: { action: 'nexus:ListDrives' },
+};
+
+const ACCESS_LABELS: Record<AccessSection, PlatformNavItemKey> = {
+  policies: 'policies',
+  groups: 'groups',
+  'service-accounts': 'serviceAccounts',
+  approvals: 'approvals',
+  simulator: 'simulator',
 };
 
 const ACCESS_ICONS: Record<AccessSection, LucideIcon> = {
@@ -230,7 +270,7 @@ const ACCESS_ICONS: Record<AccessSection, LucideIcon> = {
 /** Each page of Access, opened by the action that lists what it shows (`ACCESS_SECTIONS`). */
 export const ACCESS_ITEMS: PlatformSettingsNavItem[] = ACCESS_SECTIONS.map((section) => ({
   id: `access-${section.id}`,
-  label: section.label,
+  labelKey: ACCESS_LABELS[section.id],
   href: platformAccessPath(section.id),
   icon: ACCESS_ICONS[section.id],
   needs: { anyOf: section.needs },
@@ -244,24 +284,24 @@ export const POLICIES_ITEM = ACCESS_ITEMS.find((item) => item.id === 'access-pol
  *  (Features also the platform's; all but Services also New organizations'). For the platform's
  *  admins. */
 export const ORGANIZATION_OFFER_ITEMS: PlatformSettingsNavItem[] = [
-  { id: 'access-features', label: 'Features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
-  { id: 'access-core-services', label: 'Core Services', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
-  { id: 'access-modules', label: 'Modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
+  { id: 'access-features', labelKey: 'features', href: `${PLATFORM_ACCESS_PATH}/features`, icon: SlidersHorizontal, needs: READ_SYSTEM },
+  { id: 'access-core-services', labelKey: 'coreServices', href: `${PLATFORM_ACCESS_PATH}/core-services`, icon: ServerCog, needs: READ_SYSTEM },
+  { id: 'access-modules', labelKey: 'modules', href: `${PLATFORM_ACCESS_PATH}/modules`, icon: Package, needs: READ_SYSTEM },
 ];
 
 /** A feature's detail, A to Z as a workspace's Features group (#1911, #1913), with its icons: the
  *  same feature, the same icon at every level (some are also the stores' or Access › Models'). */
 export const FEATURE_DETAIL_ITEMS: PlatformSettingsNavItem[] = [
   // Access › Modules on their kinds (#1982).
-  { id: 'features-agents', label: 'Agents', href: PLATFORM_FEATURE_PAGES.agents, icon: Bot, needs: READ_SYSTEM },
-  { id: 'features-apps', label: 'Apps', href: PLATFORM_FEATURE_PAGES.apps, icon: LayoutGrid, needs: READ_SYSTEM },
-  { id: 'features-datasets', label: 'Datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: Database, needs: READ_SYSTEM },
-  { id: 'features-files', label: 'Files', href: PLATFORM_FEATURE_PAGES.files, icon: Files, needs: READ_SYSTEM },
-  { id: 'features-models', label: 'Models', href: PLATFORM_FEATURE_PAGES.chat, icon: Cpu, needs: READ_SYSTEM },
-  { id: 'features-ontologies', label: 'Ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: BrainCircuit, needs: READ_SYSTEM },
-  { id: 'features-orchestrations', label: 'Orchestrations', href: PLATFORM_FEATURE_PAGES.orchestrations, icon: Network, needs: READ_SYSTEM },
-  { id: 'features-search', label: 'Search', href: PLATFORM_FEATURE_PAGES.search, icon: Search, needs: READ_SYSTEM },
-  { id: 'features-vectors', label: 'Vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorsIcon, needs: READ_SYSTEM },
+  { id: 'features-agents', labelKey: 'agents', href: PLATFORM_FEATURE_PAGES.agents, icon: Bot, needs: READ_SYSTEM },
+  { id: 'features-apps', labelKey: 'apps', href: PLATFORM_FEATURE_PAGES.apps, icon: LayoutGrid, needs: READ_SYSTEM },
+  { id: 'features-datasets', labelKey: 'datasets', href: PLATFORM_FEATURE_PAGES.datasets, icon: Database, needs: READ_SYSTEM },
+  { id: 'features-files', labelKey: 'files', href: PLATFORM_FEATURE_PAGES.files, icon: Files, needs: READ_SYSTEM },
+  { id: 'features-models', labelKey: 'models', href: PLATFORM_FEATURE_PAGES.chat, icon: Cpu, needs: READ_SYSTEM },
+  { id: 'features-ontologies', labelKey: 'ontologies', href: PLATFORM_FEATURE_PAGES.ontology, icon: BrainCircuit, needs: READ_SYSTEM },
+  { id: 'features-orchestrations', labelKey: 'orchestrations', href: PLATFORM_FEATURE_PAGES.orchestrations, icon: Network, needs: READ_SYSTEM },
+  { id: 'features-search', labelKey: 'search', href: PLATFORM_FEATURE_PAGES.search, icon: Search, needs: READ_SYSTEM },
+  { id: 'features-vectors', labelKey: 'vectors', href: PLATFORM_FEATURE_PAGES.vectors, icon: VectorsIcon, needs: READ_SYSTEM },
 ];
 
 /** Platform settings › Models: the model sets (who chats with which model directly), read from
@@ -270,7 +310,7 @@ export const PLATFORM_MODELS_PATH = '/settings/models';
 
 export const MODELS_ITEM: PlatformSettingsNavItem = {
   id: 'models',
-  label: 'Models',
+  labelKey: 'models',
   href: PLATFORM_MODELS_PATH,
   icon: BrainCircuit,
   needs: { action: 'iam:ListPolicies' },
@@ -279,7 +319,7 @@ export const MODELS_ITEM: PlatformSettingsNavItem = {
 /** The ABI code as layered planes, then as a diagram: the same snapshot, two views. */
 export const LAYERS_ITEM: PlatformSettingsNavItem = {
   id: 'system-layers',
-  label: 'Layers',
+  labelKey: 'layers',
   href: INFRASTRUCTURE_LAYERS_PATH,
   icon: Layers,
   needs: READ_SYSTEM,
@@ -287,7 +327,7 @@ export const LAYERS_ITEM: PlatformSettingsNavItem = {
 
 export const DIAGRAMS_ITEM: PlatformSettingsNavItem = {
   id: 'system-diagrams',
-  label: 'Diagrams',
+  labelKey: 'diagrams',
   href: INFRASTRUCTURE_DIAGRAMS_PATH,
   icon: Spline,
   needs: READ_SYSTEM,
@@ -317,14 +357,14 @@ export function laysOutOwnPanes(item: Pick<PlatformSettingsNavItem, 'id'>): bool
   return item.id !== NEXUS_TABLES_ITEM.id && !PADDED_ITEM_IDS.has(item.id);
 }
 
-export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
+export const platformSettingsGroups: PlatformSettingsNavGroupDef[] = [
   {
     // No heading: the Platform tab names it, as an organization's first group.
-    label: null,
+    labelKey: null,
     items: [GENERAL_ITEM, THEME_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM],
   },
   {
-    label: 'Access',
+    labelKey: 'access',
     items: [
       // Policies first, as in an organization's and a workspace's: the pages below edit one of them.
       POLICIES_ITEM,
@@ -334,11 +374,11 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
     ],
   },
   {
-    label: 'Features',
+    labelKey: 'features',
     items: FEATURE_DETAIL_ITEMS,
   },
   {
-    label: 'System',
+    labelKey: 'system',
     items: [
       systemItem('overview'),
       systemItem('services'),
@@ -356,16 +396,16 @@ export const platformSettingsGroups: PlatformSettingsNavGroup[] = [
     // What happened: the event log, its figures and its types (#1871). Who called the API: the
     // activity log's requests (#1873). How it ran: every call end to end, searched or live
     // (#1872). One group since #1916; their URLs stay where they were.
-    label: 'Observability',
+    labelKey: 'observability',
     items: OBSERVABILITY_VIEWS.map(systemItem),
   },
   {
-    label: 'Resources',
+    labelKey: 'resources',
     // Workflows first: what the modules bring that no feature shows yet.
     items: [WORKFLOWS_ITEM, DRIVES_ITEM, ...servicePagesIn('resources').map((page) => serviceItem(page.service))],
   },
   {
-    label: 'Data',
+    labelKey: 'data',
     items: [NEXUS_TABLES_ITEM, ...servicePagesIn('data').map((page) => serviceItem(page.service))],
   },
 ];
@@ -380,13 +420,26 @@ export function holds(needs: PlatformSettingsNeed, actions: PlatformActions | nu
   return needs.anyOf.some((action) => actions[action] === true);
 }
 
-/** The groups the caller may open, empty groups left out. */
-export function visiblePlatformSettingsGroups(
-  actions: PlatformActions | null
+/** Groups with their headings and their items' names in the page's language. */
+export function labelPlatformSettingsGroups(
+  groups: PlatformSettingsNavGroupDef[],
+  text: PlatformNavText
 ): PlatformSettingsNavGroup[] {
-  return platformSettingsGroups
+  return groups.map((group) => ({
+    label: group.labelKey ? text.group(group.labelKey) : null,
+    items: group.items.map((item) => ({ ...item, label: text.item(item.labelKey) })),
+  }));
+}
+
+/** The groups the caller may open, empty groups left out, named in the page's language. */
+export function visiblePlatformSettingsGroups(
+  actions: PlatformActions | null,
+  text: PlatformNavText
+): PlatformSettingsNavGroup[] {
+  const visible = platformSettingsGroups
     .map((group) => ({ ...group, items: group.items.filter((item) => holds(item.needs, actions)) }))
     .filter((group) => group.items.length > 0);
+  return labelPlatformSettingsGroups(visible, text);
 }
 
 /** Where `/settings` lands: the first item the caller may open, or null (403). */

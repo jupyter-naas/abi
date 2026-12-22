@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText, UserError } from '@/i18n/message';
+import { dateTime, fileSize } from '@/i18n/format';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
 import { Header } from '@/components/shell/header';
 import {
@@ -61,22 +64,14 @@ function saveRecords(workspaceId: string, records: ImportRecord[]) {
   } catch {}
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function StatusBadge({ status, error }: { status: ImportStatus; error?: string }) {
+  const t = useTranslations('ontology.importPage.status');
+  const tCommon = useTranslations('common');
   if (status === 'processing') {
     return (
       <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Loader2 size={13} className="animate-spin" />
-        Processing
+        {t('processing')}
       </span>
     );
   }
@@ -84,19 +79,23 @@ function StatusBadge({ status, error }: { status: ImportStatus; error?: string }
     return (
       <span className="flex items-center gap-1.5 text-sm text-red-500" title={error}>
         <AlertCircle size={13} />
-        Error
+        {tCommon('error')}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5 text-sm text-green-600">
       <CheckCircle2 size={13} />
-      Done
+      {tCommon('done')}
     </span>
   );
 }
 
 export default function OntologyImportPage() {
+  const t = useTranslations('ontology.importPage');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
   const params = useParams();
   const router = useRouter();
   const workspaceId = params.workspaceId as string;
@@ -117,12 +116,12 @@ export default function OntologyImportPage() {
     if (!files || files.length === 0) return;
     const f = files[0];
     if (!isAcceptedFile(f.name)) {
-      setFileError(`Unsupported format. Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`);
+      setFileError(t('unsupported', { formats: ACCEPTED_EXTENSIONS.join(', ') }));
       return;
     }
     setFileError(null);
     setFile(f);
-  }, []);
+  }, [t]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -160,7 +159,7 @@ export default function OntologyImportPage() {
     try {
       const content = await file.text();
       const ontology = await importReferenceFromContent(content, file.name);
-      if (!ontology) throw new Error('Failed to import ontology');
+      if (!ontology) throw new Error(t('importFailedFallback'));
 
       const classes = ontology.classes?.length ?? 0;
       const properties = ontology.properties?.length ?? 0;
@@ -174,10 +173,11 @@ export default function OntologyImportPage() {
         return next;
       });
 
-      toast.success('Import complete', `"${ontology.name}" imported — ${classes} class${classes !== 1 ? 'es' : ''}, ${properties} propert${properties !== 1 ? 'ies' : 'y'}`);
+      toast.success(t('complete'), t('completeDetail', { name: ontology.name, classes, properties }));
       clearFile();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Import failed';
+      // The catalog's message, or what the API said.
+      const msg = err instanceof UserError ? text(err.text) : err instanceof Error ? err.message : t('failed');
       setRecords((prev) => {
         const next = prev.map((r) =>
           r.id === recordId ? { ...r, status: 'error' as const, error: msg } : r,
@@ -185,17 +185,17 @@ export default function OntologyImportPage() {
         saveRecords(workspaceId, next);
         return next;
       });
-      toast.error('Import failed', msg);
+      toast.error(t('failed'), msg);
     } finally {
       setImporting(false);
     }
-  }, [file, importing, workspaceId, importReferenceFromContent, clearFile]);
+  }, [file, importing, workspaceId, importReferenceFromContent, clearFile, t, text]);
 
   const lastDone = records.find((r) => r.status === 'done');
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Import Ontology" nav={<OntologyMenuBar />} />
+      <Header title={t('title')} nav={<OntologyMenuBar />} />
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -204,9 +204,9 @@ export default function OntologyImportPage() {
               {/* Drop zone */}
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-base font-semibold">Import Ontology</h2>
+                  <h2 className="text-base font-semibold">{t('title')}</h2>
                   <p className="mt-0.5 text-sm text-muted-foreground">
-                    Upload a Turtle, OWL or RDF file to register it as a reference ontology.
+                    {t('intro')}
                   </p>
                 </div>
 
@@ -225,9 +225,9 @@ export default function OntologyImportPage() {
                   >
                     <Upload size={28} className="text-muted-foreground" />
                     <div className="text-center">
-                      <p className="text-sm font-medium">Drop your ontology file here</p>
+                      <p className="text-sm font-medium">{t('drop')}</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        or click to browse — {ACCEPTED_EXTENSIONS.join(', ')}
+                        {t('browse', { formats: ACCEPTED_EXTENSIONS.join(', ') })}
                       </p>
                     </div>
                   </div>
@@ -236,13 +236,13 @@ export default function OntologyImportPage() {
                     <FileText size={16} className="shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">
-                      {(file.size / 1024).toFixed(1)} KB
+                      {fileSize(format, file.size)}
                     </span>
                     <button
                       type="button"
                       onClick={clearFile}
                       className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                      title="Remove file"
+                      title={t('removeFile')}
                     >
                       <X size={14} />
                     </button>
@@ -268,8 +268,8 @@ export default function OntologyImportPage() {
               {/* Result preview */}
               {lastDone && (
                 <div className="grid grid-cols-2 gap-3">
-                  <KpiCard label="Classes" value={lastDone.classes} icon={Box} />
-                  <KpiCard label="Object Properties" value={lastDone.properties} icon={Link2} />
+                  <KpiCard label={tc('classes')} value={format.number(lastDone.classes)} icon={Box} />
+                  <KpiCard label={tc('objectProperties')} value={format.number(lastDone.properties)} icon={Link2} />
                 </div>
               )}
 
@@ -288,12 +288,12 @@ export default function OntologyImportPage() {
                     {importing ? (
                       <>
                         <Loader2 size={14} className="animate-spin" />
-                        Importing…
+                        {t('importing')}
                       </>
                     ) : (
                       <>
                         <Upload size={14} />
-                        Import
+                        {tc('import')}
                       </>
                     )}
                   </button>
@@ -302,7 +302,7 @@ export default function OntologyImportPage() {
                     onClick={() => router.push(getWorkspacePath(currentWorkspaceId, '/ontology?view=network'))}
                     className="rounded-md border px-4 py-2 text-sm font-medium transition-colors hover:bg-muted"
                   >
-                    Done
+                    {tc('done')}
                   </button>
                 </div>
               )}
@@ -311,18 +311,18 @@ export default function OntologyImportPage() {
               {records.length > 0 && (
                 <div className="space-y-3">
                   <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                    Import History
+                    {t('history')}
                   </h3>
                   <div className="overflow-hidden rounded-lg border">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b bg-muted/30">
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Date</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">File</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Ontology</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Classes</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">Properties</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Status</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('ontology')}</th>
+                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('classes')}</th>
+                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('columns.properties')}</th>
+                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -331,7 +331,7 @@ export default function OntologyImportPage() {
                             <td className="px-4 py-3 text-muted-foreground">
                               <span className="flex items-center gap-1.5">
                                 <Clock size={12} />
-                                {formatDate(rec.createdAt)}
+                                {dateTime(format, rec.createdAt)}
                               </span>
                             </td>
                             <td className="max-w-[160px] truncate px-4 py-3 font-mono text-xs">
@@ -342,14 +342,14 @@ export default function OntologyImportPage() {
                             </td>
                             <td className="px-4 py-3 text-right">
                               {rec.status === 'done' ? (
-                                <span className="font-medium">{rec.classes}</span>
+                                <span className="font-medium">{format.number(rec.classes)}</span>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </td>
                             <td className="px-4 py-3 text-right">
                               {rec.status === 'done' ? (
-                                <span className="font-medium">{rec.properties}</span>
+                                <span className="font-medium">{format.number(rec.properties)}</span>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}

@@ -8,23 +8,37 @@ import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from '../viewers/json-tree';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
+import { useText, type Text } from '@/i18n/message';
+import { dm, navLabel, noun, Say } from '../data-text';
 import type { ServiceView } from './types';
 
 /** 200000 → "200K", 1048576 → "1M". */
 export function formatTokens(value: number | string | undefined | null): string {
   const n = Number(value);
   if (!value || Number.isNaN(n) || n <= 0) return '—';
-  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0))}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  if (n >= 1_000) return formatter().number(n, { notation: 'compact', maximumFractionDigits: n >= 1_000_000 ? 1 : 0 });
   return formatCount(n);
 }
 
 /** A USD amount per million tokens, short. */
-export function formatPrice(value: number | string | undefined | null): string {
+export function formatPrice(value: number | string | undefined | null): Text {
   const n = Number(value);
   if (value === undefined || value === null || value === '' || Number.isNaN(n)) return '—';
-  if (n === 0) return 'free';
-  return `$${n >= 10 ? Number(n.toFixed(2)) : Number(n.toFixed(3))}`;
+  if (n === 0) return dm('services.modelRegistry.free');
+  return formatter().number(n, {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: n >= 10 ? 2 : 3,
+  });
+}
+
+/** "$15 / $75": a price pair (in / out). */
+function PricePair({ input, output }: { input: Text; output: Text }) {
+  const text = useText();
+  return <>{`${text(input)} / ${text(output)}`}</>;
 }
 
 /** An OpenRouter-style per-token price as USD per million tokens. */
@@ -52,12 +66,13 @@ function KindBadge({ kind }: { kind: string | undefined }) {
 }
 
 function DefaultBadges({ value }: { value: string | undefined }) {
+  const t = useTranslations('settings.platform.system.data.services.modelRegistry');
   if (!value) return null;
   return (
     <>
       {value.split(',').map((d) => (
-        <Badge key={d} variant="warning" title={`The engine's default ${d.trim()} model`}>
-          <Star size={11} aria-hidden="true" /> default {d.trim()}
+        <Badge key={d} variant="warning" title={t('defaultTitle', { kind: d.trim() })}>
+          <Star size={11} aria-hidden="true" /> {t('defaultBadge', { kind: d.trim() })}
         </Badge>
       ))}
     </>
@@ -114,11 +129,12 @@ function sheetOf(detail: ResourceDetail): Sheet | null {
   return value as Sheet;
 }
 
-function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Tile({ label, value, hint }: { label: string; value: Text; hint?: string }) {
+  const text = useText();
   return (
     <div className="data-models-tile">
       <span className="data-models-tile-label">{label}</span>
-      <span className="data-models-tile-value">{value}</span>
+      <span className="data-models-tile-value">{text(value)}</span>
       {hint && <span className="data-models-tile-hint">{hint}</span>}
     </div>
   );
@@ -129,6 +145,7 @@ function strings(value: unknown): string[] {
 }
 
 export function ModelSheet({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.modelRegistry');
   const sheet = sheetOf(detail);
   if (!sheet) return null;
   const a = detail.entry.attributes;
@@ -150,25 +167,25 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
       {description && <p className="data-models-description">{description}</p>}
       <div className="data-models-tiles">
         {embedding ? (
-          <Tile label="Dimensions" value={a.dimensions ? formatCount(Number(a.dimensions)) : '—'} />
+          <Tile label={t('dimensions')} value={a.dimensions ? formatCount(Number(a.dimensions)) : '—'} />
         ) : (
           <>
-            <Tile label="Context" value={formatTokens(a.context_window)} hint="tokens" />
-            <Tile label="Max output" value={formatTokens(a.max_output_tokens)} hint="tokens" />
+            <Tile label={t('context')} value={formatTokens(a.context_window)} hint={t('tokens')} />
+            <Tile label={t('maxOutput')} value={formatTokens(a.max_output_tokens)} hint={t('tokens')} />
           </>
         )}
-        <Tile label="Input" value={formatPrice(a.input_price)} hint="per M tokens" />
-        {!embedding && <Tile label="Output" value={formatPrice(a.output_price)} hint="per M tokens" />}
+        <Tile label={t('input')} value={formatPrice(a.input_price)} hint={t('perMillion')} />
+        {!embedding && <Tile label={t('output')} value={formatPrice(a.output_price)} hint={t('perMillion')} />}
       </div>
       <section className="data-section">
-        <h4 className="data-section-title">Providers · {sheet.models.length}</h4>
+        <h4 className="data-section-title">{t('providersCount', { count: sheet.models.length })}</h4>
         <table className="data-kv data-models-providers-table">
           <thead>
             <tr>
-              <th>Provider</th>
-              <th>Model id</th>
-              <th className="data-align-end">Context</th>
-              <th className="data-align-end">In / out per M</th>
+              <th>{t('provider')}</th>
+              <th>{t('modelId')}</th>
+              <th className="data-align-end">{t('context')}</th>
+              <th className="data-align-end">{t('inOutPerMillion')}</th>
             </tr>
           </thead>
           <tbody>
@@ -180,12 +197,12 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
                 <td>
                   <span className="data-models-id">
                     <code className="data-mono">{m.model_id}</code>
-                    <CopyButton value={m.model_id} label="Copy model id" />
+                    <CopyButton value={m.model_id} label={t('copyModelId')} />
                   </span>
                 </td>
                 <td className="data-align-end data-num">{formatTokens(m.context_window)}</td>
                 <td className="data-align-end data-num">
-                  {formatPrice(perMillion(m.pricing?.prompt))} / {formatPrice(perMillion(m.pricing?.completion))}
+                  <PricePair input={formatPrice(perMillion(m.pricing?.prompt))} output={formatPrice(perMillion(m.pricing?.completion))} />
                 </td>
               </tr>
             ))}
@@ -194,7 +211,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
       </section>
       {(inputs.length > 0 || outputs.length > 0) && (
         <section className="data-section">
-          <h4 className="data-section-title">Modalities</h4>
+          <h4 className="data-section-title">{t('modalities')}</h4>
           <p className="data-models-modalities">
             {inputs.join(', ') || '—'} <span className="data-muted">→</span> {outputs.join(', ') || '—'}
           </p>
@@ -202,7 +219,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
       )}
       {parameters.length > 0 && (
         <section className="data-section">
-          <h4 className="data-section-title">Supported parameters</h4>
+          <h4 className="data-section-title">{t('parameters')}</h4>
           <span className="data-models-chips">
             {parameters.map((p) => (
               <Badge key={p} mono>
@@ -213,7 +230,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
         </section>
       )}
       <section className="data-section">
-        <h4 className="data-section-title">Registry entry</h4>
+        <h4 className="data-section-title">{t('registryEntry')}</h4>
         <JsonTree value={sheet} depth={1} />
       </section>
     </div>
@@ -222,11 +239,11 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
 
 export const modelRegistryView: ServiceView = {
   name: 'model_registry',
-  label: 'Models',
-  description: 'Chat and embedding models registered in this engine, by canonical id, with their providers and limits.',
+  label: navLabel('models'),
+  description: dm('services.modelRegistry.description'),
   icon: Cpu,
   readOnly: true,
-  noun: { one: 'model', many: 'models' },
+  noun: noun('model'),
   entryIcon: (entry) => ((entry.attributes.kind ?? '').includes('embedding') ? Layers : Sparkles),
   level: () => ({
     layout: 'cards',
@@ -234,11 +251,13 @@ export const modelRegistryView: ServiceView = {
     columns: [
       {
         id: 'context',
-        label: 'Context · out',
+        label: dm('services.modelRegistry.contextOut'),
         width: '1fr',
         render: (e) =>
           e.attributes.dimensions ? (
-            <span className="data-num">{e.attributes.dimensions} dims</span>
+            <span className="data-num">
+              <Say text={dm('services.modelRegistry.dims', { count: e.attributes.dimensions })} />
+            </span>
           ) : (
             <span className="data-num">
               {formatTokens(e.attributes.context_window)}
@@ -248,19 +267,21 @@ export const modelRegistryView: ServiceView = {
       },
       {
         id: 'price',
-        label: 'In / out $/M',
+        label: dm('services.modelRegistry.inOutPrice'),
         width: '1fr',
         render: (e) => (
           <span className="data-num">
-            {e.attributes.input_price || e.attributes.output_price
-              ? `${formatPrice(e.attributes.input_price)} / ${formatPrice(e.attributes.output_price)}`
-              : '—'}
+            {e.attributes.input_price || e.attributes.output_price ? (
+              <PricePair input={formatPrice(e.attributes.input_price)} output={formatPrice(e.attributes.output_price)} />
+            ) : (
+              '—'
+            )}
           </span>
         ),
       },
     ],
-    emptyTitle: 'No model registered',
-    emptyText: 'Models appear here once modules register them at load (AI provider modules, for example).',
+    emptyTitle: dm('services.modelRegistry.emptyTitle'),
+    emptyText: dm('services.modelRegistry.emptyText'),
   }),
   badges: (entry) => (
     <>
@@ -269,8 +290,8 @@ export const modelRegistryView: ServiceView = {
     </>
   ),
   facts: (detail) => [
-    { label: 'Providers', value: providers(detail.entry).join(', ') || '—' },
-    { label: 'Context', value: formatTokens(detail.entry.attributes.context_window) },
+    { label: dm('services.modelRegistry.providers'), value: providers(detail.entry).join(', ') || '—' },
+    { label: dm('services.modelRegistry.context'), value: formatTokens(detail.entry.attributes.context_window) },
   ],
   preview: (detail) => (sheetOf(detail) ? <ModelSheet detail={detail} /> : null),
 };

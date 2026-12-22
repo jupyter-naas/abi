@@ -8,7 +8,7 @@ describe('parseAccountRoute', () => {
       isAccountRoute: true,
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      sectionId: null,
     });
   });
 
@@ -17,7 +17,7 @@ describe('parseAccountRoute', () => {
       isAccountRoute: true,
       isDetail: true,
       section: 'profile',
-      sectionLabel: 'Profile',
+      sectionId: 'profile',
     });
   });
 
@@ -26,13 +26,13 @@ describe('parseAccountRoute', () => {
       isAccountRoute: true,
       isDetail: false,
       section: null,
-      sectionLabel: null,
+      sectionId: null,
     });
   });
 
   it('stops at a query string or fragment', () => {
     expect(parseAccountRoute('/account/profile?tab=2').section).toBe('profile');
-    expect(parseAccountRoute('/account/api-keys#revoke').sectionLabel).toBe('API Keys');
+    expect(parseAccountRoute('/account/api-keys#revoke').sectionId).toBe('apiKeys');
   });
 
   it('does not claim routes that merely start with account', () => {

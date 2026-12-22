@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures';
+import { job, workflowJob } from '@/app/settings/system/orchestrations/jobs-fixtures.testkit';
 import {
   awayFromDashboard,
   dashboardHref,
@@ -11,6 +11,9 @@ import {
   pickerLabel,
   shownJobs,
   withFacets, TYPE_OPTIONS } from './orchestrations-sidebar';
+import { testText } from '@/i18n/testing';
+
+const english = testText();
 
 const manual = job({ key: 'ops.billing/rebuild', module_id: 'ops.billing', name: 'rebuild', triggers: [] });
 const onEvent = job({
@@ -48,12 +51,12 @@ describe('Orchestrations sidebar', () => {
   });
 
   it('groups by module label, or by type in the order Automations, Events, Manual', () => {
-    expect(groupJobs(all, 'modules').map((g) => [g.label, g.jobs.length])).toEqual([
+    expect(groupJobs(all, 'modules').map((g) => [english(g.label), g.jobs.length])).toEqual([
       ['billing', 2],
       ['flows', 1],
       ['reports', 1],
     ]);
-    expect(groupJobs(all, 'types').map((g) => [g.label, g.jobs.map((j) => j.name)])).toEqual([
+    expect(groupJobs(all, 'types').map((g) => [english(g.label), g.jobs.map((j) => j.name)])).toEqual([
       ['Automations', ['digest', 'ingest']],
       ['Events', ['on_invoice']],
       ['Manual', ['rebuild']],
@@ -61,23 +64,23 @@ describe('Orchestrations sidebar', () => {
   });
 
   it('offers Automations and Manual as types, not Events for now', () => {
-    expect(TYPE_OPTIONS.map((o) => o.label)).toEqual(['Automations', 'Manual']);
+    expect(TYPE_OPTIONS.map((o) => english(o.label))).toEqual(['Automations', 'Manual']);
   });
 
   it('offers each module once and says what each picker holds', () => {
     expect(moduleOptions(all).map((o) => o.value)).toEqual(['ops.billing', 'ops.flows', 'ops.reports']);
-    expect(pickerLabel('module', { module: null, type: 'all' })).toBe('All modules');
-    expect(pickerLabel('module', { module: 'ops.billing', type: 'all' })).toBe('billing');
-    expect(pickerLabel('type', { module: null, type: 'all' })).toBe('All jobs');
-    expect(pickerLabel('type', { module: null, type: 'automation' })).toBe('Automations');
+    expect(english(pickerLabel('module', { module: null, type: 'all' }))).toBe('All modules');
+    expect(english(pickerLabel('module', { module: 'ops.billing', type: 'all' }))).toBe('billing');
+    expect(english(pickerLabel('type', { module: null, type: 'all' }))).toBe('All jobs');
+    expect(english(pickerLabel('type', { module: null, type: 'automation' }))).toBe('Automations');
     expect([parseOrchestrationsLayout('types'), parseOrchestrationsLayout('nope')]).toEqual(['types', 'alphabetical']);
   });
 
   it('says how many orchestrations the pickers and the search keep, of all', () => {
-    expect(orchestrationsCount(192, 192)).toBe('192 orchestrations');
-    expect(orchestrationsCount(12, 192)).toBe('12 of 192 orchestrations');
-    expect(orchestrationsCount(0, 192)).toBe('0 of 192 orchestrations');
-    expect(orchestrationsCount(1, 1)).toBe('1 orchestration');
+    expect(english(orchestrationsCount(192, 192))).toBe('192 orchestrations');
+    expect(english(orchestrationsCount(12, 192))).toBe('12 of 192 orchestrations');
+    expect(english(orchestrationsCount(0, 192))).toBe('0 of 192 orchestrations');
+    expect(english(orchestrationsCount(1, 1))).toBe('1 orchestration');
   });
 });
 

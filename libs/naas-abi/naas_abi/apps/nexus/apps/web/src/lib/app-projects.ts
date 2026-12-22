@@ -7,6 +7,7 @@
  * opaque origin: the app's code never shares the Nexus session.
  */
 import { authFetch } from '@/stores/auth';
+import { msg, UserError, type Text } from '@/i18n/message';
 
 export type AppProjectFile = { path: string; size: number };
 
@@ -157,6 +158,12 @@ export function languageForPath(path: string): string {
 
 // -- API ------------------------------------------------------------------------
 
+/** What to show of a failed app-projects call: our message, or the API's `detail` as received. */
+export function appProjectsErrorText(error: unknown): Text {
+  if (error instanceof UserError) return error.text;
+  return error instanceof Error && error.message ? error.message : msg('apps.errors.generic');
+}
+
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await authFetch(url, {
     ...init,
@@ -165,8 +172,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    const detail = typeof body.detail === 'string' ? body.detail : `Request failed (${res.status})`;
-    throw new Error(detail);
+    if (typeof body.detail === 'string') throw new Error(body.detail);
+    throw new UserError(msg('apps.errors.requestFailed', { status: res.status }));
   }
   return (await res.json()) as T;
 }

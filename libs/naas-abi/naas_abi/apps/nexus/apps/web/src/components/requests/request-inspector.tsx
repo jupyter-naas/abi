@@ -7,6 +7,7 @@
  */
 import { useState } from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '@/app/settings/system/data/data-model';
@@ -34,13 +35,16 @@ export function RequestInspector({
   onOpenActor: (actor: string) => void;
   onOpenTrace: (traceId: string) => void;
 }) {
-  const tabs = requestTabs(row);
+  const t = useTranslations('requests.inspector');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const tabs = requestTabs(row).map((item) => ({ id: item.id, label: t(`tabs.${item.id}`) }));
   const [picked, setPicked] = useState<RequestTab>('request');
-  const tab = tabs.some((t) => t.id === picked) ? picked : 'request';
+  const tab = tabs.some((item) => item.id === picked) ? picked : 'request';
   const fields = requestFields(row);
 
   return (
-    <aside className={cn('data-inspector activity-inspector', tab === 'trace' && 'activity-inspector-wide')} aria-label="Selected request">
+    <aside className={cn('data-inspector activity-inspector', tab === 'trace' && 'activity-inspector-wide')} aria-label={t('label')}>
       <header className="data-inspector-header">
         <div className="data-inspector-top">
           <span className="data-inspector-icon">
@@ -54,38 +58,38 @@ export function RequestInspector({
               <code className="data-mono" title={row.id}>
                 {row.correlation_id ?? row.id}
               </code>
-              <CopyButton value={row.correlation_id ?? row.id} label="Copy request id" />
+              <CopyButton value={row.correlation_id ?? row.id} label={t('copyId')} />
             </div>
           </div>
-          <Hint label="Close" shortcut="Esc">
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+          <Hint label={tc('close')} shortcut="Esc">
+            <Button variant="ghost" size="icon" aria-label={tc('close')} onClick={onClose}>
               <X size={16} aria-hidden="true" />
             </Button>
           </Hint>
         </div>
         <div className="data-inspector-facts">
           <span className="data-fact">
-            <span className="data-fact-label">Status</span>
+            <span className="data-fact-label">{tc('status')}</span>
             <span className="data-fact-value">
               <StatusCode status={row.status ?? undefined} />
             </span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">Duration</span>
-            <span className="data-fact-value">{formatDuration(row.duration_ms)}</span>
+            <span className="data-fact-label">{tc('duration')}</span>
+            <span className="data-fact-value">{formatDuration(format, row.duration_ms)}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">When</span>
+            <span className="data-fact-label">{tc('when')}</span>
             <span className="data-fact-value">{absoluteTime(row.at, timeZone) || '—'}</span>
           </span>
           <span className="data-fact">
-            <span className="data-fact-label">Actor</span>
+            <span className="data-fact-label">{tc('actor')}</span>
             <button type="button" className="data-fact-value activity-list-name" title={row.actor} onClick={() => onOpenActor(row.actor)}>
               {actorLabel(row)}
             </button>
           </span>
         </div>
-        <Tabs label="Request views" className="mt-3" value={tab} onChange={setPicked} items={tabs} />
+        <Tabs label={t('views')} className="mt-3" value={tab} onChange={setPicked} items={tabs} />
       </header>
       <div className="data-inspector-body">
         {tab === 'request' ? (
@@ -99,7 +103,7 @@ export function RequestInspector({
               ))}
             </dl>
           ) : (
-            <p className="text-sm text-muted-foreground">Nothing else was recorded with this request.</p>
+            <p className="text-sm text-muted-foreground">{t('noFields')}</p>
           )
         ) : row.trace_id ? (
           <TraceView

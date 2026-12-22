@@ -2,8 +2,10 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { createWorkspaceDatasetsApi, type DatasetsApi } from '@/components/datasets/datasets-api';
-import type { DatasetInfo, DatasetQueryResult } from '@/components/datasets/datasets-types';
+import { createWorkspaceDatasetsApi, datasetsErrorText, type DatasetsApi } from '@/components/datasets/datasets-api';
+import { withNamespaceAbout } from '@/components/datasets/datasets-model';
+import { msg, type Text } from '@/i18n/message';
+import type { DatasetInfo, DatasetNamespaceAbout, DatasetQueryResult } from '@/components/datasets/datasets-types';
 import {
   FEATURE_LIST_TTL_MS,
   cachedFetch,
@@ -39,7 +41,10 @@ export const DATASET_ROWS = defineResource<{ workspaceId: string; namespace: str
   invalidatedBy: changesDatasets,
 });
 
-const parseList = (body: unknown): DatasetInfo[] => (body as { datasets?: DatasetInfo[] } | null)?.datasets ?? [];
+const parseList = (body: unknown): DatasetInfo[] => {
+  const answer = body as { datasets?: DatasetInfo[]; namespaces?: DatasetNamespaceAbout[] } | null;
+  return withNamespaceAbout(answer?.datasets ?? [], answer?.namespaces ?? []);
+};
 const parseRows = (body: unknown): Record<string, number> =>
   (body as { rows?: Record<string, number> } | null)?.rows ?? {};
 
@@ -73,7 +78,7 @@ interface DatasetsState {
   refreshing: boolean;
   /** A list of the workspace is shown (empty or not). */
   loaded: boolean;
-  error: string | null;
+  error: Text | null;
   /** The workspace the datasets (and the filters) belong to. */
   workspaceId: string | null;
   /** The namespaces folded in the sidebar: every other one is open (new ones too). */
@@ -179,7 +184,7 @@ export const useDatasetsStore = create<DatasetsState>()(
                 set({
                   loading: false,
                   refreshing: false,
-                  error: error instanceof Error ? error.message : 'Failed to load datasets',
+                  error: datasetsErrorText(error, msg('datasets.page.loadFailed')),
                 });
               return;
             }
