@@ -49,9 +49,6 @@ class TenantResponse(BaseModel):
     # The theme a browser with none yet starts in (``tenant.default_theme``); null:
     # the web app's own default.
     default_theme: str | None = None
-    # The language a person who chose none gets outside a workspace whose organization
-    # sets one (``tenant.default_language``); null: the browser's, else English.
-    default_language: str | None = None
     apps: list[ExternalAppResponse] = Field(default_factory=list)
 
 

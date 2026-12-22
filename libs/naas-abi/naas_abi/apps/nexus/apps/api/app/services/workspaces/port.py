@@ -23,6 +23,8 @@ class WorkspaceRecord:
     font_family: str | None = None
     description: str | None = None
     workspace_group: str | None = None
+    # The web app's language for the people who chose none (migration 0087); None: Not set.
+    language: str | None = None
     # Saved in Organization Settings > Workspaces; None = config overrides apply.
     catalog_seed: dict[str, object] | None = None
     created_at: datetime | None = None
@@ -33,6 +35,9 @@ class WorkspaceRecord:
     organization_slug: str | None = None
     organization_logo_url: str | None = None
     organization_logo_rectangle_url: str | None = None
+    # Its organization's language (``organizations.default_language``): what the workspace
+    # falls back to when it has none of its own.
+    organization_language: str | None = None
 
 
 @dataclass
@@ -74,6 +79,8 @@ class WorkspaceUpdateInput:
     font_family: str | None = None
     description: str | None = None
     workspace_group: str | None = None
+    # A language code sets it, "" clears it (Not set), None leaves it.
+    language: str | None = None
     owner_id: str | None = None
 
 

@@ -106,7 +106,6 @@ class TenantService:
             show_powered_by=tenant.show_powered_by,
             login_footer_text=tenant.login_footer_text,
             default_theme=tenant.default_theme,
-            default_language=tenant.default_language,
             apps=[
                 TenantResponse.ExternalAppResponse(
                     name=app.name,

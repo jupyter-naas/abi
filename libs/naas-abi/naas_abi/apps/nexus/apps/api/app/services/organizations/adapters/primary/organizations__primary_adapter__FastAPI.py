@@ -16,7 +16,11 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
-from naas_abi.apps.nexus.apps.api.app.core.languages import DefaultLanguage
+from naas_abi.apps.nexus.apps.api.app.core.languages import (
+    DEFAULT_LANGUAGE,
+    LanguageResponse,
+    OrganizationLanguage,
+)
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
 from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
@@ -215,9 +219,9 @@ class Organization(BaseModel):
     country: str | None = None
     # IANA time zone the analytics periods follow (Organization Settings > General).
     timezone: str = "UTC"
-    # The web app's language for the people of its workspaces who chose none
-    # (Organization Settings > General); null: the platform's default.
-    default_language: str | None = None
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (Organization Settings > General): always one, ``en`` by default.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
     current_user_role: str | None = None
@@ -324,9 +328,9 @@ class OrganizationUpdate(OrganizationIdentityFields):
     # (and its workspaces') start at midnight there.
     timezone: str | None = Field(default=None, max_length=64)
 
-    # The web app's language for the people of its workspaces who chose none
-    # (``core/languages.py``); null clears it (the platform's default applies).
-    default_language: DefaultLanguage = Field(default=None, max_length=16)
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (``core/languages.py``). Never empty: null and "" are refused.
+    default_language: OrganizationLanguage = Field(default=DEFAULT_LANGUAGE, max_length=16)
 
     @field_validator("timezone")
     @classmethod
@@ -657,6 +661,26 @@ async def get_organization_branding(
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
     return _to_branding(row)
+
+
+@public_router.get("/slug/{slug}/language")
+async def get_organization_language_by_slug(
+    slug: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> LanguageResponse:
+    """The organization's language and nothing else: the web server renders the sign-in page of
+    ``/org/<slug>`` in it before anyone signs in (#2186). An unknown slug reads as English."""
+    return LanguageResponse(language=await service.language_of(slug=slug))
+
+
+@public_router.get("/{org_id}/language")
+async def get_organization_language(
+    org_id: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> LanguageResponse:
+    """The organization's language and nothing else, by id: the web server renders the
+    organization's settings pages in it (#2186). An unknown id reads as English."""
+    return LanguageResponse(language=await service.language_of(org_id=org_id))
 
 
 @router.get("", dependencies=[declares("ListOrganizations")])

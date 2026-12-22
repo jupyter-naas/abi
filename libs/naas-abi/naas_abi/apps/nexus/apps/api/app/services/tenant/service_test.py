@@ -212,23 +212,14 @@ async def test_the_accent_in_force_passes_unchanged(monkeypatch: pytest.MonkeyPa
     assert (tenant.primary_color, tenant.accent_color) == ("#112233", "#1FA574")
 
 
-@pytest.mark.asyncio
-async def test_the_tenant_names_the_default_language(
-    monkeypatch: pytest.MonkeyPatch, store: InMemoryPlatformColorsStore
-) -> None:
-    monkeypatch.setattr(config.settings, "tenant", TenantConfig(default_language="fr"))
-    assert (await TenantService(store).get_tenant_config()).default_language == "fr"
-    monkeypatch.setattr(config.settings, "tenant", TenantConfig())
-    assert (await TenantService(store).get_tenant_config()).default_language is None
-
-
-def test_the_default_language_is_one_the_web_app_has() -> None:
+def test_the_platform_has_no_default_language_any_more() -> None:
+    """``tenant.default_language`` is retired (#2186): `/api/tenant` does not carry one, and a
+    configuration that still sets it is read without it instead of failing to start."""
     from naas_abi import TenantConfig as ModuleTenantConfig
-    from pydantic import ValidationError
+    from naas_abi.apps.nexus.apps.api.app.services.tenant.tenant__schema import TenantResponse
 
-    assert ModuleTenantConfig(default_language="fr").default_language == "fr"
-    for code in ("es", "FR", ""):
-        with pytest.raises(ValidationError):
-            ModuleTenantConfig(default_language=code)
-        with pytest.raises(ValidationError):
-            TenantConfig(default_language=code)
+    assert "default_language" not in TenantResponse.model_fields
+    for model in (TenantConfig, ModuleTenantConfig):
+        assert not hasattr(model(), "default_language")
+        assert not hasattr(model(default_language="fr"), "default_language")
+        assert not hasattr(model.model_validate({"default_language": "es"}), "default_language")

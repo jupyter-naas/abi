@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from naas_abi.apps.nexus.access_config import NexusMigrationConfig, NexusModelsConfig
-from naas_abi.apps.nexus.apps.api.app.core.languages import DefaultLanguage
+from naas_abi.apps.nexus.apps.api.app.core.languages import drop_retired_default_language
 from naas_abi.apps.nexus.apps.api.app.services.relying_apps.registry import (
     RelyingAppConfig,
     validate_relying_apps,
@@ -20,7 +20,7 @@ from naas_abi.apps.nexus.maps_seed_config import WorkspaceMapsSeedConfig
 from naas_abi.apps.nexus.ontology_iri import normalize_domain
 from naas_abi.apps.nexus.ontology_iri import ontology_namespace as resolve_ontology_namespace
 from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Namespace under which ABI serves the seed decks it ships. Reserved: a
@@ -70,11 +70,13 @@ class TenantConfig(BaseModel):
     # (sign-in landing, account, organization): a workspace applies its
     # organization's. Unset keeps the web app's own default (dark).
     default_theme: Literal["light", "dark", "system"] | None = None
-    # The web app's language for a person who chose none, outside a workspace whose
-    # organization sets one (#2138): ``en`` or ``fr`` (``core/languages.py`` of the
-    # Nexus API). Unset: the browser's language when the web app has it, else English.
-    default_language: DefaultLanguage = None
     apps: list["ExternalAppConfig"] = Field(default_factory=list)
+
+    # tenant.default_language is retired (#2186): read without it, with a warning.
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_default_language(cls, data: Any) -> Any:
+        return drop_retired_default_language(data)
 
     @field_validator("domain")
     @classmethod

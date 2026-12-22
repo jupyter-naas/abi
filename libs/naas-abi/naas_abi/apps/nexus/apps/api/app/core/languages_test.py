@@ -6,9 +6,13 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
 from naas_abi.apps.nexus.apps.api.app.core.languages import (
+    DEFAULT_LANGUAGE,
     LANGUAGES_FILE,
     SUPPORTED_LANGUAGES,
+    drop_retired_default_language,
+    effective_language,
     language_error,
     valid_language,
 )
@@ -42,3 +46,34 @@ def test_the_wheel_and_the_web_images_carry_the_file() -> None:
     assert "apps/nexus/languages.json" in package_data
     for name in ("Dockerfile", "Dockerfile.release"):
         assert "COPY languages.json ./languages.json" in (NEXUS / name).read_text()
+
+
+@pytest.mark.parametrize(
+    ("workspace", "organization", "expected"),
+    [
+        ("fr", "en", "fr"),
+        ("en", "fr", "en"),
+        (None, "fr", "fr"),
+        (None, "en", "en"),
+        (None, None, DEFAULT_LANGUAGE),
+        ("", None, DEFAULT_LANGUAGE),
+        ("xx", "fr", "fr"),
+        ("xx", "xx", DEFAULT_LANGUAGE),
+    ],
+)
+def test_a_workspace_gives_its_own_language_else_its_organizations_else_english(
+    workspace: str | None, organization: str | None, expected: str
+) -> None:
+    assert effective_language(workspace, organization) == expected
+
+
+def test_the_retired_platform_default_is_dropped_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        assert drop_retired_default_language({"name": "X", "default_language": "fr"}) == {
+            "name": "X"
+        }
+    assert "tenant.default_language is ignored" in caplog.text
+    assert drop_retired_default_language({"name": "X"}) == {"name": "X"}
+    assert drop_retired_default_language(None) is None
