@@ -3,6 +3,8 @@
 import { Languages } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { LANGUAGES } from '@/i18n/config';
+// The settings field styles, so the card looks the same on Account › Appearance as on the settings pages.
+import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 
 /**
  * The Language field of a settings page (#2186): a Card with one select, each language by its own
