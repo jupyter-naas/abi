@@ -386,3 +386,24 @@ def test_get_diff_refuses_what_is_not_a_commit_id(adapter: LocalGitAdapter) -> N
             adapter.get_diff(repo_id=repo_id, base=bad, head=head)
     with pytest.raises(RepoNotFoundError):
         adapter.get_diff(repo_id="abi/missing", base=head, head=head)
+
+
+def test_the_default_branch_stays_main_after_a_write_on_another_branch(
+    adapter: LocalGitAdapter,
+) -> None:
+    """Each write checks its branch out: the default branch is not whatever was
+    written last, or a new deck branch would start from another deck's."""
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    adapter.create_branch(repo_id=repo_id, name="slides/one", from_ref="main")
+    adapter.upsert_file(
+        repo_id=repo_id,
+        path="slides/one/deck.json",
+        content="{}\n",
+        message="add deck",
+        branch="slides/one",
+    )
+
+    (listed,) = adapter.list_repos()
+    assert listed.default_branch == "main"
+    assert [e.name for e in adapter.list_contents(repo_id=repo_id)] == ["README.md"]

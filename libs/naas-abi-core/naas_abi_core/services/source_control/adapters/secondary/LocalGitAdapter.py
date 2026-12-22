@@ -158,6 +158,14 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         if ref:
             return self._ref(ref)
+        return self._default_branch(path)
+
+    def _default_branch(self, path: Path) -> str:
+        """``main``, which every repository starts on (``init -b main``), else
+        the checked-out branch. Not simply the checkout's HEAD: each write checks
+        its branch out, so HEAD is the branch written last."""
+        if self._run("for-each-ref", "--format=%(refname)", "refs/heads/main", cwd=path):
+            return "main"
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
     def _to_repo(self, repo_id: str) -> Repo:
@@ -167,7 +175,7 @@ class LocalGitAdapter(ISourceControlAdapter):
         owner, _, name = repo_id.partition("/")
         default_branch = "main"
         try:
-            default_branch = self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
+            default_branch = self._default_branch(path)
         except SourceControlError:
             default_branch = "main"
         return Repo(
