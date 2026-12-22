@@ -7,34 +7,22 @@
   gap: var(--space-4);
 }
 
-.platform-language-filters {
-  display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(160px, 220px) minmax(160px, 220px);
+.platform-language-search {
+  display: flex;
+  align-items: center;
   gap: var(--space-3);
+  font-size: var(--font-size-xs);
 }
 
 .platform-language-table {
   table-layout: fixed;
 }
 
-.platform-language-table th {
-  padding: 10px 12px;
-}
-
-.platform-language-name {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
 .platform-language-menu {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin: -4px 0;
+  width: 28px;
   border: none;
   background: transparent;
   color: var(--muted-foreground-hex);

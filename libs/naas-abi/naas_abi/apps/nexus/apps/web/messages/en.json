@@ -10638,20 +10638,17 @@
         "count": "{count, plural, one {# text} other {# texts}}",
         "add": "Add a language",
         "searchPlaceholder": "Search a text or its key",
-        "allSections": "All sections",
         "status": {
-          "label": "Texts shown",
-          "all": "All texts",
-          "missing": "Not translated",
+          "original": "Original",
           "edited": "Edited",
-          "changed": "Unsaved changes"
+          "missing": "Not translated"
         },
         "text": "Text",
         "cell": "{language}: {key}",
-        "noMatch": "No text matches.",
         "unsaved": "{count, plural, one {# unsaved change.} other {# unsaved changes.}}",
         "invalid": "{count, plural, one {# text to fix.} other {# texts to fix.}}",
         "showChanges": "Show them",
+        "showAll": "Show all",
         "loadFailed": "The texts could not be read.",
         "saveFailed": "The texts were not saved.",
         "manage": "Actions on {name}",

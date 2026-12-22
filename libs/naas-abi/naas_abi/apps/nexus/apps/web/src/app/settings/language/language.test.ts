@@ -179,13 +179,70 @@ describe('Platform settings › Language (#2193)', () => {
     expect(button('save')?.disabled).toBe(true);
   });
 
-  it('shows the unsaved texts alone, whatever the filters', async () => {
+  it('shows the unsaved texts alone, whatever the search and the filters, then all of them again', async () => {
     await open();
     await mounted!.type(field('fr', THEME), 'Allure');
     await mounted!.type($('input[type="search"]'), 'nothing like this');
     await settle(() => expect(keys()).toEqual([]));
     await mounted!.click(button('show-changes'));
     await settle(() => expect(keys()).toEqual([THEME]));
+    await mounted!.click(button('show-changes'));
+    await settle(() => expect(keys()).toHaveLength(20));
+  });
+
+  describe('each column', () => {
+    const values = (column: string) =>
+      [...document.querySelectorAll(`[data-testid="column-filter-values-${column}"] label`)].map((label) => label.textContent);
+    const openFilter = async (column: string) => {
+      await mounted!.click($(`[data-filter-trigger="${column}"]`));
+      await vi.waitFor(async () => {
+        await mounted!.flush();
+        expect(values(column).length).toBeGreaterThan(0);
+      });
+    };
+    const tick = (column: string, value: string) =>
+      mounted!.click(
+        [...document.querySelectorAll(`[data-testid="column-filter-values-${column}"] label`)]
+          .find((label) => label.textContent?.startsWith(value))
+          ?.querySelector('input') ?? null,
+      );
+
+    it('of a language is filtered by where its texts stand, and the address keeps it', async () => {
+      await open('');
+      await openFilter('fr');
+      expect(values('fr')).toEqual(['Edited1', expect.stringMatching(/^Original\d+$/)]);
+      await tick('fr', 'Edited');
+      await settle(() => expect(keys()).toEqual([THEME]));
+      expect(new URLSearchParams(window.location.search).get('filters')).toContain('Edited');
+      await mounted!.click(button('clear-filters'));
+      await settle(() => expect(keys()).toHaveLength(20));
+      expect(window.location.search).toBe('');
+    });
+
+    it('an added language has its untranslated texts', async () => {
+      languages.push({ code: 'de', name: 'Deutsch', revision: '1-a' });
+      texts.de = { [THEME]: 'Design' };
+      await open('platform.nav.items.t');
+      await openFilter('de');
+      await tick('de', 'Not translated');
+      await settle(() => expect(keys()).not.toContain(THEME));
+      expect(keys().length).toBeGreaterThan(0);
+    });
+
+    it('of the texts is filtered by section', async () => {
+      await open('');
+      await openFilter('text');
+      expect(values('text')).toContainEqual(expect.stringMatching(/^Platform settings/));
+      await tick('text', 'Sign-in');
+      await settle(() => expect(keys().every((key) => key?.startsWith('auth.'))).toBe(true));
+    });
+
+    it('sorts, and the catalog’s order comes first', async () => {
+      await open('');
+      expect(keys()[0]).toBe('common.loading');
+      await mounted!.click($('[data-sort="fr"]'));
+      await settle(() => expect(keys()[0]).not.toBe('common.loading'));
+    });
   });
 
   it('keeps the edits and says what the API said when it refuses them', async () => {
@@ -218,7 +275,7 @@ describe('Platform settings › Language (#2193)', () => {
   });
 
   describe('an added language', () => {
-    const german = () => [...document.querySelectorAll('th')].find((th) => th.getAttribute('data-language') === 'de');
+    const german = () => $('[data-sort="de"]')?.closest('th');
     const menu = (item: string) => mounted!.click($(`[data-testid="language-menu-de"] [data-item="${item}"]`));
     const dialogButton = (label: string) =>
       [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label) ?? null;

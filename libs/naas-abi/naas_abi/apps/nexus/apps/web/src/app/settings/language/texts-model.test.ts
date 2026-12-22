@@ -9,16 +9,15 @@ import {
   changeOf,
   editId,
   fallbackText,
-  filterQuery,
-  filterRows,
-  isMissing,
   ownName,
+  ownText,
   pendingChanges,
-  readFilters,
+  readTableQuery,
   sectionOf,
   textProblems,
+  tableQuery,
   textRows,
-  type TextFilters,
+  textStatus,
 } from './texts-model';
 
 const languages = [
@@ -42,10 +41,6 @@ const catalogs = {
 };
 const rows = textRows({ languages, catalogs, saved: { fr: { 'common.save': 'Garder' }, en: { 'common.save': 'Keep' } } });
 const [save, count, theme, empty] = rows;
-const codes = languages.map(({ code }) => code);
-const all: TextFilters = { search: '', section: '', status: 'all' };
-const keys = (filters: Partial<TextFilters>, edits = {}) =>
-  filterRows(rows, codes, { ...all, ...filters }, edits).map((row) => row.key);
 
 describe('the texts of Nexus, one row each (#2193)', () => {
   it('has every key of en.json, under a section the page names in both languages', () => {
@@ -116,26 +111,23 @@ describe('an edit', () => {
 });
 
 describe('the filters', () => {
-  it('search the key and the texts of every language', () => {
-    expect(keys({ search: 'nav.items' })).toEqual([theme.key]);
-    expect(keys({ search: 'thème' })).toEqual([theme.key]);
-    expect(keys({ search: 'garder' })).toEqual([save.key]);
+  it('know where a text of a language stands, as it is saved', () => {
+    expect(textStatus(save, 'fr')).toBe('edited');
+    expect(textStatus(theme, 'fr')).toBe('original');
+    expect(textStatus(theme, 'de')).toBe('missing');
+    // Nothing to translate: the English is empty.
+    expect(textStatus(empty, 'de')).toBeNull();
+    expect([ownText(save, 'fr'), ownText(theme, 'fr'), ownText(theme, 'de')]).toEqual(['Garder', 'Thème', '']);
   });
 
-  it('keep a section, what is not translated, what was edited, and what is not saved', () => {
-    expect(keys({ section: 'settings.platform' })).toEqual([theme.key]);
-    expect(keys({ status: 'missing' })).toEqual([save.key, count.key, theme.key]);
-    expect(isMissing(empty, 'de')).toBe(false);
-    expect(keys({ status: 'edited' })).toEqual([save.key]);
-    expect(keys({ status: 'changed' }, { [editId('fr', theme.key)]: 'Style' })).toEqual([theme.key]);
-  });
-
-  it('are in the address, so the reload after a save finds them; the unsaved ones are gone by then', () => {
-    const filters: TextFilters = { search: 'a b', section: 'settings.platform', status: 'missing' };
-    expect(readFilters(new URLSearchParams(filterQuery(filters)))).toEqual(filters);
-    expect(filterQuery(all)).toBe('');
-    expect(filterQuery({ ...all, status: 'changed' })).toBe('');
-    expect(readFilters(new URLSearchParams('show=nonsense'))).toEqual(all);
+  it('are in the address, so the reload after a save finds them', () => {
+    const filters = { de: { selected: ['Not translated'] }, text: { conditions: [{ operator: 'contains' as const, value: 'nav' }] } };
+    const query = tableQuery('a b', { ...filters, fr: { selected: [] } });
+    expect(readTableQuery(new URLSearchParams(query))).toEqual({ search: 'a b', filters });
+    expect(tableQuery(' ', {})).toBe('');
+    for (const bad of ['', 'filters=nonsense', 'filters=3', 'filters=[1]']) {
+      expect(readTableQuery(new URLSearchParams(bad))).toEqual({ search: '', filters: {} });
+    }
   });
 });
 

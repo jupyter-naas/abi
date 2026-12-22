@@ -1,6 +1,6 @@
 /**
  * Platform Settings › Language, the pure part (#2193): the rows of the table (one per text of
- * Nexus), its filters, and what an edit becomes when it is saved.
+ * Nexus), what its columns are filtered by, and what an edit becomes when it is saved.
  *
  * An edit is what the administrator typed, kept by language and key. Saved, it goes over the
  * catalog's text; cleared, or typed back to it, the catalog's applies again (`text: null`).
@@ -8,7 +8,7 @@
 import type { CatalogMessages } from '@/i18n/messages';
 import { compareMessages, tidyText, type MessageProblem } from '@/i18n/compare';
 import { DEFAULT_LOCALE, type Language } from '@/i18n/config';
-import { matchesSearch } from '../lib/search';
+import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 
 /** Where the unsaved texts are kept while other pages are visited (`usePageState`). */
 export const PLATFORM_LANGUAGE_DRAFT = { scope: 'platform', page: 'language' };
@@ -112,58 +112,47 @@ export function textProblems(row: TextRow, code: string, typed: string): Message
 
 /* ----------------------------------------------------------------------------- Filters */
 
-export const TEXT_STATUSES = ['all', 'missing', 'edited', 'changed'] as const;
+/** Where a text of a language stands, as it is saved: what its column is filtered by. */
+export const TEXT_STATUSES = ['original', 'edited', 'missing'] as const;
 export type TextStatus = (typeof TEXT_STATUSES)[number];
 
-export interface TextFilters {
-  search: string;
-  section: SectionId | '';
-  status: TextStatus;
+/** `missing`: the language has no text of its own for the row, the English shows. Null when there
+ *  is nothing to translate (the English is empty). */
+export function textStatus(row: TextRow, code: string): TextStatus | null {
+  const cell = row.cells[code];
+  if (cell && cell.saved !== null) return 'edited';
+  if (cell && cell.original !== null) return 'original';
+  return row.english === '' ? null : 'missing';
 }
 
-/** The filters in the page's address, so the reload that follows a save finds them again. */
-export function readFilters(params: { get: (name: string) => string | null }): TextFilters {
-  const status = TEXT_STATUSES.find((value) => value === params.get('show')) ?? 'all';
-  return {
-    search: params.get('q') ?? '',
-    section: (params.get('section') ?? '') as SectionId | '',
-    status: status === 'changed' ? 'all' : status,
-  };
+/** The text a language has for a row; empty when it has none. */
+export function ownText(row: TextRow, code: string): string {
+  return row.cells[code]?.saved ?? row.cells[code]?.original ?? '';
 }
 
-export function filterQuery({ search, section, status }: TextFilters): string {
+export type ColumnFilters = Partial<Record<string, ColumnFilterState>>;
+
+/** The search and the column filters in the page's address, so the reload after a save finds them. */
+export function tableQuery(search: string, filters: ColumnFilters): string {
   const params = new URLSearchParams();
   if (search.trim()) params.set('q', search);
-  if (section) params.set('section', section);
-  if (status !== 'all' && status !== 'changed') params.set('show', status);
+  const active = Object.entries(filters).filter(([, state]) => !isBlank(state));
+  if (active.length > 0) params.set('filters', JSON.stringify(Object.fromEntries(active)));
   return params.toString();
 }
 
-/** Whether a language has no text of its own for a row, as it is saved (the English shows). */
-export function isMissing(row: TextRow, code: string): boolean {
-  const cell = row.cells[code];
-  return row.english !== '' && cell?.original === null && cell.saved === null;
-}
-
-/**
- * The rows the filters keep. "Not translated" and "Edited" read what is saved, so a row does not
- * leave the table while its text is typed; "Unsaved changes" reads the edits.
- */
-export function filterRows(
-  rows: readonly TextRow[],
-  codes: readonly string[],
-  { search, section, status }: TextFilters,
-  edits: Edits,
-): TextRow[] {
-  return rows.filter((row) => {
-    if (section && row.section !== section) return false;
-    if (status === 'missing' && !codes.some((code) => isMissing(row, code))) return false;
-    if (status === 'edited' && !codes.some((code) => row.cells[code]?.saved !== null)) return false;
-    if (status === 'changed' && !codes.some((code) => editId(code, row.key) in edits)) return false;
-    if (!search.trim()) return true;
-    const texts = codes.flatMap((code) => [row.cells[code]?.original ?? '', row.cells[code]?.saved ?? '']);
-    return matchesSearch([row.key, ...texts], search);
-  });
+export function readTableQuery(params: { get: (name: string) => string | null }): {
+  search: string;
+  filters: ColumnFilters;
+} {
+  let filters: unknown = null;
+  try {
+    filters = JSON.parse(params.get('filters') ?? 'null');
+  } catch {
+    // Not what this page wrote: no filter.
+  }
+  const valid = typeof filters === 'object' && filters !== null && !Array.isArray(filters);
+  return { search: params.get('q') ?? '', filters: valid ? (filters as ColumnFilters) : {} };
 }
 
 /* ------------------------------------------------------------------------ A new language */

@@ -1,15 +1,21 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { BreakableUrl } from '@/components/chat/url-wrap';
 import { FormSaveButton } from '@/components/settings/instance-form';
-import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
+import {
+  SettingsTableClear,
+  SettingsTableHead,
+  SettingsTableNoMatch,
+  useSettingsTable,
+  type SettingsColumn,
+} from '@/components/settings/users-table/settings-table';
+import { TablePager } from '@/components/settings/users-table/table-pager';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
-import { Select } from '@/components/ui/input';
 import { Menu } from '@/components/ui/menu';
 import { LoadError, Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
@@ -24,23 +30,23 @@ import { TextCell } from './text-cell';
 import {
   changeOf,
   editId,
-  filterQuery,
-  filterRows,
+  ownText,
   pendingChanges,
   PLATFORM_LANGUAGE_DRAFT,
-  readFilters,
+  readTableQuery,
+  tableQuery,
   textRows,
-  TEXT_STATUSES,
+  textStatus,
   type Edits,
-  type SectionId,
-  type TextFilters,
+  type TextRow,
   type TextSources,
-  type TextStatus,
 } from './texts-model';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import './language.css';
 
 const NO_EDITS: Edits = {};
+/** The first column's id; the others are their language's code. */
+const TEXT_COLUMN = 'text';
 
 /**
  * Platform Settings › Language (#2193): every text of Nexus, one row each, in every language it
@@ -64,7 +70,8 @@ export default function PlatformLanguagePage() {
   const { prompt, dialog: promptDialog } = usePrompt();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [edits, setEdits] = usePageState<Edits>(PLATFORM_LANGUAGE_DRAFT, NO_EDITS);
-  const [filters, setFilters] = useState<TextFilters>(() => readFilters(params));
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const [initial] = useState(() => readTableQuery(params));
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -80,23 +87,8 @@ export default function PlatformLanguagePage() {
   }, [load]);
 
   const rows = useMemo(() => (sources ? textRows(sources) : []), [sources]);
-  const codes = useMemo(() => (sources ? sources.languages.map(({ code }) => code) : []), [sources]);
-  const sections = useMemo(() => [...new Set(rows.map((row) => row.section))], [rows]);
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
   const { changes, invalid } = useMemo(() => pendingChanges(rowsByKey, edits), [rowsByKey, edits]);
-
-  // Typing in the search or in a cell stays ahead of the filter over every row.
-  const wanted = useDeferredValue(filters);
-  const waiting = useDeferredValue(wanted.status === 'changed' ? edits : NO_EDITS);
-  const shown = useMemo(() => filterRows(rows, codes, wanted, waiting), [rows, codes, wanted, waiting]);
-  const paged = usePagedRows(shown, filterQuery(wanted) + wanted.status);
-
-  const narrow = (next: Partial<TextFilters>) => {
-    const all = { ...filters, ...next };
-    setFilters(all);
-    const query = filterQuery(all);
-    window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
-  };
 
   const onEdit = useCallback((id: string, value: string) => setEdits((now) => ({ ...now, [id]: value })), [setEdits]);
   const onUndo = useCallback(
@@ -110,6 +102,13 @@ export default function PlatformLanguagePage() {
   );
 
   const dirty = changes.length > 0;
+  // The unsaved texts alone, whatever the filters, while there are some.
+  const changedOnly = onlyChanged && dirty;
+  const listed = useMemo(() => {
+    if (!changedOnly) return rows;
+    const keys = new Set(changes.map((change) => change.key));
+    return rows.filter((row) => keys.has(row.key));
+  }, [rows, changes, changedOnly]);
 
   const save = async () => {
     if (!dirty || invalid > 0 || saving) return;
@@ -128,7 +127,7 @@ export default function PlatformLanguagePage() {
   const discard = () => {
     setEdits(NO_EDITS);
     setSaveError(null);
-    if (filters.status === 'changed') narrow({ status: 'all' });
+    setOnlyChanged(false);
   };
 
   /** The columns, and the choices of every Language field: the page's layouts are rendered again,
@@ -173,7 +172,60 @@ export default function PlatformLanguagePage() {
     else onLanguagesChanged();
   };
 
-  const statuses = TEXT_STATUSES.filter((status) => status !== 'changed' || dirty || filters.status === 'changed');
+  const order = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
+  const languages = sources?.languages ?? [];
+  // The names, not their menus: what the rows are filtered and sorted by.
+  const columns = useMemo<SettingsColumn<string>[]>(
+    () => [
+      { id: TEXT_COLUMN, label: t('text') },
+      ...(sources?.languages ?? []).map(({ code, name }) => ({ id: code, label: name })),
+    ],
+    [sources, t],
+  );
+  const table = useSettingsTable<TextRow, string>({
+    rows: listed,
+    columns,
+    cellValues: (row, column) => [column === TEXT_COLUMN ? row.key : ownText(row, column)],
+    // The texts are too many to tick: a section, or where the text of a language stands.
+    facetValues: (row, column) => {
+      if (column === TEXT_COLUMN) return [t(`sections.${row.section}`)];
+      const status = textStatus(row, column);
+      return status ? [t(`status.${status}`)] : [];
+    },
+    searchTexts: (row) => [row.key, ...languages.map(({ code }) => ownText(row, code))],
+    // The catalog's order keeps the texts of a page together.
+    sortValue: (row, column) => (column === TEXT_COLUMN ? (order.get(row.key) ?? 0) : ownText(row, column)),
+    initialSort: TEXT_COLUMN,
+    initialSearch: initial.search,
+    initialFilters: initial.filters,
+  });
+  const query = tableQuery(table.search, table.filters);
+  useEffect(() => {
+    window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
+  }, [query]);
+
+  const menuOf = (language: Language) =>
+    // A language with a catalog is part of Nexus: only an added one is managed here.
+    isLocale(language.code) ? null : (
+      <Menu
+        align="end"
+        testId={`language-menu-${language.code}`}
+        trigger={
+          <button
+            type="button"
+            className="platform-language-menu"
+            aria-label={t('manage', { name: language.name })}
+            disabled={saving}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        }
+        items={[
+          { id: 'rename', label: tc('rename'), onSelect: () => void rename(language) },
+          { id: 'delete', label: tc('delete'), destructive: true, onSelect: () => void remove(language) },
+        ]}
+      />
+    );
 
   return (
     <div className="platform-language-page">
@@ -205,16 +257,18 @@ export default function PlatformLanguagePage() {
             {t('unsaved', { count: changes.length })}
             {invalid > 0 ? ` ${t('invalid', { count: invalid })}` : null}
           </p>
-          {filters.status !== 'changed' ? (
-            <button
-              type="button"
-              className="org-settings-general-draft-discard"
-              data-action="show-changes"
-              onClick={() => narrow({ status: 'changed', search: '', section: '' })}
-            >
-              {t('showChanges')}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="org-settings-general-draft-discard"
+            data-action="show-changes"
+            aria-pressed={changedOnly}
+            onClick={() => {
+              table.clear();
+              setOnlyChanged(!changedOnly);
+            }}
+          >
+            {changedOnly ? t('showAll') : t('showChanges')}
+          </button>
           <button type="button" className="org-settings-general-draft-discard" data-action="discard" onClick={discard}>
             {tc('discardChanges')}
           </button>
@@ -226,91 +280,33 @@ export default function PlatformLanguagePage() {
 
       {sources ? (
         <>
-          <div className="platform-language-filters">
+          <div className="platform-language-search">
             <SearchBox
-              value={filters.search}
-              onChange={(search) => narrow({ search })}
+              value={table.search}
+              onChange={table.setSearch}
               placeholder={t('searchPlaceholder')}
+              className="flex-1"
             />
-            <Select
-              aria-label={tc('section')}
-              data-filter="section"
-              value={filters.section}
-              onChange={(event) => narrow({ section: event.target.value as SectionId | '' })}
-            >
-              <option value="">{t('allSections')}</option>
-              {sections.map((section) => (
-                <option key={section} value={section}>
-                  {t(`sections.${section}`)}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label={t('status.label')}
-              data-filter="status"
-              value={filters.status}
-              onChange={(event) => narrow({ status: event.target.value as TextStatus })}
-            >
-              {statuses.map((status) => (
-                <option key={status} value={status}>
-                  {t(`status.${status}`)}
-                </option>
-              ))}
-            </Select>
+            <SettingsTableClear table={table} />
           </div>
 
           <div className="org-settings-users-table-wrap">
             <table
               className="org-settings-users-table platform-language-table"
-              style={{ minWidth: 260 + 260 * codes.length }}
+              style={{ minWidth: 260 * columns.length }}
             >
-              <thead>
-                <tr>
-                  <th scope="col">{t('text')}</th>
-                  {sources.languages.map(({ code, name }) => (
-                    <th key={code} scope="col" lang={code} data-language={code}>
-                      <span className="platform-language-name">
-                        {name}
-                        {/* A language with a catalog is part of Nexus: only an added one is managed here. */}
-                        {isLocale(code) ? null : (
-                          <Menu
-                            align="end"
-                            testId={`language-menu-${code}`}
-                            trigger={
-                              <button
-                                type="button"
-                                className="platform-language-menu"
-                                aria-label={t('manage', { name })}
-                                disabled={saving}
-                              >
-                                <MoreHorizontal size={14} />
-                              </button>
-                            }
-                            items={[
-                              { id: 'rename', label: tc('rename'), onSelect: () => void rename({ code, name }) },
-                              {
-                                id: 'delete',
-                                label: tc('delete'),
-                                destructive: true,
-                                onSelect: () => void remove({ code, name }),
-                              },
-                            ]}
-                          />
-                        )}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
+              <SettingsTableHead
+                table={{
+                  ...table,
+                  columns: columns.map((column) => {
+                    const language = languages.find(({ code }) => code === column.id);
+                    return language ? { ...column, extra: menuOf(language) } : column;
+                  }),
+                }}
+              />
               <tbody>
-                {shown.length === 0 ? (
-                  <tr>
-                    <td colSpan={codes.length + 1} className="org-settings-users-no-match">
-                      {t('noMatch')}
-                    </td>
-                  </tr>
-                ) : null}
-                {paged.pageRows.map((row) => (
+                {table.shown.length === 0 ? <SettingsTableNoMatch colSpan={columns.length} /> : null}
+                {table.paged.pageRows.map((row) => (
                   <tr key={row.key} data-key={row.key}>
                     <td>
                       <p className="platform-language-key">
@@ -318,7 +314,7 @@ export default function PlatformLanguagePage() {
                       </p>
                       <p className="platform-language-section">{t(`sections.${row.section}`)}</p>
                     </td>
-                    {sources.languages.map(({ code, name }) => {
+                    {languages.map(({ code, name }) => {
                       const typed = edits[editId(code, row.key)];
                       return (
                         <TextCell
@@ -339,7 +335,7 @@ export default function PlatformLanguagePage() {
               </tbody>
             </table>
           </div>
-          <TablePager total={shown.length} paged={paged} />
+          <TablePager total={table.shown.length} paged={table.paged} />
         </>
       ) : null}
 
