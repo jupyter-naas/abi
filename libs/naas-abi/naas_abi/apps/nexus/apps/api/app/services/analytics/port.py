@@ -9,6 +9,7 @@ ingest (``POST /api/analytics/events``).
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -185,6 +186,8 @@ class UsersDirectoryEntry(BaseModel):
     user_email: str
     user_id: str
     workspace_ids: list[str] = Field(default_factory=list)
+    # The organizations they are counted in (platform scope only).
+    organization_ids: list[str] = Field(default_factory=list)
 
 
 class UsersResponse(BaseModel):
@@ -195,11 +198,22 @@ class UsersResponse(BaseModel):
 class WorkspacesDirectoryEntry(BaseModel):
     workspace_id: str
     workspace_name: str
+    # Its organization (platform scope only).
+    organization_id: str | None = None
+
+
+class OrganizationsDirectoryEntry(BaseModel):
+    organization_id: str
+    organization_name: str
+    # Its figures are read in this time zone once the platform is cut to it.
+    timezone: str
 
 
 class WorkspacesResponse(BaseModel):
     workspaces: list[WorkspaceRow]
     directory: list[WorkspacesDirectoryEntry]
+    # Every organization of the platform (platform scope only).
+    organizations: list[OrganizationsDirectoryEntry] = Field(default_factory=list)
 
 
 class SessionsResponse(BaseModel):
@@ -462,9 +476,13 @@ class AnalyticsScope:
     its organization and no workspace) count too, in an organization scope not cut to
     one workspace. ``admin_ids``: the platform admins counted among ``member_ids``
     because the caller included the admins.
+
+    A ``platform`` scope is its ``organizations``' scopes side by side (``platform``):
+    an event counts when it counts in one of them, so the platform's figures are the
+    sum of its organizations'. Its other fields are what they hold together.
     """
 
-    kind: Literal["organization", "workspace"]
+    kind: Literal["platform", "organization", "workspace"]
     organization_id: str | None
     workspace_ids: tuple[str, ...]
     member_ids: tuple[str, ...]
@@ -475,12 +493,75 @@ class AnalyticsScope:
     )
     organization_pages: bool = False
     admin_ids: tuple[str, ...] = ()
+    organizations: tuple[AnalyticsScope, ...] = ()
+
+    @classmethod
+    def platform(
+        cls, organizations: Sequence[AnalyticsScope], timezone: str = "UTC"
+    ) -> AnalyticsScope:
+        """Every organization of ``organizations`` (their own scopes), read together
+        in ``timezone``."""
+        held: dict[str, list[str]] = {}
+        for org in organizations:
+            for uid in org.member_ids:
+                held.setdefault(uid, []).extend(org.member_workspaces.get(uid, ()))
+        # An admin is marked only when no organization counts them as its own.
+        own = {uid for org in organizations for uid in org.member_ids if uid not in org.admin_ids}
+        return cls(
+            kind="platform",
+            organization_id=None,
+            workspace_ids=tuple(ws for org in organizations for ws in org.workspace_ids),
+            member_ids=tuple(sorted(held)),
+            timezone=timezone,
+            member_workspaces={uid: tuple(found) for uid, found in held.items()},
+            organization_pages=any(org.organization_pages for org in organizations),
+            admin_ids=tuple(sorted(held.keys() - own)),
+            organizations=tuple(organizations),
+        )
+
+    @property
+    def parts(self) -> tuple[AnalyticsScope, ...]:
+        """The scopes of one organization or workspace this one is made of."""
+        return self.organizations if self.kind == "platform" else (self,)
+
+    def _platform_narrowed(
+        self, organization_id: str | None, workspace_id: str | None, user_id: str | None
+    ) -> AnalyticsScope:
+        """Cut to an organization, or to a workspace, the platform is that organization's
+        own scope (its time zone included); cut to a user, the organizations they are in."""
+        if organization_id is None and workspace_id is None:
+            found = tuple(
+                org.narrowed(user_id=user_id)
+                for org in self.organizations
+                if user_id in org.member_ids
+            )
+            if not found:
+                raise OutOfScope("User", user_id or "")
+            return AnalyticsScope.platform(found, self.timezone)
+        for org in self.organizations:
+            if organization_id is not None and org.organization_id != organization_id:
+                continue
+            if organization_id is not None or workspace_id in org.workspace_ids:
+                return org.narrowed(workspace_id=workspace_id, user_id=user_id)
+        if organization_id is not None:
+            raise OutOfScope("Organization", organization_id)
+        raise OutOfScope("Workspace", workspace_id or "")
 
     def narrowed(
-        self, *, workspace_id: str | None = None, user_id: str | None = None
+        self,
+        *,
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
+        user_id: str | None = None,
     ) -> AnalyticsScope:
         """The scope cut to one workspace and/or one user, both of which it must
-        hold (``OutOfScope`` otherwise)."""
+        hold (``OutOfScope`` otherwise); a platform scope also to one organization."""
+        if self.kind == "platform":
+            if organization_id is None and workspace_id is None and user_id is None:
+                return self
+            return self._platform_narrowed(organization_id, workspace_id, user_id)
+        if organization_id is not None and organization_id != self.organization_id:
+            raise OutOfScope("Organization", organization_id)
         workspaces = self.workspace_ids
         members = self.member_ids
         if workspace_id is not None:
@@ -501,6 +582,15 @@ class AnalyticsScope:
             organization_pages=self.organization_pages and workspace_id is None,
             admin_ids=tuple(a for a in self.admin_ids if a in members),
         )
+
+
+@dataclass(frozen=True)
+class OrganizationRecord:
+    """An organization as a platform read resolves it: its time zone and workspaces."""
+
+    organization_id: str
+    timezone: str
+    workspace_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -854,6 +944,15 @@ class AnalyticsQueryPort(ABC):
 
     @abstractmethod
     async def organization_workspaces(self, organization_id: str) -> list[str]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def organizations(self) -> list[OrganizationRecord]:
+        """Every organization of the platform with its workspaces, by id."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def organization_names(self, organization_ids: list[str]) -> dict[str, str]:
         raise NotImplementedError
 
     @abstractmethod

@@ -1,4 +1,4 @@
-"""Analytics of an organization or a workspace (epic #1533).
+"""Analytics of the platform, an organization or a workspace (epic #1533).
 
 The scope (``AnalyticsScope``: workspace ids and member ids) is resolved by the
 primary adapter from IAM and the path, never from a query value; the period is
@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     EventsResponse,
     MostActiveWorkspace,
     MostVisitedPage,
+    OrganizationsDirectoryEntry,
     OverviewKpi,
     OverviewResponse,
     PageAggregate,
@@ -251,12 +252,17 @@ class ScopedAnalyticsService:
     async def users(self, scope: AnalyticsScope, window: PeriodWindow) -> UsersResponse:
         users = await self.queries.users(scope, window)
         emails = await self._emails(list(scope.member_ids))
+        organizations: dict[str, list[str]] = {}
+        for org in scope.organizations:
+            for uid in org.member_ids:
+                organizations.setdefault(uid, []).append(org.organization_id or "")
         directory = sorted(
             (
                 UsersDirectoryEntry(
                     user_id=uid,
                     user_email=emails.get(uid, ""),
                     workspace_ids=list(scope.member_workspaces.get(uid, ())),
+                    organization_ids=organizations.get(uid, []),
                 )
                 for uid in scope.member_ids
             ),
@@ -317,18 +323,43 @@ class ScopedAnalyticsService:
         )
 
     async def workspaces(
-        self, scope: AnalyticsScope, window: PeriodWindow, *, directory: Sequence[str]
+        self, scope: AnalyticsScope, window: PeriodWindow, *, whole: AnalyticsScope
     ) -> WorkspacesResponse:
+        """The figures of ``scope``; the directory is ``whole``'s (before any filter),
+        with its organizations on the platform."""
+        directory = whole.workspace_ids
         rows = await self.queries.workspaces(scope, window)
         names = await self._names([r.workspace_id for r in rows] + list(directory))
+        organization_of = {
+            wid: org.organization_id for org in whole.organizations for wid in org.workspace_ids
+        }
+        organizations = {org.organization_id or "": org for org in whole.organizations}
+        organization_names = (
+            await self.queries.organization_names(sorted(organizations)) if organizations else {}
+        )
         return WorkspacesResponse(
             workspaces=[self._workspace_row(r, names) for r in rows],
             directory=sorted(
                 (
-                    WorkspacesDirectoryEntry(workspace_id=wid, workspace_name=names.get(wid, wid))
+                    WorkspacesDirectoryEntry(
+                        workspace_id=wid,
+                        workspace_name=names.get(wid, wid),
+                        organization_id=organization_of.get(wid),
+                    )
                     for wid in directory
                 ),
                 key=lambda entry: entry.workspace_name.lower(),
+            ),
+            organizations=sorted(
+                (
+                    OrganizationsDirectoryEntry(
+                        organization_id=oid,
+                        organization_name=organization_names.get(oid, oid),
+                        timezone=org.timezone,
+                    )
+                    for oid, org in organizations.items()
+                ),
+                key=lambda entry: entry.organization_name.lower(),
             ),
         )
 

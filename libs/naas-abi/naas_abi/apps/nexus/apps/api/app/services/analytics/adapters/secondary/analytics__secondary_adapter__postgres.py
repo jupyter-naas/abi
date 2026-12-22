@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -47,6 +47,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     ChatAggregate,
     ChatTopAggregate,
     ConversationAggregate,
+    OrganizationRecord,
     OverviewAggregate,
     PageAggregate,
     PeriodWindow,
@@ -61,6 +62,7 @@ from sqlalchemy import (
     case,
     delete,
     distinct,
+    false,
     func,
     literal,
     or_,
@@ -504,6 +506,34 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
         )
         return list(rows.scalars().all())
 
+    async def organizations(self) -> list[OrganizationRecord]:
+        workspaces: dict[str, list[str]] = defaultdict(list)
+        for org_id, wid in (
+            await self.db.execute(
+                select(WorkspaceModel.organization_id, WorkspaceModel.id)
+                .where(WorkspaceModel.organization_id.is_not(None))
+                .order_by(WorkspaceModel.id)
+            )
+        ).all():
+            workspaces[org_id].append(wid)
+        rows = await self.db.execute(
+            select(OrganizationModel.id, OrganizationModel.timezone).order_by(OrganizationModel.id)
+        )
+        return [
+            OrganizationRecord(org_id, timezone or "", tuple(workspaces.get(org_id, ())))
+            for org_id, timezone in rows.all()
+        ]
+
+    async def organization_names(self, organization_ids: list[str]) -> dict[str, str]:
+        if not organization_ids:
+            return {}
+        rows = await self.db.execute(
+            select(OrganizationModel.id, OrganizationModel.name).where(
+                OrganizationModel.id.in_(set(organization_ids))
+            )
+        )
+        return dict(rows.tuples().all())
+
     async def workspace_organization(self, workspace_id: str) -> tuple[bool, str | None]:
         row = (
             await self.db.execute(
@@ -544,8 +574,22 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     # -- scope predicates ------------------------------------------------------
 
-    @staticmethod
-    def _in_scope(model: Any, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+    @classmethod
+    def _any_part(
+        cls,
+        scope: AnalyticsScope,
+        predicate: Callable[[AnalyticsScope], list[ColumnElement[bool]]],
+    ) -> list[ColumnElement[bool]]:
+        """``predicate`` of each organization of a platform scope, any of which may hold:
+        a row counts on the platform exactly when it counts in one of them."""
+        return [
+            or_(false(), *(and_(*predicate(part)) for part in scope.parts if not cls._empty(part)))
+        ]
+
+    @classmethod
+    def _in_scope(cls, model: Any, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+        if scope.kind == "platform":
+            return cls._any_part(scope, lambda part: cls._in_scope(model, part))
         where = model.workspace_id.in_(scope.workspace_ids)
         if scope.organization_pages:
             # The organization's own pages: its organization, no workspace.
@@ -581,8 +625,10 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
         s = AnalyticsSessionModel
         return [*self._in_scope(s, scope), s.started_at >= window.start, s.started_at < window.end]
 
-    @staticmethod
-    def _empty(scope: AnalyticsScope) -> bool:
+    @classmethod
+    def _empty(cls, scope: AnalyticsScope) -> bool:
+        if scope.kind == "platform":
+            return all(cls._empty(part) for part in scope.parts)
         return not scope.member_ids or not (scope.workspace_ids or scope.organization_pages)
 
     # -- rollups ---------------------------------------------------------------
@@ -727,6 +773,20 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             for sid, uid, wid, begin, end, views, events, device, browser in rows.all()
         ]
 
+    @classmethod
+    def _titles_where(cls, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+        if scope.kind == "platform":
+            return cls._any_part(scope, cls._titles_where)
+        t = AnalyticsPageModel
+        in_workspaces = t.workspace_id.in_(scope.workspace_ids)
+        where = [
+            or_(in_workspaces, t.workspace_id == "") if scope.organization_pages else in_workspaces
+        ]
+        if scope.organization_id:
+            # A title sent from one organization never shows in another's.
+            where.append(t.organization_id == scope.organization_id)
+        return where
+
     async def pages(self, scope: AnalyticsScope, window: PeriodWindow) -> list[PageAggregate]:
         if self._empty(scope):
             return []
@@ -751,16 +811,9 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             .subquery()
         )
         t = AnalyticsPageModel
-        in_workspaces = t.workspace_id.in_(scope.workspace_ids)
-        title_where = [
-            or_(in_workspaces, t.workspace_id == "") if scope.organization_pages else in_workspaces
-        ]
-        if scope.organization_id:
-            # A title sent from one organization never shows in another's.
-            title_where.append(t.organization_id == scope.organization_id)
         titles = (
             select(t.page_path.label("page_path"), func.max(t.page_title).label("title"))
-            .where(*title_where)
+            .where(*self._titles_where(scope))
             .group_by(t.page_path)
             .subquery()
         )
@@ -855,8 +908,10 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     # -- chats -----------------------------------------------------------------
 
-    @staticmethod
-    def _conversations_where(scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+    @classmethod
+    def _conversations_where(cls, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+        if scope.kind == "platform":
+            return cls._any_part(scope, cls._conversations_where)
         c = ConversationModel
         return [c.workspace_id.in_(scope.workspace_ids), c.user_id.in_(scope.member_ids)]
 
