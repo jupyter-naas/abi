@@ -120,6 +120,9 @@ ai-perplexity = [
 ai-qwen = [
     "langchain-ollama>=0.3.4",
 ]
+# Scaleway Generative APIs speak the OpenAI wire protocol: langchain-openai
+# (a naas-abi-core dependency) is all the module needs.
+ai-scaleway = []
 applications-bodo = [
     # The agent runs Python that imports bodo.pandas (was boto3: a typo).
     "bodo>=2026.11",
