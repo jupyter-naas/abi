@@ -22,8 +22,8 @@ An organization also counts its own pages (its organization, no workspace) unles
 cut to one workspace. A platform admin may count the platform admins too
 (``?include_admins=true``, marked in the users lists); anyone else gets 403 for it.
 
-An ``organization_id``, ``workspace_id``, ``user_id`` or ``conversation_id`` the scope does not hold is
-not found (404). A conversation's messages and its export also need
+An ``organization_id``, ``workspace_id``, ``user_id`` or ``conversation_id`` the scope
+does not hold is not found (404). A conversation's messages and its export also need
 ``ReadAnalyticsConversation`` in the conversation's workspace, which no role holds.
 """
 

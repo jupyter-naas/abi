@@ -8,8 +8,8 @@
  *   (one of the org's workspaces) and `user_id`.
  * - Workspace: `/api/workspaces/{workspace_id}/analytics/...`, filtered by `user_id` only.
  *
- * Each counts its members (the platform, each organization's); a platform admin may include the platform admins too
- * (`include_admins=true`).
+ * Each counts its members (the platform, each organization's); a platform admin may include
+ * the platform admins too (`include_admins=true`).
  */
 import type {
   AnalyticsGranularity,
