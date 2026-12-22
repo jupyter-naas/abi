@@ -1,9 +1,9 @@
 """SlidesAgent tools for Nexus Slides projects.
 
-Prefer the Coder workspace sidecar filesystem when a slides runtime is bound
-to the request (Continue-parity). Fall back to Forgejo with an explicit note.
-
-Decks live at ``slides/<slug>/deck.html`` on branch ``slides/<slug>``. When the
+Decks are read and committed in git (no Coder runtime since #2209). These tools
+still address the platform repository's decks (``slides/<workspace>/<slug>``);
+moving them onto the deck layer (``services/slides/decks.py``) and ``deck.json``
+is #2206. When the
 user has a deck open in Nexus, ``slides_active_slug`` is set so tools default
 to that deck and the agent must not ask which presentation to edit.
 
@@ -18,7 +18,6 @@ the live ``.slide`` DOM; tools therefore:
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import html as html_lib
 import json
@@ -37,14 +36,12 @@ from naas_abi_core.services.agent.context import (
     agent_user_email,
     agent_user_id,
     agent_user_name,
-    coder_workspace_base,
     note_slides_write,
     slides_active_mode,
     slides_active_slug,
     slides_active_title,
     slides_brief,
 )
-from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     SourceControlError,
@@ -576,21 +573,12 @@ def _search_remote_images(
 def _persist_image_asset(
     slug: str, filename: str, payload: bytes, message: str
 ) -> dict[str, Any]:
-    """Write one binary image to the live workspace and Forgejo snapshot."""
+    """Commit one binary image next to the deck."""
     paths = _ensure_slides_write_paths(slug)
     if paths.get("error"):
         return paths
     asset_path = f"{paths['deck_path'].rsplit('/', 1)[0]}/assets/{filename}"
     results: dict[str, Any] = {"asset_path": asset_path}
-    if _sidecar_available():
-        encoded = base64.b64encode(payload).decode("ascii")
-        sidecar = _sidecar_call(
-            "write_file",
-            {"path": asset_path, "content_base64": encoded},
-        )
-        if sidecar.get("error") or sidecar.get("ok") is False:
-            return {"error": sidecar.get("error") or "sidecar asset write failed"}
-        results["sidecar"] = True
     try:
         commit = _get_source_control().upsert_file(
             repo_id=_repo_id(),
@@ -602,10 +590,7 @@ def _persist_image_asset(
         results["forgejo"] = True
         results["asset_commit_sha"] = commit.sha
     except SourceControlError as exc:
-        if results.get("sidecar"):
-            results["forgejo_error"] = _friendly_sc_error(exc)
-        else:
-            return {"error": _friendly_sc_error(exc)}
+        return {"error": _friendly_sc_error(exc)}
     return results
 
 
@@ -1231,44 +1216,6 @@ def _open_deck_note(slug: str) -> dict[str, Any]:
     return note
 
 
-def _sidecar_available() -> bool:
-    return bool(coder_workspace_base.get())
-
-
-def _load_deck_via_sidecar(slug: str) -> str | dict[str, Any]:
-    paths = _resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call("read_file", {"path": paths["deck_path"]})
-    if result.get("error"):
-        return {"error": result["error"], "source": "sidecar"}
-    if result.get("binary"):
-        return {"error": "Deck is not UTF-8 text", "source": "sidecar"}
-    content = result.get("content")
-    if not isinstance(content, str):
-        return {"error": "Sidecar read returned no content", "source": "sidecar"}
-    return content
-
-
-def _write_deck_via_sidecar(slug: str, html: str) -> dict[str, Any]:
-    paths = _resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call("write_file", {"path": paths["deck_path"], "content": html})
-    if result.get("error") or result.get("ok") is False:
-        return {
-            "error": result.get("error") or "sidecar write failed",
-            "source": "sidecar",
-        }
-    return {
-        "ok": True,
-        "slug": slug,
-        "path": paths["deck_path"],
-        "source": "sidecar",
-        "bytes": result.get("bytes"),
-    }
-
-
 def _load_deck_via_forgejo(slug: str) -> str | dict[str, Any]:
     paths = _resolve_paths(slug)
     if paths.get("error"):
@@ -1321,29 +1268,14 @@ def _commit_deck_forgejo(
 
 
 def _load_deck_text(slug: str) -> tuple[str | dict[str, Any], str]:
-    """Load deck HTML. Returns (html_or_error, source). Prefer sidecar."""
-    if _sidecar_available():
-        loaded = _load_deck_via_sidecar(slug)
-        if isinstance(loaded, str):
-            return loaded, "sidecar"
-        # Fall through to Forgejo when sidecar is bound but read failed.
-        forgejo = _load_deck_via_forgejo(slug)
-        if isinstance(forgejo, str):
-            return forgejo, "forgejo-fallback"
-        return loaded, "sidecar"
-    forgejo = _load_deck_via_forgejo(slug)
-    if isinstance(forgejo, str):
-        return forgejo, "forgejo"
-    return forgejo, "forgejo"
+    """Load deck HTML. Returns (html_or_error, source)."""
+    return _load_deck_via_forgejo(slug), "forgejo"
 
 
 def _persist_deck(
     slug: str, html: str, message: str, *, default_type: str = "chore"
 ) -> dict[str, Any]:
-    """Write editing context (sidecar) then version storage (Forgejo).
-
-    Product truth when the slides runtime is up: Coder/sidecar is the live
-    editing copy. Forgejo is the commit/history snapshot (Save + dual-write).
+    """Commit the deck on its branch (the one copy: no Coder sidecar since #2209).
 
     ``default_type`` is the Conventional Commits type this *tool* implies
     (feat for additions, fix/refactor for edits, ...) — used only when
@@ -1352,54 +1284,13 @@ def _persist_deck(
     slide") still buckets into the right semver bump instead of always
     falling back to the non-bumping "chore" type.
     """
-    sources: list[str] = []
-    sidecar_result: dict[str, Any] | None = None
-    if _sidecar_available():
-        sidecar_result = _write_deck_via_sidecar(slug, html)
-        if sidecar_result.get("ok"):
-            sources.append("sidecar")
-        else:
-            # Keep going: Forgejo write still updates version storage.
-            sources.append("sidecar-failed")
     try:
         forgejo = _commit_deck_forgejo(slug, html, message, default_type=default_type)
-        if forgejo.get("error"):
-            if sidecar_result and sidecar_result.get("ok"):
-                return {
-                    **sidecar_result,
-                    "sources": sources,
-                    "forgejo_error": forgejo.get("error"),
-                    "note": (
-                        "Updated Coder workspace (live edit); Forgejo snapshot failed. "
-                        "Preview should follow sidecar. Use File → Save later for history."
-                    ),
-                }
-            return {**forgejo, "sources": sources}
-        sources.append("forgejo")
-        result = {**forgejo, "sources": sources}
-        if sidecar_result and not sidecar_result.get("ok"):
-            result["sidecar_error"] = sidecar_result.get("error")
-            result["note"] = (
-                "Wrote git snapshot only; Coder sidecar write failed. "
-                "Preview should refresh from the git copy."
-            )
-        elif "sidecar" in sources:
-            result["note"] = (
-                "Updated Coder workspace (live edit) and committed Forgejo snapshot."
-            )
-        return result
     except Exception as exc:  # noqa: BLE001
-        if sidecar_result and sidecar_result.get("ok"):
-            return {
-                **sidecar_result,
-                "sources": sources,
-                "forgejo_error": _friendly_sc_error(exc),
-                "note": (
-                    "Updated Coder workspace (live edit); Forgejo snapshot failed. "
-                    "Preview should follow sidecar. Use File → Save later for history."
-                ),
-            }
-        return {"error": _friendly_sc_error(exc), "sources": sources}
+        return {"error": _friendly_sc_error(exc), "sources": []}
+    if forgejo.get("error"):
+        return {**forgejo, "sources": []}
+    return {**forgejo, "sources": ["forgejo"]}
 
 
 def _replace_string_pairs(old: str, new: str) -> list[tuple[str, str]]:
