@@ -16,8 +16,10 @@ def test_an_organization_speaks_english_until_set() -> None:
     assert Organization(id="o", name="O", slug="o", owner_id="u").default_language == "en"
 
 
-@pytest.mark.parametrize("code", ["en", "fr"])
-def test_a_language_of_the_web_app_is_accepted(code: str) -> None:
+# Whether Nexus has the language is the route's question (``require_language``): an
+# administrator adds some (``services/languages``, whose route test asks it).
+@pytest.mark.parametrize("code", ["en", "fr", "pt-BR"])
+def test_a_language_code_is_accepted(code: str) -> None:
     update = OrganizationUpdate(default_language=code)
     assert update.model_dump(exclude_unset=True) == {"default_language": code}
 
@@ -28,8 +30,8 @@ def test_it_cannot_be_cleared(code: str | None) -> None:
         OrganizationUpdate(default_language=code)
 
 
-@pytest.mark.parametrize("code", ["es", "FR", "fr-FR", "français"])
-def test_anything_else_is_refused(code: str) -> None:
+@pytest.mark.parametrize("code", ["FR", "français", "en-XA", "fr_FR"])
+def test_what_is_not_a_language_code_is_refused(code: str) -> None:
     with pytest.raises(ValidationError, match="default_language"):
         OrganizationUpdate(default_language=code)
 

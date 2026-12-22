@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from naas_abi.apps.nexus.apps.api.app.core.languages import language_error, valid_language
+from naas_abi.apps.nexus.apps.api.app.core.languages import well_formed_language
 from naas_abi.apps.nexus.apps.api.app.services.auth.profile_links import (
     normalize_github_handle,
     normalize_linkedin_profile_url,
@@ -66,6 +66,6 @@ class UserUpdate(BaseModel):
     def _language(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return value
-        if not valid_language(value):
-            raise ValueError(language_error())
+        if not well_formed_language(value):
+            raise ValueError("language is a language code, or empty for Not set")
         return value
