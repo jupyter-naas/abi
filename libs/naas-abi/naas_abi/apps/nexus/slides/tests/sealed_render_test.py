@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.slides.browser import (
     SEALED_POLICY,
     BrowserUnavailable,
     browser_env,
+    browser_user,
     launch,
     open_document,
     sandboxed,
@@ -278,3 +279,88 @@ def test_the_sandbox_is_on_unless_it_cannot_be() -> None:
     assert sandboxed({"SLIDES_CHROMIUM_SANDBOX": "0"}) is False
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         assert sandboxed({}) is True
+
+
+def _descendants(root: int) -> list[dict[str, Any]]:
+    """The processes under ``root``: uid, ``--type`` and PID namespaces (``NSpid``).
+    Chromium rewrites its command line into one string, hence the search."""
+    import re
+
+    table: dict[int, tuple[int, dict[str, str], str]] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(f"/proc/{entry}/stat").read_text()
+            status = dict(
+                line.split(":", 1)
+                for line in Path(f"/proc/{entry}/status").read_text().splitlines()
+                if ":" in line
+            )
+            command = Path(f"/proc/{entry}/cmdline").read_bytes().replace(b"\0", b" ")
+        except OSError:
+            continue
+        parent = int(stat.rsplit(")", 1)[1].split()[1])
+        table[int(entry)] = (parent, status, command.decode(errors="replace"))
+    found, frontier = [], [root]
+    while frontier:
+        parent = frontier.pop()
+        for pid, (ppid, status, command) in table.items():
+            if ppid != parent:
+                continue
+            kind = re.search(r"--type=(\S+)", command)
+            found.append(
+                {
+                    "uid": int(status["Uid"].split()[0]),
+                    "chromium": "chrome" in command.split(" ", 1)[0],
+                    "type": kind.group(1) if kind else "browser",
+                    "namespaces": len(status.get("NSpid", "").split()),
+                }
+            )
+            frontier.append(pid)
+    return found
+
+
+@pytest.mark.skipif(
+    browser_user() is None,
+    reason="runs as root with the image's user chromium (the Nexus API image)",
+)
+def test_as_root_every_chromium_process_runs_as_the_user_chromium() -> None:
+    """In the image: the API is root, its browser is not (#2201). In its sandbox
+    when the container allows user namespaces (each renderer in its own PID
+    namespace), else without, logged."""
+    import pwd
+    import subprocess
+
+    from playwright.sync_api import sync_playwright
+
+    entry = pwd.getpwnam(browser_user() or "")
+    with sync_playwright() as playwright:
+        browser = launch(playwright)
+        try:
+            page = open_document(sealed_context(browser, document="<p>sealed</p>"))
+            assert page.evaluate("() => document.body.innerText") == "sealed"
+            processes = [p for p in _descendants(os.getpid()) if p["chromium"]]
+        finally:
+            browser.close()
+    assert processes and {p["uid"] for p in processes} == {entry.pw_uid}
+    renderers = [p for p in processes if p["type"] == "renderer"]
+    assert renderers
+    # A renderer sandboxed in user namespaces has a PID namespace of its own.
+    allowed = (
+        subprocess.run(
+            [
+                "setpriv",
+                f"--reuid={entry.pw_uid}",
+                f"--regid={entry.pw_gid}",
+                "--clear-groups",
+                "unshare",
+                "--user",
+                "true",
+            ],
+            check=False,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    assert [p["namespaces"] > 1 for p in renderers] == [allowed] * len(renderers)

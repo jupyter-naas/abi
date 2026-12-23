@@ -1,7 +1,8 @@
 # Nexus Slides render check: level 3 on every save, sealed headless Chromium, SHACL render shapes
 
 - **Status:** Accepted
-- **Date:** 2026-12-23
+- **Date:** 2026-12-23 (amended the same day, #2201 follow-up: Chromium as its own user, D3;
+  the capacities store in object storage, D7)
 - **Issues:** epic #2201, #2205 (this check); #2206 calls it from the single write path
 - **Builds on:** `20261222_nexus_slides_deck_contract.md` (D4: three levels, one report),
   `20261222_nexus_slides_base_layouts.md` (D3: one sealed render, D4: capacities measured in Chromium)
@@ -72,12 +73,51 @@ the same `ShaclEnginePort` (pyshacl) as the structure check: no second engine.
   all of them; sealed, for none, no script runs and no file is read. A deck whose values carry
   URLs (pictures through a careless resolver, links) reaches nothing either.
 
-**The sandbox.** It is on. Chromium cannot sandbox as root: a process running as root (the image
-today) runs it without, and logs it at start. On a host that forbids unprivileged user namespaces
-(Ubuntu 24.04's AppArmor default) Playwright's own Chromium cannot start sandboxed: the launch is
-refused with an error that names the ways out (a Chrome with its setuid sandbox, `SLIDES_CHROMIUM`;
-allowing user namespaces; `SLIDES_CHROMIUM_SANDBOX=0`), and Chromium is never started without the
-sandbox silently.
+**The sandbox, and root.** Chromium cannot sandbox as root, and the Nexus API's image runs as
+root. The API stays root (nothing changes for volumes or deployments); its browser does not:
+
+- The image (`docker/images/Dockerfile`) creates a system user `chromium` (no home, no login,
+  its own group) and installs `slides-chromium` (`docker/images/slides-chromium`) at
+  `/usr/local/bin/slides-chromium`, with the headless shell linked as
+  `/usr/local/bin/chrome-headless-shell`.
+- A process running as root, where that user exists, launches `slides-chromium` as the
+  browser, sandbox on (`browser.browser_user`, `launch_options`). The script gives the user the
+  profile Playwright just made for the launch (`--user-data-dir`, in the temporary folder, and
+  nothing else), points `HOME` and the XDG folders into it, and drops to the user and its group,
+  no other group and no inheritable capability, with `setpriv`, which execs in place: Playwright's
+  `--remote-debugging-pipe` (descriptors 3 and 4) keeps working across the change of uid. It runs
+  `SLIDES_CHROMIUM_TARGET` (set from `SLIDES_CHROMIUM` or a Chrome on `PATH`), else the headless
+  shell. It refuses to run as anyone but root, for a user that is missing or root, or a browser
+  that is missing.
+- When the drop fails (the script is missing, the user is missing from it, `setpriv` cannot
+  change uid), the launch is refused with the reason (`AS_USER_FAILED`): a browser is never
+  started as root once the image has its user.
+- **User namespaces.** Chromium sandboxes a non-root browser with user namespaces, and Docker's
+  default seccomp profile forbids them (`unshare(CLONE_NEWUSER)` is refused without
+  `CAP_SYS_ADMIN`; measured on Docker 29 with the image's base, `python:3.11` on Debian 13).
+  Chromium's setuid helper cannot replace them there either: it needs `CAP_SYS_ADMIN` for its PID
+  namespace. So in a container started with the default profile, the browser starts as the user
+  without its sandbox, and every launch logs it (`AS_USER_UNSANDBOXED`, with Chromium's own
+  error). A container whose seccomp profile allows user namespaces gets the sandbox with no
+  change to the image: each renderer runs in its own PID namespace, under seccomp-bpf. Either way
+  no Chromium process runs as root.
+- **Verified** in an image built from the Dockerfile's lines (`python:3.11`, headless shell 160),
+  as root: with the default profile, every Chromium process runs as `chromium` and the launch
+  logs the missing sandbox; with user namespaces allowed (`--security-opt seccomp=unconfined`),
+  every process runs as `chromium` and each renderer in its own PID namespace; with the script
+  removed, with a browser missing, and without `CAP_SETUID` / `CAP_SETGID`, the launch is
+  refused. `slides/tests/sealed_render_test.py` passes there in both profiles. On a development
+  host, as root through `sudo`, the script started Google Chrome as an unprivileged user with
+  Playwright's pipes, and `chrome://sandbox` reported the namespace sandbox.
+- **Outside the image** nothing changes: a process that is not root runs Chromium sandboxed, and
+  on a host that forbids unprivileged user namespaces (Ubuntu 24.04's AppArmor default)
+  Playwright's own Chromium cannot start sandboxed: the launch is refused with an error that
+  names the ways out (a Chrome with its setuid sandbox, `SLIDES_CHROMIUM`; allowing user
+  namespaces; `SLIDES_CHROMIUM_SANDBOX=0`), and Chromium is never started without the sandbox
+  silently. A root process without the user `chromium` (a developer's container) runs it as root
+  without the sandbox, logged at the pool's start.
+- `SLIDES_CHROMIUM_SANDBOX=0` turns the sandbox off, for development only; as root it still runs
+  the browser as `chromium`.
 
 ### D4: a warm pool, and only what changed is measured
 
@@ -171,16 +211,19 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
 ## Consequences
 
 - A save can now fail on the render alone; the report says which slide, slot, item and value.
-- The API process keeps two headless Chromium browsers running from its start.
+- The API process keeps two headless Chromium browsers running from its start, as the user
+  `chromium` in the image; a measurement is read from object storage by every replica.
 - A deploy's own layouts (`slides_template_sources`) are held to the same body area and overlap
   rules at every save.
 - The image grows by Playwright's headless shell and its libraries.
 - Open: the pictures are rendered as `deck_files` renders them today (`sealed_assets`: drive
   images are empty tiles), so `image-resolution` fires only once #2206 resolves drive images to
-  `data:` URIs; the image runs the API as root, hence without the sandbox, until it runs as a user.
+  `data:` URIs; the image runs the browser as `chromium`, but in its sandbox only where the
+  container allows user namespaces, which Docker's default seccomp profile does not (D3): turning
+  the sandbox on everywhere is a deployment's seccomp profile, not an image change.
 - Tests: `slides/render_check_test.py` (no browser), `slides/tests/render_check_test.py` (a fixture
   per rule under `tests/fixtures/render/`, the stress gallery clean on both themes, the latency
   budget), `slides/tests/sealed_render_test.py`, `slides/adapters/secondary/chromium_pool_test.py`,
-  `slides/theme_capacities_test.py`,
-  `slides/adapters/secondary/object_storage_capacity_store_test.py`, the API's `services/slides/deck_check_test.py`,
+  `slides/theme_capacities_test.py`, `slides/adapters/secondary/object_storage_capacity_store_test.py`,
+  `slides/browser_test.py`, the API's `services/slides/deck_check_test.py`,
   `tests/unit/test_slides_chromium_image.py`.

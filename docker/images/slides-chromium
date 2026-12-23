@@ -1,0 +1,59 @@
+#!/bin/sh
+# slides-chromium: the Slides render check's Chromium as the unprivileged user
+# "chromium", in its sandbox (#2201, docs/adr/20261223_nexus_slides_render_check.md, D3).
+#
+# The Nexus API runs as root, where Chromium cannot sandbox. Playwright starts this
+# script in the browser's place (naas_abi.apps.nexus.slides.browser.launch_options),
+# with the browser's arguments. It:
+#   1. gives the user the profile Playwright made for this launch (--user-data-dir,
+#      a fresh root-owned directory in the temporary folder);
+#   2. points HOME and the XDG folders into that profile: the user has no home, and
+#      what the browser writes (its crash database, caches) goes when the profile does;
+#   3. drops to the user and its group, no other group and no inheritable
+#      capability, with setpriv, which execs in place: the --remote-debugging-pipe
+#      descriptors 3 and 4 stay connected to Playwright;
+#   4. runs SLIDES_CHROMIUM_TARGET, else the image's headless shell.
+# Chromium then sandboxes itself with user namespaces, where the container allows
+# them.
+# Anything wrong stops it before the browser starts: never a browser as root.
+set -eu
+
+user="${SLIDES_CHROMIUM_USER:-chromium}"
+target="${SLIDES_CHROMIUM_TARGET:-/usr/local/bin/chrome-headless-shell}"
+unset SLIDES_CHROMIUM_USER SLIDES_CHROMIUM_TARGET
+
+fail() {
+    echo "slides-chromium: $*" >&2
+    exit 1
+}
+
+[ "$(id -u)" = 0 ] || fail "runs as root only, to drop to the user $user"
+entry="$(getent passwd "$user")" || fail "no user $user"
+uid="$(echo "$entry" | cut -d: -f3)"
+gid="$(echo "$entry" | cut -d: -f4)"
+[ "$uid" != 0 ] || fail "the user $user is root"
+[ -x "$target" ] || fail "no browser at $target"
+
+temporary="${TMPDIR:-/tmp}"
+temporary="${temporary%/}"
+profile=""
+for arg in "$@"; do
+    case "$arg" in
+    --user-data-dir=*)
+        profile="${arg#--user-data-dir=}"
+        # Playwright's own profile, and nothing else, changes owner.
+        [ "$(dirname -- "$profile")" = "$temporary" ] ||
+            fail "the profile $profile is not in $temporary"
+        [ -d "$profile" ] && [ ! -L "$profile" ] ||
+            fail "no profile directory $profile"
+        chown -R "$uid:$gid" "$profile"
+        ;;
+    esac
+done
+
+[ -n "$profile" ] || fail "no --user-data-dir to run in"
+
+export HOME="$profile" XDG_CONFIG_HOME="$profile/.config" XDG_CACHE_HOME="$profile/.cache"
+unset XDG_RUNTIME_DIR
+exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --inh-caps=-all \
+    -- "$target" "$@"
