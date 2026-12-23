@@ -30,8 +30,3 @@ export function localeDirection(locale: string | null | undefined): Direction {
   if (script) return RTL_SCRIPTS.has(script) ? 'rtl' : 'ltr';
   return RTL_LANGUAGES.has(locale.split('-')[0].toLowerCase()) ? 'rtl' : 'ltr';
 }
-
-/** Whether a language reads right to left. */
-export function isRtlLocale(locale: string | null | undefined): boolean {
-  return localeDirection(locale) === 'rtl';
-}

@@ -102,7 +102,7 @@ function PagerNav({
           aria-label={tc('previousPage')}
           data-action="previous-page"
         >
-          <ChevronLeft size={14} className="rtl-mirror" />
+          <ChevronLeft size={14} />
           {tc('previous')}
         </button>
         <span>{pageLabel}</span>
@@ -115,7 +115,7 @@ function PagerNav({
           data-action="next-page"
         >
           {tc('next')}
-          <ChevronRight size={14} className="rtl-mirror" />
+          <ChevronRight size={14} />
         </button>
       </span>
     </nav>

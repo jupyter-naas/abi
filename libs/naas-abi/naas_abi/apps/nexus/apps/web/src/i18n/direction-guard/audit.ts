@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { guardedFiles, textOf } from '../guard/audit';
 
 /**
  * The right-to-left guard's audit (#2241, D7 and D8): what in `src/` is tied to a side of the screen
@@ -16,15 +17,16 @@ import ts from 'typescript';
  *   a box (`left`, `right`, `top` and `bottom` together: bounds, a rectangle);
  * - `css`: a declaration of a `.css` file (`margin-left`, `padding-right`, `left`, `border-left…`,
  *   `text-align: left`, `float: right`), with the same symmetric exception within a rule;
- * - `side`: a Radix `side="left" | "right"`, which Radix does not mirror (its `align="start"` is);
- * - `icon`: a lucide icon that points a way (ChevronRight, ArrowLeft, PanelLeft, LogOut, Send…)
- *   drawn without `rtl-mirror`, the class that turns it in a right-to-left page.
+ * - `side`: a Radix `side="left" | "right"`, which Radix does not mirror (its `align="start"` is).
+ *
+ * Icons that point a way are not counted: one rule of `app/globals.css` turns them all, by lucide's
+ * own class names.
  *
  * Its logical counterpart is the fix: `ms-`/`me-`, `ps-`/`pe-`, `start-`/`end-`, `border-s`/`border-e`,
  * `rounded-s`/`rounded-e`, `text-start`/`text-end`, `gap-`, `marginInlineStart`, `inset-inline-start`.
  */
 
-export type DirectionFindingKind = 'class' | 'style' | 'css' | 'side' | 'icon';
+export type DirectionFindingKind = 'class' | 'style' | 'css' | 'side';
 
 export interface DirectionFinding {
   /** Relative to the web app (`src/components/ui/menu.tsx`). */
@@ -96,31 +98,11 @@ const SIDED_STYLE = new Set([
 ]);
 const SIDED_VALUE_STYLE = new Set(['textAlign', 'float', 'clear']);
 
-// --- Icons --------------------------------------------------------------------------------------
-
-/** Lucide icons that point a way (back, next, open, a panel's side, out, send): they turn in a right-to-left page. */
-export const DIRECTIONAL_ICONS = new Set([
-  'ArrowLeft', 'ArrowRight', 'ArrowLeftToLine', 'ArrowRightToLine', 'ArrowLeftFromLine', 'ArrowRightFromLine',
-  'ArrowBigLeft', 'ArrowBigRight', 'ChevronLeft', 'ChevronRight', 'ChevronsLeft', 'ChevronsRight',
-  'ChevronFirst', 'ChevronLast', 'CircleArrowLeft', 'CircleArrowRight', 'CircleChevronLeft', 'CircleChevronRight',
-  'MoveLeft', 'MoveRight', 'StepBack', 'StepForward', 'PanelLeft', 'PanelRight', 'PanelLeftClose', 'PanelLeftOpen',
-  'PanelRightClose', 'PanelRightOpen', 'LogIn', 'LogOut', 'Reply', 'ReplyAll', 'Forward', 'Send', 'SendHorizontal',
-  'IndentIncrease', 'IndentDecrease', 'ListIndentIncrease', 'ListIndentDecrease', 'TextQuote',
-]);
-
-/** The lucide name an import stands for (`ChevronRightIcon`, `LucideChevronRight` → `ChevronRight`). */
-function lucideName(name: string): string {
-  return name.replace(/^Lucide/, '').replace(/Icon$/, '');
-}
-
-export const MIRROR_CLASS = 'rtl-mirror';
-
 // --- Code files ---------------------------------------------------------------------------------
 
-function stringsOf(node: ts.Node): string[] {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
-  if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)];
-  return [];
+/** The text of a string or a template literal itself (a JSX expression is visited for its own literal). */
+function literalText(node: ts.Node): string | null {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node) ? textOf(node) : null;
 }
 
 function propertyName(name: ts.PropertyName | undefined, sf: ts.SourceFile): string | null {
@@ -138,32 +120,18 @@ export function auditCode(file: string, source: string): DirectionFinding[] {
     findings.push({ file, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, kind, text });
   };
 
-  // The local names of the directional icons imported from lucide-react.
-  const icons = new Set<string>();
-  for (const statement of sf.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    if (!statement.moduleSpecifier.text.startsWith('lucide-react')) continue;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) continue;
-    for (const element of bindings.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      if (DIRECTIONAL_ICONS.has(lucideName(imported))) icons.add(element.name.text);
-    }
-  }
 
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
 
-    for (const value of stringsOf(node)) {
-      for (const token of sidedClasses(value)) add(node, 'class', token);
-    }
+    const text = literalText(node);
+    if (text) for (const token of sidedClasses(text)) add(node, 'class', token);
 
     if (ts.isObjectLiteralExpression(node)) {
       const sides = new Map<string, string>();
       for (const property of node.properties) {
-        if (ts.isPropertyAssignment(property) && (propertyName(property.name, sf) === 'left' || propertyName(property.name, sf) === 'right')) {
-          sides.set(propertyName(property.name, sf)!, property.initializer.getText(sf));
-        }
+        const name = ts.isPropertyAssignment(property) ? propertyName(property.name, sf) : null;
+        if (name === 'left' || name === 'right') sides.set(name, (property as ts.PropertyAssignment).initializer.getText(sf));
       }
       const names = new Set(node.properties.map((property) => propertyName(property.name, sf)));
       // A box (`{ left, right, top, bottom }`: bounds, a rectangle) places nothing; nor does the same value on both sides.
@@ -175,27 +143,17 @@ export function auditCode(file: string, source: string): DirectionFinding[] {
         if (SIDED_STYLE.has(name) && !(symmetric && (name === 'left' || name === 'right'))) {
           add(property, 'style', name);
         } else if (SIDED_VALUE_STYLE.has(name) && ts.isPropertyAssignment(property)) {
-          const value = stringsOf(property.initializer)[0];
+          const value = textOf(property.initializer);
           if (value === 'left' || value === 'right') add(property, 'style', `${name}: ${value}`);
         }
       }
     }
 
     if (ts.isJsxAttribute(node) && node.name.getText(sf) === 'side' && node.initializer) {
-      const value = ts.isStringLiteral(node.initializer)
-        ? node.initializer.text
-        : ts.isJsxExpression(node.initializer) && node.initializer.expression
-          ? stringsOf(node.initializer.expression)[0]
-          : undefined;
+      const value = textOf(node.initializer);
       if (value === 'left' || value === 'right') add(node, 'side', `side="${value}"`);
     }
 
-    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && icons.has(node.tagName.getText(sf))) {
-      const className = node.attributes.properties.find(
-        (attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute) && attribute.name.getText(sf) === 'className',
-      );
-      if (!className?.initializer?.getText(sf).includes(MIRROR_CLASS)) add(node, 'icon', node.tagName.getText(sf));
-    }
 
     ts.forEachChild(node, visit);
   };
@@ -226,11 +184,9 @@ export function auditCss(file: string, source: string): DirectionFinding[] {
     const right = declarations.find((d) => d.property === 'right')?.value;
     const symmetric = left !== undefined && left === right;
     for (const { property, value, index } of declarations) {
-      if (SIDED_DECLARATION.test(property) && !(symmetric && (property === 'left' || property === 'right'))) {
-        findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
-      } else if (/^(?:text-align|float|clear)$/.test(property) && /^(?:left|right)\b/.test(value)) {
-        findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
-      }
+      const sidedProperty = SIDED_DECLARATION.test(property) && !(symmetric && (property === 'left' || property === 'right'));
+      const sidedValue = /^(?:text-align|float|clear)$/.test(property) && /^(?:left|right)\b/.test(value);
+      if (sidedProperty || sidedValue) findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
     }
     const apply = /@apply\s+([^;]+)/g;
     for (let a = apply.exec(body); a; a = apply.exec(body)) {
@@ -242,28 +198,9 @@ export function auditCss(file: string, source: string): DirectionFinding[] {
 
 // --- The web app --------------------------------------------------------------------------------
 
-/** What the guard reads: every `.ts`, `.tsx` and `.css` under `src/`, tests and declarations apart. */
+/** What the guard reads: the i18n guard's files, and the `.css` ones. */
 export function directionGuardedFiles(webDir: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      const rel = path.relative(webDir, full).split(path.sep).join('/');
-      if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === '__tests__' || rel === 'src/lib/testing') continue;
-        walk(full);
-      } else if (
-        /\.(ts|tsx|css)$/.test(entry.name) &&
-        !/\.(test|spec)\.tsx?$/.test(entry.name) &&
-        !/\.testkit\.tsx?$/.test(entry.name) &&
-        !entry.name.endsWith('.d.ts')
-      ) {
-        out.push(rel);
-      }
-    }
-  };
-  walk(path.join(webDir, 'src'));
-  return out.sort();
+  return guardedFiles(webDir, /\.(ts|tsx|css)$/);
 }
 
 /**
@@ -282,15 +219,13 @@ export function isDirectionAllowed(finding: DirectionFinding, allowlist: readonl
 }
 
 /** The findings of one file of the web app, by its extension. */
-export function auditFile(file: string, source: string): DirectionFinding[] {
+function auditFile(file: string, source: string): DirectionFinding[] {
   return file.endsWith('.css') ? auditCss(file, source) : auditCode(file, source);
 }
 
-/** Every finding of `src/`, the allowlist applied. */
-export function auditDirection(webDir: string, allowlist: readonly DirectionAllowlistEntry[] = []): DirectionFinding[] {
-  return directionGuardedFiles(webDir)
-    .flatMap((file) => auditFile(file, fs.readFileSync(path.join(webDir, file), 'utf8')))
-    .filter((finding) => !isDirectionAllowed(finding, allowlist));
+/** Every finding of `src/` (the test applies the allowlist, and checks each entry is still used). */
+export function auditDirection(webDir: string): DirectionFinding[] {
+  return directionGuardedFiles(webDir).flatMap((file) => auditFile(file, fs.readFileSync(path.join(webDir, file), 'utf8')));
 }
 
 /** The count of findings per file, files without any left out: the shape of `baseline.json`. */

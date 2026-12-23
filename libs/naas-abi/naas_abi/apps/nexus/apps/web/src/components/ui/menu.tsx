@@ -66,7 +66,7 @@ export function MenuItems({ items, itemTestIdPrefix }: { items: MenuEntry[]; ite
                 {item.icon}
                 <span className="flex-1 truncate">{item.label}</span>
                 {item.value ? <span className="ms-auto ps-4 text-muted-foreground">{item.value}</span> : null}
-                <ChevronRight size={12} className="rtl-mirror opacity-60" />
+                <ChevronRight size={12} className="opacity-60" />
               </DropdownMenu.SubTrigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.SubContent sideOffset={4} collisionPadding={8} className={menuClasses.surface} data-testid={item.panelTestId}>

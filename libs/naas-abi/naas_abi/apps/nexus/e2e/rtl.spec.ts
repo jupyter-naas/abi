@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { LANGUAGE_COOKIE } from '../apps/web/src/i18n/config';
+import { localeDirection } from '../apps/web/src/i18n/direction';
+import { firstWorkspace } from './sign-in';
 
 /**
  * Right-to-left captures (#2241), run by playwright.rtl.config.ts: each screen in English and in the
@@ -27,20 +30,14 @@ const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
 let workspace: string | undefined;
 
 test.beforeAll(async ({ playwright }, testInfo) => {
-  const api = await playwright.request.newContext({
-    baseURL: process.env.NEXUS_API_URL || testInfo.project.use.baseURL,
-    storageState: testInfo.project.use.storageState,
-  });
-  const response = await api.get('/api/workspaces');
-  workspace =
-    process.env.NEXUS_E2E_WORKSPACE || (response.ok() ? ((await response.json()) as { id: string }[])[0]?.id : undefined);
+  const { id, api } = await firstWorkspace(playwright.request, testInfo);
+  workspace = id;
   await api.dispose();
-  if (!workspace) throw new Error('No workspace: set NEXUS_E2E_WORKSPACE, or NEXUS_API_URL to the API the session opens');
 });
 
 test.beforeEach(async ({ context, baseURL }, testInfo) => {
   const language = testInfo.project.metadata.language as string;
-  await context.addCookies([{ name: 'nexus-language', value: language, url: baseURL! }]);
+  await context.addCookies([{ name: LANGUAGE_COOKIE, value: language, url: baseURL! }]);
 });
 
 /**
@@ -75,7 +72,7 @@ for (const route of ROUTES) {
     await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
     await expect(page.locator('main, header').first()).toBeVisible();
     await settle(page);
-    expect(await page.evaluate(() => document.documentElement.dir), '<html dir>').toBe(language === 'ar-XB' ? 'rtl' : 'ltr');
+    expect(await page.evaluate(() => document.documentElement.dir), '<html dir>').toBe(localeDirection(language));
     await expect(page).toHaveScreenshot(`${route.name}.png`);
   });
 }

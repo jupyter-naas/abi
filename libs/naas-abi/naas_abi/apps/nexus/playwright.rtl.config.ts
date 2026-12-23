@@ -1,6 +1,7 @@
-import path from 'node:path';
 import { defineConfig } from '@playwright/test';
+import { PSEUDO_RTL_LOCALE } from './apps/web/src/i18n/config';
 import { WEB } from './e2e/sign-in';
+import { AUTH_STATE, SCREENS as RESPONSIVE_SCREENS } from './playwright.responsive.config';
 
 /**
  * The right-to-left captures (#2241): e2e/rtl.spec.ts takes the same screens in English and in the
@@ -11,14 +12,9 @@ import { WEB } from './e2e/sign-in';
  * `--update-snapshots`, then run again after the change. src/i18n/README.md, "Right to left".
  */
 
-const AUTH_STATE =
-  process.env.NEXUS_E2E_STORAGE_STATE || path.join(__dirname, 'test-results', '.auth', 'responsive.json');
-
-const LANGUAGES = ['en', 'ar-XB'] as const;
-const SCREENS = [
-  { name: 'desktop', width: 1440, height: 900, touch: false },
-  { name: 'phone', width: 390, height: 844, touch: true },
-] as const;
+// The responsive checks' session (responsive.setup.ts saves it) and their computer and phone.
+const LANGUAGES = ['en', PSEUDO_RTL_LOCALE] as const;
+const SCREENS = RESPONSIVE_SCREENS.filter(({ name }) => name === 'desktop' || name === 'phone');
 
 export default defineConfig({
   testDir: './e2e',

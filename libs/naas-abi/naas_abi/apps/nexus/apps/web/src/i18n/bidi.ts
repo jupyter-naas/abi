@@ -17,9 +17,18 @@ export function ltrText(text: string): string {
   return `${LRI}${text}${PDI}`;
 }
 
-/** Whether an element is laid out right to left: the nearest `dir` (its own, an island's, the page's `<html dir>`). */
+/**
+ * Whether an element is laid out right to left, by the rule the styles follow (`:dir(rtl)`: its own
+ * `dir`, an island's, `dir="auto"` read from its text, the page's `<html dir>`). Where `:dir()` is not
+ * known (an old test DOM), the nearest `dir` attribute.
+ */
 export function isRtlElement(element: Element | null | undefined): boolean {
-  return element?.closest('[dir]')?.getAttribute('dir') === 'rtl';
+  if (!element) return false;
+  try {
+    return element.matches(':dir(rtl)');
+  } catch {
+    return element.closest('[dir]')?.getAttribute('dir') === 'rtl';
+  }
 }
 
 /**

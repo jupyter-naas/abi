@@ -48,18 +48,16 @@ export function placeHoverTip(
 ): HoverTipPlacement {
   const clampTop = (top: number) => Math.max(MARGIN, Math.min(top, viewport.height - size.height - MARGIN));
   const middle = anchor.top + anchor.height / 2 - size.height / 2;
-  const right = { top: clampTop(middle), left: anchor.right + gap, side: 'right' as const };
-  const left = { top: clampTop(middle), left: anchor.left - gap - size.width, side: 'left' as const };
-  const fitsRight = anchor.right + gap + size.width <= viewport.width - MARGIN;
-  const fitsLeft = anchor.left - gap - size.width >= MARGIN;
-  for (const side of rtl ? [left, right] : [right, left]) {
-    if (side === right ? fitsRight : fitsLeft) return side;
-  }
+  const right = { left: anchor.right + gap, side: 'right' as const, fits: anchor.right + gap + size.width <= viewport.width - MARGIN };
+  const left = { left: anchor.left - gap - size.width, side: 'left' as const, fits: anchor.left - gap - size.width >= MARGIN };
+  const beside = (rtl ? [left, right] : [right, left]).find((candidate) => candidate.fits);
+  if (beside) return { top: clampTop(middle), left: beside.left, side: beside.side };
   // Under the anchor, from its start.
   const start = rtl ? anchor.right - size.width : anchor.left;
   const below = anchor.bottom + GAP / 2;
   const top = below + size.height <= viewport.height - MARGIN ? below : anchor.top - GAP / 2 - size.height;
-  return { top: Math.max(MARGIN, top), left: Math.max(MARGIN, Math.min(start, viewport.width - size.width - MARGIN)), side: 'below' };
+  const clampedLeft = Math.max(MARGIN, Math.min(start, viewport.width - size.width - MARGIN));
+  return { top: Math.max(MARGIN, top), left: clampedLeft, side: 'below' };
 }
 
 function hoverless(): boolean {

@@ -53,8 +53,8 @@ describe('direction guard: nothing new tied to a side (#2241)', () => {
     ]);
     const message =
       'Use the logical class or property (ms-/me-, ps-/pe-, start-/end-, border-s/e, rounded-s/e, ' +
-      'text-start/end, gap-, marginInlineStart, inset-inline-start), Radix align="start"|"end", and ' +
-      `rtl-mirror on an icon that points a way (src/i18n/README.md, "Right to left"):\n${lines.join('\n')}`;
+      'text-start/end, gap-, marginInlineStart, inset-inline-start) and Radix align="start"|"end" ' +
+      `(src/i18n/README.md, "Right to left"):\n${lines.join('\n')}`;
     expect(lines, message).toEqual([]);
   });
 
@@ -87,18 +87,15 @@ describe('direction guard: the audit rules', () => {
     ).toEqual([]);
   });
 
-  it('counts styles, Radix sides and turning icons in code', () => {
+  it('counts styles and Radix sides in code', () => {
     expect(
       code(`
-        import { ChevronRight, ArrowUpRight, ArrowLeft as Back } from 'lucide-react';
         export function A({ x }: { x: number }) {
           return (
             <div className="pl-2" style={{ marginLeft: 4, left: x, textAlign: 'right' }}>
               <Popover side="left" />
-              <ChevronRight className="h-4 w-4" />
-              <ChevronRight className="h-4 w-4 rtl-mirror" />
-              <ArrowUpRight />
-              <Back />
+              <Popover side={'right'} />
+              <Popover side="top" />
             </div>
           );
         }
@@ -109,8 +106,7 @@ describe('direction guard: the audit rules', () => {
       ['style', 'left'],
       ['style', 'textAlign: right'],
       ['side', 'side="left"'],
-      ['icon', 'ChevronRight'],
-      ['icon', 'Back'],
+      ['side', 'side="right"'],
     ]);
   });
 

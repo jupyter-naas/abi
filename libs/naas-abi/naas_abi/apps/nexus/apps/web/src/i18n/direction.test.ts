@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import languages from '../../../../languages.json';
 import { PSEUDO_LOCALE, PSEUDO_RTL_LOCALE } from './config';
-import { isRtlLocale, localeDirection } from './direction';
+import { localeDirection } from './direction';
 
 describe('the direction of a language (#2241, D1)', () => {
   it('reads Arabic, Hebrew, Persian and Urdu right to left, with or without a region', () => {
@@ -29,7 +29,6 @@ describe('the direction of a language (#2241, D1)', () => {
   it('reads nothing, or an unknown code, left to right', () => {
     expect(localeDirection(null)).toBe('ltr');
     expect(localeDirection('')).toBe('ltr');
-    expect(isRtlLocale('xx')).toBe(false);
-    expect(isRtlLocale('ar')).toBe(true);
+    expect(localeDirection('xx')).toBe('ltr');
   });
 });

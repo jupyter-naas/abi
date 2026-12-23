@@ -11,14 +11,15 @@ import { cn } from '@/lib/utils';
 export function useColumnResize(width: number, setWidth: (next: number) => void) {
   const [isDragging, setIsDragging] = useState(false);
   const dragStartX = useRef(0);
-  const handle = useRef<Element | null>(null);
+  // +1 when the column grows to the right, -1 in a right-to-left page: read once per drag.
+  const dragSign = useRef(1);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      const delta = startPanelDelta(e.clientX - dragStartX.current, handle.current);
+      const delta = (e.clientX - dragStartX.current) * dragSign.current;
       setWidth(dragStartWidth.current + delta);
     };
     const onUp = () => {
@@ -44,7 +45,7 @@ export function useColumnResize(width: number, setWidth: (next: number) => void)
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = e.clientX;
-      handle.current = e.currentTarget as Element;
+      dragSign.current = startPanelDelta(1, e.currentTarget as Element);
       dragStartWidth.current = width;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';

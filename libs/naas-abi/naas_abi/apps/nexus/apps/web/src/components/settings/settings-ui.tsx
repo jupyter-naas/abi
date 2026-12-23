@@ -164,7 +164,7 @@ export function SettingsBackButton({ label, href, onClick }: { label: string; hr
     'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
   const t = useTranslations('access.kit.settingsUi');
   const back = t('backTo', { label });
-  const icon = <ArrowLeft size={14} className="rtl-mirror" />;
+  const icon = <ArrowLeft size={14} />;
   if (href) {
     return (
       <Link href={href} className={className} aria-label={back} title={back} data-action="back">

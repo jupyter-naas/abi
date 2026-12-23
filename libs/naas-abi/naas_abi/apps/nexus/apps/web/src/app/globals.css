@@ -170,10 +170,50 @@
 }
 
 /* Right to left (#2241). An icon that points a way (back, next, open, a closed tree node, a panel's
-   side) turns in a right-to-left page or island: `rtl-mirror` on it. The `scale` property composes
-   with the element's own `transform`, so a chevron rotated open still points down. Icons that mean
-   no way (undo, an external link, a chart) never take it. */
-.rtl-mirror:dir(rtl) {
+   side, log out, send) turns in a right-to-left page or island: every lucide icon of this list, by the
+   class lucide gives it, and any other element given `rtl-mirror`. `rtl-keep` keeps one as drawn. The
+   `scale` property composes with the element's own `transform`, so a chevron rotated open still
+   points down. Icons that mean no way (undo, an external link, a chart, a media control) are not
+   listed. */
+:is(
+  .lucide-arrow-left,
+  .lucide-arrow-right,
+  .lucide-arrow-left-to-line,
+  .lucide-arrow-right-to-line,
+  .lucide-arrow-left-from-line,
+  .lucide-arrow-right-from-line,
+  .lucide-arrow-big-left,
+  .lucide-arrow-big-right,
+  .lucide-chevron-left,
+  .lucide-chevron-right,
+  .lucide-chevrons-left,
+  .lucide-chevrons-right,
+  .lucide-chevron-first,
+  .lucide-chevron-last,
+  .lucide-circle-arrow-left,
+  .lucide-circle-arrow-right,
+  .lucide-circle-chevron-left,
+  .lucide-circle-chevron-right,
+  .lucide-move-left,
+  .lucide-move-right,
+  .lucide-panel-left,
+  .lucide-panel-right,
+  .lucide-panel-left-close,
+  .lucide-panel-left-open,
+  .lucide-panel-right-close,
+  .lucide-panel-right-open,
+  .lucide-log-in,
+  .lucide-log-out,
+  .lucide-reply,
+  .lucide-reply-all,
+  .lucide-forward,
+  .lucide-send,
+  .lucide-send-horizontal,
+  .lucide-list-indent-increase,
+  .lucide-list-indent-decrease,
+  .lucide-text-quote,
+  .rtl-mirror
+):not(.rtl-keep):dir(rtl) {
   scale: -1 1;
 }
 

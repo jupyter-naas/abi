@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { cn } from '@/lib/utils';
 
 /**
  * Text that reads left to right in a right-to-left page (#2241, D3): a figure with its unit, a ratio
@@ -9,7 +8,7 @@ import { cn } from '@/lib/utils';
  */
 export function Ltr({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <bdi dir="ltr" className={cn(className)}>
+    <bdi dir="ltr" className={className}>
       {children}
     </bdi>
   );

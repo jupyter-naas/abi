@@ -116,7 +116,7 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `format.ts` | Formatting helpers |
 | `locale-cookies.ts`, `locale-sync.tsx`, `reload.ts` | The language cookies, the account mirror, the reload after a save |
 | `pseudo.ts` | The pseudo-languages (`en-XA`, and `ar-XB` mirrored) |
-| `direction.ts`, `use-direction.ts`, `bidi.ts` | The direction of a language, the hook, and right to left in code |
+| `direction.ts`, `bidi.ts` | The direction of a language, and right to left in code |
 | `direction-guard/audit.ts`, `direction-guard/guard.test.ts`, `direction-guard/baseline.json`, `direction-guard/allowlist.json` | The right-to-left guard |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
@@ -383,7 +383,8 @@ directions, and left to right does not move by a pixel. Decisions: epic #2241 (D
 `localeDirection` (`direction.ts`, one list of right-to-left languages and scripts) gives `<html
 dir>`, which the root layout renders on the server, so the first paint is laid out right. The root
 provider hands it to Radix (`DirectionProvider`): menus, sub-menus, tabs and their arrow keys follow.
-`useDirection()` (`use-direction.ts`) is for the rare code that must know it. Arabic letters take IBM
+A component that must know it reads Radix's `useDirection()` (`@radix-ui/react-direction`); code that
+holds an element asks `isRtlElement(el)` (below). Arabic letters take IBM
 Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to the Arabic blocks by its
 `unicode-range`: Latin stays in Inter, and a page with no Arabic letter downloads none of it.
 
@@ -396,14 +397,18 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
    No `rtl:` variant where a logical class does it. A symmetric pair (`left-0 right-0`, `px-4`) and
    centring (`left-1/2 -translate-x-1/2`) are the same both ways. A header cell takes `text-start`
    itself: a `th` centres when it only inherits `start`.
-2. **Icons that point a way turn:** `className="rtl-mirror"` on back, next, open, a closed tree node,
-   a panel's side, log out, send (`ChevronRight`, `ArrowLeft`, `PanelLeft`, `LogOut`, `Send`…; the list
-   is `DIRECTIONAL_ICONS` in `direction-guard/audit.ts`). It composes with a rotation: an open chevron
-   still points down. Undo, an external link (`ArrowUpRight`), a chart, a media control never turn.
+2. **Icons that point a way turn by themselves:** one rule of `app/globals.css` mirrors back, next,
+   open, a closed tree node, a panel's side, log in and out, reply, send (`ChevronRight`, `ArrowLeft`,
+   `PanelLeft`, `LogOut`, `Send`…) by the class lucide puts on each icon (`lucide-chevron-right`), in a
+   right-to-left page or island. It composes with a rotation: an open chevron still points down. Undo,
+   an external link (`ArrowUpRight`), a chart, a media control are not on the list. `rtl-keep` keeps one
+   as drawn; `rtl-mirror` turns another element (an icon that is not lucide's). A new directional icon
+   goes on that list.
 3. **Radix sides:** `align="start" | "end"` mirror, `side="left" | "right"` do not: use `side` only for
    top and bottom.
 4. **Code that reads the pointer or a box** (a resize, a popover placed from `getBoundingClientRect`,
-   keyboard arrows) works in screen coordinates and asks the direction: `isRtlElement(el)`,
+   keyboard arrows) works in screen coordinates and asks the direction: `isRtlElement(el)` (the
+   browser's `:dir(rtl)`, so an island and `dir="auto"` count),
    `inlineStep(key, el)` (ArrowRight is "next" left to right, "previous" right to left),
    `startPanelDelta(dx, el)` for a column at the start of the line (`src/i18n/bidi.ts`;
    `useColumnResize`, `placeHoverTip` and `Tabs` use them).
@@ -420,9 +425,9 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
 
 **The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) counts, per file, what is still tied
 to a side: Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations,
-Radix `side="left" | "right"`, and directional icons without `rtl-mirror` (`direction-guard/audit.ts`
-says what counts and what does not). `direction-guard/baseline.json` holds the counts when the rule
-came in (1,261 in 312 files): a file may go down, never up, and a file not in it holds nothing. When a
+and Radix `side="left" | "right"` (`direction-guard/audit.ts` says what counts and what does not; it
+reads the files of the label guard, `guard/audit.ts`, and the `.css` ones). `direction-guard/baseline.json`
+holds the counts when the rule came in (1,109 in 258 files): a file may go down, never up, and a file not in it holds nothing. When a
 count goes down, write the baseline again (the test asks for it):
 
 ```bash
@@ -430,8 +435,7 @@ DIRECTION_BASELINE=write pnpm test src/i18n/direction-guard
 ```
 
 `direction-guard/allowlist.json` names what is physical on purpose, each with its reason: a file, or one
-text of a file (`left` where a box is placed from screen coordinates). An icon passed as a value
-(`icon={ChevronRight}`) is not counted: give it `rtl-mirror` where it is drawn.
+text of a file (`left` where a box is placed from screen coordinates).
 
 **Captures, before and after.** `e2e/rtl.spec.ts` (`playwright.rtl.config.ts`) opens the key screens
 in English and mirrored, at a computer's and a phone's size, checks `<html dir>` and compares each with
