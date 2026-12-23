@@ -47,7 +47,7 @@ layout:agenda a owl:NamedIndividual , pres:Layout ;
   pres:slotPredicate slot:items ;
   pres:readingOrder 1 ;
   pres:required true ;
-  pres:minItems 3 ;
+  pres:minItems 1 ;
   pres:maxItems 7 ;
   pres:capacity 56 ;
   pres:boxX 48 ;

@@ -1,4 +1,5 @@
 import type { OfficeCoverFit } from '@/components/office/office-cover-thumb';
+import { SLIDES_SLOT_BRIDGE_SCRIPT, SLIDES_SLOT_EDIT_CSS } from './slides-slot-bridge';
 
 /** Canonical slide stage of a Nexus deck (1280×720). */
 export const SLIDES_STAGE_WIDTH = 1280;
@@ -423,10 +424,16 @@ const SLIDES_READ_CSS = `
   .slide + .slide { margin-top: ${SLIDES_READ_GAP}px !important; }
 `;
 
+/**
+ * The preview's document: the fit and print rules, the bridge (height, images, Manual edit).
+ * `read`: a phone's, the slides apart. `slots`: a deck on layouts in the editor (#2207), the
+ * slides apart and its boxes editable (`slides-slot-bridge.ts`).
+ */
 export function prepareSlidesPreviewHtml(
   html: string,
-  { read = false }: { read?: boolean } = {},
+  { read = false, slots = false }: { read?: boolean; slots?: boolean } = {},
 ): string {
+  const spaced = read || slots;
   if (!html) return html;
   let next = html.replace(VIEWPORT_FIT_SCRIPT_RE, '');
 
@@ -480,7 +487,8 @@ export function prepareSlidesPreviewHtml(
     outline: 2px solid rgba(37, 99, 235, 0.75);
     outline-offset: 2px;
   }
-${read ? SLIDES_READ_CSS : ''}
+${spaced ? SLIDES_READ_CSS : ''}
+${slots ? SLIDES_SLOT_EDIT_CSS : ''}
 ${SLIDES_PREVIEW_PRINT_CSS}
 </style>`;
     if (next.includes('</head>')) {
@@ -491,7 +499,9 @@ ${SLIDES_PREVIEW_PRINT_CSS}
   }
 
   if (!next.includes(`id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}"`)) {
-    const bridge = PREVIEW_BRIDGE_SCRIPT.replace('var GAP = 0;', `var GAP = ${read ? SLIDES_READ_GAP : 0};`);
+    const bridge =
+      PREVIEW_BRIDGE_SCRIPT.replace('var GAP = 0;', `var GAP = ${spaced ? SLIDES_READ_GAP : 0};`) +
+      (slots ? SLIDES_SLOT_BRIDGE_SCRIPT : '');
     if (next.includes('</body>')) {
       next = next.replace('</body>', `${bridge}</body>`);
     } else {
@@ -625,6 +635,8 @@ export function prepareSlidesCoverHtml(html: string, index = 0): string | null {
     transform-origin: top left !important;
     overflow: hidden !important;
   }
+  /* The editor's empty boxes (#2207) are not part of the slide a thumb shows. */
+  [data-empty] { display: none !important; }
 </style>`;
   return `<!doctype html><html><head>${head}${fit}</head><body><main class="deck">${slide}</main></body></html>`;
 }

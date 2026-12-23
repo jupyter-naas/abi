@@ -243,3 +243,62 @@ def test_the_scrim_is_dark_on_a_dark_theme_too() -> None:
         "--el-scrim-tone:var(--slide-ink);--el-on-scrim:var(--slide-background)"
         in default
     )
+
+
+def test_the_editor_draws_empty_slots_and_fields_where_they_sit() -> None:
+    """``editing`` (the editor's preview, #2207): an empty optional slot is an empty box
+    marked ``data-empty`` at its spec's position, an item's empty field too; without it
+    nothing empty is drawn."""
+    deck = {
+        "version": 1,
+        "theme": "default",
+        "slides": [
+            {"id": "s1", "layout": "cover", "slots": {"title": "Q3 review"}},
+            {
+                "id": "s2",
+                "layout": "workflow",
+                "slots": {
+                    "title": "How we ship",
+                    "steps": [
+                        {"label": "Propose"},
+                        {"label": "Review"},
+                        {"label": "Ship"},
+                    ],
+                },
+            },
+        ],
+    }
+    plain = render_deck_html(deck, "default")
+    assert "data-empty" not in plain
+    assert 'data-slot="subtitle"' not in plain
+
+    editing = render_deck_html(deck, "default", options=RenderOptions(editing=True))
+    cover, workflow = _sections(editing)
+    subtitle = re.search(r'<div[^>]*data-slot="subtitle"[^>]*>', cover).group(0)
+    assert "data-empty" in subtitle
+    spec = CATALOG["cover"].slots["subtitle"]
+    assert box_style(spec.box) in subtitle
+    assert re.search(r'data-slot="picture"[^>]*data-empty', cover)
+    assert 'data-slot="title"' in cover and not re.search(
+        r'data-slot="title"[^>]*data-empty', cover
+    )
+    # Each step's empty text is a field of its own, ready to be filled.
+    assert len(re.findall(r'data-field="text"[^>]*data-empty', workflow)) == 3
+    assert len(re.findall(r'data-field="label" data-fit>', workflow)) == 3
+    assert re.search(r'data-slot="lead"[^>]*data-empty', workflow)
+
+
+def test_the_layout_samples_show_every_layout_within_its_capacities() -> None:
+    """The editor's layout gallery (#2207): one sample slide per layout, short text in
+    every slot, each slide passing the schema check of the theme."""
+    from naas_abi.apps.nexus.slides import contract_for_theme
+    from naas_abi.apps.nexus.slides.gallery import gallery_assets, layout_samples
+
+    contract = contract_for_theme("default")
+    deck = {**layout_samples(CATALOG, contract.capacities), "theme": "default"}
+    assert [s["id"] for s in deck["slides"]] == list(CATALOG)
+    for slide in deck["slides"]:
+        report = contract.check_schema({**deck, "slides": [slide]})
+        assert report.ok, report.text()
+    html = render_deck_html(deck, "default", assets=gallery_assets)
+    assert len(_sections(html)) == len(CATALOG)

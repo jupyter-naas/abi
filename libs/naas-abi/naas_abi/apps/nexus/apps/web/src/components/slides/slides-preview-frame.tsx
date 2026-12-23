@@ -27,6 +27,15 @@ import {
   type SlidesPreviewFromParentMessage,
   type SlidesTextEdit,
 } from './slides-preview-fit';
+import {
+  isSlotBridgeMessage,
+  type SlotEditState,
+  type SlotTarget,
+  type SlotViolationMark,
+} from './slides-slot-bridge';
+
+/** Room around the slides of the editor's preview, in screen pixels. */
+const SLOTS_MARGIN = 24;
 
 /** The stacked deck's height: `count` slides, a step apart, no gap after the last. */
 function deckHeight(count: number, step: number): number {
@@ -47,6 +56,16 @@ export interface SlidesPreviewFrameProps {
   /** A phone's reading view: the slides apart, one under the other. `footer` follows them. */
   read?: boolean;
   footer?: ReactNode;
+  /**
+   * A deck on layouts in the editor (#2207): its slots are typed in place, the slides apart.
+   * `slotEdit` says what is editable and how much fits; `report` places the violations of a
+   * refused save at their boxes; `focus` puts the caret in a box once the render is in.
+   */
+  slotEdit?: SlotEditState | null;
+  report?: SlotViolationMark[];
+  focus?: SlotTarget | null;
+  onSlotCommit?: (target: SlotTarget, value: string | string[]) => void;
+  onSlotSelect?: (target: SlotTarget | null, editing: boolean) => void;
 }
 
 /**
@@ -81,10 +100,25 @@ export function SlidesPreviewFrame({
     onManualEditCommit,
     read = false,
     footer,
+    slotEdit = null,
+    report,
+    focus = null,
+    onSlotCommit,
+    onSlotSelect,
 }: SlidesPreviewFrameProps) {
   const t = useTranslations('slides.preview');
   const frameTitle = title ?? t('title');
-  const step = slidesPreviewStep(read);
+  const slots = Boolean(slotEdit);
+  const step = slidesPreviewStep(read || slots);
+  const margin = slots ? SLOTS_MARGIN : 0;
+  const slotEditRef = useRef(slotEdit);
+  const reportRef = useRef(report);
+  const onSlotCommitRef = useRef(onSlotCommit);
+  const onSlotSelectRef = useRef(onSlotSelect);
+  slotEditRef.current = slotEdit;
+  reportRef.current = report;
+  onSlotCommitRef.current = onSlotCommit;
+  onSlotSelectRef.current = onSlotSelect;
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const manualEditRef = useRef(manualEdit);
@@ -111,12 +145,12 @@ export function SlidesPreviewFrame({
       const nextCount = Math.max(1, countSlideSections(resolved));
       slideCountRef.current = nextCount;
       setDocHeight(deckHeight(nextCount, step));
-      setPreviewHtml(prepareSlidesPreviewHtml(resolved, { read }));
+      setPreviewHtml(prepareSlidesPreviewHtml(resolved, { read, slots }));
     });
     return () => {
       cancelled = true;
     };
-  }, [html, workspaceId, slug, read, step]);
+  }, [html, workspaceId, slug, read, slots, step]);
 
   useEffect(() => {
     if (imagesReady) return;
@@ -132,8 +166,8 @@ export function SlidesPreviewFrame({
     if (!host) return;
     const { width, height } = host.getBoundingClientRect();
     setHostHeight(height);
-    setScale(computeSlidesPreviewScale(width, height));
-  }, []);
+    setScale(computeSlidesPreviewScale(width - 2 * margin, height - 2 * margin));
+  }, [margin]);
 
   useLayoutEffect(() => {
     measureHost();
@@ -159,9 +193,22 @@ export function SlidesPreviewFrame({
     win.postMessage(msg, '*');
   }, []);
 
+  const postSlots = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const state = slotEditRef.current;
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'set-slot-edit', ...(state ?? { enabled: false }) }, '*');
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'set-report', violations: reportRef.current ?? [] }, '*');
+  }, []);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframeRef.current?.contentWindow) return;
+      if (isSlotBridgeMessage(event.data)) {
+        if (event.data.type === 'slot-commit') onSlotCommitRef.current?.(event.data.target, event.data.value);
+        else onSlotSelectRef.current?.(event.data.target, event.data.editing);
+        return;
+      }
       if (!isSlidesPreviewMessage(event.data)) return;
       if (
         event.data.type === 'metrics' ||
@@ -177,6 +224,7 @@ export function SlidesPreviewFrame({
         if (event.data.type === 'ready' && manualEditRef.current) {
           postManualEdit(true);
         }
+        if (event.data.type === 'ready' && slotEditRef.current) postSlots();
         return;
       }
       if (event.data.type === 'edit-commit') {
@@ -187,12 +235,26 @@ export function SlidesPreviewFrame({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postManualEdit, step]);
+  }, [postManualEdit, postSlots, step]);
+
+  // What is editable, and the report, follow the page; the render stays as it is.
+  useEffect(() => {
+    if (!previewHtml || !slots) return;
+    postSlots();
+  }, [slotEdit, report, previewHtml, slots, postSlots]);
 
   useEffect(() => {
-    if (!previewHtml || !imagesReady) return;
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !focus || !imagesReady) return;
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'focus-slot', target: focus }, '*');
+  }, [focus, imagesReady, previewHtml]);
+
+  // A deck on layouts is edited in its slots only: the free Manual edit stays off, or turning
+  // it off would take the slots' contenteditable away.
+  useEffect(() => {
+    if (!previewHtml || !imagesReady || slots) return;
     postManualEdit(manualEdit);
-  }, [manualEdit, previewHtml, imagesReady, postManualEdit]);
+  }, [manualEdit, previewHtml, imagesReady, postManualEdit, slots]);
 
   const ignoreScrollRef = useRef(false);
 
@@ -212,8 +274,8 @@ export function SlidesPreviewFrame({
 
   const scaledW = SLIDES_STAGE_WIDTH * scale;
   const scaledH = docHeight * scale;
-  const fitsInHost = hostHeight > 0 && scaledH <= hostHeight + 0.5;
-  const topPad = fitsInHost ? Math.max(0, (hostHeight - scaledH) / 2) : 0;
+  const fitsInHost = hostHeight > 0 && scaledH + 2 * margin <= hostHeight + 0.5;
+  const topPad = fitsInHost ? Math.max(0, (hostHeight - scaledH) / 2) : margin;
   // A phone's swipe rests on a slide: one at a time when the phone is held sideways.
   const slideTops = read
     ? Array.from({ length: Math.round((docHeight + step - SLIDES_STAGE_HEIGHT) / step) }, (_, i) => i * step * scale)
@@ -237,6 +299,7 @@ export function SlidesPreviewFrame({
           width: scaledW,
           height: scaledH,
           marginTop: topPad,
+          marginBottom: margin,
         }}
       >
         {slideTops.map((top, i) => (

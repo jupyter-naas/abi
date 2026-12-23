@@ -100,13 +100,38 @@ export function openSlidesAgentPane(opts?: {
   openFeatureAgentPane('slides', { freshChat: opts?.freshChat, resourceId: slug });
 }
 
+/** A slide after the cover of a new deck: a layout of the catalogue and its values. */
+export type StarterSlide = { layout: string; slots: Record<string, unknown> };
+
+/**
+ * The editor's starter sequence after the cover (#2207): agenda, one section, one content slide,
+ * closing, in the person's words. The agenda's entries are the write path's (the sections).
+ */
+export function starterSlides(words: {
+  agenda: string;
+  section: string;
+  content: string;
+  text: string;
+  closing: string;
+}): StarterSlide[] {
+  return [
+    { layout: 'agenda', slots: { title: words.agenda } },
+    { layout: 'section', slots: { title: words.section } },
+    { layout: 'one-column', slots: { title: words.content, body: words.text } },
+    { layout: 'closing', slots: { title: words.closing } },
+  ];
+}
+
 /** A new deck. Without a template id the server starts it on its default template
- * (`slides_default_template_id`). */
+ * (`slides_default_template_id`). `slides` follow its cover; a template whose layouts do not
+ * take them gets the cover alone. */
 export async function createUntitledSlidesProject(
   workspaceId: string,
   templateId?: string,
+  slides: StarterSlide[] = [],
 ): Promise<CreatedSlidesProject> {
   let lastError = 'Failed to create presentation';
+  let starter = slides;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const slug = untitledSlidesSlug(Date.now() + attempt);
     const res = await authFetch('/api/slides/projects', {
@@ -117,6 +142,7 @@ export async function createUntitledSlidesProject(
         title: DEFAULT_SLIDES_TITLE,
         slug,
         ...(templateId ? { template_id: templateId } : {}),
+        ...(starter.length ? { slides: starter } : {}),
       }),
     });
     if (res.ok) {
@@ -128,6 +154,8 @@ export async function createUntitledSlidesProject(
     }
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
     lastError = slidesApiErrorMessage(body.detail, `Failed (${res.status})`);
+    // The template's layouts refuse the starter: the cover alone.
+    if (res.status === 422 && starter.length) starter = [];
     if (res.status !== 409 && res.status !== 422) {
       throw new Error(lastError);
     }
@@ -174,8 +202,9 @@ export async function startNewPresentation(
   workspaceId: string,
   navigate: (href: string) => void,
   templateId?: string,
+  slides: StarterSlide[] = [],
 ): Promise<CreatedSlidesProject> {
-  const created = await createUntitledSlidesProject(workspaceId, templateId);
+  const created = await createUntitledSlidesProject(workspaceId, templateId, slides);
   jumpToSlidesDeck({
     workspaceId,
     slug: created.slug,

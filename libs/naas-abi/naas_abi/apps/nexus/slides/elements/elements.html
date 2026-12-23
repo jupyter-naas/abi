@@ -108,7 +108,7 @@ turned into HTML by the inline and block filters, the subset of markdown.py.
 {%- for item in drawn["items"] %}
 <div class="el-{{ variant }} el-item el-item--depth-{{ item.depth }}" data-item="{{ item.key }}" data-fit style="{{ item.style }}">
 {%- if variant == "flow" %}<span class="el-flow__number">{{ item.number }}</span>{% endif -%}
-{%- for f in item.fields %}<div class="el-field el-field--{{ f.kind }} el-field--{{ f.name }}" data-field="{{ f.name }}" data-fit><p data-fill>{{ f.value | inline }}</p></div>{% endfor -%}
+{%- for f in item.fields %}<div class="el-field el-field--{{ f.kind }} el-field--{{ f.name }}" data-field="{{ f.name }}" data-fit{% if f.empty %} data-empty{% endif %}><p data-fill>{{ f.value | inline }}</p></div>{% endfor -%}
 </div>
 {%- endfor -%}
 {%- endmacro %}

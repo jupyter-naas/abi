@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -209,10 +210,21 @@ def on_theme(template: SlidesTemplate, theme: Theme | None) -> SlidesTemplate:
     )
 
 
-def starter_deck(title: str, template: SlidesTemplate) -> dict[str, Any]:
-    """A new deck: its cover, holding its title."""
+def starter_deck(
+    title: str, template: SlidesTemplate, slides: Sequence[Mapping[str, Any]] = ()
+) -> dict[str, Any]:
+    """A new deck: its cover, holding its title, then ``slides`` (each a layout and its
+    slot values; ids ``s2``, ``s3``… in order)."""
+    rest = [
+        {
+            "id": f"s{number}",
+            "layout": str(slide.get("layout") or ""),
+            "slots": dict(slide.get("slots") or {}),
+        }
+        for number, slide in enumerate(slides, start=2)
+    ]
     return {
         "version": 1,
         "theme": template.theme_id,
-        "slides": [{"id": "s1", "layout": "cover", "slots": {"title": title}}],
+        "slides": [{"id": "s1", "layout": "cover", "slots": {"title": title}}, *rest],
     }

@@ -1203,6 +1203,16 @@ SHACL structure shapes, then the render check of #2205, all returning one report
 agent tools, like `apps/nexus/sheets`; read `apps/nexus/slides/AGENTS.md` before touching it, and run
 `python -m naas_abi.apps.nexus.slides.generate` after changing a spec.
 
+The editor (#2207, ADR `docs/adr/20261223_nexus_slides_editor.md`): `slides/[slug]/page.tsx` types slot
+values in place in the preview (`components/slides/slides-slot-bridge.ts`, injected into the sandboxed
+render with `editing`), saves `deck.json` through `PUT /document` on its base with the office save
+queue, and places a refused save's report on the slides (`slides-editor-model.ts`, `reportMarks`; the
+filmstrip flags them). Insert is a gallery of the deck's layouts drawn from the real render
+(`slides-layout-gallery.tsx`, `GET /layouts`); the bar over the preview (`slides-slot-bar.tsx`) holds
+the slide's menu, items, a graph's arrangement, a section's tab label and pictures
+(`slides-picture-dialog.tsx`). The routes are in `lib/slides-deck.ts`. Decks made before layouts are
+read-only; a phone reads.
+
 ## Sheets UI and agent
 
 The Sheets editor uses `apps/web/src/components/sheets/workbook-grid.tsx`, a

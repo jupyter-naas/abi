@@ -56,7 +56,7 @@
             "type": "string"
           },
           "maxItems": 7,
-          "minItems": 3,
+          "minItems": 1,
           "title": "Items",
           "type": "array",
           "x-capacity": 56,

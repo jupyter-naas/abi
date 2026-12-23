@@ -1,5 +1,5 @@
 {
-  "description": "An agenda lists fewer entries than its layout's minimum.",
+  "description": "A workflow has fewer steps than its layout's minimum (no arrangement places two).",
   "deck": {
     "version": 1,
     "theme": "default",
@@ -60,16 +60,41 @@
           "title": "Retention is the story",
           "body": "Nine customers in ten renewed."
         }
+      },
+      {
+        "id": "s7",
+        "layout": "workflow",
+        "slots": {
+          "title": "How we ship",
+          "steps": [
+            {
+              "label": "Plan"
+            },
+            {
+              "label": "Ship"
+            }
+          ]
+        }
       }
     ]
   },
   "report": [
     {
       "level": "structure",
+      "rule": "arrangement",
+      "message": "slide s7, slot steps: no arrangement of layout workflow places this value: it places 3 to 6 items",
+      "slide": "s7",
+      "slot": "steps",
+      "item": null,
+      "limit": null,
+      "actual": null
+    },
+    {
+      "level": "structure",
       "rule": "min-items",
-      "message": "slide s2, slot items: 2 items, at least 3",
-      "slide": "s2",
-      "slot": "items",
+      "message": "slide s7, slot steps: 2 items, at least 3",
+      "slide": "s7",
+      "slot": "steps",
       "item": null,
       "limit": 3,
       "actual": 2

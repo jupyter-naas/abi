@@ -1221,8 +1221,6 @@
       "dirty": {
         "slidesBuffer": "Le tampon local diffère du dernier enregistrement",
         "openFiles": "Des fichiers ouverts ont des modifications non enregistrées",
-        "forgejoSnapshot": "Enregistré localement ; l’aperçu est un instantané Forgejo (sidecar pas prêt)",
-        "sidecar": "Enregistré ; l’aperçu correspond à l’espace Coder",
         "none": "Aucune modification locale non enregistrée"
       },
       "repo": "Dépôt",
@@ -2613,18 +2611,17 @@
       "exportPptx": "Exporter en PPTX",
       "duplicateSlide": "Dupliquer la diapositive",
       "deleteSlide": "Supprimer la diapositive",
-      "newSlide": "Nouvelle diapositive",
-      "layouts": {
-        "content": "Contenu",
-        "cover": "Couverture",
-        "section-divider": "Section"
-      },
+      "newSlide": "Nouvelle diapositive…",
       "exportPdf": "Exporter en PDF",
-      "showExports": "Voir les exports dans Fichiers"
+      "showExports": "Voir les exports dans Fichiers",
+      "changeLayout": "Changer de disposition…",
+      "publish": "Publier",
+      "publishTitle": "Mettre la présentation enregistrée sur la branche principale du dépôt de l’espace de travail"
     },
     "filmstrip": {
       "label": "Pellicule des diapositives",
-      "untitledSlide": "Diapositive {number}"
+      "untitledSlide": "Diapositive {number}",
+      "failing": "{title}, non enregistrée : voir la diapositive"
     },
     "preview": {
       "title": "Aperçu de la présentation",
@@ -2636,10 +2633,6 @@
       "newPresentation": "Nouvelle présentation",
       "subtitle": "Fait depuis deck.json · PPTX natif et PDF, rangés dans Fichiers",
       "agentWriting": "Abi met à jour la présentation…",
-      "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
-      "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
-      "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
-      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré.",
       "exporting": "Export en {format}…",
       "exported": "Exporté en {format}, version {version}, rangé dans Fichiers",
       "exportedWithDifferences": "Exporté en {format}, version {version}, rangé dans Fichiers. Sa vérification trouve des écarts avec l’aperçu"
@@ -2649,6 +2642,110 @@
       "description": "Les présentations de cet espace de travail",
       "new": "Nouvelle présentation",
       "loading": "Chargement des présentations…"
+    },
+    "layouts": {
+      "cover": "Couverture",
+      "cover-image": "Couverture sur une photo",
+      "agenda": "Sommaire",
+      "section": "Section",
+      "title-subtitle": "Titre et sous-titre",
+      "frame": "Cadre",
+      "one-column": "Une colonne",
+      "two-columns": "Deux colonnes",
+      "comparison": "Comparaison",
+      "three-columns": "Trois colonnes",
+      "four-cells": "Quatre cases",
+      "text-picture": "Texte et image",
+      "key-figures": "Chiffres clés",
+      "workflow": "Processus",
+      "graph": "Schéma",
+      "org-chart": "Organigramme",
+      "profile": "Profil",
+      "closing": "Conclusion",
+      "blank": "Vide"
+    },
+    "choices": {
+      "hub": "En étoile",
+      "chain": "En chaîne",
+      "grid": "En grille"
+    },
+    "gallery": {
+      "insertTitle": "Insérer une diapositive",
+      "changeTitle": "Changer de disposition",
+      "changeHint": "Choisissez une disposition pour voir ce que la diapositive garde.",
+      "previewing": "Vérification de ce qui change…",
+      "dropped": "{count, plural, =1 {Une valeur est retirée :} other {# valeurs sont retirées :}}",
+      "kept": "Tout le contenu de la diapositive est conservé.",
+      "cancel": "Annuler",
+      "apply": "Changer de disposition",
+      "current": "actuelle",
+      "loading": "Chargement des dispositions…"
+    },
+    "picture": {
+      "title": "Choisir une image",
+      "cancel": "Annuler",
+      "use": "Utiliser l’image",
+      "upload": "Importer",
+      "loading": "Chargement des images…",
+      "empty": "Cette présentation n’a pas encore d’image : importez-en une.",
+      "alt": "Décrivez l’image (obligatoire)",
+      "altPlaceholder": "Par exemple : l’équipe au séminaire"
+    },
+    "bar": {
+      "itemOf": "Élément {index} sur {count}",
+      "moveEarlier": "Déplacer avant",
+      "moveLater": "Déplacer après",
+      "addItem": "En ajouter un après",
+      "addBeside": "En ajouter un à côté",
+      "addBelow": "En ajouter un en dessous",
+      "removeItem": "Retirer",
+      "choosePicture": "Choisir une image…",
+      "replacePicture": "Remplacer l’image…",
+      "arrangement": "Disposition",
+      "tabLabel": "Libellé d’onglet"
+    },
+    "editor": {
+      "placeholder": {
+        "title": "Ajouter un titre",
+        "subtitle": "Ajouter un sous-titre",
+        "lead": "Ajouter un chapeau",
+        "text": "Ajouter du texte",
+        "bullets": "Ajouter un point",
+        "heading": "Ajouter un intitulé",
+        "figure": "Ajouter un chiffre",
+        "caption": "Ajouter une légende",
+        "image": "Ajouter une image",
+        "items": "Ajouter des éléments",
+        "tree": "Ajouter des personnes",
+        "field": "Ajouter du texte"
+      },
+      "starter": {
+        "title": "Diapositive sans titre {number}",
+        "text": "Votre texte",
+        "heading": "Intitulé",
+        "figure": "0",
+        "caption": "Légende",
+        "item": "Élément {number}",
+        "agenda": "Sommaire",
+        "section": "Introduction",
+        "content": "Message clé",
+        "closing": "Merci"
+      },
+      "saving": "Enregistrement…",
+      "saved": "Enregistré",
+      "rejected": "{count, plural, =1 {Non enregistré : un problème, indiqué sur sa diapositive} other {Non enregistré : # problèmes, indiqués sur leurs diapositives}}",
+      "rejectedElsewhere": "Non enregistré : {messages}",
+      "conflict": "Cette présentation a changé ailleurs : elle a été rechargée dans sa dernière version.",
+      "published": "Publiée sur la branche principale du dépôt de l’espace de travail.",
+      "publishFailed": "La présentation n’a pas pu être publiée.",
+      "layoutsFailed": "Les dispositions n’ont pas pu être lues.",
+      "picturesFailed": "Les images de la présentation n’ont pas pu être lues.",
+      "uploadFailed": "L’image n’a pas pu être importée.",
+      "legacy": "Créée avant les dispositions : cette présentation est en lecture seule. Une nouvelle présentation se modifie sur les dispositions.",
+      "invalidJson": "JSON non valide : {detail}",
+      "codeRejected": "Non enregistré, les vérifications l’ont refusé :",
+      "layoutChanged": "Disposition changée",
+      "pictureNeeded": "Cette disposition demande une image : choisissez-la."
     }
   },
   "tasks": {

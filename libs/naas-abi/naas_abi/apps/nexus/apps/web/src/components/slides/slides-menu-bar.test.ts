@@ -10,12 +10,12 @@ import {
 
 
 /** The words the menu bar hands its builders, in English. */
-const editLabels = { undo: 'Undo', redo: 'Redo', duplicate: 'Duplicate Slide', delete: 'Delete Slide', manualEdit: 'Manual edit' };
-const LAYOUT_NAMES = { content: 'Content', cover: 'Cover', 'section-divider': 'Section' } as const;
-const insertLabels = { newSlide: 'New Slide', duplicate: 'Duplicate Slide', layout: (layout: keyof typeof LAYOUT_NAMES) => LAYOUT_NAMES[layout] };
+const editLabels = { undo: 'Undo', redo: 'Redo', duplicate: 'Duplicate Slide', delete: 'Delete Slide', changeLayout: 'Change Layout…' };
+const insertLabels = { newSlide: 'New Slide…', duplicate: 'Duplicate Slide' };
 
 describe('buildSlidesEditMenu', () => {
-  it('keeps Undo/Redo disabled and groups Duplicate / Delete Slide', () => {
+  it('keeps Undo/Redo disabled, groups Duplicate / Delete Slide, then Change Layout', () => {
+    const onChangeLayout = vi.fn();
     const items = buildSlidesEditMenu({
       labels: editLabels,
       canDuplicate: true,
@@ -23,6 +23,8 @@ describe('buildSlidesEditMenu', () => {
       mod: '⌘',
       onDuplicate: vi.fn(),
       onDelete: vi.fn(),
+      canChangeLayout: true,
+      onChangeLayout,
     });
     expect(items.map((item) => item.id)).toEqual([
       'undo',
@@ -30,54 +32,23 @@ describe('buildSlidesEditMenu', () => {
       'sep-history',
       'duplicate',
       'delete',
-      'sep-manual-edit',
-      'manual-edit',
+      'sep-layout',
+      'change-layout',
     ]);
     expect(items[0].disabled).toBe(true);
     expect(items[1].disabled).toBe(true);
     expect(items[3].label).toBe('Duplicate Slide');
     expect(items[4].label).toBe('Delete Slide');
     expect(items[4].shortcut).toBe('Del');
-    expect(items[6].label).toBe('Manual edit');
-    expect(items[6].checked).toBe(false);
-    expect(items[6].disabled).toBe(true);
+    expect(items[6].label).toBe('Change Layout…');
+    expect(items[6].disabled).toBe(false);
+    items[6].onSelect?.();
+    expect(onChangeLayout).toHaveBeenCalled();
+    // No Manual edit: a deck on layouts is edited in its slots, in place.
+    expect(items.some((item) => item.id === 'manual-edit')).toBe(false);
   });
 
-  it('checks Manual edit when on and toggles on click', () => {
-    const onManualEditChange = vi.fn();
-    const on = buildSlidesEditMenu({
-      labels: editLabels,
-      canDuplicate: true,
-      canDelete: true,
-      mod: '⌘',
-      onDuplicate: vi.fn(),
-      onDelete: vi.fn(),
-      manualEdit: true,
-      canManualEdit: true,
-      onManualEditChange,
-    });
-    const item = on.find((entry) => entry.id === 'manual-edit');
-    expect(item?.checked).toBe(true);
-    expect(item?.disabled).toBe(false);
-    item?.onSelect?.();
-    expect(onManualEditChange).toHaveBeenCalledWith(false);
-
-    const off = buildSlidesEditMenu({
-      labels: editLabels,
-      canDuplicate: true,
-      canDelete: true,
-      mod: '⌘',
-      onDuplicate: vi.fn(),
-      onDelete: vi.fn(),
-      manualEdit: false,
-      canManualEdit: true,
-      onManualEditChange,
-    });
-    off.find((entry) => entry.id === 'manual-edit')?.onSelect?.();
-    expect(onManualEditChange).toHaveBeenCalledWith(true);
-  });
-
-  it('disables Delete Slide on the last slide', () => {
+  it('disables Delete Slide on the last slide, and Change Layout without a deck on layouts', () => {
     const items = buildSlidesEditMenu({
       labels: editLabels,
       canDuplicate: true,
@@ -87,24 +58,25 @@ describe('buildSlidesEditMenu', () => {
       onDelete: vi.fn(),
     });
     expect(items.find((item) => item.id === 'delete')?.disabled).toBe(true);
+    expect(items.find((item) => item.id === 'change-layout')?.disabled).toBe(true);
   });
 });
 
 describe('buildSlidesInsertMenu', () => {
-  it('offers New Slide layouts then Duplicate Slide', () => {
+  it('opens the layout gallery from New Slide, then Duplicate Slide', () => {
     const onInsert = vi.fn();
     const items = buildSlidesInsertMenu({
       labels: insertLabels,
       canInsert: true,
       canDuplicate: true,
+      mod: '⌘',
       onInsert,
       onDuplicate: vi.fn(),
     });
-    expect(items[0].label).toBe('New Slide');
-    expect(items[0].items?.map((item) => item.label)).toEqual(['Content', 'Cover', 'Section']);
-    expect(items[1].label).toBe('Duplicate Slide');
-    items[0].items?.[1].onSelect?.();
-    expect(onInsert).toHaveBeenCalledWith('cover');
+    expect(items.map((item) => item.label)).toEqual(['New Slide…', 'Duplicate Slide']);
+    expect(items[0].kind).toBeUndefined();
+    items[0].onSelect?.();
+    expect(onInsert).toHaveBeenCalledWith();
   });
 });
 

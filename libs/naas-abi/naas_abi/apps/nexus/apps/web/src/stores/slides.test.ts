@@ -81,3 +81,14 @@ describe('isSlidesWriteTool', () => {
     expect(isSlidesWriteTool(undefined)).toBe(false);
   });
 });
+
+describe('the open deck, without a Coder runtime (#2207)', () => {
+  it('keeps the repository and branch the API names, and no runtime state', () => {
+    useSlidesStore.getState().setDeckRepo({ repoId: 'abi/team', branch: 'slides/pitch' });
+    const state = useSlidesStore.getState() as unknown as Record<string, unknown>;
+    expect(state.deckRepo).toEqual({ repoId: 'abi/team', branch: 'slides/pitch' });
+    for (const gone of ['runtimeStatus', 'runtimeDetail', 'coderWorkspace', 'coderPhase', 'coderUiUrl', 'deckSource', 'forgejoBranch']) {
+      expect(state).not.toHaveProperty(gone);
+    }
+  });
+});

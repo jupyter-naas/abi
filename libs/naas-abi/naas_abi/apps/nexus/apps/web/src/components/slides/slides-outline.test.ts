@@ -34,6 +34,15 @@ describe('parseSlidesOutline', () => {
     expect(slides[2].layout).toBe('content');
   });
 
+  it('names a slide on layouts by its deck.json id and its title slot', () => {
+    const [slide] = parseSlidesOutline(
+      '<section class="slide slide--one-column" id="slide-s4" data-slide-id="s4" data-layout="one-column">' +
+        '<div class="slot slot--title" data-slot="title" data-kind="title" data-fit><h2 class="el-title" data-fill>Revenue <strong>grew</strong></h2></div></section>',
+    );
+    expect(slide.id).toBe('s4');
+    expect(slide.title).toBe('Revenue grew');
+  });
+
   it('returns an empty list for empty html', () => {
     expect(parseSlidesOutline('')).toEqual([]);
   });

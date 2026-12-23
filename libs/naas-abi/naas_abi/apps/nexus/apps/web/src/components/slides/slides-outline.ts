@@ -2,6 +2,7 @@ import { msg } from '@/i18n/message';
 import { officeApiError } from '@/components/office/office-page';
 import { authFetch } from '@/stores/auth';
 import { slidesApiErrorMessage } from '@/lib/create-slides-project';
+import type { DeckDocument } from '@/lib/slides-deck';
 
 export type SlideLayout = 'cover' | 'section-divider' | 'content';
 
@@ -19,13 +20,17 @@ export type SlideMutationResult = {
   ids?: Array<string | null>;
   html?: string;
   slides?: SlideOutlineItem[];
+  /** A deck on layouts: deck.json as saved, and its commit (the next save's base). */
+  document?: DeckDocument | null;
+  commit_sha?: string | null;
 };
-
-/** The slide layouts, in order; their names are `slides.menu.layouts.<id>`. */
-export const SLIDE_LAYOUTS: { id: SlideLayout }[] = [{ id: 'content' }, { id: 'cover' }, { id: 'section-divider' }];
 
 const SECTION_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
 const ID_RE = /\bid\s*=\s*["']([^"']+)["']/i;
+// A deck on layouts names each slide by its deck.json id (#2207).
+const SLIDE_ID_RE = /\bdata-slide-id\s*=\s*["']([^"']+)["']/i;
+const TITLE_SLOT_RE =
+  /<div\b[^>]*data-slot=["']title["'][^>]*>\s*<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i;
 const CLASS_RE = /\bclass\s*=\s*["']([^"']+)["']/i;
 const LAYOUT_RE = /\bdata-layout\s*=\s*["']([^"']+)["']/i;
 const H1_RE = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i;
@@ -67,12 +72,12 @@ export function parseSlidesOutline(html: string): SlideOutlineItem[] {
   while ((match = SECTION_RE.exec(html))) {
     const attrs = match[1] || '';
     const body = match[2] || '';
-    const h1 = H1_RE.exec(body)?.[1];
+    const h1 = TITLE_SLOT_RE.exec(body)?.[1] ?? H1_RE.exec(body)?.[1];
     const divider = DIVIDER_TITLE_RE.exec(body)?.[1];
     const title = decodeEntities(stripTags(h1 || divider || ''));
     slides.push({
       index: slides.length,
-      id: ID_RE.exec(attrs)?.[1] || null,
+      id: SLIDE_ID_RE.exec(attrs)?.[1] || ID_RE.exec(attrs)?.[1] || null,
       title,
       layout: slideLayoutFromAttrs(attrs),
     });
@@ -108,20 +113,6 @@ async function postSlideMutation(
     throw officeApiError(slidesApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
-}
-
-export function insertSlide(
-  workspaceId: string,
-  slug: string,
-  afterIndex: number,
-  layout: SlideLayout,
-  title = '',
-): Promise<SlideMutationResult> {
-  return postSlideMutation(workspaceId, slug, 'insert', {
-    after_index: afterIndex,
-    layout,
-    title,
-  });
 }
 
 export function deleteSlide(

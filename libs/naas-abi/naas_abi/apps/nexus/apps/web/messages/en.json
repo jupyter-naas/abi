@@ -1221,8 +1221,6 @@
       "dirty": {
         "slidesBuffer": "Local buffer differs from last Save",
         "openFiles": "Open files have unsaved changes",
-        "forgejoSnapshot": "Saved locally; preview is a Forgejo snapshot (sidecar not ready)",
-        "sidecar": "Saved; preview matches Coder workspace",
         "none": "No unsaved local changes"
       },
       "repo": "Repo",
@@ -2613,18 +2611,17 @@
       "exportPptx": "Export to PPTX",
       "duplicateSlide": "Duplicate Slide",
       "deleteSlide": "Delete Slide",
-      "newSlide": "New Slide",
-      "layouts": {
-        "content": "Content",
-        "cover": "Cover",
-        "section-divider": "Section"
-      },
+      "newSlide": "New Slide…",
       "exportPdf": "Export to PDF",
-      "showExports": "Show exports in Files"
+      "showExports": "Show exports in Files",
+      "changeLayout": "Change Layout…",
+      "publish": "Publish",
+      "publishTitle": "Put the deck as saved on the main branch of the workspace's repository"
     },
     "filmstrip": {
       "label": "Slide filmstrip",
-      "untitledSlide": "Slide {number}"
+      "untitledSlide": "Slide {number}",
+      "failing": "{title}, not saved: see the slide"
     },
     "preview": {
       "title": "Slides preview",
@@ -2636,10 +2633,6 @@
       "newPresentation": "New presentation",
       "subtitle": "Made from deck.json · native PPTX and PDF, kept in Files",
       "agentWriting": "Abi is updating the deck…",
-      "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
-      "liveEditUnavailableDefault": "Preview still uses saved HTML.",
-      "liveEditDegraded": "Slides live-edit degraded: {detail}",
-      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML.",
       "exporting": "Exporting to {format}…",
       "exported": "Exported to {format}, version {version}, kept in Files",
       "exportedWithDifferences": "Exported to {format}, version {version}, kept in Files. Its check found differences with the preview"
@@ -2649,6 +2642,110 @@
       "description": "The presentations of this workspace",
       "new": "New deck",
       "loading": "Loading decks…"
+    },
+    "layouts": {
+      "cover": "Cover",
+      "cover-image": "Cover on a picture",
+      "agenda": "Agenda",
+      "section": "Section",
+      "title-subtitle": "Title and subtitle",
+      "frame": "Frame",
+      "one-column": "One column",
+      "two-columns": "Two columns",
+      "comparison": "Comparison",
+      "three-columns": "Three columns",
+      "four-cells": "Four cells",
+      "text-picture": "Text and picture",
+      "key-figures": "Key figures",
+      "workflow": "Workflow",
+      "graph": "Graph",
+      "org-chart": "Organization chart",
+      "profile": "Profile",
+      "closing": "Closing",
+      "blank": "Blank"
+    },
+    "choices": {
+      "hub": "Hub",
+      "chain": "Chain",
+      "grid": "Grid"
+    },
+    "gallery": {
+      "insertTitle": "Insert a slide",
+      "changeTitle": "Change layout",
+      "changeHint": "Choose a layout to see what this slide keeps.",
+      "previewing": "Checking what moves…",
+      "dropped": "{count, plural, =1 {One value is dropped:} other {# values are dropped:}}",
+      "kept": "Everything on this slide is kept.",
+      "cancel": "Cancel",
+      "apply": "Change layout",
+      "current": "current",
+      "loading": "Loading layouts…"
+    },
+    "picture": {
+      "title": "Choose a picture",
+      "cancel": "Cancel",
+      "use": "Use picture",
+      "upload": "Upload",
+      "loading": "Loading pictures…",
+      "empty": "This deck has no pictures yet: upload one.",
+      "alt": "Describe the picture (required)",
+      "altPlaceholder": "For example: the team at the offsite"
+    },
+    "bar": {
+      "itemOf": "Item {index} of {count}",
+      "moveEarlier": "Move earlier",
+      "moveLater": "Move later",
+      "addItem": "Add one after",
+      "addBeside": "Add one beside",
+      "addBelow": "Add one below",
+      "removeItem": "Remove",
+      "choosePicture": "Choose a picture…",
+      "replacePicture": "Replace the picture…",
+      "arrangement": "Arrangement",
+      "tabLabel": "Tab label"
+    },
+    "editor": {
+      "placeholder": {
+        "title": "Add a title",
+        "subtitle": "Add a subtitle",
+        "lead": "Add a lead",
+        "text": "Add text",
+        "bullets": "Add a point",
+        "heading": "Add a heading",
+        "figure": "Add a figure",
+        "caption": "Add a caption",
+        "image": "Add a picture",
+        "items": "Add items",
+        "tree": "Add people",
+        "field": "Add text"
+      },
+      "starter": {
+        "title": "Untitled slide {number}",
+        "text": "Your text",
+        "heading": "Heading",
+        "figure": "0",
+        "caption": "Caption",
+        "item": "Item {number}",
+        "agenda": "Agenda",
+        "section": "Introduction",
+        "content": "Key message",
+        "closing": "Thank you"
+      },
+      "saving": "Saving…",
+      "saved": "Saved",
+      "rejected": "{count, plural, =1 {Not saved: one problem, shown on its slide} other {Not saved: # problems, shown on their slides}}",
+      "rejectedElsewhere": "Not saved: {messages}",
+      "conflict": "This deck changed elsewhere: it was reloaded with the latest version.",
+      "published": "Published on the workspace repository's main branch.",
+      "publishFailed": "The deck could not be published.",
+      "layoutsFailed": "The layouts could not be read.",
+      "picturesFailed": "The deck's pictures could not be read.",
+      "uploadFailed": "The picture could not be uploaded.",
+      "legacy": "Made before layouts: this deck is read-only. A new deck is edited on layouts.",
+      "invalidJson": "Not valid JSON: {detail}",
+      "codeRejected": "Not saved, the checks refused it:",
+      "layoutChanged": "Layout changed",
+      "pictureNeeded": "This layout needs a picture: choose one."
     }
   },
   "tasks": {
