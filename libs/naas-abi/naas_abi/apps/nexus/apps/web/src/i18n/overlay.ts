@@ -18,6 +18,39 @@ export function flattenMessages(tree: MessageTree): Map<string, string> {
   return out;
 }
 
+/**
+ * `catalog`, a language's file, completed with `english`: only English and French are kept whole by
+ * every pull request. The English shows where the file has no text, and where its text no longer
+ * keeps the variables, tags or forms of an English message that changed since. A key English lost is
+ * left out. So whoever changes an English message has nothing to do in the other files.
+ */
+export function completeMessages<T extends MessageTree>(english: T, catalog: MessageTree, locale: string): T {
+  const out: MessageTree = {};
+  for (const [name, source] of Object.entries(english)) {
+    const own = catalog[name];
+    if (typeof source !== 'string') {
+      out[name] = typeof own === 'object' ? completeMessages(source, own, locale) : source;
+    } else {
+      out[name] = typeof own === 'string' && compareMessages(source, own, locale).length === 0 ? own : source;
+    }
+  }
+  return out as T;
+}
+
+/** The texts of a language's file that Nexus shows (`completeMessages`), by key. */
+export function fittingTexts(
+  english: ReadonlyMap<string, string>,
+  own: ReadonlyMap<string, string>,
+  locale: string,
+): Map<string, string> {
+  return new Map(
+    [...own].filter(([key, text]) => {
+      const source = english.get(key);
+      return source !== undefined && compareMessages(source, text, locale).length === 0;
+    }),
+  );
+}
+
 function messageAt(tree: MessageTree, path: readonly string[]): string | null {
   let node: string | MessageTree | undefined = tree;
   for (const name of path) {

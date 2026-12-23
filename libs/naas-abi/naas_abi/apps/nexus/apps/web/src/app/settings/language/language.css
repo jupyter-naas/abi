@@ -34,21 +34,38 @@
   color: var(--foreground-hex);
 }
 
-/* The key stays in view when the languages scroll. */
+/* The key stays in view when the languages scroll, and the English beside it: what one translates
+   from. On a window too narrow for both, the key alone. */
+.platform-language-table :is(th, td):is(:first-child, :nth-child(2)) {
+  background-color: var(--card-hex);
+}
+
 .platform-language-table :is(th, td):first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   width: 260px;
   border-right: 1px solid var(--border-hex);
-  background-color: var(--card-hex);
 }
 
-.platform-language-table tbody tr:hover td:first-child {
+.platform-language-table :is(th, td):nth-child(2) {
+  width: 260px;
+}
+
+@media (min-width: 1200px) {
+  .platform-language-table :is(th, td):nth-child(2) {
+    position: sticky;
+    left: 260px;
+    z-index: 1;
+    border-right: 1px solid var(--border-hex);
+  }
+}
+
+.platform-language-table tbody tr:hover td:is(:first-child, :nth-child(2)) {
   background-color: color-mix(in srgb, var(--muted-foreground-hex) 6%, var(--card-hex));
 }
 
-.platform-language-table th:first-child {
+.platform-language-table th:is(:first-child, :nth-child(2)) {
   background-color: hsl(var(--muted));
 }
 

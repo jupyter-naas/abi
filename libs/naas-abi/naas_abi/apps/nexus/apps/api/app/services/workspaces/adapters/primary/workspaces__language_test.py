@@ -67,7 +67,7 @@ async def test_not_set_clears_it(api, nexus_db, clear) -> None:  # noqa: F811
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code", ["es", "FR", "fr-FR", "français"])
+@pytest.mark.parametrize("code", ["pl", "FR", "fr-FR", "français"])
 async def test_a_language_the_web_app_lacks_is_refused(api, code) -> None:  # noqa: F811
     async with api("admin") as http:
         refused = await http.patch("/api/workspaces/ws-1", json={"language": code})
@@ -98,7 +98,7 @@ async def test_an_organization_reads_as_english_and_cannot_be_cleared(api, nexus
         assert saved.status_code == 200, saved.text
         assert saved.json()["default_language"] == "fr"
 
-        for refused in (None, "", "es"):
+        for refused in (None, "", "pl"):
             sent = await http.patch("/api/organizations/org-1", json={"default_language": refused})
             assert sent.status_code == 422, refused
         # Nothing was lost by the refusals; another field leaves it alone.

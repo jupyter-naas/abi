@@ -11,7 +11,10 @@
     "deploy:staging": "npm run build:cf && npx wrangler pages deploy .vercel/output/static --env staging",
     "lint": "next lint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "i18n:todo": "node scripts/i18n-translate.ts todo",
+    "i18n:apply": "node scripts/i18n-translate.ts apply",
+    "i18n:done": "node scripts/i18n-translate.ts done"
   },
   "dependencies": {
     "@embedpdf/snippet": "^2.15.1",
