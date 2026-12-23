@@ -14,7 +14,7 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 | `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit, `read_document` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
 | `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets`, `read_drive_file`; `authorize` and `storage_path` (the Files rules) |
-| `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
+| `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), `DeckExportService` (#2206's port shape), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
 | `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
 | `deck_check.py` | The deck contract on a save (#2205): `require_valid_deck` (levels 1 to 3 on the template's theme and layouts; 422 with the report, 503 without Chromium), `check_deck`, `deck_contract`, the capacities store (`storage/slides/capacities/`), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
 | `theme.py` | A workspace's deck theme (#2203): `workspace_theme`, `resolve_workspace_theme`, from its organization's branding with the workspace's overrides; `GET /api/slides/theme?workspace_id=`. See the shared package's AGENTS.md (Theme) |
@@ -70,8 +70,9 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   /projects/{slug}/exports` is `exports.json`; `GET /projects/{slug}/exports/{file}` downloads one.
   Without Chromium 503; a deck without `deck.json` 409 (the editor downloads its HTML as it is).
 - **#2206's port** (`slides/export_port.py`, `export(deck_ref, format) -> stored path`) is
-  `WorkspaceDeckExports(user, workspace_id, files=..., exporter=...).export(slug, format,
-  deck=..., theme=..., layout_dirs=...)` once the deck is read (`_export_source` in the routes).
+  `DeckExportService.export(deck_ref, format)` (async), built for a caller and a workspace by
+  `deck_export_service(request, db, user, workspace_id)` in the routes: it reads the deck as the
+  export route does (`_export_source`), then `WorkspaceDeckExports.export` makes and keeps it.
 
 ## Templates (#2204)
 
