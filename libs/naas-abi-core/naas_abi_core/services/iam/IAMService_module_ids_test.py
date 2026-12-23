@@ -87,13 +87,40 @@ def test_module_id_keeps_core_namespaces_out_of_reach(h, iam, module_id):
     assert not h.allowed(PUT, f"abi:document:document/{module_id}/c/x", account)
 
 
+def _engine_module(h, module_id: str):
+    """The account of an engine module's jobs, as the engine makes it
+    (``EngineJobLoader.job_identity``): ``job/<module_id>`` holding ``builtin.job``."""
+    account = h.service_account(roles.job_account_name(module_id))
+    h.admin("attach_policy", roles.JOB, account.id)
+    return account
+
+
 def test_module_id_of_an_engine_module_holds_nothing_remotely(h, iam):
-    h.service_account(roles.job_account_name("acme.ingest"))
+    _engine_module(h, "acme.ingest")
     account = h.service_account("module/acme/acme.ingest")
     with h.as_(account), pytest.raises(IAMConflictError, match="engine module"):
         iam.submit_manifest("acme.ingest", "acme", _documents_manifest())
     _bound_policy(h, iam, account, "acme", "acme.ingest")
     assert not h.allowed(PUT, "abi:document:document/acme.ingest/runs/r1", account)
+
+
+def test_module_id_is_freed_when_its_engine_module_leaves(h, iam):
+    """#1676: the engine retires the jobs account of a module it no longer loads
+    (it drops ``builtin.job``), and the module, now remote, holds its id."""
+    jobs = _engine_module(h, "acme.ingest")
+    remote = h.service_account("module/acme/acme.ingest")
+    _bound_policy(h, iam, remote, "acme", "acme.ingest")
+    record = "abi:document:document/acme.ingest/runs/r1"
+    assert not h.allowed(PUT, record, remote)
+
+    h.admin("detach_policy", roles.JOB, jobs.id)
+
+    assert h.allowed(PUT, record, remote)
+    with h.as_(remote):
+        iam.submit_manifest("acme.ingest", "acme", _documents_manifest())
+    h.admin("approve_manifest", remote.id)
+    # Its jobs account is kept, still active: the module may come back.
+    assert iam.store.find_service_account(jobs.name).status == "active"
 
 
 @pytest.mark.parametrize(
