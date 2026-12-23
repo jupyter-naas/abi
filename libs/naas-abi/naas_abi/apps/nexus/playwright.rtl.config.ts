@@ -44,7 +44,14 @@ export default defineConfig({
         name: `${language}-${name}`,
         dependencies: ['setup'],
         metadata: { language },
-        use: { viewport: { width, height }, isMobile: touch, hasTouch: touch, storageState: AUTH_STATE },
+        use: {
+          viewport: { width, height },
+          isMobile: touch,
+          hasTouch: touch,
+          storageState: AUTH_STATE,
+          // The sign-in page follows the browser's language (its cookie, for the pseudo-language).
+          locale: language === PSEUDO_RTL_LOCALE ? 'en' : language,
+        },
       })),
     ),
   ],

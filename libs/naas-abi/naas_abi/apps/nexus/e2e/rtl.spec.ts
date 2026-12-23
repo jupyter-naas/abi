@@ -94,11 +94,12 @@ test.beforeEach(async ({ context, baseURL }, testInfo) => {
   await context.addCookies([{ name: LANGUAGE_COOKIE, value: language, url: baseURL! }]);
   // The cookie follows the account's language (src/i18n/locale-sync.tsx), and one account serves
   // every project: its session says the project's language, or the page would go back to English.
-  await context.route('**/api/auth/oidc/session', async (route) => {
+  await context.route(/\/api\/auth\/(oidc\/session|me)$/, async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
-    const session = await response.json();
-    return route.fulfill({ response, json: { ...session, user: { ...session.user, language } } });
+    const body = await response.json();
+    const json = body.user ? { ...body, user: { ...body.user, language } } : { ...body, language };
+    return route.fulfill({ response, json });
   });
 });
 
@@ -140,9 +141,7 @@ for (const route of ROUTES) {
     if (route.signedOut) {
       // The sign-in page as a visitor sees it: no session, the browser's language (the
       // pseudo-language: its cookie).
-      await page.context().clearCookies();
-      await page.setExtraHTTPHeaders({ 'accept-language': language });
-      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
+      await page.context().clearCookies();      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
     }
     await page.goto(route.path(workspace!, organization ?? ''), { waitUntil: 'domcontentloaded' });
     if (!route.signedOut) await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
