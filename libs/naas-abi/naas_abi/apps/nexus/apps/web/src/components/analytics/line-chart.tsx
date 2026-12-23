@@ -79,7 +79,9 @@ export function LineChart({ data, granularity, height = 180, unit = 'events' }: 
 
   return (
     <div className="w-full">
+      {/* Time reads left to right in every language (#2241, D4); the tooltip below follows the text. */}
       <svg
+        style={{ direction: 'ltr' }}
         viewBox={`0 0 ${w} ${h}`}
         className="w-full h-auto"
         onMouseLeave={() => setHover(null)}

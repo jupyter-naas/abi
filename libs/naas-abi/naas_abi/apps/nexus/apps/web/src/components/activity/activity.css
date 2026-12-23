@@ -67,6 +67,12 @@
   gap: 6px;
 }
 
+.activity-frame-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .activity-type-select {
   max-width: 280px;
 }
@@ -194,7 +200,7 @@
   border: none;
   background: transparent;
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -213,7 +219,7 @@
 }
 
 .activity-list-end {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: none;
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);

@@ -11,14 +11,14 @@ import type { OrganizationsDirectoryEntry, UsersDirectoryEntry, WorkspacesDirect
 
 const triggerClass = (active: boolean) =>
   cn(
-    'flex h-9 max-w-[260px] items-center gap-2 border border-border bg-card pl-3 pr-2.5 text-sm text-foreground transition-colors',
+    'flex h-9 max-w-[260px] items-center gap-2 border border-border bg-card ps-3 pe-2.5 text-sm text-foreground transition-colors',
     'hover:border-foreground/20 hover:bg-muted/40',
     active && 'border-primary bg-primary/5'
   );
 
 const optionClass = (active: boolean) =>
   cn(
-    'flex w-full items-center gap-2 px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-muted',
+    'flex w-full items-center gap-2 px-2.5 py-2 text-start text-sm text-foreground transition-colors hover:bg-muted',
     active && 'bg-primary/10 text-primary'
   );
 
@@ -91,7 +91,7 @@ export function SearchableFilter({
         <button
           type="button"
           onClick={() => onChange(ALL)}
-          className="absolute -right-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
+          className="absolute -end-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
           aria-label={clearLabel}
           title={allLabel}
         >
@@ -104,17 +104,17 @@ export function SearchableFilter({
           id={panelId}
           role="dialog"
           aria-label={t('dialog', { label: allLabel })}
-          className="absolute left-0 top-full z-50 mt-1.5 w-72 border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          className="absolute start-0 top-full z-50 mt-1.5 w-72 border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
         >
           <div className="relative">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search size={13} className="absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               autoFocus
               aria-label={searchPlaceholder.replace(/…$/, '')}
               placeholder={searchPlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-9 w-full border border-input bg-background pl-8 pr-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 w-full border border-input bg-background ps-8 pe-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
           <div className="mt-1.5 max-h-64 overflow-y-auto">
@@ -129,7 +129,7 @@ export function SearchableFilter({
                 {o.leading}
                 <span className="truncate">{o.label}</span>
                 {o.detail && (
-                  <span className="ml-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">{o.detail}</span>
+                  <span className="ms-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">{o.detail}</span>
                 )}
               </button>
             ))}

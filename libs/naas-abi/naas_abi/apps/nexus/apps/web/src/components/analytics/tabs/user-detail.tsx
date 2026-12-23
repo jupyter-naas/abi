@@ -116,7 +116,7 @@ export function UserDetailTab({
                     <li key={w.id} className="flex items-center gap-2 border border-border/60 px-3 py-2 text-sm">
                       <Layers size={13} className="text-primary" />
                       <span className="font-medium text-foreground">{w.name}</span>
-                      <span className="ml-auto truncate text-xs text-muted-foreground">{w.id}</span>
+                      <span className="ms-auto truncate text-xs text-muted-foreground">{w.id}</span>
                     </li>
                   ))}
                 </ul>
@@ -141,7 +141,7 @@ export function UserDetailTab({
                         aria-expanded={expanded}
                         onClick={() => setExpandedSession(expanded ? null : s.session_id)}
                         className={cn(
-                          'flex w-full items-center gap-3 px-5 py-3 text-left text-sm transition-colors hover:bg-muted/40',
+                          'flex w-full items-center gap-3 px-5 py-3 text-start text-sm transition-colors hover:bg-muted/40',
                           expanded && 'bg-muted/40'
                         )}
                       >
@@ -172,7 +172,7 @@ export function UserDetailTab({
                                   <EventIcon name={e.event_name} size={11} />
                                   <span className="font-medium text-foreground">{formatEventName(e.event_name)}</span>
                                   {e.page_path && <span className="truncate text-muted-foreground">{e.page_path}</span>}
-                                  <span className="ml-auto text-muted-foreground">{formatTime(format, e.timestamp, timeZone)}</span>
+                                  <span className="ms-auto text-muted-foreground">{formatTime(format, e.timestamp, timeZone)}</span>
                                 </li>
                               ))
                           )}

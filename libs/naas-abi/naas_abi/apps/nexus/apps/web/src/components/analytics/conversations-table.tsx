@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
+import { Ltr } from '@/components/ui/ltr';
 import { Avatar } from './avatar';
 import type { ChatTopRow } from './types';
 
@@ -141,8 +143,10 @@ function FilterDropdown({
   useEffect(() => {
     if (anchorRef.current) {
       const rect = anchorRef.current.getBoundingClientRect();
-      // Align right edge of dropdown to right edge of anchor
-      const left = Math.max(4, rect.right + window.scrollX - 208); // 208 = w-52
+      // The dropdown lines up with the anchor's end: its right edge left to right, its left edge right to left.
+      const left = isRtlElement(anchorRef.current)
+        ? Math.max(4, Math.min(rect.left, window.innerWidth - 212) + window.scrollX)
+        : Math.max(4, rect.right + window.scrollX - 208); // 208 = w-52
       setPos({ top: rect.bottom + window.scrollY + 2, left });
     }
     inputRef.current?.focus();
@@ -404,7 +408,7 @@ export function ConversationsTable({
         <div className="flex items-center gap-2 rounded border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground">
           <ListFilter className="h-3 w-3 shrink-0" />
           <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
-          <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
+          <button onClick={clearAllFilters} className="ms-auto underline hover:text-foreground">
             {tCommon('clearAllFilters')}
           </button>
         </div>
@@ -420,7 +424,7 @@ export function ConversationsTable({
                 return (
                   <th
                     key={key}
-                    className="border border-border px-0 py-0 text-left"
+                    className="border border-border px-0 py-0 text-start"
                   >
                     {/* Always: [sort label flex-1] [filter icon on the right] */}
                     <div className="flex items-stretch">
@@ -451,7 +455,7 @@ export function ConversationsTable({
                           setOpenFilter((prev) => (prev === key ? null : key));
                         }}
                         className={cn(
-                          'flex shrink-0 items-center border-l border-border px-1.5 py-2 transition-colors hover:bg-primary/10',
+                          'flex shrink-0 items-center border-s border-border px-1.5 py-2 transition-colors hover:bg-primary/10',
                           isActiveFilter
                             ? 'text-primary bg-primary/5'
                             : 'text-muted-foreground hover:text-foreground',
@@ -545,16 +549,16 @@ export function ConversationsTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="border border-border px-2 py-1.5 text-right tabular-nums font-medium">
+                <td className="border border-border px-2 py-1.5 text-end tabular-nums font-medium">
                   {c.message_count}
                 </td>
-                <td className="border border-border px-2 py-1.5 text-right tabular-nums">
+                <td className="border border-border px-2 py-1.5 text-end tabular-nums">
                   {c.likes > 0 ? c.likes : <span className="text-muted-foreground">—</span>}
                 </td>
-                <td className="border border-border px-2 py-1.5 text-right tabular-nums text-destructive">
+                <td className="border border-border px-2 py-1.5 text-end tabular-nums text-destructive">
                   {c.dislikes > 0 ? c.dislikes : <span className="text-muted-foreground">—</span>}
                 </td>
-                <td className="border border-border px-2 py-1.5 text-right text-muted-foreground">
+                <td className="border border-border px-2 py-1.5 text-end text-muted-foreground">
                   {c.last_message_at ? formatDateTime(c.last_message_at) : '—'}
                 </td>
               </tr>
@@ -613,7 +617,7 @@ export function ConversationsTable({
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="tabular-nums">{safePage} / {totalPages}</span>
+            <Ltr className="tabular-nums">{safePage} / {totalPages}</Ltr>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={safePage === totalPages}

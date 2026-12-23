@@ -238,7 +238,7 @@ function ChatStepsList({ steps, alignEnd }: { steps: ChatMessageStep[]; alignEnd
               <span className="font-medium text-foreground">{s.tool_name}</span>
               <span
                 className={cn(
-                  'ml-auto text-[10px] uppercase tracking-wide text-muted-foreground',
+                  'ms-auto text-[10px] uppercase tracking-wide text-muted-foreground',
                   s.status === 'done' && 'text-primary',
                   s.status === 'error' && 'text-destructive'
                 )}

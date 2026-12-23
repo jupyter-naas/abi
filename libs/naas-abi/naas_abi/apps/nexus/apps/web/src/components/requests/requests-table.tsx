@@ -181,7 +181,7 @@ export function RequestsTable({
                   <th className={settingsTable.th}>{t('columns.method')}</th>
                   <th className={settingsTable.th}>{t('columns.path')}</th>
                   <th className={settingsTable.th}>{tc('status')}</th>
-                  <th className={cn(settingsTable.th, 'text-right')}>{tc('duration')}</th>
+                  <th className={cn(settingsTable.th, 'text-end')}>{tc('duration')}</th>
                   <th className={settingsTable.th}>{tc('actor')}</th>
                 </tr>
               </thead>
@@ -211,7 +211,7 @@ export function RequestsTable({
                     <td className={settingsTable.td}>
                       <StatusCode status={row.status ?? undefined} />
                     </td>
-                    <td className={cn(settingsTable.td, 'text-right tabular-nums text-xs')}>{formatDuration(format, row.duration_ms)}</td>
+                    <td className={cn(settingsTable.td, 'text-end tabular-nums text-xs')}>{formatDuration(format, row.duration_ms)}</td>
                     <td className={cn(settingsTable.td, 'text-xs')} title={row.actor}>
                       {actorLabel(row)}
                     </td>
