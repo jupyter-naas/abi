@@ -45,7 +45,9 @@ ontology only when its offer named it.
    through which every scoped read goes (the routes, the IAM lister, the ontology agent's
    tools), adds the platform ontology to any scope (`with_platform_ontology`): no offer or
    stored list names it, none takes it out, existing workspaces need no migration. It lists
-   alone, as a module's file, so `/entity` and `/relationship` answer 409 on it. Its imports
+   alone, as a module's file, so `/entity` and `/relationship` answer 409 on it. Its card holds
+   all of ABI: `_load_ontology_graph` reads it as the graph of every platform file it imports
+   (no BFO or CCO), so its counts, dictionary and graph are the whole platform's. Its imports
    resolve from the platform's files outside the catalog (`load_catalog_import_graph`'s
    `extra`, the closure `service._platform_imports` computes), and its graph is one for every
    workspace. The catalog entry carries `platform` (`ontology_entries`): Settings ›
