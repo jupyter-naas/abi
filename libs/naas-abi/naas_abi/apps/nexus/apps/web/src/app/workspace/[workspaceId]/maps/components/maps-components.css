@@ -864,24 +864,6 @@
   box-shadow: none;
 }
 
-.maps-leaflet .leaflet-container a.leaflet-popup-close-button {
-  top: 0.2rem;
-  inset-inline-end: 0.25rem;
-  width: 1.25rem;
-  height: 1.25rem;
-  padding: 0;
-  border-radius: var(--org-border-radius, 0px);
-  color: hsl(var(--muted-foreground));
-  font-size: 1rem;
-  font-weight: 500;
-  line-height: 1.25rem;
-}
-
-.maps-leaflet .leaflet-container a.leaflet-popup-close-button:hover {
-  color: hsl(var(--foreground));
-  background: hsl(var(--muted) / 0.5);
-}
-
 .maps-point-search {
   position: absolute;
   z-index: 560;
@@ -920,7 +902,7 @@
   position: relative;
 }
 
-/* Anchor dropdowns to the right of the filter group (map is left-aligned). */
+/* Dropdowns line up with the end of the filter group. */
 .maps-point-search__filters .maps-country-filter,
 .maps-point-search__filters .maps-region-filter {
   position: static;
@@ -929,8 +911,6 @@
 .maps-point-search__filters .maps-country-filter__panel,
 .maps-point-search__filters .maps-region-filter__panel {
   top: calc(var(--maps-search-bar-height) + 2px);
-  inset-inline-end: 0;
-  inset-inline-start: auto;
 }
 
 .maps-point-search__main {

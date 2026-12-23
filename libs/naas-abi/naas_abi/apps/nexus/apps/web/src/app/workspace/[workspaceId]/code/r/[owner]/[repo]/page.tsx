@@ -25,7 +25,8 @@ import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
-import { failureText, useTimeAgo } from './pulls/_components/prkit';
+import { cn } from '@/lib/utils';
+import { failureText, markdownCodeLtr, useTimeAgo } from './pulls/_components/prkit';
 
 interface Entry {
   name: string;
@@ -463,7 +464,7 @@ export default function RepoCodePage() {
               {file.is_binary || file.text === null ? (
                 <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
-                <div dir="auto" className="markdown-body p-4 text-sm">
+                <div dir="auto" className={cn('markdown-body p-4 text-sm', markdownCodeLtr)}>
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
                 </div>
               ) : (
@@ -530,7 +531,7 @@ export default function RepoCodePage() {
                   <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs font-medium text-muted-foreground">
                     README.md
                   </div>
-                  <div dir="auto" className="markdown-body p-4 text-sm">
+                  <div dir="auto" className={cn('markdown-body p-4 text-sm', markdownCodeLtr)}>
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{readme}</ReactMarkdown>
                   </div>
                 </div>

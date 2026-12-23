@@ -43,12 +43,11 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
     }
     // Above the zoom, in its corner (bottom-right left to right, bottom-left right to left).
     const zoom = map.getContainer().querySelector('.leaflet-control-zoom');
-    const corner = zoom?.parentElement;
-    if (!zoom || !corner) return;
+    if (!zoom) return;
 
     const host = document.createElement('div');
     host.className = 'leaflet-control maps-locate-leaflet-control';
-    corner.insertBefore(host, zoom);
+    zoom.before(host);
     setMount(host);
 
     return () => {

@@ -203,7 +203,13 @@ export function BranchChip({ name }: { name: string }) {
 
 export function Markdown({ children }: { children: string }) {
   return (
-    <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
+    <div
+      dir="auto"
+      className={cn(
+        'prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs',
+        markdownCodeLtr,
+      )}
+    >
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
     </div>
   );
@@ -427,6 +433,12 @@ export function DiffFileTree({
 }
 
 // ---- Small buttons ---------------------------------------------------------
+
+/** A clipped text in its own direction (dir="auto") lines up with its row and shows its beginning;
+ * Chrome and Safari know only the prefixed value. Not through `cn`, which would keep one of the two. */
+export const ownDirection = '[text-align:match-parent] [text-align:-webkit-match-parent]';
+/** Code inside a Markdown text that follows its own direction reads left to right. */
+export const markdownCodeLtr = '[&_pre]:[direction:ltr] [&_code]:[direction:ltr] [&_code]:[unicode-bidi:isolate]';
 
 export const btnPrimary =
   'inline-flex items-center justify-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50';

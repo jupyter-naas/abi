@@ -187,11 +187,12 @@ export function createUserLocationMarker(
 }
 
 /**
- * Zoom +/- control, squared (see maps-components.css), with the attribution under it, in the bottom
- * corner at the end of the line: bottom-right left to right, bottom-left right to left. The controls
- * mirror, the map does not (#2241, D3): its pane and the attribution read left to right.
+ * The map's own controls and direction: zoom +/- control, squared (see maps-components.css), with the
+ * attribution under it, in the bottom corner at the end of the line: bottom-right left to right,
+ * bottom-left right to left. The controls mirror, the map does not (#2241, D3): its pane and the
+ * attribution read left to right.
  */
-export function attachMapsZoomControl(L: typeof import('leaflet'), map: LeafletMap): void {
+export function attachMapsControls(L: typeof import('leaflet'), map: LeafletMap): void {
   // Leaflet's own titles are English: the control reads the catalog the browser holds.
   const t = registeredTranslator();
   const position = isRtlElement(map.getContainer()) ? 'bottomleft' : 'bottomright';
@@ -340,7 +341,7 @@ export async function createMapsLeaflet(
     attributionControl: true,
   });
   guardMapsLeafletZoomTeardown(map);
-  attachMapsZoomControl(L, map);
+  attachMapsControls(L, map);
   map.setView(
     [view.center?.lat ?? MAPS_DEFAULT_CAMERA.lat, view.center?.lng ?? MAPS_DEFAULT_CAMERA.lng],
     view.zoom ?? MAPS_DEFAULT_CAMERA.zoom,
