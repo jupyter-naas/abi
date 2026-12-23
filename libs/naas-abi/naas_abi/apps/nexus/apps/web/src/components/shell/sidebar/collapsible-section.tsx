@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
+import { pastInlineEnd } from '../beside';
 
 export interface SectionProps {
   id: SidebarSection;
@@ -42,7 +43,7 @@ export function CollapsibleSection({
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const isExpanded = expandedSections.includes(id);
   const [showTooltip, setShowTooltip] = useState(false);
-  const [tooltipPosition, setTooltipPosition] = useState({ top: 0, left: 0 });
+  const [tooltipPosition, setTooltipPosition] = useState({ top: 0, start: 0 });
   const sectionRef = useRef<HTMLDivElement>(null);
 
   if (detailOnly) {
@@ -65,7 +66,7 @@ export function CollapsibleSection({
       const rect = sectionRef.current.getBoundingClientRect();
       setTooltipPosition({
         top: rect.top,
-        left: rect.right + 8,
+        start: pastInlineEnd(sectionRef.current, 8),
       });
       setShowTooltip(true);
     }
@@ -86,7 +87,7 @@ export function CollapsibleSection({
         {showTooltip && description && typeof document !== 'undefined' && createPortal(
           <div
             className="fixed z-[100] whitespace-nowrap rounded-md bg-popover px-3 py-2 text-sm shadow-lg border border-border animate-in fade-in-0 zoom-in-95 duration-100"
-            style={{ top: tooltipPosition.top, left: tooltipPosition.left }}
+            style={{ top: tooltipPosition.top, insetInlineStart: tooltipPosition.start }}
           >
             <p className="font-medium">{label}</p>
             <p className="text-muted-foreground text-xs">{description}</p>
@@ -117,7 +118,7 @@ export function CollapsibleSection({
             'hover:bg-workspace-accent-10 hover:text-workspace-accent',
             showSectionActive && 'bg-workspace-accent-10 text-workspace-accent',
             collapsed && 'px-2 py-2.5 justify-center',
-            !collapsed && !hasChildren && 'ml-6'
+            !collapsed && !hasChildren && 'ms-6'
           )}
         >
           <span className="flex-shrink-0">{icon}</span>
@@ -135,7 +136,7 @@ export function CollapsibleSection({
       </div>
 
       {!collapsed && isExpanded && children && (
-        <div className="ml-4 space-y-0.5 border-l border-border/50 pl-2">
+        <div className="ms-4 space-y-0.5 border-s border-border/50 ps-2">
           {children}
         </div>
       )}

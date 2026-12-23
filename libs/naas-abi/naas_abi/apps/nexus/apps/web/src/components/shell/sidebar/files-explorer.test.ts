@@ -285,7 +285,7 @@ describe('explorerWorkspaceChange', () => {
 
 describe('placeExplorerMenu', () => {
   it('opens below when the pane has room under the kebab', () => {
-    const placed = placeExplorerMenu({ top: 120, right: 400, bottom: 136 }, { width: 1280, height: 800 });
+    const placed = placeExplorerMenu({ top: 120, left: 384, right: 400, bottom: 136 }, { width: 1280, height: 800 });
     expect(placed.placement).toBe('below');
     expect(placed.top).toBeGreaterThan(136);
     expect(placed.left).toBe(400 - 160);
@@ -294,10 +294,15 @@ describe('placeExplorerMenu', () => {
   it('flips above when the kebab sits on the last row above the footer', () => {
     const viewport = { width: 1280, height: 800 };
     const bottom = viewport.height - EXPLORER_MENU_FOOTER_PX - 8;
-    const placed = placeExplorerMenu({ top: bottom - 16, right: 900, bottom }, viewport);
+    const placed = placeExplorerMenu({ top: bottom - 16, left: 884, right: 900, bottom }, viewport);
     expect(placed.placement).toBe('above');
     expect(placed.top + EXPLORER_MENU_SIZE.height).toBeLessThanOrEqual(viewport.height - EXPLORER_MENU_FOOTER_PX);
     expect(placed.top).toBeLessThan(bottom);
+  });
+
+  it('right to left, lines up with the kebab\'s left edge, at the row\'s end', () => {
+    const placed = placeExplorerMenu({ top: 120, left: 1000, right: 1016, bottom: 136 }, { width: 1280, height: 800 }, EXPLORER_MENU_SIZE, true);
+    expect(placed.left).toBe(1000);
   });
 });
 

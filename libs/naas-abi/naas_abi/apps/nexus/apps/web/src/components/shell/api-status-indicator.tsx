@@ -15,6 +15,7 @@ import {
   API_HEALTH_POLL_MS,
   createHealthCheckGate,
 } from '@/lib/api-health-check';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
 import { useNetworkActivityStore } from '@/stores/network-activity';
@@ -66,7 +67,8 @@ type PopoverPos = {
   placement: 'above' | 'below';
   top?: number;
   bottom?: number;
-  right: number;
+  /** From the page's end: the panel's end lines up with the trigger's. */
+  end: number;
 };
 
 export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = {}) {
@@ -183,18 +185,18 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
     const updatePos = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const right = Math.max(8, window.innerWidth - rect.right);
+      const end = Math.max(8, isRtlElement(triggerRef.current) ? rect.left : window.innerWidth - rect.right);
       if (compact) {
         setPopoverPos({
           placement: 'above',
           bottom: Math.max(8, window.innerHeight - rect.top + 6),
-          right,
+          end,
         });
       } else {
         setPopoverPos({
           placement: 'below',
           top: rect.bottom + 8,
-          right,
+          end,
         });
       }
     };
@@ -242,7 +244,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
 
   const panelStyle: CSSProperties = {
     position: 'fixed',
-    right: popoverPos?.right,
+    insetInlineEnd: popoverPos?.end,
     zIndex: 2147483647,
     ...(popoverPos?.placement === 'above'
       ? { bottom: popoverPos.bottom }
@@ -374,7 +376,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
               <dd className="tabular-nums text-foreground">
                 {inflight}
                 {!compact && inflight > MAX_VISIBLE_SATELLITES && (
-                  <span className="ml-1 text-muted-foreground">
+                  <span className="ms-1 text-muted-foreground">
                     {t('shown', { count: MAX_VISIBLE_SATELLITES })}
                   </span>
                 )}
@@ -384,7 +386,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
               <dt>{t('requests')}</dt>
               <dd className="tabular-nums text-foreground">
                 {totalStarted}
-                <span className="ml-1 text-muted-foreground">
+                <span className="ms-1 text-muted-foreground">
                   {t('done', { count: totalCompleted })}
                 </span>
               </dd>

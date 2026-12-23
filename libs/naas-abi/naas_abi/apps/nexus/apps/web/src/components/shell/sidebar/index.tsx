@@ -24,6 +24,7 @@ import { getWorkspacePath } from './utils';
 import { panelFromPathChange } from '../home-route';
 import { DOCK_WIDTH_MIN, dockShowsLabels, TABLET_DOCK_ITEMS } from '@/lib/shell-columns';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
+import { pastInlineEnd } from '../beside';
 import { DockProfile } from './dock-profile';
 import { prefetchSectionPanel } from './section-panel';
 import { createHoverIntent, prefetchSectionData } from '@/lib/feature-list-prefetch';
@@ -54,14 +55,14 @@ export function Sidebar() {
     label: string;
     description: string;
     top: number;
-    left: number;
+    start: number;
   } | null>(null);
   const [navMeasure, setNavMeasure] = useState<{ available: number; item: number; padding: number } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   // Section the user just clicked, highlighted before the route commits so the
   // dock answers the click immediately instead of after the page renders.
   const [pendingSection, setPendingSection] = useState<{ id: SidebarSection; from: string } | null>(null);
-  const [morePos, setMorePos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const [morePos, setMorePos] = useState<{ top: number; start: number; maxHeight: number } | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -505,7 +506,7 @@ export function Sidebar() {
     const maxHeight = Math.max(160, Math.min(384, openUp ? spaceAbove : spaceBelow));
     setMorePos({
       top: openUp ? Math.max(margin, rect.bottom - maxHeight) : Math.max(margin, rect.top),
-      left: Math.min(rect.right + margin, window.innerWidth - 232),
+      start: Math.min(pastInlineEnd(btn, margin), window.innerWidth - 232),
       maxHeight,
     });
   };
@@ -564,7 +565,7 @@ export function Sidebar() {
   const showTip = (tip: { id: string; label: string; description: string }, el: HTMLElement) => {
     if (labeled || draggingId) return;
     const rect = el.getBoundingClientRect();
-    setHoverTip({ ...tip, top: rect.top + rect.height / 2, left: rect.right + 10 });
+    setHoverTip({ ...tip, top: rect.top + rect.height / 2, start: pastInlineEnd(el, 10) });
   };
   const showHoverTip = (section: NavFeature, el: HTMLElement) =>
     showTip({ id: section.id, label: navText.label(section.id), description: navText.description(section.id) }, el);
@@ -580,7 +581,7 @@ export function Sidebar() {
       {isResizing && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <aside
         className={cn(
-          'glass flex h-full flex-col border-r border-border/50 flex-shrink-0 select-none',
+          'glass flex h-full flex-col border-e border-border/50 flex-shrink-0 select-none',
           !isResizing && 'transition-[width] duration-300',
         )}
         style={{ width: tablet ? DOCK_WIDTH_MIN : dockWidth }}
@@ -658,7 +659,7 @@ export function Sidebar() {
                 'relative flex flex-shrink-0 items-center rounded-lg touch-none outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                 active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
-                labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
+                labeled ? 'w-full gap-3 py-2 ps-3 pe-4' : 'h-10 w-10 justify-center',
                 isDragging ? 'cursor-grabbing' : 'cursor-grab',
               )}
               style={{
@@ -709,7 +710,7 @@ export function Sidebar() {
               moreOpen || overflowSections.some((section) => isSectionActive(section))
                 ? 'bg-workspace-accent-15 text-workspace-accent'
                 : 'text-muted-foreground',
-              labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center',
+              labeled ? 'w-full gap-3 py-2 ps-3 pe-4' : 'h-10 w-10 justify-center',
             )}
           >
             <MoreHorizontal size={18} className="flex-shrink-0" />
@@ -720,7 +721,7 @@ export function Sidebar() {
                 data-rail-badge=""
                 className={cn(
                   'pointer-events-none h-2 w-2 rounded-full bg-destructive',
-                  labeled ? 'ml-auto' : 'absolute right-1 top-1',
+                  labeled ? 'ms-auto' : 'absolute end-1 top-1',
                 )}
               />
             )}
@@ -764,7 +765,7 @@ export function Sidebar() {
                 'flex flex-shrink-0 items-center rounded-lg transition-all outline-none focus-visible:ring-0',
                 'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                 active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-muted-foreground',
-                labeled ? 'w-full gap-3 py-2 pl-3 pr-4' : 'h-10 w-10 justify-center'
+                labeled ? 'w-full gap-3 py-2 ps-3 pe-4' : 'h-10 w-10 justify-center'
               )}
             >
               <span className="flex-shrink-0"><section.icon size={18} /></span>
@@ -814,7 +815,7 @@ export function Sidebar() {
           aria-label={t('moreSections')}
           data-testid="dock-more-menu"
           className="fixed z-[500] w-56 overflow-y-auto border border-border bg-background py-1 shadow-lg"
-          style={{ top: morePos.top, left: morePos.left, maxHeight: morePos.maxHeight }}
+          style={{ top: morePos.top, insetInlineStart: morePos.start, maxHeight: morePos.maxHeight }}
         >
           {overflowSections.map((section) => {
             const active = isSectionActive(section);
@@ -833,7 +834,7 @@ export function Sidebar() {
                   handleSectionClick(section);
                 }}
                 className={cn(
-                  'flex w-full items-center gap-3 px-3 py-2 text-left outline-none',
+                  'flex w-full items-center gap-3 px-3 py-2 text-start outline-none',
                   'hover:bg-workspace-accent-10 hover:text-workspace-accent',
                   active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-foreground',
                 )}
@@ -855,7 +856,7 @@ export function Sidebar() {
         <div
           role="tooltip"
           className="pointer-events-none fixed z-[500] w-56 -translate-y-1/2 border border-border bg-background px-3 py-2 shadow-lg"
-          style={{ top: hoverTip.top, left: hoverTip.left }}
+          style={{ top: hoverTip.top, insetInlineStart: hoverTip.start }}
         >
           <p className="text-sm font-medium text-foreground">{hoverTip.label}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">{hoverTip.description}</p>
