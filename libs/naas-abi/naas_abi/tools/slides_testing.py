@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter import (
     LocalGitAdapter,
@@ -18,10 +18,15 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 
-from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectAuthor
-from naas_abi.apps.nexus.apps.api.app.services.slides.factory import slides_decks
-from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import SlidesWorkspace
 from naas_abi.apps.nexus.slides.testing import CleanBrowser
+
+# The module's tools/ folder is imported when the engine loads (ModuleToolLoader): the
+# API's modules are imported only when a test uses this, or they would import the
+# Nexus database before its settings are set, on the default PostgreSQL URL.
+if TYPE_CHECKING:
+    from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import (
+        SlidesWorkspace,
+    )
 
 REPO = "abi/team"
 
@@ -41,6 +46,10 @@ class LocalSlides:
         self._workspace: SlidesWorkspace | None = None
 
     def _decks(self, create: bool):
+        from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
+            slides_decks,
+        )
+
         if create and not self.made:
             self.sc.ensure_repo(owner="abi", name="team")
             self.made = True
@@ -49,6 +58,13 @@ class LocalSlides:
         )
 
     def workspace(self) -> SlidesWorkspace:
+        from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
+            ProjectAuthor,
+        )
+        from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import (
+            SlidesWorkspace,
+        )
+
         if self._workspace is None:
             self._workspace = SlidesWorkspace(
                 workspace_id=self.workspace_id,
