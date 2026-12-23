@@ -12,7 +12,9 @@
     "lint": "next lint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "i18n:prune": "node scripts/i18n-prune.ts"
+    "i18n:todo": "node scripts/i18n-translate.ts todo",
+    "i18n:apply": "node scripts/i18n-translate.ts apply",
+    "i18n:done": "node scripts/i18n-translate.ts done"
   },
   "dependencies": {
     "@embedpdf/snippet": "^2.15.1",

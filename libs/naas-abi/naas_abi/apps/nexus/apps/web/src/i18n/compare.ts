@@ -87,6 +87,8 @@ function changed(kind: 'variable' | 'tag', before: Iterable<string>, after: Iter
 
 /** What a text in `locale` does not keep of its English message; empty when it fits. */
 export function compareMessages(source: string, translation: string, locale: string): MessageProblem[] {
+  // Most texts are words alone: nothing to keep, nothing to parse.
+  if (!/[{<]/.test(source) && !/[{<]/.test(translation)) return [];
   const before = signature(source);
   let after: Signature;
   try {

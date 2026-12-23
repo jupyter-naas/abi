@@ -37,7 +37,7 @@ async function readCatalog(code: string): Promise<CatalogMessages> {
 
 /**
  * A language's catalog, three layers: the English texts, edits included; its own file, if it has
- * one, over them (a file may lack keys, but English's and French's); then the texts edited in
+ * one, over them (it may lag behind the English, `completeMessages`); then the texts edited in
  * Platform settings › Language (#2193). Rejects when the edited texts cannot be read.
  */
 async function editedCatalog(code: string, languages: readonly PlatformLanguage[]): Promise<CatalogMessages> {
@@ -75,7 +75,7 @@ async function merge(
     hasFile ? readCatalog(code) : null,
   ]);
   if (!texts) throw new Error(code);
-  const base = file ? completeMessages(english as MessageTree, file as MessageTree) : (english as MessageTree);
+  const base = file ? completeMessages(english as MessageTree, file as MessageTree, code) : (english as MessageTree);
   const source = (await readCatalog(DEFAULT_LOCALE)) as MessageTree;
   return overlayTexts(base, source, texts, code) as CatalogMessages;
 }

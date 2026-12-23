@@ -5,7 +5,7 @@ import { parse } from '@formatjs/icu-messageformat-parser';
 import { compareMessages, tidyText } from './compare';
 import cases from './compare-cases.json';
 import { CATALOG_LANGUAGES, DEFAULT_LOCALE } from './config';
-import { flattenMessages, type MessageTree } from './overlay';
+import { completeMessages, flattenMessages, type MessageTree } from './overlay';
 
 /**
  * The catalogs (D2): French has exactly the keys of `en.json`, the other languages no key it lacks
@@ -30,8 +30,13 @@ function groups(tree: MessageTree, prefix = ''): string[] {
 
 const source = flattenMessages(readCatalog(DEFAULT_LOCALE));
 
-/** The languages every pull request keeps whole. */
-const COMPLETE = ['en', 'fr'];
+/** The messages that do not keep the variables, forms or tags of the English. */
+function misfits(messages: ReadonlyMap<string, string>, code: string): string[] {
+  return [...source].flatMap(([key, english]) => {
+    const text = messages.get(key);
+    return text === undefined ? [] : compareMessages(english, text, code).map((p) => `${key}: ${JSON.stringify(p)}`);
+  });
+}
 
 describe('message catalogs (#2138, D2)', () => {
   it('has one catalog per language, and a language per catalog', () => {
@@ -51,40 +56,34 @@ describe('message catalogs (#2138, D2)', () => {
     expect(invalid).toEqual([]);
   });
 
-  for (const { code } of CATALOG_LANGUAGES.filter((l) => l.code !== DEFAULT_LOCALE)) {
-    describe(code, () => {
-      const catalog = readCatalog(code);
-      const messages = flattenMessages(catalog);
+  describe('fr', () => {
+    const catalog = readCatalog('fr');
+    const messages = flattenMessages(catalog);
 
-      if (COMPLETE.includes(code)) {
-        it('has exactly the keys of en.json', () => {
-          const missing = [...source.keys()].filter((key) => !messages.has(key));
-          const extra = [...messages.keys()].filter((key) => !source.has(key));
-          expect({ missing, extra }).toEqual({ missing: [], extra: [] });
-          expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
-        });
-      } else {
-        it('has no key en.json lacks', () => {
-          const extra = [...messages.keys()].filter((key) => !source.has(key));
-          expect(extra, 'Run `pnpm i18n:prune`').toEqual([]);
-        });
-      }
+    it('has exactly the keys of en.json', () => {
+      const missing = [...source.keys()].filter((key) => !messages.has(key));
+      const extra = [...messages.keys()].filter((key) => !source.has(key));
+      expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+      expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
+    });
 
-      it('keeps the variables, plural forms and tags of each English message, as valid ICU', () => {
-        const problems: string[] = [];
-        for (const [key, english] of source) {
-          const translated = messages.get(key);
-          if (translated === undefined) continue;
-          problems.push(...compareMessages(english, translated, code).map((p) => `${key}: ${JSON.stringify(p)}`));
-        }
-        const hint = COMPLETE.includes(code) ? undefined : 'Translate it, or run `pnpm i18n:prune`: the English shows until then';
-        expect(problems, hint).toEqual([]);
-      });
+    it('keeps the variables, plural forms and tags of each English message, as valid ICU', () => {
+      expect(misfits(messages, 'fr')).toEqual([]);
+    });
 
-      it('translates with typographic apostrophes (an ASCII one starts an ICU quote)', () => {
-        const ascii = [...messages].filter(([, message]) => /[A-Za-zÀ-ÿ]'[A-Za-zÀ-ÿ]/.test(message)).map(([key]) => key);
-        expect(ascii).toEqual([]);
-      });
+    it('translates with typographic apostrophes (an ASCII one starts an ICU quote)', () => {
+      const ascii = [...messages].filter(([, message]) => /[A-Za-zÀ-ÿ]'[A-Za-zÀ-ÿ]/.test(message)).map(([key]) => key);
+      expect(ascii).toEqual([]);
+    });
+  });
+
+  // Nothing here asks a pull request to touch these files: what they lack, or what no longer fits,
+  // shows the English (README, "Languages that may lag").
+  for (const { code } of CATALOG_LANGUAGES.filter((l) => l.code !== DEFAULT_LOCALE && l.code !== 'fr')) {
+    it(`${code} may lag: what a page shows is whole, and fits every English message`, () => {
+      const shown = flattenMessages(completeMessages(readCatalog(DEFAULT_LOCALE), readCatalog(code), code));
+      expect([...shown.keys()]).toEqual([...source.keys()]);
+      expect(misfits(shown, code)).toEqual([]);
     });
   }
 });

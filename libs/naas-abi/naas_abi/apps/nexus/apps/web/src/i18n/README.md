@@ -122,16 +122,25 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 ## Languages that may lag (#2220 to #2227)
 
 Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean and Hindi have a catalog each.
-**A pull request that adds or rewords a label writes English and French only:**
+**A pull request writes English and French, and never touches the other eight.** Nothing fails, and
+no command is to be run, whatever it does to a label:
 
-- **A key a catalog does not have shows the English** (`completeMessages`), edited or not, and is "Not
-  translated" in its column of Platform settings › Language, where an administrator may write it.
-- **Dropping a key, or changing the variables, tags or forms of an English message**, leaves texts
-  behind that no longer fit: `catalog.test.ts` names them. `pnpm i18n:prune` takes them out of the
-  eight files (the English shows until someone translates the message again). A reworded English with
-  the same variables is not noticed: remove the key by hand when the meaning changed.
-- **To catch up**, translate the missing keys from the English, with the French as a second reading
-  and the words of `glossary.md`; `pnpm test src/i18n` checks the messages.
+| The pull request | The eight languages, meanwhile |
+|---|---|
+| adds a label | show the English |
+| changes its variables, tags or forms | leave their old text aside, show the English |
+| rewords it, same variables | keep their present text until the next pass |
+| deletes it | ignore theirs |
+
+`completeMessages` does it when the server loads a language. What shows the English is "Not
+translated" in the language's column of Platform settings › Language, where an administrator may
+write it at once.
+
+**The pass** brings the eight up to date, apart from the features (before a release, for instance):
+`pnpm i18n:todo` counts what each language has to write, reworded messages included;
+`pnpm i18n:todo de` lists it with the English, the French and the present text; `pnpm i18n:apply de`
+writes the translations back and refuses one that does not fit; `pnpm i18n:done` closes the pass
+(`scripts/i18n-translate.ts`). The words come from `glossary.md`.
 
 The first version was written by an AI model, one per language, and read by no native speaker. Tone:
 formal address in Spanish (usted), German (Sie), Dutch (u), Russian (вы) and Hindi (आप); polite forms

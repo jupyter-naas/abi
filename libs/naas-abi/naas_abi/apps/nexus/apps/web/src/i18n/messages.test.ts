@@ -93,9 +93,15 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
     expect(theme(await load('it'))).toBe('Style');
   });
 
-  it('shows the English, edited or not, where a language’s file has no text', async () => {
-    const partial = { common: { save: 'Speichern' }, gone: { key: 'x' } };
-    const complete = completeMessages(en as MessageTree, partial) as unknown as typeof en;
+  it('shows the English where a language’s file has no text, or one its message outgrew', async () => {
+    const partial = {
+      common: { save: 'Speichern' },
+      gone: { key: 'x' },
+      // Written for an English message whose variable was renamed since.
+      settings: { platform: { language: { count: '{texte} Texte' } } },
+    };
+    const complete = completeMessages(en as MessageTree, partial, 'de') as unknown as typeof en;
+    expect(complete.settings.platform.language.count).toBe(en.settings.platform.language.count);
     expect(complete.common.save).toBe('Speichern');
     expect(complete.common.cancel).toBe(en.common.cancel);
     expect(theme(complete)).toBe('Theme');
