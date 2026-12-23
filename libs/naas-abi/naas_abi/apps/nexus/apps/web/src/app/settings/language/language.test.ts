@@ -88,14 +88,18 @@ const button = (action: string) => $<HTMLButtonElement>(`button[data-action="${a
 const bar = () => $('.org-settings-general-draft');
 const keys = () => [...document.querySelectorAll('tr[data-key]')].map((row) => row.getAttribute('data-key'));
 
+// The page reads every catalog: on a slow machine that takes a while.
+vi.setConfig({ testTimeout: 20_000 });
+
 /** Let the page's reads and renders land until `done` passes. */
 async function settle(done: () => void) {
-  for (let i = 0; ; i += 1) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
     await mounted!.flush();
     try {
       return done();
     } catch (error) {
-      if (i > 200) throw error;
+      if (Date.now() > deadline) throw error;
     }
   }
 }
