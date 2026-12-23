@@ -57,9 +57,9 @@ export function vectorColumns(keys: string[], text: TextOf = translate): Setting
 
 function Cell({ value }: { value: unknown }) {
   const text = cellText(value);
-  if (!text) return <span className="vector-cell vector-cell--empty">—</span>;
+  if (!text) return <span className="vector-cell own-direction vector-cell--empty">—</span>;
   return (
-    <span className="vector-cell" dir="auto" title={text.length > 40 ? text : undefined}>
+    <span className="vector-cell own-direction" dir="auto" title={text.length > 40 ? text : undefined}>
       {text}
     </span>
   );
@@ -208,7 +208,7 @@ export function VectorsTable({
                 ) : null}
                 <td className="text-muted-foreground tabular-nums">{position}</td>
                 {dataColumns.map((column) => (
-                  <td key={column.id} className={column.id === ID ? 'vector-id' : undefined}>
+                  <td key={column.id} className={column.id === ID ? 'vector-id own-direction' : undefined}>
                     <Cell value={vectorCellValue(document, column.id)} />
                   </td>
                 ))}

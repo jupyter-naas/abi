@@ -69,8 +69,6 @@
 .data-grid-table .data-grid-text {
   display: block;
   overflow: hidden;
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   text-overflow: ellipsis;
 }
 

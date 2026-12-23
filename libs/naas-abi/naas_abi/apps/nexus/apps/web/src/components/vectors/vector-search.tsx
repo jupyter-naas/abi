@@ -178,13 +178,13 @@ export function SearchResults({
                     </td>
                   ) : null}
                   <td className="align-top">
-                    <div className="vector-hit-title" dir="auto" data-hit-title="">
+                    <div className="vector-hit-title own-direction" dir="auto" data-hit-title="">
                       <Marked text={row.title} terms={terms} />
                     </div>
-                    {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground" dir="ltr">{row.hit.id}</div> : null}
+                    {row.title !== row.hit.id ? <div className="vector-id own-direction text-muted-foreground" dir="ltr">{row.hit.id}</div> : null}
                     {row.text ? (
                       <div
-                        className={open ? 'vector-hit-text' : 'vector-hit-preview'}
+                        className={open ? 'vector-hit-text own-direction' : 'vector-hit-preview own-direction'}
                         dir="auto"
                         data-hit-preview={open ? undefined : ''}
                         data-hit-text={open ? row.hit.id : undefined}

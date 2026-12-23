@@ -14,8 +14,6 @@
 
 /* The model's own text (D5): its direction, lined up with the card. */
 .data-models-summary {
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   display: -webkit-box;
   margin: 0;
   overflow: hidden;
@@ -54,8 +52,6 @@
 
 .data-models-description {
   margin: 0;
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--muted-foreground-hex);

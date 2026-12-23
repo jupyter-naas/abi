@@ -337,7 +337,7 @@ export default function PlatformGeneralPage() {
                 <div key={row.id} className="platform-general-row">
                   <dt className="platform-general-label">
                     {t(`rows.${row.id}`)}
-                    {row.key ? <code className="platform-general-key">{row.key}</code> : null}
+                    {row.key ? <code className="platform-general-key own-direction">{row.key}</code> : null}
                   </dt>
                   <dd className="platform-general-value">
                     <Value value={row.value} />

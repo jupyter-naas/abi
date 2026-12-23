@@ -52,7 +52,7 @@ export function RequestInspector({
             <ArrowLeftRight size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className="data-inspector-title">
+            <h3 className="data-inspector-title own-direction">
               <MethodPill method={row.method ?? undefined} /> <Ltr className="font-mono text-sm">{row.path ?? '—'}</Ltr>
             </h3>
             <div className="data-inspector-id">

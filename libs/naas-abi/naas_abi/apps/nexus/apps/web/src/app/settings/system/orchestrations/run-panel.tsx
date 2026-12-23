@@ -234,7 +234,7 @@ export function RunPanel({
             <Play size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className="data-inspector-title">
+            <h3 className="data-inspector-title own-direction">
               <button type="button" className="data-link run-panel-job" onClick={() => onOpenJob(run)}>
                 {run.job}
               </button>

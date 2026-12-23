@@ -49,9 +49,6 @@
 }
 
 .platform-general-key {
-  /* Code reads left to right; its line starts where the page's does. */
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   font-weight: var(--font-weight-normal, 400);
   color: var(--muted-foreground-hex);
 }

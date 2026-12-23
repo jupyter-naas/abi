@@ -433,10 +433,6 @@ export function DiffFileTree({
 
 // ---- Small buttons ---------------------------------------------------------
 
-/** A clipped text in its own direction (dir="auto") lines up with its row and shows its beginning;
- * Chrome and Safari know only the prefixed value. Not through `cn`, which would keep one of the two. */
-export const ownDirection = '[text-align:match-parent] [text-align:-webkit-match-parent]';
-
 export const btnPrimary =
   'inline-flex items-center justify-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50';
 export const btnOutline =
