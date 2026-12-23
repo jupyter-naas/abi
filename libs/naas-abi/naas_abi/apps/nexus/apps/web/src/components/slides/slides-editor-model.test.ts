@@ -18,11 +18,12 @@ import {
   duplicateSlideOf,
   fillRequired,
   indexLayouts,
-  layoutMoves,
+  layoutChangeSummary,
   needsPicture,
   reportMarks,
   slotEditState,
   slotLabel,
+  slotName,
   unplacedViolations,
   valueSummary,
   type StarterWords,
@@ -205,10 +206,26 @@ describe('new slides and layout changes', () => {
   it("applies the server's mapping of a layout change and says what is dropped", () => {
     const slide = { id: 's9', layout: 'one-column', slots: { title: 'Revenue', body: 'Up **12 %**', source: 'Finance' } };
     expect(changedSlots(slide, { moved: { body: 'left' }, dropped: ['source'] })).toEqual({ title: 'Revenue', left: 'Up **12 %**' });
-    expect(layoutMoves(slide, { moved: { body: 'left' }, dropped: ['source'] })).toEqual(['Title → title', 'Body → left']);
+    expect(layoutChangeSummary({ ...slide, slots: { ...slide.slots, lead: '' } }, { moved: { body: 'left' }, dropped: ['source', 'lead'] })).toEqual({
+      kept: ['title'],
+      moved: [{ from: 'body', to: 'left' }],
+      dropped: ['source'],
+    });
     expect(slotLabel('left_body')).toBe('Left body');
     expect(valueSummary('Up **12 %** in [every region](https://example.org)')).toBe('Up 12 % in every region');
     expect(valueSummary({ src: 'operations/slides/x/assets/a.png', alt: 'The team' })).toBe('The team');
+  });
+
+  it('names a slot in plain words: its label, a numbered family, else its words', () => {
+    const labels: Record<string, string> = { left: 'Left column', items: 'Agenda entries', header_n: 'Heading {n}' };
+    const words = {
+      has: (key: string) => key in labels,
+      say: (key: string, values?: { n: number }) => labels[key].replace('{n}', String(values?.n ?? '')),
+    };
+    expect(slotName('left', words)).toBe('Left column');
+    expect(slotName('items', words)).toBe('Agenda entries');
+    expect(slotName('header_2', words)).toBe('Heading 2');
+    expect(slotName('tab_label', words)).toBe('Tab label');
   });
 
   it('duplicates a slide under the next free id, its title made unique', () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import { Loader2 } from 'lucide-react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { officeErrorText } from '@/components/office/office-page';
 import type { LayoutEntry } from '@/lib/slides-deck';
 import { cn } from '@/lib/utils';
 import { SLIDES_COVER_FIT } from './slides-preview-fit';
+import { slotName, type LayoutChangeSummary } from './slides-editor-model';
 
 /** The gallery's order: a deck's, from its cover to its end; a tenant's own layouts follow. */
 export const SLIDE_LAYOUT_ORDER = [
@@ -53,8 +54,36 @@ export function useLayoutName(): (layout: Pick<LayoutEntry, 'id' | 'name'>) => s
   return (layout) => (t.has(layout.id as never) ? t(layout.id as never) : layout.name);
 }
 
-/** What a layout change keeps and drops, for the gallery's footer. */
-export type LayoutChangePreview = { moves: string[]; dropped: string[] };
+/** What a layout change keeps, moves and drops, for the gallery's footer; `droppedValues`: what a
+ * reader would lose, slot by slot. */
+export type LayoutChangePreview = LayoutChangeSummary & { droppedValues: string[] };
+
+/**
+ * The footer's line, in plain words from the slot labels: "Title, kept · Body → Left column ·
+ * Dropped: Agenda entries". `null` when everything stays where it was.
+ */
+function useChangeWords(): (preview: LayoutChangePreview) => { done: string; dropped: string } | null {
+  const t = useTranslations('slides.gallery');
+  const slots = useTranslations('slides.slots');
+  const format = useFormatter();
+  const words = {
+    has: (key: string) => slots.has(key as never),
+    say: (key: string, values?: { n: number }) => slots(key as never, values as never),
+  };
+  return (preview) => {
+    const name = (slot: string) => slotName(slot, words);
+    const list = (names: string[]) => format.list(names.map(name), { type: 'conjunction' });
+    if (!preview.moved.length && !preview.dropped.length) return null;
+    const done = [
+      ...(preview.kept.length ? [t('keptSlots', { slots: list(preview.kept), count: preview.kept.length })] : []),
+      ...preview.moved.map(({ from, to }) => t('movedSlot', { from: name(from), to: name(to) })),
+    ].join(' · ');
+    const dropped = preview.dropped.length
+      ? t('droppedSlots', { slots: list(preview.dropped), count: preview.dropped.length })
+      : '';
+    return { done, dropped };
+  };
+}
 
 /**
  * Insert = a gallery of the deck's layouts, drawn from the real render: one sample slide per
@@ -84,6 +113,7 @@ export function SlidesLayoutGallery({
   const t = useTranslations('slides.gallery');
   const text = useText();
   const name = useLayoutName();
+  const changeWords = useChangeWords();
   const items = useMemo(() => galleryLayouts(layouts), [layouts]);
   const [chosen, setChosen] = useState<LayoutEntry | null>(null);
   const [preview, setPreview] = useState<LayoutChangePreview | null>(null);
@@ -129,21 +159,7 @@ export function SlidesLayoutGallery({
           ) : previewError ? (
             <span className="text-destructive">{text(previewError)}</span>
           ) : preview ? (
-            <div className="flex min-w-0 flex-col gap-0.5">
-              {preview.moves.length ? (
-                <span className="truncate" title={preview.moves.join(' · ')}>
-                  {preview.moves.join(' · ')}
-                </span>
-              ) : null}
-              {preview.dropped.length ? (
-                <span className="truncate text-foreground">
-                  {t('dropped', { count: preview.dropped.length })}{' '}
-                  <span className="text-muted-foreground">{preview.dropped.map((v) => `“${v}”`).join(', ')}</span>
-                </span>
-              ) : (
-                <span>{t('kept')}</span>
-              )}
-            </div>
+            <ChangeLine preview={preview} words={changeWords(preview)} kept={t('kept')} />
           ) : null}
         </div>
         <Button variant="ghost" size="sm" onClick={onClose}>
@@ -175,7 +191,7 @@ export function SlidesLayoutGallery({
           {t('loading')}
         </div>
       ) : (
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-5 p-1 pb-2 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-4 p-1 pb-2 sm:grid-cols-3 lg:grid-cols-5">
           {items.map(({ layout, sample }) => {
             const label = name(layout);
             const isCurrent = mode === 'change' && layout.id === current;
@@ -222,5 +238,26 @@ export function SlidesLayoutGallery({
         </ul>
       )}
     </Dialog>
+  );
+}
+
+/** One quiet line, two at most: what stays and moves, then what is dropped (its values on hover). */
+function ChangeLine({
+  preview,
+  words,
+  kept,
+}: {
+  preview: LayoutChangePreview;
+  words: { done: string; dropped: string } | null;
+  kept: string;
+}) {
+  if (!words) return <p>{kept}</p>;
+  const lost = preview.droppedValues.filter(Boolean).map((v) => `“${v}”`).join(', ');
+  return (
+    <p className="line-clamp-2" title={[words.done, words.dropped, lost].filter(Boolean).join(' · ')}>
+      {words.done}
+      {words.done && words.dropped ? ' · ' : null}
+      {words.dropped ? <span className="text-foreground">{words.dropped}</span> : null}
+    </p>
   );
 }
