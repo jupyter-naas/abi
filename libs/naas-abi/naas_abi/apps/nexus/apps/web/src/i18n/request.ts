@@ -4,6 +4,7 @@ import { getRequestConfig } from 'next-intl/server';
 import { LANGUAGE_COOKIE, LANGUAGE_SAVED_COOKIE, LAST_WORKSPACE_COOKIE, PATHNAME_HEADER } from './config';
 import { loadMessages } from './messages';
 import { languageScope } from './request-scope';
+import { platformLanguages } from './platform-languages';
 import { type LocaleInputs, resolveLocale } from './resolve';
 import { organizationLanguage, savedStamp, workspaceLanguage } from './scope-language';
 
@@ -38,10 +39,19 @@ export const readLocaleInputs = cache(async (): Promise<LocaleInputs> => {
   }
 });
 
+/**
+ * The languages Nexus has for this request: the catalogs' and those an administrator added, each
+ * with the revision of its edited texts (Platform settings › Language, #2193).
+ */
+export const requestLanguages = cache(async () =>
+  platformLanguages(savedStamp((await cookies()).get(LANGUAGE_SAVED_COOKIE)?.value))
+);
+
 export default getRequestConfig(async () => {
-  const locale = resolveLocale(await readLocaleInputs());
+  const [inputs, languages] = await Promise.all([readLocaleInputs(), requestLanguages()]);
+  const locale = resolveLocale({ ...inputs, locales: languages.map(({ code }) => code) });
   return {
     locale,
-    messages: await loadMessages(locale),
+    messages: await loadMessages(locale, languages),
   };
 });

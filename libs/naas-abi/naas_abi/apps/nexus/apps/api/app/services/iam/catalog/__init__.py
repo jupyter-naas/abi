@@ -24,6 +24,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     features,
     files,
     knowledge,
+    languages,
     office,
     organizations,
     platform,
@@ -94,7 +95,9 @@ SERVICE = "nexus"
 #     platform companions reach ``dataset/-`` and ``vector_collection/-`` alone (a
 #     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
 #     ``GivenVectors``) or shared by the deployment.
-VERSION = 27
+# 28: the web app's languages and texts (``platform_languages``, platform-level:
+#     ``UpdatePlatformLanguages``, Platform Settings > Language), no role's.
+VERSION = 28
 
 _MODULES = (
     organizations,
@@ -117,6 +120,7 @@ _MODULES = (
     users,
     drives,
     branding,
+    languages,
     realtime,
 )
 

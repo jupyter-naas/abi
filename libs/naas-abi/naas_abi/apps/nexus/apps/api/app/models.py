@@ -1033,6 +1033,29 @@ class PlatformSettingModel(Base):
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
+class UiLanguageModel(Base):
+    """A language a platform admin added to the web app (Platform Settings › Language)."""
+
+    __tablename__ = "ui_languages"
+
+    code = Column(String(16), primary_key=True)
+    name = Column(String(64), nullable=False)  # its own name
+    created_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class UiTextModel(Base):
+    """A text of the web app a platform admin changed, over its catalog's."""
+
+    __tablename__ = "ui_texts"
+
+    language = Column(String(16), primary_key=True)
+    key = Column(String(255), primary_key=True)
+    text = Column(Text, nullable=False)  # ICU MessageFormat
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
 # ============================================
 # Invitations
 # ============================================

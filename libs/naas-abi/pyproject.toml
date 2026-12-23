@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi"
-version = "8.23.0"
+version = "8.24.0"
 description = "Multi-agent orchestrator and knowledge graph management system for AI orchestration, providing comprehensive coordination of specialized AI agents and semantic data management capabilities"
 readme = "README.md"
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
@@ -58,6 +58,9 @@ dependencies = [
     # Checks a Slides deck graph against its SHACL structure shapes (level 2 of the
     # deck contract, docs/adr/20261222_nexus_slides_deck_contract.md).
     "pyshacl>=0.30,<1",
+    # The plural forms and the codes of the world's languages (CLDR, as the browser's
+    # Intl): what a translated text of the web app is checked with (Nexus /api/languages).
+    "babel>=2.12",
 ]
 
 license = { text = "MIT License" }
@@ -84,6 +87,7 @@ naas_abi = [
     "apps/nexus/apps/api/public/**/*",
     "apps/nexus/assets/**/*",
     "apps/nexus/languages.json",
+    "apps/nexus/apps/web/messages/en.json",
     "apps/nexus/ontology/**/*",
     "apps/nexus/slides/layouts/**/*",
     "apps/nexus/slides/generated/*",

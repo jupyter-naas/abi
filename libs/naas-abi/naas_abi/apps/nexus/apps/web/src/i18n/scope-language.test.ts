@@ -59,8 +59,8 @@ describe('the language of a workspace or an organization, as the web server read
     expect(calls[0].url).toContain('/api/workspaces/a%20b%2F..%2Fc/language');
   });
 
-  it('answers null for a language Nexus does not have', async () => {
-    answer = () => Response.json({ language: 'es' });
+  it('answers null for what is not a language code (whether Nexus has it is for resolveLocale)', async () => {
+    answer = () => Response.json({ language: 'spanish' });
     expect(await workspaceLanguage('ws-4', null)).toBeNull();
   });
 
