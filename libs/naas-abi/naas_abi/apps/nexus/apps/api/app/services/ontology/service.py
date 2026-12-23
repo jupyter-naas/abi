@@ -173,6 +173,10 @@ def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph
     if is_created_id(ontology_path):
         # A created ontology is a named graph at its IRI, never fetched from the web.
         return load_created_graph(ontology_path)
+    if _is_platform_ontology_file(ontology_path):
+        # The platform ontology is the whole ontology of ABI (#2234): its card, counts,
+        # dictionary and graph hold everything it imports, read in every workspace.
+        return _platform_ontology_graph()
     extension = Path(ontology_path).suffix.lower()
     parse_format = {
         ".ttl": "turtle",
@@ -256,6 +260,30 @@ def _platform_imports() -> tuple[tuple[str, str], ...]:
         found[iri] = path
         pending.extend(by_iri[i] for i in parsed[path].imports if i in by_iri)
     return tuple(sorted(found.items()))
+
+
+@lru_cache(maxsize=1)
+def _platform_ontology_root() -> str:
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    return str(PLATFORM_ONTOLOGY_FILE)
+
+
+def _is_platform_ontology_file(path: str) -> bool:
+    return os.path.realpath(path) == _platform_ontology_root()
+
+
+def _platform_ontology_graph() -> Graph:
+    """The platform ontology and every file of the platform it imports, transitively (no
+    BFO or CCO: not ABI's), as a fresh graph its caller may change: the shared one,
+    resolved once for every workspace, stays as it is."""
+    root = _platform_ontology_root()
+    shared = load_catalog_import_graph(root, [root], {}, extra=_platform_imports())
+    graph = Graph()
+    for prefix, namespace in shared.namespaces():
+        graph.bind(prefix, namespace)
+    graph += shared
+    return graph
 
 
 def _import_graph(root: str, paths: list[str]) -> Graph:

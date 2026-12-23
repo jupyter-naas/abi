@@ -789,3 +789,30 @@ def test_only_what_the_platform_ontology_imports_resolves_outside_the_catalog(
     assert str(graph.value(URIRef(f"{abi}LogProcess"), RDFS.label)) == "log process"
     assert (URIRef(f"{abi}NaasAbiOntology"), None, None) not in graph
     clear_catalog_import_caches()
+
+
+def test_the_platform_ontology_holds_all_of_abi_in_its_one_card() -> None:
+    """Opened, counted or read into the dictionary, the platform ontology is the whole
+    ontology of ABI (#2234): every file of the platform it imports, not BFO nor CCO, as a
+    fresh graph each time (a caller that changes it changes no other read)."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+    from rdflib import OWL, RDF
+
+    clear_catalog_import_caches()
+    graph = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
+    abi = "http://ontology.naas.ai/abi/"
+    for term in (
+        f"{abi}LogProcess",
+        f"{abi}keyvalue/KeyValueSet",
+        f"{abi}action/nexus/CreateWorkspace",
+        f"{abi}BuiltInViewerRole",
+        "http://ontology.naas.ai/nexus/Workspace",
+    ):
+        assert (URIRef(term), RDF.type, OWL.Class) in graph, term
+    assert (URIRef(f"{abi}service/keyvalue"), RDF.type, URIRef(f"{abi}Service")) in graph
+    bfo = URIRef("http://purl.obolibrary.org/obo/bfo/2020/bfo-core.ttl")
+    assert (bfo, RDF.type, OWL.Ontology) not in graph
+    again = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
+    graph.remove((URIRef(f"{abi}LogProcess"), None, None))
+    assert (URIRef(f"{abi}LogProcess"), RDF.type, OWL.Class) in again
+    clear_catalog_import_caches()
