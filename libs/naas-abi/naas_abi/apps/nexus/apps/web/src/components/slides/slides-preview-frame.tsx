@@ -249,10 +249,12 @@ export function SlidesPreviewFrame({
     win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'focus-slot', target: focus }, '*');
   }, [focus, imagesReady, previewHtml]);
 
+  // A deck on layouts is edited in its slots only: the free Manual edit stays off, or turning
+  // it off would take the slots' contenteditable away.
   useEffect(() => {
-    if (!previewHtml || !imagesReady) return;
+    if (!previewHtml || !imagesReady || slots) return;
     postManualEdit(manualEdit);
-  }, [manualEdit, previewHtml, imagesReady, postManualEdit]);
+  }, [manualEdit, previewHtml, imagesReady, postManualEdit, slots]);
 
   const ignoreScrollRef = useRef(false);
 

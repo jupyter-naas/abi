@@ -117,6 +117,8 @@ html = render_deck_html(
 )
 ```
 
+`RenderOptions(editing=True)` is the editor's preview (#2207, [docs/adr/20261223_nexus_slides_editor.md](../../../../../../docs/adr/20261223_nexus_slides_editor.md)): every slot the layout places is drawn, an empty one as an empty box marked `data-empty` (an item's empty field too); never for a check or an export. `gallery.layout_samples(catalog, capacities)` is one sample slide per layout (the stress gallery's text at 40 % of each capacity), the editor's Insert gallery.
+
 The document holds no script and fetches nothing. `<main class="deck">` holds one `<section class="slide" data-slide-id data-layout data-role>` of 1280×720 px per slide; each filled slot is a box `data-slot="<slot>" data-kind="<kind>" data-fit` at its spec's position, its text in the element's `[data-fill]` node; an agenda row is a `data-fit` box of its own; the chrome carries `data-chrome` (`logo`, `footer`, `footer-logo`, `confidentiality`, `slide-number`). Empty optional slots are not drawn. Section dividers are numbered by rank when their number is empty; an agenda lists the section dividers (`sync_agenda` writes them into its entries).
 
 Rules for elements and layouts: every shape is square (no `border-radius`; `render_test.py` checks it); an element's stylesheet reads colours, fonts and type sizes from `--slide-*` roles only (`render_test.py` checks it), selectors start from its block (`.el-<name>`), and a rule on a reset tag is qualified with `.slide` so the reset does not win. A layout template places elements and sets nothing else.

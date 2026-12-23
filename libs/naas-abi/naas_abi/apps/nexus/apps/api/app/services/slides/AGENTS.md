@@ -5,7 +5,9 @@
 Business slide decks of a workspace (epic #2201). This scope stores them (where a deck
 lives, its history, its images) and writes them: the one write path of the agent, the
 editor and the CLI (#2206). The deck contract (`deck.json`) is the shared package's
-(`apps/nexus/slides`); the editor and the exports are #2207 and #2208. Decision:
+(`apps/nexus/slides`); the editor and the exports are #2207
+([docs/adr/20261223_nexus_slides_editor.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_editor.md))
+and #2208. Decision:
 [docs/adr/20261223_nexus_slides_write_path.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_write_path.md).
 
 ## Files
@@ -92,7 +94,8 @@ editor and the CLI (#2206). The deck contract (`deck.json`) is the shared packag
   template of a plain New (unknown: ABI's, with a warning); `slides_hidden_template_ids`
   leaves ids out of `GET /templates`, which flags the default (`is_default`). No template id
   is named in code, here or in the web app.
-- `POST /projects` checks the new deck (a cover holding the title, on the template's theme)
+- `POST /projects` checks the new deck (a cover holding the title, on the template's theme,
+  then the `slides` given: the editor's starter sequence, agenda, section, content, closing)
   and writes `deck.json` and `project.json` in one commit; a title the cover cannot hold is
   refused with the report (422). `project.json` keeps `template_id` and `theme`.
 - `POST /projects/{slug}/apply-template` sets the deck's theme in `deck.json` through the
@@ -121,6 +124,10 @@ is deleted by the next write. ADRs:
 | `GET /projects/{slug}/deck` | The HTML: `deck.json` rendered, or a deck made before's stored HTML (`read_only`) |
 | `PUT /projects/{slug}/deck` | Always 409: no route takes raw HTML |
 | `GET /projects/{slug}/slides`, `POST …/slides/insert\|delete\|duplicate\|reorder` | The outline of `deck.json`, and the editor's structure actions by index, through the write path |
+| `POST /projects/{slug}/slides/change-layout` `{workspace_id, index, layout, preview}` | `preview`: what `operations.change_layout` would move and drop, nothing saved; else the slide on `layout` through the write path (#2207) |
+| `GET /projects/{slug}/deck?editing=true`, `POST /projects/{slug}/preview` `{workspace_id, document}` | The editor's render (`RenderOptions(editing=True)`: empty slots drawn as `data-empty` boxes), of the saved deck or of a draft, unsaved and unchecked (`EditProject`) |
+| `GET /projects/{slug}/layouts` | The deck's catalogue (`layout_catalogue`) and one sample slide per layout on its theme (`gallery.layout_samples`): the Insert gallery |
+| `POST /projects/{slug}/assets` (multipart `workspace_id`, `file`) | A picture into `operations/slides/<deck>/assets/` (`PutFile`); its `path` is an image slot's `src` |
 | `GET /projects/{slug}/history/diff` | Files changed, and `slides`: per slide `added`, `removed`, `changed`, `moved` |
 
 The agent's tools (`naas_abi/tools/slides_tools.py`) get their `SlidesWorkspace` from

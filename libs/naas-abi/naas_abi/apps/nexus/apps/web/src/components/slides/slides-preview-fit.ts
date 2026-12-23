@@ -635,6 +635,8 @@ export function prepareSlidesCoverHtml(html: string, index = 0): string | null {
     transform-origin: top left !important;
     overflow: hidden !important;
   }
+  /* The editor's empty boxes (#2207) are not part of the slide a thumb shows. */
+  [data-empty] { display: none !important; }
 </style>`;
   return `<!doctype html><html><head>${head}${fit}</head><body><main class="deck">${slide}</main></body></html>`;
 }

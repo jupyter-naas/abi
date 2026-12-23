@@ -69,13 +69,29 @@ export function violationText(message: string): string {
 
 /** The editing CSS: hover and focus rings, empty boxes, the counter, the report's marks. */
 export const SLIDES_SLOT_EDIT_CSS = `
+  /* The frame is as tall as the deck and the page scrolls it: the caret never scrolls it. */
+  html, body { overflow: hidden !important; }
   html.nexus-slot-edit [data-nexus-slot] { cursor: text; }
   html.nexus-slot-edit [data-nexus-pick] { cursor: pointer; }
-  html.nexus-slot-edit [data-nexus-slot]:hover,
-  html.nexus-slot-edit [data-nexus-pick]:hover { outline: 1px solid rgba(37, 99, 235, 0.35); outline-offset: 4px; }
-  html.nexus-slot-edit [data-nexus-selected] { outline: 2px solid rgba(37, 99, 235, 0.7) !important; outline-offset: 4px; }
+  /* Rings inside the box: a slot's box clips what is drawn outside it. */
+  html.nexus-slot-edit [data-slot]:not(.slot--structured):has([data-nexus-slot]:hover),
+  html.nexus-slot-edit [data-field]:has([data-nexus-slot]:hover),
+  html.nexus-slot-edit [data-nexus-pick]:hover { box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.35); }
+  html.nexus-slot-edit [data-nexus-selected] { box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.7) !important; }
   html.nexus-slot-edit [data-fill][contenteditable="true"] { outline: none; caret-color: rgb(37, 99, 235); }
   html.nexus-slot-edit [data-empty] { outline: 1px dashed rgba(100, 116, 139, 0.45); outline-offset: 4px; }
+  /* Quiet: a slide's empty boxes show while the pointer is on it, or one is being typed in. */
+  html.nexus-slot-edit section.slide:not(:hover):not(:focus-within) [data-empty]:not([data-nexus-violation]) {
+    outline-color: transparent;
+  }
+  html.nexus-slot-edit section.slide:not(:hover):not(:focus-within) [data-empty] [data-fill]::before,
+  html.nexus-slot-edit section.slide:not(:hover):not(:focus-within) [data-empty]::before,
+  html.nexus-slot-edit section.slide:not(:hover):not(:focus-within) [data-empty] .el-picture__empty::after {
+    visibility: hidden;
+  }
+  html.nexus-slot-edit section.slide:not(:hover):not(:focus-within) [data-empty] .el-picture__empty {
+    background: transparent;
+  }
   html.nexus-slot-edit [data-empty] [data-fill]:empty::before,
   html.nexus-slot-edit [data-empty] [data-fill]:has(> br:only-child)::before {
     content: attr(data-nexus-placeholder); color: rgba(100, 116, 139, 0.75); font-weight: 400;
@@ -89,7 +105,7 @@ export const SLIDES_SLOT_EDIT_CSS = `
   html.nexus-slot-edit [data-empty][data-kind="image"] .el-picture__empty { display: flex; }
   .nexus-slot-counter {
     position: absolute; z-index: 20; pointer-events: none;
-    font: 500 13px/1 system-ui, sans-serif; color: rgba(71, 85, 105, 0.9);
+    font: 500 17px/1 system-ui, sans-serif; color: rgba(71, 85, 105, 0.9);
     background: rgba(255, 255, 255, 0.92); padding: 3px 6px; font-variant-numeric: tabular-nums;
   }
   .nexus-slot-counter[data-over] { color: rgb(185, 28, 28); }
@@ -97,7 +113,7 @@ export const SLIDES_SLOT_EDIT_CSS = `
   section.slide[data-nexus-violation] { outline-offset: -2px; }
   .nexus-violation-note {
     position: absolute; z-index: 21; pointer-events: none; box-sizing: border-box;
-    font: 500 14px/1.35 system-ui, sans-serif; color: rgb(153, 27, 27);
+    font: 500 19px/1.35 system-ui, sans-serif; color: rgb(153, 27, 27);
     background: rgb(254, 242, 242); border-left: 3px solid rgb(220, 38, 38); padding: 6px 8px;
   }
 `;
@@ -431,14 +447,14 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
         next.removeAttribute('data-nexus-last');
         li.parentNode.insertBefore(next, li.nextSibling);
         apply();
-        next.focus();
+        next.focus({ preventScroll: true });
       } else if (!tidy(li.textContent) && li.parentNode.children.length > 1) {
         event.preventDefault();
         var previous = li.previousElementSibling || li.nextElementSibling;
         var list = li.parentNode;
         list.removeChild(li);
         commit(previous);
-        previous.focus();
+        previous.focus({ preventScroll: true });
       }
       return;
     }
@@ -478,7 +494,7 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
       var fills = slide.querySelectorAll(selector + ' [data-nexus-slot]');
       var fill = fills[t.index != null && fills[t.index] ? t.index : 0];
       if (!fill) return;
-      fill.focus();
+      fill.focus({ preventScroll: true });
       var range = document.createRange();
       range.selectNodeContents(fill);
       range.collapse(false);
