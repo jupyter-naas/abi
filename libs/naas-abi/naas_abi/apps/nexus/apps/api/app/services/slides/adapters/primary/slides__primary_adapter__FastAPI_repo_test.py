@@ -639,3 +639,47 @@ async def test_a_picture_is_uploaded_into_the_decks_drive_folder(
         files={"file": ("notes.txt", b"hello", "text/plain")},
     )
     assert text.status_code == 422, text.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"title": "Renamed"}, {"archived": True}])
+async def test_a_rename_or_archive_on_a_deck_that_moved_is_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch, change: dict
+) -> None:
+    """``project.json`` is written on the head the route read, as ``deck.json`` is: a
+    write of other metadata that landed in between (``apply-template``'s theme) is
+    never overwritten; the route answers 409 and the client reads again."""
+    from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectAuthor
+
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    read = slides_api._deck
+    seen = {}
+
+    async def racing(request, db, workspace_id, slug):
+        decks, deck = await read(request, db, workspace_id, slug)
+        other = decks.get(slug)
+        decks.commit(
+            other,
+            writes={},
+            meta={**other.meta, "theme": "contrast"},
+            message="chore(slides): another write",
+            author=ProjectAuthor(user_id="owner", name="Owner", email="owner@example.com"),
+        )
+        seen["decks"] = decks
+        return decks, deck
+
+    monkeypatch.setattr(slides_api, "_deck", racing)
+    answer = http.patch("/slides/projects/board-review", json={**WS1, **change})
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"]["conflict"] is True
+    meta = seen["decks"].get("board-review").meta
+    assert meta["theme"] == "contrast"
+    assert (meta["title"], meta["archived"]) == ("Board review", False)
+
+    monkeypatch.undo()  # read again: the change lands, the other write kept
+    again = http.patch("/slides/projects/board-review", json={**WS1, **change})
+    assert again.status_code == 200, again.text
+    meta = seen["decks"].get("board-review").meta
+    assert meta["theme"] == "contrast"
+    assert {k: meta[k] for k in change} == change

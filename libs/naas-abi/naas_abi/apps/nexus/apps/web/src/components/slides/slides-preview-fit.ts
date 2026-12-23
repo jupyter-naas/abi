@@ -32,73 +32,17 @@ export const SLIDES_PREVIEW_IMAGES_READY_TIMEOUT_MS = 6000;
 /** postMessage channel for sandboxed preview iframes (no allow-same-origin). */
 export const SLIDES_PREVIEW_MESSAGE_SOURCE = 'nexus-slides-preview';
 
-export type SlidesPreviewToParentMessage =
-  | {
-      source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-      /**
-       * 'ready' fires on DOMContentLoaded (markup parsed, images may still be
-       * decoding); 'images-ready' fires once every `<img>` has loaded or
-       * errored, so the parent can hold the preview hidden until slides are
-       * visually complete instead of flashing in with blank image boxes.
-       */
-      type: 'ready' | 'metrics' | 'images-ready';
-      height: number;
-    }
-  | {
-      source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-      type: 'edit-commit';
-      edits: SlidesTextEdit[];
-    };
-
-export type SlidesPreviewFromParentMessage = {
+export type SlidesPreviewToParentMessage = {
   source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-  type: 'set-manual-edit';
-  enabled: boolean;
+  /**
+   * 'ready' fires on DOMContentLoaded (markup parsed, images may still be
+   * decoding); 'images-ready' fires once every `<img>` has loaded or
+   * errored, so the parent can hold the preview hidden until slides are
+   * visually complete instead of flashing in with blank image boxes.
+   */
+  type: 'ready' | 'metrics' | 'images-ready';
+  height: number;
 };
-
-/** Path is ``{slideIndex}:{tag}:{nth}`` among non-nested editable tags in that slide. */
-export type SlidesTextEdit = { path: string; html: string };
-
-/** Idle commit after typing in Manual edit (blur/Escape commit immediately). */
-export const SLIDES_MANUAL_EDIT_IDLE_MS = 600;
-
-export const SLIDES_EDITABLE_TAGS = [
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'p',
-  'li',
-  'button',
-  'a',
-  'figcaption',
-  'blockquote',
-  'label',
-  'td',
-  'th',
-] as const;
-
-const SLIDES_EDITABLE_TAG_SET = new Set<string>(SLIDES_EDITABLE_TAGS);
-
-const SLIDES_EDIT_PATH_RE = /^(\d+):([a-z][a-z0-9]*):(\d+)$/;
-
-/** Phrasing tags kept when applying a Manual edit. Scripts and handlers are dropped. */
-const SLIDES_EDIT_HTML_ALLOWED = new Set([
-  'br',
-  'span',
-  'strong',
-  'em',
-  'b',
-  'i',
-  'u',
-  'small',
-  'mark',
-  'sub',
-  'sup',
-  'a',
-]);
 
 /**
  * Present-style contain scale: fit one 16:9 stage into the available pane.
@@ -198,97 +142,6 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
       reportMetrics();
     });
   }
-  var EDIT_SEL = 'h1,h2,h3,h4,h5,h6,p,li,button,a,figcaption,blockquote,label,td,th';
-  var EDIT_ATTR = 'data-nexus-edit';
-  var editEnabled = false;
-  var editIdle = null;
-  function slideSections() {
-    return Array.prototype.slice.call(document.querySelectorAll('section.slide'));
-  }
-  function isNestedEditable(el, slide) {
-    var p = el.parentElement;
-    while (p && p !== slide) {
-      if (p.matches && p.matches(EDIT_SEL)) return true;
-      p = p.parentElement;
-    }
-    return false;
-  }
-  function tagEditTargets() {
-    var list = [];
-    slideSections().forEach(function (slide, si) {
-      var counts = {};
-      Array.prototype.slice.call(slide.querySelectorAll(EDIT_SEL)).forEach(function (el) {
-        if (isNestedEditable(el, slide)) return;
-        var tag = (el.tagName || '').toLowerCase();
-        if (!counts[tag]) counts[tag] = 0;
-        el.setAttribute(EDIT_ATTR, si + ':' + tag + ':' + counts[tag]);
-        counts[tag] += 1;
-        list.push(el);
-      });
-    });
-    return list;
-  }
-  function collectEdits() {
-    return tagEditTargets().map(function (el) {
-      return { path: el.getAttribute(EDIT_ATTR), html: el.innerHTML || '' };
-    });
-  }
-  function commitEdits() {
-    parent.postMessage({ source: SOURCE, type: 'edit-commit', edits: collectEdits() }, '*');
-  }
-  function scheduleEditCommit() {
-    if (editIdle) clearTimeout(editIdle);
-    editIdle = setTimeout(function () {
-      editIdle = null;
-      commitEdits();
-    }, ${SLIDES_MANUAL_EDIT_IDLE_MS});
-  }
-  function setManualEdit(on) {
-    editEnabled = !!on;
-    document.documentElement.classList.toggle('nexus-slides-manual-edit', editEnabled);
-    tagEditTargets().forEach(function (el) {
-      if (editEnabled) {
-        el.setAttribute('contenteditable', 'true');
-        el.setAttribute('spellcheck', 'true');
-      } else {
-        el.removeAttribute('contenteditable');
-      }
-    });
-    if (!editEnabled) {
-      if (editIdle) {
-        clearTimeout(editIdle);
-        editIdle = null;
-      }
-      commitEdits();
-    }
-  }
-  document.addEventListener('focusout', function (event) {
-    if (!editEnabled) return;
-    var el = event.target;
-    if (!el || !el.getAttribute || !el.getAttribute(EDIT_ATTR)) return;
-    commitEdits();
-  });
-  document.addEventListener('input', function (event) {
-    if (!editEnabled) return;
-    var el = event.target;
-    if (!el || !el.getAttribute || !el.getAttribute(EDIT_ATTR)) return;
-    scheduleEditCommit();
-  });
-  document.addEventListener('keydown', function (event) {
-    if (!editEnabled || event.key !== 'Escape') return;
-    var active = document.activeElement;
-    if (active && active.blur) active.blur();
-    commitEdits();
-    event.preventDefault();
-  });
-  window.addEventListener('message', function (event) {
-    var data = event.data;
-    if (!data || data.source !== SOURCE) return;
-    if (data.type === 'set-manual-edit') {
-      setManualEdit(!!data.enabled);
-      return;
-    }
-  });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', onReady);
   } else {
@@ -425,7 +278,7 @@ const SLIDES_READ_CSS = `
 `;
 
 /**
- * The preview's document: the fit and print rules, the bridge (height, images, Manual edit).
+ * The preview's document: the fit and print rules, the bridge (height, images).
  * `read`: a phone's, the slides apart. `slots`: a deck on layouts in the editor (#2207), the
  * slides apart and its boxes editable (`slides-slot-bridge.ts`).
  */
@@ -478,15 +331,6 @@ export function prepareSlidesPreviewHtml(
     transform-origin: top left !important;
     overflow: hidden !important;
   }
-  html.nexus-slides-manual-edit [data-nexus-edit] {
-    cursor: text;
-    outline: 1px dashed rgba(37, 99, 235, 0.35);
-    outline-offset: 2px;
-  }
-  html.nexus-slides-manual-edit [data-nexus-edit]:focus {
-    outline: 2px solid rgba(37, 99, 235, 0.75);
-    outline-offset: 2px;
-  }
 ${spaced ? SLIDES_READ_CSS : ''}
 ${slots ? SLIDES_SLOT_EDIT_CSS : ''}
 ${SLIDES_PREVIEW_PRINT_CSS}
@@ -512,24 +356,12 @@ ${SLIDES_PREVIEW_PRINT_CSS}
   return next;
 }
 
-function isSlidesTextEdit(row: unknown): row is SlidesTextEdit {
-  if (!row || typeof row !== 'object') return false;
-  const edit = row as Partial<SlidesTextEdit>;
-  return typeof edit.path === 'string' && typeof edit.html === 'string';
-}
-
 export function isSlidesPreviewMessage(
   data: unknown,
 ): data is SlidesPreviewToParentMessage {
   if (!data || typeof data !== 'object') return false;
-  const msg = data as { source?: unknown; type?: unknown; edits?: unknown };
-  if (msg.source !== SLIDES_PREVIEW_MESSAGE_SOURCE || typeof msg.type !== 'string') {
-    return false;
-  }
-  if (msg.type === 'edit-commit') {
-    return Array.isArray(msg.edits) && msg.edits.every(isSlidesTextEdit);
-  }
-  return true;
+  const msg = data as { source?: unknown; type?: unknown };
+  return msg.source === SLIDES_PREVIEW_MESSAGE_SOURCE && typeof msg.type === 'string';
 }
 
 const SECTION_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
@@ -677,13 +509,6 @@ export async function readDeckCoverHtml(res: Response): Promise<string | null> {
   return prepareSlidesCoverHtml(buf);
 }
 
-type SlidesEditNode = {
-  tag: string;
-  innerStart: number;
-  innerEnd: number;
-  inner: string;
-};
-
 /** Number of ``<section class="slide">`` blocks. Used for preview height before metrics. */
 export function countSlideSections(html: string): number {
   if (!html) return 0;
@@ -692,152 +517,6 @@ export function countSlideSections(html: string): number {
     index += 1;
   }
   return index;
-}
-
-function listEditableNodes(fragment: string): SlidesEditNode[] {
-  const re = /<\/?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g;
-  const stack: Array<{ tag: string; innerStart: number }> = [];
-  const nodes: SlidesEditNode[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(fragment))) {
-    const raw = match[0];
-    const tag = match[1].toLowerCase();
-    if (!SLIDES_EDITABLE_TAG_SET.has(tag)) continue;
-    if (raw.startsWith('</')) {
-      for (let i = stack.length - 1; i >= 0; i -= 1) {
-        if (stack[i].tag === tag) {
-          const open = stack[i];
-          nodes.push({
-            tag,
-            innerStart: open.innerStart,
-            innerEnd: match.index,
-            inner: fragment.slice(open.innerStart, match.index),
-          });
-          stack.splice(i, 1);
-          break;
-        }
-      }
-    } else if (!/\/\s*>$/.test(raw)) {
-      stack.push({ tag, innerStart: match.index + raw.length });
-    }
-  }
-  nodes.sort((a, b) => a.innerStart - b.innerStart);
-  return nodes.filter(
-    (node, i, all) =>
-      !all.some(
-        (other, j) =>
-          j !== i && other.innerStart < node.innerStart && other.innerEnd > node.innerEnd,
-      ),
-  );
-}
-
-export function sanitizeSlidesEditHtml(html: string): string {
-  if (!html) return '';
-  let next = html
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
-    .replace(/<(iframe|object|embed|link|meta|img|video|audio|svg)\b[^>]*\/?>/gi, '')
-    .replace(/<\/(iframe|object|embed|link|meta|img|video|audio|svg)>/gi, '')
-    .replace(/\s+on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  next = next.replace(/<\/?([a-z][a-z0-9]*)\b[^>]*>/gi, (full, name: string) => {
-    const tag = name.toLowerCase();
-    if (tag === 'br') return '<br>';
-    if (!SLIDES_EDIT_HTML_ALLOWED.has(tag)) return '';
-    if (full.startsWith('</')) return `</${tag}>`;
-    if (tag === 'a') {
-      const href = /href\s*=\s*(["'])([^"']*)\1/i.exec(full)?.[2] || '';
-      if (/^(https?:|\/|#|mailto:)/i.test(href) && !/^\s*javascript:/i.test(href)) {
-        return `<a href="${href.replace(/"/g, '&quot;')}">`;
-      }
-      return '<a>';
-    }
-    return `<${tag}>`;
-  });
-  return next;
-}
-
-/** Snapshot of editable runs in source HTML, same paths the preview iframe posts. */
-export function collectSlidesTextEdits(html: string): SlidesTextEdit[] {
-  if (!html) return [];
-  const edits: SlidesTextEdit[] = [];
-  let index = 0;
-  while (true) {
-    const slide = extractSlideHtmlAt(html, index);
-    if (!slide) break;
-    const counts = new Map<string, number>();
-    for (const node of listEditableNodes(slide)) {
-      const nth = counts.get(node.tag) ?? 0;
-      counts.set(node.tag, nth + 1);
-      edits.push({ path: `${index}:${node.tag}:${nth}`, html: node.inner });
-    }
-    index += 1;
-  }
-  return edits;
-}
-
-function replaceSlideHtmlAt(html: string, index: number, slideHtml: string): string {
-  SECTION_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let seen = 0;
-  while ((match = SECTION_RE.exec(html))) {
-    if (SLIDE_CLASS_RE.test(match[1] || '')) {
-      if (seen === index) {
-        return html.slice(0, match.index) + slideHtml + html.slice(match.index + match[0].length);
-      }
-      seen += 1;
-    }
-  }
-  return html;
-}
-
-function applyEditsToSlide(slideHtml: string, edits: SlidesTextEdit[]): string {
-  const nodes = listEditableNodes(slideHtml);
-  const counts = new Map<string, number>();
-  const wanted = new Map<string, string>();
-  for (const edit of edits) {
-    const parsed = SLIDES_EDIT_PATH_RE.exec(edit.path);
-    if (!parsed) continue;
-    wanted.set(`${parsed[2]}:${parsed[3]}`, sanitizeSlidesEditHtml(edit.html));
-  }
-  const replacements = nodes
-    .map((node) => {
-      const nth = counts.get(node.tag) ?? 0;
-      counts.set(node.tag, nth + 1);
-      const html = wanted.get(`${node.tag}:${nth}`);
-      return html === undefined ? null : { ...node, html };
-    })
-    .filter((row): row is SlidesEditNode & { html: string } => row !== null)
-    .sort((a, b) => b.innerStart - a.innerStart);
-  let out = slideHtml;
-  for (const row of replacements) {
-    out = out.slice(0, row.innerStart) + row.html + out.slice(row.innerEnd);
-  }
-  return out;
-}
-
-/**
- * Write Manual edit commits back onto the source deck.html.
- * Does not persist inlined preview data-URLs: only tagged text runs change.
- */
-export function applySlidesTextEdits(html: string, edits: SlidesTextEdit[]): string {
-  if (!html || !edits.length) return html;
-  const bySlide = new Map<number, SlidesTextEdit[]>();
-  for (const edit of edits) {
-    const parsed = SLIDES_EDIT_PATH_RE.exec(edit.path);
-    if (!parsed) continue;
-    const index = Number(parsed[1]);
-    const list = bySlide.get(index) || [];
-    list.push(edit);
-    bySlide.set(index, list);
-  }
-  let next = html;
-  const indices = [...bySlide.keys()].sort((a, b) => b - a);
-  for (const index of indices) {
-    const slide = extractSlideHtmlAt(next, index);
-    if (!slide) continue;
-    next = replaceSlideHtmlAt(next, index, applyEditsToSlide(slide, bySlide.get(index) || []));
-  }
-  return next;
 }
 
 /** Gallery covers and filmstrip thumbs: the 16:9 stage contained in the thumb. */

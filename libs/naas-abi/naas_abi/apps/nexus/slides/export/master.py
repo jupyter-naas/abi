@@ -292,9 +292,6 @@ def _sp_tree(shapes: Iterable[str]) -> str:
 
 # --- footers ------------------------------------------------------------------------------
 
-FOOTER_STYLE = TextStyle(size="footer", colour="ink_muted", line="single", anchor="ctr")
-
-
 FOOTER_NAMES = {
     "dt": "Date Placeholder",
     "ftr": "Footer Placeholder",

@@ -15,13 +15,13 @@ and #2208. Decision:
 | File | Role |
 |---|---|
 | `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit (on `base`: a conditional commit of source control, `DeckConflictError`, also across API replicas), `read_document` / `read_document_at` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
-| `workspace.py` | `SlidesWorkspace`: **the one write path** (`save`: agenda in step, schema, structure, render, one commit on `base`; `apply` an operation; `create` checked, one commit; `publish`, `rename`), reads (`document`, `outline`, `layouts`, `layout_brief`, `render_html`: `deck.html` derived on every read), `DeckRejected` (the report) |
+| `workspace.py` | `SlidesWorkspace`: **the one write path** (`save`: agenda in step, schema, structure, render, one commit on `base`; `apply` an operation; `create` checked, one commit; `publish`, `rename` on the head read), reads (`document`, `outline`, `layouts`, `layout_brief`, `render_html`: `deck.html` derived on every read), `DeckRejected` (the report) |
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck), `open_workspace` (the routes' `SlidesWorkspace`), `LoopBridge` (a coroutine on the API's loop from a worker thread), `picture_loader` (the deck's pictures from the drive and the theme's logos, as `data:` URIs) |
 | `agent.py` | `AgentSlides`, `bind_agent_slides`: the Slides tools' session, bound by the chat stream for the signed-in user (IAM checked per operation, the loop reached through `LoopBridge`). `WorkspaceDeckExporter`, `register_deck_exporter`: the export port (`slides/export_port.py`) on `deck_export_service`, registered at the API's start (`ExportProject`, then the export as the user) |
 | `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets`, `read_drive_file`, `deck_assets` (its pictures as `data:` URIs, read as the user, for the render, the check and the exports); `authorize` and `storage_path` (the Files rules) |
 | `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), `DeckExportService` (the port's shape), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
 | `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
-| `deck_check.py` | The deck contract on a save (#2205): `require_valid_deck` (levels 1 to 3 on the template's theme and layouts; 422 with the report, 503 without Chromium), `check_deck`, `deck_contract`, the capacities store (`capacity_store`: the engine's object storage, `ObjectStorageCapacityStore`; `storage/slides/capacities/` on disk without an engine), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
+| `deck_check.py` | The deck contract on a save (#2205): `check_deck` (levels 1 to 3 on the template's theme and layouts; `SlidesWorkspace.save` answers 422 with the report, 503 without Chromium), `render_stamp`, `deck_contract`, the capacities store (`capacity_store`: the engine's object storage, `ObjectStorageCapacityStore`; `storage/slides/capacities/` on disk without an engine), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
 | `theme.py` | A workspace's deck theme (#2203): `workspace_theme`, `resolve_workspace_theme`, from its organization's branding with the workspace's overrides; `GET /api/slides/theme?workspace_id=`. `theme_logo_pictures`: the theme's logos (organization logo URLs) read from the object storage as `data:` URIs, for every render (editor, check, Insert gallery, exports): a render fetches nothing. See the shared package's AGENTS.md (Theme) |
 | `adapters/primary/slides__primary_adapter__FastAPI.py` | The routes (`/api/slides/...`) and the HTML slide mutations |
 
@@ -67,7 +67,9 @@ and #2208. Decision:
   manifest) and `versions/<semver>/` (the previous versions'). A version is a state of the deck,
   shared by its formats: 1.0.0 first; the same deck keeps it; major when the slides' sequence
   changed, minor when a layout or the theme did, patch otherwise. A new version moves the root's
-  files to `versions/<previous>/` first.
+  files to `versions/<previous>/` first. `exports.json` is trusted only as the deck's own
+  (`Manifest.is_own`: a semver version, each entry at `<deck>.<format>` of the deck's folder);
+  another one is logged and set aside, and the versions start afresh.
 - **Routes**: `POST /projects/{slug}/export?workspace_id=&format=html|pptx|pdf` (`ExportProject`,
   a write) answers `{"status": "ready", "export": {path, version, size, sha256, parity, ...}}`;
   a deck of more than `LONG_DECK_SLIDES` (20) slides answers 202 with a `job_id`, the export run in
@@ -107,7 +109,9 @@ and #2208. Decision:
 Every write of `deck.json` (routes, the agent's tools) goes through
 `SlidesWorkspace.save`: the agenda set to the sections, schema, structure and render
 (`deck_check.check_deck`, on the deck's template and theme, its own layouts first, its
-pictures from the drive; with `base` only the slides that changed are measured), then one
+pictures from the drive; with `base` only the slides that changed are measured, when `base`
+was saved here on the same stamp: `project.json` › `render_check`, `deck_check.render_stamp`,
+else the whole deck), then one
 commit only if the deck's head is still `base`. 422 `{message, report}` when a check
 fails, 409 `{message, base, conflict}` when the deck moved on, 503 without Chromium
 (`slides_render_check: optional`, `SLIDES_RENDER_CHECK`, is for development only).

@@ -656,7 +656,9 @@ async def update_project(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
-    """Rename (title) and/or archive a deck. Slug and git folder stay put."""
+    """Rename (title) and/or archive a deck. Slug and git folder stay put.
+    ``project.json`` is written on the head read, as ``deck.json`` is: 409 when the
+    deck moved on meanwhile (another write of its metadata is never overwritten)."""
     await authz.require(
         "UpdateProject",
         user=current_user,
@@ -682,6 +684,7 @@ async def update_project(
         meta=meta,
         message=f"chore(slides): update {slug} project settings",
         author=_author(current_user),
+        base=deck.head,
     )
     return await recorded(
         _project(deck),
@@ -1059,11 +1062,10 @@ async def apply_template(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    template = on_theme(
-        _template(body.template_id),
-        await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
-    )
+    found = _template(body.template_id)
     workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
+    # On the workspace's theme, as the workspace read it (``open_workspace``).
+    template = on_theme(found, workspace.theme)
     if deck.read_only:
         raise _deck_http_error(DeckReadOnlyError(slug))
 
