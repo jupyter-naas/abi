@@ -79,7 +79,11 @@ const PDF = '\u202C';
 
 function mirror(elements: MessageFormatElement[]): MessageFormatElement[] {
   return elements.map((element) => {
-    if (element.type === TYPE.literal) return element.value.trim() ? { ...element, value: `${RLO}${element.value}${PDF}` } : element;
+    if (element.type === TYPE.literal) {
+      // The spaces around stay outside the override, where the words around a variable expect them.
+      const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(element.value)!;
+      return words ? { ...element, value: `${before}${RLO}${words}${PDF}${after}` } : element;
+    }
     if (element.type === TYPE.tag) return { ...element, children: mirror(element.children) };
     if (element.type === TYPE.plural || element.type === TYPE.select) {
       const options = Object.fromEntries(

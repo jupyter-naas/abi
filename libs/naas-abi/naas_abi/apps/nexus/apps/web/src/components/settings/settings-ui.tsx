@@ -81,7 +81,7 @@ export const settingsTable = {
   wrapper: 'max-h-[65vh] overflow-auto border border-border bg-card',
   // Separate borders: with collapsed borders a sticky header loses its bottom border on scroll.
   table: 'w-full border-separate border-spacing-0 text-sm',
-  headRow: 'text-left',
+  headRow: 'text-start',
   th: 'sticky top-0 z-[1] border-b border-border bg-muted px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground',
   row: 'transition-colors hover:bg-muted/40 [&:last-child>td]:border-b-0',
   td: 'border-b border-border px-3 py-3 align-middle',
@@ -163,7 +163,7 @@ export function SettingsBackButton({ label, href, onClick }: { label: string; hr
     'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
   const t = useTranslations('access.kit.settingsUi');
   const back = t('backTo', { label });
-  const icon = <ArrowLeft size={14} />;
+  const icon = <ArrowLeft size={14} className="rtl-mirror" />;
   if (href) {
     return (
       <Link href={href} className={className} aria-label={back} title={back} data-action="back">
