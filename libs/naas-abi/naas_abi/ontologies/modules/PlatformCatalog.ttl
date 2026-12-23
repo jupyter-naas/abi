@@ -405,7 +405,7 @@
 
 <http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
     rdfs:label "nexus"@en ;
-    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 221 actions."@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 224 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
         <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
@@ -435,6 +435,7 @@
         <http://ontology.naas.ai/abi/action/nexus/DeleteLayout> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteMyFile> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteOrganization> ,
@@ -595,6 +596,8 @@
         <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateLayout> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> ,
@@ -657,6 +660,7 @@
 <http://ontology.naas.ai/abi/action/nexus/DeleteLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -817,6 +821,8 @@
 <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -1215,10 +1221,11 @@
 
 <http://ontology.naas.ai/nexus/feature/ontology> a owl:NamedIndividual , nexus:Feature ;
     rdfs:label "ontology"@en ;
-    skos:definition "The ontology feature of Nexus (IAM resource feature/ontology): whoever uses it needs nexus:UseFeature on it; actions that also need it: 11."@en ;
+    skos:definition "The ontology feature of Nexus (IAM resource feature/ontology): whoever uses it needs nexus:UseFeature on it; actions that also need it: 14."@en ;
     nexus:featureKey "ontology" ;
     nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> ,
         <http://ontology.naas.ai/abi/action/nexus/ExportOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/GetOntology> ,
@@ -1227,10 +1234,13 @@
         <http://ontology.naas.ai/abi/action/nexus/ListOntologies> ,
         <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> ,
         <http://ontology.naas.ai/abi/action/nexus/UseOntology> .
 
 <http://ontology.naas.ai/abi/action/nexus/AssignOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/ExportOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/GetOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
@@ -1239,6 +1249,8 @@
 <http://ontology.naas.ai/abi/action/nexus/ListOntologies> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/UseOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 
 <http://ontology.naas.ai/nexus/feature/graph> a owl:NamedIndividual , nexus:Feature ;

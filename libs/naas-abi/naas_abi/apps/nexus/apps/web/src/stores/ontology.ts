@@ -76,45 +76,12 @@ export interface OntologyItem {
   updatedAt: Date;
 }
 
-// Reference ontology types
-export interface ReferenceClass {
-  iri: string;
-  label: string;
-  definition?: string;
-  examples?: string;
-  subClassOf?: string[];
-}
-
-export interface ReferenceProperty {
-  iri: string;
-  label: string;
-  definition?: string;
-  inverseOf?: string;
-  domain?: string[];
-  range?: string[];
-}
-
-export interface ReferenceOntology {
-  id: string;
-  name: string;
-  filePath: string;
-  format: 'ttl' | 'owl' | 'rdf' | 'yaml';
-  classes: ReferenceClass[];
-  properties: ReferenceProperty[];
-  importedAt: Date;
-}
-
 interface OntologyState {
   // User's items
   items: OntologyItem[];
   loading: boolean;
   /** What went wrong: a catalog message, or what the API said. */
   error: Text | null;
-  
-  // Reference ontologies
-  referenceOntologies: ReferenceOntology[];
-  loadingReference: boolean;
-  expandedReferences: string[]; // IDs of expanded reference ontologies
   
   // Selection
   selectedItemId: string | null;
@@ -131,7 +98,6 @@ interface OntologyState {
   setSelectedItem: (id: string | null) => void;
   setSelectedOntologyPath: (path: string | null) => void;
   toggleFolder: (id: string) => void;
-  toggleReference: (id: string) => void;
   
   // CRUD for user items
   fetchItems: () => Promise<void>;
@@ -151,80 +117,8 @@ interface OntologyState {
   refreshItems: () => Promise<void>;
   clearCache: () => Promise<void>;
 
-  // Reference ontology actions
-  importReferenceOntology: (filePath: string) => Promise<ReferenceOntology | null>;
-  importReferenceFromContent: (content: string, filename: string) => Promise<ReferenceOntology | null>;
-  removeReferenceOntology: (id: string) => void;
-  parseOntologyFile: (content: string, format: string, filePath: string) => ReferenceOntology;
-  
   // Workspace scoping
   getWorkspaceItems: () => OntologyItem[];
-}
-
-// Simple TTL parser for extracting classes and properties
-function parseTTL(content: string, filePath: string): ReferenceOntology {
-  const classes: ReferenceClass[] = [];
-  const properties: ReferenceProperty[] = [];
-  
-  // Extract prefixes
-  const prefixes: Record<string, string> = {};
-  const prefixRegex = /@prefix\s+(\w+):\s+<([^>]+)>\s*\./g;
-  let match;
-  while ((match = prefixRegex.exec(content)) !== null) {
-    prefixes[match[1]] = match[2];
-  }
-  
-  // Find classes (owl:Class)
-  const classRegex = /<([^>]+)>\s+a\s+owl:Class\s*;([^.]+)\./gs;
-  while ((match = classRegex.exec(content)) !== null) {
-    const iri = match[1];
-    const body = match[2];
-    
-    // Extract label
-    const labelMatch = body.match(/rdfs:label\s+"([^"]+)"(@\w+)?/);
-    const label = labelMatch ? labelMatch[1] : iri.split('/').pop() || iri;
-    
-    // Extract definition
-    const defMatch = body.match(/skos:definition\s+"([^"]+)"(@\w+)?/);
-    const definition = defMatch ? defMatch[1] : undefined;
-    
-    // Extract examples
-    const exampleMatch = body.match(/skos:example\s+"([^"]+)"(@\w+)?/);
-    const examples = exampleMatch ? exampleMatch[1] : undefined;
-    
-    classes.push({ iri, label, definition, examples });
-  }
-  
-  // Find object properties
-  const propRegex = /<([^>]+)>\s+rdf:type\s+owl:ObjectProperty\s*;?([^.]*)\./gs;
-  while ((match = propRegex.exec(content)) !== null) {
-    const iri = match[1];
-    const body = match[2];
-    
-    // Extract label
-    const labelMatch = body.match(/rdfs:label\s+"([^"]+)"(@\w+)?/);
-    const label = labelMatch ? labelMatch[1] : iri.split('/').pop() || iri;
-    
-    // Extract definition
-    const defMatch = body.match(/skos:definition\s+"([^"]+)"(@\w+)?/);
-    const definition = defMatch ? defMatch[1] : undefined;
-    
-    properties.push({ iri, label, definition });
-  }
-  
-  // Extract ontology name
-  const nameMatch = content.match(/dc:title\s+"([^"]+)"(@\w+)?/);
-  const name = nameMatch ? nameMatch[1] : filePath.split('/').pop()?.replace('.ttl', '') || 'Imported Ontology';
-  
-  return {
-    id: `ref-${Date.now()}`,
-    name,
-    filePath,
-    format: 'ttl',
-    classes,
-    properties,
-    importedAt: new Date(),
-  };
 }
 
 export const useOntologyStore = create<OntologyState>()(
@@ -236,9 +130,6 @@ export const useOntologyStore = create<OntologyState>()(
       selectedItemId: null,
       selectedOntologyPath: null,
       expandedFolders: [],
-      referenceOntologies: [],
-      loadingReference: false,
-      expandedReferences: [],
       graphRefreshTrigger: 0,
 
       setItems: (items) => set({ items }),
@@ -253,11 +144,6 @@ export const useOntologyStore = create<OntologyState>()(
           : [...state.expandedFolders, id],
       })),
       
-      toggleReference: (id) => set((state) => ({
-        expandedReferences: state.expandedReferences.includes(id)
-          ? state.expandedReferences.filter((r) => r !== id)
-          : [...state.expandedReferences, id],
-      })),
 
       fetchItems: async () => {
         set({ loading: true, error: null });
@@ -524,115 +410,6 @@ export const useOntologyStore = create<OntologyState>()(
         if (!workspaceId) return [];
         return items.filter((item) => item.workspaceId === workspaceId);
       },
-      
-      // Reference ontology methods
-      importReferenceOntology: async (filePath: string) => {
-        set({ loadingReference: true, error: null });
-        try {
-          const baseUrl = getApiUrl();
-          const response = await authFetch(`${baseUrl}/api/ontology/import${ontologyApiQuery()}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filePath }),
-          });
-          
-          if (response.ok) {
-            const data = await response.json();
-            set((state) => ({
-              referenceOntologies: [...state.referenceOntologies, data],
-              expandedReferences: [...state.expandedReferences, data.id],
-              loadingReference: false,
-            }));
-            return data;
-          }
-          
-          // Fallback: read file directly if API fails
-          throw new UserError(msg('ontology.store.apiUnavailable'));
-        } catch (err) {
-          console.error('Failed to import via API, trying direct file read:', err);
-          
-          // For local development, try to read via files API
-          try {
-            const baseUrl = getApiUrl();
-            const response = await authFetch(`${baseUrl}/api/files/read?path=${encodeURIComponent(filePath)}`);
-            
-            if (response.ok) {
-              const data = await response.json();
-              const ontology = get().parseOntologyFile(data.content, 'ttl', filePath);
-              set((state) => ({
-                referenceOntologies: [...state.referenceOntologies, ontology],
-                expandedReferences: [...state.expandedReferences, ontology.id],
-                loadingReference: false,
-              }));
-              return ontology;
-            }
-          } catch (readErr) {
-            console.error('Failed to read file:', readErr);
-          }
-          
-          set({ loadingReference: false, error: msg('ontology.store.importFailed') });
-          return null;
-        }
-      },
-      
-      importReferenceFromContent: async (content: string, filename: string) => {
-        set({ loadingReference: true, error: null });
-        try {
-          const baseUrl = getApiUrl();
-          const response = await authFetch(`${baseUrl}/api/ontology/import${ontologyApiQuery()}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content, filename }),
-          });
-          if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            // What the API says is shown as received; else the catalog's message.
-            if (typeof payload?.detail === 'string') throw new Error(payload.detail);
-            throw new UserError(msg('ontology.store.importFailed'));
-          }
-          const data = await response.json();
-          set((state) => ({
-            referenceOntologies: [
-              ...state.referenceOntologies.filter((o) => o.id !== data.id),
-              data,
-            ],
-            expandedReferences: state.expandedReferences.includes(data.id)
-              ? state.expandedReferences
-              : [...state.expandedReferences, data.id],
-            loadingReference: false,
-          }));
-          return data;
-        } catch (err) {
-          set({
-            loadingReference: false,
-            error: err instanceof UserError ? err.text : err instanceof Error ? err.message : msg('ontology.store.importFailed'),
-          });
-          throw err;
-        }
-      },
-
-      removeReferenceOntology: (id: string) => {
-        set((state) => ({
-          referenceOntologies: state.referenceOntologies.filter((o) => o.id !== id),
-          expandedReferences: state.expandedReferences.filter((r) => r !== id),
-        }));
-      },
-      
-      parseOntologyFile: (content: string, format: string, filePath: string) => {
-        if (format === 'ttl' || filePath.endsWith('.ttl')) {
-          return parseTTL(content, filePath);
-        }
-        // Add more parsers as needed (OWL, RDF, etc.)
-        return {
-          id: `ref-${Date.now()}`,
-          name: filePath.split('/').pop() || 'Unknown',
-          filePath,
-          format: format as 'ttl' | 'owl' | 'rdf' | 'yaml',
-          classes: [],
-          properties: [],
-          importedAt: new Date(),
-        };
-      },
     }),
     {
       name: 'nexus-ontology',
@@ -640,8 +417,6 @@ export const useOntologyStore = create<OntologyState>()(
       // Not the classes and relations (`items`): over a megabyte, read again when needed.
       partialize: (state) => ({
         expandedFolders: state.expandedFolders,
-        referenceOntologies: state.referenceOntologies,
-        expandedReferences: state.expandedReferences,
         selectedOntologyPath: state.selectedOntologyPath,
       }),
     }
@@ -658,8 +433,6 @@ export const selectRelationships = (state: OntologyState) =>
 export const selectFolders = (state: OntologyState) =>
   state.items.filter((item) => item.type === 'folder');
 
-export const selectAllReferenceClasses = (state: OntologyState) =>
-  state.referenceOntologies.flatMap((o) => o.classes);
-
-export const selectAllReferenceProperties = (state: OntologyState) =>
-  state.referenceOntologies.flatMap((o) => o.properties);
+/** The ontologies, their list and dictionary read again (after a change made here). */
+export const refreshOntologies = () =>
+  useOntologyStore.setState((state) => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));

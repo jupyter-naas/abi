@@ -640,6 +640,19 @@ async def test_every_workspace_reads_the_platform_ontology_read_only(world, app,
         )
     assert (entity.status_code, relation.status_code) == (409, 409)
     assert "read-only" in entity.json()["detail"]
+    # Nor any other change: its terms, its header, the ontology itself (#2199's routes).
+    term = "http://ontology.naas.ai/abi/Service"
+    on = {"ontology": str(platform)}
+    async with client(app, "admin2") as http_client:
+        changes = [
+            await http_client.patch(
+                _url("/terms", "ws-2"), json={**on, "iri": term, "label": "Changed"}
+            ),
+            await http_client.delete(_url("/terms", "ws-2", **on, iri=term)),
+            await http_client.patch(_url("/ontologies", "ws-2", **on), json={"label": "Mine"}),
+            await http_client.delete(_url("/ontologies", "ws-2", **on)),
+        ]
+    assert [r.status_code for r in changes] == [409, 409, 409, 409], [r.text for r in changes]
 
 
 @pytest.mark.asyncio

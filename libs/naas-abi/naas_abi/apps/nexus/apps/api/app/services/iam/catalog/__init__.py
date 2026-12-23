@@ -97,7 +97,9 @@ SERVICE = "nexus"
 #     ``GivenVectors``) or shared by the deployment.
 # 28: the web app's languages and texts (``platform_languages``, platform-level:
 #     ``UpdatePlatformLanguages``, Platform Settings > Language), no role's.
-VERSION = 28
+# 29: a workspace's ontologies maintained (#2199): ``UpdateOntologyEntity``,
+#     ``UpdateOntology`` and ``DeleteOntology``, ``write`` (its members).
+VERSION = 29
 
 _MODULES = (
     organizations,

@@ -38,7 +38,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -81,6 +81,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     nexus_resource,
     org_container,
     org_of,
+    workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     EVERY_ONTOLOGY,
@@ -1113,6 +1114,21 @@ class _PlatformRecord:
     access_policy_id: str
     members_group_id: str | None = None
     admins_group_id: str | None = None
+
+
+def _workspace_offers(iam: Any) -> Iterator[tuple[str, Any, Offer]]:
+    """Every workspace's access policy ("<W> access"), with its owner and its offer, page
+    by page. As whoever calls (``api``)."""
+    after: str | None = None
+    while True:
+        page = iam.list_policies(limit=500, after=after)
+        for policy in page.items:
+            owner = str(getattr(policy, "owner_scope", ""))
+            if is_workspace_container(owner):
+                yield owner, policy, offer_of(policy.document)
+        after = page.next_after
+        if not after:
+            return
 
 
 class FeatureAccessService:
@@ -2993,6 +3009,54 @@ class FeatureAccessService:
         )
         _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
         return list(written or [])
+
+    async def withdraw_ontology(self, user: Any, ref: str) -> list[str]:
+        """Take the created ontology ``ref`` out of every workspace's offer, given to it
+        (``OfferOntologies``) or shared by its organization (``OfferOntologiesOrg``): the
+        ontology is deleted (#2199). Nexus decided it already (``DeleteOntology`` in the
+        workspace that made it). Answers the containers of the workspaces written."""
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            for owner, policy, offer in _workspace_offers(iam):
+                if ref not in offer.ontologies and ref not in offer.ontologies_org:
+                    continue
+                iam.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(
+                        policy.document,
+                        replace(
+                            offer,
+                            ontologies=offer.ontologies - {ref},
+                            ontologies_org=offer.ontologies_org - {ref},
+                        ),
+                    ),
+                )
+                written.append(owner)
+            return written
+
+        written = await self._change_as_nexus(
+            user, "workspace-offer.ontologies", ref, write, detail=f"withdraw={ref}"
+        )
+        _log.info(f"Ontology {ref} withdrawn from {written}")
+        return list(written or [])
+
+    async def ontology_holders(self, ref: str) -> list[str]:
+        """The workspaces whose offer gives the created ontology ``ref``
+        (``OfferOntologies``: the one that made it, those given it; not the ones its
+        organization shares it with). Read as ``api``."""
+
+        def read() -> list[str]:
+            with as_service_account("api"):
+                iam = iam_runtime.iam()
+                return sorted(
+                    workspace
+                    for owner, _policy, offer in _workspace_offers(iam)
+                    if ref in offer.ontologies and (workspace := workspace_of(owner))
+                )
+
+        return await run_in_threadpool(read)
 
     async def set_maps(
         self,

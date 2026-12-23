@@ -519,9 +519,6 @@
         "filesTree": "Fichiers d’ontologie",
         "noFiles": "Aucun fichier d’ontologie trouvé",
         "loadingOntologies": "Chargement des ontologies...",
-        "references": "Références ({count})",
-        "referenceCounts": "{classes}c / {properties}p",
-        "moreClasses": "+{count} autres classes",
         "unknownModule": "Module inconnu",
         "filesLoadFailed": "Impossible de charger les fichiers de l’espace de travail. Utilisez Affichage → Actualiser pour réessayer.",
         "noWorkspace": "Sélectionnez un espace de travail avant de charger les ontologies.",
@@ -592,7 +589,6 @@
           "refreshBucket": "Vider la catégorie BFO en cache et la déterminer à nouveau",
           "termSection": "Terme {name}",
           "referencedBadge": "Référencé",
-          "saveUnavailable": "L’enregistrement de ce terme n’est pas encore disponible",
           "definition": "Définition",
           "definitionsAcross": "Définitions dans les fichiers sources",
           "examples": "Exemples",
@@ -4526,7 +4522,6 @@
       "restrictionsTitle": "Énoncés owl:Restriction distincts faits dans cette ontologie. Ouvrez-les dans Termes.",
       "figureTitle": "Filtrer la barre latérale et ouvrir Termes pour {kind}",
       "openNetwork": "Ouvrir le réseau pour {kind}",
-      "saveUnavailable": "L’enregistrement de cette ontologie n’est pas encore disponible",
       "unreadable": "Cette ontologie n’a pas pu être lue.",
       "noClassesToDraw": "Aucune classe à dessiner.",
       "noRestrictions": "Cette ontologie n’énonce aucune restriction.",
@@ -4761,9 +4756,7 @@
     "store": {
       "fetchClassesFailed": "Impossible de récupérer les classes : {status}",
       "fetchRelationshipsFailed": "Impossible de récupérer les relations : {status}",
-      "fetchViewFailed": "Impossible de récupérer {view} : {status}",
-      "apiUnavailable": "API indisponible",
-      "importFailed": "Échec de l’import de l’ontologie"
+      "fetchViewFailed": "Impossible de récupérer {view} : {status}"
     },
     "iconPicker": {
       "libraryFailed": "Impossible de charger la bibliothèque d’icônes. Réessayez.",
@@ -4869,24 +4862,20 @@
       "note": "Exporte le fichier de définition de l’ontologie tel quel. Le téléchargement démarre immédiatement."
     },
     "importPage": {
-      "status": {
-        "processing": "En cours"
-      },
       "unsupported": "Format non pris en charge. Formats acceptés : {formats}",
-      "importFailedFallback": "Échec de l’import de l’ontologie",
       "complete": "Import terminé",
       "completeDetail": "« {name} » importée — {classes, plural, one {# classe} other {# classes}}, {properties, plural, one {# propriété} other {# propriétés}}",
       "failed": "Échec de l’import",
       "title": "Importer une ontologie",
-      "intro": "Importez un fichier Turtle, OWL ou RDF pour l’enregistrer comme ontologie de référence.",
+      "intro": "Importez un fichier Turtle, OWL, RDF, N-Triples, N3 ou JSON-LD dans cet espace de travail : il est enregistré avec tous ses énoncés, et ses membres le retrouvent parmi les ontologies.",
       "drop": "Déposez votre fichier d’ontologie ici",
-      "browse": "ou cliquez pour parcourir — {formats}",
+      "browse": "ou cliquez pour parcourir — {formats} · jusqu’à {size}",
       "removeFile": "Retirer le fichier",
       "importing": "Import en cours…",
-      "history": "Historique des imports",
-      "columns": {
-        "properties": "Propriétés"
-      }
+      "tooLarge": "Ce fichier dépasse {size}.",
+      "limitsFailed": "Les formats acceptés n’ont pas pu être lus",
+      "limitsFailedStatus": "Les formats acceptés n’ont pas pu être lus ({status})",
+      "failedStatus": "Échec de l’import ({status})"
     },
     "create": {
       "nameRequired": "Un nom est obligatoire.",
@@ -4902,6 +4891,31 @@
       "menuOpenFirst": "Ouvrez une ontologie créée dans cet espace de travail pour ajouter des classes et des propriétés.",
       "menuModuleReadOnly": "Les ontologies de module sont en lecture seule : créez une ontologie pour ajouter des classes et des propriétés.",
       "menuReadOnlyHere": "Cette ontologie est en lecture seule ici : seul son espace de travail la modifie."
+    },
+    "edit": {
+      "labelRequired": "Un libellé est requis",
+      "saved": "Modifications enregistrées",
+      "saveFailed": "Les modifications n’ont pas pu être enregistrées",
+      "saveFailedStatus": "Les modifications n’ont pas pu être enregistrées ({status})",
+      "deleteFailed": "La suppression a échoué",
+      "deleteFailedStatus": "La suppression a échoué ({status})",
+      "deleteTermTitle": "Supprimer {name} ?",
+      "deleteTermDescription": "{name} est retiré de {ontology}, avec chaque énoncé qui le nomme. Cette action est irréversible.",
+      "deleteTermReferences": "{count, plural, =1 {Il est aussi retiré de ce terme :} other {Il est aussi retiré de ces # termes :}}",
+      "referencesLoading": "Recherche des termes qui le nomment…",
+      "referencesFailed": "Les termes qui le nomment n’ont pas pu être lus",
+      "referencesFailedStatus": "Les termes qui le nomment n’ont pas pu être lus ({status})",
+      "termDeleted": "Terme supprimé",
+      "addLink": "Ajouter à {field}",
+      "addLinkPlaceholder": "Rechercher un terme ou coller une IRI",
+      "removeLink": "Retirer {name}",
+      "deleteOntology": "Supprimer l’ontologie",
+      "deleteOntologyHint": "La supprime avec tous ses termes, pour chaque espace de travail qui l’a reçue.",
+      "deleteOntologyTitle": "Supprimer {name} ?",
+      "deleteOntologyDescription": "{name} est supprimée avec tous ses termes, et chaque espace de travail qui l’a reçue la perd. Cette action est irréversible.",
+      "ontologyDeleted": "Ontologie supprimée",
+      "nothingChanged": "Rien à modifier ici",
+      "nothingChangedDetail": "Ce que vous avez retiré vient d’une autre ontologie : il y reste."
     }
   },
   "maps": {
