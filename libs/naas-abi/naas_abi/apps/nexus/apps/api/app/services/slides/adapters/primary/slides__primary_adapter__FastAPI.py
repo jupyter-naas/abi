@@ -62,11 +62,13 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
     FORGEJO_NOT_CONFIGURED,
     open_decks,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides.theme import resolve_workspace_theme
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
     recorded,
     settings_summary,
 )
+from naas_abi.apps.nexus.slides.theme import theme_fingerprint
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
@@ -1468,6 +1470,26 @@ async def list_seed_templates(
 ) -> list[SeedTemplateResponse]:
     """List seed templates with slide outlines for the Slides sidebar."""
     return [SeedTemplateResponse(**row) for row in _list_seed_template_records()]
+
+
+@router.get(
+    "/theme",
+    dependencies=[project_guard("ListProjectTemplates", _KIND, id=(), literal="-")],
+)
+async def get_slides_theme(
+    workspace_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The workspace's deck theme (``theme.json``, #2203), derived from its
+    organization's branding with the workspace's overrides. Its ETag is the theme's
+    fingerprint; ``measurement_fingerprint`` of the body tells whether measured
+    capacities are stale (``naas_abi.apps.nexus.slides.theme``)."""
+    theme = await resolve_workspace_theme(db, workspace_id)
+    if theme is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    response.headers["ETag"] = f'"{theme_fingerprint(theme)}"'
+    return theme.to_json()
 
 
 def _mutation_outline(html: str) -> tuple[list[SlideOutlineItem], list[str | None]]:
