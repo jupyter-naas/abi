@@ -32,6 +32,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -677,6 +678,33 @@ def test_upsert_files_writes_many_paths_in_one_call():
     assert not response.HasField("error")
     assert stub.repos["alice/proj"]["files"]["a.txt"] == "a"
     assert stub.repos["alice/proj"]["files"]["b.bin"] == b"\x00\x01"
+
+
+def test_upsert_files_carries_expected_head_and_answers_the_moved_head():
+    seen: list[str | None] = []
+
+    class _Adapter(_StubAdapter):
+        def upsert_files(self, *, expected_head: str | None = None, **kwargs) -> Commit:
+            seen.append(expected_head)
+            raise HeadMovedError("main moved on", head="c" * 40)
+
+    adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
+    response = _call(
+        adapter,
+        "upsert_files",
+        source_control_pb2.UpsertFilesRequest(
+            repo_id="alice/proj",
+            files=[source_control_pb2.FileWrite(path="a.txt", text_content="a")],
+            message="m",
+            branch="main",
+            expected_head="b" * 40,
+        ),
+        source_control_pb2.UpsertFilesResponse,
+    )
+    assert seen == ["b" * 40]
+    assert response.error.code == "HEAD_MOVED"
+    assert response.error.retryable is False
+    assert response.head == "c" * 40
 
 
 def test_list_commits_returns_commits():

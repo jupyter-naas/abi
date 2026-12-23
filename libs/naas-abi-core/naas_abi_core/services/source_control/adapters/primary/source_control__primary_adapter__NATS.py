@@ -63,6 +63,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -815,14 +816,32 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
         self, req: source_control_pb2.UpsertFilesRequest
     ) -> source_control_pb2.UpsertFilesResponse:
         files = [_file_write_from_pb(f) for f in req.files]
-        commit = self._adapter.upsert_files(
-            repo_id=req.repo_id,
-            files=files,
-            message=req.message,
-            branch=req.branch,
-            author_name=req.author_name if req.HasField("author_name") else None,
-            author_email=req.author_email if req.HasField("author_email") else None,
+        conditional = (
+            {"expected_head": req.expected_head}
+            if req.HasField("expected_head")
+            else {}
         )
+        try:
+            commit = self._adapter.upsert_files(
+                repo_id=req.repo_id,
+                files=files,
+                message=req.message,
+                branch=req.branch,
+                author_name=req.author_name if req.HasField("author_name") else None,
+                author_email=req.author_email if req.HasField("author_email") else None,
+                **conditional,
+            )
+        except HeadMovedError as exc:
+            # The branch's head travels beside the error: the caller redoes its
+            # change on it.
+            response = source_control_pb2.UpsertFilesResponse(
+                error=common_pb2.CallError(
+                    code="HEAD_MOVED", message=str(exc), retryable=False
+                )
+            )
+            if exc.head is not None:
+                response.head = exc.head
+            return response
         return source_control_pb2.UpsertFilesResponse(commit=_commit_to_pb(commit))
 
     async def _handle_list_commits(self, request: Request) -> None:

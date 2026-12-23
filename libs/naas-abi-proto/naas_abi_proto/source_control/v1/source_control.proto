@@ -380,12 +380,18 @@ message UpsertFilesRequest {
   string branch = 5;
   optional string author_name = 6;
   optional string author_email = 7;
+  // A conditional write: commit only if ``branch`` is still at this commit,
+  // else the error HEAD_MOVED (and ``head``). An engine older than this field
+  // ignores it and commits unconditionally.
+  optional string expected_head = 8;
 }
 message UpsertFilesResponse {
   oneof result {
     Commit commit = 1;
     abi.common.v1.CallError error = 2;
   }
+  // With the error HEAD_MOVED: the branch's head now (unset when it is gone).
+  optional string head = 3;
 }
 
 // ---------------------------------------------------------------------------

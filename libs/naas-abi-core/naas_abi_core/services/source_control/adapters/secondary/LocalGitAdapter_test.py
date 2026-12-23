@@ -13,15 +13,26 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     ValidationError,
 )
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
 
-class TestLocalGitAdapter(GenericSourceControlSecondaryAdapterTest):
+class TestLocalGitAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract):
     @pytest.fixture
     def adapter_class(self):
         return LocalGitAdapter
+
+    @pytest.fixture
+    def writable(self, tmp_path):
+        adapter = LocalGitAdapter(repos_root=str(tmp_path / "git"))
+        adapter.ensure_repo(owner="alice", name="proj")
+        adapter.create_branch(repo_id="alice/proj", name="slides/deck", from_ref="main")
+        return adapter, "alice/proj", "slides/deck"
 
 
 @pytest.fixture
@@ -407,3 +418,88 @@ def test_the_default_branch_stays_main_after_a_write_on_another_branch(
     (listed,) = adapter.list_repos()
     assert listed.default_branch == "main"
     assert [e.name for e in adapter.list_contents(repo_id=repo_id)] == ["README.md"]
+
+
+def test_a_write_after_a_conditional_one_keeps_it(adapter: LocalGitAdapter) -> None:
+    """A conditional write swaps the ref without the checkout; the checkout's
+    index must not carry the old tree into the next commit."""
+    adapter.ensure_repo(owner="alice", name="proj")
+    adapter.upsert_file(
+        repo_id="alice/proj", path="a.txt", content="a", message="a", branch="main"
+    )
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("b.txt", "b")],
+        message="b",
+        branch="main",
+        expected_head=_head(adapter, "alice/proj", "main"),
+    )
+
+    adapter.upsert_file(
+        repo_id="alice/proj", path="c.txt", content="c", message="c", branch="main"
+    )
+
+    for path, text in (("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")):
+        assert adapter.get_file(repo_id="alice/proj", path=path).text == text
+
+
+def test_a_conditional_write_deletes_and_keeps_the_rest(adapter: LocalGitAdapter) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("d/a.txt", "a"), FileWrite("d/b.bin", b"\x00\xff")],
+        message="seed",
+        branch="main",
+    )
+
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("d/a.txt", "", delete=True), FileWrite("d/c.txt", "c")],
+        message="change",
+        branch="main",
+        expected_head=_head(adapter, "alice/proj", "main"),
+    )
+
+    listed = [e.path for e in adapter.list_contents(repo_id="alice/proj", path="d")]
+    assert listed == ["d/b.bin", "d/c.txt"]
+    assert adapter.get_file(repo_id="alice/proj", path="d/b.bin").data == b"\x00\xff"
+
+
+def test_a_conditional_write_never_goes_through_a_committed_link(
+    adapter: LocalGitAdapter, tmp_path
+) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    repo = tmp_path / "git" / "alice" / "proj"
+    (repo / "link").symlink_to(tmp_path)
+    subprocess.run(["git", "add", "link"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "link"],
+        cwd=repo,
+        check=True,
+    )
+    for path in ("link", "link/x"):
+        with pytest.raises(ValidationError):
+            adapter.upsert_files(
+                repo_id="alice/proj",
+                files=[FileWrite(path, "x")],
+                message="m",
+                branch="main",
+                expected_head=_head(adapter, "alice/proj", "main"),
+            )
+    assert not (tmp_path / "x").exists()
+
+
+def test_the_service_refuses_an_expected_head_that_is_no_commit_id(
+    adapter: LocalGitAdapter,
+) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    service = SourceControlService(adapter)
+    for bad in ("main", "HEAD~1", "--all"):
+        with pytest.raises(ValidationError):
+            service.upsert_files(
+                repo_id="alice/proj",
+                files=[FileWrite("a.txt", "a")],
+                message="m",
+                branch="main",
+                expected_head=bad,
+            )
