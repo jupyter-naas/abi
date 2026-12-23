@@ -22,8 +22,10 @@ from uuid import uuid4
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core.released_session import (
     ReleasingAsyncSession,
+    ping_outside_a_transaction,
 )
-from sqlalchemy import Column, Integer, String, select, text
+from sqlalchemy import Column, Integer, String, event, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -255,9 +257,136 @@ def test_explicit_and_locking_transactions_are_kept(tmp_path) -> None:
     assert _run(scenario) == [1, 1, 1, 1, 1, 1]
 
 
+def _isolation_of_each_statement(engine: AsyncEngine) -> list[tuple[str, str | None]]:
+    """``(first word, isolation level)`` of every statement ``engine`` sends."""
+    seen: list[tuple[str, str | None]] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _record(conn, _cursor, statement, _params, _context, _many) -> None:
+        seen.append(
+            (statement.split()[0].upper(), conn.get_execution_options().get("isolation_level"))
+        )
+
+    return seen
+
+
+def test_a_read_on_its_own_runs_outside_any_transaction(tmp_path) -> None:
+    """#1840: a read that begins nothing runs in autocommit, so the database never
+    holds a transaction for it, not even between the read and its ``COMMIT``.
+    A read inside a transaction the session must keep runs in that transaction."""
+
+    async def scenario() -> tuple[list[tuple[str, str | None]], int]:
+        engine = await _engine(tmp_path)
+        sessions = _sessions(engine, ReleasingAsyncSession)
+        seen = _isolation_of_each_statement(engine)
+        checkouts = 0
+
+        def _count(*_: Any) -> None:
+            nonlocal checkouts
+            checkouts += 1
+
+        event.listen(engine.sync_engine.pool, "checkout", _count)
+        async with sessions() as db:
+            await db.execute(select(Note.id))
+            await db.scalar(select(Note.body))
+            list(await db.scalars(select(Note.body)))
+            await db.execute(text("SELECT body FROM released_session_notes"))
+            note = await db.get(Note, 1)
+            before = checkouts
+            assert await db.get(Note, 1) is note  # in the identity map: no statement, no connection
+            checkouts_for_a_known_object = checkouts - before
+        async with sessions() as db:
+            async with db.begin():
+                await db.execute(select(Note.id))
+        async with sessions() as db:
+            await db.execute(select(Note.id).with_for_update())
+            await db.rollback()
+        async with sessions() as db:
+            await db.get(Note, 1, with_for_update=True)
+            await db.rollback()
+        async with sessions() as db:
+            db.add(Note(id=4, body="pending"))
+            await db.execute(select(Note.id))  # autoflush: in the insert's transaction
+            await db.rollback()
+        await engine.dispose()
+        return seen, checkouts_for_a_known_object
+
+    seen, checkouts_for_a_known_object = _run(scenario)
+    assert seen == [("SELECT", "AUTOCOMMIT")] * 5 + [
+        ("SELECT", None),
+        ("SELECT", None),
+        ("SELECT", None),
+        ("INSERT", None),
+        ("SELECT", None),
+    ]
+    assert checkouts_for_a_known_object == 0
+
+
+def test_a_read_on_its_own_never_lets_a_later_write_autocommit(tmp_path) -> None:
+    """After a read in autocommit, and after one that failed, the session's next
+    write is in a transaction of its own: a rollback undoes it."""
+
+    async def scenario() -> tuple[bool, list[str]]:
+        engine = await _engine(tmp_path)
+        sessions = _sessions(engine, ReleasingAsyncSession)
+        async with sessions() as db:
+            await db.execute(select(Note.id))
+            db.add(Note(id=5, body="after a read"))
+            await db.flush()
+            await db.rollback()
+        async with sessions() as db:
+            loaded = await db.get(Note, 1)
+            with pytest.raises(DBAPIError):
+                await db.execute(text("SELECT body FROM no_such_table"))
+            in_transaction_after_a_failed_read = db.in_transaction()
+            assert "body" in loaded.__dict__  # a failed read expires nothing
+            db.add(Note(id=6, body="after a failed read"))
+            await db.flush()
+            await db.rollback()
+        async with sessions() as db:
+            bodies = list(await db.scalars(select(Note.body).order_by(Note.id)))
+        await engine.dispose()
+        return in_transaction_after_a_failed_read, bodies
+
+    assert _run(scenario) == (False, ["first"])
+
+
+@pytest.mark.skipif(not POSTGRES_DSN, reason="NEXUS_TEST_POSTGRES_DSN is not set")
+def test_the_pre_ping_runs_outside_a_transaction_on_postgres(tmp_path) -> None:
+    """#1840 (``ping_outside_a_transaction``): the pre-ping runs in autocommit, a
+    checked-out connection does not."""
+
+    async def scenario() -> tuple[list[bool], list[bool]]:
+        engine = await _engine(tmp_path)
+        await engine.dispose()
+        app_engine = create_async_engine(POSTGRES_DSN, pool_size=1, pool_pre_ping=True)
+        ping_outside_a_transaction(app_engine)
+        pinged_in_autocommit: list[bool] = []
+        autocommit_in_use: list[bool] = []
+        dialect = app_engine.dialect
+        ping = dialect.do_ping
+
+        def _record_ping(dbapi_connection: Any) -> bool:
+            pinged_in_autocommit.append(dbapi_connection.autocommit)
+            return ping(dbapi_connection)
+
+        dialect.do_ping = _record_ping  # type: ignore[method-assign]
+        async with app_engine.connect() as conn:  # fresh: not pinged
+            raw: Any = (await conn.get_raw_connection()).dbapi_connection
+        for _ in range(2):
+            async with app_engine.connect() as conn:
+                autocommit_in_use.append(raw.autocommit)
+                await conn.execute(select(Note.id))
+        await app_engine.dispose()
+        return pinged_in_autocommit, autocommit_in_use
+
+    assert _run(scenario) == ([True, True], [False, False])
+
+
 @pytest.mark.skipif(not POSTGRES_DSN, reason="NEXUS_TEST_POSTGRES_DSN is not set")
 def test_no_connection_stays_idle_in_transaction_on_postgres(tmp_path) -> None:
-    """PostgreSQL's own view, while every request waits on IAM."""
+    """PostgreSQL's own view, while every request waits on IAM, on an engine set
+    as the API's is (pre-ping)."""
     marker = f"nexus-1785-{uuid4().hex[:8]}"
 
     async def scenario() -> list[int]:
@@ -266,8 +395,10 @@ def test_no_connection_stays_idle_in_transaction_on_postgres(tmp_path) -> None:
             POSTGRES_DSN,
             pool_size=4,
             max_overflow=0,
+            pool_pre_ping=True,
             connect_args={"server_settings": {"application_name": marker}},
         )
+        ping_outside_a_transaction(app_engine)
         sessions = _sessions(app_engine, ReleasingAsyncSession)
         counts: list[int] = []
 
