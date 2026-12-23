@@ -23,6 +23,16 @@ const ROUTES: Route[] = [
   { name: 'files', path: (w) => `/workspace/${w}/files` },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+  // System, Activity and Analytics (#2249)
+  { name: 'system', path: () => '/settings/system', desktopOnly: true },
+  { name: 'system-traces', path: () => '/settings/system/traces', desktopOnly: true },
+  { name: 'system-orchestrations', path: () => '/settings/system/orchestrations', desktopOnly: true },
+  { name: 'data-graph', path: () => '/settings/data/knowledge-graph', desktopOnly: true },
+  { name: 'data-objects', path: () => '/settings/data/object-storage', desktopOnly: true },
+  { name: 'data-documents', path: () => '/settings/data/documents', desktopOnly: true },
+  { name: 'analytics', path: () => '/settings/analytics', desktopOnly: true },
+  { name: 'activity-log', path: () => '/settings/activity/log', desktopOnly: true },
+  { name: 'activity-requests', path: () => '/settings/activity/requests', desktopOnly: true },
 ];
 
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
