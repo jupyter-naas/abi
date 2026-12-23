@@ -17,6 +17,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useTranslations } from 'next-intl';
+import { useDirection } from '@radix-ui/react-direction';
 import { BFO_BUCKET_BY_TYPE, bfoBucketTag } from '@/lib/bfo-buckets';
 import { useText, type Text } from '@/i18n/message';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
@@ -149,6 +150,8 @@ export function OntologyFileNetworkFlow({
 }) {
   const t = useTranslations('shell.sidebar.ontology.entry.termNetwork');
   const text = useText();
+  // The canvas reads left to right (D3); its controls and minimap swap corners with the page.
+  const rtl = useDirection() === 'rtl';
   const nodeH = graphNodes.some((node) => typeof node.properties?.detail === 'string' && node.properties.detail) ? NODE_H_DETAIL : NODE_H;
   const placed = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
@@ -320,7 +323,7 @@ export function OntologyFileNetworkFlow({
   }, [focusOnSelect, ready]);
 
   return (
-    <div ref={canvas} className="ontology-file-flow" aria-label={t('flowLabel')}>
+    <div ref={canvas} className="ontology-file-flow" dir="ltr" aria-label={t('flowLabel')}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -343,8 +346,9 @@ export function OntologyFileNetworkFlow({
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} position={rtl ? 'bottom-right' : 'bottom-left'} />
         <MiniMap
+          position={rtl ? 'bottom-left' : 'bottom-right'}
           pannable
           zoomable
           ariaLabel="Network minimap"
