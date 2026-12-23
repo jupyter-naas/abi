@@ -27,6 +27,10 @@ BLOCK_START = "# LibreOffice (headless)"
 BLOCK_END = "rm -rf /var/lib/apt/lists/* /var/cache/apt/*\n"
 
 
+def _name(dockerfile: Path) -> str:
+    return str(dockerfile.relative_to(REPO))
+
+
 def _block(dockerfile: Path) -> str:
     text = dockerfile.read_text(encoding="utf-8")
     assert text.count(BLOCK_START) == 1, f"{dockerfile} has not one LibreOffice block"
@@ -43,7 +47,7 @@ def test_both_api_images_install_libreoffice_from_the_same_block() -> None:
     assert _block(ROOT_IMAGE) == _block(ABI_IMAGE)
 
 
-@pytest.mark.parametrize("dockerfile", API_IMAGES, ids=lambda p: str(p.relative_to(REPO)))
+@pytest.mark.parametrize("dockerfile", API_IMAGES, ids=_name)
 def test_the_block_installs_the_suites_and_the_gates_faces(dockerfile: Path) -> None:
     """Writer, Calc and Impress for the previews (docx, xlsx, pptx), Impress for the
     gate, and the faces the gate measures the PPTX against: Liberation (metric-compatible
@@ -64,7 +68,7 @@ def test_the_block_installs_the_suites_and_the_gates_faces(dockerfile: Path) -> 
         assert other not in block
 
 
-@pytest.mark.parametrize("dockerfile", API_IMAGES, ids=lambda p: str(p.relative_to(REPO)))
+@pytest.mark.parametrize("dockerfile", API_IMAGES, ids=_name)
 def test_the_block_installs_in_the_image_that_runs_the_api(dockerfile: Path) -> None:
     """In the last stage, as root: the published image builds in two stages and its
     final one goes to ``abi`` after the system packages."""
