@@ -111,6 +111,9 @@ test.afterEach(({ context }) => context.unrouteAll({ behavior: 'ignoreErrors' })
  * settles is captured as it is after 30 s.
  */
 async function settle(page: Page): Promise<void> {
+  // The answers first: a busy machine can hold a page still for two seconds before its data. A page
+  // that polls or streams is never idle.
+  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
   const deadline = Date.now() + 30_000;
   let previous = '';
   let stableSince = Date.now();
@@ -150,6 +153,8 @@ for (const route of ROUTES) {
       await settle(page);
     }
     expect(await page.evaluate(() => document.documentElement.dir || 'ltr'), '<html dir>').toBe(localeDirection(language));
+    // The development server's own badge is not the page.
+    await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
     await expect(page).toHaveScreenshot(`${route.name}.png`);
   });
 }
