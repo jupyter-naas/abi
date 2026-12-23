@@ -2273,7 +2273,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      {/* Left: filters + tables, hidden when preview is maximized */}
+      {/* Start: filters + tables, hidden when preview is maximized */}
       <div className={cn('flex shrink-0 flex-col overflow-hidden border-e', previewSize === 'full' ? 'hidden' : 'w-[60%]')}>
         {/* Filter controls */}
         <div className="flex flex-col gap-2 border-b bg-card px-4 py-2">
@@ -2542,7 +2542,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           </section>
       </div>
 
-      {/* Right panel: 3-state Preview drawer (full | middle | collapsed) */}
+      {/* End panel: 3-state Preview drawer (full | middle | collapsed) */}
       {previewSize === 'collapsed' ? (
         <div className="flex w-8 shrink-0 flex-col items-center border-s bg-card pt-2">
           <button

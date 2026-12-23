@@ -101,11 +101,13 @@
   color: var(--muted-foreground-hex);
   font-size: 12px;
 }
+/* Physical on purpose: the bar keeps clear of the zoom buttons vis-network draws at the bottom right
+   of its canvas, which reads left to right in every language (#2241, D3). */
 .graph-detail-network-relation {
   position: absolute;
-  inset-inline-end: 110px;
+  right: 110px;
   bottom: 12px;
-  inset-inline-start: 12px;
+  left: 12px;
   z-index: 1;
   display: flex;
   align-items: center;

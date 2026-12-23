@@ -257,7 +257,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-foreground">{item.label}</span>
                   {item.description ? <span className="graph-individual-type-option-description">{item.description}</span> : null}
-                  <span className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
+                  <span dir="ltr" className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
                     {item.uri}
                   </span>
                 </span>

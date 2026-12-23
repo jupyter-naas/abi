@@ -159,7 +159,7 @@ export function SparqlQueryPreview({
                         )}
                       </button>
                     </div>
-                    <pre className="overflow-x-auto px-3 pb-3 text-xs font-mono leading-relaxed text-foreground whitespace-pre">
+                    <pre dir="ltr" className="overflow-x-auto px-3 pb-3 text-xs font-mono leading-relaxed text-foreground whitespace-pre">
                       {fullQuery}
                     </pre>
                   </div>
@@ -254,7 +254,7 @@ function StepRow({ step, number, isExpanded, onToggle, copied, onCopy, onRemove 
               )}
             </button>
           </div>
-          <pre className="overflow-x-auto px-3 pb-3 text-xs font-mono leading-relaxed text-foreground whitespace-pre">
+          <pre dir="ltr" className="overflow-x-auto px-3 pb-3 text-xs font-mono leading-relaxed text-foreground whitespace-pre">
             {step.sparql}
           </pre>
         </div>
