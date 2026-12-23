@@ -1412,11 +1412,10 @@ nexus:WorkspaceViewerRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInVi
         [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
     rdfs:label "built-in member role"@en ;
     skos:definition "The role the built-in IAM policy builtin.member grants wherever it is attached (a workspace or an organization): the list, read and write actions."@en ;
-    skos:example "builtin.member attached as nexus:WorkspaceMemberRole and nexus:OrganizationMemberRole"@en ;
+    skos:example "builtin.member attached as nexus:WorkspaceMemberRole"@en ;
     abi:iamPolicy "builtin.member" ;
     abi:allowsActionLevel "list" , "read" , "write" .
 nexus:WorkspaceMemberRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInMemberRole> .
-nexus:OrganizationMemberRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInMemberRole> .
 
 <http://ontology.naas.ai/abi/BuiltInAdminRole> a owl:Class ;
     rdfs:subClassOf abi:BuiltInRole ,

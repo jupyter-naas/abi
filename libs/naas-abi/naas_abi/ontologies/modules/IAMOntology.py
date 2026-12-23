@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 27fbd45da03511298b3dcbcba2a936a3c3166e72613df14d2b8a73507867b08a
+# onto2py-source-sha256: c8a383b7731343ac6eb21525901b70da720c6e828fa45d08bb2f7193f34e8658
 from __future__ import annotations
 
 import contextlib
