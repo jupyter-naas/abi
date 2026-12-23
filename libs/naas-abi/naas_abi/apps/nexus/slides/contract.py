@@ -5,9 +5,15 @@
     if not report.ok:
         raise ToolError(report.text())     # "slide s4, slot body: 612 characters, capacity 480"
 
+    # On a save: level 3 too, the render check (render_check.py), on the deck's theme.
+    contract = DeckContract(catalog, capacities, renderer=RenderCheck(theme))
+    report = contract.validate(deck, base=saved)   # only the slides that changed are measured
+
 Level 1 (``check_schema``) is cheap and runs on every tool call. Level 2
-(``check_structure``) runs on the deck graph on every write. Level 3, the render check
-in headless Chromium, is #2205 and returns the same report.
+(``check_structure``) runs on the deck graph on every write. Level 3
+(``check_render``) measures the render in a sealed headless Chromium on every save
+(#2205) and returns the same report, ``level: "render"``. It runs only when the
+contract is given a renderer, so the checks of levels 1 and 2 need no browser.
 """
 
 from __future__ import annotations
@@ -15,7 +21,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from functools import cached_property, lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from naas_abi.apps.nexus.slides.capacities import (
     Capacities,
@@ -37,6 +43,9 @@ from naas_abi.apps.nexus.slides.structure_check import StructureExplainer
 from pydantic import BaseModel
 from rdflib import Graph
 
+if TYPE_CHECKING:
+    from naas_abi.apps.nexus.slides.render_check import RenderCheck
+
 DeckInput = Mapping[str, Any] | str | bytes
 
 
@@ -48,6 +57,7 @@ class DeckContract:
         catalog: LayoutCatalog | None = None,
         capacities: Capacities | None = None,
         engine: ShaclEnginePort | None = None,
+        renderer: RenderCheck | None = None,
     ) -> None:
         self.catalog = catalog if catalog is not None else load_catalog()
         self.capacities = capacities or resolve_capacities(self.catalog)
@@ -58,6 +68,7 @@ class DeckContract:
 
             engine = PyShaclEngine()
         self.engine = engine
+        self.renderer = renderer
 
     @cached_property
     def model(self) -> type[BaseModel]:
@@ -94,10 +105,30 @@ class DeckContract:
         explainer = StructureExplainer(data, graph, self.catalog, self.capacities)
         return ordered([explainer.explain(r) for r in results], _slide_order(data))
 
-    def validate(self, deck: DeckInput) -> Report:
-        """Level 1, then level 2 when level 1 passes."""
+    def check_render(
+        self, deck: DeckInput, *, base: Mapping[str, Any] | None = None
+    ) -> Report:
+        """Level 3: the deck's render measured in headless Chromium (the renderer's
+        ``RenderCheck``); with ``base``, only the slides that changed since it.
+        Raises ``browser.BrowserUnavailable`` without a browser."""
+        if self.renderer is None:
+            raise ValueError("this contract has no renderer: it checks levels 1 and 2")
+        data, report = _read(deck)
+        if data is None:
+            return report
+        return self.renderer.check(data, base=base)
+
+    def validate(
+        self, deck: DeckInput, *, base: Mapping[str, Any] | None = None
+    ) -> Report:
+        """Level 1, then level 2 when level 1 passes, then level 3 when level 2 passes
+        and the contract has a renderer."""
         report = self.check_schema(deck)
-        return report if not report.ok else self.check_structure(deck)
+        if report.ok:
+            report = self.check_structure(deck)
+        if report.ok and self.renderer is not None:
+            report = self.check_render(deck, base=base)
+        return report
 
 
 def _read(deck: DeckInput) -> tuple[Mapping[str, Any] | None, Report]:

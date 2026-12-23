@@ -600,6 +600,18 @@ def _logo_src(
     return logo if logo.startswith("data:") else assets(logo)
 
 
+def layout_catalog(layout_dirs: Sequence[Path] = (LAYOUTS_DIR,)) -> LayoutCatalog:
+    """The layouts the render reads from ``layout_dirs``: the first one's win."""
+    return _builtin_catalog(tuple(layout_dirs))
+
+
+def logo_src(
+    theme: ThemeInput, assets: AssetResolver = sealed_assets, *, on_ink: bool = False
+) -> str | None:
+    """The logo the chrome draws: ``src`` of the theme's logo, or None."""
+    return _logo_src(as_theme(theme), assets, on_ink=on_ink)
+
+
 @lru_cache(maxsize=8)
 def _builtin_catalog(layout_dirs: tuple[Path, ...]) -> LayoutCatalog:
     specs = {}
@@ -628,6 +640,8 @@ __all__ = [
     "RenderOptions",
     "SlotKind",
     "agenda_entries",
+    "layout_catalog",
+    "logo_src",
     "render_deck_html",
     "render_document",
     "render_slides",

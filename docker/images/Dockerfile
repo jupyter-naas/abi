@@ -19,6 +19,17 @@ RUN apt-get update \
 
 RUN pip install uv
 
+# Headless Chromium for the Slides render check (#2205): Playwright's headless shell,
+# the build the locked playwright drives (keep PLAYWRIGHT_VERSION equal to uv.lock's,
+# tests/unit/test_slides_chromium_image.py checks it), and its system libraries. The
+# venv's playwright finds it in PLAYWRIGHT_BROWSERS_PATH.
+ARG PLAYWRIGHT_VERSION=1.66.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSION}" \
+    && playwright install --with-deps --only-shell chromium \
+    && pip uninstall -y playwright \
+    && rm -rf /var/lib/apt/lists/*
+
 # Add build argument for architecture
 ARG TARGETARCH
 

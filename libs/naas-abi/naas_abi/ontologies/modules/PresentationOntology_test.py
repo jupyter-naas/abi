@@ -100,3 +100,16 @@ def test_the_contract_uses_declared_terms_only() -> None:
     declared = {str(term)[len(str(PRES)) :] for term in _declared(_graph())}
     assert terms - declared == set()
     assert {"Deck", "Slide", "SlotContent", "Layout", "hasSlide", "usesLayout"} <= terms
+
+
+def test_the_render_check_uses_declared_terms_only() -> None:
+    """The render shapes and the measurement graph (#2205) name no pres: term the
+    ontology does not declare, and a render measurement is a CCO measurement."""
+    from naas_abi.apps.nexus.slides.render_check import measurement_graph_terms
+
+    shapes = (_SLIDES / "generated" / "render_shapes.ttl").read_text(encoding="utf-8")
+    terms = set(re.findall(r"\bpres:([A-Za-z]+)", shapes)) | measurement_graph_terms()
+    declared = {str(term)[len(str(PRES)) :] for term in _declared(_graph())}
+    assert terms - declared == set()
+    measurement = CCO.ont00001163  # Measurement information content entity
+    assert measurement in _ancestors(_graph(), PRES.BoxMeasurement)

@@ -65,6 +65,11 @@ TAB_TOP = 8
 TAB_PADDING = 16
 TAB_RULE = 2
 
+# The slide's body area: between the side margins, under the tab bar and above the
+# footer row. Every box a layout places stays inside it, a full-bleed picture aside
+# (the render check measures it, rule ``outside``).
+BODY = Box(x=MARGIN, y=TAB_BAR.h, w=CANVAS_WIDTH - 2 * MARGIN, h=FOOTER.y - TAB_BAR.h)
+
 
 def tab_box(index: int) -> Box:
     """The box of tab ``index`` (0 to MAX_TABS - 1)."""

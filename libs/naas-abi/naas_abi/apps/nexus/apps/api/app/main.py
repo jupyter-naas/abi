@@ -826,6 +826,11 @@ async def _startup(app: FastAPI) -> None:
     await _after_boot(app)
     _check_relying_apps()
 
+    # The Slides render check's Chromium, warm before the first save (#2205).
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import start_render_pool
+
+    start_render_pool()
+
 
 def _check_relying_apps() -> None:
     """The registered relying apps against the engine's identity providers
@@ -1074,6 +1079,10 @@ async def _shutdown(app: FastAPI) -> None:
         task.cancel()
     _BACKGROUND.clear()
     _stop_coordination()
+
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import stop_render_pool
+
+    stop_render_pool()
 
     from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
 

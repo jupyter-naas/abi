@@ -5,6 +5,7 @@
 
 - ``generated/deck.schema.json``: the JSON Schema of ``deck.json``;
 - ``generated/structure_shapes.ttl``: the SHACL structure shapes;
+- ``generated/render_shapes.ttl``: the SHACL render shapes (``render_check.py``);
 - ``generated/layouts.ttl``: the layouts as individuals of the presentation ontology.
 
 They carry the specs' own capacities. ``generate_test.py`` fails, in CI too, when a
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from naas_abi.apps.nexus.slides.capacities import resolve_capacities
 from naas_abi.apps.nexus.slides.deck import deck_json_schema
+from naas_abi.apps.nexus.slides.render_check import render_shapes
 from naas_abi.apps.nexus.slides.shapes import layout_individuals, structure_shapes
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR, load_catalog
 
@@ -34,6 +36,7 @@ def render_generated(layouts_dir: Path = LAYOUTS_DIR) -> dict[str, str]:
     return {
         "deck.schema.json": json.dumps(schema, indent=2, ensure_ascii=False) + "\n",
         "structure_shapes.ttl": structure_shapes(catalog, capacities),
+        "render_shapes.ttl": render_shapes(),
         "layouts.ttl": layout_individuals(catalog, capacities),
     }
 

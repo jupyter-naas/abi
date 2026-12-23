@@ -1,6 +1,6 @@
 # Slides deck contract
 
-What a Nexus Slides deck is, what it must satisfy before it is saved, and how it is drawn. Decisions: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202) and [docs/adr/20261222_nexus_slides_base_layouts.md](../../../../../../docs/adr/20261222_nexus_slides_base_layouts.md) (#2204: grid, elements, render, measured capacities).
+What a Nexus Slides deck is, what it must satisfy before it is saved, and how it is drawn. Decisions: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202), [docs/adr/20261222_nexus_slides_base_layouts.md](../../../../../../docs/adr/20261222_nexus_slides_base_layouts.md) (#2204: grid, elements, render, measured capacities) and [docs/adr/20261223_nexus_slides_render_check.md](../../../../../../docs/adr/20261223_nexus_slides_render_check.md) (#2205: the render check, sealed Chromium, a theme's capacities).
 
 ## Purpose
 
@@ -10,7 +10,7 @@ Three levels of checks return one report:
 
 1. **schema** (`check_schema`), on every tool call and write: the strict model built from the specs (known layout, slots and value types, required slots, item counts, the Markdown subset), then the capacities of the deck's theme.
 2. **structure** (`check_structure`), on every write: the deck as an RDF graph against SHACL structure shapes (also: exactly one cover, first; the agenda lists the section titles in order; unique slide titles; alt text on every image).
-3. **render**, on every save: headless Chromium measurement and SHACL render shapes, #2205. Same report, `level: "render"`.
+3. **render** (`check_render`), on every save: the deck rendered and measured in a sealed headless Chromium, the measurements an RDF graph checked by SHACL render shapes. Same report, `level: "render"`. It runs when the contract has a renderer (`DeckContract(renderer=RenderCheck(theme))`), so levels 1 and 2 need no browser.
 
 This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_abi/tools/slides_tools.py`, `naas_abi/agents/slides/`) import it, as they import `apps/nexus/sheets`. It imports neither.
 
@@ -26,7 +26,11 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `elements/elements.html`, `elements/<element>.css` | The element bank: title, display, lead, text, bullets, heading, figure, label, caption, picture, logo, entries (agenda), quote, cards, and the structured ones (flow, nodes, org, rows: `structured.css`). Each reads only the theme's `--slide-*` roles. |
 | `themes.py`, `themes_fixtures/contrast.json` | The built-in themes every layout is measured and checked on, as `slides.theme` models: `default` (`theme/default.json`) and `contrast` (dark, serif headings); `as_theme` reads a `Theme`, a built-in id or a `theme.json` dict. |
 | `render.py` | `render_deck_html`: deck.json and a theme to one sealed HTML document; `render_slides`, `render_document`, `agenda_entries`, `sync_agenda`. |
-| `browser.py` | Headless Chromium (Playwright), `OVERFLOW_JS` / `overflows`: the one overflow rule. |
+| `browser.py` | Headless Chromium (Playwright), sealed (`launch`, `sealed_context`, `open_document`, `SEALED_POLICY`, `browser_env`, `sandboxed`); `OVERFLOW_JS` / `overflows`: the one overflow rule. |
+| `render_check.py`, `render_check.js` | Level 3: `RenderCheck` / `check_render`, the measurement script, `measurement_graph`, `render_shapes`, `RenderCache`. |
+| `theme_capacities.py` | `capacities_for_theme`: a theme's capacities, committed, stored (`CapacityStorePort`, `DirectoryCapacityStore`) or measured once. |
+| `adapters/secondary/chromium_pool.py` | `ChromiumPool`, `default_pool`: `SealedBrowserPort` on warm browsers, one thread each. |
+| `testing.py` | `CleanBrowser`, `MissingBrowser`: sealed browsers for tests without Chromium. |
 | `samples.py`, `measure.py` | The sample text, and `measure_capacities` / `write_capacities` and their CLI. |
 | `gallery.py` | The stress gallery: every layout at 100 % of its capacity, its check and its captures. |
 | `spec.py` | The spec format (`LayoutSpec`, `SlotSpec`, `SlotKind`, `LayoutRole`) and `load_catalog`. |
@@ -37,10 +41,10 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `shapes.py` | `structure_shapes` (SHACL) and `layout_individuals` (TTL), generated from the specs. |
 | `schema_check.py`, `structure_check.py` | Levels 1 and 2: from model errors and SHACL results to violations. |
 | `report.py` | `Violation`, `Report`: the report every level returns. |
-| `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter. |
+| `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter; `SealedBrowserPort` (`evaluate`, `run`). |
 | `contract.py` | `DeckContract` (`validate`, `check_schema`, `check_structure`, `json_schema`), `default_contract`, `contract_for_theme`. |
-| `generate.py` | Writes `generated/` (`deck.schema.json`, `structure_shapes.ttl`, `layouts.ttl`); `--check` exits 1 when one is stale. |
-| `tests/fixtures/` | `valid_deck.json`, and `structure/<rule>.json`: a deck and the exact report it gets, one per structure rule. |
+| `generate.py` | Writes `generated/` (`deck.schema.json`, `structure_shapes.ttl`, `render_shapes.ttl`, `layouts.ttl`); `--check` exits 1 when one is stale. |
+| `tests/fixtures/` | `valid_deck.json`, `structure/<rule>.json` and `render/<rule>.json`: a deck and the exact report it gets, one per rule. |
 
 The classes and properties are in the presentation ontology, `naas_abi/ontologies/modules/PresentationOntology.ttl` (`pres:`, `http://ontology.naas.ai/presentation/`).
 
@@ -63,9 +67,27 @@ schema = contract.json_schema()
 
 `deck.json`: `{"version": 1, "theme": "<id>", "slides": [{"id", "layout", "slots": {...}, "notes"?}]}`. Slot values by kind: `title`, `subtitle`, `lead`, `heading` (a box's heading), `figure`, `caption` take one line of inline Markdown; `text` takes paragraphs and `- ` bullets; `bullets` a list of inline items; `image` `{"src": <drive path>, "alt": <text>}`; `table` a list of rows of cells; `choice` one of its `choices`; `items` a list of objects with the slot's `fields` (each one line of inline Markdown); `tree` an object with the fields and `children` (two levels down at most). Inline Markdown is `**bold**`, `*italic*`, `[link](https://…)`, nothing else.
 
-Rules (`Violation.rule`): `format`, `duplicate-id`, `type`, `markdown` (schema only); `unknown-layout`, `required`, `unknown-slot`, `min-items`, `max-items`, `capacity` (both levels); `cover`, `agenda`, `unique-title`, `image-alt` (structure). `item` counts from 1.
+Rules (`Violation.rule`): `format`, `duplicate-id`, `type`, `markdown` (schema only); `unknown-layout`, `required`, `unknown-slot`, `min-items`, `max-items`, `capacity` (both levels); `cover`, `agenda`, `unique-title`, `image-alt` (structure); `overflow`, `clipped`, `font-floor`, `outside`, `overlap`, `image-resolution`, `footer` (render). `item` counts from 1.
 
 A layout's `role` (cover, agenda, section, content, closing) is what the deck rules read: a new layout needs no new rule. Capacities count what a reader sees: Markdown markup and link targets are not counted.
+
+## Render check (#2205)
+
+```python
+from naas_abi.apps.nexus.slides.render_check import RenderCheck
+
+check = RenderCheck(theme, assets=resolve)       # the process's Chromium pool
+report = check.check(deck, base=saved)           # only the slides that changed are measured
+# slide s4, slot body: text overflows its box by 18 px; shorten it or pick a roomier layout
+contract = DeckContract(catalog, capacities_for_theme(theme), renderer=check)
+report = contract.validate(deck, base=saved)     # levels 1, 2, 3
+```
+
+- **Rules**: `overflow` (text past the top or bottom of a fit box, its scroll height included) and `clipped` (past a side), `font-floor` (under `type_scale.floor_pt`, chrome aside), `outside` (a slot's area out of `chrome.BODY`), `overlap` (two slots, items or chrome pieces), `image-resolution` (a picture's pixels per CSS px under 1), `footer` (the layout's footer not shown). Limits and reasons: the ADR. A field is reported once (its item counts it by its box); a tab on its section divider.
+- **Sealed**: scripts off, every request aborted but the document (`DECK_URL`, under `SEALED_POLICY`), a dead proxy, the sandbox on (off as root, logged; a host that cannot sandbox refuses to launch, `SLIDES_CHROMIUM_SANDBOX=0` to run without), a minimal environment.
+- **Incremental**: a slide's key is a hash of its rendered `<section>` (values, template, number, tab bar, agenda, resolved pictures), the head and the section ids; known keys come from `RenderCache` or, with `base`, are not measured.
+- **Without Chromium** `check` raises `BrowserUnavailable`; the API answers 503 (`slides_render_check: optional` in development).
+- **A theme's capacities** (`capacities_for_theme`): a built-in theme's when the fonts and sizes are the same, else measured once and stored by fingerprint.
 
 ## Structured slots and presets
 
@@ -114,7 +136,7 @@ env -u VIRTUAL_ENV uv run pytest libs/naas-abi/naas_abi/apps/nexus/slides/theme
 python -m naas_abi.apps.nexus.slides.generate --check
 ```
 
-`generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both, with Chromium installed for the stress gallery.
+`generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both, with Chromium installed for the stress gallery and the render check (`tests/render_check_test.py`, `tests/sealed_render_test.py`, `adapters/secondary/chromium_pool_test.py`; `SLIDES_REQUIRE_CHROMIUM=1` makes them fail instead of skip).
 
 ## Theme (#2203)
 

@@ -58,6 +58,11 @@ dependencies = [
     # Checks a Slides deck graph against its SHACL structure shapes (level 2 of the
     # deck contract, docs/adr/20261222_nexus_slides_deck_contract.md).
     "pyshacl>=0.30,<1",
+    # Drives the headless Chromium the Slides render check measures every save in
+    # (level 3, docs/adr/20261223_nexus_slides_render_check.md), and the capacity
+    # measurement. The browser itself is the image's (docker/images/Dockerfile) or
+    # `playwright install chromium`.
+    "playwright>=1.49,<2",
     # The plural forms and the codes of the world's languages (CLDR, as the browser's
     # Intl): what a translated text of the web app is checked with (Nexus /api/languages).
     "babel>=2.12",

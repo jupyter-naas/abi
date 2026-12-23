@@ -1,0 +1,172 @@
+# Nexus Slides render check: level 3 on every save, sealed headless Chromium, SHACL render shapes
+
+- **Status:** Accepted
+- **Date:** 2026-12-23
+- **Issues:** epic #2201, #2205 (this check); #2206 calls it from the single write path
+- **Builds on:** `20261222_nexus_slides_deck_contract.md` (D4: three levels, one report),
+  `20261222_nexus_slides_base_layouts.md` (D3: one sealed render, D4: capacities measured in Chromium)
+
+## Context
+
+A deck can pass the schema (level 1) and the structure shapes (level 2) and still break once
+drawn: a long word, a font fallback, a picture too small for its box, a deploy's layout that
+puts a box over the footer. The epic decided that the render is measured on **every save**, that
+the check is **blocking** (a failing save is rejected with the report), that text over capacity is
+**refused, never shrunk**, and that slides are 16:9 at 1280×720. The content comes from people and
+agents, and the server renders it, so the render must reach nothing.
+
+## Decision
+
+### D1: what is measured, and the rules
+
+`render_check.js` runs once over the rendered deck (`render.py`) and returns facts, no threshold.
+`render_check.py` turns them into a measurement graph and the SHACL render shapes decide.
+
+| Rule | Measured on | Limit |
+|---|---|---|
+| `overflow` | every `data-fit` box (slot, agenda row, tab, structured item, field): how far its text reaches past its top or bottom, `scrollHeight - clientHeight` included | 0.5 px |
+| `clipped` | the same boxes: past a side, `scrollWidth - clientWidth` included (a word, a figure or a tab label wider than its box) | 0.5 px |
+| `font-floor` | the smallest computed font size of the text a box holds itself (chrome excluded: the footer may sit under the floor), in pt (px × 0.75) | the theme's `type_scale.floor_pt` |
+| `outside` | each slot's area (each item of a structured slot) against the body area `chrome.BODY` (x 48–1232, y 40–664); a backdrop picture is exempt | 0.5 px |
+| `overlap` | each pair of areas, slots, items and chrome pieces (footer, tab bar, logo, section number): the smaller side of their intersection | 0.5 px |
+| `image-resolution` | each picture of a slot (`.el-picture img`, vector pictures and logos aside): its pixels per CSS px it is shown at, along its more enlarged side | 1.0 |
+| `footer` | a slide whose layout has a footer (its role, the confidentiality mention, the logo): the footer is displayed inside the slide | shown |
+
+An inner fit box counts in its outer box by its own box: a field that overflows is reported once,
+as the field (`slide s5, slot steps, item 1: field text: …`). A tab's violation is reported once,
+on its section divider and the slot its label comes from (`tab_label`, else the title). Every
+violation is in the #2202 format with `level: "render"`, the measured value as `actual` and the
+limit, and a message that says what to do:
+`slide s4, slot body: text overflows its box by 18 px; shorten it or pick a roomier layout`.
+
+**Picture resolution at 1.0.** 1280×720 CSS px is the slide's own size, the PPTX's and the PDF's
+page (13.333 × 7.5 in at 96 dpi). Under one pixel per CSS px a picture is enlarged on the slide
+itself and blurs in every export. Above it is a matter of taste (a 1080p projector shows the slide
+at 1.5×), not a reason to refuse a save.
+
+### D2: shapes on the existing SHACL port
+
+The facts become RDF: one `pres:BoxMeasurement`, `AreaMeasurement`, `OverlapMeasurement`,
+`PictureMeasurement` or `FooterMeasurement` per fact, each `cco:is_a_measurement_of` its slide
+(`pres:RenderMeasurement` is a CCO measurement information content entity, in the presentation
+ontology). The render shapes (`generated/render_shapes.ttl`, written by `generate`) are SHACL Core:
+`sh:maxInclusive`, `sh:minInclusive`, `sh:hasValue`, and `sh:lessThanOrEquals` between the theme's
+floor and the measured size, both values of the graph, so one file serves every theme. They run on
+the same `ShaclEnginePort` (pyshacl) as the structure check: no second engine.
+
+### D3: sealed rendering
+
+- **Browser:** launched with Chromium's sandbox, none of the process's environment but what it
+  needs (`browser.ENV_KEYS`), a dead proxy (`127.0.0.1:9`, loopback included) and no background
+  networking.
+- **Context:** fresh per check, scripts off (`java_script_enabled=False`; Playwright's evaluation
+  still runs), service workers blocked, no downloads.
+- **Requests:** every one is aborted but the document itself, served by the route at
+  `https://slides.invalid/deck.html` (never `file://`, never the server's origin) with a
+  Content-Security-Policy that allows inline styles and `data:` pictures and fonts only. A
+  navigation away (a meta refresh, a frame) is answered with 204, so the page stays put.
+- **Proof:** `tests/sealed_render_test.py` shows a document that tries 31 ways to reach a canary
+  server (pictures, `srcset`, stylesheets, `@import`, `@font-face`, CSS `url()` and `image-set()`,
+  prefetch, preload, modulepreload, frames, objects, media, SVG, a base URL, a meta refresh,
+  scripts, fetch, XHR, WebSocket, beacons, a form) and a file: unsealed, the server is asked for
+  all of them; sealed, for none, no script runs and no file is read. A deck whose values carry
+  URLs (pictures through a careless resolver, links) reaches nothing either.
+
+**The sandbox.** It is on. Chromium cannot sandbox as root: a process running as root (the image
+today) runs it without, and logs it at start. On a host that forbids unprivileged user namespaces
+(Ubuntu 24.04's AppArmor default) Playwright's own Chromium cannot start sandboxed: the launch is
+refused with an error that names the ways out (a Chrome with its setuid sandbox, `SLIDES_CHROMIUM`;
+allowing user namespaces; `SLIDES_CHROMIUM_SANDBOX=0`), and Chromium is never started without the
+sandbox silently.
+
+### D4: a warm pool, and only what changed is measured
+
+- `ChromiumPool` (`adapters/secondary/chromium_pool.py`, `SealedBrowserPort`): two worker threads
+  (`SLIDES_RENDER_WORKERS`), each with its own Playwright and browser, launched once and kept warm.
+  A job gets a fresh sealed context. A browser that died is launched again and the job runs again,
+  once. The Nexus API starts the pool in the background at start and closes it at shutdown.
+- Each slide is keyed on a hash of its rendered `<section>`, the document's head (the theme's
+  custom properties, the element stylesheets) and the deck's section ids. The section holds
+  everything the render bakes in: the values, the layout's template, the slide number, the tab bar
+  and its active tab, the agenda's entries, the pictures as resolved. A key already measured is
+  read from a process cache (`RenderCache`); with `base` (the version the write starts from, which
+  passed this check when it was saved) a key of the base is not measured again. The slides to
+  measure are shown in one page, in one load.
+
+Measured on the development host (12 vCPU AMD EPYC, Chrome 159), a 20-slide deck with every slot at
+100 % of its capacity (`tests/render_support.latency_deck`), median of 15 runs:
+
+| Case | Time |
+|---|---|
+| Cold: pool launch and the first check of the deck | 1.1–1.2 s |
+| Warm, all 20 slides measured | 0.24–0.26 s (max 0.50 s) |
+| Warm, one slide changed since the base | 0.14–0.16 s |
+| Warm, every slide in the cache | 0.01 s |
+| Levels 1, 2 and 3 together, all slides measured | 1.6–1.7 s |
+
+The budget is about 3 s. Level 2 is the larger part of a full save on this deck (its structured
+slots carry a shape per field and preset).
+
+### D5: without Chromium, a save is refused
+
+A deployment that cannot run Chromium refuses every save that needs the render check with a 503
+that names the cause and the fix: a deck is never saved unchecked. For development only,
+`slides_render_check: optional` (`SLIDES_RENDER_CHECK=optional`) saves after levels 1 and 2 and
+logs the skip. `check_render` itself raises `BrowserUnavailable`; the agent tools of #2206 decide
+the same way.
+
+### D6: Chromium in the image, playwright at runtime
+
+- `docker/images/Dockerfile` installs Playwright's headless shell and its system libraries with
+  the playwright version `uv.lock` pins (`ARG PLAYWRIGHT_VERSION`, into `/ms-playwright`); a test
+  keeps the two equal. The venv's playwright drives the browser it was built for.
+- `playwright` moves from the workspace's dev group to the runtime dependencies of `naas-abi`, the
+  package the Nexus API runs from (the API's own `pyproject.toml` lists neither `naas-abi` nor
+  `pyshacl`). Its wheel is not in any published file, so `make check-package-size` is unchanged.
+- This supersedes "Playwright is a dev dependency" in the base layouts ADR (D4).
+
+### D7: a theme's capacities follow it
+
+Capacities depend on the layouts, the element stylesheets, the fonts and the type scale, never on
+colours or logos (`measurement_fingerprint`). `theme_capacities.capacities_for_theme`:
+
+1. a theme with a built-in theme's fonts and sizes reads that theme's committed files, when they
+   are not stale (most organizations: their colours and logos only);
+2. any other is looked up by `<layouts fingerprint>-<measurement fingerprint>` in a store, so a
+   branding change of fonts or sizes is a new key and a stale entry is never read;
+3. a miss is measured in the pool (`measure_capacities`, about 1 s, 3 s cold) and stored.
+
+The store is `storage/slides/capacities/` on the API's disk (`DirectoryCapacityStore`), not the
+workspace's repository, drive or a table: a measurement is derived data, the same for every
+workspace with the same fonts, recomputed in a second. In git it would be a commit per branding
+change in each workspace's history; in the drive, a copy per workspace under its quotas and rules;
+in a table, a migration for a cache. A replica without the file measures once. Without a browser,
+the specs' capacities apply (the smallest measured on the built-in themes) and the render check
+still refuses what overflows. The Nexus API builds levels 1 to 3 on these capacities
+(`services/slides/deck_check.py`).
+
+### D8: where it runs today
+
+- `POST /api/slides/projects/{slug}/apply-template`, which rewrites `deck.json` on a new theme,
+  checks levels 1 to 3 first: 422 with `{"message", "report"}`, 503 without Chromium, nothing
+  committed.
+- `POST /projects` is not checked yet: its cover takes the deck's title, which the request allows
+  up to 120 characters and the cover holds 41. #2206 settles it with the write path.
+- `PUT /projects/{slug}/deck` saves the editor's `deck.html`, not `deck.json`: nothing to check
+  until #2207 moves the editor to `deck.json`. Legacy `deck.html` decks are never checked.
+
+## Consequences
+
+- A save can now fail on the render alone; the report says which slide, slot, item and value.
+- The API process keeps two headless Chromium browsers running from its start.
+- A deploy's own layouts (`slides_template_sources`) are held to the same body area and overlap
+  rules at every save.
+- The image grows by Playwright's headless shell and its libraries.
+- Open: the pictures are rendered as `deck_files` renders them today (`sealed_assets`: drive
+  images are empty tiles), so `image-resolution` fires only once #2206 resolves drive images to
+  `data:` URIs; the image runs the API as root, hence without the sandbox, until it runs as a user.
+- Tests: `slides/render_check_test.py` (no browser), `slides/tests/render_check_test.py` (a fixture
+  per rule under `tests/fixtures/render/`, the stress gallery clean on both themes, the latency
+  budget), `slides/tests/sealed_render_test.py`, `slides/adapters/secondary/chromium_pool_test.py`,
+  `slides/theme_capacities_test.py`, the API's `services/slides/deck_check_test.py`,
+  `tests/unit/test_slides_chromium_image.py`.
