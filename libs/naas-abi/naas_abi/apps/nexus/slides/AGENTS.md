@@ -96,10 +96,43 @@ python -m naas_abi.apps.nexus.slides.gallery --out <dir>                    # ca
 
 ```bash
 env -u VIRTUAL_ENV uv run pytest --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/slides libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
+# the theme alone
+env -u VIRTUAL_ENV uv run pytest libs/naas-abi/naas_abi/apps/nexus/slides/theme
 python -m naas_abi.apps.nexus.slides.generate --check
 ```
 
 `generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both, with Chromium installed for the stress gallery.
+
+## Theme (#2203)
+
+`theme/` is a deck's theme: `theme.json` (version 1), derived from the organization's branding, the single source of the HTML render's CSS variables and of the PPTX's `theme1.xml`. Decision: [docs/adr/20261222_nexus_slides_theme.md](../../../../../../docs/adr/20261222_nexus_slides_theme.md).
+
+| File | What it holds |
+|---|---|
+| `theme/model.py` | `Theme` (`palette`, `fonts`, `logos`, `type_scale`), `load_theme`, `default_theme` |
+| `theme/default.json` | The built-in neutral theme, id `default` |
+| `theme/derive.py` | `Brand` (the branding fields, a workspace's overrides applied) and `theme_from_brand` |
+| `theme/color.py`, `theme/roles.py` | WCAG contrast; `resolve_roles`: what may be drawn where (text 4.5:1, large text and graphics 3:1, fallback to ink or background) |
+| `theme/fonts.py` | Office fonts, their metric-compatible stacks (`font_stack`), `HEADING_FONT_REF` / `BODY_FONT_REF` (`+mj-lt`, `+mn-lt`) |
+| `theme/css.py` | `to_css_variables(theme)`: the `--slide-*` custom properties, the only values layouts and elements read |
+| `theme/ooxml.py` | `to_theme1_xml(theme)` (colour scheme, major and minor fonts, a flat format scheme) and `color_map` (the master's `p:clrMap`) |
+| `theme/fingerprint.py` | `theme_fingerprint`, `measurement_fingerprint`, `capacities_stale`: the re-measurement hook |
+
+```python
+from naas_abi.apps.nexus.slides.theme import (
+    Brand, theme_from_brand, to_css_variables, to_theme1_xml, measurement_fingerprint,
+)
+
+theme = theme_from_brand(Brand(primary_color="#171c8f"), id="org-1", name="Acme")
+css = to_css_variables(theme)   # ":root { --slide-ink: #1d1d1f; ... }"
+xml = to_theme1_xml(theme)      # bytes of ppt/theme/theme1.xml
+```
+
+- **CSS variables**: `--slide-ink`, `--slide-ink-muted`, `--slide-background`, `--slide-surface`, `--slide-accent-1`…`6`, `--slide-on-accent-1`…`6`, `--slide-accent-text`, `--slide-link`, `--slide-font-heading`, `--slide-font-body`, `--slide-size-title`, `-lead`, `-body`, `-body-min`, `-caption`, `-footer`, `-floor` (pt), `--slide-line-title`, `--slide-line-body` (unitless).
+- **Contrast**: the palette keeps the brand's colours as chosen; `resolve_roles` decides their use. `#22c55e` (2.28:1 on white) is a fill behind the ink, never text; `--slide-accent-text` is accent 1 only when it reads (4.5:1), else the ink.
+- **Fonts**: office fonts only (PowerPoint has them); the HTML stack adds faces with the same metrics (Arial: Liberation Sans, Arimo). PPTX runs name no font and inherit `+mj-lt` / `+mn-lt`.
+- **Re-measurement**: capacities depend on the fonts and the type scale only. A measurement records `"fingerprint": measurement_fingerprint(theme)` in `capacities/<theme>.json`; `capacities_stale(theme, measured)` says to measure again. Nothing is pushed: the theme is derived on every read, so a branding save is seen at the next one.
+- **A workspace's theme** (API): `app/services/slides/theme.py` (`workspace_theme`, `resolve_workspace_theme`), `GET /api/slides/theme?workspace_id=` (ETag: `theme_fingerprint`), `GET /api/organizations/{id}/slides-theme` (the organization's, for Branding settings).
 
 ## How to add a layout
 
