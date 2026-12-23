@@ -18,9 +18,11 @@ import {
   duplicateSlideOf,
   fillRequired,
   indexLayouts,
+  layoutMoves,
   needsPicture,
   reportMarks,
   slotEditState,
+  slotLabel,
   unplacedViolations,
   valueSummary,
   type StarterWords,
@@ -203,6 +205,8 @@ describe('new slides and layout changes', () => {
   it("applies the server's mapping of a layout change and says what is dropped", () => {
     const slide = { id: 's9', layout: 'one-column', slots: { title: 'Revenue', body: 'Up **12 %**', source: 'Finance' } };
     expect(changedSlots(slide, { moved: { body: 'left' }, dropped: ['source'] })).toEqual({ title: 'Revenue', left: 'Up **12 %**' });
+    expect(layoutMoves(slide, { moved: { body: 'left' }, dropped: ['source'] })).toEqual(['Title → title', 'Body → left']);
+    expect(slotLabel('left_body')).toBe('Left body');
     expect(valueSummary('Up **12 %** in [every region](https://example.org)')).toBe('Up 12 % in every region');
     expect(valueSummary({ src: 'operations/slides/x/assets/a.png', alt: 'The team' })).toBe('The team');
   });

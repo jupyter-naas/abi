@@ -185,6 +185,23 @@ export function changedSlots(slide: DeckSlide, change: LayoutChange): Record<str
   return out;
 }
 
+/** A slot's name in words: `left_body` -> "Left body". */
+export function slotLabel(name: string): string {
+  const words = name.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
+}
+
+/**
+ * Where each value of the slide goes on the new layout, in words: "Title → title",
+ * "Body → left" (the server's mapping: a slot of the same name unless `moved` says another).
+ */
+export function layoutMoves(slide: DeckSlide, change: LayoutChange): string[] {
+  const dropped = new Set(change.dropped);
+  return Object.keys(slide.slots)
+    .filter((name) => !dropped.has(name))
+    .map((name) => `${slotLabel(name)} → ${slotLabel(change.moved[name] ?? name).toLowerCase()}`);
+}
+
 /** What a reader sees of a value, short: the dropped ones of a layout change say what is lost. */
 export function valueSummary(value: unknown, limit = 60): string {
   let text = '';

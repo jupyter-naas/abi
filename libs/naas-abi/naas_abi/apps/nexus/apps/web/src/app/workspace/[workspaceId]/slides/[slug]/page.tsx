@@ -29,6 +29,7 @@ import {
   duplicateSlideOf,
   fillRequired,
   indexLayouts,
+  layoutMoves,
   needsPicture,
   newItem,
   reportMarks,
@@ -715,7 +716,10 @@ export default function SlidesEditorPage() {
     const slide = documentRef.current?.slides[currentIndex];
     const change = await previewLayoutChange(workspaceId, slug, currentIndex, layout.id);
     changeRef.current = { layout: layout.id, change };
-    return { dropped: change.dropped.map((name) => valueSummary(slide?.slots[name])).filter(Boolean) };
+    return {
+      moves: slide ? layoutMoves(slide, change) : [],
+      dropped: change.dropped.map((name) => valueSummary(slide?.slots[name])).filter(Boolean),
+    };
   };
 
   // The server's mapping (`change_layout`), then the slide's required values filled, through the

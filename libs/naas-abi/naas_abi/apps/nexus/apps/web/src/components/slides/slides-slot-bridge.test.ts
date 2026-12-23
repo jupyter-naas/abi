@@ -116,6 +116,12 @@ describe('the slot bridge', () => {
     title.dispatchEvent(new window.Event('input', { bubbles: true }));
     expect(counter()?.textContent).toBe('52 / 41');
     expect(counter()?.hasAttribute('data-over')).toBe(true);
+    // Over its capacity, the box is drawn so as to cover nothing around it.
+    const box = document.querySelector('[data-slot="title"]');
+    expect(box?.hasAttribute('data-nexus-over')).toBe(true);
+    title.innerHTML = 'Fits';
+    title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(box?.hasAttribute('data-nexus-over')).toBe(false);
     title.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
     expect(counter()).toBeNull();
   });

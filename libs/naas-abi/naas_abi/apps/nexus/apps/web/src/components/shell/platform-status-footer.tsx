@@ -223,53 +223,58 @@ export function PlatformStatusFooter() {
             branch ? <GitBranch size={11} className="shrink-0 opacity-70" /> : undefined
           }
         />
-        <span className="text-border/80" aria-hidden>
-          /
-        </span>
-        <span
-          className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
-          title={
-            coderUiUrl
-              ? t('codeWorkspaceOpen', { url: coderUiUrl })
-              : t('codeWorkspaceTitle')
-          }
-        >
-          {coderName ? (
-            <span
-              className={cn(
-                'inline-block h-1.5 w-1.5 shrink-0 rounded-sm',
-                statusDotClass(coderStatus || 'idle'),
-              )}
-              aria-hidden
-            />
-          ) : null}
-          <span className="shrink-0 text-muted-foreground/70">{t('codeWorkspace')}</span>
-          {coderName && coderUiUrl ? (
-            <a
-              href={coderUiUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(
-                'inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate',
-                'font-mono font-medium text-foreground/90 underline-offset-2',
-                'hover:text-foreground hover:underline',
-              )}
-              title={t('openInCoder', { url: coderUiUrl })}
-            >
-              <span className="truncate">{codeWorkspaceValue}</span>
-              <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
-            </a>
-          ) : (
-            <span
-              className={cn(
-                'truncate font-mono',
-                coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',
-              )}
-            >
-              {codeWorkspaceValue}
+        {/* A deck has no Coder workspace (#2209): its repository is the one copy. */}
+        {!isSlides ? (
+          <>
+            <span className="text-border/80" aria-hidden>
+              /
             </span>
-          )}
-        </span>
+            <span
+              className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
+              title={
+                coderUiUrl
+                  ? t('codeWorkspaceOpen', { url: coderUiUrl })
+                  : t('codeWorkspaceTitle')
+              }
+            >
+              {coderName ? (
+                <span
+                  className={cn(
+                    'inline-block h-1.5 w-1.5 shrink-0 rounded-sm',
+                    statusDotClass(coderStatus || 'idle'),
+                  )}
+                  aria-hidden
+                />
+              ) : null}
+              <span className="shrink-0 text-muted-foreground/70">{t('codeWorkspace')}</span>
+              {coderName && coderUiUrl ? (
+                <a
+                  href={coderUiUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    'inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate',
+                    'font-mono font-medium text-foreground/90 underline-offset-2',
+                    'hover:text-foreground hover:underline',
+                  )}
+                  title={t('openInCoder', { url: coderUiUrl })}
+                >
+                  <span className="truncate">{codeWorkspaceValue}</span>
+                  <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
+                </a>
+              ) : (
+                <span
+                  className={cn(
+                    'truncate font-mono',
+                    coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',
+                  )}
+                >
+                  {codeWorkspaceValue}
+                </span>
+              )}
+            </span>
+          </>
+        ) : null}
         {dirtyState !== null ? (
           <>
             <span className="text-border/80" aria-hidden>

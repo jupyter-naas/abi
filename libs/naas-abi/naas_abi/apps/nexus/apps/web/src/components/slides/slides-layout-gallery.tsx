@@ -54,7 +54,7 @@ export function useLayoutName(): (layout: Pick<LayoutEntry, 'id' | 'name'>) => s
 }
 
 /** What a layout change keeps and drops, for the gallery's footer. */
-export type LayoutChangePreview = { dropped: string[] };
+export type LayoutChangePreview = { moves: string[]; dropped: string[] };
 
 /**
  * Insert = a gallery of the deck's layouts, drawn from the real render: one sample slide per
@@ -128,13 +128,22 @@ export function SlidesLayoutGallery({
             </span>
           ) : previewError ? (
             <span className="text-destructive">{text(previewError)}</span>
-          ) : preview && preview.dropped.length ? (
-            <span className="text-foreground">
-              {t('dropped', { count: preview.dropped.length })}{' '}
-              <span className="text-muted-foreground">{preview.dropped.map((v) => `“${v}”`).join(', ')}</span>
-            </span>
           ) : preview ? (
-            t('kept')
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {preview.moves.length ? (
+                <span className="truncate" title={preview.moves.join(' · ')}>
+                  {preview.moves.join(' · ')}
+                </span>
+              ) : null}
+              {preview.dropped.length ? (
+                <span className="truncate text-foreground">
+                  {t('dropped', { count: preview.dropped.length })}{' '}
+                  <span className="text-muted-foreground">{preview.dropped.map((v) => `“${v}”`).join(', ')}</span>
+                </span>
+              ) : (
+                <span>{t('kept')}</span>
+              )}
+            </div>
           ) : null}
         </div>
         <Button variant="ghost" size="sm" onClick={onClose}>

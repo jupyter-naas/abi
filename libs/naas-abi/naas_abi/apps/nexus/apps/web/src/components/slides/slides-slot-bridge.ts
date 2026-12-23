@@ -111,10 +111,25 @@ export const SLIDES_SLOT_EDIT_CSS = `
   .nexus-slot-counter[data-over] { color: rgb(185, 28, 28); }
   [data-nexus-violation] { outline: 2px solid rgba(220, 38, 38, 0.85) !important; outline-offset: 4px; }
   section.slide[data-nexus-violation] { outline-offset: -2px; }
+  /* One small, calm line, placed where it covers nothing (showReport); all of it on hover. */
   .nexus-violation-note {
-    position: absolute; z-index: 21; pointer-events: none; box-sizing: border-box;
-    font: 500 24px/1.35 system-ui, sans-serif; color: rgb(153, 27, 27);
-    background: rgb(254, 242, 242); border-left: 4px solid rgb(220, 38, 38); padding: 8px 12px;
+    position: absolute; z-index: 21; box-sizing: border-box;
+    font: 500 20px/1.3 system-ui, sans-serif; color: rgb(153, 27, 27);
+    background: rgb(254, 242, 242); border-left: 3px solid rgb(220, 38, 38); padding: 4px 10px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* A value over its capacity is not drawn over its neighbours: its start in its box, the rest
+     faded out; all of it, on the slide's background, while it is typed in. */
+  html.nexus-slot-edit [data-nexus-over] {
+    justify-content: flex-start !important;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  }
+  html.nexus-slot-edit [data-nexus-over]:focus-within {
+    overflow: visible !important; z-index: 30; -webkit-mask-image: none; mask-image: none;
+  }
+  html.nexus-slot-edit [data-nexus-over]:focus-within [data-fill] {
+    background: var(--slide-background, #fff); box-shadow: 0 0 0 8px var(--slide-background, #fff);
   }
 `;
 
@@ -278,8 +293,17 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
     if (counter.parentNode !== slide) slide.appendChild(counter);
     counter.textContent = count + ' / ' + capacity;
     if (count > capacity) counter.setAttribute('data-over', ''); else counter.removeAttribute('data-over');
+    markOver(fill, target);
     var spot = place(counter, box, 6);
     counter.style.left = Math.max(0, spot.at.right - spot.origin.left - counter.offsetWidth) + 'px';
+  }
+  // A box whose value is over its capacity (data-nexus-over), drawn so as to cover nothing.
+  function markOver(fill, target) {
+    var capacity = capacityOf(target);
+    var box = boxOf(fill, target);
+    if (!box) return;
+    if (capacity && countOf(fill, target) > capacity) box.setAttribute('data-nexus-over', '');
+    else box.removeAttribute('data-nexus-over');
   }
   function hideCounter() { if (counter && counter.parentNode) counter.parentNode.removeChild(counter); }
 
@@ -332,10 +356,11 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
         fill.setAttribute('spellcheck', 'true');
         fill.setAttribute('data-nexus-slot', '');
         fill.setAttribute('data-nexus-placeholder', placeholderOf(fill));
-        if (!fill.hasAttribute('data-nexus-last')) {
-          var target = targetOf(fill);
-          if (target) fill.setAttribute('data-nexus-last', JSON.stringify(valueOf(fill, target)));
+        var target = targetOf(fill);
+        if (target && !fill.hasAttribute('data-nexus-last')) {
+          fill.setAttribute('data-nexus-last', JSON.stringify(valueOf(fill, target)));
         }
+        if (target) markOver(fill, target);
       } else {
         fill.removeAttribute('contenteditable');
         fill.removeAttribute('data-nexus-slot');
@@ -356,6 +381,36 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
   }
 
   // --- the inline report -------------------------------------------------------------------
+  function rectIn(el, origin) {
+    var r = el.getBoundingClientRect();
+    return { l: r.left - origin.left, t: r.top - origin.top, r: r.right - origin.left, b: r.bottom - origin.top };
+  }
+  // Under the box when that covers nothing, else above it, else inside its bottom edge.
+  function placeNote(note, box, slide) {
+    var origin = slide.getBoundingClientRect();
+    var at = rectIn(box, origin);
+    var others = Array.prototype.filter.call(
+      slide.querySelectorAll('[data-slot]:not([data-empty]), [data-item], [data-chrome]'),
+      function (el) { return el !== box && !el.contains(box) && !box.contains(el); }
+    ).map(function (el) { return rectIn(el, origin); });
+    note.style.maxWidth = Math.min(origin.width - at.l - 8, Math.max(320, at.r - at.l)) + 'px';
+    note.style.left = Math.max(0, at.l) + 'px';
+    var h = note.offsetHeight;
+    var w = note.offsetWidth;
+    var free = function (top) {
+      if (top < 0 || top + h > origin.height) return false;
+      var spot = { l: at.l, r: at.l + w, t: top, b: top + h };
+      return !others.some(function (o) { return spot.l < o.r && spot.r > o.l && spot.t < o.b && spot.b > o.t; });
+    };
+    var below = at.b + 6;
+    var above = at.t - h - 6;
+    if (free(below)) { note.style.top = below + 'px'; return; }
+    if (free(above)) { note.style.top = above + 'px'; return; }
+    note.style.left = Math.max(0, at.l + 4) + 'px';
+    note.style.maxWidth = Math.max(120, at.r - at.l - 8) + 'px';
+    note.style.top = Math.max(0, at.b - h - 4) + 'px';
+  }
+
   function showReport() {
     Array.prototype.forEach.call(document.querySelectorAll('.nexus-violation-note'), function (n) { n.parentNode.removeChild(n); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-nexus-violation]'), function (n) { n.removeAttribute('data-nexus-violation'); });
@@ -382,20 +437,16 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
       var note = document.createElement('div');
       note.className = 'nexus-violation-note';
       note.setAttribute('role', 'note');
-      note.textContent = entry.messages.join('\\n');
-      note.style.whiteSpace = 'pre-line';
+      note.textContent = entry.messages.join(' · ');
+      note.title = entry.messages.join('\\n');
       entry.slide.appendChild(note);
       if (entry.box === entry.slide) {
         note.style.left = '48px';
-        note.style.top = '48px';
-        note.style.maxWidth = '640px';
+        note.style.top = '8px';
+        note.style.maxWidth = '1184px';
         return;
       }
-      var spot = place(note, entry.box, 8);
-      note.style.maxWidth = Math.max(240, spot.at.width) + 'px';
-      if (spot.at.bottom - spot.origin.top + 8 + note.offsetHeight > spot.origin.height) {
-        note.style.top = Math.max(0, spot.at.top - spot.origin.top - note.offsetHeight - 8) + 'px';
-      }
+      placeNote(note, entry.box, entry.slide);
     });
   }
 
