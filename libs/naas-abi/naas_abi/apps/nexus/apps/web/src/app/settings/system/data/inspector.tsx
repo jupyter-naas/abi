@@ -314,7 +314,7 @@ export function Inspector({
                 <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <div className="data-inspector-heading">
-                <h3 className="data-inspector-title" title={detail.entry.name}>
+                <h3 dir="auto" className="data-inspector-title" title={detail.entry.name}>
                   {text(view.title?.(detail.entry)) || detail.entry.name}
                 </h3>
                 {detail.entry.id !== detail.entry.name ? (

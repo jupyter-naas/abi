@@ -184,14 +184,14 @@ function SpanRow({
           <span className="trace-caret-space" />
         )}
         <span className="trace-service-dot" style={{ backgroundColor: color }} aria-hidden="true" />
-        <span className="trace-service" title={span.service}>
+        <span className="trace-service" dir="ltr" title={span.service}>
           {shortService(span.service)}
         </span>
-        <span className="trace-name" title={span.name}>
+        <span className="trace-name" dir="ltr" title={span.name}>
           {span.name}
         </span>
         {error && <AlertCircle size={12} className="trace-error-icon" aria-label={tc('error')} />}
-        {collapsed && row.children > 0 && <span className="trace-hidden-count">+{row.children}</span>}
+        {collapsed && row.children > 0 && <span className="trace-hidden-count" dir="ltr">+{row.children}</span>}
       </span>
       <span className="trace-lane" dir="ltr">
         <span
@@ -291,11 +291,11 @@ function GroupRow({
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>
         <span className="trace-service-dot" style={{ backgroundColor: color }} aria-hidden="true" />
-        <span className="trace-service" title={group.service}>
+        <span className="trace-service" dir="ltr" title={group.service}>
           {shortService(group.service)}
         </span>
-        <span className="trace-name">{group.name}</span>
-        <span className="trace-group-count">{group.spans.length}×</span>
+        <span className="trace-name" dir="ltr">{group.name}</span>
+        <span className="trace-group-count" dir="ltr">{group.spans.length}×</span>
         {group.errors > 0 && (
           <span className="trace-group-errors">
             <AlertCircle size={11} aria-hidden="true" /> {group.errors}

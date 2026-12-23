@@ -8,6 +8,9 @@
 }
 
 .data-document-ns-lead {
+  direction: ltr;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
@@ -17,6 +20,9 @@
 }
 
 .data-document-ns-context {
+  direction: ltr;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-caption);

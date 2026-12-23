@@ -54,6 +54,8 @@
 
 .data-models-description {
   margin: 0;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--muted-foreground-hex);

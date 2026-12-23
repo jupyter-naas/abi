@@ -714,6 +714,8 @@
 
 .data-inspector-title {
   margin: 0;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);

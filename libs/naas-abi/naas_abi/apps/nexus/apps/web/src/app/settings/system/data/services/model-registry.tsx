@@ -164,7 +164,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
           <DefaultBadges value={a.default} />
         </span>
       </header>
-      {description && <p className="data-models-description">{description}</p>}
+      {description && <p className="data-models-description" dir="auto">{description}</p>}
       <div className="data-models-tiles">
         {embedding ? (
           <Tile label={t('dimensions')} value={a.dimensions ? formatCount(Number(a.dimensions)) : '—'} />

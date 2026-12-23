@@ -72,7 +72,7 @@ function ResultRow({ trace, longest, onOpen }: { trace: TraceSummary; longest: n
         <p className="trace-result-title">
           <span className="trace-service-dot" style={{ backgroundColor: serviceColor(trace.root.service) }} aria-hidden="true" />
           <span className="trace-result-service">{trace.root.service}</span>
-          <span className="trace-result-name">{trace.root.name}</span>
+          <span className="trace-result-name" dir="ltr">{trace.root.name}</span>
           {trace.errors > 0 && (
             <Badge variant="destructive">
               {t('errorCount', { count: trace.errors })}
