@@ -14,8 +14,9 @@ theme, before ``deck.json`` is committed.
   saved unchecked. ``slides_render_check: optional`` (``SLIDES_RENDER_CHECK``), for
   development only, checks levels 1 and 2 and logs the skip.
 
-The pictures are rendered as ``deck_files`` renders them (``sealed_assets``: drive
-images are empty tiles until the write path resolves them, #2206).
+The pictures are rendered as the caller resolves them (``assets``: a drive path to a
+``data:`` URI, ``drive_assets.deck_assets``), so a picture too small for its box is
+refused (``image-resolution``); without a resolver they are empty tiles.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.templates import SlidesTem
 from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
 from naas_abi.apps.nexus.slides.contract import DeckContract
 from naas_abi.apps.nexus.slides.port import SealedBrowserPort
-from naas_abi.apps.nexus.slides.render import layout_catalog
+from naas_abi.apps.nexus.slides.render import AssetResolver, layout_catalog, sealed_assets
 from naas_abi.apps.nexus.slides.render_check import RenderCheck
 from naas_abi.apps.nexus.slides.report import Report
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
@@ -115,19 +116,28 @@ def check_deck(
     *,
     browser: SealedBrowserPort,
     base: Mapping[str, Any] | None = None,
+    assets: AssetResolver = sealed_assets,
 ) -> Report:
-    """Levels 1 to 3 of ``document`` on the template's theme and layouts. Raises
-    ``BrowserUnavailable`` when the render cannot be measured and the check is
-    required."""
+    """Levels 1 to 3 of ``document`` on the template's theme and layouts (its own
+    first), its pictures as ``assets`` resolves them. Raises ``BrowserUnavailable``
+    when the render cannot be measured and the check is required."""
     dirs = layout_dirs(template)
     contract = deck_contract(template.theme, dirs, browser)
+    report = contract.check_schema(document)
+    if report.ok:
+        report = contract.check_structure(document)
+    if not report.ok:
+        return report
+    render = RenderCheck(
+        template.theme, browser=browser, engine=contract.engine, layout_dirs=dirs, assets=assets
+    )
     try:
-        return contract.validate(document, base=base)
+        return render.check(document, base=base)
     except BrowserUnavailable as error:
         if settings.slides_render_check != "optional":
             raise
         logger.warning("Slides render check skipped (slides_render_check: optional): %s", error)
-        return DeckContract(contract.catalog, contract.capacities).validate(document)
+        return report
 
 
 async def require_valid_deck(
@@ -136,12 +146,18 @@ async def require_valid_deck(
     template: SlidesTemplate,
     *,
     base: Mapping[str, Any] | None = None,
+    assets: AssetResolver = sealed_assets,
 ) -> None:
     """Raise 422 with the report when ``document`` fails the contract, 503 when its
     render cannot be checked."""
     try:
         report = await run_in_threadpool(
-            check_deck, document, template, browser=slides_browser(request), base=base
+            check_deck,
+            document,
+            template,
+            browser=slides_browser(request),
+            base=base,
+            assets=assets,
         )
     except BrowserUnavailable as error:
         raise HTTPException(

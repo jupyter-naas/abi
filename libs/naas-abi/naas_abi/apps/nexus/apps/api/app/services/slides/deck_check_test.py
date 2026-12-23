@@ -1,7 +1,8 @@
-"""A Slides route that rewrites ``deck.json`` (apply-template) checks the deck first
-(#2205): schema, structure and render, on its new theme. A failing save is refused
-with the report (422) and nothing is committed; without Chromium it is refused with a
-503, unless ``slides_render_check`` is ``optional`` (development)."""
+"""Every Slides route that writes ``deck.json`` checks the deck first (#2205, #2206):
+schema, structure and render, on its theme, only the slides that changed since the
+version the write starts from measured again. A failing save is refused with the
+report (422) and nothing is committed; without Chromium it is refused with a 503,
+unless ``slides_render_check`` is ``optional`` (development)."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.adapters.primary import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.factory import slides_decks
 from naas_abi.apps.nexus.slides.port import SealedBrowserPort
+from naas_abi.apps.nexus.slides.render_check import DEFAULT_CACHE
 from naas_abi.apps.nexus.slides.testing import CleanBrowser, MissingBrowser
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
@@ -68,11 +70,16 @@ def _client(browser: SealedBrowserPort | None = None) -> tuple[TestClient, Sourc
 
 
 def _deck(client: TestClient, source_control: SourceControlService, title: str = "") -> None:
-    """A deck ``q3``; with ``title``, its cover holds it (written as the agent would)."""
+    """A deck ``q3``, made on a clean render; with ``title``, its cover holds it
+    (written under the checks, as a deck saved before them could be)."""
+    browser = getattr(client.app.state, "slides_browser", None)
+    client.app.state.slides_browser = CleanBrowser()
     created = client.post(
         "/slides/projects",
         json={"workspace_id": "ws-check", "title": "Quarterly review", "slug": "q3"},
     )
+    client.app.state.slides_browser = browser
+    DEFAULT_CACHE.clear()
     assert created.status_code == 200, created.text
     if title:
         decks = slides_decks(source_control, "ws-check", created.json()["repo_id"])
@@ -94,18 +101,58 @@ def _apply(client: TestClient) -> Any:
     )
 
 
+def _retitle(client: TestClient, title: str) -> Any:
+    read = client.get("/slides/projects/q3/document", params={"workspace_id": "ws-check"})
+    document = read.json()["document"]
+    document["slides"][0]["slots"]["title"] = title
+    return client.put(
+        "/slides/projects/q3/document",
+        json={"workspace_id": "ws-check", "document": document, "base": read.json()["commit_sha"]},
+    )
+
+
 def _commits(client: TestClient) -> int:
     history = client.get("/slides/projects/q3/history", params={"workspace_id": "ws-check"})
     return len(history.json())
 
 
-def test_apply_template_checks_the_deck_on_its_theme() -> None:
+def test_a_new_deck_is_checked_before_its_one_commit() -> None:
+    """The cover holds the deck's title: a title the cover cannot hold is refused with
+    the report, and no deck is made."""
+    browser = CleanBrowser()
+    client, _ = _client(browser)
+    long = client.post(
+        "/slides/projects",
+        json={
+            "workspace_id": "ws-check",
+            "title": "A title far too long for the cover of a deck, as a sentence",
+            "slug": "long",
+        },
+    )
+    assert long.status_code == 422, long.text
+    assert [
+        (v["rule"], v["slide"], v["slot"], v["limit"])
+        for v in long.json()["detail"]["report"]["violations"]
+    ] == [("capacity", "s1", "title", 41)]
+    assert client.get("/slides/projects", params={"workspace_id": "ws-check"}).json() == []
+    made = client.post(
+        "/slides/projects", json={"workspace_id": "ws-check", "title": "Q3", "slug": "q3"}
+    )
+    assert made.status_code == 200, made.text
+    assert len(browser.documents) == 1 and 'data-layout="cover"' in browser.documents[0]
+    assert _commits(client) == 1
+
+
+def test_a_save_measures_only_the_slides_that_changed() -> None:
     browser = CleanBrowser()
     client, source_control = _client(browser)
     _deck(client, source_control)
+    # Same theme: nothing renders differently since the version saved.
     assert _apply(client).status_code == 200
+    assert browser.documents == []
+    assert _retitle(client, "Q3 in review").status_code == 200
     (document,) = browser.documents
-    assert 'data-slides-theme="default"' in document and "Quarterly review" in document
+    assert 'data-slides-theme="default"' in document and "Q3 in review" in document
 
 
 def test_a_title_over_capacity_is_refused_with_the_report() -> None:
@@ -127,7 +174,7 @@ def test_a_render_that_fails_is_refused_with_the_report() -> None:
     client, source_control = _client(Overflowing())
     _deck(client, source_control)
     before = _commits(client)
-    response = _apply(client)
+    response = _retitle(client, "Q3 in review")
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["report"]["violations"] == [
         {
@@ -150,16 +197,20 @@ def test_without_chromium_a_save_is_refused(monkeypatch) -> None:
     client, source_control = _client(MissingBrowser())
     _deck(client, source_control)
     before = _commits(client)
-    response = _apply(client)
+    response = _retitle(client, "Q3 in review")
     assert response.status_code == 503, response.text
     assert "headless Chromium" in response.json()["detail"]
     assert "SLIDES_RENDER_CHECK=optional" in response.json()["detail"]
     assert _commits(client) == before
+    created = client.post(
+        "/slides/projects", json={"workspace_id": "ws-check", "title": "Q4", "slug": "q4"}
+    )
+    assert created.status_code == 503, created.text
 
 
 def test_optional_saves_after_the_schema_and_structure_checks(monkeypatch, caplog) -> None:
     monkeypatch.setattr(deck_check.settings, "slides_render_check", "optional")
     client, source_control = _client(MissingBrowser())
     _deck(client, source_control)
-    assert _apply(client).status_code == 200
+    assert _retitle(client, "Q3 in review").status_code == 200
     assert "render check skipped" in caplog.text

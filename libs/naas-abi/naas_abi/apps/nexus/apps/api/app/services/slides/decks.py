@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -69,6 +70,45 @@ class DeckReadOnlyError(DeckError):
 
 class DeckDocumentError(DeckError):
     """``deck.json`` is not a JSON object."""
+
+
+class DeckConflictError(DeckError):
+    """The deck moved on since the version the write starts from (``base``): the
+    write is refused, never merged. ``current`` is the deck's head now."""
+
+    def __init__(self, slug: str, base: str, current: str | None) -> None:
+        super().__init__(
+            f"{slug} changed since version {base[:12]}: read it again "
+            f"(now {str(current or '')[:12]}) and redo the change on it."
+        )
+        self.base = base
+        self.current = current
+
+
+# One writer at a time per deck branch in this process: the head is compared and the
+# commit made under it, so two writes from the same base cannot both land.
+_WRITE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_WRITE_LOCKS_GUARD = threading.Lock()
+
+
+def _write_lock(repo_id: str | None, branch: str) -> threading.Lock:
+    with _WRITE_LOCKS_GUARD:
+        return _WRITE_LOCKS.setdefault((repo_id or "", branch), threading.Lock())
+
+
+def document_bytes(document: dict[str, Any]) -> bytes:
+    """``deck.json`` as committed."""
+    return (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _document(data: bytes) -> dict[str, Any]:
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DeckDocumentError("deck.json is not valid JSON") from exc
+    if not isinstance(document, dict):
+        raise DeckDocumentError("deck.json is not a JSON object")
+    return document
 
 
 def workspace_segment(workspace_id: str) -> str:
@@ -266,16 +306,24 @@ class SlidesDecks:
         author: ProjectAuthor,
         deletes: list[str] | None = None,
         meta: dict[str, Any] | None = None,
+        base: str | None = None,
     ) -> str:
+        """One commit on the deck's branch. With ``base``, only when the deck's head is
+        still ``base`` (the version the caller read): else ``DeckConflictError``."""
         repository = self._writable(deck)
-        sha = repository.commit(
-            deck.key,
-            writes=writes,
-            deletes=list(deletes or []),
-            meta=meta,
-            message=message,
-            author=author,
-        )
+        with _write_lock(deck.repo_id, deck.branch):
+            if base is not None:
+                current = repository.head(deck.key)
+                if current != base:
+                    raise DeckConflictError(deck.slug, base, current)
+            sha = repository.commit(
+                deck.key,
+                writes=writes,
+                deletes=list(deletes or []),
+                meta=meta,
+                message=message,
+                author=author,
+            )
         deck.head = sha
         if meta is not None:
             deck.meta = dict(meta)
@@ -304,16 +352,13 @@ class SlidesDecks:
 
     def read_document(self, deck: Deck) -> dict[str, Any] | None:
         """``deck.json``, or None for a deck that has none (made before it)."""
-        text = self.read_text(deck, DECK_JSON)
-        if text is None:
-            return None
-        try:
-            document = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise DeckDocumentError("deck.json is not valid JSON") from exc
-        if not isinstance(document, dict):
-            raise DeckDocumentError("deck.json is not a JSON object")
-        return document
+        data = self.read(deck, DECK_JSON)
+        return _document(data) if data is not None else None
+
+    def read_document_at(self, deck: Deck, ref: str) -> dict[str, Any] | None:
+        """``deck.json`` as it was at commit ``ref``; None when it had none."""
+        data = deck.source.repository.read_version(deck.key, DECK_JSON, ref)
+        return _document(data) if data is not None else None
 
     def write_document(
         self,
@@ -323,13 +368,21 @@ class SlidesDecks:
         message: str,
         author: ProjectAuthor,
         meta: dict[str, Any] | None = None,
+        base: str | None = None,
+        deletes: list[str] | None = None,
     ) -> str:
-        """Commit ``deck.json`` (any JSON object: the deck contract checks it)."""
+        """Commit ``deck.json`` (any JSON object: the deck contract checks it), on
+        ``base`` when given (see ``commit``)."""
         if not isinstance(document, dict):
             raise DeckDocumentError("deck.json is not a JSON object")
-        data = (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         return self.commit(
-            deck, writes={DECK_JSON: data}, message=message, author=author, meta=meta
+            deck,
+            writes={DECK_JSON: document_bytes(document)},
+            message=message,
+            author=author,
+            meta=meta,
+            base=base,
+            deletes=deletes,
         )
 
     def list_dir(self, deck: Deck, path: str = "") -> list[ProjectEntry]:

@@ -11,7 +11,7 @@ their own issues. ADR: `docs/adr/20261222_workspace_code_repo_projects.md`.
 
 | File | Role |
 |---|---|
-| `port.py` | `ProjectKey` (branch, root, `meta_path` of one project), `ProjectRepositoryPort` (list, create, read, commit, history), `ProjectFilesPort` (one file, one directory, a diff restricted to the project, publish, what is published), `ReviewPublisherPort` and `ProjectSubmission` (files sent to another repository for review), records and errors |
+| `port.py` | `ProjectKey` (branch, root, `meta_path` of one project), `ProjectRepositoryPort` (list, create, read, commit, history), `ProjectFilesPort` (one file, one file at a commit (`read_version`), one directory, a diff restricted to the project, publish, what is published), `ReviewPublisherPort` and `ProjectSubmission` (files sent to another repository for review), records and errors |
 | `adapters/secondary/source_control.py` | `GitProjectRepository`: the ports on the engine's source control (Forgejo, local git, in memory). `AsNexus` calls it as `api` |
 | `adapters/secondary/github.py` | `GitHubRepoPublisher`: a review branch and a draft pull request on GitHub, one commit per send, the same branch and pull request the next time; `prune` directories, `unchanged_ok`. The Apps builder's submit (`apps/projects`, per deployment) and a workspace's GitHub link (`github_link`, per workspace) |
 | `testing.py` | `FakeGitHub`: one GitHub repository in memory, the publisher's `opener` in tests |
