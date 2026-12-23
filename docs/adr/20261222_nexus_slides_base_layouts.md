@@ -19,13 +19,24 @@ layouts are drawn, rendered and measured, and what a new deck starts from.
 - The canvas is 1280×720 px. The grid has 12 columns between 48 px side margins, with a 24 px
   gutter (`slides/chrome.py`). Every slot box starts on a column's left edge and ends on a
   column's right edge; a test checks it.
-- Content slides share a title band at (48, 48), 983 px wide (ten columns) and 88 px high: two
-  lines of the 28 pt title. The lead sits under it at the reading width (eight columns), the body
-  from y = 248 to 616, an optional source line at 628.
+- Content slides share a tab bar (y = 0 to 40), then a title band at (48, 72), 983 px wide (ten
+  columns) and 88 px high: two lines of the 28 pt title. The lead sits under it at the reading
+  width (eight columns), the body from y = 264 to 616, an optional source line at 628. Display
+  titles (cover, section, closing, a message) hold two lines; key figures sit centred in the body.
 - The chrome is the master's, never a slot: a footer row at y = 664 (the logo on the left, the
   confidentiality mention and the slide number on the right; PowerPoint's `ftr` and `sldNum`,
   idx 11 and 12, `dt` keeps 10) and a larger logo at the top left of the cover and the closing
   slide. Which slide shows what follows the layout's role.
+- The tab bar (review of 2026-12-23): the deck's section dividers as up to seven tabs of equal
+  width, on the surface colour; the current section's tab is drawn like an active browser tab,
+  filled with the slide's background (it joins the slide) under a thin accent rule. It is derived
+  from the sections, like the agenda, never a slot. Before the first section no tab is active (the
+  bar stays so that the title band never moves); a deck without a section has no bar. A section
+  takes an optional `tab_label` (shown in the tabs only), else its title; a title that does not fit
+  a tab is refused (`tab-label`), never shrunk or cut. The tabs are native shapes per slide in the
+  PPTX (`chrome.tab_box`).
+- A section's number is generated from the order of the sections (01, 02…), drawn by the master;
+  it is no longer a slot. The closing slide has a logo slot (the theme's logo when empty).
 - PPTX placeholders: the title is idx 0 (`ctrTitle` on the cover), the main body 1, the lead 13,
   the source 14; columns, cells and figures take 1 to 8 in reading order. Each layout names its
   PowerPoint layout (`Title Slide`, `Section Header`, `Title and Content`, `Two Content`,
@@ -35,9 +46,9 @@ layouts are drawn, rendered and measured, and what a new deck starts from.
 ### D2: three levels, theme → elements → layouts
 
 - The theme reaches the page only as the `--slide-*` custom properties of the theme contract
-  shared with #2203. Until #2203 merges, `slides/_theme.py` emits them from `theme.json`; the
-  built-in themes are `themes_fixtures/default.json` (neutral) and `contrast.json` (dark, serif
-  headings), the second theme every layout is measured and checked on.
+  shared with #2203, written by `slides.theme.to_css_variables`. The built-in themes every
+  layout is measured and checked on are `theme/default.json` and `themes_fixtures/contrast.json`
+  (dark, serif headings), read by `slides/themes.py`.
 - Elements (`slides/elements/elements.html` macros, one stylesheet each) read only those roles; a
   test refuses a colour, a font family or a type size of their own. The one derived step is the
   display size of structure slides, 1.5 × the title size.
@@ -48,6 +59,25 @@ layouts are drawn, rendered and measured, and what a new deck starts from.
   layouts; the accent is used for key figures, section numbers and agenda numbers.
 - A box heading is its own slot kind, `heading` (`pres:HeadingSlot`): one line, measured in its
   own font and weight.
+
+### D2b: structured layouts, placed by presets
+
+- Four layouts take structured values: `workflow` (3–6 steps, a row of 3 or 4, a snake of two rows
+  for 5 or 6, linked by arrows), `graph` (3–6 boxes as a hub, a chain or a grid, chosen by a
+  `choice` slot), `org-chart` (a tree: a root, 2–4 under it, people under them, ten boxes at most)
+  and `profile` (a one-page CV: photo, name, role, summary, 3–5 experiences, skills or education).
+- The spec format gains three kinds: `items` (a list of objects with named `fields`), `tree` and
+  `choice`, and `presets`: a fixed arrangement per count of items, or per tree shape, declaring
+  each item's box and the links between them. Positions still belong to the layout: users and the
+  agent edit text and item counts, and the preset follows. A value no preset places is refused
+  (`arrangement`). Links are the preset's; chosen links are not allowed.
+- Each field's capacity is measured per preset, item by item; the JSON Schema shows the tightest
+  one (`x-capacity`), the schema check and the SHACL shapes check the value's own preset. The
+  ontology gains `pres:ItemsSlot`, `pres:TreeSlot`, `pres:ChoiceSlot`, `pres:child` and
+  `pres:arrangement`.
+- The links are polylines from one function (`connectors.py`), an inline SVG in the HTML and
+  native connectors in the PPTX (#2208). Their look: cards on the surface colour, one box in the
+  accent (a hub's centre, an organization's root), thin muted links.
 
 ### D3: one render, sealed
 
@@ -82,7 +112,9 @@ number is empty, and the agenda lists the section dividers (`agenda_entries`, `s
   `abi/default`, and those a deploy adds with `slides_template_sources` (a directory of
   `<stem>/theme.json`, optional `<stem>/layouts/`). `slides_default_template_id` and
   `slides_hidden_template_ids` work as Documents' settings; no template id is named in code.
-- A new deck is `deck.json` (a cover holding its title, on the template's theme) and `deck.html`,
+- `abi/default` is the base layouts on the workspace's own theme (`resolve_workspace_theme`,
+  #2203), the built-in one without it. A new deck is `deck.json` (a cover holding its title, on the
+  template's theme) and `deck.html`,
   its render. `deck.html` stays in the repository only because the agent's HTML tools and the
   editor still read it; #2206 and #2207 move them to `deck.json`. Applying a template changes the
   deck's theme and renders it again; a deck made before `deck.json` answers 409. Legacy decks
@@ -95,5 +127,6 @@ number is empty, and the agenda lists the section dividers (`agenda_entries`, `s
 - The PPTX export still runs in the browser from the live DOM until #2208; the preview injects it
   for every deck. Legacy decks lose the CSS that hid their menubar in the preview.
 - The agent still edits `deck.html` until #2206: an edit it makes is not in `deck.json`.
-- Tests: `slides/layouts_test.py`, `render_test.py`, `_theme_test.py`, `tests/gallery_test.py`;
+- Tests: `slides/layouts_test.py`, `render_test.py`, `themes_test.py`, `tests/structured_test.py`,
+  `tests/gallery_test.py`;
   the Slides API's template tests.

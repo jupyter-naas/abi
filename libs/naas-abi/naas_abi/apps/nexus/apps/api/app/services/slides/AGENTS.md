@@ -50,7 +50,8 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 ## Templates (#2204)
 
 - A base template is a theme and the base layouts (`apps/nexus/slides`). ABI serves
-  `abi/default` (the built-in theme). A deploy adds others with `slides_template_sources`:
+  `abi/default`: the base layouts on the workspace's own theme (`theme.py`,
+  `resolve_workspace_theme`), the built-in one without it. A deploy adds others with `slides_template_sources`:
   a directory of `<stem>/theme.json` folders, each with optional `<stem>/layouts/`, served
   as `<namespace>/<stem>` (`abi` is reserved). `slides_default_template_id` picks the
   template of a plain New (unknown: ABI's, with a warning); `slides_hidden_template_ids`
