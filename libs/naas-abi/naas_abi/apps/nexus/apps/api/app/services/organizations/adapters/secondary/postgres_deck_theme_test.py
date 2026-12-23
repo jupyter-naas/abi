@@ -1,4 +1,4 @@
-"""The deck theme columns of organizations (migration 0088, #2203)."""
+"""The deck theme columns of organizations (migration 0089, #2203)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.organizations.port import (
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-MIGRATION = Path(__file__).parents[5] / "migrations" / "0088_organization_deck_theme.sql"
+MIGRATION = Path(__file__).parents[5] / "migrations" / "0089_organization_deck_theme.sql"
 COLUMNS = {
     "palette_ink",
     "palette_background",

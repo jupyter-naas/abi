@@ -82,7 +82,7 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
-    # The deck theme (Slides, migration 0088): null is derived from the fields above
+    # The deck theme (Slides, migration 0089): null is derived from the fields above
     # (naas_abi/apps/nexus/slides/theme). palette_accents: JSON, six #rrggbb or null.
     palette_ink = Column(String(16), nullable=True)
     palette_background = Column(String(16), nullable=True)

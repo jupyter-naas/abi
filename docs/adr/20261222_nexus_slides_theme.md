@@ -21,7 +21,7 @@ capacities per theme; the layouts (#2204), the render check (#2205), the agent's
   10, line heights in %), adjustable per theme. The model and its outputs are in the shared
   package `naas_abi/apps/nexus/slides/theme/`.
 - **Derived on every read, never stored.** The organization's branding gains seven nullable
-  columns (migration 0088): `palette_ink`, `palette_background`, `palette_accents` (JSON,
+  columns (migration 0089): `palette_ink`, `palette_background`, `palette_accents` (JSON,
   six colours or null), `heading_font`, `body_font`, `logo_light_url`, `logo_dark_url`. Null
   is derived from the fields of before: background from the background colour, else white;
   accents from the primary and accent colours, then the primary's hue turned; fonts from the

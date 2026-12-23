@@ -34,7 +34,7 @@ class OrganizationRecord:
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
-    # The deck theme (Slides, migration 0088): None is derived (slides/theme).
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
     palette_ink: str | None = None
     palette_background: str | None = None
     palette_accents: list[str | None] | None = None
@@ -134,7 +134,7 @@ class OrganizationUpdateInput:
     secondary_logo_url: str | None = None
     show_logo_separator: bool | None = None
     default_theme: str | None = None
-    # The deck theme (Slides, migration 0088): None is derived (slides/theme).
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
     palette_ink: str | None = None
     palette_background: str | None = None
     palette_accents: list[str | None] | None = None
