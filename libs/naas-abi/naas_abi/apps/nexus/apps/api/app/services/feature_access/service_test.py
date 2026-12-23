@@ -647,6 +647,30 @@ class TestOntologies:
         assert offer_of(_access(nexus, acme).document).ontologies == {"core:agent.ttl"}
 
     @pytest.mark.asyncio
+    async def test_the_platform_ontology_is_always_offered_and_never_written(
+        self, nexus, acme, ontologies, monkeypatch
+    ):
+        """The platform ontology (#2234) is every workspace's: its row is offered and
+        read only whatever the offer says, and naming it writes nothing in the offer."""
+        platform = {
+            "id": "naas_abi:platformontology.ttl",
+            "path": "/o/naas_abi/ontologies/modules/PlatformOntology.ttl",
+            "name": "Platform Ontology",
+            "module": "naas abi",
+        }
+
+        async def catalog(user, workspace_id: str):
+            entries, assignable = await ontology_catalog(user, workspace_id)
+            return [*entries, platform], {*assignable, platform["id"]}
+
+        monkeypatch.setattr(ontologies, "_ontology_catalog", catalog)
+        row = _ontology_rows(await ontologies.read_offer("olivia", "alpha"))[platform["id"]]
+        assert (row["offered"], row["editable"], row["platform"]) == (True, False, True)
+        assert row["reason"] is None
+        await ontologies.set_ontologies("olivia", "alpha", ["core:agent.ttl", platform["id"]])
+        assert offer_of(_access(nexus, acme).document).ontologies == {"core:agent.ttl"}
+
+    @pytest.mark.asyncio
     async def test_an_ontology_outside_the_catalog_or_no_change_is_refused(
         self, nexus, acme, ontologies
     ):

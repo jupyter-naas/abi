@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI, HTTPException
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
     acting_as_header,
     client,
@@ -291,7 +292,10 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=SimpleNamespace(data={"enabled": []})),
             ) as load,
         ):
-            self.assertEqual(await http._catalog_refs_for_workspace("allowed"), [])
+            # Nothing saved but the platform ontology, which every workspace reads (#2234).
+            self.assertEqual(
+                await http._catalog_refs_for_workspace("allowed"), [PLATFORM_ONTOLOGY_REF]
+            )
             self.assertEqual(load.call_args.args[1:], ("allowed", "ontologies"))
 
     async def test_the_offer_names_the_ontologies_iam_lets_the_caller_use(self) -> None:
@@ -310,7 +314,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_stored_refs", AsyncMock(side_effect=AssertionError)),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
+        self.assertEqual(refs, ["bfo:bfo-core.ttl", PLATFORM_ONTOLOGY_REF])
         self.assertEqual(allowed.call_args.args, ("UseOntology",))
 
     async def test_every_ontology_file_offered_is_each_file_decided_by_iam(self) -> None:
@@ -328,7 +332,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_every_ref", AsyncMock(return_value=every)),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
+        self.assertEqual(refs, ["bfo:bfo-core.ttl", PLATFORM_ONTOLOGY_REF])
         self.assertEqual(allowed.call_args.kwargs["ids"], every)
 
     async def test_every_ontology_file_keeps_the_created_ontologies_beside_it(self) -> None:
@@ -346,7 +350,9 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_every_ref", AsyncMock(return_value=["bfo:bfo-core.ttl"])),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide"])
+        self.assertEqual(
+            refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide", PLATFORM_ONTOLOGY_REF]
+        )
 
     async def test_every_ref_is_each_file_of_the_catalog_not_a_created_ontology(self) -> None:
         from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
@@ -743,3 +749,24 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
         ("ws-1", "deleted", "ontology", "abi:Invoice", ""),
     ]
+
+
+def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
+    """A workspace lists the platform ontology alone (#2234); its imports (the event
+    types, the action types, the Nexus platform model) resolve from the platform's files,
+    none of which the workspace's catalog lists."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    clear_catalog_import_caches()
+    root = str(PLATFORM_ONTOLOGY_FILE)
+    graph = load_catalog_import_graph(root, [root], {})
+    abi = "http://ontology.naas.ai/abi/"
+    for term, label in (
+        (f"{abi}LogProcess", "log process"),
+        (f"{abi}keyvalue/KeyValueSet", "KeyValueSet"),
+        (f"{abi}action/keyvalue/Set", "keyvalue:Set"),
+        ("http://ontology.naas.ai/nexus/Workspace", "Workspace"),
+        (f"{abi}service/keyvalue", "keyvalue"),
+    ):
+        assert str(graph.value(URIRef(term), RDFS.label)) == label, term
+    clear_catalog_import_caches()

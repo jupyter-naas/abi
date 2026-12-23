@@ -45,6 +45,7 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     is_created_ontology,
+    is_platform_ontology,
     ontology_matches_seed,
 )
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import bounds as above_bounds
@@ -921,6 +922,24 @@ def ontology_rows(
     for entry in entries:
         hits = _refs_naming(entry, entry["id"], refs)
         named |= hits
+        if is_platform_ontology(entry["id"]):
+            # Every workspace reads the platform ontology (#2234): no offer gives it or
+            # takes it out.
+            rows.append(
+                {
+                    "id": entry["id"],
+                    "label": entry.get("name") or entry["id"],
+                    "module": entry.get("module"),
+                    "offered": True,
+                    "available": True,
+                    "assignable": False,
+                    "closed_above": False,
+                    "editable": False,
+                    "reason": None,
+                    "platform": True,
+                }
+            )
+            continue
         # Every file is every file of the catalog: a created ontology is given by its IRI.
         on = (every and not is_created_ontology(entry)) or bool(hits)
         may_give = entry["id"] in assignable
@@ -939,6 +958,7 @@ def ontology_rows(
                 "closed_above": closed_by is not None,
                 "editable": editable,
                 "reason": reason(editable, closed_by),
+                "platform": False,
             }
         )
     for ref in sorted(refs - named):
@@ -957,6 +977,7 @@ def ontology_rows(
                 "closed_above": closed_by is not None,
                 "editable": editable,
                 "reason": reason(editable, closed_by),
+                "platform": False,
             }
         )
     return sorted(rows, key=lambda row: (str(row["label"]).lower(), row["id"]))
@@ -1954,7 +1975,10 @@ class FeatureAccessService:
         """The ontology files the workspace offers (Settings › Ontologies, by ref), in one
         write of "<W> access" as the caller: IAM refuses a file beyond the organization's
         offer (422) or one the caller does not hold (403). Answers the offer after."""
-        wanted = frozenset(str(r).strip() for r in refs if str(r).strip())
+        # The platform ontology is every workspace's (#2234): never written in an offer.
+        wanted = frozenset(
+            str(r).strip() for r in refs if str(r).strip() and not is_platform_ontology(str(r))
+        )
         _container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         if EVERY_ONTOLOGY in wanted:

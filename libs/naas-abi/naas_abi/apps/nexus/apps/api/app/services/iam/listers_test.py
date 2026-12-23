@@ -212,7 +212,8 @@ def test_ontologies_are_listed_every_one_above_a_workspace_and_its_enabled_ones_
     ]
     in_ws = lister.list_resources(ListingQuery("nexus", "ontology", WS1))
     assert [i.id for i in in_ws.items] == ["/o/ontologies/BFO.ttl"]
-    assert asked == [None, None, ["/o/ontologies/BFO.ttl"]]
+    # In a workspace: its enabled ones and the platform ontology, every workspace's (#2234).
+    assert asked == [None, None, ["/o/ontologies/BFO.ttl", "naas_abi:platformontology.ttl"]]
     # Once it is: the files its offer names (``OfferOntologies``), the stored list unread.
     offers[WS1] = Offer.of(ontologies=["/o/ontologies/Agent.ttl"])
     in_ws = lister.list_resources(ListingQuery("nexus", "ontology", WS1))

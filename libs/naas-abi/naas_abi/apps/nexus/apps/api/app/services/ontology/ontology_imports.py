@@ -1,5 +1,6 @@
 """Resolve local ontology imports strictly inside an admitted catalog snapshot."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -57,6 +58,35 @@ def _bundled_graph(path: str, mtime_ns: int) -> Graph:
     return Graph().parse(path, format=_FORMATS.get(Path(path).suffix.lower()))
 
 
+_ONTOLOGY_HEADER = re.compile(r"^(\S+)\s+(?:a|rdf:type)\s+owl:Ontology\b", re.M)
+_PREFIX = re.compile(r"^@prefix\s+([\w-]*):\s*<([^>]*)>", re.M)
+
+
+def _declared_ontology(path: str) -> str | None:
+    """The IRI a Turtle file declares as its ``owl:Ontology``, read from its text
+    (nothing parsed until an import names it)."""
+    text = Path(path).read_text(encoding="utf-8")
+    match = _ONTOLOGY_HEADER.search(text)
+    if match is None:
+        return None
+    name = match.group(1)
+    if name.startswith("<") and name.endswith(">"):
+        return name[1:-1]
+    prefix, _, local = name.partition(":")
+    namespace = dict(_PREFIX.findall(text)).get(prefix)
+    return None if namespace is None else namespace + local
+
+
+@lru_cache(maxsize=1)
+def _platform_ontologies() -> tuple[tuple[str, str], ...]:
+    """Each ontology the platform ontology may import (#2234), by IRI: its file. Every
+    workspace reads the platform ontology, so its imports resolve in every one."""
+    from naas_abi import platform_ontology_files
+
+    found = ((_declared_ontology(path), path) for path in platform_ontology_files())
+    return tuple((iri, path) for iri, path in found if iri is not None)
+
+
 @lru_cache(maxsize=32)
 def _resolve(
     root: str,
@@ -87,6 +117,10 @@ def _resolve(
             bundled = Path(bundled_dir) / relative
             if uri not in by_iri and bundled.is_file():
                 by_iri[uri] = {str(bundled)}
+    # The platform ontology's imports (#2234): read from the platform's files, only when
+    # no catalog file answers for the IRI, and parsed only when imported.
+    for uri, platform_file in _platform_ontologies():
+        by_iri.setdefault(uri, {platform_file})
 
     result = Graph()
     pending = [root]
@@ -124,7 +158,9 @@ def load_catalog_import_graph(
     """Graph of ``root`` plus its transitive imports within the catalog.
 
     ``bundled_dir`` holds the package's own copies of the aliased standard
-    ontologies; an aliased import with no catalog match is read from there.
+    ontologies; an aliased import with no catalog match is read from there. An import
+    of an ontology of the platform (``platform_ontology_files``) with no catalog match is
+    read from its file: every workspace reads the platform ontology.
     """
     if root not in paths:
         raise ValueError("Ontology is outside the admitted catalog")

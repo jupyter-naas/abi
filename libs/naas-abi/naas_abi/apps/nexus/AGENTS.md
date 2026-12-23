@@ -1042,6 +1042,10 @@ Decisions:
 - A change a module pushes shows within the cache TTL (or at once after `POST /cache/clear`). Files a module later removes stay listed: nothing unloads them.
 - Tests: `ontology_remote_test.py` (fake schema graph, listing, stats, export, traversal, cache bounds).
 
+### The platform ontology (#2234)
+
+Every workspace reads `abi:PlatformOntology` (`naas_abi/ontologies/modules/PlatformOntology.ttl`), whatever its offer: `_catalog_refs_for_workspace` and the IAM lister add `PLATFORM_ONTOLOGY_REF` (`core/workspace_catalog_seed.py`, `with_platform_ontology`) after `UseOntology`, no offer ever holds it (`set_ontologies` drops it) and Settings › Ontologies shows its row offered and read only (`platform: true`). It is a module's file, so it is read only (`/entity`, `/relationship`: 409). It lists alone: its imports (event types, action types, the Nexus platform model) resolve from `platform_ontology_files()` in `ontology_imports.py`, parsed only when imported. Its generated part, `PlatformCatalog.ttl` (services, features, built-in roles), comes from `services/iam/platform_catalog.py` (`--check`). Decision: [docs/adr/20261223_platform_ontology.md](../../../../../docs/adr/20261223_platform_ontology.md).
+
 ## Mobile list-detail pattern
 
 Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a **detail screen** with back navigation. Desktop keeps the two-column sidebar + content layout unchanged.

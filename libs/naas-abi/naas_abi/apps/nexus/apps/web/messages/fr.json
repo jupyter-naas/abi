@@ -7591,6 +7591,7 @@
           "closedAbove": "Fermée au-dessus"
         },
         "notes": {
+          "platform": "Chaque espace de travail lit l’ontologie de la plateforme : toujours offerte, en lecture seule.",
           "unavailable": "Indisponible dans le catalogue actuel : offerte ici seulement."
         },
         "offered": "Offerte",

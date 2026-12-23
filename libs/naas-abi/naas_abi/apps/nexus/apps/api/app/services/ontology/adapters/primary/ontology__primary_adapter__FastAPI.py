@@ -21,6 +21,7 @@ from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     EVERY_ONTOLOGY,
     is_created_ontology,
     live_settings,
+    with_platform_ontology,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
     get_files_service,
@@ -171,7 +172,8 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     """The ontology refs the workspace offers ("<W> access", ``OfferOntologies``) that
     IAM lets the caller use there (``UseOntology``): what every route reads from. A
     workspace whose access policy is no allow-list yet reads its stored list, as before
-    the offer."""
+    the offer. Both read the platform ontology (#2234), which no offer names and none
+    takes out; it is a module's file, so read only (``/entity`` answers 409 on it)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
     container = await AUTHZ.container_of(workspace_id) if user is not None else None
@@ -185,8 +187,8 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
         allowed = await AUTHZ.allowed_ids(
             "UseOntology", user=user, workspace=workspace_id, ids=refs
         )
-        return [ref for ref in refs if ref in allowed]
-    return await _stored_refs(workspace_id)
+        return with_platform_ontology([ref for ref in refs if ref in allowed])
+    return with_platform_ontology(await _stored_refs(workspace_id))
 
 
 async def _every_ref() -> list[str]:
