@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useNavText } from '@/components/shell/nav-registry';
 import { cn } from '@/lib/utils';
 import { Menu, MenuBar, menuClasses, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 import {
   DOCUMENT_PARAGRAPH_STYLES,
   type DocumentParagraphStyleId,
@@ -337,11 +338,12 @@ export function DocumentsMenuBar({
       onSelect: () => onRefresh?.(),
     },
   ];
+  const viewMenu = useWithShellViewItems(viewItems);
 
   const menus: [string, string, MenuEntry[]][] = [
     ['file', tc('file'), fileItems],
     ['edit', tm('edit'), editItems],
-    ['view', tm('view'), viewItems],
+    ['view', tm('view'), viewMenu],
     ['insert', tm('insert'), insertItems],
   ];
 

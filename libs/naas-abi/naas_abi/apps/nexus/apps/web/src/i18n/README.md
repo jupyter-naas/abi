@@ -1,7 +1,9 @@
 # Nexus in several languages (#2138)
 
 Every label, message and piece of text the web app writes comes from one catalog per language.
-English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation. The rule
+English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation, kept whole
+by every pull request. Eight more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi;
+"Languages that may lag", below). The rule
 is kept by a test (the guard, below) that every pull request runs. Decisions: ADR
 `docs/adr/20261221_nexus_i18n.md` (D1 to D8; D4 amended on 2026-12-22, #2186).
 
@@ -116,6 +118,33 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `pseudo.ts` | The pseudo-language |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
+
+## Languages that may lag (#2220 to #2227)
+
+Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean and Hindi have a catalog each.
+**A pull request writes English and French, and never touches the other eight.** Nothing fails, and
+no command is to be run, whatever it does to a label:
+
+| The pull request | The eight languages, meanwhile |
+|---|---|
+| adds a label | show the English |
+| changes its variables, tags or forms | leave their old text aside, show the English |
+| rewords it, same variables | keep their present text until the next pass |
+| deletes it | ignore theirs |
+
+`completeMessages` does it when the server loads a language. What shows the English is "Not
+translated" in the language's column of Platform settings › Language, where an administrator may
+write it at once.
+
+**The pass** brings the eight up to date, apart from the features (before a release, for instance):
+`pnpm i18n:todo` counts what each language has to write, reworded messages included;
+`pnpm i18n:todo de` lists it with the English, the French and the present text; `pnpm i18n:apply de`
+writes the translations back and refuses one that does not fit; `pnpm i18n:done` closes the pass
+(`scripts/i18n-translate.ts`). The words come from `glossary.md`.
+
+The first version was written by an AI model, one per language, and read by no native speaker. Tone:
+formal address in Spanish (usted), German (Sie), Dutch (u), Russian (вы) and Hindi (आप); polite forms
+in Japanese (です・ます) and Korean (합니다); neutral in Chinese.
 
 ## Texts changed by an administrator (#2193)
 
@@ -315,11 +344,11 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
 - **Add a string:** a key in `messages/en.json` under your namespace, named by the place; the same key
   in `fr.json`; read it with `t('key')`. `pnpm typecheck` checks the key exists; `pnpm test` checks the
   French has it, with the same variables.
-- **Add a namespace:** an object in every catalog (`en.json`, `fr.json`), then
+- **Add a namespace:** an object in `en.json` and `fr.json`, then
   give it to your routes with `IntlScope`. A namespace every page needs goes into `ROOT_NAMESPACES`
   (rarely: it is sent with every page).
 - **Add a language on one platform:** Platform settings › Language › Add a language; no code.
-- **Add a language to Nexus:** `messages/<code>.json` with every key of `en.json` (start from a copy), and one
+- **Add a language to Nexus:** `messages/<code>.json` with the keys of `en.json` it translates, and one
   line in `languages.json` (its code and its own name). The API validates the code from the same file:
   nothing else to edit. The
   Language card, the workspace's and the organization's fields and the resolution pick it up.
@@ -341,7 +370,7 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
 
 ## Glossary (D7)
 
-Product nouns are decided once; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
+Product nouns are decided once, for the eight other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
 assistant) and the names of modules stay as they are.
 
 | English | Français |

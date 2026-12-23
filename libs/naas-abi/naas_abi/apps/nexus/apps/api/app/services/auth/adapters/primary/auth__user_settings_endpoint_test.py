@@ -136,7 +136,7 @@ def test_the_language_is_saved_and_an_empty_one_clears_the_choice() -> None:
 def test_a_language_the_web_app_does_not_have_is_refused() -> None:
     client, auth_service = _client(MemoryStorage())
 
-    for code in ("es", "FR", "fr-FR", "english"):
+    for code in ("pl", "FR", "fr-FR", "english"):
         resp = client.patch("/api/auth/me", json={"language": code})
         assert resp.status_code == 422, code
     auth_service.update_profile.assert_not_awaited()
@@ -144,11 +144,11 @@ def test_a_language_the_web_app_does_not_have_is_refused() -> None:
 
 def test_a_language_an_administrator_added_is_saved() -> None:
     languages = InMemoryLanguagesStore()
-    asyncio.run(languages.add(AddedLanguage("es", "Español"), user_id=None))
+    asyncio.run(languages.add(AddedLanguage("pl", "Polski"), user_id=None))
     client, auth_service = _client(MemoryStorage(), languages)
 
-    assert client.patch("/api/auth/me", json={"language": "es"}).status_code == 200
-    assert auth_service.update_profile.await_args.kwargs["language"] == "es"
+    assert client.patch("/api/auth/me", json={"language": "pl"}).status_code == 200
+    assert auth_service.update_profile.await_args.kwargs["language"] == "pl"
 
 
 def test_the_profile_answers_the_language() -> None:

@@ -28,12 +28,12 @@ def test_supported_languages_are_the_codes_of_the_shared_file() -> None:
 
 
 def test_the_error_names_the_languages_nexus_has() -> None:
-    assert language_error({"fr", "de"}) == "language is one of de, fr"
+    assert language_error({"fr", "it"}) == "language is one of fr, it"
 
 
 def test_an_added_language_counts_once_it_is_known() -> None:
-    assert effective_language("de", "fr", SUPPORTED_LANGUAGES) == "fr"
-    assert effective_language("de", "fr", {"en", "fr", "de"}) == "de"
+    assert effective_language("it", "fr", SUPPORTED_LANGUAGES) == "fr"
+    assert effective_language("it", "fr", {"en", "fr", "it"}) == "it"
 
 
 def test_every_language_has_a_web_catalog() -> None:

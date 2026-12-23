@@ -88,14 +88,18 @@ const button = (action: string) => $<HTMLButtonElement>(`button[data-action="${a
 const bar = () => $('.org-settings-general-draft');
 const keys = () => [...document.querySelectorAll('tr[data-key]')].map((row) => row.getAttribute('data-key'));
 
+// The page reads every catalog: on a slow machine that takes a while.
+vi.setConfig({ testTimeout: 20_000 });
+
 /** Let the page's reads and renders land until `done` passes. */
 async function settle(done: () => void) {
-  for (let i = 0; ; i += 1) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
     await mounted!.flush();
     try {
       return done();
     } catch (error) {
-      if (i > 200) throw error;
+      if (Date.now() > deadline) throw error;
     }
   }
 }
@@ -220,11 +224,11 @@ describe('Platform settings › Language (#2193)', () => {
     });
 
     it('an added language has its untranslated texts', async () => {
-      languages.push({ code: 'de', name: 'Deutsch', revision: '1-a' });
-      texts.de = { [THEME]: 'Design' };
+      languages.push({ code: 'it', name: 'Italiano', revision: '1-a' });
+      texts.it = { [THEME]: 'Design' };
       await open('platform.nav.items.t');
-      await openFilter('de');
-      await tick('de', 'Not translated');
+      await openFilter('it');
+      await tick('it', 'Not translated');
       await settle(() => expect(keys()).not.toContain(THEME));
       expect(keys().length).toBeGreaterThan(0);
     });
@@ -259,14 +263,14 @@ describe('Platform settings › Language (#2193)', () => {
     await open();
     await mounted!.type(field('fr', THEME), 'Allure');
     await mounted!.click(button('add-language'));
-    await mounted!.type($('#language-code'), 'DE');
-    expect($<HTMLInputElement>('#language-name')?.value).toBe('Deutsch');
+    await mounted!.type($('#language-code'), 'IT');
+    expect($<HTMLInputElement>('#language-name')?.value).toBe('Italiano');
     await mounted!.click(button('add'));
-    await settle(() => expect(field('de', THEME)).not.toBeNull());
+    await settle(() => expect(field('it', THEME)).not.toBeNull());
 
-    expect(writes).toEqual([{ method: 'POST', path: '/api/languages', body: { code: 'de', name: 'Deutsch' } }]);
-    expect(field('de', THEME)?.value).toBe('');
-    expect(field('de', THEME)?.placeholder).toBe('Theme');
+    expect(writes).toEqual([{ method: 'POST', path: '/api/languages', body: { code: 'it', name: 'Italiano' } }]);
+    expect(field('it', THEME)?.value).toBe('');
+    expect(field('it', THEME)?.placeholder).toBe('Theme');
     expect(field('fr', THEME)?.value).toBe('Allure');
     // The Language fields of the other pages have it at once.
     expect(router.refresh).toHaveBeenCalledTimes(1);
@@ -275,14 +279,14 @@ describe('Platform settings › Language (#2193)', () => {
   });
 
   describe('an added language', () => {
-    const german = () => $('[data-sort="de"]')?.closest('th');
-    const menu = (item: string) => mounted!.click($(`[data-testid="language-menu-de"] [data-item="${item}"]`));
+    const german = () => $('[data-sort="it"]')?.closest('th');
+    const menu = (item: string) => mounted!.click($(`[data-testid="language-menu-it"] [data-item="${item}"]`));
     const dialogButton = (label: string) =>
       [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label) ?? null;
 
     beforeEach(() => {
-      languages.push({ code: 'de', name: 'Deutsh', revision: '1-a' });
-      texts.de = { [THEME]: 'Design' };
+      languages.push({ code: 'it', name: 'Italianno', revision: '1-a' });
+      texts.it = { [THEME]: 'Design' };
     });
 
     it('is the only kind with a menu: the others are part of Nexus', async () => {
@@ -294,10 +298,10 @@ describe('Platform settings › Language (#2193)', () => {
       await open();
       await mounted!.type(field('fr', THEME), 'Allure');
       await menu('rename');
-      await mounted!.type($('[role="dialog"] input'), 'Deutsch');
+      await mounted!.type($('[role="dialog"] input'), 'Italiano');
       await mounted!.click(dialogButton('Rename'));
-      await settle(() => expect(german()?.textContent).toContain('Deutsch'));
-      expect(writes[0]).toEqual({ method: 'PATCH', path: '/api/languages/de', body: { name: 'Deutsch' } });
+      await settle(() => expect(german()?.textContent).toContain('Italiano'));
+      expect(writes[0]).toEqual({ method: 'PATCH', path: '/api/languages/it', body: { name: 'Italiano' } });
       expect(field('fr', THEME)?.value).toBe('Allure');
       expect(router.refresh).toHaveBeenCalledTimes(1);
     });
@@ -307,10 +311,10 @@ describe('Platform settings › Language (#2193)', () => {
       await menu('delete');
       expect($('[role="dialog"]')?.textContent).toContain('Its translation is deleted.');
       expect(dialogButton('Delete')?.disabled).toBe(true);
-      await mounted!.type($('[role="dialog"] input'), 'Deutsh');
+      await mounted!.type($('[role="dialog"] input'), 'Italianno');
       await mounted!.click(dialogButton('Delete'));
       await settle(() => expect(german()).toBeUndefined());
-      expect(writes.map(({ method, path }) => [method, path])).toEqual([['DELETE', '/api/languages/de']]);
+      expect(writes.map(({ method, path }) => [method, path])).toEqual([['DELETE', '/api/languages/it']]);
       expect(reload).not.toHaveBeenCalled();
     });
   });
@@ -319,7 +323,7 @@ describe('Platform settings › Language (#2193)', () => {
     await open();
     await mounted!.click(button('add-language'));
     await mounted!.type($('#language-code'), 'german!');
-    await mounted!.type($('#language-name'), 'Deutsch');
+    await mounted!.type($('#language-name'), 'Italiano');
     await mounted!.click(button('add'));
     expect($('[data-dialog="add-language"]')?.textContent).toContain('This is not a language code.');
     expect(writes).toEqual([]);

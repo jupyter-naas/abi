@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LOCALE, CATALOG_LANGUAGES, isLanguageChoice, isLanguageCode, isLocale, LOCALES, PSEUDO_LOCALE } from './config';
 
 describe('the languages Nexus speaks (#2138)', () => {
-  it('lists each once, English first, by its code and its own name', () => {
-    expect(LOCALES).toEqual(['en', 'fr']);
+  it('lists each once, English then French first, by its code and its own name', () => {
+    expect(LOCALES.slice(0, 2)).toEqual(['en', 'fr']);
     expect(DEFAULT_LOCALE).toBe('en');
     expect(new Set(LOCALES).size).toBe(LOCALES.length);
     expect(CATALOG_LANGUAGES.every((language) => language.name.trim().length > 0)).toBe(true);
@@ -23,15 +23,15 @@ describe('the languages Nexus speaks (#2138)', () => {
 
   it('accepts the pseudo-language only where it is enabled (development)', () => {
     expect(isLocale('fr')).toBe(true);
-    expect(isLocale('es')).toBe(false);
+    expect(isLocale('pl')).toBe(false);
     expect(isLocale(PSEUDO_LOCALE)).toBe(false);
     expect(isLanguageChoice(PSEUDO_LOCALE, true)).toBe(true);
     expect(isLanguageChoice(PSEUDO_LOCALE, false)).toBe(false);
   });
 
   it('tells a language code by its shape, as the API does: an administrator adds languages', () => {
-    for (const code of ['en', 'de', 'pt-BR', 'zh-Hant', 'zh-Hant-TW', 'es-419']) expect(isLanguageCode(code)).toBe(true);
+    for (const code of ['en', 'it', 'pt-BR', 'zh-Hant', 'zh-Hant-TW', 'es-419']) expect(isLanguageCode(code)).toBe(true);
     for (const code of [null, '', 'FR', 'fr_FR', 'français', PSEUDO_LOCALE, 'fr\n']) expect(isLanguageCode(code)).toBe(false);
-    expect(isLocale('de', ['en', 'de'])).toBe(true);
+    expect(isLocale('it', ['en', 'it'])).toBe(true);
   });
 });

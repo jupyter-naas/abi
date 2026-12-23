@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CATALOG_LANGUAGES } from '@/i18n/config';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
@@ -358,13 +359,9 @@ describe('Workspace › General › Language (#2186)', () => {
     reload.mockRestore();
   });
 
-  it('offers Not set, English and Français, Not set being the default', async () => {
+  it('offers Not set, then every language, Not set being the default', async () => {
     await open();
-    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
-      ['', 'Not set'],
-      ['en', 'English'],
-      ['fr', 'Français'],
-    ]);
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([['', 'Not set'], ...CATALOG_LANGUAGES.map(({ code, name }) => [code, name])]);
     expect(select().value).toBe('');
     expect(select().disabled).toBe(false);
   });

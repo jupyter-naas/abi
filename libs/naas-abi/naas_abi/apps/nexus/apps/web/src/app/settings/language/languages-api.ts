@@ -1,6 +1,6 @@
 /** Platform Settings › Language: its calls (`/api/languages`), and the catalogs of the page. */
-import { flattenMessages, type MessageTree } from '@/i18n/overlay';
-import { CATALOG_LANGUAGES, type Language } from '@/i18n/config';
+import { fittingTexts, flattenMessages, type MessageTree } from '@/i18n/overlay';
+import { CATALOG_LANGUAGES, DEFAULT_LOCALE, type Language } from '@/i18n/config';
 import { msg, TextError } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { readApiError } from '../lib/page-helpers';
@@ -14,7 +14,9 @@ async function readCatalogs(): Promise<Record<string, Map<string, string>>> {
       return [code, flattenMessages(file.default)] as const;
     }),
   );
-  return Object.fromEntries(catalogs);
+  const english = new Map(catalogs).get(DEFAULT_LOCALE) ?? new Map<string, string>();
+  // A text Nexus leaves aside for the English is not translated.
+  return Object.fromEntries(catalogs.map(([code, texts]) => [code, fittingTexts(english, texts, code)]));
 }
 
 async function readJson<T>(path: string): Promise<T> {
