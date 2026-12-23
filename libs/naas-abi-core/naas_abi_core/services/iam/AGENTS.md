@@ -2135,9 +2135,17 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   in the JWKS 169 hours more (`abi_retired_at`), so job triggers stored meanwhile still
   verify as of their stored time; a retired key is never accepted for a token presented
   later. Its private half is deleted at retirement.
+- **Clock steps.** Key selection does not need a monotonic wall clock (#2058): when no
+  key is active by the clock (an NTP correction stepped it back, or this engine lags
+  the one that made the key), the newest key active within 30 seconds
+  (`CLOCK_STEP_TOLERANCE`, the verifiers' skew) keeps signing, and the JWKS publishes
+  keys made up to that far ahead. A new key signs at once only at first boot or when
+  the private halves are gone. The scheduled switch to the next key is unchanged.
 - **JWKS.** `abi.iam.v1.jwks` (request/reply, RFC 7517, no token needed); Nexus also
   serves it at `/.well-known/abi-jwks.json`. Verifiers cache it five minutes and refetch
-  on an unknown `kid`, at most once every 30 seconds. The issuer is
+  it at once on an unknown `kid`, unless a fetch of the last 30 seconds already missed
+  one (a forged kid costs one fetch per 30 seconds); a verifier meeting a new `kid`
+  while a fetch is under way waits for it. The issuer is
   `urn:abi:engine:<install id>` (the install id is generated at first boot and stored
   in IAM).
 - **Claims.**

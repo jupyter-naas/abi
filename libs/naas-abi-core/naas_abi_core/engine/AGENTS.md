@@ -150,8 +150,8 @@ audiences, lifetimes, rotation and revocation are in
 [`services/iam/AGENTS.md`](../services/iam/AGENTS.md), "Tokens".
 
 - **Verification.** `TokenVerifier.verify(token, at=)` checks the ES256 signature
-  against the JWKS (`JWKSVerifier` caches it five minutes, refetches on an unknown `kid`
-  at most every 30 seconds, keeps known keys 15 minutes past their cache when the JWKS
+  against the JWKS (`JWKSVerifier` caches it five minutes, refetches it at once on an
+  unknown `kid` unless a fetch of the last 30 seconds already missed one, keeps known keys 15 minutes past their cache when the JWKS
   cannot be read, backs off five seconds between attempts and fetches outside its lock),
   `iss`, `aud`, `exp`/`nbf` with 30 seconds of skew, and `exp - iat <= 600`. A retired
   key verifies a token stored before its retirement (`at=`), never one presented later.

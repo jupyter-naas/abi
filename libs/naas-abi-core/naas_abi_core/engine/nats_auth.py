@@ -394,8 +394,11 @@ class JWKSVerifier(TokenVerifier):
 
     ``fetch`` returns the key set: ``{"issuer": ..., "keys": [...]}``. The
     issuer travels with the keys, so a verifier needs no configuration of its
-    own. The set is cached ``cache_seconds``; an unknown ``kid`` refetches it,
-    at most once every ``refetch_seconds``.
+    own. The set is cached ``cache_seconds``; an unknown ``kid`` refetches it
+    at once, unless a fetch in the last ``refetch_seconds`` already missed a
+    ``kid``: a key that signs as soon as it is made (first boot, a lost private
+    half) is read at its first token, and unknown kids (forged, another
+    install's) cost one fetch every ``refetch_seconds`` at most.
 
     When the JWKS cannot be read, the keys already known keep verifying for
     ``stale_seconds`` past their cache, and the next attempt waits
@@ -406,7 +409,7 @@ class JWKSVerifier(TokenVerifier):
     tokens revoked at once, ``IAMService.token_revoked``); one that only has
     the JWKS cannot, and tokens live ten minutes at most. One thread fetches at a time, outside the lock every
     ``verify`` takes: the others keep verifying with the keys they have, or
-    wait for that one fetch when they have none.
+    wait for that one fetch when they lack the one they need.
     """
 
     def __init__(
@@ -439,6 +442,7 @@ class JWKSVerifier(TokenVerifier):
         self._issuer: str | None = None
         self._fetched_at = float("-inf")  # last read
         self._attempted_at = float("-inf")  # last attempt, read or not
+        self._missed_at = float("-inf")  # last read lacking the kid it was for
         self._failed = False
         self._error = ""
 
@@ -523,11 +527,11 @@ class JWKSVerifier(TokenVerifier):
 
     def _key(self, kid: str) -> tuple[Any, str, float | None]:
         if self._should_fetch(kid):
-            # One fetch at a time. Without keys to go on, wait for it.
-            if self._fetching.acquire(blocking=not self._usable()):
+            # One fetch at a time. Without the key to go on, wait for it.
+            if self._fetching.acquire(blocking=not self._holds(kid)):
                 try:
                     if self._should_fetch(kid):
-                        self._load()
+                        self._load(kid)
                 finally:
                     self._fetching.release()
         with self._lock:
@@ -549,19 +553,21 @@ class JWKSVerifier(TokenVerifier):
                 return False  # backing off
             if now - self._fetched_at >= self._cache_seconds:
                 return True
-            return kid not in self._keys and since_attempt >= self._refetch_seconds
+            since_miss = now - self._missed_at
+            return kid not in self._keys and since_miss >= self._refetch_seconds
 
-    def _usable(self) -> bool:
+    def _holds(self, kid: str) -> bool:
+        """Usable keys, ``kid`` among them."""
         with self._lock:
-            return self._usable_locked()
+            return self._usable_locked() and kid in self._keys
 
     def _usable_locked(self) -> bool:
         """Keys to verify with: fresh, or stale for at most ``stale_seconds``."""
         age = self._clock() - self._fetched_at
         return bool(self._keys) and age < self._cache_seconds + self._stale_seconds
 
-    def _load(self) -> None:
-        """Fetch the JWKS outside ``_lock``; never raises."""
+    def _load(self, kid: str) -> None:
+        """Fetch the JWKS for ``kid`` outside ``_lock``; never raises."""
         started = self._clock()
         try:
             keys, issuer = self._read(self._fetch())
@@ -574,6 +580,8 @@ class JWKSVerifier(TokenVerifier):
             self._keys, self._issuer = keys, issuer
             self._fetched_at = self._attempted_at = started
             self._failed, self._error = False, ""
+            if kid not in keys:
+                self._missed_at = started
 
     @staticmethod
     def _read(
