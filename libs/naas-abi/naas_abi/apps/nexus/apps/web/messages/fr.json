@@ -1568,6 +1568,7 @@
         "description": "Votre propre langue. Non définie, c’est celle de votre espace de travail, puis de votre organisation.",
         "hint": "Choisir une langue recharge la page dans cette langue. Le choix est enregistré sur votre compte.",
         "pseudo": "Pseudo-langue (développement)",
+        "pseudoRtl": "Pseudo-langue miroir, de droite à gauche (développement)",
         "saveFailed": "Impossible d’enregistrer votre langue sur votre compte",
         "notSet": "Non définie"
       }
@@ -10509,6 +10510,10 @@
           "column-filter-popover": {
             "label": "Filtre de colonne",
             "use": "Le filtre d’une colonne de tableau, ouvert depuis son en-tête : des conditions avec opérateurs, ou des valeurs choisies parmi les facettes avec leurs effectifs."
+          },
+          "ltr": {
+            "label": "De gauche à droite",
+            "use": "Un chiffre avec son unité, un rapport, une plage, une version, un identifiant, un chemin ou une URL dans un texte qui peut se lire de droite à gauche : il se lit de même dans toutes les langues. ltrText pour une chaîne."
           }
         },
         "demo": {
@@ -10536,9 +10541,9 @@
           "grid": "Grille",
           "list": "Liste",
           "archive": "Archiver",
-          "leftPane": "Panneau gauche · {width} px",
+          "leftPane": "Panneau latéral · {width} px",
           "dragToResize": "Faites glisser pour redimensionner",
-          "rightPane": "Panneau droit",
+          "rightPane": "Panneau principal",
           "rows": {
             "mdHeader": "md (en-tête)",
             "smInline": "sm (en ligne)",
@@ -10553,7 +10558,9 @@
             "link": "lien",
             "sizes": "tailles",
             "confirm": "confirmation",
-            "tones": "tons"
+            "tones": "tons",
+            "ltr": "isolé",
+            "ltrBare": "non isolé"
           },
           "primary": "Principal",
           "secondary": "Secondaire",

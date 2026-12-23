@@ -115,7 +115,9 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `message.ts`, `registry.ts` | Messages built outside components: `msg`, `UserError`, `useText`, `translate` |
 | `format.ts` | Formatting helpers |
 | `locale-cookies.ts`, `locale-sync.tsx`, `reload.ts` | The language cookies, the account mirror, the reload after a save |
-| `pseudo.ts` | The pseudo-language |
+| `pseudo.ts` | The pseudo-languages (`en-XA`, and `ar-XB` mirrored) |
+| `direction.ts`, `bidi.ts` | The direction of a language, and right to left in code |
+| `direction-guard/audit.ts`, `direction-guard/guard.test.ts`, `direction-guard/baseline.json`, `direction-guard/allowlist.json` | The right-to-left guard |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
@@ -357,6 +359,8 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
   console: `document.cookie = 'nexus-language=en-XA; path=/'`, then reload). Every message of `en.json`
   shows accented, about 40 % longer and in brackets (`[Šáṽé ~]`): plain English is a text not
   translated, a missing bracket is a clipped label. A production build ignores the cookie.
+  "Mirrored pseudo-language, right to left (development)" is `ar-XB`: the page right to left, the
+  English words written backwards (`evaS`), as Arabic letters behave ("Right to left", below).
 - **Route sweep in French or in the pseudo-language:** the responsive checks
   (`e2e/responsive.spec.ts`, Nexus `AGENTS.md` › Testing and verification) take
   `NEXUS_E2E_LANGUAGE`: `fr` sets the person's cookie, so the account must have chosen French
@@ -367,6 +371,94 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
   NEXUS_E2E_LANGUAGE=fr WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api> pnpm test:responsive
   NEXUS_E2E_LANGUAGE=en-XA WEB_URL=… NEXUS_API_URL=… pnpm test:responsive --project desktop --project phone
   ```
+
+## Right to left (#2241)
+
+Arabic, and any right-to-left language an administrator adds (Hebrew, Persian, Urdu…), reads Nexus
+from the right: the dock, the sidebar, tables, tiles and arrows mirror. One code serves both
+directions, and left to right does not move by a pixel. Decisions: epic #2241 (D1 to D9), ADR
+`docs/adr/20261223_nexus_rtl.md`.
+
+**How it works.** The direction comes from the page's language, never from a setting:
+`localeDirection` (`direction.ts`, one list of right-to-left languages and scripts) gives `<html
+dir>`, which the root layout renders on the server, so the first paint is laid out right. The root
+provider hands it to Radix (`DirectionProvider`): menus, sub-menus, tabs and their arrow keys follow.
+A component that must know it reads Radix's `useDirection()` (`@radix-ui/react-direction`); code that
+holds an element asks `isRtlElement(el)` (below). Arabic letters take IBM
+Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to the Arabic blocks by its
+`unicode-range`: Latin stays in Inter, and a page with no Arabic letter downloads none of it.
+
+**Building a feature: right to left.**
+
+1. **Logical sides, not left and right.** `ms-`/`me-` (not `ml-`/`mr-`), `ps-`/`pe-`, `start-`/`end-`
+   (not `left-`/`right-`), `border-s`/`border-e`, `rounded-s`/`rounded-e`, `text-start`/`text-end`,
+   `gap-` (not `space-x-`); in CSS `margin-inline-start`, `padding-inline-end`, `inset-inline-start`,
+   `border-inline-start`, `text-align: start`; in a style object `marginInlineStart`, `insetInlineStart`.
+   No `rtl:` variant where a logical class does it. A symmetric pair (`left-0 right-0`, `px-4`) and
+   centring (`left-1/2 -translate-x-1/2`) are the same both ways. A header cell takes `text-start`
+   itself: a `th` centres when it only inherits `start`.
+2. **Icons that point a way turn by themselves:** one rule of `app/globals.css` mirrors back, next,
+   open, a closed tree node, a panel's side, log in and out, reply, send (`ChevronRight`, `ArrowLeft`,
+   `PanelLeft`, `LogOut`, `Send`…) by the class lucide puts on each icon (`lucide-chevron-right`), in a
+   right-to-left page or island. It composes with a rotation: an open chevron still points down. Undo,
+   an external link (`ArrowUpRight`), a chart, a media control are not on the list. `rtl-keep` keeps one
+   as drawn; `rtl-mirror` turns another element (an icon that is not lucide's). A new directional icon
+   goes on that list.
+3. **Radix sides:** `align="start" | "end"` mirror, `side="left" | "right"` do not: use `side` only for
+   top and bottom.
+4. **Code that reads the pointer or a box** (a resize, a popover placed from `getBoundingClientRect`,
+   keyboard arrows) works in screen coordinates and asks the direction: `isRtlElement(el)` (the
+   browser's `:dir(rtl)`, so an island and `dir="auto"` count),
+   `inlineStep(key, el)` (ArrowRight is "next" left to right, "previous" right to left),
+   `startPanelDelta(dx, el)` for a column at the start of the line (`src/i18n/bidi.ts`;
+   `useColumnResize`, `placeHoverTip` and `Tabs` use them).
+5. **What does not mirror (D3) keeps left to right:** a figure with its unit, a ratio (`13 / 16`, which
+   would read `16 / 13`), a range, a version, an identifier, a path, an email, a URL: `<Ltr>`
+   (`components/ui/ltr.tsx`) in JSX, `ltrText()` for a string (an attribute, a value given to a
+   message). Code, SPARQL, JSON and logs, maps, graph and flow canvases: `dir="ltr"` on their container.
+   A chart keeps time left to right (D4): `dir="ltr"` on its plot, its title and legend outside it.
+   A range or a ratio written inside a message (`Rows {start}–{end} of {total}`) is isolated by the
+   right-to-left translation itself, with `⁦…⁩` around it.
+6. **Content keeps its own direction (D5):** a message, a document, a sheet, a name typed by someone
+   follow their text (`dir="auto"` on their element); only the tool around them mirrors.
+7. **Check:** `pnpm test` (the guard below) and the page in the mirrored pseudo-language.
+
+**The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) counts, per file, what is still tied
+to a side: Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations
+(a shorthand that gives the left and the right different values too: `padding: 4px 10px 4px 30px`),
+and Radix `side="left" | "right"` (`direction-guard/audit.ts` says what counts and what does not; it
+reads the files of the label guard, `guard/audit.ts`, and the `.css` ones). `direction-guard/baseline.json`
+holds the counts when the rule came in (1,130 in 257 files): a file may go down, never up, and a file not in it holds nothing. It counts, it does not compare: a file that trades one side for another at the same count passes, which the review of its pull request sees. When a
+count goes down, write the baseline again (the test asks for it):
+
+```bash
+DIRECTION_BASELINE=write pnpm test src/i18n/direction-guard
+```
+
+`direction-guard/allowlist.json` names what is physical on purpose, each with its reason: a file, or one
+text of a file (`left` where a box is placed from screen coordinates).
+
+**Captures, before and after.** `e2e/rtl.spec.ts` (`playwright.rtl.config.ts`) opens the key screens
+in English and mirrored, at a computer's and a phone's size, checks `<html dir>` and compares each with
+the former run's capture, kept in `test-results/rtl-before/` (git-ignored). From `apps/nexus/`, against
+`abi dev up` (a development build: the pseudo-language exists only there):
+
+```bash
+export WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api>
+pnpm test:rtl --update-snapshots   # on the branch the work starts from: before
+pnpm test:rtl                      # after: a screen that moved fails, with expected, actual and diff
+```
+
+English must not move; a mirrored screen that moved is what the change fixed, to look at. A screen
+whose data changes between two runs (an agent list that arrives late) shows as moved too: run it again.
+
+**Recipe for an area of the epic (S2 to S8).** On a branch from `2241-nexus-rtl`:
+1. add the area's screens to `ROUTES` in `e2e/rtl.spec.ts`, and take the captures before;
+2. fix its files, by the checklist above, and look at each page in the mirrored pseudo-language (a
+   column filter opened from a header gets the header's `right` too: `anchor={{ left, top, right }}`);
+3. write the baseline again: its files' counts go down, nobody else's move;
+4. run the captures after: English unchanged, mirrored as it should be; put both in the pull request,
+   which goes into `2241-nexus-rtl`.
 
 ## Glossary (D7)
 

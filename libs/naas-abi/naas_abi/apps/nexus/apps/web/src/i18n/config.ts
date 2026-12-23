@@ -31,11 +31,27 @@ export const DEFAULT_LOCALE: Locale = 'en';
  */
 export const PSEUDO_LOCALE = 'en-XA';
 
-/** Whether the pseudo-language may be used: `next dev`, never a production build. */
+/**
+ * The mirrored pseudo-language (development only, #2242): the English texts, written right to left,
+ * on a page laid out right to left, so every page can be checked mirrored before a right-to-left
+ * language is written. The tag Android uses; it formats dates and numbers as Arabic does.
+ */
+export const PSEUDO_RTL_LOCALE = 'ar-XB';
+
+/** The two pseudo-languages. */
+export const PSEUDO_LOCALES = [PSEUDO_LOCALE, PSEUDO_RTL_LOCALE] as const;
+export type PseudoLocale = (typeof PSEUDO_LOCALES)[number];
+
+/** Whether the pseudo-languages may be used: `next dev`, never a production build. */
 export const PSEUDO_ENABLED = process.env.NODE_ENV === 'development';
 
-/** A locale the server may render: a language of the list, or the pseudo-language in development. */
-export type RenderLocale = Locale | typeof PSEUDO_LOCALE;
+/** A locale the server may render: a language of the list, or a pseudo-language in development. */
+export type RenderLocale = Locale | PseudoLocale;
+
+/** Whether a value is one of the pseudo-languages. */
+export function isPseudoLocale(value: unknown): value is PseudoLocale {
+  return (PSEUDO_LOCALES as readonly unknown[]).includes(value);
+}
 
 /** The person's choice, mirrored from their account so the server renders the first paint in it. */
 export const LANGUAGE_COOKIE = 'nexus-language';
@@ -66,19 +82,19 @@ export function isLocale(value: unknown, locales: readonly Locale[] = LOCALES): 
 }
 
 /**
- * Whether a value is written as a language code (`de`, `pt-BR`, `zh-Hant`), the pseudo-language
+ * Whether a value is written as a language code (`de`, `pt-BR`, `zh-Hant`), the pseudo-languages
  * apart: the API's rule (`core/languages.py`). For the browser's code, which passes on what the API
  * validated; the server alone decides what a page renders in (`resolve.ts`, with the list).
  */
 export function isLanguageCode(value: unknown): value is Locale {
   return (
     typeof value === 'string' &&
-    value !== PSEUDO_LOCALE &&
+    !isPseudoLocale(value) &&
     /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(value)
   );
 }
 
-/** A person's choice the browser may keep: a language, or the pseudo-language in development. */
+/** A person's choice the browser may keep: a language, or a pseudo-language in development. */
 export function isLanguageChoice(value: unknown, pseudoEnabled: boolean = PSEUDO_ENABLED): value is RenderLocale {
-  return isLanguageCode(value) || (pseudoEnabled && value === PSEUDO_LOCALE);
+  return isLanguageCode(value) || (pseudoEnabled && isPseudoLocale(value));
 }

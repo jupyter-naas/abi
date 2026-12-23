@@ -74,7 +74,9 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        // Arabic first, limited to the Arabic letters by its unicode-range (app/layout.tsx): the
+        // rest stays in Inter.
+        sans: ['var(--font-arabic)', 'var(--font-inter)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-mono)', 'monospace'],
       },
       // Below text-xs: src/lib/type-scale.ts, which cn() reads too.

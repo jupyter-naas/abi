@@ -1,0 +1,78 @@
+import { expect, test, type Page } from '@playwright/test';
+import { LANGUAGE_COOKIE } from '../apps/web/src/i18n/config';
+import { localeDirection } from '../apps/web/src/i18n/direction';
+import { firstWorkspace } from './sign-in';
+
+/**
+ * Right-to-left captures (#2241), run by playwright.rtl.config.ts: each screen in English and in the
+ * mirrored pseudo-language (`ar-XB`: the English texts, right to left), at a computer's and a phone's
+ * size. Each one checks `<html dir>` and is compared with the former run's capture, so a change shows
+ * what moved: in English nothing should (D7), mirrored what the area fixed. Read-only: the pages are
+ * only opened. An area adds its screens to ROUTES.
+ *
+ *   pnpm test:rtl --update-snapshots   # on the starting branch: the captures before
+ *   pnpm test:rtl                      # after the change: fails on a screen that moved, with its diff
+ */
+
+type Route = { name: string; path: (workspace: string) => string; desktopOnly?: boolean };
+
+const ROUTES: Route[] = [
+  { name: 'theme', path: () => '/settings/theme', desktopOnly: true },
+  { name: 'home', path: (w) => `/workspace/${w}/home` },
+  { name: 'chat', path: (w) => `/workspace/${w}/chat` },
+  { name: 'files', path: (w) => `/workspace/${w}/files` },
+  { name: 'account', path: () => '/account/profile' },
+  { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+];
+
+const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
+
+let workspace: string | undefined;
+
+test.beforeAll(async ({ playwright }, testInfo) => {
+  const { id, api } = await firstWorkspace(playwright.request, testInfo);
+  workspace = id;
+  await api.dispose();
+});
+
+test.beforeEach(async ({ context, baseURL }, testInfo) => {
+  const language = testInfo.project.metadata.language as string;
+  await context.addCookies([{ name: LANGUAGE_COOKIE, value: language, url: baseURL! }]);
+});
+
+/**
+ * Wait until the page is done: no loading indicator, and its text the same for two seconds (a
+ * "Loading…" line has no marker, and reads backwards in the pseudo-language). A page that never
+ * settles is captured as it is after 30 s.
+ */
+async function settle(page: Page): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let previous = '';
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    const { text, loading } = await page.evaluate(
+      (selector) => ({ text: document.body.innerText, loading: !!document.querySelector(selector) }),
+      LOADING,
+    );
+    if (text !== previous || loading) {
+      previous = text;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= 2000) {
+      return;
+    }
+    await page.waitForTimeout(250);
+  }
+}
+
+for (const route of ROUTES) {
+  test(route.name, async ({ page }, testInfo) => {
+    test.skip(!!route.desktopOnly && testInfo.project.name.endsWith('phone'), 'a desktop-only screen');
+    const language = testInfo.project.metadata.language as string;
+    await page.goto(route.path(workspace!), { waitUntil: 'domcontentloaded' });
+    await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
+    await expect(page.locator('main, header').first()).toBeVisible();
+    await settle(page);
+    expect(await page.evaluate(() => document.documentElement.dir), '<html dir>').toBe(localeDirection(language));
+    await expect(page).toHaveScreenshot(`${route.name}.png`);
+  });
+}

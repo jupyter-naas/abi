@@ -15,6 +15,7 @@ import { Field } from '@/components/ui/field';
 import { useHoverTip } from '@/components/ui/hover-tip';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { KpiCard } from '@/components/ui/kpi-card';
+import { Ltr } from '@/components/ui/ltr';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 import { LoadError, Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
@@ -78,6 +79,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type DemoText = (key: string) => string;
+
+/** Values that read left to right in every language: a ratio, a range, a version, a path, a figure and its unit. */
+const LTR_SAMPLES = ['13 / 16', '21–40', 'v8.27.0', '/workspace/acme/files', '−12.5 %'];
 
 /** The File menu of the demo, its words from the page's language. */
 function menuItems(d: DemoText): MenuEntry[] {
@@ -369,7 +373,7 @@ export default function ThemePage() {
               <button type="button" className={treeRowClass()}><Folder size={11} /> <span className="truncate">{d('projects')}</span></button>
             </TreeRow>
             {expanded ? (
-              <ul className="ml-3 list-none space-y-0.5 p-0">
+              <ul className="ms-3 list-none space-y-0.5 p-0">
                 <li>
                   <TreeRow twisty={<TreeTwisty />}>
                     <button type="button" className={treeRowClass({ active: true })}><FileText size={11} /> <span className="truncate">{d('roadmapOpen')}</span></button>
@@ -456,6 +460,24 @@ export default function ThemePage() {
           >
             {d('withAction')}
           </Button>
+        </Row>
+      </Specimen>
+
+      <Specimen id="ltr" entries={sections.ltr}>
+        <Row label={d('rows.ltr')}>
+          {LTR_SAMPLES.map((sample) => (
+            <Ltr key={sample} className="font-mono text-xs">
+              {sample}
+            </Ltr>
+          ))}
+        </Row>
+        {/* The same values, not isolated: in a right-to-left page "13 / 16" reads "16 / 13". */}
+        <Row label={d('rows.ltrBare')}>
+          {LTR_SAMPLES.map((sample) => (
+            <span key={sample} className="font-mono text-xs">
+              {sample}
+            </span>
+          ))}
         </Row>
       </Specimen>
     </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, type ReactNode } from 'react';
+import { inlineStep } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 
 export type TabItem<T extends string = string> = {
@@ -76,8 +77,9 @@ export function Tabs<T extends string>({
             disabled={item.disabled}
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => {
+              // ArrowRight is the next tab left to right, the previous one right to left.
               const step =
-                event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
+                inlineStep(event.key, event.currentTarget) ?? (event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null);
               if (step === null) return;
               event.preventDefault();
               move(index, step);
