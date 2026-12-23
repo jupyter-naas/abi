@@ -17,7 +17,7 @@ export function untilText(iso: string | null, now: number): Text {
   return ms <= 0
     ? msg('settings.platform.system.orchestrations.dueNow')
     : msg('settings.platform.system.orchestrations.inDuration', {
-        duration: formatMs(Math.max(ms, 60_000)).replace(/ \d+ s$/, ''),
+        duration: formatMs(Math.max(1, Math.floor(ms / 60_000)) * 60_000),
       });
 }
 

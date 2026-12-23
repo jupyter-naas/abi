@@ -43,7 +43,7 @@ export default function ArchitectureGraph() {
     return () => element.removeEventListener('wheel', wheel);
   }, [bounds]);
   return <div className="infrastructure-graph" ref={root}>
-    <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} aria-label={t('diagramLabel')} onPointerDown={e => { if (e.button !== 0) return; down.current = { x: e.clientX, y: e.clientY, view, moved: false }; }} onPointerMove={e => {
+    <svg ref={svg} style={{ direction: 'ltr' }} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} aria-label={t('diagramLabel')} onPointerDown={e => { if (e.button !== 0) return; down.current = { x: e.clientX, y: e.clientY, view, moved: false }; }} onPointerMove={e => {
       const d = down.current; if (!d || !e.buttons) return;
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && !d.moved) return;
       d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setHover(null);

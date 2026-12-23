@@ -2,6 +2,7 @@
 import { act, createElement, type ComponentProps } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
 import type { Result } from '../data/data-api';
 import { mount, type Mounted } from '../system-render';
 import type { TracesApi } from './traces-api';
@@ -219,7 +220,7 @@ describe('TracesTab repeated calls', () => {
     expect(spans()).toEqual(['r', 's']);
     expect(group()?.textContent).toContain('agent/status');
     expect(group()?.textContent).toContain('6×');
-    expect(group()?.textContent).toContain('60.0 ms total · every 100 ms');
+    expect(group()?.textContent).toContain(`${ltrText('60.0 ms')} total · every ${ltrText('100 ms')}`);
     expect(group()?.getAttribute('title')).toContain('1 failed');
     expect(group()?.querySelectorAll('.trace-group-tick')).toHaveLength(6);
     expect(text()).toContain('14 spans · 1 folded');

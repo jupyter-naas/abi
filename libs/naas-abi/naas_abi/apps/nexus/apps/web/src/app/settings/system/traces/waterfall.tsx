@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { AlertCircle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Layers, ZoomOut } from 'lucide-react';
+import { inlineStep } from '@/i18n/bidi';
 import { Button } from '@/components/ui/button';
 import { SearchBox } from '@/components/ui/search-box';
 import { Hint } from '../data/data-ui';
@@ -63,6 +64,7 @@ function Minimap({
   return (
     <div
       ref={ref}
+      dir="ltr"
       className="trace-minimap"
       role="presentation"
       onPointerDown={(e) => {
@@ -90,7 +92,7 @@ function Minimap({
           return (
             <rect
               key={row.span.span_id}
-              x={p.left}
+              x={p.start}
               width={Math.max(p.width, 0.15)}
               y={(i % lanes) + 0.15}
               height={0.7}
@@ -103,7 +105,7 @@ function Minimap({
         <span
           className="trace-minimap-window"
           style={{
-            left: `${(Math.min(...selection) / total) * 100}%`,
+            insetInlineStart: `${(Math.min(...selection) / total) * 100}%`,
             width: `${(Math.abs(selection[1] - selection[0]) / total) * 100}%`,
           }}
         />
@@ -116,9 +118,9 @@ function Ruler({ window }: { window: [number, number] }) {
   const marks = ticks(window[0], window[1]);
   const total = Math.max(window[1] - window[0], 1e-6);
   return (
-    <div className="trace-ruler" aria-hidden="true">
+    <div className="trace-ruler" dir="ltr" aria-hidden="true">
       {marks.map((t) => (
-        <span key={t} className="trace-tick" style={{ left: `${((t - window[0]) / total) * 100}%` }}>
+        <span key={t} className="trace-tick" style={{ insetInlineStart: `${((t - window[0]) / total) * 100}%` }}>
           {formatSpanMs(t)}
         </span>
       ))}
@@ -165,7 +167,7 @@ function SpanRow({
       onClick={onSelect}
       onDoubleClick={onZoom}
     >
-      <span className="trace-label" style={{ paddingLeft: 8 + depth * 14 }}>
+      <span className="trace-label" style={{ paddingInlineStart: 8 + depth * 14 }}>
         {row.children ? (
           <button
             type="button"
@@ -191,10 +193,10 @@ function SpanRow({
         {error && <AlertCircle size={12} className="trace-error-icon" aria-label={tc('error')} />}
         {collapsed && row.children > 0 && <span className="trace-hidden-count">+{row.children}</span>}
       </span>
-      <span className="trace-lane">
+      <span className="trace-lane" dir="ltr">
         <span
           className="trace-bar"
-          style={{ left: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
+          style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
         >
           {span.duration_ms > 0 && row.selfMs < span.duration_ms && (
             <span className="trace-bar-children" style={{ width: `${100 - (row.selfMs / span.duration_ms) * 100}%` }} />
@@ -203,7 +205,7 @@ function SpanRow({
             <span
               key={i}
               className="trace-bar-event"
-              style={{ left: `${span.duration_ms ? (event.offset_ms / span.duration_ms) * 100 : 0}%` }}
+              style={{ insetInlineStart: `${span.duration_ms ? (event.offset_ms / span.duration_ms) * 100 : 0}%` }}
               title={event.name}
             />
           ))}
@@ -212,10 +214,10 @@ function SpanRow({
           className={`trace-bar-label trace-bar-label-${side}`}
           style={
             side === 'right'
-              ? { left: `calc(${p.left + p.width}% + 6px)` }
+              ? { insetInlineStart: `calc(${p.start + p.width}% + 6px)` }
               : side === 'left'
-                ? { right: `calc(${100 - p.left}% + 6px)` }
-                : { right: `calc(${100 - p.left - p.width}% + 6px)` }
+                ? { insetInlineEnd: `calc(${100 - p.start}% + 6px)` }
+                : { insetInlineEnd: `calc(${100 - p.start - p.width}% + 6px)` }
           }
         >
           {formatSpanMs(span.duration_ms)}
@@ -276,7 +278,7 @@ function GroupRow({
       onClick={onToggle}
       onDoubleClick={onZoom}
     >
-      <span className="trace-label" style={{ paddingLeft: 8 + depth * 14 }}>
+      <span className="trace-label" style={{ paddingInlineStart: 8 + depth * 14 }}>
         <button
           type="button"
           className="trace-caret"
@@ -304,10 +306,10 @@ function GroupRow({
           {group.every_ms !== null ? t('group.everyShort', { every: formatSpanMs(group.every_ms) }) : ''}
         </span>
       </span>
-      <span className="trace-lane">
+      <span className="trace-lane" dir="ltr">
         <span
           className="trace-group-range"
-          style={{ left: `${range.left}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
+          style={{ insetInlineStart: `${range.start}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
         />
         {group.spans.slice(0, GROUP_TICKS).map((span) => {
           const p = placement(span.start_ms, span.duration_ms, window);
@@ -315,7 +317,7 @@ function GroupRow({
             <span
               key={span.span_id}
               className="trace-group-tick"
-              style={{ left: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
+              style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
             />
           );
         })}
@@ -438,7 +440,9 @@ export function Waterfall({
       const current = shown[index];
       if (current.kind !== 'span') return;
       const id = current.row.span.span_id;
-      if ((event.key === 'ArrowLeft') !== collapsed.has(id) && current.row.children) toggle(id);
+      // ← collapses and → expands, the other way round right to left: the tree's labels mirror (the lanes do not).
+      const collapse = inlineStep(event.key, event.currentTarget) === -1;
+      if (collapse !== collapsed.has(id) && current.row.children) toggle(id);
     }
   };
 

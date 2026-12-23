@@ -54,7 +54,7 @@ export function BarList({
             <div
               aria-hidden
               className={cn(
-                'absolute inset-y-1 left-1 -z-10 transition-all',
+                'absolute inset-y-1 start-1 -z-10 transition-all',
                 isActive ? 'bg-primary/20' : 'bg-primary/10',
               )}
               style={{ width: `calc(${pct}% - 0.5rem)` }}

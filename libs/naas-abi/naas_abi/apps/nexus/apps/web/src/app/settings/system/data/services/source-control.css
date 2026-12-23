@@ -58,12 +58,12 @@
 
 .data-md ul,
 .data-md ol {
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 
 .data-md blockquote {
   padding: 2px 12px;
-  border-left: 3px solid var(--border-hex);
+  border-inline-start: 3px solid var(--border-hex);
   color: var(--muted-foreground-hex);
 }
 

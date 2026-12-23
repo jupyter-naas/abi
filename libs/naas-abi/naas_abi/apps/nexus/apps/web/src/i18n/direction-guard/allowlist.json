@@ -170,6 +170,16 @@
     "reason": "The relation bar keeps clear of the zoom buttons vis-network draws at the bottom right of its canvas, which reads left to right in every language (D3)."
   },
   {
+    "file": "src/app/settings/system/infrastructure/link-tooltip.tsx",
+    "text": "left",
+    "reason": "The tooltip is placed in the diagram's screen coordinates, from the pointer and the diagram's rectangle (architecture-graph.tsx): the same in both directions."
+  },
+  {
+    "file": "src/components/analytics/conversations-table.tsx",
+    "text": "left",
+    "reason": "The column filter is placed in page coordinates from its anchor's rectangle; it lines up with the anchor's end, its left edge in a right-to-left page (isRtlElement)."
+  },
+  {
     "file": "src/app/organizations/[orgId]/settings/users/users.tsx",
     "text": "left",
     "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."

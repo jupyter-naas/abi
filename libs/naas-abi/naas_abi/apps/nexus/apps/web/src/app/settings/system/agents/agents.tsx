@@ -164,7 +164,7 @@ function RunPanel({
             <Bot size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className="data-inspector-title">{run.agent}</h3>
+            <h3 dir="auto" className="data-inspector-title">{run.agent}</h3>
             <div className="data-inspector-id">
               <code className="data-mono">{run.invocation_id}</code>
               <CopyButton value={run.key} label={t('copyKey')} />

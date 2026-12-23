@@ -160,7 +160,7 @@ function RecordFacts({ record, onOpenEvent }: { record: AuthorizationRecord; onO
           <Badge variant={record.decision === 'allowed' ? 'success' : 'destructive'} data-decision={record.decision}>
             {text(decisionText(record))}
           </Badge>
-          {record.reason ? <span className="ml-2 text-muted-foreground">{record.reason}</span> : null}
+          {record.reason ? <span className="ms-2 text-muted-foreground">{record.reason}</span> : null}
         </dd>
         <dt>{tc('policy')}</dt>
         <dd>
@@ -169,9 +169,9 @@ function RecordFacts({ record, onOpenEvent }: { record: AuthorizationRecord; onO
               <Link className="data-mono text-primary underline-offset-4 hover:underline" data-link="policy" href={policyHref(record.policy_id)}>
                 {record.policy_id}
               </Link>
-              {statement ? <span className="ml-2 text-muted-foreground">{t('statement', { statement })}</span> : null}
+              {statement ? <span className="ms-2 text-muted-foreground">{t('statement', { statement })}</span> : null}
               {record.decided_by ? (
-                <span className="ml-2 text-muted-foreground">{t('decidedBy', { owner: record.decided_by })}</span>
+                <span className="ms-2 text-muted-foreground">{t('decidedBy', { owner: record.decided_by })}</span>
               ) : null}
             </>
           ) : (

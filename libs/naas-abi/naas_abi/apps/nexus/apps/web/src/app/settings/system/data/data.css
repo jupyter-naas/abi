@@ -48,6 +48,18 @@
   font-size: var(--font-size-xs);
 }
 
+/* Identifiers, paths and code read left to right in every language (#2241, D3), lined up with their
+   container. `data-num` follows the page: its units are in the page's language. */
+.data-mono,
+.data-activity-log-path,
+.data-document-ns-lead,
+.data-document-ns-context {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 .data-num {
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground-hex);
@@ -59,7 +71,7 @@
 
 .data-align-end {
   justify-content: flex-end;
-  text-align: right;
+  text-align: end;
 }
 
 .data-pill-dot {
@@ -238,7 +250,7 @@
 .data-kv td {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-hex);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 
@@ -335,7 +347,7 @@
 }
 
 .data-service-count {
-  margin-right: 4px;
+  margin-inline-end: 4px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -507,7 +519,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 2px;
   background-color: var(--color-primary);
 }
@@ -570,6 +582,8 @@
 }
 
 .data-row-summary {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   font-size: var(--font-size-xs);
   text-overflow: ellipsis;
@@ -650,7 +664,7 @@
   flex: none;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
   background-color: var(--card-hex);
 }
 
@@ -658,7 +672,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -4px;
+  inset-inline-start: -4px;
   z-index: 2;
   width: 8px;
   cursor: col-resize;
@@ -705,6 +719,8 @@
 
 .data-inspector-title {
   margin: 0;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
@@ -788,7 +804,7 @@
 }
 
 .data-reveal-bar .data-text-button {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .data-raw {
@@ -833,7 +849,7 @@
 }
 
 .data-history-line .data-pill {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   vertical-align: middle;
 }
 
@@ -1027,7 +1043,7 @@
   border-bottom: 1px solid var(--border-hex);
   font-family: inherit;
   font-weight: var(--font-weight-semibold);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   background-color: var(--muted-bg-hex);
 }
@@ -1095,7 +1111,7 @@
 }
 
 .rdf-literal-meta {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }
@@ -1187,7 +1203,9 @@
   background-color: #FFFFFF;
 }
 
+/* The mail's own direction, line by line (#2241, D5). */
 .mail-text {
+  unicode-bidi: plaintext;
   margin: 0;
   font-family: inherit;
   font-size: var(--font-size-sm);
@@ -1373,25 +1391,25 @@
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border-hex);
-  border-left-width: 3px;
+  border-inline-start-width: 3px;
   background-color: var(--card-hex);
 }
 
 .ckpt-message-human {
-  border-left-color: var(--color-primary);
+  border-inline-start-color: var(--color-primary);
 }
 
 .ckpt-message-ai {
-  border-left-color: #60A5FA;
+  border-inline-start-color: #60A5FA;
 }
 
 .ckpt-message-tool {
-  border-left-color: #F59E0B;
+  border-inline-start-color: #F59E0B;
   background-color: var(--muted-bg-hex);
 }
 
 .ckpt-message-system {
-  border-left-color: var(--muted-foreground-hex);
+  border-inline-start-color: var(--muted-foreground-hex);
   background-color: var(--muted-bg-hex);
 }
 
@@ -1456,7 +1474,7 @@
   border: none;
   font: inherit;
   font-size: var(--font-size-xs);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   background: none;
   cursor: pointer;
@@ -1612,7 +1630,7 @@
   .data-inspector {
     position: absolute;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     bottom: 0;
     z-index: 5;
     max-width: calc(100% - 48px);
