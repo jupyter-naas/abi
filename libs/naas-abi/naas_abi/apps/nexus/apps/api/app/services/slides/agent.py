@@ -30,6 +30,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
     LoopBridge,
     author_of,
     files_service,
+    object_storage,
     open_decks,
     picture_loader,
 )
@@ -114,16 +115,24 @@ class AgentSlides:
             from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import (
                 default_browser,
             )
+            from naas_abi.apps.nexus.apps.api.app.services.slides.theme import (
+                theme_logo_pictures,
+            )
 
             browser = self._browser or getattr(self.app.state, "slides_browser", None)
+            theme = self.bridge.run(self._theme())
             self._workspace = SlidesWorkspace(
                 workspace_id=self.workspace_id,
                 decks=lambda create: self.bridge.run(self._open(create)),
                 author=author_of(self.actor),
                 browser=browser or default_browser(),
-                theme=self.bridge.run(self._theme()),
+                theme=theme,
                 assets=picture_loader(
-                    self.bridge, self.actor, self.workspace_id, lambda: files_service(self.app)
+                    self.bridge,
+                    self.actor,
+                    self.workspace_id,
+                    lambda: files_service(self.app),
+                    lambda: theme_logo_pictures(lambda: object_storage(self.app), theme),
                 ),
                 authorize=self.authorize,
             )
