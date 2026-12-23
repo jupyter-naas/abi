@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
     client,
     knowledge_team,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology import ontology_imports
 from naas_abi.apps.nexus.apps.api.app.services.ontology import service as ontology
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import (
     ontology__primary_adapter__FastAPI as http,
@@ -848,3 +849,27 @@ async def test_the_iam_ontology_is_read_through_the_platform_ontology_never_list
     graph = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
     abi = "http://ontology.naas.ai/abi/"
     assert (URIRef(f"{abi}service/keyvalue"), None, None) in graph
+
+
+@pytest.mark.asyncio
+async def test_the_platform_ontology_downloads_as_its_card_shows_it(tmp_path: Path) -> None:
+    """Exported, the platform ontology is all of ABI (#2234), as its card shows it; and its
+    shared graph is read again when one of its files changes."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    clear_catalog_import_caches()
+    service = ontology.OntologyService(abi_module_getter=lambda: None)
+    export = await service.export_ontology(str(PLATFORM_ONTOLOGY_FILE))
+    assert export.filename == "PlatformOntology.ttl"
+    graph = Graph().parse(data=export.content.decode("utf-8"), format="turtle")
+    abi = "http://ontology.naas.ai/abi/"
+    assert (URIRef(f"{abi}service/keyvalue"), None, None) in graph
+    assert (URIRef(f"{abi}keyvalue/KeyValueSet"), None, None) in graph
+    root = str(PLATFORM_ONTOLOGY_FILE)
+    extra = ontology._platform_imports()
+    first = load_catalog_import_graph(root, [root], {}, extra=extra)
+    with patch.object(
+        ontology_imports, "_version", lambda path: (0, 0) if path != root else (1, 1)
+    ):
+        assert load_catalog_import_graph(root, [root], {}, extra=extra) is not first
+    clear_catalog_import_caches()

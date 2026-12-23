@@ -141,7 +141,10 @@ def load_catalog_import_graph(
     if root not in paths:
         raise ValueError("Ontology is outside the admitted catalog")
     extra = tuple(extra)
-    scope = [] if any(root == path for _, path in extra) else paths
+    # A root among ``extra`` resolves among them alone, keyed on their versions: one graph
+    # for every workspace, read again when one of its files changes.
+    extra_files = [path for _, path in extra]
+    scope = extra_files if root in extra_files else paths
     return _resolve(root, _snapshot(scope), tuple(sorted(aliases.items())), bundled_dir, extra)
 
 

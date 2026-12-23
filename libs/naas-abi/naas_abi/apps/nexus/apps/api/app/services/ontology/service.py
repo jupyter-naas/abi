@@ -2775,6 +2775,13 @@ class OntologyService:
         ontology serialized as Turtle (``<Name>.ttl``)."""
         if is_created_id(ontology_path):
             return await self.ontology_turtle(ontology_path)
+        if _is_platform_ontology_file(ontology_path):
+            # What its card shows: all of ABI, its imports included (#2234).
+            graph = await asyncio.to_thread(_platform_ontology_graph)
+            text = await asyncio.to_thread(graph.serialize, format="turtle")
+            return OntologyExportData(
+                filename=Path(ontology_path).name, content=text.encode("utf-8")
+            )
         if not is_remote_id(ontology_path):
             path = await self.export_ontology_file(ontology_path)
             return OntologyExportData(filename=path.name, path=path)
