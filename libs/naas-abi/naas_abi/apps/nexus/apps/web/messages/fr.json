@@ -6176,6 +6176,14 @@
         "copyToken": "Copier le jeton d’accès",
         "saveToken": "Enregistrez ce jeton maintenant — il ne sera plus affiché.",
         "tokenStored": "Cette commande enregistre le jeton dans le <code>.git/config</code> du clone et dans l’historique de votre shell — utilisez-la sur une machine de confiance, ou lancez la commande simple ci-dessus et collez le jeton quand il est demandé."
+      },
+      "publish": {
+        "button": "Publier",
+        "hint": "Une pull request en brouillon vers {repo}, dossier {folder}. Publier à nouveau la met à jour.",
+        "done": "Publié sur {repo}",
+        "branchOnly": "Sur la branche {branch} : GitHub n’a ouvert aucune pull request.",
+        "open": "Ouvrir",
+        "failed": "Impossible de publier sur GitHub"
       }
     },
     "branches": {
@@ -6517,6 +6525,24 @@
           "label": "Langue",
           "notSet": "Non définie",
           "hint": "La langue de Nexus dans cet espace de travail, pour les personnes qui n’en ont pas choisi dans Compte › Apparence. Non définie, c’est la langue de l’organisation. L’enregistrement recharge la page."
+        },
+        "github": {
+          "title": "GitHub",
+          "description": "Publiez le module de l’espace de travail (présentations, thème et dispositions) dans un dossier d’un dépôt GitHub, par pull request en brouillon. Le bouton Publier se trouve sur le dépôt de l’espace de travail, dans Code.",
+          "repo": "Dépôt",
+          "repoPlaceholder": "propriétaire/nom",
+          "folder": "Dossier",
+          "folderPlaceholder": "src/equipe",
+          "folderHint": "Le chemin du module dans ce dépôt. Le reste du dossier est laissé tel quel.",
+          "token": "Jeton",
+          "tokenPlaceholder": "Un jeton GitHub",
+          "tokenSaved": "Enregistré. Laissez vide pour le conserver.",
+          "tokenHint": "Conservé comme secret GITHUB_PUBLISH_TOKEN de l’espace de travail et plus jamais affiché. Il doit pouvoir écrire le contenu et les pull requests du dépôt.",
+          "unlink": "Dissocier",
+          "saved": "Dépôt GitHub associé",
+          "unlinked": "Dépôt GitHub dissocié",
+          "saveFailed": "Impossible d’associer le dépôt GitHub.",
+          "unlinkFailed": "Impossible de dissocier le dépôt GitHub."
         }
       },
       "maps": {

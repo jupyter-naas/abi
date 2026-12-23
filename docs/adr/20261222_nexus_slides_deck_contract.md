@@ -144,6 +144,11 @@ repository and no submodule: either would tie the platform repository's history 
 push each deck's branches into it, and leak work in progress. A pull request keeps a person's review
 between a workspace and the project.
 
+As built (#2210, `services/github_link`): the link is the repository and the folder on the workspace,
+the token a workspace secret; what is sent is `slides/` and `assets/slides/` of the workspace
+repository's default branch, which are pruned in the folder while the rest of it stays the
+project's; the review branch is `nexus/<workspace slug>`, made from the repository's default branch.
+
 ## Consequences
 
 - No route or tool takes raw HTML for a v2 deck: the agent's tools write slot values (#2206), and a

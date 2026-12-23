@@ -6176,6 +6176,14 @@
         "copyToken": "Copy access token",
         "saveToken": "Save this token now — it won’t be shown again.",
         "tokenStored": "This command stores the token in the clone’s <code>.git/config</code> and your shell history — use it on a trusted machine, or run the plain command above and paste the token when prompted."
+      },
+      "publish": {
+        "button": "Publish",
+        "hint": "A draft pull request into {repo}, folder {folder}. Publishing again updates it.",
+        "done": "Published to {repo}",
+        "branchOnly": "On the branch {branch}: GitHub opened no pull request.",
+        "open": "Open",
+        "failed": "Could not publish to GitHub"
       }
     },
     "branches": {
@@ -6517,6 +6525,24 @@
           "label": "Language",
           "notSet": "Not set",
           "hint": "The language of Nexus in this workspace for people who have not chosen one in Account › Appearance. Not set follows the organization’s language. Saving reloads the page."
+        },
+        "github": {
+          "title": "GitHub",
+          "description": "Publish the workspace's module (decks, theme and layouts) to a folder of a GitHub repository, by draft pull request. The Publish button is on the workspace's repository, in Code.",
+          "repo": "Repository",
+          "repoPlaceholder": "owner/name",
+          "folder": "Folder",
+          "folderPlaceholder": "src/team",
+          "folderHint": "The module's path in that repository. What else the folder holds is left as it is.",
+          "token": "Token",
+          "tokenPlaceholder": "A GitHub token",
+          "tokenSaved": "Saved. Leave empty to keep it.",
+          "tokenHint": "Kept as the workspace secret GITHUB_PUBLISH_TOKEN and never shown again. It needs write access to the repository's contents and pull requests.",
+          "unlink": "Unlink",
+          "saved": "GitHub repository linked",
+          "unlinked": "GitHub repository unlinked",
+          "saveFailed": "Could not link the GitHub repository.",
+          "unlinkFailed": "Could not unlink the GitHub repository."
         }
       },
       "maps": {

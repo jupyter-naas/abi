@@ -48,6 +48,9 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
     router as feature_access_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.handlers import router as files_router
+from naas_abi.apps.nexus.apps.api.app.services.github_link.handlers import (
+    router as github_link_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.home_widgets.handlers import (
     router as home_widgets_router,
 )
@@ -152,6 +155,8 @@ api_router.include_router(chat_router, prefix="/chat", tags=["chat"])
 api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
+# The workspace's GitHub link and Publish (#2210), settings of the code section.
+api_router.include_router(github_link_router, prefix="/github-link", tags=["coding-environments"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
