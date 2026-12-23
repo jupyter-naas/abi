@@ -55,7 +55,10 @@ RUN --mount=type=bind,source=uv.lock,target=/tmp/uv.lock \
 COPY .deploy/docker/images/slides-chromium /usr/local/bin/slides-chromium
 RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin chromium \
-    && shell="$(find /ms-playwright -type f -name chrome-headless-shell -perm -u+x)" \
-    && test "$(echo "$shell" | wc -l)" = 1 && test -x "$shell" \
+    && shell="$(find /ms-playwright -type f \( -name chrome-headless-shell -o -name headless_shell \) -perm -u+x)" \
+    && if [ -z "$shell" ] || [ "$(echo "$shell" | wc -l)" != 1 ]; then \
+        echo "expected one headless shell (chrome-headless-shell or headless_shell) in /ms-playwright, found: ${shell:-none}" >&2; \
+        exit 1; \
+    fi \
     && ln -s "$shell" /usr/local/bin/chrome-headless-shell \
     && chmod 0755 /usr/local/bin/slides-chromium

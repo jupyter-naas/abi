@@ -1,7 +1,8 @@
 """Chromium for the Nexus Slides render check (#2201) in the images the CLI's templates
 build and in `abi dev up`: the headless shell of the project's locked playwright, the
 user ``chromium`` and naas-abi's ``slides-chromium`` (one copy), as in the
-repository's docker/images/Dockerfile (tests/unit/test_slides_chromium_image.py)."""
+repository's root API image, .deploy/docker/images/Dockerfile
+(tests/unit/test_slides_chromium_image.py)."""
 
 from __future__ import annotations
 
@@ -132,6 +133,57 @@ def test_a_root_api_image_runs_chromium_as_its_own_user(dockerfile: Path) -> Non
     assert text.index("playwright install") < text.index("useradd")
     assert as_user in text
     assert re.search(rf"(install -m 0755 \S+|chmod 0755) {re.escape(as_user)}", text)
+
+
+def _run_shell_lookup(dockerfile: Path, root: Path) -> subprocess.CompletedProcess:
+    """The image's headless shell lookup, run on ``root`` instead of /ms-playwright."""
+    text = dockerfile.read_text(encoding="utf-8")
+    start = text.index('shell="$(find /ms-playwright')
+    lookup = text[start : text.index("    fi \\\n", start) + len("    fi \\\n")]
+    script = "true \\\n    && " + lookup.replace("/ms-playwright", str(root))
+    script += '    && printf "%s" "$shell"\n'
+    return subprocess.run(
+        ["sh", "-c", script], check=False, capture_output=True, text=True
+    )
+
+
+@pytest.mark.parametrize("dockerfile", ROOT_IMAGES)
+@pytest.mark.parametrize(
+    "relative",
+    [
+        # Chrome for Testing builds.
+        "chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell",
+        # Older Playwright builds for arm64: a project's lock allows playwright>=1.49.
+        "chromium_headless_shell-1148/chrome-linux/headless_shell",
+    ],
+)
+def test_a_root_image_finds_the_headless_shell_under_either_name(
+    dockerfile: Path, relative: str, tmp_path: Path
+) -> None:
+    shell = tmp_path / relative
+    shell.parent.mkdir(parents=True)
+    shell.write_text("#!/bin/sh\n")
+    shell.chmod(0o755)
+    found = _run_shell_lookup(dockerfile, tmp_path)
+    assert found.returncode == 0, found.stderr
+    assert found.stdout == str(shell)
+
+
+@pytest.mark.parametrize("dockerfile", ROOT_IMAGES)
+def test_a_root_image_fails_loudly_without_one_headless_shell(
+    dockerfile: Path, tmp_path: Path
+) -> None:
+    found = _run_shell_lookup(dockerfile, tmp_path)
+    assert found.returncode != 0
+    assert "expected one headless shell" in found.stderr and "none" in found.stderr
+
+    for name in ("a/chrome-headless-shell", "b/headless_shell"):
+        (tmp_path / name).parent.mkdir()
+        (tmp_path / name).write_text("#!/bin/sh\n")
+        (tmp_path / name).chmod(0o755)
+    found = _run_shell_lookup(dockerfile, tmp_path)
+    assert found.returncode != 0
+    assert "expected one headless shell" in found.stderr
 
 
 def test_the_project_image_installs_slides_chromium_from_its_naas_abi() -> None:
