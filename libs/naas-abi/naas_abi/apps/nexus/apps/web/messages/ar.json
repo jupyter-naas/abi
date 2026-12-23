@@ -3196,224 +3196,1714 @@
   },
   "graph": {
     "explore": {
-      "composer": {},
-      "breadcrumb": {},
-      "saveViewDialog": {},
-      "searchBar": {},
-      "instanceDrawer": {},
-      "resultsTable": {},
-      "builderPanel": {
-        "collapse": {}
+      "composer": {
+        "title": "استكشاف الرسم البياني"
       },
-      "useExplore": {},
-      "workbench": {},
+      "breadcrumb": {
+        "showing": "المعروض",
+        "currentRows": "الصفوف الحالية",
+        "goBackTo": "العودة إلى {label}",
+        "filterCount": "{count, plural, zero {# عامل تصفية} one {عامل تصفية واحد} two {عاملا تصفية} few {# عوامل تصفية} many {# عامل تصفية} other {# عامل تصفية}}"
+      },
+      "saveViewDialog": {
+        "title": "حفظ العرض",
+        "namePlaceholder": "مثال: استخراجات Solitude × Sport",
+        "descriptionHint": "اختياري: ما السؤال الذي يجيب عنه هذا العرض؟",
+        "descriptionPlaceholder": "مثال: ما الاستخراجات التي تربط استعداد Solitude بعملية Sport؟",
+        "folderHint": "اختياري، مثال: Research/PHASES",
+        "folderPlaceholder": "Research/PHASES"
+      },
+      "searchBar": {
+        "placeholder": "البحث في الرسم البياني عن صنف أو مثيل بالاسم…",
+        "failed": "تعذّر البحث",
+        "noMatches": "لا توجد نتائج"
+      },
+      "instanceDrawer": {
+        "resize": "السحب لتغيير الحجم",
+        "notFound": "لم يُعثر على تفاصيل لهذا المثيل في الرسوم البيانية المحددة.",
+        "properties": "الخصائص",
+        "openFull": "فتح في عرض المثيلات",
+        "relations": "العلاقات",
+        "inspect": "فحص {uri}",
+        "outgoing": "→ العلاقات الصادرة ({count, number})",
+        "incoming": "← العلاقات الواردة ({count, number})",
+        "none": "لا يوجد."
+      },
+      "resultsTable": {
+        "sortHint": "فرز (يمكن سحب العنوان لإعادة الترتيب)",
+        "inspectUri": "فحص {uri}",
+        "empty": "لا توجد صفوف تطابق عوامل التصفية الحالية.",
+        "count": "{shown, number} من أصل {total, plural, zero {# صف} one {صف واحد} two {صفّين} few {# صفوف} many {# صفًا} other {# صف}}{status, select, exact {} cached { (من ذاكرة التخزين المؤقت)} other { ({status})}}",
+        "offsetPagingHint": "تستخدم الصفحة المفروزة ترقيم الصفحات بالإزاحة",
+        "offsetPaging": "ترقيم بالإزاحة",
+        "filterToHint": "تصفية الصفوف التي تكون قيمة هذا العمود فيها «{value}»",
+        "filterBy": "تصفية حسب <strong>{value}</strong>",
+        "openFull": "فتح في عرض المثيلات"
+      },
+      "builderPanel": {
+        "startFrom": "البدء من (صنف)",
+        "selectClass": "اختيار صنف",
+        "classOption": "{label} ({count, number})",
+        "pinned": "المثبّتة",
+        "unpin": "إلغاء تثبيت هذا المثيل",
+        "moveLeft": "نقل إلى اليسار",
+        "moveRight": "نقل إلى اليمين",
+        "collapseHint": "طريقة عرض عدة قيم مرتبطة في صف واحد",
+        "collapse": {
+          "concat": "الكل",
+          "first": "الأولى",
+          "count": "العدد"
+        },
+        "selectGraphs": "اختيار رسوم بيانية",
+        "noGraphs": "لا توجد رسوم بيانية",
+        "addColumn": "إضافة عمود",
+        "searchColumns": "البحث في الأعمدة…",
+        "loadingColumns": "جارٍ تحميل الأعمدة…",
+        "columnsFailed": "تعذّر تحميل الأعمدة.",
+        "noMoreColumns": "لا توجد أعمدة أخرى",
+        "relBadge": "علاقة",
+        "addFieldFrom": "إضافة حقل من {label}",
+        "loadingLabel": "جارٍ تحميل {label}…",
+        "noFields": "لا توجد حقول",
+        "earlierLevels": "من المستويات السابقة",
+        "maxDepth": "تم بلوغ أقصى عمق للتعمّق",
+        "followHint": "تتبّع علاقة: تصبح الصفوف من النوع المرتبط",
+        "follow": "تتبّع",
+        "drillInto": "التعمّق في نوع مرتبط",
+        "maxDepthHint": "تم بلوغ أقصى عمق للتعمّق. لمتابعة التتبّع، يُرجى إزالة مستوى.",
+        "loadingRelations": "جارٍ تحميل العلاقات…",
+        "noRelations": "لا توجد علاقات يمكن تتبّعها من هنا"
+      },
+      "useExplore": {
+        "columnsFailed": "تعذّر تحميل الأعمدة. يُرجى إعادة المحاولة.",
+        "queryFailed": "تعذّر تنفيذ الاستعلام"
+      },
+      "workbench": {
+        "instanceNotFound": "لم يُعثر على هذا المثيل في الرسوم البيانية المحددة.",
+        "openFailed": "تعذّر فتح هذا المثيل.",
+        "selectGraphFirst": "يُرجى اختيار رسم بياني أولًا.",
+        "saveFailed": "تعذّر حفظ العرض",
+        "saveDescriptionFailed": "تعذّر حفظ الوصف",
+        "updateFailed": "تعذّر تحديث العرض",
+        "nothingToExport": "لا يوجد ما يمكن تصديره.",
+        "exportFailed": "تعذّر تصدير CSV.",
+        "title": "المنشئ",
+        "total": "{mode, select, aggregate {{count, plural, zero {# مجموعة} one {مجموعة واحدة} two {مجموعتان} few {# مجموعات} many {# مجموعةً} other {# مجموعة}}} other {{count, plural, zero {# صف} one {صف واحد} two {صفّان} few {# صفوف} many {# صفًا} other {# صف}}}}",
+        "runningQuery": "جارٍ تنفيذ الاستعلام…",
+        "loadingColumns": "جارٍ تحميل الأعمدة…",
+        "unsavedHint": "في هذا العرض تغييرات غير محفوظة",
+        "savedHint": "عرض محفوظ معروض",
+        "modified": "معدَّل",
+        "moreActions": "مزيد من إجراءات المنشئ",
+        "clearFiltersHint": "إزالة جميع عوامل تصفية الأعمدة",
+        "clearFilters": "مسح عوامل التصفية",
+        "resetHint": "البدء من جديد (مسح الرسم البياني والأعمدة وعوامل التصفية)",
+        "sparqlHint": "عرض استعلام SPARQL الذي نفّذه الخادم",
+        "exportHint": "تصدير مجموعة النتائج كاملة (جميع الصفوف) في ملف CSV",
+        "exportCsv": "تصدير CSV",
+        "alwaysRefreshHint": "تجاوز ذاكرة التخزين المؤقت للنتائج على الخادم وإعادة تنفيذ الاستعلام في كل مرة (أبطأ، لكن النتائج محدّثة دائمًا). وإلا فتُخزَّن النتائج مؤقتًا لبضع دقائق.",
+        "alwaysRefresh": "التحديث دائمًا",
+        "updateHint": "حفظ التغييرات على هذا العرض",
+        "noChanges": "لا توجد تغييرات غير محفوظة",
+        "updateView": "تحديث العرض",
+        "saveAsHint": "الحفظ كعرض جديد",
+        "saveAs": "حفظ باسم",
+        "saveView": "حفظ العرض",
+        "descriptionPlaceholder": "ما السؤال الذي يجيب عنه هذا العرض؟",
+        "noDescription": "لا يوجد وصف بعد.",
+        "editDescription": "تعديل الوصف",
+        "columnsFailed": "تعذّر تحميل الأعمدة: {reason}",
+        "retryColumns": "إعادة تحميل الأعمدة",
+        "executedSparql": "استعلام SPARQL المنفَّذ",
+        "running": "جارٍ التنفيذ…",
+        "resultsFailed": "تعذّر تحميل النتائج. يمكنك استخدام «تحديث» لإعادة المحاولة.",
+        "pickGraphAndClass": "لبدء الاستكشاف، يُرجى اختيار رسم بياني وصنف.",
+        "addColumnHint": "لعرض النتائج، يُرجى إضافة عمود.",
+        "buildingQuery": "جارٍ إنشاء الاستعلام…"
+      },
       "page": {
-        "previewTypes": {},
-        "steps": {},
-        "columns": {},
-        "counts": {},
-        "drawModes": {},
-        "relationColumns": {},
+        "title": "استكشاف الرسم البياني",
+        "loadingGraph": "جارٍ تحميل الرسم البياني...",
+        "previewTypes": {
+          "sparql": "استعلام SPARQL",
+          "table": "الثلاثيات",
+          "network": "الشبكة",
+          "flat": "جدول"
+        },
+        "loadGraphsFailedStatus": "تعذّر تحميل الرسوم البيانية ({status})",
+        "loadGraphsFailed": "تعذّر تحميل الرسوم البيانية",
+        "searchFailedStatus": "تعذّر البحث ({status})",
+        "searchFailed": "تعذّر البحث",
+        "relationsFailedStatus": "تعذّر تحميل العلاقات ({status})",
+        "relationsFailed": "تعذّر تحميل العلاقات",
+        "steps": {
+          "search": "البحث: «{query}»",
+          "classes": "الأصناف: {names}",
+          "classesMore": "{names} +{count, number}",
+          "properties": "الخصائص المحددة: {count, number}",
+          "excludeIndividuals": "استبعاد {count, plural, zero {# فرد} one {فرد واحد} two {فردين} few {# أفراد} many {# فردًا} other {# فرد}}",
+          "selectIndividuals": "تحديد {count, plural, zero {# فرد} one {فرد واحد} two {فردين} few {# أفراد} many {# فردًا} other {# فرد}}",
+          "excludeRelationRows": "استبعاد {count, plural, zero {# صف علاقة} one {صف علاقة واحد} two {صفّي علاقة} few {# صفوف علاقات} many {# صف علاقة} other {# صف علاقة}}",
+          "relations": "العلاقات: {rows, plural, zero {# صف} one {صف واحد} two {صفّان} few {# صفوف} many {# صفًا} other {# صف}} · {types, plural, zero {# نوع} one {نوع واحد} two {نوعان} few {# أنواع} many {# نوعًا} other {# نوع}}",
+          "defaultProperties": "الخصائص الافتراضية (rdf:type، rdfs:label)",
+          "projection": "{name} ← {count, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}}",
+          "relationIndividuals": "خصائص البيانات للأفراد الذين عُثر عليهم عبر العلاقات ({count, plural, zero {# فرد} one {فرد واحد} two {فردان} few {# أفراد} many {# فردًا} other {# فرد}})"
+        },
+        "noGraphsInWorkspace": "لا توجد رسوم بيانية متاحة في مساحة العمل هذه.",
+        "columns": {
+          "bfoBucket": "فئة BFO",
+          "label": "التسمية",
+          "bfoBucketTitle": "فئة BFO",
+          "relation": "العلاقة",
+          "range": "المدى",
+          "subject": "s (الموضوع)",
+          "predicate": "p (المسند)",
+          "object": "o (الكائن)"
+        },
+        "counts": {
+          "individuals": "{count, plural, zero {# فرد} one {فرد واحد} two {فردان} few {# أفراد} many {# فردًا} other {# فرد}}",
+          "relations": "{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+          "triples": "{count, plural, zero {# ثلاثية} one {ثلاثية واحدة} two {ثلاثيتان} few {# ثلاثيات} many {# ثلاثيةً} other {# ثلاثية}}",
+          "rows": "{count, plural, zero {# صف} one {صف واحد} two {صفّان} few {# صفوف} many {# صفًا} other {# صف}}",
+          "selected": "({count, plural, zero {لا شيء محدد} one {عنصر واحد محدد} two {عنصران محددان} few {# عناصر محددة} many {# عنصرًا محددًا} other {# عنصر محدد}})"
+        },
+        "draw": "عرض",
+        "drawModes": {
+          "classes": "الأصناف",
+          "individuals": "الأفراد"
+        },
+        "networkIndividualsHint": "الأفراد الذين عثر عليهم البحث والعلاقات بينهم، مع إبراز الصفوف المحددة.",
+        "networkClassesHint": "أصناف الأفراد الذين عثر عليهم البحث، مرتبطة بالعلاقات القائمة بين أفرادها.",
+        "networkEmpty": "لملء الشبكة، يُرجى إجراء بحث في جدول الأفراد. ولإبراز صفوف، يمكن تحديدها.",
+        "cappedAt": "بحد أقصى {count, number}",
+        "exportCsv": "تصدير CSV",
+        "searchPlaceholder": "البحث في المثيلات، ثم الضغط على Enter",
+        "noGraphs": "لا توجد رسوم بيانية متاحة.",
+        "properties": "الخصائص",
+        "selectProperty": "ليعمل البحث، يُرجى تحديد خاصية واحدة على الأقل.",
+        "noProperties": "لم يُعثر على خصائص.",
+        "clearAllHint": "مسح جميع عوامل التصفية والتحديدات والمعاينات",
+        "clearFilters": "مسح عوامل التصفية",
+        "searchHint": "يمكنك كتابة عبارة بحث والضغط على Enter، أو تحديد صنف لتحميل أفراده.",
+        "searching": "جارٍ البحث...",
+        "noIndividuals": "لا يوجد أفراد مطابقون. يمكنك تحديد أصناف أقل أو مسح البحث.",
+        "truncated": "عرض {count, plural, zero {أول # فرد} one {أول فرد} two {أول فردين} few {أول # أفراد} many {أول # فردًا} other {أول # فرد}}، وقد يوجد المزيد. لتضييق النتائج، يمكنك تحسين عوامل التصفية أو البحث.",
+        "relations": "العلاقات",
+        "relationsHint": "لعرض العلاقات، يُرجى إجراء بحث في جدول الأفراد.",
+        "noRelations": "لا توجد علاقات للتحديد الحالي.",
+        "restorePreview": "استعادة المعاينة",
+        "restoreSplit": "العودة إلى العرض المقسّم",
+        "expandFull": "توسيع إلى العرض الكامل",
+        "collapsePreview": "طي المعاينة",
+        "maxPreviews": "معاينتان كحد أقصى في الوقت نفسه",
+        "hidePreview": "إخفاء {name}",
+        "showPreview": "إظهار {name}",
+        "splitSideBySide": "تقسيم جنبًا إلى جنب",
+        "splitStacked": "تقسيم رأسي",
+        "noPreview": "لعرض معاينة، يُرجى اختيار «الشبكة» أو «استعلام SPARQL» أو «الثلاثيات» أو «جدول» أعلاه.",
+        "exportTriplesHint": "تصدير جميع الثلاثيات (rdflib، مجمّعة حسب URI الموضوع)",
+        "previewEmpty": "لملء المعاينة، يُرجى تحديد أفراد أو علاقات.",
+        "previewIndividuals": "الأفراد · {count, number}",
+        "previewRelations": "العلاقات · {count, number}",
+        "loadingTriples": "جارٍ تحميل الثلاثيات...",
+        "noTriples": "لا توجد ثلاثيات متاحة. يُرجى اختيار رسم بياني يحتوي على أفراد لاستكشافه.",
+        "flatEmpty": "لملء هذا الجدول، يُرجى تحديد أفراد أو علاقات.",
+        "noRowsMatch": "لا توجد صفوف تطابق عوامل التصفية الحالية.",
+        "deselectAllRows": "إلغاء تحديد جميع الصفوف",
+        "selectAllRows": "تحديد جميع الصفوف",
+        "unselectVisibleRows": "إلغاء تحديد جميع الصفوف الظاهرة",
+        "selectVisibleRows": "تحديد جميع الصفوف الظاهرة",
+        "filterPlaceholder": "تصفية...",
+        "checkedCount": "⁦{checked, number} / {total, number}⁩",
+        "emptyValue": "فارغ",
+        "relationColumns": {
+          "domain_uri": "URI المجال",
+          "domain": "المجال",
+          "relation": "العلاقة",
+          "range_uri": "URI المدى",
+          "range": "المدى"
+        },
+        "rowsPerPage": "عدد الصفوف في الصفحة:",
+        "range": "⁦{start, number}–{end, number}⁩ من {total, number}",
+        "pageOf": "الصفحة {page, number} من {pages, number}",
         "importPane": {
-          "rows": {}
+          "analysisFailedStatus": "تعذّر التحليل: {status}",
+          "analysisFailed": "تعذّر التحليل",
+          "importFailedStatus": "تعذّر الاستيراد: {status}",
+          "importFailed": "تعذّر الاستيراد",
+          "title": "استيراد رسم بياني",
+          "target": "الوجهة: <strong>{name}</strong>",
+          "noGraph": "لم يُحدَّد أي رسم بياني",
+          "selectFile": "اختيار ملف",
+          "analysing": "جارٍ التحليل…",
+          "chooseFile": "اختيار ملف…",
+          "supported": "الصيغ المدعومة: {formats}",
+          "analysisComplete": "اكتمل التحليل",
+          "subjects": "المواضيع",
+          "triples": "الثلاثيات",
+          "total": "الإجمالي",
+          "rows": {
+            "namedIndividuals": "أفراد OWL المسمّون",
+            "classes": "أصناف OWL",
+            "objectProperties": "خصائص الكائنات",
+            "datatypeProperties": "خصائص أنواع البيانات",
+            "restrictions": "القيود",
+            "unknown": "غير معروف"
+          },
+          "noIndividuals": "لم يُعثر على أفراد OWL مسمّين.",
+          "ready": "جاهز لاستيراد {count, plural, zero {# فرد} one {فرد واحد} two {فردين} few {# أفراد} many {# فردًا} other {# فرد}}.",
+          "importing": "جارٍ الاستيراد…"
         }
       }
     },
     "exploration": {
       "modes": {
-        "explore": {},
-        "clusters": {},
-        "paths": {},
-        "timeline": {}
-      },
-      "layouts": {
-        "force": {},
-        "radial": {},
-        "zones": {}
-      }
-    },
-    "explorerPage": {
-      "tabs": {},
-      "counts": {}
-    },
-    "explorerStore": {},
-    "exploreMode": {
-      "loading": {},
-      "errors": {}
-    },
-    "facetHead": {},
-    "flowCanvas": {},
-    "logo": {},
-    "recount": {},
-    "export": {
-      "formats": {}
-    },
-    "import": {},
-    "createGraph": {},
-    "sparqlQueryPreview": {
-      "steps": {}
-    },
-    "checkboxFilter": {},
-    "detailNetwork": {},
-    "instanceNetworkCanvas": {},
-    "graphMenuBar": {
-      "file": {},
-      "view": {}
-    },
-    "graphObjectPage": {},
-    "individualsTable": {
-      "columns": {}
-    },
-    "columnResizeHandle": {},
-    "instanceInspector": {},
-    "visNetwork": {},
-    "relationPickers": {},
-    "individualsBrowser": {},
-    "clustersMode": {
-      "groupings": {},
-      "pending": {}
-    },
-    "individualPage": {},
-    "knowledgeGraphPage": {
-      "tabs": {},
-      "figures": {
-        "graphs": {},
-        "classes": {},
-        "instances": {},
-        "triples": {}
-      },
-      "kpis": {
-        "instances": {},
-        "triples": {},
-        "coverage": {},
-        "breakdown": {
-          "classes": {},
-          "named_individuals": {},
-          "predicates": {},
-          "relations": {},
-          "literal_values": {}
+        "explore": {
+          "label": "استكشاف",
+          "description": "إنشاء رسم بياني فرعي من مثيلات حقيقية خطوة بخطوة، انطلاقًا من صنف أو مثيل أو صفحة من الرسم البياني: يُضيف فتح مثيل جيرانه، ويمكن إبقاء الفئات وأنواع العلاقات أو إخفاؤها من عوامل التصفية."
+        },
+        "clusters": {
+          "label": "العناقيد",
+          "description": "عرض بنية الرسم البياني دون مثيلاته: أصنافه مجمّعة حسب فئة BFO (أو عنقود لكل صنف)، بحجم يتناسب مع عدد مثيلاتها، ومرتبطة بالعلاقات المحسوبة بينها."
+        },
+        "paths": {
+          "label": "المسارات",
+          "description": "معرفة كيفية ارتباط مثيلين: سلاسل العلاقات التي تقود من أحدهما إلى الآخر."
+        },
+        "timeline": {
+          "label": "المخطط الزمني",
+          "description": "وضع مثيلات الرسم البياني على محور الزمن، وفقًا للتواريخ التي تحملها."
         }
       },
-      "instances": {}
+      "layouts": {
+        "force": {
+          "label": "القوى",
+          "title": "تتبع المواضع الروابط: تتقارب المثيلات المرتبطة"
+        },
+        "radial": {
+          "label": "شعاعي",
+          "title": "حلقات من القفزات حول المثيل المحدد"
+        },
+        "zones": {
+          "label": "مناطق BFO",
+          "title": "كل مثيل في منطقة فئته في BFO"
+        }
+      },
+      "notice": "لم تُعرض مثيلات إضافية عددها {left, number}: تتسع لوحة الرسم لـ{budget, number} كحد أقصى. لمتابعة الاستكشاف، يمكنك الإخفاء أو إعادة التعيين."
     },
-    "networkBar": {},
+    "explorerPage": {
+      "tabs": {
+        "overview": "نظرة عامة",
+        "individuals": "المثيلات",
+        "details": "التفاصيل"
+      },
+      "counts": {
+        "outgoing": "{count, plural, zero {# علاقة صادرة} one {علاقة صادرة واحدة} two {علاقتان صادرتان} few {# علاقات صادرة} many {# علاقةً صادرة} other {# علاقة صادرة}}",
+        "incoming": "{count, plural, zero {# علاقة واردة} one {علاقة واردة واحدة} two {علاقتان واردتان} few {# علاقات واردة} many {# علاقةً واردة} other {# علاقة واردة}}",
+        "properties": "{count, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}}"
+      }
+    },
+    "explorerStore": {
+      "catalogFailed": "تعذّر تحميل المستكشف.",
+      "listFailedStatus": "تعذّر تحميل الرسوم البيانية ({status})",
+      "listFailed": "تعذّر تحميل الرسوم البيانية."
+    },
+    "exploreMode": {
+      "loadingNetwork": "جارٍ تحميل الشبكة…",
+      "loading": {
+        "seed": "جارٍ تحميل نقطة البداية…",
+        "neighbours": "جارٍ تحميل الجيران…",
+        "category": "جارٍ تحميل الفئة…"
+      },
+      "errors": {
+        "network": "تعذّر تحميل الشبكة.",
+        "neighbours": "تعذّر تحميل الجيران.",
+        "category": "تعذّر تحميل الفئة."
+      },
+      "allHidden": "جميع المثيلات مخفية أو مستبعدة بعوامل التصفية.",
+      "nothingToExplore": "لا يوجد ما يمكن استكشافه في هذا الرسم البياني بعد.",
+      "canvasLabel": "لوحة الاستكشاف",
+      "count": "{instances, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}} · {relations, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+      "filters": "عوامل التصفية",
+      "selectToInspect": "يُرجى تحديد مثيل لفحصه",
+      "resetTitle": "البدء من جديد من نقطة البداية",
+      "resetLabel": "إعادة تعيين لوحة الرسم",
+      "fullScreen": "ملء الشاشة",
+      "filtersPanel": "عوامل تصفية الاستكشاف",
+      "closeFilters": "إغلاق عوامل التصفية",
+      "resetFiltersTitle": "إظهار كل الفئات والأصناف والعلاقات والمثيلات المخفية من جديد",
+      "resetFilters": "إعادة تعيين جميع عوامل التصفية",
+      "clickToSelect": "لتحديد مثيل، يُرجى النقر عليه في لوحة الرسم.",
+      "clearInstances": "مسح جميع المثيلات",
+      "currentGraph": "الرسم البياني الحالي",
+      "scopesLater": "نطاقا «المعرفة المتصلة» و«مساحة العمل» قادمان مع #2029",
+      "connectedKnowledge": "المعرفة المتصلة",
+      "bfoCategories": "فئات BFO",
+      "absentBucket": "في الرسم البياني: {total, number}. يمكن تحديد المربع لعرض بعضها",
+      "noneDrawn": "لم يُعرض شيء بعد.",
+      "noClass": "بلا صنف",
+      "showFewer": "عرض أقل",
+      "showAll": "عرض الكل ({count, number})",
+      "relationships": "العلاقات",
+      "noRelation": "لم تُعرض أي علاقة.",
+      "display": "العرض",
+      "relations": "العلاقات",
+      "predicatesLeftOut": "يُستبعد ما يتجاوز حدّ {count, number} من العلاقات",
+      "predicateLabels": "تسميات المسندات",
+      "zones": "المناطق",
+      "pinned": "المثبّتة",
+      "hidden": "المخفية",
+      "showHidden": "إظهار المخفية ({count, number})",
+      "explore": "استكشاف",
+      "relationsTruncated": "استُبعدت بعض علاقات نقطة البداية (200 كحد أقصى): يمكن توسيع مثيل لتصفّح علاقاته صفحةً صفحة.",
+      "legend": "وسيلة الإيضاح",
+      "legendNote": "يؤدي النقر المزدوج على مثيل إلى تحميل جيرانه.",
+      "selectedInstance": "المثيل المحدد",
+      "openPageOf": "فتح صفحة {name}",
+      "openPage": "فتح صفحته",
+      "closeInspector": "إغلاق أداة الفحص",
+      "neighbours": "الجيران",
+      "centre": "توسيط",
+      "manyNeighbours": "عدد الجيران: {total, number}. يمكن تحميلهم مجموعةً تلو الأخرى، {page, number} في كل مرة.",
+      "load": "تحميل",
+      "findInstance": "البحث عن مثيل",
+      "instancesFound": "المثيلات التي عُثر عليها",
+      "noMatch": "لا يوجد مثيل مطابق."
+    },
+    "facetHead": {
+      "deselectAll": "إلغاء تحديد الكل"
+    },
+    "flowCanvas": {
+      "pinned": "مثبّت",
+      "neighboursLoaded": "تم تحميل الجيران"
+    },
+    "logo": {
+      "failed": "تعذّرت قراءة الشعار أو حفظه.",
+      "alt": "شعار {name}",
+      "description": "يُحفظ في logo لهذا الرسم البياني (عنوان URL) أو في logo_path (مسار ملف).",
+      "disabled": "لا يسمح دورك في هذا الرسم البياني بتغيير شعاره"
+    },
+    "recount": {
+      "failed": "تعذّرت إعادة عدّ هذا الرسم البياني. يُرجى إعادة المحاولة.",
+      "title": "إعادة عدّ هذا الرسم البياني: ثلاثياته وأفراده وأصنافه وعلاقاته",
+      "label": "إعادة العدّ"
+    },
+    "export": {
+      "title": "تصدير رسم بياني",
+      "intro": "يُرجى اختيار رسم بياني وصيغة تسلسل، ثم تجهيز التنزيل.",
+      "noGraph": "لم يُحدَّد أي رسم بياني",
+      "individualsHint": "أفراد OWL المسمّون (NamedIndividuals) الفريدون في هذا الرسم البياني",
+      "relations": "العلاقات",
+      "relationsHint": "روابط خصائص الكائنات بين الأفراد",
+      "properties": "الخصائص",
+      "propertiesHint": "قيم البيانات الحرفية المرتبطة بالأفراد",
+      "format": "الصيغة",
+      "formats": {
+        "ttl": "صيغة RDF سهلة القراءة، مضغوطة ومدعومة على نطاق واسع.",
+        "owl": "لغة أنطولوجيا الويب (Web Ontology Language)، وهي الأنسب لأدوات الأنطولوجيا.",
+        "nt": "صيغة بسيطة بثلاثية واحدة في كل سطر، يسهل تحليلها برمجيًا."
+      },
+      "exporting": "جارٍ التصدير…",
+      "exportAs": "تصدير بصيغة {extension}",
+      "backgroundNote": "تُجهَّز عمليات التصدير في الخلفية، ويمكن تنزيلها من جدول السجل أدناه. تبقى الملفات متاحة لمدة 7 أيام.",
+      "history": "سجل التصدير",
+      "processing": "قيد المعالجة",
+      "ready": "جاهز",
+      "downloadTitle": "تنزيل {graph} ({format})",
+      "downloadFailed": "تعذّر التنزيل",
+      "loadGraphsFailed": "تعذّر تحميل الرسوم البيانية",
+      "loadGraphsFailedStatus": "تعذّر تحميل الرسوم البيانية ({status})"
+    },
+    "import": {
+      "title": "استيراد رسم بياني",
+      "intro": "يمكنك رفع ملف Turtle أو OWL أو N-Triples لاستيراد أفراد مسمّين إلى رسم بياني.",
+      "processing": "قيد المعالجة",
+      "parseErrorStatus": "خطأ في التحليل ({status})",
+      "analyzeFailed": "تعذّر تحليل الملف",
+      "unsupported": "صيغة غير مدعومة. الصيغ المقبولة: {formats}",
+      "nameRequired": "اسم الرسم البياني مطلوب",
+      "createFailedStatus": "تعذّر إنشاء الرسم البياني ({status})",
+      "noGraphSelected": "لم يُحدَّد أي رسم بياني",
+      "importFailedStatus": "تعذّر الاستيراد ({status})",
+      "importFailed": "تعذّر الاستيراد",
+      "complete": "اكتمل الاستيراد",
+      "completeDetail": "{count, plural, zero {تم استيراد # ثلاثية} one {تم استيراد ثلاثية واحدة} two {تم استيراد ثلاثيتين} few {تم استيراد # ثلاثيات} many {تم استيراد # ثلاثيةً} other {تم استيراد # ثلاثية}} إلى «{graph}»",
+      "dropTitle": "إفلات ملف RDF هنا",
+      "dropHint": "أو النقر للتصفّح: {formats}",
+      "removeFile": "إزالة الملف",
+      "parseError": "خطأ في تحليل الملف",
+      "totalTriples": "إجمالي الثلاثيات",
+      "destination": "الرسم البياني الوجهة",
+      "createNew": "إنشاء رسم بياني جديد",
+      "graphName": "اسم الرسم البياني *",
+      "graphNamePlaceholder": "مثال: رسم بياني للعملاء",
+      "importExisting": "الاستيراد إلى رسم بياني موجود",
+      "loadingGraphs": "جارٍ تحميل الرسوم البيانية…",
+      "noGraphs": "لا توجد رسوم بيانية متاحة في مساحة العمل هذه.",
+      "importing": "جارٍ الاستيراد…",
+      "history": "سجل الاستيراد",
+      "triples": "الثلاثيات"
+    },
+    "createGraph": {
+      "rolePlaceholder": "البحث عن دور أو إنشاؤه...",
+      "adminRole": "لا يمكن إسناد دور المسؤول",
+      "noMatchingRole": "لا يوجد دور مطابق",
+      "createRole": "إنشاء <name>«{role}»</name>",
+      "loadForEditFailed": "تعذّر تحميل الرسم البياني لتعديله",
+      "updateFailedStatus": "تعذّر تحديث الرسم البياني ({status})",
+      "createFailedStatus": "تعذّر إنشاء الرسم البياني ({status})",
+      "updateFailed": "تعذّر تحديث الرسم البياني",
+      "createFailed": "تعذّر إنشاء الرسم البياني",
+      "updatedToast": "تم تحديث الرسم البياني",
+      "createdToast": "تم إنشاء الرسم البياني",
+      "toastName": "«{name}»",
+      "newTitle": "رسم بياني جديد",
+      "editTitle": "تعديل الرسم البياني",
+      "editIntro": "تحديث تسمية هذا الرسم البياني ودوره ووصفه.",
+      "newIntro": "إنشاء رسم بياني مسمّى جديد في مخزن الثلاثيات.",
+      "updatedSuccess": "تم تحديث الرسم البياني «{name}» بنجاح.",
+      "createdSuccess": "تم إنشاء الرسم البياني «{name}» بنجاح.",
+      "roleLine": "الدور: {role}",
+      "backToNetwork": "العودة إلى الشبكة",
+      "createAnother": "إنشاء رسم آخر",
+      "openInExplore": "فتح في الاستكشاف",
+      "label": "التسمية *",
+      "labelPlaceholder": "مثال: الرسم البياني المعرفي للعملاء",
+      "role": "الدور *",
+      "loadingRoles": "جارٍ تحميل الأدوار...",
+      "existingInRole": "الرسوم البيانية الحالية بهذا الدور",
+      "noGraphsInRole": "لا يستخدم أي رسم بياني الدور «{role}» حاليًا.",
+      "optional": "(اختياري)",
+      "descriptionPlaceholder": "وصف موجز لهذا الرسم البياني...",
+      "accessNoun": "الرسم البياني",
+      "saveChanges": "حفظ التغييرات",
+      "createGraph": "إنشاء الرسم البياني"
+    },
+    "sparqlQueryPreview": {
+      "title": "معاينة استعلام SPARQL",
+      "collapseAllSteps": "طي جميع الخطوات",
+      "expandAllSteps": "توسيع جميع الخطوات",
+      "collapseAll": "طي الكل",
+      "expandAll": "توسيع الكل",
+      "copyFullQueryTitle": "نسخ استعلام CONSTRUCT الكامل إلى الحافظة",
+      "copyFullQuery": "نسخ الاستعلام الكامل",
+      "empty": "لم تُسجَّل أي خطوات بعد. لبدء إنشاء سلسلة استعلام، يمكنك استخدام «البحث» أو «عامل تصفية الصنف» أو تحديد مثيلات.",
+      "fullQuery": "استعلام CONSTRUCT الكامل",
+      "stepCount": "{count, plural, zero {# خطوة} one {خطوة واحدة} two {خطوتان} few {# خطوات} many {# خطوةً} other {# خطوة}}",
+      "removeStep": "إزالة الخطوة",
+      "steps": {
+        "search": "البحث",
+        "class_filter": "عامل تصفية الصنف",
+        "property_filter": "عامل تصفية الخاصية",
+        "instance_select": "تحديد مثيل",
+        "relation_select": "تحديد علاقة",
+        "exclusion": "الاستبعاد",
+        "default_properties": "الخصائص الافتراضية",
+        "property_projection": "إسقاط الخصائص"
+      }
+    },
+    "checkboxFilter": {
+      "selected": "{count, plural, zero {لا شيء محدد} one {عنصر واحد محدد} two {عنصران محددان} few {# عناصر محددة} many {# عنصرًا محددًا} other {# عنصر محدد}}",
+      "filterPlaceholder": "تصفية...",
+      "visibleSelected": "⁦{selected} / {total}⁩",
+      "noOptions": "لا توجد خيارات"
+    },
+    "detailNetwork": {
+      "label": "الشبكة",
+      "open": "فتح الشبكة",
+      "closeRelationship": "إغلاق العلاقة",
+      "noConnections": "لا توجد اتصالات لعرضها في هذه الشبكة.",
+      "noRestrictions": "لا توجد قيود لعرضها.",
+      "searchTerms": "البحث في المصطلحات…"
+    },
+    "instanceNetworkCanvas": {
+      "loading": "جارٍ تحميل الشبكة…",
+      "searchInstances": "البحث في المثيلات…",
+      "searchLabel": "البحث في هذه الشبكة",
+      "showing": "عرض {shown} من أصل {total}"
+    },
+    "graphMenuBar": {
+      "confirmTitle": "{action, select, clear {إفراغ الرسم البياني «{name}»؟} other {حذف الرسم البياني «{name}»؟}}",
+      "confirmDescription": "{action, select, clear {ستُزال جميع الثلاثيات من هذا الرسم البياني مع الإبقاء عليه. لا يمكن التراجع عن هذا الإجراء.} other {سيُحذف هذا الرسم البياني وجميع ثلاثياته. لا يمكن التراجع عن هذا الإجراء.}}",
+      "confirmLabel": "{action, select, clear {إفراغ الرسم البياني} other {حذف الرسم البياني}}",
+      "failed": "{action, select, refresh {تعذّر التحديث. يُرجى إعادة المحاولة.} clear {تعذّر إفراغ الرسم البياني. يُرجى إعادة المحاولة.} other {تعذّر حذف الرسم البياني. يُرجى إعادة المحاولة.}}",
+      "menusLabel": "قوائم الرسم البياني المعرفي",
+      "title": "الرسم البياني المعرفي",
+      "file": {
+        "label": "ملف",
+        "createGraph": "إنشاء رسم بياني جديد",
+        "createInstance": "إنشاء مثيل جديد",
+        "import": "استيراد ثلاثيات…",
+        "export": "تصدير ثلاثيات…",
+        "edit": "تعديل الرسم البياني…",
+        "clear": "إفراغ الرسم البياني…",
+        "delete": "حذف الرسم البياني…"
+      },
+      "view": {
+        "label": "عرض",
+        "mode": "{mode, select, explorer {المستكشف} other {المنشئ}}",
+        "openNetwork": "فتح الشبكة",
+        "manageInstances": "إدارة المثيلات"
+      }
+    },
+    "graphObjectPage": {
+      "graphAccess": "{graph} · {access, select, editable {قابل للتعديل} other {للقراءة فقط}}",
+      "refresh": "تحديث المثيل",
+      "views": "طرق عرض المثيل",
+      "view": "{view, select, details {التفاصيل} other {الشبكة}}",
+      "selectGraph": "لفتح هذا المثيل، يُرجى اختيار رسم بياني.",
+      "loadingNetwork": "جارٍ تحميل الشبكة…",
+      "loadingInstance": "جارٍ تحميل المثيل…",
+      "schemaNotice": "يأتي هذا المثيل من الرسم البياني Schema. تُدار خصائصه في الأنطولوجيا المصدر، وهي هنا للقراءة فقط.",
+      "readOnlyNotice": "هذا الرسم البياني للقراءة فقط في مساحة العمل هذه.",
+      "checkingAccess": "جارٍ التحقق من صلاحية التعديل…",
+      "permissionsFailed": "تعذّر تحميل أذونات الرسم البياني."
+    },
+    "individualsTable": {
+      "columns": {
+        "uri": "URI",
+        "label": "التسمية",
+        "bucket": "الفئة",
+        "outgoing": "خصائص الكائنات الصادرة (المجال)",
+        "incoming": "خصائص الكائنات الواردة (المدى)",
+        "properties": "الخصائص"
+      },
+      "removeTitle": "{count, plural, zero {إزالة # مثيل؟} one {إزالة مثيل واحد؟} two {إزالة مثيلين؟} few {إزالة # مثيلات؟} many {إزالة # مثيلًا؟} other {إزالة # مثيل؟}}",
+      "removeDescription": "{count, plural, zero {سيُزال # مثيل وجميع ثلاثياتها نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.} one {سيُزال مثيل واحد وجميع ثلاثياته نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.} two {سيُزال مثيلان وجميع ثلاثياتهما نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.} few {ستُزال # مثيلات وجميع ثلاثياتها نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.} many {سيُزال # مثيلًا وجميع ثلاثياتها نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.} other {سيُزال # مثيل وجميع ثلاثياتها نهائيًا من الرسم البياني. لا يمكن التراجع عن هذا الإجراء.}}",
+      "removeConfirm": "{count, plural, zero {إزالة # مثيل} one {إزالة مثيل واحد} two {إزالة مثيلين} few {إزالة # مثيلات} many {إزالة # مثيلًا} other {إزالة # مثيل}}",
+      "countSelected": "{count, plural, zero {لم يُحدَّد أي مثيل} one {تم تحديد مثيل واحد} two {تم تحديد مثيلين} few {تم تحديد # مثيلات} many {تم تحديد # مثيلًا} other {تم تحديد # مثيل}}",
+      "removing": "جارٍ الإزالة…",
+      "removeSelected": "إزالة المحدد ({count})",
+      "selectAll": "تحديد جميع المثيلات"
+    },
+    "columnResizeHandle": {
+      "label": "تغيير حجم العمود {column}",
+      "hint": "السحب لتغيير الحجم · النقر المزدوج للملاءمة مع المحتوى"
+    },
+    "instanceInspector": {
+      "label": "تفاصيل المثيل",
+      "loading": "جارٍ تحميل التفاصيل…",
+      "properties": "الخصائص",
+      "noProperties": "لا توجد خصائص مسجّلة.",
+      "relationships": "العلاقات",
+      "direction": "اتجاه العلاقة",
+      "role": "{role, select, domain {الصادرة} other {الواردة}}",
+      "noRelationships": "{role, select, domain {لا توجد علاقات صادرة مسجّلة.} other {لا توجد علاقات واردة مسجّلة.}}",
+      "identifiers": "المعرّفات",
+      "openPage": "فتح الصفحة",
+      "openFullPage": "فتح الصفحة الكاملة"
+    },
+    "visNetwork": {
+      "ledgerConnection": "رابط السجل المصدر",
+      "bfoBuckets": "فئات BFO السبع"
+    },
+    "relationPickers": {
+      "selectTarget": "البحث عن الهدف واختياره",
+      "searchTargets": "البحث في المثيلات الهدف...",
+      "searching": "جارٍ البحث...",
+      "noMatches": "لا توجد مثيلات مطابقة"
+    },
+    "individualsBrowser": {
+      "graphsFailedStatus": "تعذّر تحميل الرسوم البيانية ({status})",
+      "graphsFailed": "تعذّر تحميل الرسوم البيانية",
+      "searchFailedStatus": "تعذّر البحث ({status})",
+      "searchFailed": "تعذّر البحث",
+      "noGraphsInWorkspace": "لا توجد رسوم بيانية متاحة في مساحة العمل هذه.",
+      "selectAllVisible": "تحديد جميع المثيلات الظاهرة",
+      "selected": "{count, plural, zero {لا شيء محدد} one {مثيل واحد محدد} two {مثيلان محددان} few {# مثيلات محددة} many {# مثيلًا محددًا} other {# مثيل محدد}}",
+      "searchPlaceholder": "البحث في المثيلات، ثم الضغط على Enter",
+      "noGraphs": "لا توجد رسوم بيانية متاحة.",
+      "buckets": "الفئات",
+      "noBuckets": "لا توجد فئات متاحة.",
+      "noClasses": "لم يُعثر على أصناف.",
+      "selectClass": "اختيار صنف",
+      "emptyHint": "لعرض النتائج، يمكنك كتابة عبارة بحث والضغط على Enter، أو تحديد صنف واحد أو أكثر (باستخدام «تحديد الكل»).",
+      "noInstances": "لم يُعثر على مثيلات.",
+      "selectHint": "يمكنك تحديد مثيل من اللوحة الجانبية لعرض خصائص بياناته وخصائص كائناته، أو إنشاء مثيل جديد.",
+      "newInstance": "مثيل جديد"
+    },
+    "clustersMode": {
+      "groupings": {
+        "class": "الأصناف",
+        "instances": "المثيلات",
+        "bucket": "BFO 7B"
+      },
+      "instancesFailed": "تعذّر تحميل المثيلات.",
+      "allBuckets": "جميع الفئات",
+      "groupBy": "التجميع حسب",
+      "instanceCount": "{instances, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}} · {relations, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+      "clusterCount": "{clusters, plural, zero {# عنقود} one {عنقود واحد} two {عنقودان} few {# عناقيد} many {# عنقودًا} other {# عنقود}} · {links, plural, zero {# رابط} one {رابط واحد} two {رابطان} few {# روابط} many {# رابطًا} other {# رابط}}",
+      "searchInstances": "البحث في المثيلات",
+      "searchClusters": "البحث في العناقيد",
+      "filters": "عوامل التصفية",
+      "filtersPanel": "عوامل تصفية العناقيد",
+      "closeFilters": "إغلاق عوامل التصفية",
+      "bfoCategories": "فئات BFO",
+      "showFewer": "عرض أقل",
+      "showAll": "عرض الكل ({count, number})",
+      "showEveryCategory": "إظهار جميع الفئات والأصناف",
+      "instancesHint": "المثيلات الأولى في الرسم البياني ({count, number}) مع جيرانها وعلاقاتها (200 كحد أقصى)، ملوّنة حسب فئة BFO. يمكن تحديد أحدها لعرض روابطه، وفتحه في «الاستكشاف» لمتابعة تتبّعها.",
+      "relationsBetween": "العلاقات بين المجموعات",
+      "relationsHint": "يصل خط بين مجموعتين عندما ترتبط مثيلاتهما، ويشير رقمه إلى عدد العلاقات. عند القيمة 1 تظهر جميع الخطوط، ويمكن رفعها لإخفاء الخطوط ذات العلاقات الأقل.",
+      "minWeightTitle": "إخفاء الخطوط بين المجموعات التي تقل علاقاتها عن هذا العدد",
+      "atLeast": "على الأقل",
+      "relationsTruncated": "استُبعدت بعض العلاقات (200 كحد أقصى): يمكن فتح مثيل في «الاستكشاف» لتصفّح علاقاته صفحةً صفحة.",
+      "instancesCanvas": "لوحة المثيلات",
+      "loadingInstances": "جارٍ تحميل المثيلات…",
+      "instancesLegend": "يؤدي النقر المزدوج على مثيل إلى استكشافه.",
+      "selectedInstance": "المثيل المحدد",
+      "openPageOf": "فتح صفحة {name}",
+      "openPage": "فتح صفحته",
+      "relationsShown": "العلاقات المعروضة",
+      "openInExplore": "فتح في الاستكشاف",
+      "loadingCounts": "جارٍ تحميل أعداد الرسم البياني…",
+      "noCountedClass": "لا توجد أصناف معدودة في هذا الرسم البياني بعد: لا تزال أعداده قيد الحساب.",
+      "clusters": "العناقيد",
+      "linksPending": "تُحسب العلاقات بين العناقيد عند التحديث التالي لأعداد هذا الرسم البياني. أما العناقيد وأحجامها فحقيقية بالفعل.",
+      "clustersCanvas": "لوحة العناقيد",
+      "clustersLegend": "تأتي المواضع من توزيع بالقوى وفق الروابط بين العناقيد: يدل التقارب على الارتباط، لا على تشابه المعنى. يؤدي النقر المزدوج على فئة إلى فتح أصنافها، وعلى صنف إلى استكشاف مثيلاته.",
+      "selectedCluster": "العنقود المحدد",
+      "internalRelations": "العلاقات الداخلية",
+      "externalRelations": "العلاقات الخارجية",
+      "drillDown": "التعمّق",
+      "mostLinked": "الأكثر ارتباطًا بـ",
+      "composition": "التكوين",
+      "explore": "استكشاف",
+      "moreClasses": "و{count, plural, zero {# صنف آخر} one {صنف آخر} two {صنفان آخران} few {# أصناف أخرى} many {# صنفًا آخر} other {# صنف آخر}}.",
+      "pending": {
+        "planned": "<strong>من المقرر إصدار {title} في {planned}</strong> (#{issue})؛ ولا شيء مما يظهر هنا محاكاة.",
+        "shows": "ما سيعرضه",
+        "needs": "ما ينتظره"
+      }
+    },
+    "individualPage": {
+      "saveFailed": "تعذّر حفظ التغيير. يُرجى المحاولة مرة أخرى.",
+      "exploreTitle": "استكشاف",
+      "exploreDescription": "هذا المثيل في مركز رسمه البياني: يمكنك فتح روابط أحد المجاورين، والتصفية، وتغيير التخطيط.",
+      "notTyped": "بلا نوع",
+      "filterClasses": "تصفية الأصناف",
+      "noClassMatches": "لا يطابق أي صنف «{query}».",
+      "valuesCount": "{count, plural, zero {# قيمة} one {قيمة واحدة} two {قيمتان} few {# قيم} many {# قيمةً} other {# قيمة}}",
+      "hideDefinition": "إخفاء تعريفه",
+      "showDefinition": "إظهار تعريفه",
+      "example": "مثال",
+      "searchInstancePlaceholder": "البحث عن مثيل في هذا الرسم البياني بالاسم…",
+      "searchInstance": "البحث عن مثيل",
+      "noInstanceNamed": "لا يوجد مثيل بهذا الاسم في هذا الرسم البياني.",
+      "typeToFind": "يُرجى إدخال اسم للعثور على المثيل المراد ربطه.",
+      "relinkLabel": "ربط مثيل آخر بدلًا من {name}",
+      "relinkTitle": "ربط مثيل آخر بدلًا منه",
+      "unlinkLabel": "إزالة الرابط إلى {name}",
+      "unlinkTitle": "إزالة هذا الرابط",
+      "allLinksRemoved": "أُزيلت كل الروابط: الحفظ يحذفها.",
+      "flowProperty": "خاصية",
+      "flowInstance": "مثيل",
+      "relationsLabel": "{direction, select, outgoing {العلاقات الصادرة} other {العلاقات الواردة}}",
+      "directionTitle": "{direction, select, outgoing {الصادرة} other {الواردة}}",
+      "directionCounts": "{properties, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}}، {links, plural, zero {# رابط} one {رابط واحد} two {رابطان} few {# روابط} many {# رابطًا} other {# رابط}}",
+      "noOutgoing": "لا يرتبط هذا المثيل بأي مثيل آخر.",
+      "noIncoming": "لا يرتبط أي مثيل آخر بهذا المثيل.",
+      "valueLabel": "{name} {index}",
+      "empty": "فارغ",
+      "doneEditingValue": "إنهاء تعديل {name} {index}",
+      "editValue": "تعديل {name} {index}",
+      "removeValue": "إزالة {name} {index}",
+      "allValuesRemoved": "أُزيلت كل القيم: الحفظ يحذفها.",
+      "noImageAtPath": "لا توجد صورة في هذا المسار في التخزين (يظهر المسار الجديد بعد حفظه).",
+      "imageDead": "لا يتم تحميل هذه الصورة (الرابط معطّل أو يرفض هذا الموقع).",
+      "imageBroken": "لا يتم تحميل الصورة",
+      "readTriplesFailed": "تعذّرت قراءة ثلاثياته.",
+      "removeFailed": "تعذّرت إزالة المثيل.",
+      "removeTitle": "إزالة {name}",
+      "removeDescription": "تُزال كل ثلاثية في هذا الرسم البياني يرد فيها المثيل: ثلاثياته، والثلاثيات التي تذكره بوصفه كائنًا.",
+      "removing": "جارٍ الإزالة…",
+      "removeTriples": "{count, plural, zero {إزالة # ثلاثية} one {إزالة ثلاثية واحدة} two {إزالة ثلاثيتين} few {إزالة # ثلاثيات} many {إزالة # ثلاثيةً} other {إزالة # ثلاثية}}",
+      "readingTriples": "جارٍ قراءة ثلاثياته…",
+      "subject": "الموضوع",
+      "predicate": "المسند",
+      "object": "الكائن",
+      "typeCount": "يُرجى كتابة <strong>{count}</strong>، وهو عدد الثلاثيات، لإزالتها",
+      "triplesCount": "عدد الثلاثيات",
+      "loadingInstance": "جارٍ تحميل المثيل…",
+      "unreadable": "تعذّرت قراءة هذا المثيل.",
+      "instanceSection": "المثيل {name}",
+      "readOnlyTitle": "تقرأ مساحة العمل هذه هذا الرسم البياني ولا تكتب فيه: تسرد إعدادات الرسوم البيانية فيها الرسوم البيانية التي تكتب فيها.",
+      "logoAlt": "شعار {name}",
+      "logoDescription": "يُحفظ في logo لهذا المثيل (عنوان URL) أو في logo_path (مسار ملف)، عبر «حفظ التغييرات».",
+      "logoDisabled": "لا يسمح دورك في هذا الرسم البياني بتغيير هذا المثيل",
+      "removeInstance": "إزالة المثيل",
+      "dataPropertiesDescription": "{count, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}} لهذا المثيل، حسب الاسم.",
+      "noDataProperty": "لا توجد خاصية بيانات أخرى مسجّلة لهذا المثيل.",
+      "relationships": "العلاقات",
+      "relationshipsDescription": "روابطه بمثيلات أخرى في هذا الرسم البياني: التي يشير إليها، ثم التي تشير إليه.",
+      "noRelationships": "لا توجد علاقات مسجّلة لهذا المثيل."
+    },
+    "knowledgeGraphPage": {
+      "descriptionWorkspace": "الرسوم البيانية المسمّاة التي تقرؤها مساحة العمل هذه: يمكنك فتح أحدها لاستكشاف مثيلاته",
+      "descriptionPlatform": "كل رسم بياني مسمّى في مخزن الثلاثيات، حسب الدور",
+      "tabs": {
+        "knowledge": "المعرفة"
+      },
+      "loadingGraphs": "جارٍ تحميل الرسوم البيانية…",
+      "noGraphs": "لا توجد رسوم بيانية بعد",
+      "noGraphsWorkspace": "يمكنك إنشاء رسم بياني، أو طلب مشاركة أحدها مع مساحة العمل هذه من أحد المسؤولين.",
+      "noGraphsPlatform": "لا يحتوي مخزن الثلاثيات على أي رسم بياني مسمّى بعد.",
+      "newGraph": "رسم بياني جديد",
+      "filtered": "مُصفّى:",
+      "figuresLabel": "أرقام الرسوم البيانية",
+      "figures": {
+        "graphs": {
+          "label": "الرسوم البيانية",
+          "title": "عدد الرسوم البيانية المسمّاة التي يسردها هذا العرض، بعد عوامل تصفية الشريط الجانبي.",
+          "hint": "الرسوم البيانية المسمّاة في هذا العرض"
+        },
+        "classes": {
+          "label": "الأصناف",
+          "title": "الكائنات المميّزة لـ rdf:type غير owl:NamedIndividual (وأنواع مخطط OWL/RDFS). الصنف المستخدم في عدة رسوم بيانية يُحسب مرة واحدة.",
+          "hint": "قيم rdf:type الفريدة غير owl:NamedIndividual"
+        },
+        "instances": {
+          "label": "المثيلات",
+          "title": "المواضيع المميّزة ذات rdf:type owl:NamedIndividual (باستثناء تعريفات المخطط). الموضوع الموجود في عدة رسوم بيانية يُحسب مرة واحدة.",
+          "hint": "المواضيع الفريدة من نوع owl:NamedIndividual"
+        },
+        "triples": {
+          "label": "الثلاثيات",
+          "title": "عبارات (الموضوع، المسند، الكائن) المخزّنة في الرسوم البيانية المسرودة، مجموعةً رسمًا بيانيًا تلو الآخر: العبارة المخزّنة في رسمين بيانيين تُحسب مرتين.",
+          "hint": "عبارات موضوع ومسند وكائن"
+        }
+      },
+      "kpis": {
+        "counting": "جارٍ العدّ…",
+        "unreadable": "تعذّرت القراءة",
+        "instances": {
+          "label": "المثيلات",
+          "note": "فريدة في هذا الرسم البياني",
+          "title": "عناوين IRI المميّزة ذات النوع في هذا الرسم البياني. تُستثنى تعريفات المخطط والعُقد الفارغة."
+        },
+        "triples": {
+          "label": "الثلاثيات",
+          "note": "مخزّنة في هذا الرسم البياني",
+          "title": "الثلاثيات المخزّنة في هذا الرسم البياني المسمّى."
+        },
+        "coverage": {
+          "label": "تغطية التسميات",
+          "note": "{labeled} بتسمية · {missing} بدونها",
+          "title": "المثيلات التي لها تسمية RDFS غير فارغة في هذا الرسم البياني."
+        },
+        "breakdown": {
+          "classes": {
+            "label": "الأصناف",
+            "title": "الأصناف المميّزة التي تستخدمها المثيلات."
+          },
+          "named_individuals": {
+            "label": "المثيلات المسمّاة",
+            "title": "المثيلات المعرّفة صراحةً بوصفها owl:NamedIndividual."
+          },
+          "predicates": {
+            "label": "المسندات",
+            "title": "المسندات المميّزة المستخدمة في هذا الرسم البياني."
+          },
+          "relations": {
+            "label": "العلاقات",
+            "title": "الثلاثيات التي كائنها IRI، باستثناء rdf:type."
+          },
+          "literal_values": {
+            "label": "القيم الحرفية",
+            "title": "الثلاثيات التي كائنها قيمة حرفية."
+          }
+        }
+      },
+      "overview": "نظرة عامة",
+      "breakdown": "التفصيل",
+      "acrossGraphs": "المثيلات في الرسوم البيانية المحدّدة",
+      "instances": {
+        "classInstances": "مثيلات الصنف",
+        "allInstances": "كل المثيلات",
+        "selectedGraph": "الرسم البياني المحدّد",
+        "allGraphs": "كل الرسوم البيانية",
+        "loading": "جارٍ تحميل المثيلات…",
+        "noMatchTitle": "لا تطابق أي مثيلات هذا البحث.",
+        "noMatchDescription": "لا شيء في {graph} يطابق «{search}».",
+        "none": "لا توجد مثيلات في هذا التحديد.",
+        "rowNote": "صف واحد لكل مثيل في كل رسم بياني",
+        "inSelectedGraphs": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}} في الرسوم البيانية المحدّدة",
+        "selectToInspect": "يُرجى تحديد مثيل لفحصه",
+        "readOnly": "للقراءة فقط",
+        "openInOntology": "فتح في الأنطولوجيا",
+        "search": "البحث في المثيلات",
+        "searchPlaceholder": "البحث في المثيلات، ثم الضغط على Enter…"
+      }
+    },
+    "networkBar": {
+      "modes": "أوضاع الشبكة",
+      "plannedFor": "مخطط له في {when}"
+    },
     "networkWorkspace": {
       "paths": {
-        "shows": {},
-        "needs": {}
+        "title": "المسارات",
+        "shows": {
+          "chains": "سلاسل العلاقات المؤكَّدة بين مثيل مصدر ومثيل هدف، في شكل رسم بياني وقائمة",
+          "details": "مثيلاتها الوسيطة، ومسنداتها، وقفزاتها، والرسم البياني الذي تأتي منه كل ثلاثية",
+          "options": "العمق (3 افتراضيًا)، والاتجاه، والمسندات المسموح بها أو المستبعدة، مع استبعاد المحاور العامة"
+        },
+        "needs": {
+          "search": "بحث محدود عن المسارات على الخادم (العمق، وحد أقصى للمجاورين في كل خطوة، ومهلة، و10 مسارات على الأكثر)، يقتصر على الرسوم البيانية المسموح لك بقراءتها",
+          "today": "يقرأ الخادم حاليًا مجاوري مثيل واحد في كل مرة (استكشاف): وأي بحث عن المسارات يُبنى عليه في المتصفح سيكون غير محدود"
+        }
       },
       "timeline": {
-        "shows": {},
-        "needs": {}
+        "title": "المخطط الزمني",
+        "shows": {
+          "process": "مخطط زمني للعمليات: الأدوار والتكليفات والمشروعات والعمليات والأحداث في شكل صفوف وفترات",
+          "network": "شبكة زمنية: العلاقات النشطة في تاريخ ما أو خلال فترة",
+          "undated": "العلاقات التي ليس لها تاريخ معروف في مجموعة مستقلة، ولا تُعدّ أبدًا نشطة أو غير نشطة"
+        },
+        "needs": {
+          "inventory": "جرد للخصائص الزمنية التي تحملها الأنطولوجيات وهذا الرسم البياني (تواريخ الأحداث، وبداية العمليات ونهايتها، وصلاحية العلاقات)",
+          "dates": "الفصل بين تواريخ الأحداث وتواريخ الاستيراد والتأكيد، وهي تواريخ لا يسجّلها الرسم البياني بعد"
+        }
       }
     },
     "graphIndividualsDatabase": {
-      "columns": {},
-      "views": {}
+      "columns": {
+        "name": "المثيل",
+        "bucket": "فئات BFO السبع",
+        "iri": "IRI",
+        "outgoing": "الصادرة",
+        "incoming": "الواردة",
+        "properties": "الخصائص"
+      },
+      "factTitle": "{label}: {value}",
+      "loadFailed": "تعذّر تحميل المثيلات.",
+      "searchedServer": "مثيلات الرسم البياني بأكمله التي يحتوي اسمها أو IRI الخاص بها على عبارة البحث.",
+      "searchedServerFirst": "مثيلات الرسم البياني بأكمله التي يحتوي اسمها أو IRI الخاص بها على عبارة البحث (أول {count, number}).",
+      "truncated": "أول {count, number} من مثيلات هذا الرسم البياني: يقرأ البحث جميعها.",
+      "loading": "جارٍ تحميل المثيلات…",
+      "noMatch": "لا يطابق أي مثيل هذا العرض. يُرجى تغيير البحث أو عوامل التصفية.",
+      "empty": "لا يحتوي هذا الرسم البياني على أي مثيلات.",
+      "showMore": "إظهار المزيد من المثيلات ({shown, number} من {count, number})",
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول"
+      }
     },
-    "graphIndividualsNetwork": {},
+    "graphIndividualsNetwork": {
+      "loading": "جارٍ تحميل الشبكة…",
+      "bucketsView": "فئات BFO السبع",
+      "relations": "{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+      "firstOfGraph": "أول {count, number} من الرسم البياني",
+      "relationsLeftOut": "بعض العلاقات مستبعدة",
+      "noMatch": "لا يطابق أي مثيل البحث.",
+      "empty": "لا يحتوي هذا الرسم البياني على مثيلات لرسمها.",
+      "relationsToggle": "العلاقات",
+      "graphNetwork": "شبكة الرسم البياني"
+    },
     "graphsDatabase": {
-      "columns": {},
-      "access": {},
-      "views": {}
+      "badge": "{count, plural, zero {# رسم بياني} one {رسم بياني واحد} two {رسمان بيانيان} few {# رسوم بيانية} many {# رسمًا بيانيًا} other {# رسم بياني}}",
+      "columns": {
+        "name": "الرسم البياني",
+        "description": "الوصف",
+        "role": "الدور",
+        "iri": "IRI",
+        "triples": "الثلاثيات",
+        "instances": "المثيلات",
+        "classes": "الأصناف",
+        "owner": "مساحة العمل المالكة",
+        "access": "الوصول",
+        "updated": "تاريخ التحديث"
+      },
+      "thisWorkspace": "مساحة العمل هذه",
+      "otherWorkspace": "مساحة عمل أخرى",
+      "access": {
+        "write": "قراءة وكتابة",
+        "read": "للقراءة فقط"
+      },
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول",
+        "graphs": "الرسوم البيانية"
+      },
+      "unavailable": "غير متاح: {metrics}",
+      "incomplete": "مقاييس غير مكتملة",
+      "open": "فتح {name}",
+      "noMatch": "لا يطابق أي رسم بياني هذا العرض. يُرجى تغيير البحث أو عوامل التصفية."
     },
     "graphTabsPage": {
-      "fields": {},
-      "views": {},
+      "loadingUniverse": "جارٍ تحميل عالم المعرفة…",
+      "otherWorkspace": "مساحة عمل أخرى",
+      "graphLabel": "الرسم البياني {name}",
+      "fields": {
+        "iri": "IRI",
+        "owner": "مساحة العمل المالكة",
+        "triples": "الثلاثيات",
+        "named": "المثيلات المسمّاة",
+        "predicates": "المسندات",
+        "relations": "العلاقات",
+        "literals": "القيم الحرفية",
+        "coverage": "تغطية التسميات",
+        "updated": "آخر تعديل",
+        "computed": "تاريخ العدّ"
+      },
+      "views": {
+        "label": "طرق عرض الرسم البياني"
+      },
       "badges": {
-        "triples": {},
-        "instances": {}
-      }
+        "triples": {
+          "title": "الثلاثيات المخزّنة في هذا الرسم البياني المسمّى.",
+          "value": "{count, plural, zero {# ثلاثية} one {ثلاثية واحدة} two {ثلاثيتان} few {# ثلاثيات} many {# ثلاثيةً} other {# ثلاثية}}"
+        },
+        "instances": {
+          "title": "عناوين IRI المميّزة ذات النوع في هذا الرسم البياني، يُحسب كل منها مرة واحدة. تُستثنى تعريفات المخطط والعُقد الفارغة.",
+          "value": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}"
+        }
+      },
+      "knowledgeUniverse": "عالم المعرفة",
+      "knowledgeComposition": "تكوين المعرفة",
+      "allGraphs": "كل الرسوم البيانية",
+      "close": "إغلاق الرسم البياني"
     },
-    "graphCompositionDetail": {},
+    "graphCompositionDetail": {
+      "readFailed": "تعذّرت قراءة المثيلات.",
+      "description": "{unit, select, relations {{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}} other {{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}}}",
+      "descriptionListed": "{unit, select, relations {{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}} other {{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}}} · {more, select, yes {{listed, number}+ من المثيلات المُدرجة} other {{listed, plural, zero {# مثيل مُدرج} one {مثيل واحد مُدرج} two {مثيلان مُدرجان} few {# مثيلات مُدرجة} many {# مثيلًا مُدرجًا} other {# مثيل مُدرج}}}}",
+      "exploreSelected": "استكشاف المحدَّد ({count, number})",
+      "searchPlaceholder": "البحث في المثيلات…",
+      "searchLabel": "البحث في مثيلات {name}",
+      "noMatch": "لا يطابق أي مثيل «{search}».",
+      "empty": "لا يوجد مثيل لإدراجه.",
+      "listLabel": "مثيلات {name}",
+      "select": "تحديد {name}",
+      "exploreAround": "استكشاف الرسم البياني حول {name}",
+      "openPageOf": "فتح صفحة {name}",
+      "openPage": "فتح صفحته",
+      "reading": "جارٍ قراءة المثيلات…"
+    },
     "graphKnowledgeComposition": {
-      "sets": {}
+      "sets": {
+        "buckets": "فئات BFO السبع",
+        "classes": "الأصناف",
+        "relations": "العلاقات"
+      },
+      "sumTitle": "{unit, select, relations {{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}} other {{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}}} في الأشرطة أدناه",
+      "share": "{count, number} ({share, number, ::percent})",
+      "bar": "{name}: {share} من {unit, select, relations {العلاقات} other {المثيلات}}",
+      "barAction": "{name}: {share} من {unit, select, relations {العلاقات} other {المثيلات}}. {action}",
+      "label": "التكوين",
+      "dataShown": "البيانات المعروضة",
+      "openClusters": "فتح المجموعات العنقودية",
+      "openItsClusters": "فتح مجموعاته العنقودية",
+      "showInstances": "إظهار مثيلاته",
+      "openInstances": "فتح المثيلات",
+      "exploreInGraph": "استكشاف في الرسم البياني",
+      "openGraphs": "فتح الرسوم البيانية",
+      "openInGraphs": "فتح في الرسوم البيانية",
+      "showLinkedFrom": "إظهار المثيلات التي تنطلق منها روابطه",
+      "relationsPending": "يُحسب عند التحديث التالي لعدّ هذا الرسم البياني.",
+      "noRelations": "لا توجد علاقة بين المثيلات."
     },
-    "graphKnowledgeUniverse": {},
+    "graphKnowledgeUniverse": {
+      "empty": "لا يوجد صنف معدود بعد: يظهر العالم بعد حساب أعداد الرسم البياني.",
+      "label": "عالم المعرفة",
+      "meta": "{classes, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}} · {links, plural, zero {# رابط} one {رابط واحد} two {رابطان} few {# روابط} many {# رابطًا} other {# رابط}}",
+      "metaLeftOut": "{classes, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}} · {links, plural, zero {# رابط} one {رابط واحد} two {رابطان} few {# روابط} many {# رابطًا} other {# رابط}} · أكبر {classes, number} من أصل {total, number}",
+      "resetCamera": "إعادة تعيين الكاميرا",
+      "fullScreen": "ملء الشاشة",
+      "stage3d": "عالم المعرفة: الأصناف بالأبعاد الثلاثية",
+      "stage2d": "عالم المعرفة: الأصناف بالبعدين",
+      "nodeFacts": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}} · {bucket}",
+      "nodeTitle": "{name}: {count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}",
+      "explore": "استكشاف في الرسوم البيانية",
+      "legendLabel": "طريقة القراءة",
+      "legend": "الحجم: مثيلات الصنف. السُّمك: العلاقات بين الأصناف. المواضع: تخطيط بالقوى على الروابط، وليست مقياسًا للمعنى.",
+      "legendPending": "الحجم: مثيلات الصنف. السُّمك: العلاقات بين الأصناف. المواضع: تخطيط بالقوى على الروابط، وليست مقياسًا للمعنى. تظهر الروابط عند التحديث التالي لعدّ هذا الرسم البياني."
+    },
     "graphsInstancesTable": {
-      "columns": {}
+      "columns": {
+        "name": "المثيل",
+        "class": "الصنف",
+        "bucket": "فئات BFO السبع",
+        "graph": "الرسم البياني",
+        "iri": "IRI"
+      },
+      "sheet": "المثيلات",
+      "loading": "جارٍ تحميل المثيلات…",
+      "indexing": "لا تزال فهرسة هذه الرسوم البيانية جارية: تظهر مثيلاتها بعد حساب أعدادها.",
+      "empty": "لا توجد مثيلات في هذه الرسوم البيانية.",
+      "showMore": "إظهار المزيد من المثيلات (المعروض: {count, number})"
     },
-    "graphsKnowledge": {},
+    "graphsKnowledge": {
+      "loadingUniverse": "جارٍ تحميل عالم المعرفة…",
+      "graphs": "الرسوم البيانية",
+      "seeMore": "عرض المزيد ({next, number} من {count, number})",
+      "universe": "عالم المعرفة",
+      "composition": "تكوين المعرفة",
+      "loading": "جارٍ تحميل معرفة هذه الرسوم البيانية…"
+    },
     "instancesTable": {
-      "columns": {}
+      "columns": {
+        "label": "التسمية",
+        "class": "الصنف",
+        "graph": "الرسم البياني",
+        "uri": "URI",
+        "bucket": "الفئة",
+        "outgoing": "الصادرة",
+        "incoming": "الواردة",
+        "properties": "الخصائص"
+      },
+      "onPage": "{count, plural, zero {# مثيل في هذه الصفحة} one {مثيل واحد في هذه الصفحة} two {مثيلان في هذه الصفحة} few {# مثيلات في هذه الصفحة} many {# مثيلًا في هذه الصفحة} other {# مثيل في هذه الصفحة}}",
+      "pagingTitle": "يقسّم الخادم المثيلات إلى صفحات؛ ويفرز العنوان الصفحة المعروضة ويصفّيها.",
+      "paging": "العناوين تفرز هذه الصفحة وتصفّيها",
+      "label": "المثيلات",
+      "noun": "مثيلات"
     },
-    "createIndividual": {},
+    "createIndividual": {
+      "classOption": "{label} ({count})",
+      "selectClass": "تحديد صنف",
+      "searchClasses": "البحث في الأصناف…",
+      "clearSelection": "مسح التحديد",
+      "noMatchingClass": "لا يوجد صنف مطابق",
+      "bucketNotClassified": "فئة BFO: غير مصنّفة",
+      "bucketLabel": "فئة BFO:",
+      "createFailedStatus": "تعذّر إنشاء الفرد ({status})",
+      "createFailed": "تعذّر إنشاء الفرد",
+      "title": "فرد جديد",
+      "intro": "إضافة NamedIndividual من OWL مع خصائص البيانات الخاصة بصنفه.",
+      "createdSuccess": "تم إنشاء الفرد «{name}».",
+      "typeLine": "النوع: {type}",
+      "properties": "الخصائص",
+      "createAnother": "إنشاء فرد آخر",
+      "openInExplore": "فتح في الاستكشاف",
+      "label": "التسمية *",
+      "labelPlaceholder": "مثال: Acme Corporation",
+      "classAggregated": "(مجمّع عبر كل الرسوم البيانية)",
+      "loadingClasses": "جارٍ تحميل الأصناف…",
+      "loadingClassMeta": "جارٍ تحميل البيانات الوصفية للصنف…",
+      "graph": "الرسم البياني *",
+      "loadingGraphs": "جارٍ تحميل الرسوم البيانية…",
+      "noWritableGraphs": "لا توجد رسوم بيانية قابلة للكتابة. لا يمكن تحديد رسوم الإدارة البيانية (schema، nexus).",
+      "adminExcluded": "تُستثنى رسوم الإدارة البيانية من هذه القائمة.",
+      "selectClassForProperties": "يُرجى تحديد صنف لعرض خصائص البيانات المسموح بها.",
+      "loadingProperties": "جارٍ تحميل خصائص الصنف المحدّد…",
+      "noDatatypeProperties": "لا توجد خصائص بيانات معرّفة لهذا الصنف في الرسم البياني للمخطط.",
+      "valueFor": "قيمة {property}",
+      "relations": "العلاقات",
+      "noObjectPropertiesTitle": "لا توجد خصائص كائن معرّفة لهذا الصنف",
+      "addRelation": "إضافة علاقة",
+      "selectClassForRelations": "يُرجى تحديد صنف لعرض خصائص الكائن والمدى المسموح بها.",
+      "loadingRelations": "جارٍ تحميل علاقات الصنف المحدّد…",
+      "noObjectProperties": "لا توجد خصائص كائن أو قيود معرّفة لهذا الصنف في الرسم البياني للمخطط.",
+      "relationsHint": "يمكنك إضافة علاقات باستخدام خصائص الكائن المسموح بها لهذا الصنف. تُصفّى الأهداف حسب قيود الصنف والمدى المعرّف.",
+      "anyIndividual": "أي فرد في هذا الرسم البياني",
+      "searchRelation": "البحث عن علاقة…",
+      "searchRelationLabel": "البحث عن تسمية علاقة…",
+      "noMatchingRelations": "لا توجد علاقات مطابقة",
+      "removeRelation": "إزالة العلاقة",
+      "allowedRange": "المدى المسموح به: {range}",
+      "createIndividual": "إنشاء الفرد"
+    },
     "nodeTable": {
       "csv": {
-        "encodings": {}
-      }
+        "title": "خيارات تصدير CSV",
+        "encoding": "الترميز",
+        "encodings": {
+          "utf-8": "UTF-8",
+          "utf-8-bom": "UTF-8 مع BOM (Excel)",
+          "windows-1252": "Windows-1252 (أوروبا الغربية)",
+          "latin-1": "Latin-1 / ISO-8859-1",
+          "iso-8859-15": "ISO-8859-15 (Latin-9، رمز €)"
+        },
+        "columnSeparator": "فاصل الأعمدة",
+        "semicolon": "فاصلة منقوطة ( ; )",
+        "comma": "فاصلة ( , )",
+        "tab": "علامة جدولة",
+        "pipe": "خط عمودي ( | )",
+        "decimalSeparator": "الفاصل العشري",
+        "period": "نقطة ( . )"
+      },
+      "selectAll": "(تحديد الكل)",
+      "allSelected": "تم تحديد الكل",
+      "selectedCount": "⁦{selected, number} / {total, number}⁩",
+      "rowsShown": "المعروض {shown, number} من {total, plural, zero {# صف} one {صف واحد} two {صفّان} few {# صفوف} many {# صفًا} other {# صف}}",
+      "exportTitle": "تصدير الصفوف الظاهرة بتنسيق CSV",
+      "exportCsv": "تصدير CSV",
+      "filterActive": "عامل تصفية نشط ({count, plural, zero {# قيمة} one {قيمة واحدة} two {قيمتان} few {# قيم} many {# قيمةً} other {# قيمة}})",
+      "noRows": "لا تطابق أي صفوف عوامل التصفية الحالية.",
+      "range": "⁦{from}–{to}⁩ من {total, plural, zero {# صف} one {صف واحد} two {صفّان} few {# صفوف} many {# صفًا} other {# صف}}",
+      "rows": "الصفوف:",
+      "relationColumn": "العلاقة"
     },
-    "instanceEditor": {}
+    "instanceEditor": {
+      "saveFailed": "تعذّر حفظ التغيير. يُرجى المحاولة مرة أخرى.",
+      "readOnly": "هذا الرسم البياني للقراءة فقط.",
+      "deleteDataPropertyTitle": "حذف خاصية البيانات؟",
+      "deleteDataPropertyBody": "إزالة «{property}» = «{value}» من هذا المثيل.",
+      "addRelationFailed": "تعذّرت إضافة العلاقة ({status})",
+      "deleteObjectPropertyTitle": "حذف خاصية الكائن؟",
+      "deleteObjectPropertyBody": "إزالة «{property}» ← «{target}» من هذا المثيل.",
+      "addPropertyFailed": "تعذّرت إضافة الخاصية ({status})",
+      "deleteInstanceTitle": "حذف المثيل؟",
+      "deleteInstanceBody": "سيُزال «{name}» وكل ثلاثياته من الرسم البياني نهائيًا.",
+      "noIdentifier": "ليس لهذا المثيل معرّف.",
+      "imageDisabled": "لا يسمح دورك في مساحة العمل بتغيير هذه الصورة",
+      "loadingProperties": "جارٍ تحميل الخصائص…",
+      "properties": "الخصائص",
+      "noProperties": "لا توجد خصائص بعد.",
+      "editProperty": "تعديل الخاصية",
+      "removeValue": "إزالة هذه القيمة",
+      "valueFor": "قيمة {property}",
+      "propertyValue": "قيمة الخاصية",
+      "saveProperty": "حفظ الخاصية",
+      "removeRow": "إزالة الصف",
+      "addProperty": "إضافة خاصية",
+      "newProperty": "خاصية جديدة",
+      "anotherRow": "صف آخر",
+      "loadingAvailableProperties": "جارٍ تحميل الخصائص المتاحة…",
+      "noDatatypeProperties": "لم يُعثر على خصائص بيانات لهذا الصنف.",
+      "assignClassForProperties": "يُرجى تعيين صنف لهذا المثيل لإضافة خصائص البيانات.",
+      "enterValue": "إدخال قيمة",
+      "noNetwork": "لا توجد شبكة لعرضها.",
+      "connections": "الاتصالات",
+      "noConnections": "لا توجد اتصالات بعد.",
+      "searchRelation": "البحث عن علاقة…",
+      "searchRelationLabel": "البحث عن تسمية علاقة…",
+      "noMatchingRelations": "لا توجد علاقات مطابقة",
+      "saveRelation": "حفظ العلاقة",
+      "editRelation": "تعديل العلاقة",
+      "removeRelation": "إزالة العلاقة",
+      "addConnection": "إضافة اتصال",
+      "newConnection": "اتصال جديد",
+      "loadingRelations": "جارٍ تحميل العلاقات المتاحة…",
+      "noObjectProperties": "لم يُعثر على خصائص كائن لهذا الصنف.",
+      "assignClassForRelations": "يُرجى تعيين صنف لهذا المثيل لإضافة العلاقات."
+    }
   },
   "ontology": {
     "dashboard": {
-      "kinds": {}
-    },
-    "spacing": {},
-    "model": {
-      "ontologyColumns": {},
-      "viewTypes": {},
-      "figures": {},
-      "metadataDefinitions": {},
-      "termColumns": {}
-    },
-    "views": {},
-    "menu": {},
-    "overview": {},
-    "owl": {
-      "ontologies": {},
-      "classes": {},
-      "objectProperties": {},
-      "dataProperties": {},
-      "annotationProperties": {},
-      "restrictions": {}
-    },
-    "detail": {
-      "tabs": {}
-    },
-    "page": {
-      "network": {}
-    },
-    "details": {},
-    "metadataCoverage": {},
-    "systemView": {},
-    "termNetwork": {
-      "relations": {},
-      "layouts": {}
-    },
-    "fileNetwork": {},
-    "hierarchyQuality": {
-      "gaps": {}
-    },
-    "processGraph": {
-      "buckets": {
-        "what": {},
-        "who": {},
-        "where": {},
-        "when": {},
-        "howItIs": {},
-        "why": {},
-        "howWeKnow": {}
+      "kinds": {
+        "ontology": "الأنطولوجيا",
+        "entity": "الصنف",
+        "relationship": "خاصية كائن",
+        "attribute": "خاصية بيانات",
+        "annotation": "خاصية توضيحية",
+        "individual": "الأفراد",
+        "restriction": "قيد OWL"
       }
     },
-    "iconLibrary": {},
-    "store": {},
-    "iconPicker": {},
-    "newTermDialog": {},
-    "newOntologyDialog": {},
-    "createdOntologyActions": {},
+    "spacing": {
+      "compact": "مضغوط",
+      "comfortable": "مريح",
+      "spacious": "فسيح"
+    },
+    "model": {
+      "number": "{value, number}",
+      "percent": "{value, number, percent}",
+      "ontologiesBadge": "{count, plural, zero {# أنطولوجيا} one {أنطولوجيا واحدة} two {أنطولوجيتان} few {# أنطولوجيات} many {# أنطولوجيا} other {# أنطولوجيا}}",
+      "source": "{source, select, workspace {مساحة العمل} other {الوحدة}}",
+      "ontologyColumns": {
+        "name": "الأنطولوجيا",
+        "module": "الوحدة",
+        "source": "المصدر",
+        "description": "الوصف",
+        "types": "الأنواع",
+        "classes": "الأصناف",
+        "properties": "الخصائص",
+        "individuals": "الأفراد",
+        "coverage": "التغطية",
+        "imports": "الاستيرادات"
+      },
+      "appliedFilter": "{property} {operator} {value}",
+      "appliedFilterNoValue": "{property} {operator}",
+      "viewTypes": {
+        "gallery": "معرض",
+        "table": "جدول",
+        "list": "قائمة",
+        "network": "شبكة"
+      },
+      "bucketsView": "فئات BFO السبع",
+      "figures": {
+        "entity": "الأصناف",
+        "relationship": "خصائص الكائن",
+        "attribute": "خصائص البيانات",
+        "annotation": "الخصائص التوضيحية",
+        "restriction": "القيود"
+      },
+      "metadataDefinitions": {
+        "label": "توفّر rdfs:label اسمًا مقروءًا لمورد (صنف أو خاصية أو فرد أو أنطولوجيا).",
+        "definition": "تحدّد skos:definition معنى مفهوم ما، نثرًا أو بقيمة حرفية أخرى.",
+        "example": "تقدّم skos:example مثالًا على طريقة استخدام مفهوم ما أو إنشاء مثيل منه."
+      },
+      "returnTo": "{view, select, overview {نظرة عامة} types {الشبكة} network {فئات BFO السبع} terms {المصطلحات} details {التفاصيل} other {كل الأنطولوجيات}}",
+      "termColumns": {
+        "name": "الاسم",
+        "type": "النوع",
+        "definition": "التعريف",
+        "iri": "IRI",
+        "subClassOf": "صنف فرعي من",
+        "instanceOf": "مثيل من",
+        "bucket": "فئة BFO",
+        "domain": "المجال",
+        "range": "المدى",
+        "inverse": "العكسية",
+        "examples": "الأمثلة",
+        "property": "الخاصية",
+        "constraint": "القيد",
+        "target": "الهدف"
+      }
+    },
+    "views": {
+      "classes": "الأصناف",
+      "relations": "خصائص الكائن",
+      "attributes": "خصائص البيانات",
+      "annotations": "التوضيحات",
+      "individuals": "الأفراد",
+      "network": "الشبكة",
+      "overview": "لوحة المعلومات",
+      "details": "التفاصيل",
+      "system": "النظام"
+    },
+    "menu": {
+      "label": "قوائم الأنطولوجيا",
+      "view": "العرض",
+      "newClass": "صنف جديد",
+      "newObjectProperty": "خاصية كائن جديدة",
+      "importOntology": "استيراد أنطولوجيا…",
+      "exportOntology": "تصدير أنطولوجيا…",
+      "sidebar": "الشريط الجانبي",
+      "dictionary": "القاموس",
+      "connectors": "الموصّلات",
+      "rightAngles": "زوايا قائمة",
+      "curves": "منحنيات",
+      "refreshFailedStatus": "تعذّر التحديث ({status}).",
+      "refreshFailed": "تعذّر التحديث. يُرجى المحاولة مرة أخرى."
+    },
+    "overview": {
+      "loading": "جارٍ تحميل الأنطولوجيات…",
+      "unreadFiles": "{count, plural, zero {تعذّرت قراءة # ملف أنطولوجيا.} one {تعذّرت قراءة ملف أنطولوجيا واحد.} two {تعذّرت قراءة ملفَّي أنطولوجيا.} few {تعذّرت قراءة # ملفات أنطولوجيا.} many {تعذّرت قراءة # ملفًا للأنطولوجيا.} other {تعذّرت قراءة # ملف أنطولوجيا.}} تعكس الأعداد البيانات المحمّلة.",
+      "label": "الأنطولوجيات",
+      "description": "مفردات مساحة العمل: يمكنك فتح أنطولوجيا لاستكشاف أنواعها",
+      "newOntology": "أنطولوجيا جديدة",
+      "figures": "أرقام الأنطولوجيات",
+      "emptyHint": "لم تُتح أي أنطولوجيا لمساحة العمل هذه بعد: يتيحها المسؤول في الإعدادات › الأنطولوجيات."
+    },
+    "owl": {
+      "ontologies": {
+        "label": "الأنطولوجيات",
+        "definition": "تُجمع المعلومات في OWL في أنطولوجيات، يمكن تخزينها بعد ذلك كمستندات على الشبكة العالمية (World Wide Web). يتكوّن مستند OWL من ترويسات أنطولوجيا اختيارية إضافةً إلى أي عدد من بديهيات الأصناف وبديهيات الخصائص والحقائق عن الأفراد."
+      },
+      "classes": {
+        "label": "الأصناف",
+        "definition": "توفّر الأصناف آلية تجريد لتجميع الموارد ذات الخصائص المتشابهة. يرتبط كل صنف في OWL بمجموعة من الأفراد تُسمّى امتداد الصنف. ويُسمّى الأفراد في امتداد الصنف مثيلات الصنف."
+      },
+      "objectProperties": {
+        "label": "خصائص الكائن",
+        "definition": "تربط خصائص الكائن الأفراد بأفراد آخرين."
+      },
+      "dataProperties": {
+        "label": "خصائص البيانات",
+        "definition": "تربط خصائص نوع البيانات الأفراد بقيم بيانات."
+      },
+      "annotationProperties": {
+        "label": "الخصائص التوضيحية",
+        "definition": "تضيف الخصائص التوضيحية توضيحات إلى الأصناف والخصائص والأفراد وترويسات الأنطولوجيا. وليس لها أي معنى منطقي."
+      },
+      "restrictions": {
+        "label": "القيود",
+        "definition": "قيد الخاصية نوع خاص من وصف الصنف: صنف كل الأفراد الذين يستوفون القيد (owl:allValuesFrom، owl:someValuesFrom، owl:hasValue، العدّية)."
+      }
+    },
+    "detail": {
+      "tabs": {
+        "overview": "نظرة عامة",
+        "types": "الشبكة",
+        "terms": "المصطلحات",
+        "details": "التفاصيل"
+      },
+      "allOntologies": "كل الأنطولوجيات",
+      "close": "إغلاق الأنطولوجيا",
+      "tabsLabel": "طرق عرض الأنطولوجيا",
+      "notInSelection": "هذه الأنطولوجيا ليست في مساحة العمل ولا في تحديد الشريط الجانبي.",
+      "kpis": "مؤشرات الأنطولوجيا",
+      "restrictionsTitle": "عبارات owl:Restriction المميّزة في هذه الأنطولوجيا. يمكن فتحها في «المصطلحات».",
+      "figureTitle": "تصفية الشريط الجانبي وفتح «المصطلحات» لـ {kind}",
+      "openNetwork": "فتح «الشبكة» لـ {kind}",
+      "saveUnavailable": "حفظ هذه الأنطولوجيا غير متاح بعد",
+      "unreadable": "تعذّرت قراءة هذه الأنطولوجيا.",
+      "noClassesToDraw": "لا توجد أصناف لرسمها.",
+      "noRestrictions": "لا تنص هذه الأنطولوجيا على أي قيود.",
+      "noTypesOfKind": "لا توجد أنواع من النوع المختار في هذه الأنطولوجيا.",
+      "noTypes": "لا توجد أنواع معرّفة في هذه الأنطولوجيا.",
+      "section": "الأنطولوجيا {name}"
+    },
+    "page": {
+      "loadingGraph": "جارٍ تحميل الرسم البياني…",
+      "created": "تم إنشاء الأنطولوجيا",
+      "createdName": "«{name}»",
+      "graphFailed": "تعذّر تحميل الرسم البياني للأنطولوجيا.",
+      "views": "طرق عرض الأنطولوجيا",
+      "connectionsAcross": "الاتصالات بين ملفات الأنطولوجيا في مساحة العمل",
+      "allFiles": "كل ملفات الأنطولوجيا في مساحة العمل",
+      "fileImports": " · استيرادات الملفات",
+      "loadingConnections": "جارٍ تحميل اتصالات المصطلح…",
+      "partialConnections": "تعذّرت قراءة بعض ملفات مساحة العمل. قد تكون الاتصالات غير مكتملة.",
+      "termUnavailable": "هذا المصطلح غير متاح في مساحة العمل هذه.",
+      "searchTerms": "البحث في المصطلحات والتعريفات",
+      "searchTermsPlaceholder": "البحث في المصطلحات…",
+      "referencedTitle": "معرّف في مكان آخر؛ ويشير إليه قيد في هذا الملف",
+      "referenced": "(مُشار إليه)",
+      "noMatchingTerms": "لا توجد مصطلحات مطابقة في هذا النطاق.",
+      "editingUnavailable": "تعديل ملفات الأنطولوجيا غير متاح في هذا العرض.",
+      "browseClasses": "تصفّح الأصناف",
+      "network": {
+        "noComment": "لا يوجد تعليق",
+        "noDefinition": "لا يوجد تعريف",
+        "searchOntologies": "البحث في الأنطولوجيات…",
+        "searchClasses": "البحث في الأصناف…",
+        "hideHierarchy": "إخفاء تسلسل SubclassOf الهرمي",
+        "showHierarchy": "إظهار تسلسل SubclassOf الهرمي كاملًا (rdfs:subClassOf)",
+        "subclassOf": "SubclassOf",
+        "subclassOfLevels": "SubclassOf ({count, number})",
+        "hideTopLevel": "إخفاء المستوى الأعلى (−1)",
+        "showTopLevel": "إظهار مستوى أعلى إضافي (+1)",
+        "topDown": "تسلسل هرمي من الأعلى إلى الأسفل (الكيان في الأعلى)",
+        "leftRight": "تسلسل هرمي من اليسار إلى اليمين (الكيان على اليسار)",
+        "restrictionsTitle": "إظهار قيود OWL أو إخفاؤها (owl:Restriction)",
+        "propertiesTitle": "إظهار خصائص الكائن أو إخفاؤها (rdfs:domain / rdfs:range)",
+        "legendTitle": "إظهار وسيلة إيضاح فئات BFO السبع وعوامل تصفيتها أو إخفاؤها",
+        "legend": "وسيلة إيضاح BFO",
+        "showing": "عرض {shown, number} من أصل {total, number} من {kind, select, ontologies {الأنطولوجيات} other {الأصناف}}",
+        "focused": " (محور التركيز)",
+        "hidden": " · {count, plural, zero {# عنصر مخفي} one {عنصر واحد مخفي} two {عنصران مخفيان} few {# عناصر مخفية} many {# عنصرًا مخفيًا} other {# عنصر مخفي}}",
+        "loading": "جارٍ تحميل الرسم البياني للأنطولوجيا…",
+        "noOntologies": "لم يُعثر على أنطولوجيات لهذا التحديد.",
+        "noClasses": "لم يُعثر على أصناف لهذه الأنطولوجيا.",
+        "type": "النوع",
+        "uriRef": "URIRef",
+        "comment": "التعليق",
+        "definition": "التعريف",
+        "versionInfo": "معلومات الإصدار",
+        "subclassOfField": "صنف فرعي من",
+        "notAvailable": "غير متاح",
+        "none": "لا شيء",
+        "sourcePath": "مسار المصدر",
+        "bfoBucket": "فئة BFO",
+        "level": "المستوى",
+        "nodeHidden": "هذه العقدة مخفية بسبب البحث الحالي أو عوامل تصفية BFO",
+        "showAllTitle": "إظهار كل العقد المطابقة لعوامل التصفية الحالية",
+        "focusTitle": "إظهار هذه العقدة فقط (بالعلاقات المفعّلة وعوامل التصفية نفسها)",
+        "showAll": "إظهار كل العقد",
+        "focus": "التركيز",
+        "dependency": "التبعية",
+        "relation": "العلاقة",
+        "kind": "النوع",
+        "importer": "المستورِد",
+        "from": "من",
+        "imported": "الأنطولوجيا المستورَدة",
+        "to": "إلى"
+      }
+    },
+    "details": {
+      "namedGraphFile": "لا يوجد: رسم بياني مسمّى (يمكن تنزيله بصيغة {name}.ttl)",
+      "section": "الأنطولوجيا {name}",
+      "iri": "IRI",
+      "module": "الوحدة",
+      "imports": "الاستيرادات",
+      "contributors": "المساهمون",
+      "lastModifiedBy": "آخر تعديل بواسطة",
+      "lastModifiedAt": "تاريخ آخر تعديل"
+    },
+    "metadataCoverage": {
+      "label": "تغطية البيانات الوصفية",
+      "averageTitle": "المتوسط على كل الأنواع المعرّفة في هذه الأنطولوجيا",
+      "barLabel": "{metadata} في {kind}"
+    },
+    "systemView": {
+      "loading": "جارٍ تحميل الأنظمة…",
+      "systemGone": "لم يعد هذا النظام متاحًا في هذا التحديد.",
+      "noSelectedSystems": "لا تتوفر أي من الأنظمة المحدّدة في مساحة العمل هذه.",
+      "noSystems": "لا توجد نظرة عامة على أي نظام معرّفة في أنطولوجيات مساحة العمل.",
+      "showSystems": "إظهار الأنظمة المتاحة",
+      "label": "عرض الأنظمة",
+      "systems": "الأنظمة",
+      "systemCount": "{count, plural, zero {# نظام} one {نظام واحد} two {نظامان} few {# أنظمة} many {# نظامًا} other {# نظام}}",
+      "subsystemCount": "{count, plural, zero {# نظام فرعي} one {نظام فرعي واحد} two {نظامان فرعيان} few {# أنظمة فرعية} many {# نظامًا فرعيًا} other {# نظام فرعي}}",
+      "processCount": "{count, plural, zero {# عملية} one {عملية واحدة} two {عمليتان} few {# عمليات} many {# عمليةً} other {# عملية}}",
+      "scope": "{level, select, process {هذه العملية وتجميعات السجل التي تحملها.} subsystem {هذا النظام الفرعي والعمليات التي يجمعها.} system {هذا النظام وأنظمته الفرعية والعمليات التي يجمعها كل منها.} other {الأنظمة التي تعرّفها أنطولوجيات مساحة العمل، كلٌّ منها بأنظمته الفرعية وعملياته.}}",
+      "subsystem": "النظام الفرعي",
+      "allSubsystems": "كل الأنظمة الفرعية",
+      "allProcesses": "كل العمليات",
+      "partial": "تعذّرت قراءة بعض ملفات مساحة العمل. قد تكون هذه النظرة العامة غير مكتملة.",
+      "selectionUnavailable": "هذا التحديد غير متاح ضمن عامل تصفية الملفات الحالي.",
+      "showProcesses": "إظهار العمليات المتاحة",
+      "noProcesses": "لا توجد عمليات في الملفات المحدّدة. يُرجى تغيير خانات اختيار الأنطولوجيات في الشريط الجانبي.",
+      "explore": "{level, select, process {استكشاف العملية} subsystem {استكشاف النظام الفرعي} other {كل الأنظمة الفرعية}}"
+    },
+    "termNetwork": {
+      "relations": {
+        "hierarchy": "روابط الأصناف الفرعية",
+        "restrictions": "القيود",
+        "properties": "خصائص الكائن"
+      },
+      "showsProcess": "تجميعات السجل لهذه العملية واتصالات المصدر بينها.",
+      "shows": "{subject, select, relationship {خاصية الكائن هذه والمصطلحات المرتبطة بها عبر {relations}} other {هذا الصنف والمصطلحات المرتبطة به عبر {relations}}}{placement, select, bfo {، موزّعةً على فئات BFO السبع} network {، في شكل شبكة} TD {، من الأعلى إلى الأسفل} other {، من اليسار إلى اليمين}}.",
+      "showsNothing": "يُرجى تفعيل «القيود» أو «خصائص الكائن» لرسم اتصالاته.",
+      "processBuckets": "فئات العملية",
+      "label": "شبكة {name}",
+      "inspectTerm": "فحص {name}",
+      "elements": "{count, plural, zero {# عنصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}}",
+      "terms": "{count, plural, zero {# مصطلح} one {مصطلح واحد} two {مصطلحان} few {# مصطلحات} many {# مصطلحًا} other {# مصطلح}}",
+      "relationCount": "{count, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+      "presentation": "عرض العملية",
+      "layouts": {
+        "bfo": "فئات BFO السبع",
+        "TD": "من الأعلى إلى الأسفل",
+        "LR": "من اليسار إلى اليمين"
+      },
+      "zoneTitle": "منطقة وعنوانها لكل فئة من فئات BFO: مَن، ماذا، متى، أين، لماذا، كيف هو، كيف نعرف",
+      "topLevelTitle": "مناطق المستوى الأعلى وعناوينها: الحادثات والمستمرّات",
+      "topLevel": "المستوى الأعلى",
+      "hierarchyTitle": "التسلسل الهرمي للأصناف وأسلافها",
+      "subclassOf": "SubclassOf",
+      "hierarchy": "التسلسل الهرمي",
+      "restrictionsTitle": "القيود المعرّفة على هذا المصطلح وأسلافه",
+      "propertiesTitle": "مجالات خصائص الكائن ومداها",
+      "properties": "خصائص الكائن",
+      "legendTitle": "إظهار وسيلة إيضاح فئات BFO السبع وعوامل تصفيتها أو إخفاؤها",
+      "legend": "وسيلة إيضاح BFO",
+      "viewOntology": "عرض الأنطولوجيا",
+      "exploreConnections": "استكشاف الاتصالات",
+      "domainRangeDeclaration": " · تعريف المجال / المدى",
+      "ledgerTitle": "تجميعات السجل الأصلية. تعرض «الأنطولوجيا» أنواع BFO وعلاقاتها الرسمية.",
+      "ledger": "نظرة عامة على السجل",
+      "clearSelection": "مسح التحديد",
+      "selectHint": "يُرجى تحديد عقدة لفحصها",
+      "resetFilters": "إعادة تعيين عوامل التصفية"
+    },
+    "fileNetwork": {
+      "referencedTerm": "مصطلح مُشار إليه",
+      "superclasses": "{count, plural, zero {# صنف أعلى} one {صنف أعلى واحد} two {صنفان أعليان} few {# أصناف عليا} many {# صنفًا أعلى} other {# صنف أعلى}}",
+      "loading": "جارٍ تحميل الشبكة…",
+      "slicesFailed": "تعذّر تحميل ملفات العمليات.",
+      "label": "شبكة الأنطولوجيا",
+      "objectProperties": "خصائص الكائن",
+      "filterByProcess": "تصفية حسب ملف العملية",
+      "loadingProcesses": "جارٍ تحميل ملفات العمليات…",
+      "count": "{classes, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}} · {relations, plural, zero {# علاقة} one {علاقة واحدة} two {علاقتان} few {# علاقات} many {# علاقةً} other {# علاقة}}",
+      "empty": "لا توجد أصناف أو قيود لرسمها.",
+      "explore": "استكشاف الشبكة"
+    },
+    "hierarchyQuality": {
+      "gaps": {
+        "label": "التسمية",
+        "definition": "التعريف",
+        "example": "المثال",
+        "bfoBucket": "BFO 7B"
+      },
+      "stat": "{count} ({pct})",
+      "barLabel": "{name}: {stat} من الأصناف. عرض التفاصيل",
+      "detailCount": "{count, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}} في هذا الملف{searching, select, yes { · {matches, plural, zero {# نتيجة} one {نتيجة واحدة} two {نتيجتان} few {# نتائج} many {# نتيجةً} other {# نتيجة}}} other {}}{more, select, yes { · {listed} معروضة} other {}}",
+      "noClasses": "لا توجد أصناف في هذه الفئة لملف الأنطولوجيا هذا.",
+      "searchPlaceholder": "البحث في الأصناف…",
+      "searchLabel": "البحث في أصناف {name}",
+      "noMatch": "لا يوجد صنف يطابق «{query}».",
+      "classesOf": "أصناف {name}",
+      "subclassOf": "صنف فرعي من: {chain}",
+      "label": "الجودة وتوزيع BFO",
+      "bfoHeading": "فئات BFO السبع",
+      "openNetwork": "فتح الشبكة",
+      "gapsHeading": "للإكمال",
+      "gapsNote": "ينقص rdfs:label أو skos:definition أو skos:example أو فئة BFO (للأصناف).",
+      "complete": "جميع الأنواع المعرّفة في هذا الملف مكتملة.",
+      "quickAccess": "وصول سريع",
+      "gapFilter": "{label} ({count})",
+      "noTermMatches": "لا يوجد مصطلح يطابق عوامل التصفية المحددة."
+    },
+    "processGraph": {
+      "ledgerEntry": "قيد في السجل",
+      "ledgerDefinition": "{bucket} في سجل العملية المصدر.",
+      "buckets": {
+        "what": {
+          "question": "ماذا",
+          "description": "العملية المحددة"
+        },
+        "who": {
+          "question": "مَن",
+          "description": "الجهات الفاعلة والأنظمة"
+        },
+        "where": {
+          "question": "أين",
+          "description": "الأماكن والسياقات"
+        },
+        "when": {
+          "question": "متى",
+          "description": "المشغّلات والوتيرة"
+        },
+        "howItIs": {
+          "question": "كيف هي",
+          "description": "الحالة والمؤشرات"
+        },
+        "why": {
+          "question": "لماذا",
+          "description": "الأهداف والنتائج المرجوّة"
+        },
+        "howWeKnow": {
+          "question": "كيف نعرف",
+          "description": "السجلات والأدلة"
+        }
+      }
+    },
+    "iconLibrary": {
+      "loadFailed": "تعذّر تحميل مكتبة الأيقونات.",
+      "invalidLibrary": "تعذّرت قراءة مكتبة الأيقونات.",
+      "iconUnavailable": "هذه الأيقونة غير متوفرة في المكتبة.",
+      "iconsLoadFailed": "تعذّر تحميل هذه الأيقونات.",
+      "invalidIcons": "تعذّرت قراءة هذه الأيقونات."
+    },
+    "store": {
+      "fetchClassesFailed": "تعذّر جلب الأصناف: {status}",
+      "fetchRelationshipsFailed": "تعذّر جلب العلاقات: {status}",
+      "fetchViewFailed": "تعذّر جلب {view}: {status}",
+      "apiUnavailable": "واجهة API غير متاحة",
+      "importFailed": "تعذّر استيراد الأنطولوجيا"
+    },
+    "iconPicker": {
+      "libraryFailed": "تعذّر تحميل مكتبة الأيقونات. يُرجى إعادة المحاولة.",
+      "saveFailed": "تعذّر حفظ الأيقونة.",
+      "iconsFailed": "تعذّر تحميل هذه الأيقونات.",
+      "changeFor": "تغيير أيقونة {name}",
+      "roleCannotChange": "لا يسمح دورك في مساحة العمل بتغيير هذه الأيقونة",
+      "change": "تغيير الأيقونة",
+      "description": "Material Symbols Light · مشتركة مع مساحة العمل هذه",
+      "close": "إغلاق منتقي الأيقونات",
+      "searchPlaceholder": "البحث عن أيقونات…",
+      "searchLabel": "البحث عن أيقونات",
+      "count": "{count, plural, zero {# أيقونة} one {أيقونة واحدة} two {أيقونتان} few {# أيقونات} many {# أيقونةً} other {# أيقونة}}",
+      "suggested": "الأيقونات المقترحة",
+      "loadingWorkspace": "جارٍ تحميل أيقونات مساحة العمل…",
+      "choices": "خيارات الأيقونات",
+      "noMatch": "لا توجد أيقونات تطابق «{query}».",
+      "loadingLibrary": "جارٍ تحميل المكتبة…",
+      "browse": "تصفّح المكتبة كاملة",
+      "loadMore": "تحميل المزيد ({shown} من {total})",
+      "reset": "إعادة التعيين إلى المقترحة"
+    },
+    "newTermDialog": {
+      "failedStatus": "تعذّرت إضافة {kind, select, class {الصنف} other {خاصية الكائن}} ({status}).",
+      "failed": "تعذّرت إضافة {kind, select, class {الصنف} other {خاصية الكائن}}.",
+      "added": "{kind, select, class {تمت إضافة الصنف} other {تمت إضافة خاصية الكائن}}",
+      "addedName": "«{name}»",
+      "title": "{kind, select, class {صنف جديد} other {خاصية كائن جديدة}}",
+      "savedInto": "تم الحفظ في {name}.",
+      "add": "إضافة {kind, select, class {الصنف} other {خاصية الكائن}}",
+      "label": "التسمية",
+      "iriEnds": "ينتهي IRI بـ /{local}",
+      "startWithLetter": "يجب أن يبدأ بحرف.",
+      "definition": "التعريف",
+      "optionalHint": "اختياري."
+    },
+    "newOntologyDialog": {
+      "failed": "تعذّر إنشاء الأنطولوجيا.",
+      "title": "أنطولوجيا جديدة",
+      "description": "أنطولوجيا لمساحة العمل هذه: يمكنك إضافة أصناف وخصائص إليها وتنزيلها بتنسيق Turtle.",
+      "create": "إنشاء الأنطولوجيا",
+      "label": "التسمية",
+      "labelPlaceholder": "مثال: مسار المبيعات",
+      "nameHint": "بصيغة PascalCase، وهو الجزء الأخير من IRI الخاص بها. يُقترح انطلاقًا من التسمية.",
+      "namePlaceholder": "SalesPipeline",
+      "optionalHint": "اختياري."
+    },
+    "createdOntologyActions": {
+      "driveFailedStatus": "تعذّر الحفظ في محرك الأقراص ({status})",
+      "downloadFailedStatus": "تعذّر تنزيل الأنطولوجيا ({status})",
+      "savedToDrive": "تم الحفظ في محرك الأقراص",
+      "driveFailed": "تعذّر الحفظ في محرك الأقراص",
+      "downloadFailed": "تعذّر تنزيل الأنطولوجيا",
+      "saveToDrive": "حفظ في محرك الأقراص",
+      "download": "تنزيل ملف .ttl"
+    },
     "ontologiesDatabase": {
-      "views": {}
+      "seeLess": "عرض أقل",
+      "seeMore": "عرض المزيد",
+      "couldNotLoad": "تعذّر التحميل",
+      "open": "فتح {name}",
+      "appliedFilters": "عوامل التصفية المطبّقة",
+      "clearFilter": "مسح {label}",
+      "count": "{count, plural, zero {# أنطولوجيا} one {أنطولوجيا واحدة} two {أنطولوجيتان} few {# أنطولوجيات} many {# أنطولوجيا} other {# أنطولوجيا}}",
+      "filterByModule": "التصفية حسب الوحدة",
+      "noMatch": "لا توجد أنطولوجيا تطابق هذا العرض. يمكنك تغيير البحث أو عوامل التصفية أو الشريط الجانبي.",
+      "empty": "لا توجد أنطولوجيا متاحة في مساحة العمل هذه.",
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول"
+      }
     },
     "ontologyTermsDatabase": {
-      "views": {}
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول",
+        "list": "قائمة",
+        "network": "شبكة"
+      },
+      "factTitle": "{label}: {value}",
+      "terms": "المصطلحات",
+      "count": "{noun, select, class {{count, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}}} restriction {{count, plural, zero {# قيد} one {قيد واحد} two {قيدان} few {# قيود} many {# قيدًا} other {# قيد}}} other {{count, plural, zero {# نوع} one {نوع واحد} two {نوعان} few {# أنواع} many {# نوعًا} other {# نوع}}}}",
+      "objectProperties": "خصائص الكائنات",
+      "noClassesToDraw": "لا توجد أصناف لرسمها.",
+      "noMatch": "{noun, select, class {لا يوجد صنف يطابق} restriction {لا يوجد قيد يطابق} other {لا يوجد نوع يطابق}} هذا العرض. يمكنك تغيير البحث أو عوامل التصفية.",
+      "showMore": "عرض المزيد من {noun, select, class {الأصناف} restriction {القيود} other {الأنواع}} ({shown} من {total})"
     },
-    "exportPage": {},
+    "exportPage": {
+      "loadFailedStatus": "تعذّر تحميل الأنطولوجيات ({status})",
+      "unknownModule": "وحدة غير معروفة",
+      "loadFailed": "تعذّر تحميل الأنطولوجيات",
+      "statsFailedStatus": "تعذّر تحميل إحصاءات الأنطولوجيا ({status})",
+      "exportFailedStatus": "تعذّر تصدير الأنطولوجيا ({status})",
+      "exportFailed": "تعذّر التصدير",
+      "title": "تصدير أنطولوجيا",
+      "intro": "يُرجى اختيار أنطولوجيا وتنزيلها كملف Turtle (.ttl).",
+      "noneSelected": "لم يتم تحديد أي أنطولوجيا",
+      "classesHint": "أصناف OWL المعرّفة في هذه الأنطولوجيا",
+      "objectPropertiesHint": "العلاقات بين الأصناف",
+      "dataPropertiesHint": "سمات البيانات الحرفية للأصناف",
+      "exporting": "جارٍ التصدير…",
+      "exportTtl": "تصدير بتنسيق .ttl",
+      "note": "يُصدَّر ملف تعريف الأنطولوجيا كما هو. يبدأ التنزيل فورًا."
+    },
     "importPage": {
-      "status": {},
-      "columns": {}
+      "status": {
+        "processing": "قيد المعالجة"
+      },
+      "unsupported": "تنسيق غير مدعوم. التنسيقات المقبولة: {formats}",
+      "importFailedFallback": "تعذّر استيراد الأنطولوجيا",
+      "complete": "اكتمل الاستيراد",
+      "completeDetail": "تم استيراد «{name}» — {classes, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}}، {properties, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}}",
+      "failed": "تعذّر الاستيراد",
+      "title": "استيراد أنطولوجيا",
+      "intro": "يمكنك رفع ملف Turtle أو OWL أو RDF لتسجيله كأنطولوجيا مرجعية.",
+      "drop": "يمكنك إفلات ملف الأنطولوجيا هنا",
+      "browse": "أو النقر للتصفح — {formats}",
+      "removeFile": "إزالة الملف",
+      "importing": "جارٍ الاستيراد…",
+      "history": "سجل الاستيراد",
+      "columns": {
+        "properties": "الخصائص"
+      }
     },
-    "create": {}
+    "create": {
+      "nameRequired": "الاسم مطلوب.",
+      "nameStartsWithLetter": "يجب أن يبدأ الاسم بحرف.",
+      "namePascalCase": "يُرجى استخدام الأحرف والأرقام فقط، بصيغة PascalCase (مثل SalesPipeline).",
+      "nameReserved": "«{name}» محجوز: يُرجى اختيار اسم آخر.",
+      "nameTaken": "توجد أنطولوجيا بهذا الاسم بالفعل.",
+      "nameInvalid": "لا يمكن استخدام هذا الاسم.",
+      "mayNotCreate": "لا يمكنك إنشاء أنطولوجيات في مساحة العمل هذه.",
+      "targetRefused": "لا يمكنك منح هذه الأنطولوجيا لإحدى الجهات المستهدفة.",
+      "targetInvalid": "لا يمكن منح هذه الأنطولوجيا لإحدى الجهات المستهدفة.",
+      "failedStatus": "تعذّر إنشاء الأنطولوجيا ({status}).",
+      "menuOpenFirst": "يُرجى فتح أنطولوجيا أُنشئت في مساحة العمل هذه لإضافة أصناف وخصائص.",
+      "menuModuleReadOnly": "أنطولوجيات الوحدات للقراءة فقط: يُرجى إنشاء أنطولوجيا لإضافة أصناف وخصائص.",
+      "menuReadOnlyHere": "هذه الأنطولوجيا للقراءة فقط هنا: مساحة العمل الخاصة بها هي التي تعدّلها."
+    }
   },
   "maps": {
     "legend": {},
