@@ -5,9 +5,11 @@ theme, before ``deck.json`` is committed.
     await require_valid_deck(request, document, template, base=saved)  # changed slides only
 
 - **Capacities** (levels 1 and 2) are the theme's: committed for a built-in theme or one
-  with the same fonts and sizes, else measured once and kept in
-  ``storage/slides/capacities/`` (``slides.theme_capacities``), keyed by what they
-  depend on, so a branding change of fonts or sizes measures again by itself.
+  with the same fonts and sizes, else measured once and kept in the platform's object
+  storage (``naas_abi/nexus/slides/capacities/``, ``slides.theme_capacities``), keyed
+  by what they depend on, so a branding change of fonts or sizes measures again by
+  itself and every replica reads what one measured. Without an engine (tests,
+  scripts), ``storage/slides/capacities/`` on disk.
 - **The render** (level 3) is measured in the process's warm Chromium pool
   (``default_pool``), started with the API and closed at shutdown.
 - **Without Chromium** the save is refused with a 503 that says so: a deck is never
@@ -33,14 +35,13 @@ from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.slides.templates import SlidesTemplate
 from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
 from naas_abi.apps.nexus.slides.contract import DeckContract
-from naas_abi.apps.nexus.slides.port import SealedBrowserPort
+from naas_abi.apps.nexus.slides.port import CapacityStorePort, SealedBrowserPort
 from naas_abi.apps.nexus.slides.render import AssetResolver, layout_catalog, sealed_assets
 from naas_abi.apps.nexus.slides.render_check import RenderCheck
 from naas_abi.apps.nexus.slides.report import Report
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
 from naas_abi.apps.nexus.slides.theme import Theme, theme_fingerprint
 from naas_abi.apps.nexus.slides.theme_capacities import (
-    CapacityStorePort,
     DirectoryCapacityStore,
     capacities_for_theme,
 )
@@ -60,11 +61,31 @@ _CONTRACTS: dict[tuple[str, tuple[str, ...]], DeckContract] = {}
 _LOCK = threading.Lock()
 
 
+def _engine_object_storage() -> Any:
+    """The engine's object storage, or None when no engine is loaded."""
+    try:
+        from naas_abi import ABIModule
+
+        return ABIModule.get_instance().engine.services.object_storage
+    except Exception:  # noqa: BLE001 - no engine: a test or a script
+        return None
+
+
 def capacity_store() -> CapacityStorePort:
+    """Where measured capacities are kept: the platform's object storage, shared by
+    every replica; a folder on disk when no engine is loaded."""
     global _STORE
     with _LOCK:
         if _STORE is None:
-            _STORE = DirectoryCapacityStore(Path.cwd() / "storage" / "slides" / "capacities")
+            storage = _engine_object_storage()
+            if storage is not None:
+                from naas_abi.apps.nexus.slides.adapters.secondary.object_storage_capacity_store import (  # noqa: E501
+                    ObjectStorageCapacityStore,
+                )
+
+                _STORE = ObjectStorageCapacityStore(storage)
+            else:
+                _STORE = DirectoryCapacityStore(Path.cwd() / "storage" / "slides" / "capacities")
         return _STORE
 
 

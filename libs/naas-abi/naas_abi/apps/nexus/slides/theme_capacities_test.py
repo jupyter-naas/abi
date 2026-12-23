@@ -9,6 +9,7 @@ from typing import Any
 
 from naas_abi.apps.nexus.slides.capacities import resolve_capacities
 from naas_abi.apps.nexus.slides.spec import load_catalog
+from naas_abi.apps.nexus.slides.testing import MeasuringBrowser as Measuring
 from naas_abi.apps.nexus.slides.testing import MissingBrowser
 from naas_abi.apps.nexus.slides.theme_capacities import (
     DirectoryCapacityStore,
@@ -16,18 +17,6 @@ from naas_abi.apps.nexus.slides.theme_capacities import (
     capacities_for_theme,
 )
 from naas_abi.apps.nexus.slides.themes import builtin_theme
-
-
-class Measuring(MissingBrowser):
-    """Answers every measurement with ``measured``; counts them."""
-
-    def __init__(self, measured: dict[str, Any]) -> None:
-        self.measured = measured
-        self.runs = 0
-
-    def run(self, task: Any) -> Any:
-        self.runs += 1
-        return self.measured
 
 
 def _branded(**type_scale: float) -> Any:

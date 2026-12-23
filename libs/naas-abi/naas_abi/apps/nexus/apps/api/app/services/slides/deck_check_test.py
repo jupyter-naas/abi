@@ -214,3 +214,36 @@ def test_optional_saves_after_the_schema_and_structure_checks(monkeypatch, caplo
     _deck(client, source_control)
     assert _retitle(client, "Q3 in review").status_code == 200
     assert "render check skipped" in caplog.text
+
+
+def test_measured_capacities_are_kept_in_the_platform_object_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Every replica reads what one measured (#2201)."""
+    from naas_abi.apps.nexus.slides.adapters.secondary.object_storage_capacity_store import (  # noqa: E501
+        ObjectStorageCapacityStore,
+    )
+    from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+        ObjectStorageSecondaryAdapterFS,
+    )
+    from naas_abi_core.services.object_storage.ObjectStorageService import (
+        ObjectStorageService,
+    )
+
+    storage = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path)))
+    monkeypatch.setattr(deck_check, "_STORE", None)
+    monkeypatch.setattr(deck_check, "_engine_object_storage", lambda: storage)
+    store = deck_check.capacity_store()
+    assert isinstance(store, ObjectStorageCapacityStore)
+    assert store.storage is storage
+    assert deck_check.capacity_store() is store
+
+
+def test_without_an_engine_measured_capacities_are_kept_on_disk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from naas_abi.apps.nexus.slides.theme_capacities import DirectoryCapacityStore
+
+    monkeypatch.setattr(deck_check, "_STORE", None)
+    monkeypatch.setattr(deck_check, "_engine_object_storage", lambda: None)
+    assert isinstance(deck_check.capacity_store(), DirectoryCapacityStore)

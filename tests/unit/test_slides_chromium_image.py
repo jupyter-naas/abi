@@ -30,3 +30,43 @@ def test_the_image_installs_the_locked_playwright_browser() -> None:
 def test_playwright_is_a_runtime_dependency_of_naas_abi() -> None:
     project = tomllib.loads((REPO / "libs/naas-abi/pyproject.toml").read_text())
     assert any(d.startswith("playwright") for d in project["project"]["dependencies"])
+
+
+WRAPPER = REPO / "docker/images/slides-chromium"
+
+
+def test_the_image_runs_chromium_as_its_own_user_through_slides_chromium() -> None:
+    """The API runs as root, its browser does not (#2201): the image makes a system
+    user with no home and no login, installs the script Playwright starts in the
+    browser's place, and links the headless shell where the script runs it."""
+    from naas_abi.apps.nexus.slides import browser
+
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    useradd = re.search(r"useradd ([^&]*)", text)
+    assert useradd, "docker/images/Dockerfile creates no user for Chromium"
+    flags = [flag for flag in useradd.group(1).split() if flag != "\\"]
+    assert flags[-1] == browser.BROWSER_USER
+    assert {"--system", "--no-create-home", "--user-group"} <= set(flags)
+    assert flags[flags.index("--shell") + 1] == "/usr/sbin/nologin"
+    assert f"COPY docker/images/slides-chromium {browser.AS_USER}" in text
+    assert f"chmod 0755 {browser.AS_USER}" in text
+    assert 'ln -s "$shell" /usr/local/bin/chrome-headless-shell' in text
+    # Installed after the headless shell it links.
+    assert text.index("playwright install") < text.index("useradd")
+
+
+def test_slides_chromium_drops_to_that_user_and_runs_the_linked_shell() -> None:
+    from naas_abi.apps.nexus.slides import browser
+
+    script = WRAPPER.read_text(encoding="utf-8")
+    assert WRAPPER.stat().st_mode & 0o111, "slides-chromium is not executable in git"
+    assert f'user="${{SLIDES_CHROMIUM_USER:-{browser.BROWSER_USER}}}"' in script
+    assert (
+        f'target="${{{browser.TARGET_ENV}:-/usr/local/bin/chrome-headless-shell}}"'
+        in script
+    )
+    # setpriv execs in place (Playwright's pipes stay), never with no_new_privs
+    # forced by us, and refuses a uid of 0.
+    assert "exec setpriv --reuid=" in script and "--clear-groups" in script
+    assert '[ "$uid" != 0 ]' in script
+    assert script.startswith("#!/bin/sh\n") and "set -eu" in script

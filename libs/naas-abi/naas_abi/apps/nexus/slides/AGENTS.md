@@ -26,11 +26,12 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `elements/elements.html`, `elements/<element>.css` | The element bank: title, display, lead, text, bullets, heading, figure, label, caption, picture, logo, entries (agenda), quote, cards, and the structured ones (flow, nodes, org, rows: `structured.css`). Each reads only the theme's `--slide-*` roles. |
 | `themes.py`, `themes_fixtures/contrast.json` | The built-in themes every layout is measured and checked on, as `slides.theme` models: `default` (`theme/default.json`) and `contrast` (dark, serif headings); `as_theme` reads a `Theme`, a built-in id or a `theme.json` dict. |
 | `render.py` | `render_deck_html`: deck.json and a theme to one sealed HTML document; `render_slides`, `render_document`, `agenda_entries`, `sync_agenda`. |
-| `browser.py` | Headless Chromium (Playwright), sealed (`launch`, `sealed_context`, `open_document`, `SEALED_POLICY`, `browser_env`, `sandboxed`); `OVERFLOW_JS` / `overflows`: the one overflow rule. |
+| `browser.py` | Headless Chromium (Playwright), sealed (`launch`, `sealed_context`, `open_document`, `SEALED_POLICY`, `browser_env`, `sandboxed`), never as root (`browser_user`, `launch_options`: as root, through the image's `slides-chromium` as the user `chromium`); `OVERFLOW_JS` / `overflows`: the one overflow rule. Tests: `browser_test.py` (the launch decision, the script). |
 | `render_check.py`, `render_check.js` | Level 3: `RenderCheck` / `check_render`, the measurement script, `measurement_graph`, `render_shapes`, `RenderCache`. |
-| `theme_capacities.py` | `capacities_for_theme`: a theme's capacities, committed, stored (`CapacityStorePort`, `DirectoryCapacityStore`) or measured once. |
+| `theme_capacities.py` | `capacities_for_theme`: a theme's capacities, committed, stored (`CapacityStorePort`) or measured once; `DirectoryCapacityStore` (development, tests), `MemoryCapacityStore`, `capacity_key`. |
+| `adapters/secondary/object_storage_capacity_store.py` | `ObjectStorageCapacityStore`: `CapacityStorePort` on the platform's object storage (`naas_abi/nexus/slides/capacities/<key>.json`, as `api`), the Nexus API's, shared by every replica. |
 | `adapters/secondary/chromium_pool.py` | `ChromiumPool`, `default_pool`: `SealedBrowserPort` on warm browsers, one thread each. |
-| `testing.py` | `CleanBrowser`, `MissingBrowser`: sealed browsers for tests without Chromium. |
+| `testing.py` | `CleanBrowser`, `MissingBrowser`, `MeasuringBrowser`: sealed browsers for tests without Chromium. |
 | `samples.py`, `measure.py` | The sample text, and `measure_capacities` / `write_capacities` and their CLI. |
 | `gallery.py` | The stress gallery: every layout at 100 % of its capacity, its check and its captures. |
 | `spec.py` | The spec format (`LayoutSpec`, `SlotSpec`, `SlotKind`, `LayoutRole`) and `load_catalog`. |
@@ -41,7 +42,7 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `shapes.py` | `structure_shapes` (SHACL) and `layout_individuals` (TTL), generated from the specs. |
 | `schema_check.py`, `structure_check.py` | Levels 1 and 2: from model errors and SHACL results to violations. |
 | `report.py` | `Violation`, `Report`: the report every level returns. |
-| `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter; `SealedBrowserPort` (`evaluate`, `run`). |
+| `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter; `SealedBrowserPort` (`evaluate`, `run`); `CapacityStorePort` (`get`, `put`). |
 | `contract.py` | `DeckContract` (`validate`, `check_schema`, `check_structure`, `json_schema`), `default_contract`, `contract_for_theme`. |
 | `operations.py` | What a writer does to a deck, pure (#2206): `add_slide`, `set_slots` (None clears), `change_layout` (maps values, `LayoutChange.dropped`), `move_slide`, `reorder`, `duplicate_slide`, `delete_slide`, `new_slide_id` (next free `s<n>`, ids stable), `outline`, `slide_changes` (per-slide diff), `layout_catalogue` (structured, the editor) and `layout_brief` (one line per slot, the agent). Validity is the contract's. |
 | `export_port.py` | `DeckExportPort.export(DeckRef, format) -> drive path`, `set_deck_exporter` / `deck_exporter`; the API registers its export service at start (`services/slides/agent.py`, `WorkspaceDeckExporter`), else it refuses (`ExportUnavailable`). |
@@ -87,10 +88,10 @@ report = contract.validate(deck, base=saved)     # levels 1, 2, 3
 ```
 
 - **Rules**: `overflow` (text past the top or bottom of a fit box, its scroll height included) and `clipped` (past a side), `font-floor` (under `type_scale.floor_pt`, chrome aside), `outside` (a slot's area out of `chrome.BODY`), `overlap` (two slots, items or chrome pieces), `image-resolution` (a picture's pixels per CSS px under 1), `footer` (the layout's footer not shown). Limits and reasons: the ADR. A field is reported once (its item counts it by its box); a tab on its section divider.
-- **Sealed**: scripts off, every request aborted but the document (`DECK_URL`, under `SEALED_POLICY`), a dead proxy, the sandbox on (off as root, logged; a host that cannot sandbox refuses to launch, `SLIDES_CHROMIUM_SANDBOX=0` to run without), a minimal environment.
+- **Sealed**: scripts off, every request aborted but the document (`DECK_URL`, under `SEALED_POLICY`), a dead proxy, the sandbox on (a host that cannot sandbox refuses to launch, `SLIDES_CHROMIUM_SANDBOX=0` to run without, development only), a minimal environment. **Never as root**: a root process (the Nexus API's image) starts the browser as the system user `chromium` through `docker/images/slides-chromium` (`setpriv`, Playwright's pipes kept, the launch's profile given to the user and used as its home), or refuses to launch when the drop fails. Its sandbox then needs user namespaces, which Docker's default seccomp profile forbids: there the browser runs as `chromium` without it, logged at every launch; a container whose profile allows them gets the sandbox. A root process without that user (a developer's container) runs it as root without the sandbox, logged. The ADR (D3) has what was verified and how.
 - **Incremental**: a slide's key is a hash of its rendered `<section>` (values, template, number, tab bar, agenda, resolved pictures), the head and the section ids; known keys come from `RenderCache` or, with `base`, are not measured.
 - **Without Chromium** `check` raises `BrowserUnavailable`; the API answers 503 (`slides_render_check: optional` in development).
-- **A theme's capacities** (`capacities_for_theme`): a built-in theme's when the fonts and sizes are the same, else measured once and stored by fingerprint.
+- **A theme's capacities** (`capacities_for_theme`): a built-in theme's when the fonts and sizes are the same, else read from the store by fingerprint, else measured once and written there. The Nexus API's store is the object storage (`ObjectStorageCapacityStore`): one replica measures, the others read. Two that miss the same key at once both measure and write the same value (the measurement is deterministic), so there is no lock; a failing storage costs a measurement, never a save.
 
 ## Structured slots and presets
 
