@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
@@ -26,6 +27,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeResult,
     Proposal,
@@ -134,19 +136,26 @@ class LocalGitAdapter(ISourceControlAdapter):
         *args: str,
         cwd: Path | None = None,
         env: dict[str, str] | None = None,
+        data: bytes | None = None,
     ) -> str:
+        """Run git; ``data`` is its standard input (bytes, e.g. a blob)."""
         result = subprocess.run(
             ["git", *_SAFE_GIT, *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
+            text=data is None,
+            input=data,
             env=env or os.environ.copy(),
             check=False,
         )
+        stdout, stderr = result.stdout, result.stderr
+        if data is not None:
+            stdout = stdout.decode("utf-8", "replace")
+            stderr = stderr.decode("utf-8", "replace")
         if result.returncode != 0:
-            message = (result.stderr or result.stdout or "git command failed").strip()
+            message = (stderr or stdout or "git command failed").strip()
             raise SourceControlError(message)
-        return result.stdout.strip()
+        return stdout.strip()
 
     def _repo_exists(self, repo_id: str) -> bool:
         path = self._repo_path(repo_id)
@@ -193,7 +202,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         # No ``--end-of-options``: git 2.43 then counts ``--`` as a second ref
         # ("only one reference expected, 2 given"). ``_ref`` refuses a leading
         # ``-``, so the branch is never read as an option.
-        self._run("checkout", self._ref(branch), "--", cwd=repo_path, env=env)
+        # ``-f``: the index and the tree are the branch's commit, even when the
+        # branch moved without the checkout (a conditional write swaps the ref
+        # without touching the tree); a plain checkout of the current branch
+        # would keep the old index, and the next commit would undo that write.
+        self._run("checkout", "-f", self._ref(branch), "--", cwd=repo_path, env=env)
 
     def _unsupported(self, feature: str) -> NoReturn:
         raise NotImplementedError(f"{feature} is not supported by the local_git adapter")
@@ -386,6 +399,7 @@ class LocalGitAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         writes = [item for item in files if item.path]
         if not writes:
@@ -396,6 +410,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         env = _git_env(author_name or "abi", author_email or "abi@local")
         for item in writes:
             self._rel(item.path)  # refused before the working tree changes
+        if expected_head is not None:
+            sha = self._commit_on(
+                repo_path, branch, writes, message=message, env=env, head=expected_head
+            )
+            return Commit(sha=sha, message=message, author=author_name or "abi")
         self._checkout(repo_path, branch, env)
         added: list[str] = []
         removed: list[str] = []
@@ -418,6 +437,77 @@ class LocalGitAdapter(ISourceControlAdapter):
         self._run("commit", "-m", message, cwd=repo_path, env=env)
         sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
         return Commit(sha=sha, message=message, author=author_name or "abi")
+
+    def _branch_head(self, repo_path: Path, ref: str) -> str | None:
+        try:
+            return self._run("rev-parse", "--verify", "--quiet", ref, cwd=repo_path)
+        except SourceControlError:
+            return None
+
+    def _commit_on(
+        self,
+        repo_path: Path,
+        branch: str,
+        writes: Sequence[FileWrite],
+        *,
+        message: str,
+        env: dict[str, str],
+        head: str,
+    ) -> str:
+        """One commit of ``writes`` on ``branch``, only if it is still at ``head``.
+
+        Built in an index of its own from ``head``'s tree, never in the checkout,
+        then the ref is swapped with ``git update-ref <ref> <new> <head>``, which
+        compares and writes under git's ref lock: of two writers on one head, in
+        any processes, one lands and the other gets ``HeadMovedError``."""
+        ref = f"refs/heads/{self._ref(branch)}"
+        current = self._branch_head(repo_path, ref)
+        if current is None:
+            raise BranchNotFoundError(branch)
+        if current != head:
+            raise HeadMovedError(f"{branch} is at {current}, not {head}", head=current)
+        with tempfile.TemporaryDirectory(prefix="abi-index-") as scratch:
+            index = {
+                **env,
+                "GIT_INDEX_FILE": str(Path(scratch) / "index"),
+                "GIT_LITERAL_PATHSPECS": "1",
+            }
+            self._run("read-tree", head, cwd=repo_path, env=index)
+            for item in writes:
+                rel = self._rel(item.path)
+                if item.delete:
+                    self._run(
+                        "update-index", "--force-remove", "--", rel, cwd=repo_path, env=index
+                    )
+                    continue
+                staged = self._run("ls-files", "-s", "--", rel, cwd=repo_path, env=index)
+                mode = staged.split(" ", 1)[0] if staged else "100644"
+                if mode not in ("100644", "100755"):  # a link or a submodule
+                    raise ValidationError(f"Invalid path: {item.path!r}")
+                content = item.content
+                raw = content if isinstance(content, bytes) else content.encode("utf-8")
+                blob = self._run(
+                    "hash-object", "-w", "--no-filters", "--stdin",
+                    cwd=repo_path, env=index, data=raw,
+                )
+                try:
+                    self._run(
+                        "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}",
+                        cwd=repo_path, env=index,
+                    )
+                except SourceControlError:
+                    # Under a file, or over a directory, of the tree.
+                    raise ValidationError(f"Invalid path: {item.path!r}") from None
+            tree = self._run("write-tree", cwd=repo_path, env=index)
+        sha = self._run("commit-tree", tree, "-p", head, "-m", message, cwd=repo_path, env=env)
+        try:
+            self._run("update-ref", "-m", message, ref, sha, head, cwd=repo_path, env=env)
+        except SourceControlError:
+            current = self._branch_head(repo_path, ref)
+            raise HeadMovedError(
+                f"{branch} moved on from {head} (now {current})", head=current
+            ) from None
+        return sha
 
     def list_commits(
         self, *, repo_id: str, ref: str | None = None, limit: int = 20

@@ -11,7 +11,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
     AccessDeniedError,
     BranchNameConflictError,
+    BranchNotFoundError,
     FileWrite,
+    HeadMovedError,
     MergeBlockedError,
     MergeConflictError,
     ProposalNotFoundError,
@@ -836,3 +838,133 @@ def test_delete_repo_of_a_missing_repo_raises_repo_not_found() -> None:
 
     with pytest.raises(RepoNotFoundError):
         _adapter(session).delete_repo(repo_id="alice/gone")
+
+
+def _branch(sha: str) -> FakeResponse:
+    return FakeResponse(200, {"name": "slides/deck", "commit": {"id": sha}})
+
+
+_CHANGED = FakeResponse(
+    201, {"commit": {"sha": "new-1", "commit": {"message": "Save", "author": {}}}}
+)
+
+
+def _conditional(adapter: ForgejoAdapter, *files: FileWrite, base: str = "base-1"):
+    return adapter.upsert_files(
+        repo_id="abi/ws",
+        files=files or (FileWrite("slides/deck/deck.json", "{}"),),
+        message="Save",
+        branch="slides/deck",
+        expected_head=base,
+    )
+
+
+def test_a_conditional_write_sends_every_file_as_it_was_on_the_base() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/repos/abi/ws/branches/slides/deck", _branch("base-1")),
+            (
+                "GET",
+                "/repos/abi/ws/contents/slides/deck/deck.json?ref=base-1",
+                FakeResponse(200, {"sha": "blob-at-base"}),
+            ),
+            ("POST", "/repos/abi/ws/contents", _CHANGED),
+        ]
+    )
+
+    commit = _conditional(
+        _adapter(session),
+        FileWrite("slides/deck/deck.json", "{}"),
+        FileWrite("slides/deck/project.json", "{}"),
+    )
+
+    assert commit.sha == "new-1"
+    reads = [c["url"] for c in session.calls if "/contents/" in c["url"]]
+    assert reads and all(url.endswith("?ref=base-1") for url in reads)
+    posts = [c for c in session.calls if c["method"] == "POST"]
+    assert len(posts) == 1  # one commit, through change-files, even for one file
+    assert [
+        (op["path"], op["operation"], op.get("sha")) for op in posts[0]["json"]["files"]
+    ] == [
+        ("slides/deck/deck.json", "update", "blob-at-base"),
+        ("slides/deck/project.json", "create", None),
+    ]
+
+
+def test_a_conditional_write_of_one_file_uses_change_files() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/repos/abi/ws/branches/slides/deck", _branch("base-1")),
+            ("POST", "/repos/abi/ws/contents", _CHANGED),
+        ]
+    )
+    _conditional(_adapter(session))
+    assert not [c for c in session.calls if c["method"] == "PUT"]
+    assert session.find("POST", "/repos/abi/ws/contents") is not None
+
+
+def test_a_conditional_write_on_a_branch_that_moved_posts_nothing() -> None:
+    session = FakeSession(
+        [("GET", "/repos/abi/ws/branches/slides/deck", _branch("other"))]
+    )
+
+    with pytest.raises(HeadMovedError) as refused:
+        _conditional(_adapter(session))
+
+    assert refused.value.head == "other"
+    assert not [c for c in session.calls if c["method"] == "POST"]
+
+
+def test_a_conditional_write_forgejo_refuses_is_a_moved_head_never_retried() -> None:
+    """Another writer changed the file between the head check and the commit:
+    Forgejo refuses the blob sha; the write is answered with the new head."""
+    session = SequencingSession(
+        [
+            (
+                "GET",
+                "/repos/abi/ws/branches/slides/deck",
+                [_branch("base-1"), _branch("newer")],
+            ),
+            (
+                "GET",
+                "/repos/abi/ws/contents/slides/deck/deck.json",
+                [FakeResponse(200, {"sha": "blob-at-base"})],
+            ),
+            (
+                "POST",
+                "/repos/abi/ws/contents",
+                [
+                    FakeResponse(422, {}, "sha does not match [given: blob-at-base]"),
+                    _CHANGED,
+                ],
+            ),
+        ]
+    )
+
+    with pytest.raises(HeadMovedError) as refused:
+        _conditional(_adapter(session))
+
+    assert refused.value.head == "newer"
+    assert len([c for c in session.calls if c["method"] == "POST"]) == 1
+
+
+def test_a_conditional_write_is_never_made_file_by_file() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/repos/abi/ws/branches/slides/deck", _branch("base-1")),
+            (
+                "POST",
+                "/repos/abi/ws/contents",
+                FakeResponse(405, {}, "method not allowed"),
+            ),
+        ]
+    )
+    with pytest.raises(NotImplementedError):
+        _conditional(_adapter(session))
+    assert not [c for c in session.calls if c["method"] in ("PUT", "DELETE")]
+
+
+def test_a_conditional_write_on_a_missing_branch_is_not_found() -> None:
+    session = FakeSession([])
+    with pytest.raises(BranchNotFoundError):
+        _conditional(_adapter(session))

@@ -36,18 +36,43 @@ legacy decks of the platform repository are.
 
 ### D2: conditional on the base commit
 
-Every write names the version it starts from (`base`, the `commit_sha` of the read). Under a
-per-deck lock, the head is compared with `base` and the commit made; a different head raises
-`DeckConflictError` with the current head (409 `{message, base, conflict}`). Two writes from the
-same base: the first lands, the second is refused, never merged. The agent's tools read and
-write inside one operation, so they start from the latest version; a save in between is the
-conflict they report.
+Every write names the version it starts from (`base`, the `commit_sha` of the read). The commit
+is conditional on it: source control compares the deck's head with `base` and commits in one
+atomic step; a different head raises `DeckConflictError` with the current head (409
+`{message, base, conflict}`). Two writes from the same base: the first lands, the second is
+refused, never merged, also from two API replicas. The agent's tools read and write inside one
+operation, so they start from the latest version; a save in between is the conflict they report.
 
-The lock is per process. Source control has no compare-and-swap commit (`upsert_files` takes
-no expected parent), so two API replicas can still race inside the compare-and-commit window
-(milliseconds). Closing it needs a parent-checked commit in the source control port (Forgejo's
-change-files API takes the files' last SHA); that is a source control change, left as a
-follow-up.
+The conditional commit is the source control port's (follow-up of #2275, done):
+
+- **Port.** `upsert_files(..., expected_head=<commit>)`: the commit lands only if the branch is
+  still at that commit, else `HeadMovedError` carrying the branch's head now; one commit, never
+  retried on a newer head. A parameter of the existing multi-file commit rather than a new
+  method: it is the same write, and every Slides write already goes through `upsert_files`.
+- **Local git** builds the commit in an index of its own from `expected_head`'s tree
+  (`read-tree`, `hash-object`, `update-index`, `write-tree`, `commit-tree -p`), never in the
+  checkout, then swaps the ref with `git update-ref <ref> <new> <expected>`, which compares and
+  writes under git's ref lock: atomic across processes. The checkout's next plain write starts
+  with `checkout -f`, so its index follows a ref moved that way.
+- **In memory** compares and commits under a lock.
+- **Forgejo** has no ref compare-and-swap in its API (change-files takes a blob `sha` per file,
+  `new_branch` creates, the branch `PATCH` only renames). The adapter checks the head under its
+  branch lock, then sends every file's blob as it was at `expected_head` (`update` with that
+  `sha`, `create` for a file it lacked), which Forgejo verifies in the commit it pushes; a refusal
+  is answered as `HeadMovedError` with the head re-read. So a write lands only if the files it
+  touches are as they were at `expected_head`: a concurrent commit to other files only can land
+  before it, and nothing is overwritten. A Slides save always writes `deck.json` and
+  `project.json` (its `updated_at`), so two Slides saves on one base always meet on a file. A
+  ref-level swap would need a git push with the old value (a local clone per write) or a
+  fast-forward-only merge request per save; neither is worth it for that gap.
+- **NATS.** `UpsertFilesRequest.expected_head` (field 8); the refusal is the error code
+  `HEAD_MOVED` with `UpsertFilesResponse.error_detail.head` (field 3, as `triple_store`'s
+  `error_detail`). An engine older than the field ignores it and commits
+  unconditionally: deploy the engine with the API.
+- **Nexus.** The git-backed project layer's `commit(..., base=)` passes it as `expected_head` and
+  answers `ProjectConflictError(base, current)`; `SlidesDecks.commit` turns it into
+  `DeckConflictError`. The per-process deck lock of #2206 is gone: it no longer decides anything,
+  and the conditional commit is the one mechanism, the same in one process or many.
 
 ### D3: `deck.html` is derived, never stored
 
@@ -121,7 +146,10 @@ registered with `set_deck_exporter`. The API registers #2208's export service at
   the workspace's GitHub link (#2210) sends for review.
 - Tests: `apps/nexus/slides/operations_test.py`, `export_port_test.py`; the API's
   `services/slides/` (`deck_check_test.py`, `agent_test.py`, the routes' tests: the conflict, no
-  route taking HTML, publish); `naas_abi/tools/slides_tools_test.py` (operations, reports, strict
+  route taking HTML, publish; `workspace_test.py`: two replica processes on one local git
+  repository, no lock in common, saving on one base inside the commit at once: one lands, the
+  other gets the 409); source control's `ConditionalWriteContract` (local git, in memory, the
+  NATS client on a local `nats-server`) and the Forgejo adapter's conditional-write tests; `naas_abi/tools/slides_tools_test.py` (operations, reports, strict
   schemas); `naas_abi/agents/SlidesAgent_deck_test.py` (a scripted model builds a 10-slide deck
   through the real agent, tools, contract and git); `SlidesAgent_test.py` (the prompt, the model
   check).

@@ -22,6 +22,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     RepoNotFoundError,
 )
+from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -101,3 +104,14 @@ def test_deleting_a_file_commits_the_removal(remote):
 
     paths = [e.path for e in client.list_contents(repo_id="alice/proj")]
     assert "a.txt" not in paths and "b.txt" in paths
+
+
+class TestConditionalWritesOverNATS(ConditionalWriteContract):
+    """``expected_head`` crosses the wire, and the refusal comes back as
+    ``HeadMovedError`` with the branch's head (``UpsertFilesResponse.error_detail``)."""
+
+    @pytest.fixture
+    def writable(self, remote):
+        client, _ = remote
+        client.ensure_repo(owner="alice", name="proj")
+        return client, "alice/proj", "main"
