@@ -164,3 +164,46 @@ def test_a_call_stored_before_a_rotation_still_verifies_after_it():
     clock.now = start + timedelta(days=30, minutes=30) + VERIFY_RETIRED_FOR
     issuer.issue("s", kind="user", audience="abi:nats")
     assert first not in [k["kid"] for k in issuer.jwks()["keys"]]
+
+
+def test_a_clock_step_back_keeps_the_current_key(issuer, clock):
+    """An NTP correction steps the clock back a few seconds: the key that signs
+    keeps signing and stays published, no key is made to sign at once (#2058)."""
+    first = kid(issuer.issue("s", kind="user", audience="abi:nats").token)
+    clock.now = START - timedelta(seconds=2)
+    token = issuer.issue("s", kind="user", audience="abi:nats").token
+    assert kid(token) == first
+    assert [k["kid"] for k in issuer.jwks()["keys"]] == [first]
+    verifier = JWKSVerifier(issuer.jwks, clock=lambda: clock.now.timestamp())
+    stamp = jwt.decode(token, options={"verify_signature": False})["iat"]
+    assert verifier.verify(token, at=float(stamp)).subject == "s"
+
+
+def test_a_process_whose_clock_lags_signs_with_the_same_key(clock):
+    """Another engine of the deployment, its clock two seconds behind the one
+    that made the key, signs with it instead of making its own."""
+    store, secrets = IAMStoreMemory(), IAMSecretsMemory()
+    first = kid(
+        TokenIssuer(store, secrets, clock=clock)
+        .issue("s", kind="u", audience="a")
+        .token
+    )
+    behind = TokenIssuer(store, secrets, clock=lambda: START - timedelta(seconds=2))
+    assert kid(behind.issue("s", kind="u", audience="a").token) == first
+    assert len(store.list_signing_keys()) == 1
+
+
+def test_a_clock_step_back_does_not_move_the_rotation(issuer, clock):
+    """The next key still signs at its scheduled instant, not before."""
+    first = kid(issuer.issue("s", kind="user", audience="a").token)
+    clock.now = START + timedelta(days=30) - PUBLISH_AHEAD
+    issuer.issue("s", kind="user", audience="a")  # publishes the next
+    clock.now = START + timedelta(days=30) - timedelta(seconds=1)
+    assert kid(issuer.issue("s", kind="user", audience="a").token) == first
+    clock.now = START + timedelta(days=30)
+    nxt = kid(issuer.issue("s", kind="user", audience="a").token)
+    assert nxt != first
+    clock.now = START + timedelta(days=30) - timedelta(seconds=2)
+    # Either key verifies: the first is not retired yet. No third key.
+    assert kid(issuer.issue("s", kind="user", audience="a").token) in {first, nxt}
+    assert len(issuer.jwks()["keys"]) == 2
