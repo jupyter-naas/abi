@@ -368,6 +368,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
                   compact ? 'text-micro' : 'text-caption',
                 )}
                 title={apiUrl}
+                dir="ltr"
               >
                 {apiUrl}
               </dd>

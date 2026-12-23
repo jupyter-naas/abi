@@ -46,7 +46,7 @@ function CopyButton({ value, secret }: { value: string; secret?: boolean }) {
   };
   return (
     <div className="flex items-center gap-1 border bg-muted/20 px-2 py-1 rounded">
-      <span className={cn('flex-1 font-mono text-xs truncate', secret && !revealed && 'tracking-widest')}>
+      <span dir="ltr" className={cn('flex-1 font-mono text-xs truncate', secret && !revealed && 'tracking-widest')}>
         {secret && !revealed ? '••••••••' : value}
       </span>
       {secret && (
@@ -143,7 +143,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         {mod.module_path && (
           <div className="space-y-0.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('meta.modulePath')}</p>
-            <p className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
+            <p dir="ltr" className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
           </div>
         )}
 
