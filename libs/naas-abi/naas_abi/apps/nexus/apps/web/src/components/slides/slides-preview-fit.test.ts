@@ -3,8 +3,6 @@ import {
   computeSlidesPreviewScale,
   slidesPreviewIndexFromScroll,
   slidesPreviewScrollTop,
-  applySlidesTextEdits,
-  collectSlidesTextEdits,
   countSlideSections,
   coverHeroCss,
   deckBufferHasCover,
@@ -14,7 +12,6 @@ import {
   prepareSlidesCoverHtml,
   prepareSlidesPreviewHtml,
   readDeckCoverHtml,
-  sanitizeSlidesEditHtml,
   SLIDES_COVER_FIT_STYLE_ID,
   SLIDES_INDUSTRY_STAGE_SCALE,
   SLIDES_PREVIEW_BRIDGE_SCRIPT_ID,
@@ -75,10 +72,11 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(screenCss).toContain('margin-bottom: 0 !important');
     expect(screenCss).toContain('.industry-stage');
     expect(screenCss).toContain(`transform: scale(${SLIDES_INDUSTRY_STAGE_SCALE})`);
-    expect(screenCss).toContain('nexus-slides-manual-edit');
-    expect(once).toContain('set-manual-edit');
-    expect(once).toContain('edit-commit');
-    expect(once).toContain('contenteditable');
+    // No free Manual edit of the HTML: a deck is edited in its slots (#2207).
+    expect(once).not.toContain('nexus-slides-manual-edit');
+    expect(once).not.toContain('set-manual-edit');
+    expect(once).not.toContain('edit-commit');
+    expect(once).not.toContain('contenteditable');
     expect(once).not.toContain('deck-menubar');
     expect(once).toContain('@media print');
     expect(once).toContain(`size: ${SLIDES_PRINT_PAGE_WIDTH_IN} ${SLIDES_PRINT_PAGE_HEIGHT_IN}; margin: 0;`);
@@ -233,41 +231,8 @@ describe('countSlideSections', () => {
   });
 });
 
-describe('sanitizeSlidesEditHtml', () => {
-  it('drops script tags, event handlers, and javascript urls', () => {
-    const dirty =
-      'Hello <script>alert(1)</script><img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>';
-    const clean = sanitizeSlidesEditHtml(dirty);
-    expect(clean).toContain('Hello');
-    expect(clean).not.toContain('script');
-    expect(clean).not.toContain('onerror');
-    expect(clean).not.toContain('javascript:');
-    expect(clean).not.toContain('<img');
-  });
-
-  it('keeps bold and safe links', () => {
-    expect(sanitizeSlidesEditHtml('A <strong>B</strong>')).toBe('A <strong>B</strong>');
-    expect(sanitizeSlidesEditHtml('<a href="https://example.com">x</a>')).toContain(
-      'href="https://example.com"',
-    );
-  });
-});
-
 describe('isSlidesPreviewMessage', () => {
-  it('accepts a well-formed edit-commit and rejects a loose payload', () => {
-    expect(
-      isSlidesPreviewMessage({
-        source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-        type: 'edit-commit',
-        edits: [{ path: '0:h1:0', html: 'Hi' }],
-      }),
-    ).toBe(true);
-    expect(
-      isSlidesPreviewMessage({
-        source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-        type: 'edit-commit',
-      }),
-    ).toBe(false);
+  it('accepts a message of the preview and rejects any other', () => {
     expect(
       isSlidesPreviewMessage({
         source: SLIDES_PREVIEW_MESSAGE_SOURCE,
@@ -275,28 +240,8 @@ describe('isSlidesPreviewMessage', () => {
         height: 720,
       }),
     ).toBe(true);
-  });
-});
-
-describe('applySlidesTextEdits', () => {
-  it('writes one heading and leaves the other slide alone', () => {
-    const next = applySlidesTextEdits(TWO_SLIDE_DECK, [
-      { path: '0:h1:0', html: 'New Cover <script>steal()</script>' },
-    ]);
-    expect(next).toContain('New Cover');
-    expect(next).not.toContain('steal()');
-    expect(next).not.toContain('Cover Title');
-    expect(next).toContain('Agenda');
-    expect(collectSlidesTextEdits(TWO_SLIDE_DECK).map((e) => e.path)).toEqual([
-      '0:h1:0',
-      '1:h1:0',
-    ]);
-  });
-
-  it('ignores unknown paths', () => {
-    expect(applySlidesTextEdits(TWO_SLIDE_DECK, [{ path: '9:h1:0', html: 'Nope' }])).toBe(
-      TWO_SLIDE_DECK,
-    );
+    expect(isSlidesPreviewMessage({ source: 'elsewhere', type: 'ready', height: 720 })).toBe(false);
+    expect(isSlidesPreviewMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE })).toBe(false);
   });
 });
 

@@ -24,8 +24,6 @@ import {
   SLIDES_PREVIEW_MESSAGE_SOURCE,
   SLIDES_STAGE_HEIGHT,
   SLIDES_STAGE_WIDTH,
-  type SlidesPreviewFromParentMessage,
-  type SlidesTextEdit,
 } from './slides-preview-fit';
 import {
   isSlotBridgeMessage,
@@ -51,8 +49,6 @@ export interface SlidesPreviewFrameProps {
   title?: string;
   selectedIndex?: number;
   onSelectedIndexChange?: (index: number) => void;
-  manualEdit?: boolean;
-  onManualEditCommit?: (edits: SlidesTextEdit[]) => void;
   /** A phone's reading view: the slides apart, one under the other. `footer` follows them. */
   read?: boolean;
   footer?: ReactNode;
@@ -74,8 +70,8 @@ export interface SlidesPreviewFrameProps {
  * that scale (PowerPoint Normal view). Filmstrip click jumps scroll; host
  * scroll updates the selected index.
  *
- * Sandbox omits allow-same-origin. Height, image readiness and Manual edit use
- * the postMessage bridge; exports are made on the server (#2208). Viewport-fit is
+ * Sandbox omits allow-same-origin. Height and image readiness use the
+ * postMessage bridge; exports are made on the server (#2208). Viewport-fit is
  * stripped in prepareSlidesPreviewHtml so the parent contain-scale is the only
  * scale.
  *
@@ -96,8 +92,6 @@ export function SlidesPreviewFrame({
     title,
     selectedIndex = 0,
     onSelectedIndexChange,
-    manualEdit = false,
-    onManualEditCommit,
     read = false,
     footer,
     slotEdit = null,
@@ -121,18 +115,12 @@ export function SlidesPreviewFrame({
   onSlotSelectRef.current = onSlotSelect;
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const manualEditRef = useRef(manualEdit);
-  const onManualEditCommitRef = useRef(onManualEditCommit);
-  const acceptEditsUntilRef = useRef(0);
   const slideCountRef = useRef(1);
   const [scale, setScale] = useState(1);
   const [docHeight, setDocHeight] = useState(SLIDES_STAGE_HEIGHT);
   const [hostHeight, setHostHeight] = useState(0);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [imagesReady, setImagesReady] = useState(false);
-
-  manualEditRef.current = manualEdit;
-  onManualEditCommitRef.current = onManualEditCommit;
 
   useEffect(() => {
     let cancelled = false;
@@ -181,18 +169,6 @@ export function SlidesPreviewFrame({
     return () => ro.disconnect();
   }, [measureHost]);
 
-  const postManualEdit = useCallback((enabled: boolean) => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    if (!enabled) acceptEditsUntilRef.current = Date.now() + 1500;
-    const msg: SlidesPreviewFromParentMessage = {
-      source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-      type: 'set-manual-edit',
-      enabled,
-    };
-    win.postMessage(msg, '*');
-  }, []);
-
   const postSlots = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
@@ -221,21 +197,12 @@ export function SlidesPreviewFrame({
           );
         }
         if (event.data.type === 'images-ready') setImagesReady(true);
-        if (event.data.type === 'ready' && manualEditRef.current) {
-          postManualEdit(true);
-        }
         if (event.data.type === 'ready' && slotEditRef.current) postSlots();
-        return;
-      }
-      if (event.data.type === 'edit-commit') {
-        if (!manualEditRef.current && Date.now() > acceptEditsUntilRef.current) return;
-        onManualEditCommitRef.current?.(event.data.edits);
-        return;
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postManualEdit, postSlots, step]);
+  }, [postSlots, step]);
 
   // What is editable, and the report, follow the page; the render stays as it is.
   useEffect(() => {
@@ -248,13 +215,6 @@ export function SlidesPreviewFrame({
     if (!win || !focus || !imagesReady) return;
     win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'focus-slot', target: focus }, '*');
   }, [focus, imagesReady, previewHtml]);
-
-  // A deck on layouts is edited in its slots only: the free Manual edit stays off, or turning
-  // it off would take the slots' contenteditable away.
-  useEffect(() => {
-    if (!previewHtml || !imagesReady || slots) return;
-    postManualEdit(manualEdit);
-  }, [manualEdit, previewHtml, imagesReady, postManualEdit, slots]);
 
   const ignoreScrollRef = useRef(false);
 
