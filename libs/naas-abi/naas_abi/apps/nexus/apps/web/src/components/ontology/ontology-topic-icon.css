@@ -34,5 +34,4 @@
 nav[aria-label="Ontology terms"] > ul { margin:0; padding:0; list-style:none; }
 .ontology-dictionary-az-list { width:100%; }
 .ontology-dictionary-az-list > li { justify-content:flex-start; }
-.ontology-dictionary-az-term { width:100%; justify-content:flex-start; }
-.ontology-dictionary-term-name { text-align:start; }
+.ontology-dictionary-az-term { width:100%; justify-content:flex-start; text-align:start; }

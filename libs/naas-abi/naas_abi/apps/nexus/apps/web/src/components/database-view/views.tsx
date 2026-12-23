@@ -305,7 +305,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
               <td className={cn('database-view-title px-3 py-2', titleWidth && 'max-w-0')}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
-                  <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
+                  <span dir="auto" className="truncate font-medium own-direction">{schema.propertyText(record, schema.titleKey)}</span>
                 </div>
               </td>
               {view.visible.map((key) => {
@@ -313,7 +313,8 @@ function TableRows<R, K extends string, T extends ViewLayout>({
                 return (
                   // `data-empty`: a card leaves out a value the row does not have.
                   <td key={key} className="database-view-value max-w-[22rem] px-3 py-2" data-empty={text ? undefined : ''}>
-                    <div className="truncate" title={text}>
+                    {/* An IRI or a URL is cut at its end, on a right-to-left page too. */}
+                    <div dir={/^\w+:\/\//.test(text) ? 'ltr' : undefined} className="truncate own-direction" title={text}>
                       {renderValue(record, key)}
                     </div>
                   </td>
