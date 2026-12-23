@@ -101,10 +101,10 @@ export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string })
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-start text-xs text-muted-foreground">
-                  <th className="py-2 pe-3 font-medium">{tc('type')}</th>
-                  <th className="py-2 pe-3 font-medium">{t('columns.seeded')}</th>
-                  <th className="py-2 font-medium">{t('columns.path')}</th>
+                <tr className="text-xs text-muted-foreground">
+                  <th className="py-2 pe-3 text-start font-medium">{tc('type')}</th>
+                  <th className="py-2 pe-3 text-start font-medium">{t('columns.seeded')}</th>
+                  <th className="py-2 text-start font-medium">{t('columns.path')}</th>
                 </tr>
               </thead>
               <tbody>
