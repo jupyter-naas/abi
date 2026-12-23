@@ -177,7 +177,7 @@ describe('placeAccountMenu', () => {
     expect(placed.width).toBe(256);
   });
 
-  it('right to left, keeps a control at the start of the phone top bar on screen', () => {
+  it('right to left, keeps a control at the end of the phone top bar on screen', () => {
     const placed = placeAccountMenu(
       box({ top: 8, bottom: 40, left: 8, width: 32 }),
       box({ top: 8, bottom: 40, left: 8, width: 32 }),
