@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.models import (
@@ -11,8 +12,18 @@ from naas_abi.apps.nexus.apps.api.app.models import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+    CONTAINER_DEFAULTS,
+    _as_api,
+    organization_chain,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    in_offer_form,
+    offer_of,
+    within_organization,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityAgentConfig,
     IdentityAppConfig,
@@ -27,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
 )
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 # Branding and settings columns carried into the graph as data properties.
 ORGANIZATION_PROFILE_COLUMNS = (
@@ -82,6 +94,32 @@ def offer_in_graph(workspace_id: str, offer: Any) -> IdentityOffer:
         graphs=tuple(sorted({*graphs.read, *graphs.write, *graphs.organization})),
         every_graph=graphs.read_all,
     )
+
+
+def offered(chain: Sequence[Any], container: str) -> Any:
+    """What a workspace (at ``container``) gives its people to use (``Offer``), from the
+    documents of its "<W> access" and of the policies above it, nearest first: its offer,
+    less what its organization refuses. None when "<W> access" is no allow-list yet:
+    nothing is said."""
+    if not chain or not in_offer_form(chain[0]):
+        return None
+    return within_organization(offer_of(chain[0]), chain[1:], container, name_wildcards=False)
+
+
+async def _offers(containers: dict[str, str]) -> list[IdentityOffer]:
+    """Each workspace's offer (``containers``: by id, where it is)."""
+    records = {ws: await CONTAINER_DEFAULTS.record_of(at) for ws, at in containers.items()}
+
+    def read(iam: Any) -> list[IdentityOffer]:
+        found = []
+        for workspace_id, record in records.items():
+            chain = organization_chain(iam, record.access_policy_id if record else None)
+            offer = offered(chain, containers[workspace_id])
+            if offer is not None:
+                found.append(offer_in_graph(workspace_id, offer))
+        return found
+
+    return await run_in_threadpool(lambda: _as_api(read))
 
 
 class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
@@ -140,12 +178,7 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
             for workspace in workspaces
             for member in held.get(containers[workspace.id], [])
         ]
-        # What each workspace offers: read from "<W> access" once, then kept by ``AUTHZ``.
-        offers = [
-            offer_in_graph(workspace.id, offer)
-            for workspace in workspaces
-            if (offer := await AUTHZ.offer_of(containers[workspace.id])) is not None
-        ]
+        offers = await _offers(containers)
         platform_admins = {u.id for u in users if await AUTHZ.allowed("ManageSystem", user=u.id)}
 
         return IdentitySnapshot(

@@ -521,6 +521,14 @@ async def test_a_graph_a_workspace_owns_under_that_name_is_left_alone(snapshot) 
     assert PLATFORM not in {g.uri for g in (*world.access.allowed, *world.catalog.recorded)}
 
 
+@pytest.mark.parametrize("build", [_platform, _acme])
+def test_every_thing_is_a_named_individual(snapshot, build) -> None:
+    """The pages count the instances of a graph by it."""
+    graph = build(snapshot)
+    types = {s: set(graph.objects(s, RDF.type)) for s in set(graph.subjects(RDF.type))}
+    assert not [s for s, t in types.items() if OWL.Class not in t and OWL.NamedIndividual not in t]
+
+
 def test_a_graph_defines_the_terms_it_uses_and_no_others(snapshot) -> None:
     graph = _acme(snapshot)
     terms = terms_of(graph, platform_ontologies())

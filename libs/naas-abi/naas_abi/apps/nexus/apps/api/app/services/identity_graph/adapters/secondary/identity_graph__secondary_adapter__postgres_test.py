@@ -10,11 +10,16 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     UserModel,
     WorkspaceModel,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.ontologies_offer import with_every_file
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer, offer_document
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__postgres import (  # noqa: E501
     IdentitySourceSecondaryAdapterPostgres,
+    offered,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import IdentityOffer
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.iam.policy import POLICY_VERSION
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 T0 = datetime.datetime(2026, 5, 1, 9, 30)
@@ -37,11 +42,21 @@ async def test_load_snapshot_reads_every_identity_table(tmp_path, nexus_iam) -> 
     # A role in one of the org's workspaces only: linked to the org, no org role.
     nexus_iam.grant("usr-3", "viewer", nexus_iam.workspace("org-1", "ws-1"))
     nexus_iam.platform_admin("usr-1")
+    # An organization that allows its workspaces everything but one feature.
+    allowed = Offer.of(
+        features=["files", "chat"], modules=["bob", "acme.crm"], ontologies=["*"], models=["*"]
+    )
+    policy_id = nexus_iam.grouped_org("org-1").access_policy_id
+    with as_service_account("api"):
+        policy = nexus_iam.iam.get_policy(policy_id)
+        nexus_iam.iam.update_policy(
+            policy_id, expected_revision=policy.revision, document=offer_document(allowed)
+        )
     nexus_iam.grouped_workspace(
         "org-1",
         "ws-1",
         offer=Offer.of(
-            features=["files", "chat"],
+            features=["files", "chat", "maps"],
             agents=[("bob", "BobAgent")],
             modules=["acme.crm"],
             ontologies=["naas_abi:BFO7Buckets.ttl"],
@@ -158,3 +173,36 @@ async def test_load_snapshot_reads_every_identity_table(tmp_path, nexus_iam) -> 
             graphs=("http://ex.org/g",),
         )
     ]
+
+
+CONTAINER = workspace_container("org-1", "ws-1")
+
+
+def _access(every_file: bool = False, **offer) -> dict:
+    return with_every_file(offer_document(Offer.of(**offer)), every_file)
+
+
+def test_what_the_organization_does_not_allow_is_not_offered() -> None:
+    access = _access(
+        features=["chat", "files"],
+        agents=[("bob", "BobAgent"), ("naas_abi", "AbiAgent")],
+        ontologies=["a:one.ttl", "a:two.ttl"],
+        models=["*"],
+    )
+    # An organization allowing every ontology file keeps the rest of its limits.
+    above = _access(True, features=["chat"], modules=["bob"], models=["gpt-5"])
+    offer = offered([access, above], CONTAINER)
+
+    assert offer.features == {"chat"}
+    assert offer.agents == {("bob", "BobAgent")}
+    assert offer.ontologies == {"a:one.ttl", "a:two.ttl"}
+    assert offer.models == {"*"}  # every model the organization allows
+    assert offered([access], CONTAINER).features == {"chat", "files"}
+
+
+def test_a_policy_that_is_no_allow_list_yet_says_nothing() -> None:
+    wildcard = {
+        "version": POLICY_VERSION,
+        "statements": [{"effect": "Allow", "actions": ["*"], "resources": ["*"]}],
+    }
+    assert offered([wildcard], CONTAINER) is None

@@ -102,6 +102,7 @@ def build_vocabulary(
         if not actions:
             continue
         service = named(iam_ontology.service_iri(catalog.service), ABI.Service, catalog.service)
+        graph.add((service, RDF.type, OWL.NamedIndividual))
         for spec in actions:
             qualified = catalog.qualified(spec.name)
             action = named(action_iri(catalog.service, spec.name), OWL.Class, qualified)
