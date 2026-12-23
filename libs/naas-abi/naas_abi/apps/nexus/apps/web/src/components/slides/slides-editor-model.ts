@@ -191,15 +191,39 @@ export function slotLabel(name: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
-/**
- * Where each value of the slide goes on the new layout, in words: "Title → title",
- * "Body → left" (the server's mapping: a slot of the same name unless `moved` says another).
- */
-export function layoutMoves(slide: DeckSlide, change: LayoutChange): string[] {
+/** What a layout change does to the slide's values, by slot: kept in a slot of the same name,
+ * moved to another one, or dropped (the server's mapping). Empty values are left out. */
+export type LayoutChangeSummary = {
+  kept: string[];
+  moved: Array<{ from: string; to: string }>;
+  dropped: string[];
+};
+
+export function layoutChangeSummary(slide: DeckSlide, change: LayoutChange): LayoutChangeSummary {
   const dropped = new Set(change.dropped);
-  return Object.keys(slide.slots)
-    .filter((name) => !dropped.has(name))
-    .map((name) => `${slotLabel(name)} → ${slotLabel(change.moved[name] ?? name).toLowerCase()}`);
+  const filled = Object.keys(slide.slots).filter((name) => valueSummary(slide.slots[name]) !== '');
+  const staying = filled.filter((name) => !dropped.has(name));
+  return {
+    kept: staying.filter((name) => (change.moved[name] ?? name) === name),
+    moved: staying
+      .filter((name) => (change.moved[name] ?? name) !== name)
+      .map((name) => ({ from: name, to: change.moved[name] })),
+    dropped: change.dropped.filter((name) => filled.includes(name)),
+  };
+}
+
+/** The catalogue's words for slots (`slides.slots`): `t.has` and `t`, as next-intl gives them. */
+export type SlotWords = { has: (key: string) => boolean; say: (key: string, values?: { n: number }) => string };
+
+/**
+ * A slot's name as a reader says it: its label in the catalogue ("Left column"), a numbered one
+ * from its family's (`header_2`: "Heading 2"), else its words (`slotLabel`).
+ */
+export function slotName(name: string, words: SlotWords): string {
+  if (words.has(name)) return words.say(name);
+  const numbered = /^(.+)_(\d+)$/.exec(name);
+  if (numbered && words.has(`${numbered[1]}_n`)) return words.say(`${numbered[1]}_n`, { n: Number(numbered[2]) });
+  return slotLabel(name);
 }
 
 /** What a reader sees of a value, short: the dropped ones of a layout change say what is lost. */

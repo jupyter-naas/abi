@@ -4,7 +4,7 @@ the write path (``workspace.SlidesWorkspace``) to the event loop."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from types import SimpleNamespace
 from typing import Any, TypeVar
 
@@ -161,16 +161,42 @@ def files_service(app: Any) -> Any:
     return get_files_service(get_object_storage(SimpleNamespace(app=app)))
 
 
+def object_storage(app: Any) -> Any:
+    """The object storage the organizations' logos are kept in."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+        get_object_storage,
+    )
+
+    return get_object_storage(SimpleNamespace(app=app))
+
+
 def picture_loader(
-    bridge: LoopBridge, user: Any, workspace_id: str, files: Callable[[], Any]
+    bridge: LoopBridge,
+    user: Any,
+    workspace_id: str,
+    files: Callable[[], Any],
+    logos: Callable[[], Mapping[str, str]] = dict,
 ) -> Callable[[Any], Any]:
-    """The pictures of documents, read from the workspace drive as ``user``."""
+    """The pictures of documents, read from the workspace drive as ``user``, and the
+    theme's logos (``logos``: ``theme_logo_pictures``, read once, when a render first
+    needs them): a render fetches nothing, so the chrome's logo is a ``data:`` URI too."""
+    read: list[Mapping[str, str]] = []
+
+    def theme_logos() -> Mapping[str, str]:
+        if not read:
+            read.append(logos())
+        return read[0]
 
     def load(documents: Any) -> Any:
+        found_logos = theme_logos()
         if not drive_assets.picture_sources(documents):
-            return sealed_assets
+            if not found_logos:
+                return sealed_assets
+            return lambda src: src if src.startswith("data:") else found_logos.get(src)
         found = bridge.run(drive_assets.deck_assets(user, workspace_id, files(), documents))
-        return lambda src: src if src.startswith("data:") else found.get(src)
+        return lambda src: (
+            src if src.startswith("data:") else found.get(src) or found_logos.get(src)
+        )
 
     return load
 
@@ -186,10 +212,12 @@ async def open_workspace(
     from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import slides_browser
     from naas_abi.apps.nexus.apps.api.app.services.slides.theme import (
         resolve_workspace_theme,
+        theme_logo_pictures,
     )
 
     found = await open_decks(request, db, workspace_id)
     bridge = LoopBridge(asyncio.get_running_loop())
+    theme = await resolve_workspace_theme(db, workspace_id) if db is not None else None
 
     def decks(create: bool) -> SlidesDecks:
         if not create or found.workspace is not None:
@@ -201,6 +229,12 @@ async def open_workspace(
         decks=decks,
         author=author_of(user),
         browser=slides_browser(request),
-        theme=await resolve_workspace_theme(db, workspace_id) if db is not None else None,
-        assets=picture_loader(bridge, user, workspace_id, lambda: files_service(request.app)),
+        theme=theme,
+        assets=picture_loader(
+            bridge,
+            user,
+            workspace_id,
+            lambda: files_service(request.app),
+            lambda: theme_logo_pictures(lambda: object_storage(request.app), theme),
+        ),
     )

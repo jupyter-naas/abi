@@ -108,7 +108,6 @@ export const SLIDES_SLOT_EDIT_CSS = `
     font: 500 22px/1 system-ui, sans-serif; color: rgba(71, 85, 105, 0.9);
     background: rgba(255, 255, 255, 0.92); padding: 3px 6px; font-variant-numeric: tabular-nums;
   }
-  .nexus-slot-counter[data-over] { color: rgb(185, 28, 28); }
   [data-nexus-violation] { outline: 2px solid rgba(220, 38, 38, 0.85) !important; outline-offset: 4px; }
   section.slide[data-nexus-violation] { outline-offset: -2px; }
   /* One small, calm line, placed where it covers nothing (showReport); all of it on hover. */
@@ -118,18 +117,29 @@ export const SLIDES_SLOT_EDIT_CSS = `
     background: rgb(254, 242, 242); border-left: 3px solid rgb(220, 38, 38); padding: 4px 10px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  /* A value over its capacity is not drawn over its neighbours: its start in its box, the rest
-     faded out; all of it, on the slide's background, while it is typed in. */
-  html.nexus-slot-edit [data-nexus-over] {
-    justify-content: flex-start !important;
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  /* A value over its capacity stays in its box and covers nothing around it: its start, its
+     last line shown faded (--nexus-fade: one line), the count against the capacity in the
+     box's corner. Typed in, the box scrolls to the caret, and fades where more text is hidden. */
+  html.nexus-slot-edit [data-nexus-over] { justify-content: flex-start !important; }
+  html.nexus-slot-edit [data-field][data-nexus-over] { position: relative; }
+  html.nexus-slot-edit [data-nexus-over] [data-fill] { max-height: 100%; overflow: hidden; }
+  html.nexus-slot-edit [data-nexus-over] [data-fill]:focus { overflow-y: auto; scrollbar-width: none; }
+  html.nexus-slot-edit [data-nexus-over][data-nexus-below] [data-fill] {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
   }
-  html.nexus-slot-edit [data-nexus-over]:focus-within {
-    overflow: visible !important; z-index: 30; -webkit-mask-image: none; mask-image: none;
+  html.nexus-slot-edit [data-nexus-over][data-nexus-above] [data-fill] {
+    -webkit-mask-image: linear-gradient(to top, #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
+    mask-image: linear-gradient(to top, #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
   }
-  html.nexus-slot-edit [data-nexus-over]:focus-within [data-fill] {
-    background: var(--slide-background, #fff); box-shadow: 0 0 0 8px var(--slide-background, #fff);
+  html.nexus-slot-edit [data-nexus-over][data-nexus-above][data-nexus-below] [data-fill] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--nexus-fade, 1.3em), #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--nexus-fade, 1.3em), #000 calc(100% - var(--nexus-fade, 1.3em)), transparent);
+  }
+  html.nexus-slot-edit [data-nexus-over]::after {
+    content: attr(data-nexus-count); position: absolute; right: 0; bottom: 0; z-index: 20;
+    pointer-events: none; font: 500 20px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+    color: rgb(185, 28, 28); background: rgba(255, 255, 255, 0.92); padding: 3px 6px;
   }
 `;
 
@@ -288,22 +298,61 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
     var box = boxOf(fill, target);
     if (!capacity || !box) { hideCounter(); return; }
     var count = countOf(fill, target);
+    // Over its capacity, the box shows its count in its own corner: nothing is drawn below it.
+    if (markOver(fill, target)) { hideCounter(); return; }
     if (!counter) { counter = document.createElement('div'); counter.className = 'nexus-slot-counter'; }
     var slide = slideOf(box);
     if (counter.parentNode !== slide) slide.appendChild(counter);
     counter.textContent = count + ' / ' + capacity;
-    if (count > capacity) counter.setAttribute('data-over', ''); else counter.removeAttribute('data-over');
-    markOver(fill, target);
     var spot = place(counter, box, 6);
     counter.style.left = Math.max(0, spot.at.right - spot.origin.left - counter.offsetWidth) + 'px';
   }
-  // A box whose value is over its capacity (data-nexus-over), drawn so as to cover nothing.
+  // A box whose value is over its capacity (data-nexus-over), drawn so as to cover nothing: its
+  // count in its corner (data-nexus-count), its last line faded (--nexus-fade), and which side
+  // of it hides more text (data-nexus-above, data-nexus-below).
   function markOver(fill, target) {
     var capacity = capacityOf(target);
     var box = boxOf(fill, target);
-    if (!box) return;
-    if (capacity && countOf(fill, target) > capacity) box.setAttribute('data-nexus-over', '');
-    else box.removeAttribute('data-nexus-over');
+    if (!box) return false;
+    var count = countOf(fill, target);
+    var over = Boolean(capacity) && count > capacity;
+    if (over) {
+      box.setAttribute('data-nexus-over', '');
+      box.setAttribute('data-nexus-count', count + ' / ' + capacity);
+      var line = parseFloat(getComputedStyle(fill).lineHeight);
+      if (line > 0) box.style.setProperty('--nexus-fade', line + 'px');
+      if (fill !== active) fill.scrollTop = 0;
+    } else {
+      ['data-nexus-over', 'data-nexus-count', 'data-nexus-above', 'data-nexus-below'].forEach(function (name) {
+        box.removeAttribute(name);
+      });
+      box.style.removeProperty('--nexus-fade');
+    }
+    markHidden(fill, box);
+    return over;
+  }
+  function markHidden(fill, box) {
+    if (!box.hasAttribute('data-nexus-over')) return;
+    // Rendered heights only: a box that is not laid out (no height) hides its end.
+    var shown = fill.clientHeight;
+    var above = fill.scrollTop > 4;
+    var below = !shown || fill.scrollTop + shown < fill.scrollHeight - 4;
+    if (above) box.setAttribute('data-nexus-above', ''); else box.removeAttribute('data-nexus-above');
+    if (below) box.setAttribute('data-nexus-below', ''); else box.removeAttribute('data-nexus-below');
+  }
+  // The caret of a box over its capacity stays in view as it is typed in: the box scrolls.
+  function keepCaretInView(fill) {
+    var box = boxOf(fill, targetOf(fill));
+    if (!box || !box.hasAttribute('data-nexus-over') || fill.scrollHeight <= fill.clientHeight) return;
+    var selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    var range = selection.getRangeAt(0);
+    var rect = range.getClientRects()[0] || range.getBoundingClientRect();
+    var at = fill.getBoundingClientRect();
+    if (!rect || (!rect.top && !rect.bottom)) fill.scrollTop = fill.scrollHeight;
+    else if (rect.bottom > at.bottom - 4) fill.scrollTop += rect.bottom - at.bottom + 4;
+    else if (rect.top < at.top) fill.scrollTop -= at.top - rect.top;
+    markHidden(fill, box);
   }
   function hideCounter() { if (counter && counter.parentNode) counter.parentNode.removeChild(counter); }
 
@@ -432,8 +481,19 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
       if (found) found.messages.push(v.message);
       else byBox.push({ box: box, slide: slide, messages: [v.message] });
     });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nexus-report]'), function (n) {
+      n.removeAttribute('data-nexus-report');
+      n.removeAttribute('title');
+    });
     byBox.forEach(function (entry) {
       entry.box.setAttribute('data-nexus-violation', '');
+      // A box over its capacity says so in its corner: its messages are its tooltip, no note
+      // is drawn over the slide.
+      if (entry.box.hasAttribute('data-nexus-over')) {
+        entry.box.setAttribute('data-nexus-report', '');
+        entry.box.title = entry.messages.join('\\n');
+        return;
+      }
       var note = document.createElement('div');
       note.className = 'nexus-violation-note';
       note.setAttribute('role', 'note');
@@ -467,12 +527,23 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
     commit(fill);
     hideCounter();
     active = null;
+    var left = targetOf(fill);
+    if (left) markOver(fill, left);
     post({ type: 'slot-select', target: targetOf(fill), editing: false });
   });
+  // A box over its capacity scrolls to the caret: its fades follow what it hides.
+  document.addEventListener('scroll', function (event) {
+    var fill = event.target;
+    if (!fill || !fill.hasAttribute || !fill.hasAttribute('data-nexus-slot')) return;
+    var target = targetOf(fill);
+    var box = target && boxOf(fill, target);
+    if (box) markHidden(fill, box);
+  }, true);
   document.addEventListener('input', function (event) {
     var fill = event.target;
     if (!state.enabled || !fill || !fill.hasAttribute || !fill.hasAttribute('data-nexus-slot')) return;
     showCounter(fill, targetOf(fill));
+    keepCaretInView(fill);
     scheduleCommit(fill);
   });
   document.addEventListener('paste', function (event) {
@@ -552,6 +623,12 @@ export const SLIDES_SLOT_BRIDGE_SCRIPT = `<script id="${SLIDES_SLOT_BRIDGE_SCRIP
       var selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
+      // The caret is at the end: a box over its capacity shows its end, where the typing goes on.
+      var box = boxOf(fill, targetOf(fill));
+      if (box && box.hasAttribute('data-nexus-over')) {
+        fill.scrollTop = fill.scrollHeight;
+        markHidden(fill, box);
+      }
     }
   });
 })();

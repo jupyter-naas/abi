@@ -229,12 +229,14 @@ class SlidesWorkspace:
         template = self.template_of(deck) if deck is not None else self.template()
         contract = deck_contract(template.theme, layout_dirs(template), self.browser)
         samples = layout_samples(contract.catalog, contract.capacities)
+        # The samples' pictures, and the theme's logos for the chrome.
+        theme_assets = self.assets([])
         html = render_deck_html(
             {**samples, "theme": template.theme_id},
             template.theme,
             catalog=contract.catalog,
             layout_dirs=layout_dirs(template),
-            assets=gallery_assets,
+            assets=lambda src: gallery_assets(src) or theme_assets(src),
         )
         return {
             "layouts": layout_catalogue(contract.catalog, contract.capacities),

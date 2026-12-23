@@ -19,7 +19,11 @@ the workspace's overrides change the theme: measured capacities are kept per id.
 
 from __future__ import annotations
 
+import base64
+import logging
+import mimetypes
 import re
+from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.organizations import logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (  # noqa: E501
@@ -36,6 +40,8 @@ from naas_abi.apps.nexus.apps.api.app.utils.public_urls import resolve_stored_as
 from naas_abi.apps.nexus.slides.theme import Brand, Theme, theme_from_brand
 from naas_abi.apps.nexus.slides.theme.derive import DEFAULT_PRIMARY
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -112,3 +118,54 @@ async def resolve_workspace_theme(db: AsyncSession, workspace_id: str) -> Theme 
             workspace.organization_id
         )
     return workspace_theme(org, workspace)
+
+
+# The organization's own logos, as the branding stores them (``logo_store.logo_url``).
+_ORG_LOGO = re.compile(r"^/api/organizations/(?P<org>[A-Za-z0-9_-]+)/logo/(?P<kind>[a-z]+)(?:\?|$)")
+
+
+def org_logo_picture(storage: Any, url: str) -> str | None:
+    """An organization's logo URL as a ``data:`` URI, read from its files: what a render,
+    which fetches nothing, shows of it. None for any other URL, or a logo not there."""
+    match = _ORG_LOGO.match(url)
+    if match is None or storage is None:
+        return None
+    try:
+        stored = logo_store.read_logo(storage, match["org"], match["kind"])
+    except ValueError:
+        return None
+    if stored is None:
+        return None
+    media = (
+        "image/svg+xml"
+        if stored.extension == ".svg"
+        else mimetypes.guess_type(f"logo{stored.extension}")[0] or "application/octet-stream"
+    )
+    return f"data:{media};base64,{base64.b64encode(stored.content).decode('ascii')}"
+
+
+def theme_logo_pictures(storage: Any, theme: Theme | None) -> dict[str, str]:
+    """The theme's logos (on light and on dark) as ``data:`` URIs, by their URL: the
+    pictures every render of a deck on it needs besides the deck's own (the editor, the
+    check, the gallery and the exports). ``storage``: the object storage, or a callable
+    that gives it, called only when the theme names an organization's logo."""
+    if theme is None:
+        return {}
+    urls = [
+        url
+        for url in dict.fromkeys((theme.logos.light, theme.logos.dark))
+        if url and _ORG_LOGO.match(url)
+    ]
+    if not urls:
+        return {}
+    try:
+        store = storage() if callable(storage) else storage
+    except Exception as exc:  # noqa: BLE001 - a deck renders without its logo, never fails
+        logger.warning("The organization's logos cannot be read for the deck: %s", exc)
+        return {}
+    found: dict[str, str] = {}
+    for url in urls:
+        picture = org_logo_picture(store, url)
+        if picture:
+            found[url] = picture
+    return found

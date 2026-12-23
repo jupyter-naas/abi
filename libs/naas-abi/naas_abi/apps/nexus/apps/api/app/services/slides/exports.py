@@ -44,6 +44,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.drive_assets import (
     ASSET_NAME_RE,
     deck_drive_path,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides.theme import theme_logo_pictures
 from naas_abi.apps.nexus.slides.export.office import OfficeRendererPort, OfficeUnavailable
 from naas_abi.apps.nexus.slides.export.service import DeckExport, DeckExporter, ExportFormat
 from naas_abi.apps.nexus.slides.theme import Theme, theme_fingerprint
@@ -54,7 +55,6 @@ FIRST_VERSION = "1.0.0"
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 # A deck with more slides than this is exported as a job (``POST`` answers 202).
 LONG_DECK_SLIDES = 20
-_ORG_LOGO = re.compile(r"^/api/organizations/(?P<org>[A-Za-z0-9_-]+)/logo/(?P<kind>[a-z]+)")
 
 
 class ExportError(Exception):
@@ -234,26 +234,9 @@ class WorkspaceDeckExports:
             )
             if content:
                 resolved[src] = _data_uri(content, name)
-        for logo in (theme.logos.light, theme.logos.dark):
-            if logo and not logo.startswith("data:") and logo not in resolved:
-                found = self._logo(logo)
-                if found:
-                    resolved[logo] = found
+        for url, picture in theme_logo_pictures(self.storage, theme).items():
+            resolved.setdefault(url, picture)
         return resolved
-
-    def _logo(self, url: str) -> str | None:
-        match = _ORG_LOGO.match(url)
-        if match is None or self.storage is None:
-            return None
-        from naas_abi.apps.nexus.apps.api.app.services.organizations import logo_store
-
-        try:
-            stored = logo_store.read_logo(self.storage, match["org"], match["kind"])
-        except ValueError:
-            return None
-        if stored is None:
-            return None
-        return _data_uri(stored.content, f"logo{stored.extension}")
 
     # -- the drive ----------------------------------------------------------------------
 
