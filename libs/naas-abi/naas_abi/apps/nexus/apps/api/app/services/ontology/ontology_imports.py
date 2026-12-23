@@ -66,7 +66,9 @@ def _resolve(
     aliases: tuple[tuple[str, str], ...],
     bundled_dir: str | None = None,
     extra: tuple[tuple[str, str], ...] = (),
+    extra_versions: Snapshot = (),
 ) -> Graph:
+    # ``extra_versions`` only keys the cache: a changed ``extra`` file is read again.
     graphs = dict(_catalog_graphs(snapshot))
     by_iri: dict[str, set[str]] = {}
     suffixes: dict[str, set[str]] = {}
@@ -135,17 +137,22 @@ def load_catalog_import_graph(
     ontologies; an aliased import with no catalog match is read from there.
     ``extra`` names files outside the catalog by their ontology IRI (the platform
     ontology and what it imports, which every workspace reads, #2234): an import of
-    one with no catalog match is read from it. A root among them resolves among them
-    alone, so every workspace shares its one graph.
+    one with no catalog match is read from it, and read again when it changes. A root
+    among them resolves among them alone, so every workspace shares its one graph.
     """
     if root not in paths:
         raise ValueError("Ontology is outside the admitted catalog")
     extra = tuple(extra)
-    # A root among ``extra`` resolves among them alone, keyed on their versions: one graph
-    # for every workspace, read again when one of its files changes.
     extra_files = [path for _, path in extra]
-    scope = extra_files if root in extra_files else paths
-    return _resolve(root, _snapshot(scope), tuple(sorted(aliases.items())), bundled_dir, extra)
+    scope = [] if root in extra_files else paths
+    return _resolve(
+        root,
+        _snapshot(scope),
+        tuple(sorted(aliases.items())),
+        bundled_dir,
+        extra,
+        _snapshot(extra_files),
+    )
 
 
 def clear_catalog_import_caches() -> None:

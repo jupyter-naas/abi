@@ -39,7 +39,7 @@ ALLOWS_LEVEL = URIRef(f"{ABI}allowsActionLevel")
 
 @pytest.fixture(scope="module")
 def graph() -> Graph:
-    """The catalog and the action types it links, as the triple store holds them."""
+    """The IAM ontology and the action types it links, as the triple store holds them."""
     found = Graph()
     for path in (IAM_ONTOLOGY_FILE, ENGINE_ACTION_TYPES_FILE, NEXUS_ACTION_TYPES_FILE):
         found.parse(path, format="turtle")
@@ -52,7 +52,7 @@ def _action_types(graph: Graph) -> set[URIRef]:
     }
 
 
-def test_the_committed_catalog_is_that_of_the_code():
+def test_the_committed_iam_ontology_is_that_of_the_code():
     assert IAM_ONTOLOGY_FILE.read_text(encoding="utf-8") == render(), (
         f"IAMOntology.ttl is stale: regenerate it with `{COMMAND}`"
     )

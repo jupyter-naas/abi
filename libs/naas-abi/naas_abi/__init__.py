@@ -75,10 +75,10 @@ IAM_ONTOLOGY_FILE = PLATFORM_ONTOLOGY_FILE.with_name("IAMOntology.ttl")
 
 def platform_ontology_files() -> tuple[str, ...]:
     """Where the platform ontology's imports are found: the kernel services' ontologies
-    (events, actions), naas_abi's own modules (the Nexus platform model, its catalog,
+    (events, actions), naas_abi's own modules (the Nexus platform model, the IAM ontology,
     ABI's base ontologies) and Nexus's action types and event types. A workspace lists
     the platform ontology alone; Nexus reads those of these it imports, transitively
-    (``ontology_imports._platform_ontologies``)."""
+    (``services/ontology/service._platform_imports``)."""
     from naas_abi_core.engine.engine_loaders.EngineOntologyLoader import core_ontologies
 
     own = sorted(str(p) for p in PLATFORM_ONTOLOGY_FILE.parent.glob("*.ttl"))

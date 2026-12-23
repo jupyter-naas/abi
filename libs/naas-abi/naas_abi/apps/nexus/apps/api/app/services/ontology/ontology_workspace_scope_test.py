@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
+from naas_abi import IAM_ONTOLOGY_FILE, PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
@@ -30,8 +31,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_imports import 
     load_catalog_import_graph,
 )
 from rdflib import Graph, URIRef
-from rdflib.namespace import RDFS
+from rdflib.namespace import OWL, RDF, RDFS
 
+ABI = "http://ontology.naas.ai/abi/"
+PLATFORM_ROOT = str(PLATFORM_ONTOLOGY_FILE)
 PREFIXES = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
@@ -765,22 +768,21 @@ def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
     """A workspace lists the platform ontology alone (#2234); its imports (the event
     types, the action types, the Nexus platform model) resolve from the platform's files,
     none of which the workspace's catalog lists."""
-    from naas_abi import PLATFORM_ONTOLOGY_FILE
-
     clear_catalog_import_caches()
-    root = str(PLATFORM_ONTOLOGY_FILE)
-    graph = ontology._import_graph(root, [root])
-    abi = "http://ontology.naas.ai/abi/"
+    graph = ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT])
     for term, label in (
-        (f"{abi}LogProcess", "log process"),
-        (f"{abi}keyvalue/KeyValueSet", "KeyValueSet"),
-        (f"{abi}action/keyvalue/Set", "keyvalue:Set"),
+        (f"{ABI}LogProcess", "log process"),
+        (f"{ABI}keyvalue/KeyValueSet", "KeyValueSet"),
+        (f"{ABI}action/keyvalue/Set", "keyvalue:Set"),
         ("http://ontology.naas.ai/nexus/Workspace", "Workspace"),
-        (f"{abi}service/keyvalue", "keyvalue"),
+        (f"{ABI}service/keyvalue", "keyvalue"),
     ):
         assert str(graph.value(URIRef(term), RDFS.label)) == label, term
     # One graph for every workspace, whatever else its catalog holds.
-    assert ontology._import_graph(root, [root, "/elsewhere/Other.ttl"]) is graph
+    assert ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT, "/elsewhere/Other.ttl"]) is graph
+    # Read again when one of its files changes.
+    with patch.object(ontology_imports, "_version", lambda path: (1, 1)):
+        assert ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT]) is not graph
     clear_catalog_import_caches()
 
 
@@ -798,36 +800,28 @@ def test_only_what_the_platform_ontology_imports_resolves_outside_the_catalog(
     )
     clear_catalog_import_caches()
     graph = ontology._import_graph(str(mine), [str(mine)])
-    abi = "http://ontology.naas.ai/abi/"
-    assert str(graph.value(URIRef(f"{abi}LogProcess"), RDFS.label)) == "log process"
-    assert (URIRef(f"{abi}NaasAbiOntology"), None, None) not in graph
+    assert str(graph.value(URIRef(f"{ABI}LogProcess"), RDFS.label)) == "log process"
+    assert (URIRef(f"{ABI}NaasAbiOntology"), None, None) not in graph
     clear_catalog_import_caches()
 
 
 def test_the_platform_ontology_holds_all_of_abi_in_its_one_card() -> None:
     """Opened, counted or read into the dictionary, the platform ontology is the whole
-    ontology of ABI (#2234): every file of the platform it imports, not BFO nor CCO, as a
-    fresh graph each time (a caller that changes it changes no other read)."""
-    from naas_abi import PLATFORM_ONTOLOGY_FILE
-    from rdflib import OWL, RDF
-
+    ontology of ABI (#2234): every file of the platform it imports, not BFO nor CCO, as
+    one ontology (its own header the only one), one shared graph for every read."""
     clear_catalog_import_caches()
-    graph = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
-    abi = "http://ontology.naas.ai/abi/"
+    graph = ontology._load_ontology_graph(PLATFORM_ROOT)
     for term in (
-        f"{abi}LogProcess",
-        f"{abi}keyvalue/KeyValueSet",
-        f"{abi}action/nexus/CreateWorkspace",
-        f"{abi}BuiltInViewerRole",
+        f"{ABI}LogProcess",
+        f"{ABI}keyvalue/KeyValueSet",
+        f"{ABI}action/nexus/CreateWorkspace",
+        f"{ABI}BuiltInViewerRole",
         "http://ontology.naas.ai/nexus/Workspace",
     ):
         assert (URIRef(term), RDF.type, OWL.Class) in graph, term
-    assert (URIRef(f"{abi}service/keyvalue"), RDF.type, URIRef(f"{abi}Service")) in graph
-    bfo = URIRef("http://purl.obolibrary.org/obo/bfo/2020/bfo-core.ttl")
-    assert (bfo, RDF.type, OWL.Ontology) not in graph
-    again = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
-    graph.remove((URIRef(f"{abi}LogProcess"), None, None))
-    assert (URIRef(f"{abi}LogProcess"), RDF.type, OWL.Class) in again
+    assert (URIRef(f"{ABI}service/keyvalue"), RDF.type, URIRef(f"{ABI}Service")) in graph
+    assert set(graph.subjects(RDF.type, OWL.Ontology)) == {URIRef(f"{ABI}PlatformOntology")}
+    assert ontology._load_ontology_graph(PLATFORM_ROOT) is graph
     clear_catalog_import_caches()
 
 
@@ -835,41 +829,25 @@ def test_the_platform_ontology_holds_all_of_abi_in_its_one_card() -> None:
 async def test_the_iam_ontology_is_read_through_the_platform_ontology_never_listed() -> None:
     """The IAM ontology (services, features, built-in roles) is a part of the platform
     ontology (#2234): its terms are in that card, and no listing shows it on its own."""
-    from naas_abi import IAM_ONTOLOGY_FILE, PLATFORM_ONTOLOGY_FILE
-
     module = SimpleNamespace(
-        ontologies=[str(PLATFORM_ONTOLOGY_FILE), str(IAM_ONTOLOGY_FILE)],
+        ontologies=[PLATFORM_ROOT, str(IAM_ONTOLOGY_FILE)],
         engine=SimpleNamespace(modules={}),
     )
     service = ontology.OntologyService(abi_module_getter=lambda: module)
     service._list_remote_ontology_files = lambda _refs: []  # type: ignore[method-assign]
     service._list_created_ontology_files = lambda _refs: []  # type: ignore[method-assign]
     listed = await service.list_ontology_files_live(None)
-    assert [item.path for item in listed] == [str(PLATFORM_ONTOLOGY_FILE)]
-    graph = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
-    abi = "http://ontology.naas.ai/abi/"
-    assert (URIRef(f"{abi}service/keyvalue"), None, None) in graph
+    assert [item.path for item in listed] == [PLATFORM_ROOT]
 
 
 @pytest.mark.asyncio
-async def test_the_platform_ontology_downloads_as_its_card_shows_it(tmp_path: Path) -> None:
-    """Exported, the platform ontology is all of ABI (#2234), as its card shows it; and its
-    shared graph is read again when one of its files changes."""
-    from naas_abi import PLATFORM_ONTOLOGY_FILE
-
+async def test_the_platform_ontology_downloads_as_its_card_shows_it() -> None:
+    """Exported, the platform ontology is all of ABI (#2234), as its card shows it."""
     clear_catalog_import_caches()
     service = ontology.OntologyService(abi_module_getter=lambda: None)
-    export = await service.export_ontology(str(PLATFORM_ONTOLOGY_FILE))
+    export = await service.export_ontology(PLATFORM_ROOT)
     assert export.filename == "PlatformOntology.ttl"
     graph = Graph().parse(data=export.content.decode("utf-8"), format="turtle")
-    abi = "http://ontology.naas.ai/abi/"
-    assert (URIRef(f"{abi}service/keyvalue"), None, None) in graph
-    assert (URIRef(f"{abi}keyvalue/KeyValueSet"), None, None) in graph
-    root = str(PLATFORM_ONTOLOGY_FILE)
-    extra = ontology._platform_imports()
-    first = load_catalog_import_graph(root, [root], {}, extra=extra)
-    with patch.object(
-        ontology_imports, "_version", lambda path: (0, 0) if path != root else (1, 1)
-    ):
-        assert load_catalog_import_graph(root, [root], {}, extra=extra) is not first
+    assert (URIRef(f"{ABI}service/keyvalue"), None, None) in graph
+    assert (URIRef(f"{ABI}keyvalue/KeyValueSet"), None, None) in graph
     clear_catalog_import_caches()
