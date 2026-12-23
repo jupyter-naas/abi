@@ -1602,267 +1602,1597 @@
   },
   "chat": {
     "interface": {
+      "documentTitle": "الدردشة | {app}",
       "slash": {
-        "skills": {},
-        "createSkill": {}
+        "skills": {
+          "name": "عرض المهارات",
+          "description": "عرض جميع المهارات المتاحة في مساحة العمل هذه"
+        },
+        "createSkill": {
+          "name": "إنشاء مهارة",
+          "description": "إسناد المهمة إلى وكيل المهارات الذي يكتبها ويحفظها"
+        }
       },
-      "skillListing": {},
-      "pdf": {},
-      "ingestion": {},
-      "upload": {},
-      "voice": {},
-      "paneRefused": {},
-      "activity": {},
-      "steps": {},
+      "skillListing": {
+        "empty": "لا توجد مهارات بعد. يمكنك كتابة `/create-skill '<ما يجب أن تفعله المهارة>'` ليكتب وكيل المهارات مهارة ويحفظها.",
+        "title": "**المهارات المتاحة ({count})**",
+        "footer": "يمكنك تشغيل إحداها بـ `/'<slug>' [تعليمات إضافية]`، أو كتابة `/create-skill '<الوصف>'` ليضيف وكيل المهارات مهارة."
+      },
+      "unknownCommand": "أمر غير معروف `/{command}`. يمكنك كتابة `/skills` لعرض المهارات المتاحة أو `/create-skill '<الوصف>'` ليضيف وكيل المهارات مهارة.",
+      "pdf": {
+        "defaultName": "Document.pdf",
+        "loadFailed": "تعذّر تحميل ملف PDF",
+        "preview": "معاينة PDF"
+      },
+      "ingestion": {
+        "defaultFileName": "ملف",
+        "indexFailed": "تعذّرت فهرسة `{name}`: {error}",
+        "indexFailedUnknown": "تعذّرت فهرسة `{name}`: خطأ غير معروف",
+        "failed": "فشل استيعاب {name}",
+        "timeout": "انتهت مهلة استيعاب {name}",
+        "ingestFailed": "تعذّر استيعاب {name}",
+        "jobFailed": "فشل: {name}",
+        "jobFailedWithError": "فشل: {name} — {error}",
+        "jobUploaded": "{name} — تم الرفع",
+        "jobStatus": "{name} — {status, select, queued {في قائمة الانتظار} processing {قيد المعالجة} running {قيد التشغيل} pending {معلّق} other {{status}}}",
+        "jobProgress": "{name} — {status, select, queued {في قائمة الانتظار} processing {قيد المعالجة} running {قيد التشغيل} pending {معلّق} other {{status}}} ({progress}%)",
+        "retry": "إعادة محاولة الاستيعاب"
+      },
+      "upload": {
+        "failed": "تعذّر رفع {name}",
+        "unsupported": "ملف غير مدعوم: {name}. الأنواع المدعومة: الصور وPDF وDOCX وPPTX وTXT وMD وJSON وCSV.",
+        "tooLarge": "الملف كبير جدًا: {name}. الحد الأقصى للحجم {size}."
+      },
+      "voice": {
+        "unsupported": "الميكروفون غير مدعوم في هذا المتصفح.",
+        "denied": "تم رفض الوصول إلى الميكروفون. يُرجى السماح به في إعدادات المتصفح.",
+        "noMicrophone": "لم يُعثر على ميكروفون في هذا الجهاز.",
+        "unavailable": "يتعذّر الوصول إلى الميكروفون",
+        "noAudio": "لم يُلتقط أي صوت. يُرجى المحاولة مرة أخرى.",
+        "noSpeech": "لم يُكتشف أي كلام. يُرجى المحاولة مرة أخرى.",
+        "transcriptionFailed": "فشل التفريغ النصي",
+        "transcriptionFailedStatus": "فشل التفريغ النصي ({status})",
+        "transcribing": "جارٍ التفريغ النصي…",
+        "cancel": "إلغاء التسجيل",
+        "cancelHint": "إلغاء التسجيل (Esc)",
+        "confirm": "تأكيد التسجيل",
+        "confirmHint": "تأكيد (Ctrl + M)"
+      },
+      "paneRefused": {
+        "title": "لم يُرسل: كانت لوحة الدردشة على مساحة عمل أخرى",
+        "description": "أصبحت الآن على مساحة العمل هذه. يُرجى التحقق من الوكيل ثم الإرسال مرة أخرى."
+      },
+      "imageQuestion": "ما الذي في هذه الصورة؟",
+      "processing": "جارٍ المعالجة...",
+      "streamError": "خطأ: {error}",
+      "activity": {
+        "question": "سؤال: {question}"
+      },
+      "steps": {
+        "thinking": "جارٍ التفكير",
+        "toolResponse": "جارٍ معالجة استجابة الأداة",
+        "routingTo": "التوجيه إلى {name}",
+        "handoffTo": "التسليم إلى {name}",
+        "count": "{count, plural, zero {# خطوة} one {خطوة واحدة} two {خطوتان} few {# خطوات} many {# خطوةً} other {# خطوة}}",
+        "processingFor": "جارٍ المعالجة منذ {duration}",
+        "processedIn": "تمت المعالجة في {duration} · {steps}",
+        "copy": "نسخ خطوة الأداة إلى الحافظة",
+        "copied": "تم النسخ إلى الحافظة",
+        "copyHint": "نسخ هذه الخطوة (الاسم، المُدخلات، المُخرجات)",
+        "input": "المُدخلات",
+        "output": "المُخرجات",
+        "inputHeading": "المُدخلات:",
+        "outputHeading": "المُخرجات:"
+      },
       "composer": {
-        "placeholder": {}
+        "attachedImage": "مرفق {index}",
+        "removeImage": "إزالة الصورة",
+        "removeAttachment": "إزالة المرفق",
+        "dropToAttach": "إفلات الملف لإرفاقه",
+        "placeholder": {
+          "image": "اطرح سؤالًا عن الصورة...",
+          "file": "اطرح سؤالًا عن الملف...",
+          "slides": "وصف العرض التقديمي: الموضوع، الجمهور، عدد الشرائح...",
+          "documents": "وصف المستند: الموضوع، الجمهور...",
+          "default": "إرسال رسالة..."
+        },
+        "attach": "إرفاق صورة أو مستند",
+        "myFilesPick": "اختيار ملف من ملفاتي",
+        "myFiles": "ملفاتي",
+        "myFilesEmpty": "لا توجد ملفات في ملفاتي",
+        "record": "تسجيل رسالة صوتية (Ctrl+M)",
+        "sendToBoth": "إرسال إلى الدردشتين",
+        "stop": "إيقاف الإنشاء",
+        "send": "إرسال الرسالة"
       },
-      "readAloud": {},
+      "you": "أنت",
+      "assistant": "المساعد",
+      "copyCode": "نسخ الكود",
+      "imageAlt": "الصورة {index}",
+      "reasoning": "الاستدلال",
+      "sources": "المصادر",
+      "sourcesCount": "المصادر ({count})",
+      "copyMessage": "نسخ الرسالة",
+      "readAloud": {
+        "state": "{state, select, playing {إيقاف القراءة} loading {جارٍ إنشاء الصوت...} error {فشلت القراءة بصوت عالٍ} other {القراءة بصوت عالٍ}}"
+      },
       "feedback": {
-        "types": {}
-      }
+        "title": "تقديم ملاحظات سلبية",
+        "typeLabel": "ما نوع المشكلة المراد الإبلاغ عنها؟ (اختياري)",
+        "typePlaceholder": "اختيار...",
+        "types": {
+          "inaccurate": "استجابة غير دقيقة",
+          "off_topic": "خارج الموضوع",
+          "hallucination": "هلوسة / معلومات مختلَقة",
+          "incomplete": "استجابة غير مكتملة",
+          "unjustified_refusal": "رفض غير مبرَّر",
+          "tone": "أسلوب أو نبرة غير ملائمة",
+          "harmful": "محتوى ضار أو مثير للإشكال",
+          "other": "أخرى"
+        },
+        "detailLabel": "يُرجى تقديم التفاصيل: (اختياري)",
+        "detailPlaceholder": "وصف المشكلة التي حدثت...",
+        "severityLabel": "ما مدى عدم الرضا عن هذه الاستجابة؟ (اختياري)",
+        "severityHint": "1 = غير مُرضية قليلًا · 5 = غير مُرضية تمامًا",
+        "severity": "الخطورة {value}",
+        "notice": "بإرسال هذا البلاغ، تُرسل المحادثة الحالية بأكملها إلى فريقنا لمساعدتنا على تحسين نماذجنا.",
+        "like": "إعجاب",
+        "removeLike": "إزالة الإعجاب",
+        "dislike": "عدم إعجاب",
+        "removeDislike": "إزالة عدم الإعجاب"
+      },
+      "regenerate": "تشغيل هذا الطلب مرة أخرى"
     },
     "emptyState": {
-      "slides": {},
-      "documents": {}
+      "greeting": "مرحبًا.",
+      "greetingNamed": "مرحبًا، {name}.",
+      "whoAmI": "أنا {agent}.",
+      "help": "مرحبًا. معك {agent}، كيف يمكنني المساعدة؟",
+      "helpNamed": "مرحبًا، {name}. معك {agent}، كيف يمكنني المساعدة؟",
+      "slides": {
+        "about": "هذا عرض تقديمي بقالب {template}.",
+        "ask": "يكفي ذكر الموضوع وسأكتب الشرائح."
+      },
+      "documents": {
+        "about": "هذا مستند بقالب {template}.",
+        "ask": "يكفي ذكر الموضوع وسأكتب المستندات."
+      }
     },
     "contextUsage": {
-      "buckets": {}
+      "title": "استخدام السياق",
+      "tooltip": "استخدام السياق {percent}",
+      "tooltipHeavy": "استخدام السياق {percent}. تتضمن المحادثة ملف deck.html كاملًا بصور مضمّنة.",
+      "ariaLabel": "استخدام السياق {percent}، {used} من أصل {window} رمز",
+      "total": "⁦{used} / {window}⁩ رمز",
+      "reserve": "+~{tokens} محجوزة للمُخرجات",
+      "buckets": {
+        "last_request": "آخر طلب",
+        "system": "موجّه النظام",
+        "conversation": "المحادثة",
+        "draft": "المسودة",
+        "attachments": "المرفقات",
+        "output_reserve": "الاحتياطي للمُخرجات"
+      }
     },
-    "composerDisclaimer": {},
-    "exportMenu": {},
+    "composerDisclaimer": {
+      "text": "لا يحلّ الذكاء الاصطناعي محلّ تقديرك الشخصي. تقع مسؤولية استخدامه عليك.",
+      "about": "حول إجابات الذكاء الاصطناعي"
+    },
+    "exportMenu": {
+      "moreActions": "مزيد من إجراءات الدردشة",
+      "actions": "إجراءات الدردشة",
+      "transcript": "تصدير النص الكامل",
+      "text": "تصدير كنص"
+    },
     "transcript": {
-      "md": {},
-      "txt": {}
+      "untitled": "محادثة بلا عنوان",
+      "user": "المستخدم",
+      "assistant": "المساعد",
+      "assistantNamed": "المساعد ({agent})",
+      "md": {
+        "conversationId": "**معرّف المحادثة:** `{id}`",
+        "exported": "**تاريخ التصدير:** {date}",
+        "workspace": "**مساحة العمل:** `{id}`",
+        "messages": "**الرسائل:** {count}"
+      },
+      "txt": {
+        "conversation": "المحادثة: {title}",
+        "id": "المعرّف: {id}",
+        "exported": "تاريخ التصدير: {date}",
+        "workspace": "مساحة العمل: {id}",
+        "messages": "الرسائل: {count}",
+        "timestamp": "الطابع الزمني: {date}",
+        "user": "[المستخدم]",
+        "assistant": "[المساعد]",
+        "assistantNamed": "[المساعد ({agent})]"
+      }
     },
-    "providerError": {},
-    "typing": {},
-    "versionInfo": {},
-    "composerBlocks": {},
-    "section": {},
-    "list": {},
-    "menu": {},
-    "agentSelector": {},
-    "agents": {},
-    "secrets": {}
+    "providerError": {
+      "contextWindow": "تجاوز هذا الطلب نافذة السياق للنموذج. يُرجى عدم تحميل ملفات كاملة تتضمن صورًا مضمّنة، ثم المحاولة مرة أخرى.",
+      "rateLimited": "بلغ هذا النموذج حد المعدّل. يُرجى اختيار نموذج آخر من قائمة الوكيل والمحاولة مرة أخرى.",
+      "failed": "فشل موفّر النموذج. يُرجى اختيار نموذج آخر والمحاولة مرة أخرى.",
+      "status": "خطأ API: {status}",
+      "failure": "❌ خطأ: {message}\n\nيُرجى المحاولة مرة أخرى أو التحقق من إعدادات الموفّر."
+    },
+    "typing": {
+      "someone": "شخص ما",
+      "typing": "{count, plural, zero {{names} يكتبون...} one {{names} يكتب...} two {{names} يكتبان...} few {{names} يكتبون...} many {{names} يكتبون...} other {{names} يكتبون...}}"
+    },
+    "versionInfo": {
+      "validated": "تم التحقق من الإصدار",
+      "notValidated": "لم يتم التحقق من الإصدار",
+      "history": "سجل الإصدارات"
+    },
+    "composerBlocks": {
+      "files": "{count, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}",
+      "changedDocumentFiles": "ملفات المستند المعدّلة",
+      "changedDeckFiles": "ملفات العرض التقديمي المعدّلة",
+      "suggestions": "{count, plural, zero {# اقتراح} one {اقتراح واحد} two {اقتراحان} few {# اقتراحات} many {# اقتراحًا} other {# اقتراح}}",
+      "suggestedQuestions": "أسئلة مقترحة"
+    },
+    "section": {
+      "description": "التفاعل مع وكلاء مدعومين بـ ABI",
+      "newChat": "دردشة جديدة",
+      "newChatHint": "دردشة جديدة (Ctrl+I)",
+      "noAgents": "لا يوجد وكلاء متاحون بعد",
+      "default": "افتراضي",
+      "defaultAgent": "الوكيل الافتراضي",
+      "setDefault": "تعيين كافتراضي",
+      "editAgent": "تعديل الوكيل",
+      "showMore": "إظهار {count} أخرى",
+      "noSkills": "يمكنك كتابة /create-skill في الدردشة ليضيف وكيل المهارات مهارة",
+      "editSkill": "تعديل المهارة",
+      "deleteSkill": "حذف المهارة «/{slug}»؟",
+      "deleteSkillFailed": "تعذّر حذف المهارة",
+      "pinned": "المثبّتة",
+      "recent": "الأخيرة",
+      "history": "سجل الدردشة",
+      "noConversations": "لا توجد محادثات بعد"
+    },
+    "list": {
+      "untitled": "محادثة جديدة",
+      "unpin": "إلغاء التثبيت"
+    },
+    "menu": {
+      "label": "قوائم الدردشة",
+      "newChat": "دردشة جديدة"
+    },
+    "agentSelector": {
+      "search": "البحث عن وكلاء...",
+      "auto": "تلقائي",
+      "autoHint": "تلقائي: الوكيل الافتراضي لمساحة العمل",
+      "agent": "الوكيل",
+      "custom": "مخصص",
+      "noMatches": "لا توجد نتائج مطابقة لـ «{query}»",
+      "picker": "منتقي الوكلاء"
+    },
+    "agents": {
+      "loadFailed": "تعذّر تحميل الوكلاء (HTTP {status})",
+      "setDefaultFailed": "تعذّر تعيين الوكيل الافتراضي"
+    },
+    "secrets": {
+      "fetchFailed": "تعذّر جلب الأسرار",
+      "createFailed": "تعذّر إنشاء السر",
+      "updateFailed": "تعذّر تحديث السر",
+      "deleteFailed": "تعذّر حذف السر",
+      "importFailed": "تعذّر استيراد الأسرار"
+    }
   },
   "home": {
-    "menu": {},
-    "widgets": {
-      "kinds": {
-        "clock": {},
-        "note": {},
-        "links": {},
-        "conversations": {},
-        "starred": {},
-        "apps": {}
-      },
-      "sizes": {}
+    "menu": {
+      "label": "قوائم الرئيسية",
+      "noItems": "لا توجد عناصر",
+      "wallpaper": "خلفية سطح المكتب…",
+      "wallpaperAdminsOnly": "يمكن لمسؤولي مساحة العمل فقط تغيير خلفية سطح المكتب",
+      "widgets": "تعديل الأدوات المصغّرة…",
+      "widgetsAdminsOnly": "يمكن لمسؤولي مساحة العمل فقط تعديل الأدوات المصغّرة",
+      "addWidgetsButton": "زر إضافة الأدوات المصغّرة",
+      "addWidgetsButtonHint": "زر «إضافة أدوات مصغّرة» في الزاوية السفلية من الصفحة الرئيسية"
     },
-    "background": {}
+    "widgets": {
+      "label": "الأدوات المصغّرة",
+      "kinds": {
+        "clock": {
+          "label": "الساعة",
+          "description": "الوقت والتاريخ."
+        },
+        "note": {
+          "label": "ملاحظة",
+          "description": "رسالة للجميع: ترحيب أو إعلان."
+        },
+        "links": {
+          "label": "الروابط",
+          "description": "الإشارات المرجعية التي يستخدمها الفريق يوميًا."
+        },
+        "conversations": {
+          "label": "المحادثات الأخيرة",
+          "description": "أحدث الدردشات في مساحة العمل هذه."
+        },
+        "starred": {
+          "label": "المميّزة بنجمة",
+          "description": "الملفات والمجلدات المميّزة بنجمة."
+        },
+        "apps": {
+          "label": "التطبيقات",
+          "description": "تطبيقات مساحة العمل هذه."
+        }
+      },
+      "sizes": {
+        "small": "صغير",
+        "medium": "متوسط",
+        "large": "كبير"
+      },
+      "notSaved": "لم يتم حفظ الأداة المصغّرة",
+      "allNotSaved": "لم يتم حفظ الأدوات المصغّرة",
+      "loadFailed": "تعذّر تحميل الأدوات المصغّرة",
+      "saveFailed": "تعذّر حفظ الأدوات المصغّرة",
+      "removeTitle": "إزالة الأداة المصغّرة {kind}؟",
+      "removeWhenDone": "تُزال من سطح المكتب عند النقر على «تم».",
+      "removeForEveryone": "تُزال من الصفحة الرئيسية لجميع أعضاء مساحة العمل هذه.",
+      "editKind": "تعديل {kind}",
+      "removeKind": "إزالة {kind}",
+      "gallery": "معرض الأدوات المصغّرة",
+      "addOne": "إضافة أداة مصغّرة",
+      "add": "إضافة أدوات مصغّرة",
+      "dragHint": "{kind}: السحب، أو Alt مع مفاتيح الأسهم",
+      "editTitle": "تعديل {kind}",
+      "text": "النص",
+      "linkLabel": "التسمية {index}",
+      "removeLink": "إزالة الرابط",
+      "badLink": "يحتاج كل رابط إلى عنوان http(s).",
+      "addLink": "إضافة رابط",
+      "emptyNote": "ملاحظة فارغة",
+      "noLinks": "لا توجد روابط بعد",
+      "noConversations": "لا توجد محادثات بعد",
+      "noStarred": "يمكنك تمييز ملف أو مجلد بنجمة في الملفات لعرضه هنا",
+      "noApps": "لا توجد تطبيقات بعد"
+    },
+    "background": {
+      "dialogTitle": "تعديل صورة الخلفية",
+      "formats": "PNG أو JPEG أو GIF أو WEBP أو AVIF، حتى {size} ميغابايت.",
+      "tooLarge": "الصورة كبيرة جدًا (الحد الأقصى {size} ميغابايت)",
+      "loadFailed": "تعذّر تحميل الصورة",
+      "previewFailed": "تعذّرت معاينة الصورة",
+      "currentFailed": "تعذّر تحميل صورة الخلفية الحالية",
+      "saveFailed": "تعذّر حفظ صورة الخلفية",
+      "removeFailed": "تعذّرت إزالة صورة الخلفية",
+      "source": "مصدر الصورة",
+      "fromComputer": "من الكمبيوتر",
+      "fromUrl": "من URL",
+      "choose": "اختيار صورة أو إفلاتها هنا",
+      "load": "تحميل",
+      "preview": "معاينة صورة الخلفية",
+      "previewHint": "معاينة صورة الخلفية. السحب أو مفاتيح الأسهم للتحريك، وCtrl مع التمرير أو + و− للتكبير والتصغير.",
+      "loadingPreview": "جارٍ تحميل المعاينة",
+      "frameHint": "السحب للتحريك · Ctrl مع التمرير للتكبير",
+      "zoom": "التكبير",
+      "zoomIn": "تكبير",
+      "zoomOut": "تصغير",
+      "resetFraming": "إعادة تعيين الموضع والتكبير",
+      "remove": "إزالة الخلفية",
+      "validate": "تأكيد"
+    }
   },
   "search": {
     "scopes": {
-      "chat": {},
-      "apps": {},
-      "slides": {},
-      "documents": {},
-      "sheets": {},
-      "files": {},
-      "datasets": {},
-      "vectors": {},
-      "ontology": {},
-      "graph": {},
-      "maps": {},
-      "agents": {},
-      "web": {}
+      "chat": {
+        "label": "الدردشات",
+        "description": "عناوين المحادثات"
+      },
+      "apps": {
+        "label": "التطبيقات",
+        "description": "التطبيقات في كتالوج مساحة العمل"
+      },
+      "slides": {
+        "label": "العروض التقديمية",
+        "description": "عناوين العروض التقديمية"
+      },
+      "documents": {
+        "label": "المستندات",
+        "description": "عناوين المستندات"
+      },
+      "sheets": {
+        "label": "جداول البيانات",
+        "description": "عناوين المصنّفات"
+      },
+      "files": {
+        "label": "الملفات",
+        "description": "أسماء الملفات في ملفات مساحة العمل"
+      },
+      "datasets": {
+        "label": "مجموعات البيانات",
+        "description": "أسماء مجموعات البيانات وأعمدتها"
+      },
+      "vectors": {
+        "label": "المتجهات",
+        "description": "أسماء مجموعات المتجهات"
+      },
+      "ontology": {
+        "label": "الأنطولوجيا",
+        "description": "أصناف أنطولوجيات مساحة العمل وخصائصها وأفرادها"
+      },
+      "graph": {
+        "label": "الرسم البياني المعرفي",
+        "description": "التسميات والتعريفات في الرسوم البيانية التي يمكن لمساحة العمل هذه قراءتها"
+      },
+      "maps": {
+        "label": "الخرائط",
+        "description": "طبقات الخرائط"
+      },
+      "agents": {
+        "label": "الوكلاء",
+        "description": "الوكلاء المتاحون في مساحة العمل"
+      },
+      "web": {
+        "label": "الويب",
+        "description": "محرّكات الويب والمصادر الخاصة — يخرج الاستعلام من Nexus"
+      }
     },
-    "menu": {},
-    "sparql": {},
-    "page": {},
-    "topic": {},
-    "period": {},
-    "topicOntology": {},
-    "scopeViews": {},
-    "web": {},
-    "sources": {},
-    "api": {}
+    "menu": {
+      "label": "قوائم البحث",
+      "newTopic": "موضوع جديد",
+      "editorsOnly": "يمكن لمحرّري مساحة العمل فقط إنشاء موضوعات"
+    },
+    "sparql": {
+      "query": "استعلام SPARQL",
+      "hide": "إخفاء {label}",
+      "copy": "نسخ SPARQL"
+    },
+    "page": {
+      "placeholderScope": "البحث في {scope}…",
+      "placeholderAll": "البحث في {count, plural, zero {# نطاق} one {نطاق واحد} two {نطاقين} few {# نطاقات} many {# نطاقًا} other {# نطاق}}…",
+      "subtitle": "الأشخاص والمؤسسات والتطبيقات والملفات والدردشات والأنطولوجيا وغير ذلك",
+      "refreshHint": "تحديث: البحث في الرسوم البيانية مجددًا بدلًا من النتائج المحفوظة ليوم واحد",
+      "refresh": "تحديث نتائج البحث",
+      "scopes": "نطاقات البحث",
+      "topics": "الموضوعات",
+      "landing": "البحث عن الأشخاص والمؤسسات والتطبيقات والملفات والدردشات والأنطولوجيا وغير ذلك."
+    },
+    "topic": {
+      "count": "{count} {noun}",
+      "countMatching": "{count} {noun} تطابق «{query}»",
+      "none": "لا توجد {noun} في الرسوم البيانية التي يمكن لمساحة العمل هذه قراءتها.",
+      "noneMatching": "لا توجد {noun} تطابق «{query}».",
+      "results": "النتائج",
+      "openHint": "يُرجى فتح {noun} من النتائج لعرض {detail} هنا.",
+      "detailFailed": "تعذّر تحميل التفاصيل",
+      "back": "العودة إلى النتائج",
+      "sectionFailed": "تعذّر تحميل هذا القسم: {error}",
+      "client": "العميل:",
+      "skills": "المهارات واللغات"
+    },
+    "period": {
+      "range": "⁦{start} – {end}⁩",
+      "since": "{start} – حتى الآن",
+      "until": "حتى {end}"
+    },
+    "topicOntology": {
+      "searchedBy": "الصنف الذي يُبحث عنه بواسطة <strong>{topic}</strong>",
+      "open": "فتح في الأنطولوجيا",
+      "noClass": "لا يحدد هذا الموضوع أي صنف. يمكن تعيين صنف في إعدادات البحث لعرض تعريفه هنا.",
+      "loading": "جارٍ تحميل تعريف الصنف…",
+      "notDefined": "الصنف غير معرَّف في الأنطولوجيات التي تحمّلها مساحة العمل هذه."
+    },
+    "scopeViews": {
+      "allOff": "جميع النطاقات متوقفة. يمكن تشغيل بعضها من الشريط الجانبي.",
+      "seeAll": "عرض الكل",
+      "nothingMatches": "لا شيء يطابق «{query}» في النطاقات المشغّلة.",
+      "noMatchIn": "لا توجد نتائج مطابقة في {scopes}.",
+      "searching": "جارٍ البحث في {scope}…",
+      "results": "{shown} {count, plural, zero {نتيجة} one {نتيجة} two {نتيجة} few {نتائج} many {نتيجةً} other {نتيجة}}",
+      "resultsFor": "{shown} {count, plural, zero {نتيجة} one {نتيجة} two {نتيجة} few {نتائج} many {نتيجةً} other {نتيجة}} لـ «{query}»",
+      "noneMatching": "لا توجد {scope} تطابق «{query}».",
+      "noneFound": "لم يُعثر على {scope}.",
+      "showingFirst": "يتم عرض أول {count}. يُرجى تحسين البحث لتضييق النتائج.",
+      "failed": "فشل البحث"
+    },
+    "web": {
+      "engines": "محرّكات الويب",
+      "found": "تم العثور على <strong>{count}</strong> نتيجة لـ «{query}»",
+      "searchingEngines": "جارٍ البحث في {engines}",
+      "noEngine": "لا يوجد أي محرّك ويب مشغّل",
+      "enginesCount": "المحرّكات ({count})",
+      "noResults": "لم يُعثر على نتائج لـ «{query}». يُرجى تجربة كلمات مفتاحية أخرى أو تفعيل مزيد من المصادر.",
+      "hint": "يمكنك الكتابة في مربع البحث للبحث في Wikipedia وDuckDuckGo.",
+      "failed": "فشل البحث",
+      "engineFailed": "فشل البحث على الويب: {status}",
+      "privateFailed": "فشل البحث الخاص: {status}",
+      "customFailed": "فشل البحث المخصص: {status}"
+    },
+    "sources": {
+      "wikipedia": "البحث في مقالات Wikipedia (واجهة API مجانية)",
+      "duckduckgo": "إجابات DuckDuckGo الفورية (واجهة API مجانية)",
+      "google": "البحث في الويب باستخدام Google (يتطلب مفتاح API)",
+      "brave": "بحث على الويب يحترم الخصوصية (يتطلب مفتاح API)",
+      "conversations": "البحث في سجل الدردشة",
+      "files": "البحث في ملفات المختبر",
+      "knowledge-graph": "البحث في الكيانات والعلاقات",
+      "ontology": "البحث في تعريفات الأنطولوجيا",
+      "contacts": "البحث في جهات الاتصال"
+    },
+    "api": {
+      "requestFailed": "فشل الطلب ({status})"
+    }
   },
   "files": {
     "imageSquare": {
-      "tabs": {}
+      "object": "كائن",
+      "iconsFailed": "تعذّر تحميل هذه الأيقونات.",
+      "libraryFailed": "تعذّر تحميل مكتبة الأيقونات. يُرجى المحاولة مرة أخرى.",
+      "saveFailed": "تعذّر حفظ الصورة.",
+      "badUrl": "يُرجى لصق عنوان URL لصورة http(s).",
+      "badPath": "يُرجى إدخال مسار ملف كما يظهر في الملفات.",
+      "badType": "يُرجى رفع صورة PNG أو JPG أو GIF أو WEBP أو SVG أو AVIF.",
+      "tooLarge": "يجب ألا يتجاوز حجم الصورة {size} ميغابايت.",
+      "uploadFailed": "تعذّر رفع الصورة.",
+      "changeFor": "تغيير صورة {label}",
+      "roleCannot": "لا يسمح دورك في مساحة العمل بتغيير هذه الصورة",
+      "changeHint": "تغيير الأيقونة أو الصورة",
+      "change": "تغيير",
+      "title": "تغيير الصورة",
+      "description": "أيقونة أو صورة مرفوعة أو URL. مشتركة مع مساحة العمل هذه.",
+      "close": "إغلاق منتقي الصور",
+      "source": "مصدر الصورة",
+      "tabs": {
+        "icon": "أيقونة",
+        "upload": "رفع",
+        "url": "URL",
+        "path": "مسار التخزين"
+      },
+      "searchPlaceholder": "البحث عن أيقونات…",
+      "search": "البحث عن أيقونات",
+      "iconCount": "{count, plural, zero {# أيقونة} one {أيقونة واحدة} two {أيقونتان} few {# أيقونات} many {# أيقونةً} other {# أيقونة}}",
+      "suggested": "أيقونات مقترحة",
+      "choices": "خيارات الأيقونات",
+      "noMatch": "لا توجد أيقونات تطابق «{query}».",
+      "loadingLibrary": "جارٍ تحميل المكتبة…",
+      "browse": "تصفّح المكتبة كاملة",
+      "loadMore": "تحميل المزيد ({shown} من {total})",
+      "uploadHint": "يُرجى رفع صورة مربعة. PNG أو JPG أو GIF أو WEBP أو SVG أو AVIF. الحد الأقصى {size} ميغابايت.",
+      "uploading": "جارٍ الرفع…",
+      "choose": "اختيار صورة",
+      "saveUrl": "حفظ URL",
+      "savePath": "حفظ المسار"
     },
-    "views": {},
-    "drives": {},
-    "viewPicker": {},
-    "viewsRoot": {},
-    "toolbar": {},
-    "addSheet": {},
+    "views": {
+      "all": "جميع العروض",
+      "my-files": "ملفاتي",
+      "workspace-files": "ملفات مساحة العمل",
+      "organization-files": "ملفات المؤسسة",
+      "platform-files": "ملفات المنصة",
+      "system-files": "ملفات النظام"
+    },
+    "drives": {
+      "all": "جميع محركات الأقراص",
+      "file_system": "نظام الملفات"
+    },
+    "viewPicker": {
+      "chooseDrive": "اختيار محرك الأقراص",
+      "chooseView": "اختيار العرض",
+      "drives": "محركات الأقراص",
+      "views": "العروض"
+    },
+    "viewsRoot": {
+      "empty": "لا يتوفر هنا أي عرض للملفات يمكنك الوصول إليه."
+    },
+    "toolbar": {
+      "listView": "عرض القائمة",
+      "gridView": "عرض الشبكة",
+      "searchPlaceholder": "البحث في الملفات...",
+      "search": "البحث في الملفات"
+    },
+    "addSheet": {
+      "newFile": "ملف جديد",
+      "newFolder": "مجلد جديد",
+      "uploadFiles": "رفع ملفات"
+    },
     "menu": {
-      "spacingOptions": {}
+      "menus": "قوائم الملفات",
+      "view": "العرض",
+      "newFile": "ملف جديد",
+      "newFolder": "مجلد جديد",
+      "upload": "رفع…",
+      "myDownloads": "تنزيلاتي…",
+      "driveSettings": "إعدادات التخزين…",
+      "grid": "الشبكة",
+      "spacingOptions": {
+        "compact": "مضغوط",
+        "comfortable": "مريح",
+        "spacious": "واسع"
+      },
+      "showSystemFiles": "إظهار ملفات النظام",
+      "showSystemFilesHint": "الملفات والمجلدات التي يبدأ اسمها بـ «.» — للقراءة فقط دائمًا"
     },
-    "preview": {},
-    "folderStats": {},
-    "folderDetails": {},
-    "download": {},
-    "archiveJob": {},
+    "preview": {
+      "emptyFile": "ملف فارغ",
+      "column": "العمود {number}",
+      "csvTruncated": "عرض أول {shown} صف من أصل {total}",
+      "pdfFailed": "تعذّر تحميل عارض PDF"
+    },
+    "folderStats": {
+      "files": "{more, select, yes {أكثر من {count, plural, zero {# ملف} one {ملف واحد} two {ملفين} few {# ملفات} many {# ملفًا} other {# ملف}}} other {{count, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}}}",
+      "size": "{more, select, yes {أكثر من {size}} other {{size}}}",
+      "summary": "{size} · {count, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}",
+      "failed": "تعذّر حساب الحجم ({status})",
+      "connectionFailed": "تعذّر حساب الحجم: فشل الاتصال.",
+      "unavailable": "غير متاح",
+      "loadFailed": "تعذّر تحميل الحجم.",
+      "loadingSize": "جارٍ تحميل الحجم…"
+    },
+    "folderDetails": {
+      "title": "تفاصيل المجلد",
+      "calculate": "حساب الحجم",
+      "location": "الموقع",
+      "calculating": "جارٍ الحساب…",
+      "counted": "تم العدّ",
+      "countedAt": "في {time}"
+    },
+    "download": {
+      "tooLarge": "{prepared, select, yes {هذا المجلد أكبر من أن يُجهَّز في أرشيف} other {هذا المجلد أكبر من أن يُنزَّل دفعة واحدة}}: {found, select, counted {{fileCount, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}، {totalBytes}} files {أكثر من {maxFiles, plural, zero {# ملف} one {ملف واحد} two {ملفين} few {# ملفات} many {# ملفًا} other {# ملف}}} bytes {أكثر من {maxBytes}} other {أكثر مما تسمح به الحدود}} (الحد: {maxFiles, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}} أو {maxBytes}). يُرجى تنزيل مجلد فرعي بدلًا من ذلك.",
+      "busyArchives": "لديك أرشيفات قيد التجهيز بالفعل. يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.",
+      "busyArchivesAtMost": "{most, plural, zero {لديك أرشيفات قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.} one {لديك أرشيف قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتماله أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.} two {لديك أرشيفات قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.} few {لديك أرشيفات قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.} many {لديك أرشيفات قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.} other {لديك أرشيفات قيد التجهيز بالفعل (# على الأكثر). يُرجى انتظار اكتمال أحدها أو إلغاؤه من «تنزيلاتي»، ثم إعادة المحاولة.}}",
+      "busyUser": "لا يزال تنزيل آخر لمجلد من مجلداتك قيد التجهيز. يُرجى انتظار اكتماله، ثم إعادة المحاولة.",
+      "busyRetryIn": "يجري حاليًا تجهيز عدد كبير جدًا من تنزيلات المجلدات. يُرجى إعادة المحاولة بعد {seconds, plural, zero {# ثانية} one {ثانية واحدة} two {ثانيتين} few {# ثوانٍ} many {# ثانيةً} other {# ثانية}}.",
+      "busyRetrySoon": "يجري حاليًا تجهيز عدد كبير جدًا من تنزيلات المجلدات. يُرجى إعادة المحاولة بعد قليل.",
+      "interruptedFolder": "انقطع التنزيل قبل اكتماله. قد يكون المجلد كبيرًا جدًا أو الاتصال بطيئًا جدًا. يُرجى تجربة مجلد فرعي.",
+      "interrupted": "انقطع التنزيل قبل اكتماله. يُرجى التحقق من الاتصال وإعادة المحاولة.",
+      "failed": "فشل التنزيل. يُرجى إعادة المحاولة.",
+      "expired": "انتهت صلاحية هذا الأرشيف. يُرجى تجهيزه من جديد.",
+      "notReady": "لا يزال هذا الأرشيف قيد التجهيز. يمكنك تنزيله عندما يصبح جاهزًا.",
+      "sessionExpired": "انتهت صلاحية الجلسة. يُرجى تسجيل الدخول من جديد، ثم إعادة محاولة التنزيل.",
+      "forbidden": "{kind, select, file {ليس لديك إذن بتنزيل هذا الملف.} archive {ليس لديك إذن بتنزيل هذا الأرشيف.} other {ليس لديك إذن بتنزيل هذا المجلد.}}",
+      "notFound": "{kind, select, file {لم يعد هذا الملف موجودًا. يُرجى تحديث القائمة وإعادة المحاولة.} archive {لم يعد هذا الأرشيف موجودًا. يُرجى تحديث القائمة وإعادة المحاولة.} other {لم يعد هذا المجلد موجودًا. يُرجى تحديث القائمة وإعادة المحاولة.}}",
+      "archivesUnavailable": "يتعذّر تجهيز الأرشيفات حاليًا. يُرجى إعادة المحاولة لاحقًا.",
+      "serverFile": "تعذّر على الخادم إرسال الملف. يُرجى إعادة المحاولة لاحقًا.",
+      "serverArchive": "تعذّر على الخادم تجهيز الأرشيف. يُرجى إعادة المحاولة لاحقًا."
+    },
+    "archiveJob": {
+      "failure": "{code, select, archive_too_large {تجاوز المجلد حدود الأرشيف أثناء تجهيزه. يُرجى تجهيز مجلد فرعي بدلًا من ذلك.} folder_not_found {نُقل المجلد أو حُذف قبل أن يصبح أرشيفه جاهزًا.} read_failed {تعذّرت قراءة أحد ملفات المجلد. يُرجى إعادة المحاولة لاحقًا.} interrupted {أُعيد تشغيل الخادم أثناء تجهيز الأرشيف. يُرجى تجهيزه من جديد.} storage_failed {تعذّر تخزين الأرشيف. يُرجى إعادة المحاولة لاحقًا.} other {تعذّر تجهيز الأرشيف. يُرجى إعادة المحاولة لاحقًا.}}",
+      "preparing": "جارٍ تجهيز الأرشيف: {count, plural, zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}، {size}",
+      "waitingWorker": "في انتظار عملية متاحة…",
+      "progress": "{done, number} من {count, plural, zero {# ملف} one {ملف واحد} two {ملفين} few {# ملفات} many {# ملفًا} other {# ملف}} · {doneSize} من {size}",
+      "availableUntil": "متاح حتى {until}.",
+      "availableUntilFor": "متاح حتى {until} ({hours} س).",
+      "until": "حتى {until}",
+      "ready": "الأرشيف «{name}» جاهز ({size})",
+      "failed": "تعذّر تجهيز الأرشيف «{name}»",
+      "running": "قيد التجهيز · {percent, number, percent}",
+      "status": "{status, select, pending {قيد الانتظار} ready {جاهز} failed {تعذّر} cancelled {ملغى} other {منتهي الصلاحية}}",
+      "downloadFailed": "تعذّر تنزيل «{name}»"
+    },
     "prepareArchive": {
-      "actions": {}
+      "asking": "جارٍ تجهيز الأرشيف",
+      "counting": "جارٍ عدّ ملفات «{name}»…",
+      "refused": "تعذّر تجهيز الأرشيف",
+      "building": "يجري إنشاء «{name}» على الخادم: يمكنك مغادرة هذه الصفحة، وسيصلك إشعار عندما يصبح جاهزًا.",
+      "cancelled": "أُلغي الأرشيف",
+      "cancelledDetail": "لم يُجهَّز «{name}».",
+      "expired": "انتهت صلاحية الأرشيف",
+      "expiredDetail": "لم يعد «{name}» محفوظًا. يُرجى تجهيزه من جديد.",
+      "removed": "أُزيل هذا الأرشيف.",
+      "actions": {
+        "cancel": "إلغاء",
+        "background": "المتابعة في الخلفية",
+        "close": "إغلاق",
+        "download": "تنزيل"
+      }
     },
-    "myDownloads": {},
-    "browse": {}
+    "myDownloads": {
+      "title": "تنزيلاتي",
+      "description": "أرشيفات المجلدات المجهّزة لك. يُحفظ كل منها يومًا واحدًا بعد أن يصبح جاهزًا.",
+      "loadFailed": "تعذّر تحميل التنزيلات. يُرجى إعادة المحاولة لاحقًا.",
+      "loading": "جارٍ تحميل التنزيلات…",
+      "emptyTitle": "لا توجد أرشيفات",
+      "emptyDescription": "يمكنك تجهيز أرشيف مجلد من قائمته في «الملفات»: يظهر هنا حتى تنتهي صلاحيته.",
+      "cancelArchive": "إلغاء {name}",
+      "removeArchive": "إزالة {name}"
+    },
+    "browse": {
+      "systemReadOnly": "ملفات النظام (التي يبدأ اسمها بـ «.») للقراءة فقط.",
+      "newFile": "ملف جديد",
+      "newFileDescription": "يُرجى إدخال اسم للملف الجديد",
+      "newFolder": "مجلد جديد",
+      "newFolderDescription": "يُرجى إدخال اسم للمجلد الجديد",
+      "uploadFiles": "رفع ملفات",
+      "renameDescription": "إعادة تسمية «{name}» إلى:",
+      "nameExists": "الاسم موجود بالفعل",
+      "nameExistsDescription": "يوجد بالفعل ملف أو مجلد باسم «{name}». يُرجى اختيار اسم آخر.",
+      "deleteFolderDescription": "سيُحذف هذا المجلد وكل محتوياته نهائيًا.",
+      "deleteFileDescription": "سيُحذف هذا الملف نهائيًا.",
+      "deleteSelectedTitle": "{count, plural, zero {حذف # عنصر؟} one {حذف عنصر واحد؟} two {حذف عنصرين؟} few {حذف # عناصر؟} many {حذف # عنصرًا؟} other {حذف # عنصر؟}}",
+      "deleteSelectedDescription": "ستُحذف الملفات والمجلدات المحددة نهائيًا.",
+      "pdfFailed": "تعذّر تحميل معاينة PDF",
+      "pdfPreviewName": "{name} (معاينة PDF)",
+      "imageFailed": "تعذّر تحميل معاينة الصورة",
+      "notText": "هذا الملف ليس ملفًا نصيًا بترميز UTF-8.",
+      "previewFailed": "تعذّر تحميل المعاينة",
+      "preparingZip": "جارٍ تجهيز «{name}.zip»…",
+      "preparingZipDetail": "يبدأ التنزيل عندما يصبح الأرشيف جاهزًا.",
+      "extractFailed": "تعذّر استخراج الأرشيف",
+      "star": "إضافة إلى المفضلة",
+      "unstar": "إزالة من المفضلة",
+      "downloadZip": "تنزيل بتنسيق ZIP",
+      "unzip": "فك الضغط",
+      "moreOptions": "مزيد من الخيارات",
+      "previewOffice": "{kind, select, document {معاينة المستند} spreadsheet {معاينة جدول البيانات} other {معاينة العرض التقديمي}}",
+      "viewPdf": "عرض PDF",
+      "viewImage": "عرض الصورة",
+      "viewMarkdown": "عرض Markdown",
+      "viewSpreadsheet": "عرض جدول البيانات",
+      "prepareArchive": "تجهيز أرشيف…",
+      "systemFile": "ملف نظام · للقراءة فقط",
+      "filePreview": "معاينة الملف",
+      "backToFolder": "العودة إلى المجلد",
+      "previewHtml": "معاينة HTML المعروض",
+      "viewSource": "عرض المصدر",
+      "viewHtmlSource": "عرض مصدر HTML",
+      "downloadOriginal": "تنزيل الأصل",
+      "closePreview": "إغلاق معاينة الملف",
+      "currentFolder": "المجلد الحالي",
+      "searchPlaceholder": "البحث في الملفات…",
+      "search": "البحث في الملفات",
+      "selected": "{count, plural, zero {# عنصر محدد} one {عنصر واحد محدد} two {عنصران محددان} few {# عناصر محددة} many {# عنصرًا محددًا} other {# عنصر محدد}}",
+      "loadingPdf": "جارٍ تحميل معاينة PDF...",
+      "loadingImage": "جارٍ تحميل معاينة الصورة...",
+      "loadingPreview": "جارٍ تحميل المعاينة...",
+      "htmlPreview": "معاينة HTML",
+      "dropTitle": "يمكنك إفلات الملفات هنا لرفعها",
+      "dropSubtitle": "ستُرفع الملفات والمجلدات إلى المجلد الحالي",
+      "uploading": "جارٍ رفع {current} من {total}",
+      "uploadedWithFailures": "تم رفع {completed} من {total} (تعذّر رفع {failed})",
+      "uploaded": "{count, plural, zero {تم رفع # ملف} one {تم رفع ملف واحد} two {تم رفع ملفين} few {تم رفع # ملفات} many {تم رفع # ملفًا} other {تم رفع # ملف}}",
+      "keepOpen": "يُرجى إبقاء هذه الصفحة مفتوحة حتى اكتمال الرفع.",
+      "loadingFiles": "جارٍ تحميل الملفات…",
+      "noMatchTitle": "لم يُعثر على ملفات",
+      "emptyTitle": "لا توجد ملفات بعد",
+      "noMatchText": "يُرجى تجربة عبارة بحث أخرى",
+      "emptyText": "يمكنك إنشاء ملف أو مجلد، أو الرفع من «ملف» في قائمة التطبيق. ويمكنك أيضًا إفلات الملفات هنا.",
+      "modified": "تاريخ التعديل",
+      "preparingDownload": "جارٍ تجهيز التنزيل…",
+      "range": "⁦{start}–{end}⁩ من {total}",
+      "page": "الصفحة {page} من {total}"
+    }
   },
   "documents": {
     "office": {
       "kinds": {
-        "documents": {},
-        "sheets": {},
-        "slides": {}
+        "documents": {
+          "allRow": "كل المستندات",
+          "empty": "لا توجد مستندات بعد",
+          "archivedEmpty": "لا توجد مستندات مؤرشفة",
+          "start": "بدء مستند جديد",
+          "cardBlurb": "مستند. يمكن فتحه في «المستندات» لعرضه وتصديره بتنسيق PDF."
+        },
+        "sheets": {
+          "allRow": "كل جداول البيانات",
+          "empty": "لا توجد مصنّفات بعد",
+          "archivedEmpty": "لا توجد مصنّفات مؤرشفة",
+          "start": "بدء مصنّف جديد",
+          "cardBlurb": "مصنّف. يمكن فتحه في «جداول البيانات» لتحرير أوراقه وتصديره بتنسيق XLSX."
+        },
+        "slides": {
+          "allRow": "كل العروض التقديمية",
+          "empty": "لا توجد عروض تقديمية بعد",
+          "archivedEmpty": "لا توجد عروض تقديمية مؤرشفة",
+          "start": "بدء عرض تقديمي جديد",
+          "cardBlurb": "عرض تقديمي. يمكن فتحه في «العروض التقديمية» لعرضه وتصديره بتنسيق PPTX."
+        }
       },
-      "read": {},
-      "statusBar": {},
-      "preview": {},
-      "create": {},
-      "menu": {},
-      "gallery": {},
-      "templates": {},
+      "noun": "{noun, select, document {مستند} workbook {مصنّف} other {عرض تقديمي}}",
+      "read": {
+        "target": "{noun, select, document {هذا المستند} workbook {هذا المصنّف} other {هذا العرض التقديمي}}"
+      },
+      "statusBar": {
+        "refresh": "{noun, select, document {تحديث المستند من مساحة العمل (⌘R)} workbook {تحديث المصنّف من مساحة العمل (⌘R)} other {تحديث العرض التقديمي من مساحة العمل (⌘R)}}"
+      },
+      "preview": {
+        "loadFailed": "{noun, select, document {تعذّر تحميل المستند ({status}).} workbook {تعذّر تحميل المصنّف ({status}).} other {تعذّر تحميل العرض التقديمي ({status}).}}",
+        "empty": "{noun, select, document {المستند فارغ.} workbook {المصنّف فارغ.} other {العرض التقديمي فارغ.}}",
+        "loading": "جارٍ تحميل المعاينة…",
+        "nothing": "لا يوجد ما يمكن معاينته بعد.",
+        "templateDescription": "{noun, select, document {قالب مستند} workbook {قالب مصنّف} other {قالب عرض تقديمي}}",
+        "itemDescription": "{noun, select, document {معاينة المستند} workbook {معاينة المصنّف} other {معاينة العرض التقديمي}}",
+        "parts": "{count, plural, zero {# جزء} one {جزء واحد} two {جزآن} few {# أجزاء} many {# جزءًا} other {# جزء}}",
+        "template": "قالب",
+        "useTemplate": "استخدام هذا القالب",
+        "openEditor": "فتح في المحرّر",
+        "templateMissing": "هذا القالب غير متاح.",
+        "partTitle": "{title}، {index}"
+      },
+      "create": {
+        "creating": "جارٍ إنشاء مساحة العمل…",
+        "opening": "{kind, select, document {جارٍ فتح المستند…} other {جارٍ فتح العرض التقديمي…}}",
+        "failed": "{kind, select, document {تعذّر إنشاء المستند.} other {تعذّر إنشاء العرض التقديمي.}}"
+      },
+      "assetReadFailed": "تعذّرت قراءة المورد",
+      "menu": {
+        "edit": "تحرير",
+        "view": "عرض",
+        "insert": "إدراج",
+        "redo": "إعادة",
+        "manualEdit": "تعديل يدوي",
+        "saveToMyFiles": "حفظ في «ملفاتي»",
+        "printPdf": "طباعة / حفظ بتنسيق PDF",
+        "exportHtml": "تصدير HTML"
+      },
+      "gallery": {
+        "newDialogDescription": "يمكنك البدء بصفحة فارغة أو من قالب."
+      },
+      "templates": {
+        "blank": "فارغ",
+        "partLabel": "{eyebrow}: {title}",
+        "embeddedAsset": "{name} (مضمّن)",
+        "asset": "مورد",
+        "embeddedUnnamed": "مورد (مضمّن)"
+      },
       "database": {
-        "properties": {},
-        "status": {},
-        "views": {}
+        "properties": {
+          "template": "القالب",
+          "status": "الحالة",
+          "updated": "تاريخ التعديل"
+        },
+        "status": {
+          "archived": "مؤرشف"
+        },
+        "views": {
+          "archived": "المؤرشفة"
+        },
+        "templatesTab": "القوالب",
+        "templateCount": "{count, plural, zero {# قالب} one {قالب واحد} two {قالبان} few {# قوالب} many {# قالبًا} other {# قالب}}",
+        "itemCount": "{noun, select, document {{count, plural, zero {# مستند} one {مستند واحد} two {مستندان} few {# مستندات} many {# مستندًا} other {# مستند}}} workbook {{count, plural, zero {# مصنّف} one {مصنّف واحد} two {مصنّفان} few {# مصنّفات} many {# مصنّفًا} other {# مصنّف}}} other {{count, plural, zero {# عرض تقديمي} one {عرض تقديمي واحد} two {عرضان تقديميان} few {# عروض تقديمية} many {# عرضًا تقديميًا} other {# عرض تقديمي}}}}",
+        "noMatch": "{noun, select, document {لا يوجد مستند يطابق هذا العرض. يُرجى تغيير البحث أو عوامل التصفية.} workbook {لا يوجد مصنّف يطابق هذا العرض. يُرجى تغيير البحث أو عوامل التصفية.} other {لا يوجد عرض تقديمي يطابق هذا العرض. يُرجى تغيير البحث أو عوامل التصفية.}}"
       },
-      "export": {},
-      "page": {},
-      "myFiles": {}
-    },
-    "templates": {},
-    "menu": {},
-    "paragraphStyles": {},
-    "layouts": {},
-    "outline": {},
-    "preview": {},
-    "page": {},
-    "index": {}
-  },
-  "sheets": {
-    "templates": {},
-    "menu": {},
-    "tabStrip": {},
-    "preview": {},
-    "grid": {},
-    "page": {},
-    "index": {}
-  },
-  "slides": {
-    "templates": {},
-    "menu": {
-      "layouts": {}
-    },
-    "filmstrip": {},
-    "preview": {},
-    "page": {},
-    "index": {}
-  },
-  "tasks": {
-    "scopes": {},
-    "errors": {},
-    "viewTypes": {},
-    "properties": {},
-    "page": {
-      "filterChip": {
-        "clear": {}
+      "export": {
+        "notReady": "المعاينة غير جاهزة للتصدير بتنسيق {format}.",
+        "timedOut": "انتهت مهلة التصدير بتنسيق {format}",
+        "failed": "فشل التصدير بتنسيق {format}",
+        "failedWithDetail": "فشل التصدير بتنسيق {format}: {detail}"
       },
-      "empty": {},
-      "calendar": {}
-    },
-    "drawer": {},
-    "create": {},
-    "iterationBar": {
-      "descriptions": {}
-    },
-    "menu": {},
-    "tabs": {},
-    "githubIssue": {},
-    "markdown": {},
-    "settings": {
-      "colors": {
-        "names": {}
+      "page": {
+        "reconnecting": "جارٍ إعادة الاتصال ببيئة التشغيل الحالية…",
+        "branchRaced": "{noun, select, document {تعارضت مزامنة فرع المستند؛ يُرجى إعادة فتحه أو حفظه من جديد. لا يزال بإمكان Abi تعديله عبر Forgejo.} workbook {تعارضت مزامنة فرع المصنّف؛ يُرجى إعادة فتحه أو حفظه من جديد. لا يزال بإمكان Abi تعديله عبر Forgejo.} other {تعارضت مزامنة فرع العرض التقديمي؛ يُرجى إعادة فتحه أو حفظه من جديد. لا يزال بإمكان Abi تعديله عبر Forgejo.}}",
+        "ensureFailed": "فشل تشغيل بيئة التشغيل ({status})",
+        "ensureUnavailable": "تشغيل بيئة التشغيل غير متاح",
+        "runtimePhase": "بيئة التشغيل: {phase}",
+        "sidecarNotReady": "بيئة التشغيل تعمل لكن الـ sidecar غير جاهز؛ يلجأ Abi إلى Forgejo",
+        "coderFallback": "بيئة Coder غير متاحة؛ لا يزال بإمكان Abi التعديل عبر Forgejo",
+        "loadFailed": "{noun, select, document {تعذّر تحميل المستند} workbook {تعذّر تحميل المصنّف} other {تعذّر تحميل العرض التقديمي}}",
+        "refreshed": "{noun, select, workbook {{source, select, workspace {تم تحديث المصنّف (مساحة العمل)} forgejo {تم تحديث المصنّف (لقطة Forgejo)} other {تم تحديث المصنّف}}} other {{source, select, workspace {تم تحديث المعاينة (مساحة العمل)} forgejo {تم تحديث المعاينة (لقطة Forgejo)} other {تم تحديث المعاينة}}}}",
+        "syncRaced": "{noun, select, document {تعارضت مزامنة المستند على Forgejo؛ يُرجى التحديث لإعادة المحاولة.} workbook {تعارضت مزامنة المصنّف على Forgejo؛ يُرجى التحديث لإعادة المحاولة.} other {تعارضت مزامنة العرض التقديمي على Forgejo؛ يُرجى التحديث لإعادة المحاولة.}}",
+        "discardTitle": "تجاهل التعديلات غير المحفوظة؟",
+        "discardDescription": "يحمّل التحديث مساحة العمل المباشرة (Coder إن كان جاهزًا، وإلا فلقطة Forgejo) بدلًا من التعديلات المحلية غير المحفوظة.",
+        "updatedOnServer": "{noun, select, document {تم تحديث المستند على الخادم (احتُفظ بالتعديلات المحلية غير المحفوظة؛ يُرجى استخدام العرض ← تحديث)} workbook {تم تحديث المصنّف على الخادم (احتُفظ بالتعديلات المحلية غير المحفوظة؛ يُرجى استخدام العرض ← تحديث)} other {تم تحديث العرض التقديمي على الخادم (احتُفظ بالتعديلات المحلية غير المحفوظة؛ يُرجى استخدام العرض ← تحديث)}}",
+        "saveFailed": "فشل الحفظ ({status})",
+        "saved": "{sha, select, none {تم الحفظ} other {تم الحفظ {sha}}}{newer, select, yes {؛ لم تُحفظ التعديلات الأحدث بعد} other {}}",
+        "copiedToMyFiles": "تم النسخ إلى «ملفاتي»: {path}",
+        "startedFromLive": "بدأ {format} من HTML المباشر (أقرب تطابق؛ ستختلف الخطوط والتفاف الأسطر عن المعاينة)",
+        "emptyExport": "{noun, select, document {المستند فارغ؛ لا يوجد ما يُصدَّر.} workbook {المصنّف فارغ؛ لا يوجد ما يُصدَّر.} other {العرض التقديمي فارغ؛ لا يوجد ما يُصدَّر.}}",
+        "downloadedHtml": "تم تنزيل HTML مستقل",
+        "replaceCodeTitle": "استبدال تعديلات الكود غير المحفوظة؟",
+        "replaceCodeDescription": "{noun, select, document {ستُستبدل تعديلات الكود غير المحفوظة بتغيير هذه الصفحة.} other {ستُستبدل تعديلات الكود غير المحفوظة بتغيير هذه الشريحة.}}",
+        "unsaved": "غير محفوظ",
+        "coderUnavailable": "بيئة Coder غير متاحة: {detail}",
+        "coderUnavailableDefault": "سيعدّل Abi عبر Forgejo حتى تعود Coder.",
+        "degraded": "{noun, select, document {أداء بيئة «المستندات» متدهور: {detail}} other {أداء بيئة «جداول البيانات» متدهور: {detail}}}",
+        "sidecarNotReadyDefault": "الـ sidecar غير جاهز؛ يلجأ Abi إلى Forgejo.",
+        "changeFailed": "تعذّر تطبيق التغيير ({status})"
       },
-      "iterations": {},
-      "stages": {},
-      "newTasks": {},
-      "priorities": {},
-      "labels": {},
-      "feed": {
-        "groups": {},
-        "kinds": {}
+      "myFiles": {
+        "unavailable": "«ملفاتي» غير متاحة.",
+        "tooLarge": "{noun, select, document {المستند أكبر من أن يُحفظ في «ملفاتي».} workbook {المصنّف أكبر من أن يُحفظ في «ملفاتي».} other {العرض التقديمي أكبر من أن يُحفظ في «ملفاتي».}}",
+        "copyFailed": "تعذّر النسخ إلى «ملفاتي»."
       }
     },
+    "templates": {
+      "untitledSection": "قسم بلا عنوان"
+    },
+    "menu": {
+      "menus": "قوائم المستندات",
+      "newDocument": "مستند جديد",
+      "duplicatePage": "تكرار الصفحة",
+      "deletePage": "حذف الصفحة",
+      "pageBreak": "فاصل صفحات",
+      "heading": "عنوان",
+      "paragraph": "فقرة",
+      "paragraphStyle": "نمط الفقرة"
+    },
+    "paragraphStyles": {
+      "normal": "نص عادي",
+      "title": "العنوان",
+      "subtitle": "العنوان الفرعي",
+      "heading1": "عنوان 1",
+      "heading2": "عنوان 2",
+      "heading3": "عنوان 3"
+    },
+    "layouts": {
+      "page-break": "فاصل صفحات",
+      "content": "المحتوى",
+      "cover": "الغلاف",
+      "section-divider": "قسم"
+    },
+    "outline": {
+      "label": "مخطط المستند",
+      "untitledHeading": "عنوان {number}"
+    },
+    "preview": {
+      "title": "معاينة المستندات",
+      "loading": "جارٍ تحميل المستند…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {تم نقل الصفحة} style {تم تطبيق نمط الفقرة} pageBreak {تم إدراج فاصل صفحات} heading {تم إدراج عنوان} paragraph {تم إدراج فقرة} duplicated {تم تكرار الصفحة} other {تم حذف الصفحة}} (⁦{index}/{count}⁩)",
+      "newHeading": "عنوان",
+      "deleteConfirm": "حذف الصفحة المحددة؟",
+      "newDocument": "مستند جديد",
+      "pageSize": "A4 · 210 × 297 mm",
+      "agentWriting": "يحدّث Abi المستند…"
+    },
+    "index": {
+      "badge": "{count, plural, zero {# مستند} one {مستند واحد} two {مستندان} few {# مستندات} many {# مستندًا} other {# مستند}}{archived, plural, =0 {} zero { · # مستند مؤرشف} one { · مستند واحد مؤرشف} two { · مستندان مؤرشفان} few { · # مستندات مؤرشفة} many { · # مستندًا مؤرشفًا} other { · # مستند مؤرشف}}",
+      "description": "مستندات مساحة العمل هذه",
+      "new": "مستند جديد",
+      "loading": "جارٍ تحميل المستندات…"
+    }
+  },
+  "sheets": {
+    "templates": {
+      "untitledTab": "ورقة بلا عنوان"
+    },
+    "menu": {
+      "menus": "قوائم جداول البيانات",
+      "newWorkbook": "مصنّف جديد",
+      "exportXlsx": "تصدير إلى Excel (XLSX)",
+      "spreadsheet": "جدول البيانات",
+      "duplicateTab": "تكرار الورقة",
+      "deleteTab": "حذف الورقة",
+      "newTab": "ورقة جديدة"
+    },
+    "tabStrip": {
+      "label": "الأوراق",
+      "untitledSheet": "الورقة {number}",
+      "tabLabel": "{label}، الورقة {number} من {total}",
+      "tab": "الورقة {number}"
+    },
+    "preview": {
+      "title": "معاينة جداول البيانات",
+      "loading": "جارٍ تحميل الأوراق…"
+    },
+    "grid": {
+      "nameInvalid": "يُرجى استخدام من 1 إلى 31 حرفًا دون : \\ / ? * [ ] ودون فاصلة عليا في البداية أو النهاية.",
+      "nameTaken": "توجد ورقة بهذا الاسم بالفعل.",
+      "formulaErrors": "{count, plural, zero {# خطأ في الصيغ. يُرجى تحديد صيغة لفحصها.} one {خطأ واحد في الصيغ. يُرجى تحديد صيغة لفحصها.} two {خطآن في الصيغ. يُرجى تحديد صيغة لفحصها.} few {# أخطاء في الصيغ. يُرجى تحديد صيغة لفحصها.} many {# خطأً في الصيغ. يُرجى تحديد صيغة لفحصها.} other {# خطأ في الصيغ. يُرجى تحديد صيغة لفحصها.}}",
+      "calculationUnavailable": "الحساب غير متاح؛ الصيغ محفوظة.",
+      "invalid": "لا يحتوي هذا المصنّف على بيانات جدول بيانات صالحة. يمكنك فتح «الكود» لفحصه أو مطالبة SheetsAgent بإصلاحه.",
+      "resizeColumn": "تغيير حجم العمود {column}",
+      "resizeRow": "تغيير حجم الصف {row}",
+      "deleteConfirm": "حذف الورقة «{name}»؟",
+      "tools": "أدوات جدول البيانات",
+      "undoHint": "تراجع (Ctrl/⌘ Z)",
+      "redo": "إعادة",
+      "redoHint": "إعادة (Ctrl/⌘ Shift Z)",
+      "sheetName": "اسم الورقة",
+      "renameSheet": "إعادة تسمية الورقة",
+      "duplicateSheet": "تكرار الورقة",
+      "deleteSheet": "حذف الورقة",
+      "showFormulas": "إظهار الصيغ",
+      "goToCell": "الانتقال إلى الخلية",
+      "badAddress": "يُرجى إدخال عنوان خلية مثل A1 أو AA25.",
+      "cellValue": "قيمة الخلية أو صيغتها",
+      "cellPlaceholder": "يُرجى إدخال قيمة أو صيغة، مثل =SUM(A1:A10)",
+      "pasteLimit": "يمكن لصق {count, number} خلية كحد أقصى في المرة الواحدة.",
+      "editCell": "تعديل {cell}",
+      "addSheet": "إضافة ورقة",
+      "sheets": "أوراق المصنّف",
+      "summary": "المجموع: {sum} · العدد: {count}"
+    },
+    "page": {
+      "mutation": "{action, select, moved {تم نقل الورقة} inserted {تم إدراج ورقة} duplicated {تم تكرار الورقة} other {تم حذف الورقة}} (⁦{index}/{count}⁩)",
+      "deleteConfirm": "حذف الورقة المحددة؟",
+      "saveBeforeExport": "يُرجى حفظ التغييرات قبل التصدير.",
+      "downloadedXlsx": "تم تنزيل مصنّف Excel مع الاحتفاظ بالصيغ",
+      "saveBeforeChange": "يُرجى حفظ التغييرات قبل تغيير الورقة.",
+      "createFailed": "تعذّر إنشاء المصنّف.",
+      "loading": "جارٍ تحميل المصنّف…",
+      "subtitle": "{count, plural, zero {# ورقة} one {ورقة واحدة} two {ورقتان} few {# أوراق} many {# ورقةً} other {# ورقة}} · تُحفظ التغييرات تلقائيًا",
+      "agentWriting": "يحدّث SheetsAgent المصنّف…"
+    },
+    "index": {
+      "badge": "{count, plural, zero {# مصنّف} one {مصنّف واحد} two {مصنّفان} few {# مصنّفات} many {# مصنّفًا} other {# مصنّف}}{archived, plural, =0 {} zero { · # مصنّف مؤرشف} one { · مصنّف واحد مؤرشف} two { · مصنّفان مؤرشفان} few { · # مصنّفات مؤرشفة} many { · # مصنّفًا مؤرشفًا} other { · # مصنّف مؤرشف}}",
+      "description": "مصنّفات مساحة العمل هذه",
+      "new": "مصنّف جديد",
+      "loading": "جارٍ تحميل جداول البيانات…",
+      "createFailed": "تعذّر إنشاء المصنّف.",
+      "opening": "جارٍ فتح Minimal Light…"
+    }
+  },
+  "slides": {
+    "templates": {
+      "untitledSlide": "شريحة بلا عنوان"
+    },
+    "menu": {
+      "menus": "قوائم العروض التقديمية",
+      "newPresentation": "عرض تقديمي جديد",
+      "exportPptx": "تصدير بتنسيق PPTX",
+      "duplicateSlide": "تكرار الشريحة",
+      "deleteSlide": "حذف الشريحة",
+      "newSlide": "شريحة جديدة",
+      "layouts": {
+        "content": "المحتوى",
+        "cover": "الغلاف",
+        "section-divider": "قسم"
+      }
+    },
+    "filmstrip": {
+      "label": "شريط الشرائح",
+      "untitledSlide": "الشريحة {number}"
+    },
+    "preview": {
+      "title": "معاينة العروض التقديمية",
+      "loading": "جارٍ تحميل الشرائح…"
+    },
+    "page": {
+      "mutation": "{action, select, moved {تم نقل الشريحة} inserted {تم إدراج شريحة} duplicated {تم تكرار الشريحة} other {تم حذف الشريحة}} (⁦{index}/{count}⁩)",
+      "deleteConfirm": "حذف الشريحة المحددة؟",
+      "newPresentation": "عرض تقديمي جديد",
+      "subtitle": "مصدر HTML · ملف PPTX إعادة بناء بدقة 1280x720 (أقرب تطابق)",
+      "agentWriting": "يحدّث Abi العرض التقديمي…",
+      "sidecarWarming": "جارٍ تشغيل الـ sidecar الخاص بالتحرير المباشر؛ تستخدم المعاينة HTML المحفوظ.",
+      "liveEditUnavailable": "التحرير المباشر للعروض التقديمية غير متاح: {detail}",
+      "liveEditUnavailableDefault": "لا تزال المعاينة تستخدم HTML المحفوظ.",
+      "liveEditDegraded": "أداء التحرير المباشر للعروض التقديمية متدهور: {detail}",
+      "liveEditDegradedDefault": "الـ sidecar غير جاهز؛ تستخدم المعاينة HTML المحفوظ."
+    },
+    "index": {
+      "badge": "{count, plural, zero {# عرض تقديمي} one {عرض تقديمي واحد} two {عرضان تقديميان} few {# عروض تقديمية} many {# عرضًا تقديميًا} other {# عرض تقديمي}}{archived, plural, =0 {} zero { · # عرض تقديمي مؤرشف} one { · عرض تقديمي واحد مؤرشف} two { · عرضان تقديميان مؤرشفان} few { · # عروض تقديمية مؤرشفة} many { · # عرضًا تقديميًا مؤرشفًا} other { · # عرض تقديمي مؤرشف}}",
+      "description": "العروض التقديمية في مساحة العمل هذه",
+      "new": "عرض تقديمي جديد",
+      "loading": "جارٍ تحميل العروض التقديمية…"
+    }
+  },
+  "tasks": {
+    "scopes": {
+      "current": "التكرار الحالي",
+      "last": "التكرار السابق",
+      "next": "التكرار التالي",
+      "inbox": "الوارد",
+      "backlog": "الأعمال المتراكمة"
+    },
+    "errors": {
+      "requestFailed": "فشل الطلب ({status})",
+      "generic": "حدث خطأ في «المهام». يُرجى إعادة المحاولة.",
+      "noWorkspace": "لم تُحدَّد مساحة عمل"
+    },
+    "viewTypes": {
+      "board": "لوحة كانبان",
+      "table": "جدول",
+      "gallery": "معرض",
+      "calendar": "تقويم"
+    },
+    "properties": {
+      "stage": "المرحلة",
+      "assignees": "المكلَّفون",
+      "priority": "الأولوية",
+      "labels": "التسميات",
+      "github_issue": "مشكلة GitHub",
+      "due_date": "تاريخ الاستحقاق",
+      "iteration": "التكرار",
+      "created_by": "أنشأها",
+      "created_at": "تاريخ الإنشاء",
+      "updated_by": "آخر تعديل بواسطة",
+      "updated_at": "آخر تعديل",
+      "title": "العنوان",
+      "content": "المحتوى",
+      "workspace": "مساحة العمل"
+    },
+    "page": {
+      "iterationWithScope": "{range} ({scope, select, last {السابق} next {التالي} other {الحالي}})",
+      "movedToScope": "تم نقل «{title}» إلى {scope, select, current {التكرار الحالي} last {التكرار السابق} next {التكرار التالي} inbox {الوارد} other {الأعمال المتراكمة}}.",
+      "nothingToCarryOver": "كل المهام مكتملة: لا يوجد ما يُنقل.",
+      "carriedOver": "تم نقل {count, plural, zero {# مهمة غير مكتملة} one {مهمة واحدة غير مكتملة} two {مهمتين غير مكتملتين} few {# مهام غير مكتملة} many {# مهمةً غير مكتملة} other {# مهمة غير مكتملة}} إلى {scope, select, current {التكرار الحالي} other {التكرار التالي}}.",
+      "openScope": "فتح {scope, select, current {التكرار الحالي} last {التكرار السابق} next {التكرار التالي} inbox {الوارد} other {الأعمال المتراكمة}}",
+      "deleteTitle": "حذف المهمة؟",
+      "deleteDescription": "ستُحذف «{title}» وتعليقاتها وسجلها للجميع. يمكن أرشفتها بدلًا من ذلك ليبقى استرجاعها ممكنًا.",
+      "removeCommentTitle": "إزالة التعليق؟",
+      "removeCommentDescription": "سيُزال «{comment}» وردوده للجميع.",
+      "filterChip": {
+        "title": "مُعيَّن من لوحة المعلومات «لوحة كانبان» في الشريط الجانبي: {names}",
+        "clear": {
+          "assignees": "إظهار كل المكلَّفين",
+          "priorities": "إظهار كل الأولويات",
+          "labels": "إظهار كل التسميات"
+        }
+      },
+      "empty": {
+        "noMatchTitle": "لا توجد مهام مطابقة",
+        "noTasksTitle": "لا توجد مهام بعد",
+        "noMatch": "يُرجى تغيير البحث أو عوامل التصفية لعرض مزيد من المهام.",
+        "noTasks": "{scope, select, inbox {تصل الطلبات الجديدة إلى هنا إلى أن يفرزها أحد.} backlog {يمكنك سحب مهمة إلى علامة التبويب «الأعمال المتراكمة» للاحتفاظ بها لوقت لاحق.} other {يمكنك إنشاء مهمة أو سحب مهمة إلى علامة التبويب هذه.}}"
+      },
+      "calendar": {
+        "createdDate": "تاريخ الإنشاء",
+        "dueDate": "تاريخ الاستحقاق"
+      }
+    },
+    "drawer": {
+      "ariaLabel": "المهمة {title}",
+      "removeChip": "إزالة {value}",
+      "reply": "رد",
+      "unassign": "إلغاء تعيين {name}",
+      "assign": "تعيين",
+      "noMembers": "لم يُعثر على أعضاء في مساحة العمل.",
+      "addLabel": "إضافة تسمية",
+      "contentPlaceholder": "السياق، معايير القبول، الروابط… يدعم Markdown.",
+      "createdBy": "أنشأها {name}",
+      "updatedBy": "آخر تعديل بواسطة {name}",
+      "archivedOn": "أُرشفت في {date}",
+      "commentsTab": "التعليقات ({count})",
+      "noComments": "لا توجد تعليقات بعد.",
+      "replyPlaceholder": "كتابة رد…",
+      "commentPlaceholder": "كتابة تعليق…",
+      "comment": "تعليق"
+    },
+    "create": {
+      "titlePlaceholder": "عنوان المهمة",
+      "submit": "إنشاء المهمة"
+    },
+    "iterationBar": {
+      "range": "{range} · {week}",
+      "notPlanned": "لم يُخطَّط بعد: {when, select, ended {انتهى} other {يبدأ}} نحو {day}",
+      "descriptions": {
+        "inbox": "طلبات جديدة في انتظار الفرز. يمكن سحب أي منها إلى تكرار أو إلى الأعمال المتراكمة.",
+        "backlog": "مهام مفروزة لم تُجدوَل في تكرار بعد."
+      },
+      "carryOverTitle": "نقل كل مهمة غير مكتملة إلى التكرار التالي",
+      "carryOver": "نقل غير المكتمل إلى التالي",
+      "hideArchived": "إخفاء المؤرشفة",
+      "showArchived": "إظهار المؤرشفة"
+    },
+    "menu": {
+      "label": "قوائم المهام",
+      "settings": "الإعدادات…"
+    },
+    "tabs": {
+      "dragToReorder": "السحب لإعادة ترتيب علامات التبويب",
+      "changeLayout": "تغيير التخطيط"
+    },
+    "githubIssue": {
+      "open": "فتح {ref} على GitHub",
+      "invalid": "يُرجى لصق رابط مشكلة: {example}"
+    },
+    "markdown": {
+      "placeholder": "يمكنك كتابة أي شيء أو استخدام Markdown…",
+      "syntaxHint": "Markdown: # عنوان · **غامق** · *مائل* · - قائمة · - [ ] مهمة · `code` · [رابط](url)"
+    },
+    "settings": {
+      "title": "إعدادات المهام",
+      "subtitle": "التكرارات والمراحل والأولويات والتسميات وموجز النشاط لمهام مساحة العمل هذه",
+      "readOnly": "يقتصر تغيير هذه الإعدادات على مالكي مساحة العمل ومسؤوليها.",
+      "back": "العودة إلى المهام",
+      "moveUp": "نقل لأعلى",
+      "moveDown": "نقل لأسفل",
+      "required": "{name} مطلوب",
+      "colors": {
+        "label": "اللون",
+        "current": "اللون: {color}",
+        "names": {
+          "slate": "رمادي أردوازي",
+          "blue": "أزرق",
+          "amber": "كهرماني",
+          "purple": "أرجواني",
+          "cyan": "سماوي",
+          "green": "أخضر",
+          "red": "أحمر",
+          "orange": "برتقالي",
+          "yellow": "أصفر",
+          "pink": "وردي"
+        }
+      },
+      "iterations": {
+        "title": "التكرارات",
+        "description": "يسري التغيير من نهاية التكرار الحالي؛ وتحتفظ التكرارات الموجودة بتواريخها.",
+        "length": "المدة",
+        "weeks": "{count, plural, zero {# أسبوع} one {أسبوع واحد} two {أسبوعان} few {# أسابيع} many {# أسبوعًا} other {# أسبوع}}",
+        "startsOn": "يبدأ في"
+      },
+      "stages": {
+        "title": "المراحل",
+        "description": "المراحل بالترتيب، وتظهر أعمدةً في تخطيط «لوحة كانبان». «الوارد» (الفرز) و«مكتمل» إلزاميتان؛ ويمكن إضافة مراحل أخرى بينهما. لا يمكن إزالة مرحلة لا تزال مهام تستخدمها.",
+        "newName": "مرحلة جديدة",
+        "nameLabel": "اسم المرحلة",
+        "remove": "إزالة المرحلة",
+        "add": "إضافة مرحلة"
+      },
+      "newTasks": {
+        "title": "المهام الجديدة",
+        "description": "مرحلة المهمة المُنشأة في تكرار، أو المنقولة من «الوارد». يُرجى حفظ المراحل الجديدة قبل اختيارها.",
+        "startsIn": "تبدأ في"
+      },
+      "priorities": {
+        "title": "الأولويات",
+        "description": "الأكثر إلحاحًا أولًا: يتبع الفرز والتجميع حسب الأولوية هذا الترتيب. لا يمكن إزالة أولوية لا تزال مهام تستخدمها.",
+        "newName": "أولوية جديدة",
+        "nameLabel": "اسم الأولوية",
+        "remove": "إزالة الأولوية",
+        "add": "إضافة أولوية"
+      },
+      "labels": {
+        "title": "التسميات المقترحة",
+        "description": "تُقترح عند إضافة تسمية إلى مهمة؛ ويظل من الممكن كتابة أي تسمية أخرى.",
+        "remove": "إزالة {label}",
+        "placeholder": "إضافة تسمية، ثم Enter"
+      },
+      "feed": {
+        "title": "موجز النشاط",
+        "description": "أحدث أحداث المهام في مساحة العمل، من الأحدث إلى الأقدم، في الشريط الجانبي لـ«المهام». عند إيقافه، يعرض الشريط الجانبي المهام بدلًا من ذلك.",
+        "show": "الإظهار في الشريط الجانبي",
+        "on": "مفعّل",
+        "limit": "الأحداث المعروضة",
+        "groups": {
+          "tasks": "المهام",
+          "changes": "التغييرات",
+          "comments": "التعليقات"
+        },
+        "kinds": {
+          "created": "إنشاء مهمة",
+          "title": "إعادة تسمية",
+          "content": "تعديل الوصف",
+          "stage": "تغيير المرحلة",
+          "assignees": "تغيير المكلَّفين",
+          "priority": "تغيير الأولوية",
+          "due_date": "تغيير تاريخ الاستحقاق",
+          "labels": "تغيير التسميات",
+          "github_issue": "ربط مشكلة GitHub أو إلغاء ربطها",
+          "iteration": "النقل إلى تكرار آخر",
+          "archived": "الأرشفة أو الاستعادة",
+          "deleted": "حذف مهمة",
+          "comment_added": "إضافة تعليق",
+          "comment_replied": "الرد على تعليق",
+          "comment_removed": "إزالة تعليق"
+        }
+      },
+      "save": "حفظ الإعدادات"
+    },
     "events": {
-      "summary": {}
+      "summary": {
+        "created": "{mode, select, feed {أنشأ {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {أنشأ المهمة}}",
+        "renamed": "أعاد تسمية «{from}» إلى «{to}»",
+        "content": "{mode, select, feed {عدّل وصف {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {عدّل الوصف}}",
+        "stage": "{mode, select, feed {نقل {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} من {from} إلى {to}} other {نقلها من {from} إلى {to}}}",
+        "assigned": "{mode, select, feed {كلّف {added} بـ{titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {كلّف {added} بالمهمة}}",
+        "unassigned": "{mode, select, feed {ألغى تكليف {removed} بـ{titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {ألغى تكليف {removed} بالمهمة}}",
+        "reassigned": "{mode, select, feed {كلّف {added} بـ{titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} وألغى تكليف {removed} بـ{titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {كلّف {added} بالمهمة وألغى تكليف {removed} بها}}",
+        "assigneesChanged": "غيّر المكلَّفين{mode, select, feed { في {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "prioritySet": "{mode, select, feed {عيّن أولوية {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} على {priority}} other {عيّن الأولوية على {priority}}}",
+        "priorityRemoved": "أزال الأولوية{mode, select, feed { من {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "dueDateSet": "{mode, select, feed {عيّن تاريخ استحقاق {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} على {date}} other {عيّن تاريخ الاستحقاق على {date}}}",
+        "dueDateCleared": "أزال تاريخ الاستحقاق{mode, select, feed { من {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "labelsAdded": "أضاف {count, plural, zero {التسميات} one {التسمية} two {التسميتين} few {التسميات} many {التسميات} other {التسميات}} {added}{mode, select, feed { إلى {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "labelsRemoved": "أزال {count, plural, zero {التسميات} one {التسمية} two {التسميتين} few {التسميات} many {التسميات} other {التسميات}} {removed}{mode, select, feed { من {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "labelsAddedRemoved": "أضاف {addedCount, plural, zero {التسميات} one {التسمية} two {التسميتين} few {التسميات} many {التسميات} other {التسميات}} {added} وأزال {removedCount, plural, zero {التسميات} one {التسمية} two {التسميتين} few {التسميات} many {التسميات} other {التسميات}} {removed}{mode, select, feed { في {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "labelsChanged": "غيّر التسميات{mode, select, feed { في {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "githubLinked": "{mode, select, feed {ربط {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} بمشكلة GitHub {issue}} other {ربطها بمشكلة GitHub {issue}}}",
+        "githubUnlinked": "{mode, select, feed {ألغى ربط مشكلة GitHub {issue} بـ{titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {ألغى ربط مشكلة GitHub {issue}}}",
+        "iteration": "{mode, select, feed {نقل {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} إلى {iteration}} other {نقلها إلى {iteration}}}",
+        "backlog": "{mode, select, feed {نقل {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}} إلى الأعمال المتراكمة} other {نقلها إلى الأعمال المتراكمة}}",
+        "archived": "{mode, select, feed {أرشف {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {أرشف المهمة}}",
+        "restored": "{mode, select, feed {استعاد {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {استعاد المهمة}}",
+        "deleted": "{mode, select, feed {حذف {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {حذف المهمة}}",
+        "commented": "علّق{mode, select, feed { على {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}{quoted, select, yes {: «{comment}»} other {}}",
+        "replied": "ردّ{replyTo, select, yes { على {member}} other {}}{mode, select, feed { في {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}{quoted, select, yes {: «{comment}»} other {}}",
+        "commentRemoved": "أزال {whose, select, own {تعليقه} member {تعليق {member}} other {تعليقًا}}{mode, select, feed { من {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}",
+        "changed": "غيّر {field}{mode, select, feed { في {titled, select, no {«مهمة بلا عنوان»} other {«{task}»}}} other {}}"
+      }
     }
   },
   "apps": {
-    "properties": {},
-    "sources": {},
-    "viewTypes": {},
-    "facets": {},
-    "errors": {},
-    "page": {},
-    "menu": {},
-    "newApp": {},
-    "embed": {
-      "editMenu": {}
+    "count": "{count, plural, zero {# تطبيق} one {تطبيق واحد} two {تطبيقان} few {# تطبيقات} many {# تطبيقًا} other {# تطبيق}}",
+    "properties": {
+      "name": "الاسم",
+      "description": "الوصف",
+      "category": "الفئة",
+      "module": "الوحدة",
+      "source": "المصدر",
+      "tier": "المستوى",
+      "maintainer": "المشرف على الصيانة",
+      "author": "المؤلف",
+      "version": "الإصدار",
+      "license": "الترخيص",
+      "keywords": "الكلمات المفتاحية",
+      "url": "URL"
     },
-    "empty": {},
-    "projects": {},
+    "sources": {
+      "module": "تطبيق وحدة",
+      "external": "خارجي"
+    },
+    "viewTypes": {
+      "gallery": "معرض",
+      "table": "جدول",
+      "list": "قائمة",
+      "board": "لوحة كانبان"
+    },
+    "facets": {
+      "appCount": "{count, plural, zero {# تطبيق} one {تطبيق واحد} two {تطبيقان} few {# تطبيقات} many {# تطبيقًا} other {# تطبيق}}",
+      "external": "الخارجية"
+    },
+    "errors": {
+      "requestFailed": "فشل الطلب ({status})",
+      "generic": "حدث خطأ في «التطبيقات». يُرجى إعادة المحاولة."
+    },
+    "page": {
+      "subtitle": "التطبيقات المثبّتة والمهيّأة",
+      "loading": "جارٍ تحميل التطبيقات...",
+      "loadFailed": "فشل التحميل: {error}"
+    },
+    "menu": {
+      "label": "قوائم التطبيقات",
+      "newApp": "تطبيق جديد",
+      "edit": "تحرير"
+    },
+    "newApp": {
+      "title": "تطبيق جديد",
+      "description": "تطبيق ثابت (HTML وCSS وJavaScript) يُبنى بمساعدة وكيل «التطبيقات».",
+      "placeholder": "اسم التطبيق"
+    },
+    "embed": {
+      "remoteGrantHttp": "remote-grant HTTP {status}",
+      "accessTokenHttp": "access-token HTTP {status}",
+      "openFailed": "تعذّر فتح التطبيق",
+      "tokenFailed": "تعذّر إنشاء رمز التطبيق",
+      "editMenu": {
+        "editCopy": "تعديل نسخة من {name} في محرّر التطبيقات",
+        "external": "{name} تطبيق خارجي — لا يوجد مصدر لتعديله",
+        "projects": "مشاريع التطبيقات",
+        "openProject": "فتح {name} في محرّر التطبيقات"
+      },
+      "editUnavailable": "تعديل التطبيقات غير متاح مؤقتًا",
+      "hideDetails": "إخفاء التفاصيل",
+      "showDetails": "إظهار التفاصيل",
+      "errorTitle": "تعذّر فتح التطبيق",
+      "blockedTitle": "التضمين محظور",
+      "blocked": "عطّل هذا الموقع التضمين عبر <code>{header}</code>. يمكن فتحه في علامة تبويب جديدة بدلًا من ذلك.",
+      "open": "فتح {name}",
+      "preparing": "جارٍ تجهيز جلسة آمنة للتطبيق…"
+    },
+    "empty": {
+      "noMatch": "لا توجد تطبيقات تطابق هذا العرض. يُرجى تعديل البحث أو عوامل التصفية.",
+      "noAppsTitle": "لا توجد تطبيقات مثبّتة بعد",
+      "noApps": "يمكنك تثبيت وحدات من «السوق» لتظهر تطبيقاتها هنا."
+    },
+    "projects": {
+      "title": "مشاريع التطبيقات",
+      "submitted": "أُرسل · {branch}",
+      "copyOf": "نسخة من {app}",
+      "builtInNexus": "مُنشأ في Nexus",
+      "unsaved": "تغييرات غير محفوظة"
+    },
     "editor": {
-      "actions": {},
-      "status": {},
-      "newFile": {},
-      "discard": {},
-      "submit": {},
-      "files": {},
+      "app": "التطبيق",
+      "appProject": "مشروع التطبيق",
+      "backToApps": "العودة إلى التطبيقات",
+      "loading": "جارٍ تحميل التطبيق…",
+      "unsaved": "غير محفوظ",
+      "agentWriting": "يعدّل وكيل «التطبيقات» هذا التطبيق…",
+      "externalSite": "هذا التطبيق منشور كموقع مستقل. تعرض المعاينة ملفاته الثابتة؛ ولا تعمل هنا وظائف الخادم ولا تسجيل الدخول.",
+      "externalSiteAt": "هذا التطبيق منشور كموقع مستقل ({url}). تعرض المعاينة ملفاته الثابتة؛ ولا تعمل هنا وظائف الخادم ولا تسجيل الدخول.",
+      "submitted": "أُرسل للمراجعة باسم <link>{branch}</link>.",
+      "submittedTo": "أُرسل للمراجعة باسم <link>{branch}</link> ← {target}.",
+      "noFileOpen": "لا يوجد ملف مفتوح",
+      "noProblems": "لم يُعثر على مشكلات.",
+      "pickFile": "يُرجى اختيار ملف من قائمة الملفات.",
+      "opening": "جارٍ فتح {path}…",
+      "binary": "ملف ثنائي ({size}): لا يمكن تعديله هنا.",
+      "previewErrorsHint": "يرى وكيل «التطبيقات» هذه الأخطاء: يمكنك أن تطلب منه إصلاحها.",
+      "previewUnavailable": "المعاينة غير متاحة: {reason}",
+      "deleteFile": "حذف {path}؟",
+      "actions": {
+        "saveTitle": "حفظ (⌘S): commit واحد بكل التغييرات",
+        "check": "فحص",
+        "history": "السجل"
+      },
+      "status": {
+        "agentUpdated": "حدّثه وكيل «التطبيقات»",
+        "saved": "تم حفظ {sha}",
+        "nothingToSave": "لا يوجد ما يُحفظ",
+        "discarded": "تم تجاهل التغييرات",
+        "submitted": "أُرسل باسم {branch}"
+      },
+      "newFile": {
+        "title": "ملف جديد",
+        "description": "المسار داخل التطبيق، مثل js/chart.js أو pages/about.html"
+      },
+      "discard": {
+        "title": "تجاهل التغييرات غير المحفوظة؟",
+        "description": "يعود التطبيق إلى آخر نسخة محفوظة منه، لكل أعضاء مساحة العمل.",
+        "confirm": "تجاهل"
+      },
+      "submit": {
+        "newTitle": "الإرسال إلى المستودع المصدر",
+        "newDescription": "الوحدة التي ستضم هذا التطبيق الجديد ({modules}).",
+        "title": "إرسال {title} للمراجعة؟",
+        "description": "يحفظ التغييرات، ثم ينشئ فرعًا في {repo} يحتوي على التغييرات على {path}. لا يُنشر شيء حتى يدمجه الفريق التقني.",
+        "notConfigured": "الإرسال إلى المستودع المصدر غير مهيّأ على هذه المنصة",
+        "branchFor": "فتح فرع مراجعة في {repo} لـ {path}",
+        "branch": "فتح فرع مراجعة في {repo}"
+      },
+      "files": {
+        "newFile": "ملف جديد",
+        "delete": "حذف {path}",
+        "unsaved": "غير محفوظ"
+      },
       "preview": {
-        "devices": {}
+        "devices": {
+          "desktop": "عرض سطح المكتب",
+          "tablet": "عرض الجهاز اللوحي",
+          "phone": "عرض الهاتف"
+        },
+        "reload": "إعادة تحميل المعاينة",
+        "openInNewTab": "فتح المعاينة في علامة تبويب جديدة",
+        "preparing": "جارٍ تجهيز المعاينة…",
+        "frameTitle": "معاينة {title}"
       }
     }
   },
   "marketplace": {
-    "page": {},
-    "types": {},
-    "status": {},
-    "categories": {},
+    "page": {
+      "subtitle": "الوكلاء والتطبيقات والأدوات والأنطولوجيات ومهام سير العمل وخطوط المعالجة",
+      "searchPlaceholder": "البحث في السوق…",
+      "loading": "جارٍ تحميل السوق…",
+      "loadFailed": "فشل التحميل: {error}",
+      "noMatch": "لا توجد نتائج مطابقة للبحث."
+    },
+    "types": {
+      "all": "الكل",
+      "agents": "الوكلاء",
+      "applications": "التطبيقات",
+      "tools": "الأدوات",
+      "ontologies": "الأنطولوجيات",
+      "workflows": "مهام سير العمل",
+      "pipelines": "خطوط المعالجة"
+    },
+    "status": {
+      "all": "جميع الحالات",
+      "installed": "مثبّتة",
+      "available": "متاحة",
+      "coming-soon": "قريبًا"
+    },
+    "categories": {
+      "core": "الأساسية",
+      "ai": "الذكاء الاصطناعي",
+      "application": "تطبيق",
+      "domain": "مجال"
+    },
     "pricing": {
-      "tags": {},
-      "cta": {}
+      "perMonth": "{amount} شهريًا",
+      "aboutPerMonth": "نحو {amount} شهريًا",
+      "underPerMonth": "أقل من {amount} شهريًا",
+      "tags": {
+        "installed": "مثبّت",
+        "community": "المجتمع",
+        "comingSoon": "قريبًا",
+        "free": "مجاني"
+      },
+      "cta": {
+        "installed": "مثبّت",
+        "subscribe": "اشتراك",
+        "earlyAccess": "وصول مبكر",
+        "install": "تثبيت",
+        "open": "فتح",
+        "comingSoon": "قريبًا"
+      }
     },
     "tco": {
-      "columns": {},
-      "covers": {}
+      "title": "تفاصيل التكلفة",
+      "enterprise": "المؤسسات",
+      "maintenance": "رسوم الصيانة",
+      "maintenanceHint": "رسوم ثابتة تُدفع إلى Naas، وتغطي صيانة الوكيل أيًّا كان حجم الاستخدام.",
+      "llmCost": "تكلفة رموز LLM",
+      "variesWithUsage": "تختلف حسب الاستخدام",
+      "paidToModelProvider": "تُدفع مباشرةً إلى موفّر {model}، ولا تدخل ضمن رسوم الصيانة.",
+      "paidToProvider": "تُدفع مباشرةً إلى موفّر النموذج، ولا تدخل ضمن رسوم الصيانة.",
+      "columns": {
+        "queries": "الاستعلامات شهريًا",
+        "llmCost": "تكلفة LLM",
+        "tco": "التكلفة الإجمالية"
+      },
+      "notAvailable": "غير متاح",
+      "formula": "التكلفة الإجمالية = {maintenance} للصيانة + رموز LLM التي يفوترها موفّر النموذج.",
+      "formulaEarlyAccess": "التكلفة الإجمالية = {maintenance} للصيانة (سعر الوصول المبكر، والسعر القياسي {standard}) + رموز LLM التي يفوترها موفّر النموذج.",
+      "coversTitle": "ما يغطيه اشتراك الخبرة",
+      "covers": {
+        "engineer": "مهندس ذكاء اصطناعي مخصّص يحسّن باستمرار المعرفة المتخصصة وموجّهات النظام",
+        "migration": "ترحيل النموذج عند إيقاف نموذج LLM الأساسي أو تحديثه أو تغيير سعره",
+        "regulatory": "متابعة اللوائح والمعايير، مع تحديث الموجّهات عند تغيّر القواعد",
+        "integrations": "تحديث تكاملات الأدوات وواجهات API مع تطوّر خدمات الجهات الخارجية",
+        "ontology": "إبقاء روابط الأنطولوجيا والرسم البياني المعرفي محدّثة",
+        "regression": "اختبارات الانحدار بعد كل تغيير في النموذج أو المنصة"
+      },
+      "retainerNote": "ليس ترخيصًا ولا اشتراك SaaS، بل اشتراك للخبير الذي يُبقي هذا الوكيل جاهزًا للإنتاج. الوكيل نفسه مرخّص بموجب MIT ويمكنك تفريعه.",
+      "communityNote": "مستوى المجتمع: مرخّص بموجب MIT، باستضافة ذاتية وصيانة ذاتية. تكاليف LLM هي النفقة الوحيدة."
     },
     "artifacts": {
-      "docs": {},
-      "slides": {},
-      "sheets": {},
-      "board": {},
-      "calendar": {},
-      "ontologies-community": {},
-      "workflows-templates": {},
-      "pipelines-blueprints": {}
+      "docs": {
+        "name": "المستندات",
+        "description": "محرّر نصوص منسّقة للتوثيق والملاحظات وأدلة التشغيل، بمساعدة وكيل."
+      },
+      "slides": {
+        "name": "العروض التقديمية",
+        "description": "إنشاء عروض تقديمية وروايتها انطلاقًا من الرسم البياني المعرفي."
+      },
+      "sheets": {
+        "name": "جداول البيانات",
+        "description": "مصنّفات HTML في git، مع تصدير XLSX بنقرة واحدة وإدارة إصدارات مماثلة للعروض التقديمية."
+      },
+      "board": {
+        "name": "لوحة كانبان",
+        "description": "لوحات كانبان ولوحات بيضاء لإدارة المهام وسير العمل المرئي."
+      },
+      "calendar": {
+        "name": "التقويم",
+        "description": "إدارة الجداول الزمنية والمواعيد بالتزامن مع الوكلاء."
+      },
+      "ontologies-community": {
+        "name": "أنطولوجيات المجتمع",
+        "description": "تصفّح وحدات الأنطولوجيا المشتركة التي يساهم بها مجتمع ABI وتثبيتها."
+      },
+      "workflows-templates": {
+        "name": "قوالب سير العمل",
+        "description": "مهام سير عمل للوكلاء متعددة الخطوات وقابلة لإعادة الاستخدام، للعمليات التجارية وعمليات البيانات الشائعة."
+      },
+      "pipelines-blueprints": {
+        "name": "مخططات خطوط المعالجة",
+        "description": "خطوط معالجة جاهزة لاستيعاب البيانات وتحويلها، تنتظر الإعداد فقط."
+      }
     },
-    "idCard": {}
+    "idCard": {
+      "title": "بطاقة تعريف الوكيل",
+      "installed": "مثبّت",
+      "notFunctional": "غير جاهز للعمل بعد",
+      "systemPrompt": "موجّه النظام",
+      "module": "الوحدة",
+      "openInApps": "فتح في التطبيقات"
+    }
   },
-  "orchestrations": {},
+  "orchestrations": {
+    "loading": "جارٍ تحميل عمليات الأتمتة…",
+    "description": "وظائف وحدات مساحة العمل هذه ومهام سير عملها: جداولها الزمنية وعمليات تشغيلها وإخفاقاتها"
+  },
   "verticals": {
+    "subtitle": "تطبيقات مقيّدة مبنية على الكود والوكلاء والمراجعة",
     "items": {
-      "data-pipeline": {},
-      "ontology-editor": {}
+      "data-pipeline": {
+        "title": "منشئ خطوط معالجة البيانات",
+        "description": "كتابة خطوط معالجة البيانات لوحدة ما ومراجعتها دون فتح بيئة التطوير الكاملة: محرّر مدمج ومحدود النطاق، ووكيل متمرّس في خطوط المعالجة."
+      },
+      "ontology-editor": {
+        "title": "محرّر الأنطولوجيا",
+        "description": "تعديل أنطولوجيا وحدة ما بمساعدة مساعد يفهم الرسم البياني المعرفي، ثم اقتراح التعديل للمراجعة."
+      }
     },
-    "agent": {}
+    "select": "يُرجى اختيار تطبيق متخصص.",
+    "module": "الوحدة: <code>{module}</code>",
+    "openEditor": "فتح المحرّر",
+    "review": "مراجعة التغييرات",
+    "about": "هذا العرض بسيط عن قصد: يجمع التطبيق المتخصص المكوّنات الأساسية نفسها التي تستخدمها بيئة التطوير الكاملة، محصورةً في وحدة واحدة، فلا يرى المستخدم غير التقني إلا ما يحتاج إليه. وتتواصل لوحة الوكيل على الجانب مع وكيل هذا التطبيق عبر طبقة متوافقة مع OpenAI.",
+    "agent": {
+      "title": "الوكيل · {agent}",
+      "empty": "للبدء، يمكنك طرح سؤال على الوكيل.",
+      "placeholder": "مراسلة الوكيل",
+      "send": "إرسال",
+      "noResponse": "(لا يوجد رد)",
+      "error": "خطأ: {error}"
+    }
   },
   "help": {
-    "notAvailable": {}
+    "subtitle": "الحصول على الدعم والوثائق",
+    "title": "هل من مساعدة؟",
+    "lead": "يُرجى اختيار أحد الخيارات أدناه للحصول على الدعم",
+    "support": "الاتصال بالدعم",
+    "docs": "قراءة الوثائق",
+    "notAvailable": {
+      "title": "الميزة غير متاحة",
+      "reason": "لا يمنح دورك في مساحة العمل حق الوصول إلى {section} بعد.",
+      "reasonUnknown": "لا يمنح دورك في مساحة العمل حق الوصول إلى هذا القسم بعد.",
+      "back": "الانتقال إلى قسم متاح"
+    }
   },
   "graph": {
     "explore": {
