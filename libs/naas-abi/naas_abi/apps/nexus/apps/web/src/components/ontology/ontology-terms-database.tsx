@@ -153,7 +153,7 @@ export function OntologyTermsDatabase({ workspaceId, kind, records, emptyLabel, 
       count={count} countLabel={n => t('count', { noun, count: n })}
       defaultFilterProperty={kind === 'all' ? 'type' : kind === 'restriction' ? 'property' : 'definition'}
       groupedTypes={[]} drawnTypes={network || catalog ? [] : DRAWN_TYPES} annotatedTypes={network ? ['network'] : []} iconOnly singleRow flush
-      afterViews={network && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
+      afterViews={network && <div className="ms-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
         <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>{tc('zone')}</button>
         <button type="button" className="ontology-quick-filter" aria-pressed={restrictionsOn} onClick={() => setRestrictionsOn((on) => !on)}>{tc('restrictions')}</button>
         <button type="button" className="ontology-quick-filter" aria-pressed={objectPropertiesOn} onClick={() => setObjectPropertiesOn((on) => !on)}>{t('objectProperties')}</button>

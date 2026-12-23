@@ -144,6 +144,8 @@ function Search() {
             <input
               type="search"
               value={input}
+              // What one types follows its own text (D5); empty, the placeholder follows the page.
+              dir={input ? 'auto' : undefined}
               autoFocus
               onChange={(e) => { typing.current = true; setInput(e.target.value); }}
               placeholder={placeholder}
@@ -187,7 +189,7 @@ function Search() {
               )}
               {canEdit && (
                 <Link href={`/workspace/${encodeURIComponent(workspaceId)}/settings/search${topic ? `?topic=${encodeURIComponent(topic.id)}` : ''}`}
-                  className="ml-auto inline-flex flex-shrink-0 items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+                  className="ms-auto inline-flex flex-shrink-0 items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
                   <Settings2 size={14} /> {t('topics')}
                 </Link>
               )}

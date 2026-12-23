@@ -172,7 +172,7 @@ function ClassPicker({
           disabled && 'cursor-not-allowed opacity-50',
         )}
       >
-        <span className={cn('truncate text-left', !selectedClass && 'text-muted-foreground')}>
+        <span className={cn('truncate text-start', !selectedClass && 'text-muted-foreground')}>
           {selectedClass ? t('classOption', { label: selectedClass.label, count: selectedClass.count }) : t('selectClass')}
         </span>
         <ChevronDown size={16} className={cn('shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
@@ -206,7 +206,7 @@ function ClassPicker({
               <button
                 type="button"
                 onClick={() => handlePick('')}
-                className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
               >
                 <span className="text-muted-foreground">{t('clearSelection')}</span>
                 {!value && <Check size={14} className="text-muted-foreground" />}
@@ -219,11 +219,11 @@ function ClassPicker({
                     type="button"
                     onClick={() => handlePick(cls.uri)}
                     title={cls.uri}
-                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
                   >
                     <span className="truncate">
                       {cls.label}
-                      <span className="ml-1 text-muted-foreground">({cls.count})</span>
+                      <span className="ms-1 text-muted-foreground">({cls.count})</span>
                     </span>
                     {isSelected && <Check size={14} className="shrink-0 text-muted-foreground" />}
                   </button>
@@ -614,7 +614,7 @@ export default function CreateIndividualPage() {
               <div>
                 <label className="mb-2 block text-sm font-medium">
                   {tc('class')}
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  <span className="ms-2 text-xs font-normal text-muted-foreground">
                     {t('classAggregated')}
                   </span>
                 </label>
@@ -701,7 +701,7 @@ export default function CreateIndividualPage() {
                         <div key={prop.uri}>
                           <label className="mb-1.5 block text-sm font-medium">
                             {prop.label}
-                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            <span className="ms-2 text-xs font-normal text-muted-foreground">
                               {prop.kind}
                             </span>
                           </label>
@@ -733,7 +733,7 @@ export default function CreateIndividualPage() {
                       type="button"
                       disabled={objectPropertiesLoading || objectProperties.length === 0}
                       onClick={addRelationRow}
-                      className="ml-auto flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      className="ms-auto flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                       title={
                         objectProperties.length === 0
                           ? t('noObjectPropertiesTitle')

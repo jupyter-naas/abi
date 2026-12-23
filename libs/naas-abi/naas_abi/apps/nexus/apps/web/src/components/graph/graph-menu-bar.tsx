@@ -119,7 +119,7 @@ export function GraphMenuBar() {
         label={t('menusLabel')}
         title={t('title')}
         className="flex-wrap"
-        trailing={error ? <span role="alert" className="ml-2 text-xs text-destructive">{t('failed', { action: error })}</span> : null}
+        trailing={error ? <span role="alert" className="ms-2 text-xs text-destructive">{t('failed', { action: error })}</span> : null}
       >
         <Menu label={tc('file')} items={fileItems} />
         <Menu label={t('view.label')} items={viewMenu} />

@@ -43,7 +43,7 @@ function HitRow({ workspaceId, hit, compact, query }: { workspaceId: string; hit
       </div>
     </>
   );
-  const row = cn('flex w-full gap-3 rounded-lg border bg-card text-left transition-colors', compact ? 'p-2' : 'p-3',
+  const row = cn('flex w-full gap-3 rounded-lg border bg-card text-start transition-colors', compact ? 'p-2' : 'p-3',
     hit.action && 'hover:border-workspace-accent');
 
   const action = hit.action;
