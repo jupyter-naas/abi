@@ -4,9 +4,9 @@ import { localeDirection } from '../apps/web/src/i18n/direction';
 import { firstWorkspace } from './sign-in';
 
 /**
- * Right-to-left captures (#2241), run by playwright.rtl.config.ts: each screen in English and in the
- * mirrored pseudo-language (`ar-XB`: the English texts, right to left), at a computer's and a phone's
- * size. Each one checks `<html dir>` and is compared with the former run's capture, so a change shows
+ * Right-to-left captures (#2241), run by playwright.rtl.config.ts: each screen in English,
+ * French, Arabic and the mirrored pseudo-language (`ar-XB`: the English texts, right to left), at a
+ * computer's, a tablet's and a phone's size. Each one checks `<html dir>` and is compared with the former run's capture, so a change shows
  * what moved: in English nothing should (D7), mirrored what the area fixed. Read-only: the pages are
  * only opened. An area adds its screens to ROUTES.
  *
@@ -17,6 +17,7 @@ import { firstWorkspace } from './sign-in';
 type Route = {
   name: string;
   path: (workspace: string, organization: string) => string;
+  /** Not on a phone, where the screen has no such control. */
   desktopOnly?: boolean;
   /** Captured without a session, as a visitor sees it. */
   signedOut?: boolean;
@@ -27,7 +28,7 @@ type Route = {
 const openFirstColumnFilter = (page: Page) => page.locator('[data-filter-trigger]').first().click();
 
 const ROUTES: Route[] = [
-  { name: 'theme', path: () => '/settings/theme', desktopOnly: true },
+  { name: 'theme', path: () => '/settings/theme' },
   { name: 'home', path: (w) => `/workspace/${w}/home` },
   { name: 'chat', path: (w) => `/workspace/${w}/chat` },
   // A thread with a code block: NEXUS_E2E_CONVERSATION names one of the workspace's conversations.
@@ -42,37 +43,37 @@ const ROUTES: Route[] = [
   { name: 'tasks', path: (w) => `/workspace/${w}/tasks` },
   { name: 'apps', path: (w) => `/workspace/${w}/apps` },
   { name: 'marketplace', path: (w) => `/workspace/${w}/marketplace` },
-  { name: 'orchestrations', path: (w) => `/workspace/${w}/orchestrations`, desktopOnly: true },
+  { name: 'orchestrations', path: (w) => `/workspace/${w}/orchestrations` },
   { name: 'account', path: () => '/account/profile' },
-  { name: 'account-api-keys', path: () => '/account/api-keys', desktopOnly: true },
-  { name: 'account-appearance', path: () => '/account/appearance', desktopOnly: true },
+  { name: 'account-api-keys', path: () => '/account/api-keys' },
+  { name: 'account-appearance', path: () => '/account/appearance' },
   { name: 'login', path: () => '/auth/login', signedOut: true },
-  { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+  { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general` },
   // System, Activity and Analytics (#2249)
-  { name: 'system', path: () => '/settings/system', desktopOnly: true },
-  { name: 'system-traces', path: () => '/settings/system/traces', desktopOnly: true },
-  { name: 'system-orchestrations', path: () => '/settings/system/orchestrations', desktopOnly: true },
-  { name: 'data-graph', path: () => '/settings/data/knowledge-graph', desktopOnly: true },
-  { name: 'data-objects', path: () => '/settings/data/object-storage', desktopOnly: true },
-  { name: 'data-documents', path: () => '/settings/data/documents', desktopOnly: true },
-  { name: 'analytics', path: () => '/settings/analytics', desktopOnly: true },
-  { name: 'activity-log', path: () => '/settings/activity/log', desktopOnly: true },
-  { name: 'activity-requests', path: () => '/settings/activity/requests', desktopOnly: true },
+  { name: 'system', path: () => '/settings/system' },
+  { name: 'system-traces', path: () => '/settings/system/traces' },
+  { name: 'system-orchestrations', path: () => '/settings/system/orchestrations' },
+  { name: 'data-graph', path: () => '/settings/data/knowledge-graph' },
+  { name: 'data-objects', path: () => '/settings/data/object-storage' },
+  { name: 'data-documents', path: () => '/settings/data/documents' },
+  { name: 'analytics', path: () => '/settings/analytics' },
+  { name: 'activity-log', path: () => '/settings/activity/log' },
+  { name: 'activity-requests', path: () => '/settings/activity/requests' },
   { name: 'maps', path: (w) => `/workspace/${w}/maps` },
   { name: 'datasets', path: (w) => `/workspace/${w}/datasets` },
   { name: 'vectors', path: (w) => `/workspace/${w}/vectors` },
   { name: 'code', path: (w) => `/workspace/${w}/code` },
   { name: 'graph', path: (w) => `/workspace/${w}/graph/explorer` },
   { name: 'graph-instances', path: (w) => `/workspace/${w}/graph/explorer?tab=instances` },
-  { name: 'graph-explore', path: (w) => `/workspace/${w}/graph/explore`, desktopOnly: true },
+  { name: 'graph-explore', path: (w) => `/workspace/${w}/graph/explore` },
   { name: 'ontology', path: (w) => `/workspace/${w}/ontology` },
   // S7: Settings, Access and People (#2248).
-  { name: 'platform-general', path: () => '/settings/general', desktopOnly: true },
+  { name: 'platform-general', path: () => '/settings/general' },
   { name: 'platform-users', path: () => '/settings/users' },
   { name: 'platform-users-filter', path: () => '/settings/users', desktopOnly: true, act: openFirstColumnFilter },
-  { name: 'platform-language', path: () => '/settings/language', desktopOnly: true },
-  { name: 'org-users', path: (_w, o) => `/organizations/${o}/settings/users`, desktopOnly: true },
-  { name: 'policy-editor', path: () => '/settings/access/policies/builtin.admin', desktopOnly: true },
+  { name: 'platform-language', path: () => '/settings/language' },
+  { name: 'org-users', path: (_w, o) => `/organizations/${o}/settings/users` },
+  { name: 'policy-editor', path: () => '/settings/access/policies/builtin.admin' },
 ];
 
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
