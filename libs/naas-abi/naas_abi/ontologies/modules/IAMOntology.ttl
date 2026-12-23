@@ -405,7 +405,7 @@
 
 <http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
     rdfs:label "nexus"@en ;
-    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 224 actions."@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 226 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
         <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
@@ -457,6 +457,7 @@
         <http://ontology.naas.ai/abi/action/nexus/EvaluateProject> ,
         <http://ontology.naas.ai/abi/action/nexus/ExportConversation> ,
         <http://ontology.naas.ai/abi/action/nexus/ExportOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/ExportProject> ,
         <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> ,
         <http://ontology.naas.ai/abi/action/nexus/GetAgent> ,
         <http://ontology.naas.ai/abi/action/nexus/GetApp> ,
@@ -548,6 +549,7 @@
         <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> ,
         <http://ontology.naas.ai/abi/action/nexus/PreviewLayout> ,
         <http://ontology.naas.ai/abi/action/nexus/PreviewTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/PublishProject> ,
         <http://ontology.naas.ai/abi/action/nexus/PutFile> ,
         <http://ontology.naas.ai/abi/action/nexus/PutMyFile> ,
         <http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile> ,
@@ -682,6 +684,7 @@
 <http://ontology.naas.ai/abi/action/nexus/EvaluateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ExportConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ExportOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ExportProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -773,6 +776,7 @@
 <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PreviewLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PreviewTopic> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PublishProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PutFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PutMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
