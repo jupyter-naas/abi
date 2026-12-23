@@ -178,7 +178,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<{ left: number; top: number; right: number } | null>(null);
   const loadFacets = useCallback(
     async (_column: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
@@ -232,7 +232,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
               return;
             }
             const rect = event.currentTarget.getBoundingClientRect();
-            setOpen({ left: rect.left, top: rect.bottom + 4 });
+            setOpen({ left: rect.left, top: rect.bottom + 4, right: rect.right });
           }}
         >
           <FilterIcon size={11} />
@@ -277,7 +277,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           </colgroup>
         ) : null}
         <thead>
-          <tr className="border-b border-border/50 bg-muted/30 text-left">
+          <tr className="border-b border-border/50 bg-muted/30 text-start">
             {[schema.titleKey, ...view.visible].map((key) => (
               <HeaderCell
                 key={key}
@@ -321,7 +321,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
                 );
               })}
               {renderTableTrailing && (
-                <td className="database-view-trailing px-3 py-2 text-right">{renderTableTrailing(record)}</td>
+                <td className="database-view-trailing px-3 py-2 text-end">{renderTableTrailing(record)}</td>
               )}
             </tr>
           ))}
