@@ -323,6 +323,17 @@ class ExplorerProjectionTest(unittest.TestCase):
             "Car one",
         )
 
+    def test_network_links_instances_not_the_classes_they_name(self) -> None:
+        action = URIRef("urn:action/Get")
+        self.g1.add((ALICE, URIRef("urn:mayDo"), action))
+        self.g1.add((action, RDF.type, OWL.Class))
+        data = network(self.store, [G1], [str(EMPLOYEE)], "", 0, 50, SCHEMA)
+        self.assertEqual({item["uri"] for item in data["neighbors"]}, {str(CAROL)})
+        self.assertNotIn("urn:mayDo", [row["predicate"] for row in data["relations"]])
+        # The individual's own page still says it.
+        page = neighbors(self.store, [G1], str(ALICE), SCHEMA)
+        self.assertIn(str(action), {item["uri"] for item in page["items"]})
+
     def test_network_carries_logos_and_portraits(self) -> None:
         car = URIRef("urn:Car1")
         self.g1.add((ALICE, URIRef("urn:abi/portrait_url"), Literal("/api/portraits/alice.png")))

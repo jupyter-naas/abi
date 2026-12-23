@@ -1164,6 +1164,9 @@ def network(
                 {{ ?seed ?p ?o . BIND(?seed AS ?s) }}
                 UNION {{ ?s ?p ?seed . BIND(?seed AS ?o) }}
                 FILTER(isIRI(?s) && isIRI(?o) && ?p != rdf:type)
+                # Between instances: a graph may define the classes its instances name.
+                FILTER NOT EXISTS {{ ?s a owl:Class }}
+                FILTER NOT EXISTS {{ ?o a owl:Class }}
             }}
         }} ORDER BY ?g ?s ?p ?o LIMIT {relation_limit + 1}
     """,
