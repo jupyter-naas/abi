@@ -198,7 +198,7 @@ function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; 
                 {field.label}
                 {field.required && <span className="sf-required" aria-hidden="true"> *</span>}
               </legend>
-              {field.description && <p className="sf-help">{field.description}</p>}
+              {field.description && <p dir="auto" className="sf-help own-direction">{field.description}</p>}
               <Fields fields={field.fields} parent={path} props={props} />
               {problem && <p className="data-field-error">{text(problem.message)}</p>}
             </fieldset>
@@ -216,7 +216,7 @@ function Fields({ fields, parent, props }: { fields: FormField[]; parent: Path; 
             ) : (
               <Control field={field} path={path} value={value} invalid={Boolean(problem)} label={field.label} props={props} />
             )}
-            {field.description && <p className="sf-help">{field.description}</p>}
+            {field.description && <p dir="auto" className="sf-help own-direction">{field.description}</p>}
             {problem && <p className="data-field-error">{text(problem.message)}</p>}
           </div>
         );

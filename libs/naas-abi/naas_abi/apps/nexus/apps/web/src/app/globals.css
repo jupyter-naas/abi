@@ -636,6 +636,15 @@ aside.glass :focus-visible {
   text-align: -webkit-match-parent;
 }
 
+/* Right to left, what a person types reads in its own direction, each paragraph by its first letter
+   (an English sentence keeps its full stop at its end), lined up with the field. A field with its own
+   `dir` (code, an address) keeps it. */
+:where(html[dir='rtl'] :is(input, textarea):not([dir])) {
+  unicode-bidi: plaintext;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 /* Border with workspace accent color */
 .border-workspace-accent {
   border-color: var(--workspace-accent, hsl(var(--primary)));

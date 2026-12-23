@@ -139,14 +139,14 @@ export function FilesRecents({
                   data-testid="files-explorer-recent"
                   onClick={() => onOpen(file)}
                   className={cn(
-                    'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                    'flex flex-1 items-center gap-1 rounded-md text-start transition-colors',
                     rowClassName,
                     'hover:bg-workspace-accent-10',
                   )}
                   title={file.path.split('/').slice(3).join('/') || file.name}
                 >
                   <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate text-start">{file.name}</span>
+                  <span dir="auto" className="flex-1 truncate own-direction">{file.name}</span>
                 </button>
               </div>
             ))

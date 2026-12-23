@@ -41,8 +41,8 @@ export function TopicDetailView({ detail, loading, error, backHref, linkFor }: {
       <header className="flex gap-4">
         <TopicAvatar label={detail.title} image={detail.image} size={72} className="rounded-xl" />
         <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-xl font-semibold leading-tight">{detail.title}</h2>
-          {detail.subtitle && <p className="text-sm text-muted-foreground">{detail.subtitle}</p>}
+          <h2 dir="auto" className="text-xl font-semibold leading-tight own-direction">{detail.title}</h2>
+          {detail.subtitle && <p dir="auto" className="text-sm text-muted-foreground own-direction">{detail.subtitle}</p>}
           <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-muted-foreground">
             <span className="truncate font-mono" title={detail.uri}>{detail.uri}</span>
             {detail.url && /^https?:\/\//i.test(detail.url) && (

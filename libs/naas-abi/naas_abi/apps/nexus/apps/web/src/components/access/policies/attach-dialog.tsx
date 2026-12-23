@@ -121,7 +121,7 @@ export function AttachDialog({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-foreground">{candidate.label}</span>
+                <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{candidate.label}</span>
                 <span className="block truncate text-xs text-muted-foreground">
                   {candidate.email || (candidate.kind && candidate.kind !== 'user' && t('kind', { kind: candidate.kind })) || candidate.id}
                 </span>

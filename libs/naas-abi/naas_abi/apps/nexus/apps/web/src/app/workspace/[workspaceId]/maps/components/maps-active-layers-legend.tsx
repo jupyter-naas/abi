@@ -83,11 +83,11 @@ function LayerRow({
         {expandable ? (
           <button
             type="button"
-            className="maps-legend__layer-title maps-legend__layer-title--expandable"
+            className="maps-legend__layer-title maps-legend__layer-title--expandable text-start"
             aria-expanded={!collapsed}
             onClick={onToggle}
           >
-            <span className="min-w-0 truncate text-start">{entry.title}</span>
+            <span dir="auto" className="min-w-0 truncate own-direction">{entry.title}</span>
             <ChevronDown
               size={12}
               className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}
@@ -181,12 +181,12 @@ function FeedRow({
         )}
         <button
           type="button"
-          className="maps-legend__layer-title maps-legend__layer-title--expandable"
+          className="maps-legend__layer-title maps-legend__layer-title--expandable text-start"
           aria-expanded={!collapsed}
           onClick={onToggle}
           title={t('feedLayersOn', { title, count: layers.length })}
         >
-          <span className="min-w-0 truncate text-start">{title}</span>
+          <span dir="auto" className="min-w-0 truncate own-direction">{title}</span>
           <ChevronDown
             size={12}
             className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}

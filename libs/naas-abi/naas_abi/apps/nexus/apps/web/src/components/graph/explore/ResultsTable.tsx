@@ -189,7 +189,7 @@ export function ResultsTable({
                         title={t('sortHint')}
                       >
                         <GripVertical size={11} className="shrink-0 text-muted-foreground/40" />
-                        <span className="truncate">{col.label || col.id}</span>
+                        <span dir="auto" className="truncate own-direction">{col.label || col.id}</span>
                         {dir === 'asc' && <ChevronUp size={12} className="shrink-0" />}
                         {dir === 'desc' && <ChevronDown size={12} className="shrink-0" />}
                       </button>

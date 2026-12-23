@@ -422,7 +422,7 @@ function ScopeRow({ entry, select, children }: { entry: Exclude<SearchEntry, { k
           <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted"><TopicIcon name={icon} /></div>
           <div className="min-w-0">
             <div className="font-medium">{text(entry.name)}</div>
-            <div className="truncate text-xs text-muted-foreground" title={description}>{description}</div>
+            <div dir="auto" className="truncate text-xs text-muted-foreground own-direction" title={description}>{description}</div>
           </div>
         </div>
       </td>
@@ -670,7 +670,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
                     if (next.length) set('graphs', next);
                   }}
                 />
-                <span className="truncate">{g.label}</span>
+                <span dir="auto" className="truncate own-direction">{g.label}</span>
                 <span dir="ltr" className="truncate font-mono text-micro text-muted-foreground">{g.uri}</span>
               </label>
             ))}

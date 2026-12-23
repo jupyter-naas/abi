@@ -110,7 +110,7 @@ function FilterDropdown({
                         className="inline-block h-2 w-2 flex-shrink-0 rounded-sm"
                         style={{ background: def.color, border: `1px solid ${def.border}` }}
                       />
-                      <span className="truncate">{group.label}</span>
+                      <span dir="auto" className="truncate own-direction">{group.label}</span>
                       <span className="ms-auto flex-shrink-0 tabular-nums text-muted-foreground">
                         {group.instances.length}
                       </span>
@@ -150,7 +150,7 @@ function FilterDropdown({
                               onChange={() => onToggleInstance(instance.id)}
                               className="h-3 w-3"
                             />
-                            <span className="truncate">{instance.label}</span>
+                            <span dir="auto" className="truncate own-direction">{instance.label}</span>
                           </label>
                         </li>
                       ))}

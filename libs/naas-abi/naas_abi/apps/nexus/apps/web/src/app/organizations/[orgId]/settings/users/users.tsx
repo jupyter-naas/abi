@@ -876,9 +876,9 @@ export default function OrgUsersPage() {
               aria-labelledby="org-assign-workspaces-title"
             >
               <div className="org-settings-users-pane-header">
-                <h3
+                <h3 dir="auto"
                   id="org-assign-workspaces-title"
-                  className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                  className="min-w-0 flex-1 truncate text-xs font-medium text-foreground own-direction"
                 >
                   {pickerUser?.name || pickerUser?.email || tc('workspaces')}
                 </h3>
@@ -951,7 +951,7 @@ export default function OrgUsersPage() {
                                   toggleDraftWorkspace(workspace.id)
                                 }
                               />
-                              <span className="min-w-0 flex-1 truncate">
+                              <span dir="auto" className="min-w-0 flex-1 truncate own-direction">
                                 {workspace.name}
                               </span>
                             </label>

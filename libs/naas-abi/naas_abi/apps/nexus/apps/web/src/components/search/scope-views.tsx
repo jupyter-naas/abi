@@ -101,7 +101,7 @@ export function FeatureScopeView({ workspaceId, scope, q, highlight = q }: { wor
           <RotateCw size={12} /> {tc('refresh')}
         </button>
       </div>
-      {result.note && <p className="text-xs text-muted-foreground">{result.note}</p>}
+      {result.note && <p dir="auto" className="text-xs text-muted-foreground own-direction">{result.note}</p>}
       {result.hits.length ? <ScopeHits workspaceId={workspaceId} hits={result.hits} query={highlight} /> : <Empty>{q ? t('noneMatching', { scope: text(scope.label).toLowerCase(), query: q }) : t('noneFound', { scope: text(scope.label).toLowerCase() })}</Empty>}
       {result.hasMore && <p className="text-xs text-muted-foreground">{t('showingFirst', { count: result.hits.length })}</p>}
     </div>

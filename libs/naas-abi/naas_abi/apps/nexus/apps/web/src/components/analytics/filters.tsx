@@ -84,7 +84,7 @@ export function SearchableFilter({
         aria-controls={open ? panelId : undefined}
       >
         <Icon size={14} className="flex-shrink-0 text-muted-foreground" />
-        <span className="truncate font-medium">{label}</span>
+        <span dir="auto" className="truncate font-medium own-direction">{label}</span>
         <ChevronDown size={14} className="flex-shrink-0 text-muted-foreground" />
       </button>
       {picked && (
@@ -127,7 +127,7 @@ export function SearchableFilter({
             {filtered.map((o) => (
               <button key={o.id} type="button" onClick={() => pick(o.id)} className={optionClass(value === o.id)}>
                 {o.leading}
-                <span className="truncate">{o.label}</span>
+                <span dir="auto" className="truncate own-direction">{o.label}</span>
                 {o.detail && (
                   <span className="ms-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">{o.detail}</span>
                 )}

@@ -105,7 +105,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
             <p className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <Info size={10} /> {t('about')}
             </p>
-            <p className="text-xs text-muted-foreground leading-relaxed">{mod.description}</p>
+            <p dir="auto" className="text-xs text-muted-foreground leading-relaxed own-direction">{mod.description}</p>
           </div>
         )}
 
@@ -284,7 +284,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     >
       <p className="font-medium">{tooltip.name}</p>
       {tooltip.description && (
-        <p className="text-xs text-muted-foreground">{tooltip.description}</p>
+        <p dir="auto" className="text-xs text-muted-foreground own-direction">{tooltip.description}</p>
       )}
     </div>,
     document.body,
@@ -308,7 +308,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
           className={cn('flex min-w-0 flex-1 items-center gap-1 px-2 py-1.5 apps-sidebar-list-row', isActive && 'font-medium')}
         >
           <AppIcon record={record} size="sm" />
-          <span className="truncate">{record.name}</span>
+          <span dir="auto" className="truncate own-direction">{record.name}</span>
         </Link>
         <button
           onClick={() => openDetail(record)}
@@ -416,7 +416,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
                     className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs font-medium text-muted-foreground hover:bg-muted"
                   >
                     <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
-                    <span className="min-w-0 truncate">{group.label}</span>
+                    <span dir="auto" className="min-w-0 truncate own-direction">{group.label}</span>
                     <span className="ms-auto shrink-0">{group.records.length}</span>
                   </button>
                   {open && <div className="space-y-0.5 ps-2">{group.records.map(renderLink)}</div>}

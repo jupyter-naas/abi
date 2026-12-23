@@ -1,6 +1,5 @@
 'use client';
 
-import { Ltr } from '@/components/ui/ltr';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect, useState } from 'react';
 import { Building2, ArrowRight, ArrowLeft } from 'lucide-react';
@@ -129,8 +128,8 @@ export default function OrganizationsPage() {
 
                   {/* Info */}
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-medium">{org.name}</h3>
-                    <p className="truncate text-xs text-muted-foreground"><Ltr>/{org.slug}</Ltr></p>
+                    <h3 dir="auto" className="truncate text-sm font-medium own-direction">{org.name}</h3>
+                    <p dir="ltr" className="truncate text-xs text-muted-foreground own-direction">/{org.slug}</p>
                   </div>
 
                   {/* Arrow */}

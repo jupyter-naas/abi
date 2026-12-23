@@ -140,7 +140,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         )}
       >
         <JobMark job={job} />
-        <span className="min-w-0 flex-1 truncate">{job.name}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{job.name}</span>
         {failed > 0 && (
           <span
             className="shrink-0 rounded-full bg-destructive px-1.5 text-micro font-semibold leading-4 text-destructive-foreground"

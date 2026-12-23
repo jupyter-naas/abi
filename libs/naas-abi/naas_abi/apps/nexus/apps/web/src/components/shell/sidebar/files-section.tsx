@@ -594,7 +594,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               void openView(sourceId);
             }}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-1 rounded-md transition-colors',
+              'flex min-w-0 flex-1 items-center gap-1 rounded-md text-start transition-colors',
               rowPadClass,
               EXPLORER_ROW_TYPO,
               'hover:bg-workspace-accent-10',
@@ -602,7 +602,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             )}
           >
             <FileViewIcon source={sourceId} size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-            <span className="flex-1 truncate text-start">{label}</span>
+            <span dir="auto" className="flex-1 truncate own-direction">{label}</span>
             {isMobilePanel && (
               <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
             )}
@@ -758,7 +758,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                         });
                       }}
                       className={cn(
-                        'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                        'flex flex-1 items-center gap-1 rounded-md text-start transition-colors',
                         rowPadClass,
                         EXPLORER_ROW_TYPO,
                         'hover:bg-workspace-accent-10',
@@ -771,7 +771,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                       ) : (
                         <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
                       )}
-                      <span className="flex-1 truncate text-start">{item.name}</span>
+                      <span dir="auto" className="flex-1 truncate own-direction">{item.name}</span>
                       {isMobilePanel && (
                         <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
                       )}

@@ -475,7 +475,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
         <span className={cn('self-start px-2 py-0.5 text-xs font-medium', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
           {categoryLabel(mod.category)}
         </span>
-        <p className="line-clamp-2 flex-1 text-xs text-muted-foreground">
+        <p dir="auto" className="line-clamp-2 flex-1 text-xs text-muted-foreground own-direction">
           {mod.description || mod.module_path}
         </p>
 
@@ -584,7 +584,7 @@ function ExternalAppCard({ app }: { app: { name: string; url: string; descriptio
         </div>
         <div className="flex-1">
           <h3 className="font-semibold leading-tight">{app.name}</h3>
-          {app.description && <p className="mt-1 text-sm text-muted-foreground leading-relaxed">{app.description}</p>}
+          {app.description && <p dir="auto" className="mt-1 text-sm text-muted-foreground leading-relaxed own-direction">{app.description}</p>}
         </div>
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
           <span className="px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground">{t('tags.free')}</span>
@@ -665,7 +665,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
 
             {/* Description */}
             {mod.description && (
-              <p className="text-sm leading-relaxed text-muted-foreground">{mod.description}</p>
+              <p dir="auto" className="text-sm leading-relaxed text-muted-foreground own-direction">{mod.description}</p>
             )}
 
             {/* System prompt */}

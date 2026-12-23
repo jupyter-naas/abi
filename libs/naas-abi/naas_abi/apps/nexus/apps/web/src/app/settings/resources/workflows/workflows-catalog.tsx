@@ -118,7 +118,7 @@ export function WorkflowCatalog({ load = fetchWorkflowCatalog }: { load?: () => 
                     <td className="align-top">
                       <p className="font-medium">{row.display_name}</p>
                       {row.description ? (
-                        <p className="line-clamp-2 text-xs text-muted-foreground" title={row.description}>
+                        <p dir="auto" className="line-clamp-2 text-xs text-muted-foreground own-direction" title={row.description}>
                           {row.description}
                         </p>
                       ) : null}

@@ -39,7 +39,7 @@ function TargetOptionDisplay({ label, uri }: { label: string; uri: string }) {
   const showUri = Boolean(uri) && label !== uri;
   return (
     <span className="min-w-0 flex-1 text-start">
-      <span className="block truncate">{label}</span>
+      <span dir="auto" className="block truncate own-direction">{label}</span>
       {showUri ? (
         <span className="mt-0.5 block truncate font-mono text-[10px] leading-tight text-muted-foreground">
           {uri}

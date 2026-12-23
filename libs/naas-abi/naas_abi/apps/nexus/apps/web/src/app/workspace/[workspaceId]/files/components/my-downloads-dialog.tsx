@@ -115,7 +115,7 @@ export function MyDownloadsDialog({ onClose }: { onClose: () => void }) {
             return (
               <li key={job.id} className="flex items-center gap-3 px-3 py-2 text-sm" data-testid="my-downloads-row">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium" title={job.path}>
+                  <p dir="auto" className="truncate font-medium own-direction" title={job.path}>
                     {row.name}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">

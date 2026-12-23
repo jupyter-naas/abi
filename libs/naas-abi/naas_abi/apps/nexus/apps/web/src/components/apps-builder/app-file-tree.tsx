@@ -48,7 +48,7 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
             >
               {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <Folder size={12} className="shrink-0" />
-              <span className="truncate">{node.name}</span>
+              <span dir="auto" className="truncate own-direction">{node.name}</span>
             </button>
             {open && render(node.children, depth + 1)}
           </div>

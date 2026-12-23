@@ -160,9 +160,9 @@ export function AccountMenu({
         <UserAvatar user={displayUser} className="h-8 w-8 flex-shrink-0" alt="" />
         {placement === 'dock' && labeled && (
           <span className="min-w-0 flex-1 text-start">
-            <span className="block truncate text-sm font-medium text-foreground">{name}</span>
+            <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{name}</span>
             {current && (
-              <span className="block truncate text-xs text-muted-foreground">{current.name}</span>
+              <span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{current.name}</span>
             )}
           </span>
         )}
@@ -187,7 +187,7 @@ export function AccountMenu({
           }}
         >
           <div data-account-row="identity" className="px-3 py-2">
-            <p data-account-name className="truncate text-sm font-medium" title={name}>{name}</p>
+            <p dir="auto" data-account-name className="truncate text-sm font-medium own-direction" title={name}>{name}</p>
             {displayUser?.email && (
               <p data-account-email className="truncate text-xs text-muted-foreground" title={displayUser.email}>
                 {displayUser.email}

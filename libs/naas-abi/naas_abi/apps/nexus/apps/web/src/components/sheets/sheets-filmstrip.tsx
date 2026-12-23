@@ -63,7 +63,7 @@ export function SheetsTabStrip({
                 )}
               >
                 <OfficePartThumb fit={SHEETS_COVER_FIT} testId={SHEETS_KIND.partThumbTestId} html={thumbHtml} index={tab.index} title={label} />
-                <span className="truncate px-1 text-xs font-medium text-foreground">{label}</span>
+                <span dir="auto" className="truncate px-1 text-xs font-medium text-foreground own-direction">{label}</span>
                 <span className="px-1 text-[10px] text-muted-foreground">{t('tab', { number: tab.index + 1 })}</span>
               </button>
             </li>

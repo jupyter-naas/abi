@@ -228,7 +228,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
           }}
         >
           <p className="font-medium">{ontologyTooltip.name}</p>
-          <p className="text-xs text-muted-foreground">{ontologyTooltip.description}</p>
+          <p dir="auto" className="text-xs text-muted-foreground own-direction">{ontologyTooltip.description}</p>
         </div>,
         document.body
       )}
@@ -286,7 +286,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                           aria-current={isSelected ? 'page' : undefined}
                         >
                           <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
-                          <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span className="block truncate text-xs text-muted-foreground">{ontologyFile.name}</span></span>
+                          <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                         </button>
                       );
                     })()
@@ -337,7 +337,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                                     aria-current={isSelected ? 'page' : undefined}
                                   >
                                     <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
-                                    <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span className="block truncate text-xs text-muted-foreground">{ontologyFile.name}</span></span>
+                                    <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                                   </button>
                                 );
                               })()

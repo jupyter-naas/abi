@@ -147,7 +147,7 @@ export function ColumnFilterPopover({
       className="z-50 flex flex-col overflow-y-auto border bg-background text-foreground shadow-lg"
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="truncate text-xs font-semibold" title={label}>
+        <span dir="auto" className="truncate text-xs font-semibold own-direction" title={label}>
           {label}
         </span>
         {!isBlank(state) && (

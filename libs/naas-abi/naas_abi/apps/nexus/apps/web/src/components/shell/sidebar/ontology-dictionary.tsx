@@ -131,9 +131,9 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     const selected = searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type;
     return <button type="button" data-ontology-tree-item={itemKey} data-ontology-tree-select onClick={() => selectTerm(term)} aria-current={selected ? 'page' : undefined}
       title={`${term.name}\n${term.id}`}
-      className={cn('ontology-dictionary-tree-term rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
+      className={cn('ontology-dictionary-tree-term text-start rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
-      <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-start">{term.name}</span>
+      <span dir="auto" className="ontology-dictionary-term-name min-w-0 flex-1 truncate own-direction">{term.name}</span>
       {term.referenced && <span className="ms-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
       <span className="sr-only">{text(dictionaryKindLabel(term.type))}</span>
     </button>;
@@ -148,7 +148,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
           onClick={() => toggleNode(node.id)}
           className="ontology-dictionary-tree-disclosure"><ChevronRight size={12} className={cn(open && 'rotate-90')} /></button>
           : <span className="ontology-dictionary-tree-spacer" aria-hidden />}
-        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? t('referencedNodeTitle', { name: node.name, id: node.term.id }) : t('parentOutside')}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span className="min-w-0 truncate">{node.name}</span><span className="ms-1 shrink-0 text-xs">{node.term ? t('referenced') : t('parent')}</span></button>}
+        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? t('referencedNodeTitle', { name: node.name, id: node.term.id }) : t('parentOutside')}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span dir="auto" className="min-w-0 truncate own-direction">{node.name}</span><span className="ms-1 shrink-0 text-xs">{node.term ? t('referenced') : t('parent')}</span></button>}
       </div>
       {open && node.children.length > 0 && <ul>{node.children.map(child => renderNode(child, depth + 1, itemPath, indent))}</ul>}
     </li>;
@@ -166,7 +166,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
           disabled={!hasTree}
           className={cn('ontology-dictionary-kind-toggle', !hasTree && 'opacity-60')}>
           <ChevronRight size={10} className={cn('shrink-0 transition-transform', open && 'rotate-90', !hasTree && 'invisible')} aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{group.label}</span>
+          <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{group.label}</span>
           <span className="shrink-0 tabular-nums text-muted-foreground">{group.terms.length}</span>
         </button>
         {open && hasTree && <ul className="ontology-dictionary-tree-children">{group.tree.map((node) => renderNode(node, 0, [id], 0))}</ul>}

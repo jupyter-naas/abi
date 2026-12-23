@@ -137,8 +137,8 @@ function OrganizationRow({
               </div>
             )}
             <div className="org-settings-users-identity">
-              <p className="org-settings-users-name">{organization.name}</p>
-              <p className="org-settings-users-email">{organization.slug}</p>
+              <p dir="auto" className="org-settings-users-name own-direction">{organization.name}</p>
+              <p dir="ltr" className="org-settings-users-email own-direction">{organization.slug}</p>
             </div>
           </div>
         </td>

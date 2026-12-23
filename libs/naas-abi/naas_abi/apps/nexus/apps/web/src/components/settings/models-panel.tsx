@@ -235,7 +235,7 @@ export function ModelsPanel() {
         return <code className="font-mono text-xs text-muted-foreground">{model.module_path}</code>;
       case 'description':
         return model.description ? (
-          <p className="max-w-xs text-xs text-muted-foreground line-clamp-2">{model.description}</p>
+          <p dir="auto" className="max-w-xs text-xs text-muted-foreground line-clamp-2 own-direction">{model.description}</p>
         ) : (
           <span className="text-muted-foreground">—</span>
         );

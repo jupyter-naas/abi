@@ -448,7 +448,7 @@ function IdePage() {
               <ArrowLeft size={14} />
               {t('back')}
             </button>
-            <span className="truncate text-sm font-medium">{env.name}</span>
+            <span dir="auto" className="truncate text-sm font-medium own-direction">{env.name}</span>
             <PhasePill phase={env.phase} ready={env.agent_ready} />
             <div className="ms-auto flex items-center gap-2">
               <button
@@ -598,7 +598,7 @@ function IdePage() {
                       >
                         <Code size={16} className="flex-shrink-0 text-workspace-accent" />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium">{e.name}</div>
+                          <div dir="auto" className="truncate text-sm font-medium own-direction">{e.name}</div>
                         </div>
                         <PhasePill phase={e.phase} ready={e.agent_ready} />
                         <button

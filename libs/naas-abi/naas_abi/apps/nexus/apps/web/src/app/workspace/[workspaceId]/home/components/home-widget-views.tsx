@@ -136,7 +136,7 @@ function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeW
                 onClick={() => data.onOpenConversation(conversation.id)}
               >
                 <MessageSquare size={13} className="shrink-0 text-white/75" />
-                <span className="truncate">
+                <span dir="auto" className="truncate own-direction">
                   {!conversation.title || conversation.title === UNTITLED_CONVERSATION_TITLE ? tl('untitled') : conversation.title}
                 </span>
               </button>
@@ -172,7 +172,7 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
                 ) : (
                   <File size={13} className="shrink-0 text-white/75" />
                 )}
-                <span className="truncate">{item.name}</span>
+                <span dir="auto" className="truncate own-direction">{item.name}</span>
               </button>
             </li>
           ))}
@@ -212,7 +212,7 @@ function AppsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData
                   {app.icon_emoji || app.name.slice(0, 1)}
                 </span>
               )}
-              {widget.size !== 'small' && <span className="w-full truncate text-center text-[11px]">{app.name}</span>}
+              {widget.size !== 'small' && <span dir="auto" className="w-full truncate text-center text-[11px]">{app.name}</span>}
             </button>
           ))}
         </div>

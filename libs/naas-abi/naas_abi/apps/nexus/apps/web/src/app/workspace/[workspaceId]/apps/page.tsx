@@ -487,7 +487,7 @@ function AppProjectsStrip({ projects, onOpen }: { projects: AppProject[]; onOpen
           >
             <span className="text-lg leading-none">{project.icon_emoji || '✨'}</span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-foreground">{project.title}</span>
+              <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{project.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
                 {project.submission
                   ? t('submitted', { branch: project.submission.branch })

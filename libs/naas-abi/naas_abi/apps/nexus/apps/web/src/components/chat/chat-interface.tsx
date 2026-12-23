@@ -3121,11 +3121,11 @@ export function ChatInterface({
                           /{option.slug}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium text-foreground">
+                          <span dir="auto" className="block truncate text-xs font-medium text-foreground own-direction">
                             {option.name}
                           </span>
                           {option.description && (
-                            <span className="block truncate text-caption text-muted-foreground">
+                            <span dir="auto" className="block truncate text-caption text-muted-foreground own-direction">
                               {option.description}
                             </span>
                           )}

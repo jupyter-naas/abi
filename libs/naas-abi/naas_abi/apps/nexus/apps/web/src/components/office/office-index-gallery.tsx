@@ -128,7 +128,7 @@ export function OfficeIndexCard({
             }}
             className="min-w-0 flex-1 no-underline"
           >
-            <h3 className="truncate font-semibold leading-tight text-foreground">{project.title}</h3>
+            <h3 dir="auto" className="truncate font-semibold leading-tight text-foreground own-direction">{project.title}</h3>
           </Link>
         )}
         {onRename && onArchive && !renaming ? (
@@ -207,7 +207,7 @@ export function OfficeTemplateCards({
                 <OfficeCoverFallback kind={kind} title={coverTitle} preview={preview} />
               )}
             </div>
-            <span className="mt-2 block truncate text-xs text-foreground">{card.label}</span>
+            <span dir="auto" className="mt-2 block truncate text-xs text-foreground own-direction">{card.label}</span>
           </button>
         );
       })}

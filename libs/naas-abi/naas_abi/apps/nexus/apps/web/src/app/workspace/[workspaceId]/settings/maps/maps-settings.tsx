@@ -511,9 +511,9 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                     <tr key={`unavailable:${item.item_id}`} data-feed={item.item_id}>
                       <SelectRowCell selection={feedSelection} rowKey={item.item_id} label={item.title} disabled />
                       <td className="max-w-0">
-                        <div className="truncate font-medium text-muted-foreground" title={item.title}>{item.title}</div>
+                        <div dir="auto" className="truncate font-medium text-muted-foreground own-direction" title={item.title}>{item.title}</div>
                         <div className="truncate text-xs text-muted-foreground">
-                          <Ltr className="font-mono">{item.item_id}</Ltr> · {t('feeds.unavailable')}
+                          <Ltr className="inline-block max-w-full truncate align-bottom font-mono">{item.item_id}</Ltr> · {t('feeds.unavailable')}
                         </div>
                       </td>
                       <td className="text-muted-foreground">—</td>
@@ -545,10 +545,10 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                           // eslint-disable-next-line @next/next/no-img-element -- feed logo (API or https)
                           <img src={logo} alt="" width={14} height={14} className="shrink-0" />
                         ) : null}
-                        <span className="truncate font-medium" title={row.title}>{row.title}</span>
+                        <span dir="auto" className="truncate font-medium own-direction" title={row.title}>{row.title}</span>
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
-                        <Ltr className="font-mono">{row.id}</Ltr>
+                        <Ltr className="inline-block max-w-full truncate align-bottom font-mono">{row.id}</Ltr>
                         {' · '}{text(feedSourceLabel(row.source))}
                         {feed?.system ? ` · ${t('seeded')}` : ''}{feed?.shared_from ? ` · ${t('shared')}` : ''}
                       </div>
@@ -814,7 +814,7 @@ function FeedPage({
                             {Icon ? <Icon size={14} aria-hidden /> : null}
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate font-medium">{layer.title}</span>
+                            <span dir="auto" className="block truncate font-medium own-direction">{layer.title}</span>
                             <span className="block truncate font-mono text-xs text-muted-foreground"><Ltr>{layer.id}</Ltr>{layer.system ? ` · ${t('seeded')}` : ''}</span>
                           </span>
                         </span>

@@ -2235,7 +2235,7 @@ export function BFOBucketFilters({
                           onChange={() => onNodeToggle?.(node.id)}
                           className="h-3 w-3 cursor-pointer"
                         />
-                        <span className="max-w-[100px] truncate text-[11px]">{node.label}</span>
+                        <span dir="auto" className="max-w-[100px] truncate text-[11px] own-direction">{node.label}</span>
                       </label>
                     );
                   })}
@@ -2251,7 +2251,7 @@ export function BFOBucketFilters({
           style={{ top: tooltip.position.top, insetInlineEnd: tooltip.position.end }}
         >
           <p className="font-medium">{tooltip.label} <span className="font-normal text-muted-foreground">({tooltip.type})</span></p>
-          <p className="text-xs text-muted-foreground">{tooltip.description}</p>
+          <p dir="auto" className="text-xs text-muted-foreground own-direction">{tooltip.description}</p>
         </div>,
         document.body
       )}

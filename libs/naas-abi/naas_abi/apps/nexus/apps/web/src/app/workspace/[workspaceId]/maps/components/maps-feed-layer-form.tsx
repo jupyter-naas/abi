@@ -270,7 +270,7 @@ export function MapsFeedLayerForm({
                       onCheckedChange={(on) => toggleType(label, on === true)}
                       aria-label={label}
                     />
-                    <span className="truncate">{label}</span>
+                    <span dir="auto" className="truncate own-direction">{label}</span>
                     <span className="text-xs text-muted-foreground">{count ?? '—'}</span>
                   </label>
                 ))}
