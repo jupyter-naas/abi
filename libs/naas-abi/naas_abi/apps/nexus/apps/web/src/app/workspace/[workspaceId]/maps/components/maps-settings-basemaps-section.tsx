@@ -196,7 +196,7 @@ export function MapsSettingsBasemapsSection({
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={showAccess ? 7 : 6} className={cn(settingsTable.td, 'text-muted-foreground')}>
-                    <Loader2 size={14} className="mr-2 inline animate-spin" />
+                    <Loader2 size={14} className="me-2 inline animate-spin" />
                     {tc('loading')}
                   </td>
                 </tr>

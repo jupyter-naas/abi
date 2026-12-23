@@ -251,7 +251,7 @@ export function MapsFeedLayerForm({
           <p className="text-xs text-muted-foreground">{t('sparqlNoTypes')}</p>
         ) : types === null ? (
           <p className="text-xs text-muted-foreground">
-            <Loader2 size={12} className="mr-1 inline animate-spin" />
+            <Loader2 size={12} className="me-1 inline animate-spin" />
             {t('reading')}
           </p>
         ) : (
