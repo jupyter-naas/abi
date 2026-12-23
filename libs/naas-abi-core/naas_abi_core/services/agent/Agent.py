@@ -191,8 +191,8 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         if slides_turn_active():
             return (
                 "This deck is too large to load in one read. "
-                "Use list_slides_sections and write_slides_sections; "
-                "do not read_file the whole deck.html."
+                "Use read_deck for its outline and read_slide for one slide; "
+                "do not read_file its files."
             )
         if documents_turn_active():
             return (
@@ -1768,8 +1768,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         if not extracted or cleaned.strip():
             return message
         if not all(
-            str(call.get("name") or "").startswith("transfer_to_")
-            for call in extracted
+            str(call.get("name") or "").startswith("transfer_to_") for call in extracted
         ):
             return message
 

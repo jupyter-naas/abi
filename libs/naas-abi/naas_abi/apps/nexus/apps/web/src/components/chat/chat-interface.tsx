@@ -2180,7 +2180,7 @@ export function ChatInterface({
                 source: target.rawName || target.toolName,
                 title: projectRenamed ? deckTitle : undefined,
               });
-              // New decks from chat (create_slides_project and other deck-shaped
+              // New decks from chat (create_deck and other deck-shaped
               // publishes) stay in chat: the presentation card is derived from
               // tool output and the user opens it. Do not auto-navigate.
             }

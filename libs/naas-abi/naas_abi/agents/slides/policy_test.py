@@ -34,12 +34,35 @@ from naas_abi_core.services.agent.context import (
     note_slides_write,
     slides_active_slug,
     slides_brief,
+    slides_creation_intent,
     slides_list_calls,
     slides_research_queries,
     slides_research_required,
     slides_section_read_indexes,
     slides_writes_completed,
 )
+
+
+@pytest.fixture(autouse=True)
+def _turn_state() -> Iterator[None]:
+    """The policy arms request-scoped state: put it back, so no test leaves a slides
+    turn behind for the next file (the agent's error messages read it)."""
+    tokens = [
+        (var, var.set(var.get()))
+        for var in (
+            slides_active_slug,
+            slides_brief,
+            slides_creation_intent,
+            slides_list_calls,
+            slides_research_queries,
+            slides_research_required,
+            slides_section_read_indexes,
+            slides_writes_completed,
+        )
+    ]
+    yield
+    for var, token in reversed(tokens):
+        var.reset(token)
 
 
 def test_default_slides_model_is_claude_sonnet_5() -> None:
@@ -144,7 +167,9 @@ def test_resolve_slides_llm_model_always_returns_the_configured_model() -> None:
     """
     assert resolve_slides_llm_model("gpt-4.1-mini", slides_default="gpt-5") == "gpt-5"
     assert (
-        resolve_slides_llm_model("google/gemma-4-26b-a4b-it:free", slides_default="gpt-5")
+        resolve_slides_llm_model(
+            "google/gemma-4-26b-a4b-it:free", slides_default="gpt-5"
+        )
         == "gpt-5"
     )
     assert resolve_slides_llm_model("gpt-5.2", slides_default="gpt-5") == "gpt-5"
@@ -202,7 +227,8 @@ def test_apply_slides_model_override_when_deck_open() -> None:
     """
     assert apply_slides_model_override("gpt-4.1-mini", None, None) == "gpt-4.1-mini"
     assert (
-        apply_slides_model_override("gpt-4.1-mini", {"slides": {}}, None) == "gpt-4.1-mini"
+        apply_slides_model_override("gpt-4.1-mini", {"slides": {}}, None)
+        == "gpt-4.1-mini"
     )
     assert (
         apply_slides_model_override(
@@ -283,7 +309,8 @@ def _unimportable(*prefixes: str) -> Iterator[None]:
 
     def blocked(fullname: str) -> bool:
         return any(
-            fullname == prefix or fullname.startswith(f"{prefix}.") for prefix in prefixes
+            fullname == prefix or fullname.startswith(f"{prefix}.")
+            for prefix in prefixes
         )
 
     class _Blocker:
