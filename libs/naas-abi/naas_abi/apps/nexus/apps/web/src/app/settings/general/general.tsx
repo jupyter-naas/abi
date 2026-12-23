@@ -7,6 +7,7 @@ import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { ColorChoices } from '@/components/settings/color-choices';
+import { Ltr } from '@/components/ui/ltr';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
@@ -337,7 +338,7 @@ export default function PlatformGeneralPage() {
                 <div key={row.id} className="platform-general-row">
                   <dt className="platform-general-label">
                     {t(`rows.${row.id}`)}
-                    {row.key ? <code dir="ltr" className="platform-general-key">{row.key}</code> : null}
+                    {row.key ? <code className="platform-general-key"><Ltr>{row.key}</Ltr></code> : null}
                   </dt>
                   <dd className="platform-general-value">
                     <Value value={row.value} />

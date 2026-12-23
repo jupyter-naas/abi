@@ -305,7 +305,7 @@ export default function OrgCreateWorkspacePage() {
         </div>
         <div className="min-w-0">
           <h3 className="account-profile-avatar-info-name">{trimmedName || t('placeholderName')}</h3>
-          <p className="account-profile-avatar-info-email">/{effectiveSlug || 'slug'}</p>
+          <p className="account-profile-avatar-info-email"><Ltr>/{effectiveSlug || 'slug'}</Ltr></p>
           <p className="account-profile-avatar-info-hint">
             {t('logo.hint')}
           </p>

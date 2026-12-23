@@ -33,6 +33,7 @@ import {
 import { OrgSettingsPageHeader } from '../components/org-settings-page-header';
 import { isOrgAdminRole } from '../lib/nav';
 import { readOrganization } from '@/lib/organization-resource';
+import { Ltr } from '@/components/ui/ltr';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
@@ -781,7 +782,7 @@ export default function OrgUsersPage() {
                             </span>
                             {summary.extra > 0 && (
                               <span className="org-settings-users-workspace-extra">
-                                +{summary.extra}
+                                <Ltr>+{summary.extra}</Ltr>
                               </span>
                             )}
                           </button>
@@ -792,7 +793,7 @@ export default function OrgUsersPage() {
                             </span>
                             {summary.extra > 0 && (
                               <span className="org-settings-users-workspace-extra">
-                                +{summary.extra}
+                                <Ltr>+{summary.extra}</Ltr>
                               </span>
                             )}
                           </span>

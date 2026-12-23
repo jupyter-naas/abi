@@ -648,7 +648,7 @@ export default function OrganizationWorkspacesPage() {
                               ))}
                               {features.length > FEATURES_SHOWN && (
                                 <span className="org-workspaces-feature org-workspaces-feature-more">
-                                  +{features.length - FEATURES_SHOWN}
+                                  <Ltr>+{features.length - FEATURES_SHOWN}</Ltr>
                                 </span>
                               )}
                             </>

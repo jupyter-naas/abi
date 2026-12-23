@@ -116,6 +116,12 @@
   field-sizing: content;
 }
 
+/* Right to left, a text keeps its own direction (dir="auto") and sits under its column's header. */
+:root:dir(rtl) .platform-language-input {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 .platform-language-input::placeholder {
   color: var(--muted-foreground-hex);
   opacity: 0.7;
