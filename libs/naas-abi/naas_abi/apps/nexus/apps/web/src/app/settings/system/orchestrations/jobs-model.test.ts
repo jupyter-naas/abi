@@ -26,7 +26,9 @@ import {
   triggerClass,
   truncatedResult,
 } from './jobs-model';
+import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { STATUS_FILTERS } from './runs-list';
+import { runCellValues } from './runs-table';
 import { job, run, step, workflowJob } from './jobs-fixtures.testkit';
 
 describe('jobs model', () => {
@@ -45,6 +47,16 @@ describe('jobs model', () => {
     expect(en(pauseLabel(job({ paused: true, pause })))).toBe('Paused automatically');
     expect(en(autoPauseReason(pause, 'UTC'))).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
     expect(en(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' }))).toBe('1 failed run');
+  });
+
+  it('filters runs by the duration as it reads: "equals" and "starts with" match', () => {
+    const cells = runCellValues(run({ duration_ms: 820 }), 'duration', String);
+    expect(cells).toEqual(['820 ms']);
+    const matches = (operator: 'eq' | 'startsWith', value: string) =>
+      rowMatchesColumnFilter(cells, { conditions: [{ operator, value }] } as Parameters<typeof rowMatchesColumnFilter>[1]);
+    expect(matches('eq', '820 ms')).toBe(true);
+    expect(matches('startsWith', '82')).toBe(true);
+    expect(matches('startsWith', '4')).toBe(false);
   });
 
   it('formats durations and delays', () => {

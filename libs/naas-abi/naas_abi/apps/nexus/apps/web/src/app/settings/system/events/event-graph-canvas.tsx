@@ -445,7 +445,8 @@ export function EventGraphCanvas({
         />
       )}
       <div ref={containerRef} className="relative min-h-0 w-full flex-1 overflow-hidden">
-        <canvas ref={canvasRef} className="block h-full w-full cursor-grab active:cursor-grabbing" />
+        {/* The graph and its labels read left to right in every language (#2241, D3). */}
+        <canvas ref={canvasRef} dir="ltr" className="block h-full w-full cursor-grab active:cursor-grabbing" />
 
         {toolbar && (
           <EventGraphToolbar

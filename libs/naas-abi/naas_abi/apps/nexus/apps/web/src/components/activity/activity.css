@@ -224,7 +224,8 @@
   text-overflow: ellipsis;
 }
 
-.activity-list-name:hover {
+.activity-list-name:not(.activity-list-request):hover,
+.activity-list-request:hover .activity-path {
   text-decoration: underline;
 }
 

@@ -91,11 +91,13 @@ export function triggerLabel(kind: string): Text {
  * The units are always Latin: isolated left to right, or a right-to-left page reads "ms 820" (#2241, D3).
  */
 export function formatMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
-  return ltrText(durationText(ms));
+  const text = durationText(ms);
+  return text === '—' ? text : ltrText(text);
 }
 
-function durationText(ms: number): string {
+/** `formatMs` without its isolate, for a text that is compared (a column's filter), not shown. */
+export function durationText(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;
   if (s < 60) return `${s < 10 ? formatter().number(s, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(s)} s`;

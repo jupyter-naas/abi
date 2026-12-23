@@ -491,10 +491,10 @@ export function ConversationsTable({
               >
                 <td className="border border-border px-2 py-1.5">
                   <div className="flex flex-col min-w-0">
-                    <span dir="auto" className="font-medium truncate max-w-[220px] text-foreground [text-align:-webkit-match-parent]">
+                    <span dir="auto" className="font-medium truncate max-w-[220px] text-foreground self-start">
                       {c.title || c.conversation_id}
                     </span>
-                    <span dir="ltr" className="font-mono text-[10px] text-muted-foreground truncate max-w-[220px] [text-align:-webkit-match-parent]">
+                    <span dir="ltr" className="font-mono text-[10px] text-muted-foreground truncate max-w-[220px] self-start">
                       {c.conversation_id}
                     </span>
                   </div>
