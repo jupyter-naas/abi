@@ -268,5 +268,15 @@
     "file": "src/app/organizations/[orgId]/settings/general/general.css",
     "text": "left: 50%",
     "reason": "The floating save bar is centred (left: 50% with translateX(-50%)): the same in both directions."
+  },
+  {
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-components.css",
+    "text": "left: 50%",
+    "reason": "The empty-map message is centred on the map (left: 50% with translate(-50%, -50%)): the same in both directions."
+  },
+  {
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-region-labels.tsx",
+    "text": "left",
+    "reason": "A region's label is placed on the map from its position on it, in the map's coordinates: the map does not mirror (D3)."
   }
 ]

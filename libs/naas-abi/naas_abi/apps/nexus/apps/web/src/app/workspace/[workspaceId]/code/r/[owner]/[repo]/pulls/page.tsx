@@ -17,6 +17,7 @@ import {
 import { authFetch } from '@/stores/auth';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
 import {
   Avatar,
@@ -179,7 +180,7 @@ export default function RepoPullsPage() {
               id: 'refresh',
               end: true,
               node: (
-                <button onClick={() => void refresh()} className={cn(btnOutline, 'mr-1 px-2.5 py-1 text-xs')}>
+                <button onClick={() => void refresh()} className={cn(btnOutline, 'me-1 px-2.5 py-1 text-xs')}>
                   <RefreshCw size={14} />
                   {tc('refresh')}
                 </button>
@@ -223,11 +224,11 @@ export default function RepoPullsPage() {
               <option value="">{t('sourceBranch')}</option>
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
-                  {b.name}
+                  {ltrText(b.name)}
                 </option>
               ))}
             </select>
-            <span className="text-muted-foreground">→</span>
+            <span className="rtl-mirror text-muted-foreground">→</span>
             <select
               value={prTarget}
               onChange={(e) => setPrTarget(e.target.value)}
@@ -235,7 +236,7 @@ export default function RepoPullsPage() {
             >
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
-                  {b.name}
+                  {ltrText(b.name)}
                 </option>
               ))}
             </select>
@@ -286,6 +287,7 @@ export default function RepoPullsPage() {
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`${repoBase}/pulls/${p.number}`}
+                    dir="auto"
                     className="text-sm font-semibold hover:text-workspace-accent hover:underline"
                   >
                     {p.title}
@@ -296,7 +298,7 @@ export default function RepoPullsPage() {
                       <Avatar name={p.author} size={14} /> {p.author}
                     </span>
                     <span className="flex items-center gap-1">
-                      <BranchChip name={p.source_branch} /> →{' '}
+                      <BranchChip name={p.source_branch} /> <span className="rtl-mirror">→</span>
                       <BranchChip name={p.target_branch} />
                     </span>
                   </div>

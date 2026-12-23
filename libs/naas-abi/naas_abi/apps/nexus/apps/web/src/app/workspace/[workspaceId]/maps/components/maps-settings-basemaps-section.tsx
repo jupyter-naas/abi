@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
+import { Ltr } from '@/components/ui/ltr';
 import { settingsTable } from '@/components/settings/settings-ui';
 import { cn } from '@/lib/utils';
 import { useMapsStore, workspaceLayoutsOf } from '@/stores/maps';
@@ -196,7 +197,7 @@ export function MapsSettingsBasemapsSection({
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={showAccess ? 7 : 6} className={cn(settingsTable.td, 'text-muted-foreground')}>
-                    <Loader2 size={14} className="mr-2 inline animate-spin" />
+                    <Loader2 size={14} className="me-2 inline animate-spin" />
                     {tc('loading')}
                   </td>
                 </tr>
@@ -219,7 +220,7 @@ export function MapsSettingsBasemapsSection({
                             {row.title}
                           </div>
                           <div className="truncate font-mono text-xs text-muted-foreground" title={row.id}>
-                            {row.id}
+                            <Ltr>{row.id}</Ltr>
                             {row.system ? ` · ${t('seeded')}` : ''}
                             {row.shared_from ? ` · ${t('shared')}` : ''}
                           </div>

@@ -21,6 +21,7 @@ import { authFetch } from '@/stores/auth';
 import { useCodeStore, useEnsureSelectedRepo } from '@/stores/code';
 import { cn } from '@/lib/utils';
 import { PrivateGate } from '@/components/view-as/private-to-person';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
 import { failureText, readJson, RequestError } from '../r/[owner]/[repo]/pulls/_components/prkit';
 
@@ -449,7 +450,7 @@ function IdePage() {
             </button>
             <span className="truncate text-sm font-medium">{env.name}</span>
             <PhasePill phase={env.phase} ready={env.agent_ready} />
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ms-auto flex items-center gap-2">
               <button
                 onClick={() => lifecycle(env.phase === 'stopped' ? 'start' : 'stop')}
                 disabled={busy}
@@ -500,7 +501,7 @@ function IdePage() {
         ) : (
           <button
             onClick={() => void refreshList()}
-            className="ml-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
+            className="ms-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
           >
             <RefreshCw size={14} />
             {tc('refresh')}
@@ -559,7 +560,7 @@ function IdePage() {
                 <Loader2 size={16} className="animate-spin" />
                 {t('preparing')}
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border/60 bg-muted/30 p-3 font-mono text-[11px] leading-relaxed">
+              <div dir="ltr" className="min-h-0 flex-1 overflow-auto rounded-md border border-border/60 bg-muted/30 p-3 font-mono text-[11px] leading-relaxed">
                 {logs.length === 0 ? (
                   <span className="text-muted-foreground opacity-60">{t('waitingLogs')}</span>
                 ) : (
@@ -673,7 +674,7 @@ function IdePage() {
                       >
                         {branches.map((b) => (
                           <option key={b.name} value={b.name}>
-                            {b.name}
+                            {ltrText(b.name)}
                           </option>
                         ))}
                       </select>
