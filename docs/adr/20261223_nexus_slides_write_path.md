@@ -65,8 +65,9 @@ The conditional commit is the source control port's (follow-up of #2275, done):
   `project.json` (its `updated_at`), so two Slides saves on one base always meet on a file. A
   ref-level swap would need a git push with the old value (a local clone per write) or a
   fast-forward-only merge request per save; neither is worth it for that gap.
-- **NATS.** `UpsertFilesRequest.expected_head` (field 8) and `UpsertFilesResponse.head` (field
-  3) with the error code `HEAD_MOVED`. An engine older than the field ignores it and commits
+- **NATS.** `UpsertFilesRequest.expected_head` (field 8); the refusal is the error code
+  `HEAD_MOVED` with `UpsertFilesResponse.error_detail.head` (field 3, as `triple_store`'s
+  `error_detail`). An engine older than the field ignores it and commits
   unconditionally: deploy the engine with the API.
 - **Nexus.** The git-backed project layer's `commit(..., base=)` passes it as `expected_head` and
   answers `ProjectConflictError(base, current)`; `SlidesDecks.commit` turns it into

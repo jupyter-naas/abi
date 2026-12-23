@@ -47,7 +47,7 @@ on a newer head. A missing branch is `BranchNotFoundError`; the service refuses 
   can land in between; none of the written files is overwritten. Always change-files, even
   for one file; without that route (old Gitea), `NotImplementedError`, never file by file.
 - **NATS**: `UpsertFilesRequest.expected_head` (8); the refusal is the code `HEAD_MOVED` with
-  `UpsertFilesResponse.head` (3). An engine older than the field commits unconditionally.
+  `UpsertFilesResponse.error_detail.head` (3). An engine older than the field commits unconditionally.
 - Tests: `tests/source_control__secondary_adapter__generic_test.py`
   (`ConditionalWriteContract`: two writers on one head, four racing threads; run by the
   local git, in-memory and NATS broker tests), `ForgejoAdapter_test.py`,

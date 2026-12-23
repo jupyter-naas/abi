@@ -245,6 +245,7 @@ class _StubAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         repo = self._repo(repo_id)
         for file_write in files:
@@ -704,7 +705,7 @@ def test_upsert_files_carries_expected_head_and_answers_the_moved_head():
     assert seen == ["b" * 40]
     assert response.error.code == "HEAD_MOVED"
     assert response.error.retryable is False
-    assert response.head == "c" * 40
+    assert response.error_detail.head == "c" * 40
 
 
 def test_list_commits_returns_commits():

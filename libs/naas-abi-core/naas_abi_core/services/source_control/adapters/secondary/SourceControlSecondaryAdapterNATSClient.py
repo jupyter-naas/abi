@@ -474,9 +474,10 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         )
         if response.HasField("error"):
             if response.error.code == "HEAD_MOVED":
+                detail = response.error_detail
                 raise HeadMovedError(
                     response.error.message,
-                    head=response.head if response.HasField("head") else None,
+                    head=detail.head if detail.HasField("head") else None,
                 )
             _raise_for_error(response.error)
         return _pb_to_commit(response.commit)

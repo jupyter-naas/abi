@@ -839,8 +839,9 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                     code="HEAD_MOVED", message=str(exc), retryable=False
                 )
             )
+            response.error_detail.SetInParent()
             if exc.head is not None:
-                response.head = exc.head
+                response.error_detail.head = exc.head
             return response
         return source_control_pb2.UpsertFilesResponse(commit=_commit_to_pb(commit))
 

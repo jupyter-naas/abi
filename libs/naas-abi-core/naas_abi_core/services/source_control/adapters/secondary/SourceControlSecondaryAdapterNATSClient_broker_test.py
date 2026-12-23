@@ -108,7 +108,7 @@ def test_deleting_a_file_commits_the_removal(remote):
 
 class TestConditionalWritesOverNATS(ConditionalWriteContract):
     """``expected_head`` crosses the wire, and the refusal comes back as
-    ``HeadMovedError`` with the branch's head (``UpsertFilesResponse.head``)."""
+    ``HeadMovedError`` with the branch's head (``UpsertFilesResponse.error_detail``)."""
 
     @pytest.fixture
     def writable(self, remote):
