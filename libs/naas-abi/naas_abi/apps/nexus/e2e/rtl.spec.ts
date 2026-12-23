@@ -141,7 +141,8 @@ for (const route of ROUTES) {
     if (route.signedOut) {
       // The sign-in page as a visitor sees it: no session, the browser's language (the
       // pseudo-language: its cookie).
-      await page.context().clearCookies();      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
+      await page.context().clearCookies();
+      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
     }
     await page.goto(route.path(workspace!, organization ?? ''), { waitUntil: 'domcontentloaded' });
     if (!route.signedOut) await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
