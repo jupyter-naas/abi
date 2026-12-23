@@ -23,16 +23,16 @@ export function SparqlDisclosure({ sparql, label, className }: { sparql: string;
         <Code2 size={12} /> {open ? t('hide', { label: shown }) : shown}
       </button>
       {open && (
-        <div className="relative mt-1">
+        <div className="relative mt-1" dir="ltr">
           <button
             type="button"
             onClick={() => { void navigator.clipboard?.writeText(sparql.trim()); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
-            className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+            className="absolute end-2 top-2 rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
             aria-label={t('copy')}
           >
             {copied ? <Check size={12} /> : <Copy size={12} />}
           </button>
-          <pre className="max-h-80 overflow-auto rounded-md border bg-muted/50 p-3 pr-8 font-mono text-[11px] leading-relaxed">{sparql.trim()}</pre>
+          <pre className="max-h-80 overflow-auto rounded-md border bg-muted/50 p-3 pe-8 font-mono text-[11px] leading-relaxed">{sparql.trim()}</pre>
         </div>
       )}
     </div>

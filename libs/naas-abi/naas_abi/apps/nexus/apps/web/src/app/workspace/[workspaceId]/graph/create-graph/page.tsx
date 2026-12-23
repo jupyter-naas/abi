@@ -183,7 +183,7 @@ function RolePicker({
                     key={role}
                     type="button"
                     onClick={() => handlePick(role)}
-                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
                   >
                     <span>{formatRoleLabel(role, unknown)}</span>
                     {isSelected && <Check size={14} className="text-muted-foreground" />}
@@ -199,7 +199,7 @@ function RolePicker({
                 <button
                   type="button"
                   onClick={handleCreate}
-                  className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                  className="flex w-full items-center gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
                 >
                   <Plus size={14} className="text-muted-foreground" />
                   <span>
@@ -537,7 +537,7 @@ export default function CreateGraphPage() {
               <div>
                 <label className="mb-2 block text-sm font-medium">
                   {tc('description')}
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">{t('optional')}</span>
+                  <span className="ms-2 text-xs font-normal text-muted-foreground">{t('optional')}</span>
                 </label>
                 <textarea
                   value={description}

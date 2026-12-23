@@ -231,7 +231,7 @@ export default function SheetsIndexPage() {
             />
             {loading ? (
               <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
-                <Loader2 size={16} className="mr-2 animate-spin" />
+                <Loader2 size={16} className="me-2 animate-spin" />
                 {t('loading')}
               </div>
             ) : (

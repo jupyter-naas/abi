@@ -238,7 +238,7 @@ export function InstancesTable({
                       default: {
                         const count = instance[COUNTS[column.id]];
                         return (
-                          <td key={column.id} className="text-right tabular-nums">
+                          <td key={column.id} className="text-end tabular-nums">
                             <DataGridCell value={count} />
                           </td>
                         );
