@@ -109,7 +109,9 @@ and #2208. Decision:
 Every write of `deck.json` (routes, the agent's tools) goes through
 `SlidesWorkspace.save`: the agenda set to the sections, schema, structure and render
 (`deck_check.check_deck`, on the deck's template and theme, its own layouts first, its
-pictures from the drive; with `base` only the slides that changed are measured), then one
+pictures from the drive; with `base` only the slides that changed are measured, when `base`
+was saved here on the same stamp: `project.json` › `render_check`, `deck_check.render_stamp`,
+else the whole deck), then one
 commit only if the deck's head is still `base`. 422 `{message, report}` when a check
 fails, 409 `{message, base, conflict}` when the deck moved on, 503 without Chromium
 (`slides_render_check: optional`, `SLIDES_RENDER_CHECK`, is for development only).

@@ -129,9 +129,18 @@ root. The API stays root (nothing changes for volumes or deployments); its brows
   custom properties, the element stylesheets) and the deck's section ids. The section holds
   everything the render bakes in: the values, the layout's template, the slide number, the tab bar
   and its active tab, the agenda's entries, the pictures as resolved. A key already measured is
-  read from a process cache (`RenderCache`); with `base` (the version the write starts from, which
-  passed this check when it was saved) a key of the base is not measured again. The slides to
+  read from a process cache (`RenderCache`); with `base` (the version the write starts from) a key
+  of the base is not measured again. The slides to
   measure are shown in one page, in one load.
+- A base's keys are computed on today's theme and layouts, so they do not say what the base was
+  measured on. A checked save records `measurement_stamp` in `project.json` (`render_check`: the
+  deck's digest, the theme's `measurement_fingerprint`, a digest of the layouts' specs and
+  templates, the measurement script and the render shapes). The next save passes its base only
+  when that stamp is still the one the base gives now, on the head the write starts from.
+  Otherwise the whole deck is measured: after a branding change of fonts or sizes, an
+  `apply-template` to another theme, a `deck.json` committed outside the write path (the Code
+  section, git). With `slides_render_check: optional` no stamp is recorded, since a save may be
+  unmeasured.
 
 Measured on the development host (12 vCPU AMD EPYC, Chrome 159), a 20-slide deck with every slot at
 100 % of its capacity (`tests/render_support.latency_deck`), median of 15 runs:

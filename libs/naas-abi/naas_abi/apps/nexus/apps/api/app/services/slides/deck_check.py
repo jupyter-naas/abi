@@ -37,7 +37,7 @@ from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
 from naas_abi.apps.nexus.slides.contract import DeckContract
 from naas_abi.apps.nexus.slides.port import CapacityStorePort, SealedBrowserPort
 from naas_abi.apps.nexus.slides.render import AssetResolver, layout_catalog, sealed_assets
-from naas_abi.apps.nexus.slides.render_check import RenderCheck
+from naas_abi.apps.nexus.slides.render_check import RenderCheck, measurement_stamp
 from naas_abi.apps.nexus.slides.report import Report
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
 from naas_abi.apps.nexus.slides.theme import Theme, theme_fingerprint
@@ -131,6 +131,17 @@ def deck_contract(theme: Theme, dirs: tuple[Path, ...], browser: SealedBrowserPo
     return contract
 
 
+def render_stamp(document: Mapping[str, Any], template: SlidesTemplate) -> dict[str, str] | None:
+    """What the render check of ``document`` on ``template`` measures it on
+    (``render_check.measurement_stamp``): a checked save records it in ``project.json``
+    (``render_check``), and the next save measures again only the slides that changed
+    when its base's stamp is still this. None when the render check is optional: a
+    save may then be unmeasured, and the next one measures the whole deck."""
+    if settings.slides_render_check == "optional":
+        return None
+    return measurement_stamp(document, template.theme, layout_dirs(template))
+
+
 def check_deck(
     document: Mapping[str, Any],
     template: SlidesTemplate,
@@ -140,8 +151,10 @@ def check_deck(
     assets: AssetResolver = sealed_assets,
 ) -> Report:
     """Levels 1 to 3 of ``document`` on the template's theme and layouts (its own
-    first), its pictures as ``assets`` resolves them. Raises ``BrowserUnavailable``
-    when the render cannot be measured and the check is required."""
+    first), its pictures as ``assets`` resolves them. ``base``: a deck saved on the
+    same ``render_stamp``, whose unchanged slides are not measured again. Raises
+    ``BrowserUnavailable`` when the render cannot be measured and the check is
+    required."""
     dirs = layout_dirs(template)
     contract = deck_contract(template.theme, dirs, browser)
     report = contract.check_schema(document)

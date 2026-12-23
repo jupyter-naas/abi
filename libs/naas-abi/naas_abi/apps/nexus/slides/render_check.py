@@ -31,8 +31,17 @@ Text over capacity is refused, never shrunk: nothing here changes the deck.
 in: its number, the tab bar and its active tab, the agenda's entries, the pictures as
 resolved) and of the document's head (the theme's custom properties and the element
 stylesheets). A key already measured is read from the cache; a key of the ``base``
-deck (the version the write starts from, which passed this check when it was saved) is
-not measured again. A 20-slide deck is measured in one page load.
+deck (the version the write starts from) is not measured again. A 20-slide deck is
+measured in one page load.
+
+**A base is trusted, never assumed.** Its keys are computed on this check's theme and
+layouts, so they say nothing of what the base was measured on. A writer passes
+``base`` only when the base was measured as this check measures: it records
+``measurement_stamp`` (the deck, the theme's measurement fingerprint, the layouts and
+the check itself) with each checked save, and passes the saved deck as ``base`` to
+the next check only when its stamp is still the one ``measurement_stamp`` gives. Otherwise
+the whole deck is measured: after a branding change of fonts or sizes, a template on
+another theme, a ``deck.json`` committed outside the write path.
 """
 
 from __future__ import annotations
@@ -70,7 +79,7 @@ from naas_abi.apps.nexus.slides.spec import (
     LayoutSpec,
     SlotKind,
 )
-from naas_abi.apps.nexus.slides.theme import Theme
+from naas_abi.apps.nexus.slides.theme import Theme, measurement_fingerprint
 from naas_abi.apps.nexus.slides.themes import ThemeInput, as_theme
 from rdflib import RDF, XSD, Graph, Literal, URIRef
 from rdflib.term import Node
@@ -190,6 +199,47 @@ shape:render-footer a sh:PropertyShape ;
 @lru_cache(maxsize=1)
 def _shapes_graph() -> Graph:
     return Graph().parse(data=render_shapes(), format="turtle")
+
+
+# --- what a check was measured on ---------------------------------------------------------
+
+
+@lru_cache(maxsize=16)
+def _layouts_digest(layout_dirs: tuple[Path, ...]) -> str:
+    """The layouts and the check: each layout's files (its spec and template; its
+    capacities are level 1's), the measurement script and the render shapes."""
+    digest = hashlib.sha256()
+    for part in (RENDER_JS, render_shapes()):
+        digest.update(part.encode("utf-8"))
+        digest.update(b"\0")
+    for root in layout_dirs:
+        for path in sorted(p for p in Path(root).rglob("*") if p.is_file()):
+            relative = path.relative_to(root)
+            if relative.parts[1:2] == ("capacities",):
+                continue
+            digest.update(f"{root.name}/{relative.as_posix()}".encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
+def measurement_stamp(
+    deck: Mapping[str, Any],
+    theme: ThemeInput,
+    layout_dirs: Sequence[Path] = (LAYOUTS_DIR,),
+) -> dict[str, str]:
+    """What a render check of ``deck`` measures it on: the deck (its canonical JSON),
+    the theme's measurement fingerprint (fonts and type scale), and the layouts and
+    the check (``_layouts_digest``). Equal stamps: the same measurement."""
+    canonical = json.dumps(
+        deck, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    )
+    return {
+        "deck": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "measurement": measurement_fingerprint(as_theme(theme)),
+        "layouts": _layouts_digest(tuple(Path(d) for d in layout_dirs)),
+    }
 
 
 # --- the cache of measured slides ---------------------------------------------------------
@@ -340,7 +390,8 @@ class RenderCheck:
         self, deck: Mapping[str, Any], *, base: Mapping[str, Any] | None = None
     ) -> Report:
         """The render violations of ``deck``; with ``base``, its slides that render as
-        they did in ``base`` are not measured again."""
+        they did in ``base`` are not measured again. ``base`` must be a deck this check
+        passed on the same ``measurement_stamp``: the caller vouches for it."""
         rendered = self._rendered(deck)
         unchanged = set(self.keys(base)) if base is not None else set()
         found: dict[str, tuple[Violation, ...]] = {}
@@ -693,6 +744,7 @@ __all__ = [
     "RenderStats",
     "check_render",
     "measurement_graph",
+    "measurement_stamp",
     "measurement_graph_terms",
     "pixel_ratio",
     "render_shapes",

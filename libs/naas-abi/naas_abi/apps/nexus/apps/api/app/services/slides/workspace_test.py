@@ -12,6 +12,11 @@ import textwrap
 import time
 from pathlib import Path
 
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectAuthor
+from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import RENDER_STAMP
+from naas_abi.apps.nexus.slides.render_check import DEFAULT_CACHE
+from naas_abi.apps.nexus.slides.testing import _SLIDE, CleanBrowser
+from naas_abi.apps.nexus.slides.themes import as_theme
 from naas_abi.tools.slides_testing import LocalSlides
 
 # One API replica: its own LocalSlides (source control service, decks, write path)
@@ -111,3 +116,98 @@ def test_two_replicas_saving_on_one_base_land_once(tmp_path: Path) -> None:
     assert [c.sha for c in decks.history(deck, limit=2)] == [head, base]
     title = decks.read_document(deck)["slides"][0]["slots"]["title"]
     assert title in ("Plan A", "Plan B")
+
+
+# --- the render check of a save measures what its base was not measured on (#2201) ----
+
+_SLIDES = (
+    {"layout": "one-column", "slots": {"title": "Plan", "body": "Ship it."}},
+    {"layout": "closing", "slots": {"title": "Thanks"}},
+)
+
+
+def _measured(browser: CleanBrowser) -> list[str]:
+    """The slides the render check showed Chromium, in order."""
+    return [slide for html in browser.documents for slide, _ in _SLIDE.findall(html)]
+
+
+def _edit_and_save(session: LocalSlides, slug: str, title: str) -> None:
+    DEFAULT_CACHE.clear()  # what the process measured before is not the question here
+    session.browser.documents.clear()
+    workspace = session.workspace()
+    deck = workspace.get(slug)
+    document = workspace.document(deck)
+    document["slides"][0]["slots"]["title"] = title
+    workspace.save(deck, document, message=f"edit {title}")
+
+
+def test_a_save_on_a_base_checked_here_measures_only_what_changed(tmp_path: Path) -> None:
+    session = LocalSlides(tmp_path)
+    slug = session.workspace().create("Review", slides=_SLIDES).deck.slug
+    _edit_and_save(session, slug, "Review, again")
+    assert _measured(session.browser) == ["s1"]
+    stamp = session.workspace().get(slug).meta[RENDER_STAMP]
+    assert set(stamp) == {"deck", "measurement", "layouts"}
+    _edit_and_save(session, slug, "Review, once more")
+    assert _measured(session.browser) == ["s1"]
+
+
+def test_after_a_change_of_the_theme_s_fonts_or_sizes_the_whole_deck_is_measured(
+    tmp_path: Path,
+) -> None:
+    """The base was measured on the theme of then: its unchanged slides were never
+    measured on today's fonts and sizes (a branding change, or a template on another
+    theme)."""
+    session = LocalSlides(tmp_path)
+    slug = session.workspace().create("Review", slides=_SLIDES).deck.slug
+    session.workspace().theme = as_theme("contrast")
+    _edit_and_save(session, slug, "Review, again")
+    assert _measured(session.browser) == ["s1", "s2", "s3"]
+    # Saved through the write path on that theme: the next save trusts it again.
+    _edit_and_save(session, slug, "Review, once more")
+    assert _measured(session.browser) == ["s1"]
+
+
+def test_a_deck_committed_outside_the_write_path_is_measured_whole(tmp_path: Path) -> None:
+    """A ``deck.json`` committed from the Code section, a script or git was never checked."""
+    session = LocalSlides(tmp_path)
+    slug = session.workspace().create("Review", slides=_SLIDES).deck.slug
+    decks = session.workspace().decks()
+    deck = decks.get(slug)
+    document = decks.read_document(deck)
+    document["slides"][2]["slots"]["title"] = "A closing edited in the Code section"
+    decks.write_document(
+        deck,
+        document,
+        message="edit deck.json by hand",
+        author=ProjectAuthor(user_id="user-1", name="Ada", email="ada@example.com"),
+    )
+    _edit_and_save(session, slug, "Review, again")
+    assert _measured(session.browser) == ["s1", "s2", "s3"]
+
+
+def test_the_stamp_follows_the_deck_the_theme_s_measurements_and_the_layouts(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    from naas_abi.apps.nexus.slides.render_check import _layouts_digest, measurement_stamp
+    from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
+
+    deck = {"version": 1, "slides": [{"id": "s1", "layout": "cover", "slots": {"title": "T"}}]}
+    stamp = measurement_stamp(deck, "default", (LAYOUTS_DIR,))
+    assert measurement_stamp(json.loads(json.dumps(deck)), "default", (LAYOUTS_DIR,)) == stamp
+    other = {**deck, "slides": [{**deck["slides"][0], "slots": {"title": "U"}}]}
+    assert measurement_stamp(other, "default", (LAYOUTS_DIR,))["deck"] != stamp["deck"]
+    assert (
+        measurement_stamp(deck, "contrast", (LAYOUTS_DIR,))["measurement"] != (stamp["measurement"])
+    )
+    layouts = tmp_path / "layouts"
+    shutil.copytree(LAYOUTS_DIR, layouts)
+    assert measurement_stamp(deck, "default", (layouts,)) == stamp
+    (layouts / "cover" / "capacities" / "default.json").write_text("{}", encoding="utf-8")
+    assert measurement_stamp(deck, "default", (layouts,)) == stamp  # level 1's, not this
+    spec = layouts / "cover" / "slide.html"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    _layouts_digest.cache_clear()  # layouts are read once per process
+    assert measurement_stamp(deck, "default", (layouts,))["layouts"] != stamp["layouts"]
