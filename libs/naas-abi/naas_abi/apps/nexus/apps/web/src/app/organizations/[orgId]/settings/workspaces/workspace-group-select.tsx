@@ -4,7 +4,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +13,7 @@ import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { OTHERS_GROUP } from '@/lib/workspace-picker';
+import { useFieldPopupBox } from './use-field-popup-box';
 import '@/components/shell/sidebar/search-picker.css';
 
 type GroupRow =
@@ -79,18 +79,12 @@ export function WorkspaceGroupSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [box, setBox] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
-
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const box = useFieldPopupBox(open, wrapRef, popupRef);
 
   const rows = useMemo(() => buildRows(query, existingGroups, NO_GROUP_LABEL), [query, existingGroups, NO_GROUP_LABEL]);
   const optionCount = rows.length;
@@ -105,40 +99,6 @@ export function WorkspaceGroupSelect({
     setActiveIndex(0);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const anchor = wrapRef.current;
-    if (!anchor) return;
-    function position() {
-      const rect = anchor?.getBoundingClientRect();
-      if (!rect) return;
-      const roomBelow = window.innerHeight - rect.bottom - 12;
-      const roomAbove = rect.top - 12;
-      const below = roomBelow >= 220 || roomBelow >= roomAbove;
-      const maxHeight = Math.max(80, Math.min(448, below ? roomBelow : roomAbove));
-      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
-      setBox({
-        top: below ? rect.bottom + 4 : rect.top - maxHeight - 4,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        width,
-        maxHeight,
-      });
-    }
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(anchor);
-    window.addEventListener('resize', position);
-    const onScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !popupRef.current?.contains(event.target)) position();
-    };
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', position);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [open]);
 
   const positioned = box !== null;
   useEffect(() => {
@@ -193,7 +153,7 @@ export function WorkspaceGroupSelect({
           }
         }}
         // The field style of the form's text inputs (Name...): same text size, height and border.
-        className="account-profile-field-input flex items-center justify-between gap-2 text-left disabled:cursor-default"
+        className="account-profile-field-input flex items-center justify-between gap-2 text-start disabled:cursor-default"
         data-group-trigger=""
         aria-label={t('triggerLabel', { group: triggerLabel })}
         aria-expanded={open}
@@ -272,7 +232,7 @@ export function WorkspaceGroupSelect({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => pick(index)}
                       className={cn(
-                        'flex w-full items-center gap-2 px-3 py-2 text-left text-sm',
+                        'flex w-full items-center gap-2 px-3 py-2 text-start text-sm',
                         active === index ? 'bg-muted' : 'hover:bg-muted/70',
                         row.kind === 'create' && 'text-workspace-accent'
                       )}
@@ -280,7 +240,7 @@ export function WorkspaceGroupSelect({
                       {row.kind === 'create' && (
                         <Plus size={14} className="shrink-0 opacity-80" aria-hidden />
                       )}
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{label}</span>
                       {checked && <Check size={14} className="shrink-0 text-workspace-accent" />}
                     </button>
                   );

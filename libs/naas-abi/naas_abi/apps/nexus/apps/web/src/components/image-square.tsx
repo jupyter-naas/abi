@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Check, Link2, Loader2, Search, Upload, X } from 'lucide-react';
+import { isRtlElement } from '@/i18n/bidi';
 import { browserInstanceImageSrc } from '@/lib/instance-image';
 import { isImageHref, isMaterialIconValue, materialIconName, normalizeImageHref } from '@/lib/image-square';
-import { cachedIconPaths, iconLabel, ICON_PREFIX, loadIconCatalog, loadIconPaths, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
+import { cachedIconPaths, iconLabel, ICON_PREFIX, loadIconCatalog, loadIconPaths, moveInIconGrid, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
 import './image-square.css';
 
 const PAGE_SIZE = 48;
@@ -141,7 +142,7 @@ function ImageSquarePicker({
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [query, catalog, tab]);
   useLayoutEffect(() => {
     if (!open) return;
-    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight })); };
+    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, isRtlElement(trigger.current))); };
     update(); window.addEventListener('resize', update); window.addEventListener('scroll', update, true);
     return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
   }, [open]);
@@ -198,14 +199,6 @@ function ImageSquarePicker({
       setOpen(false);
     } catch (failure) { setError(failure instanceof Error ? failure.message : t('uploadFailed')); }
     finally { setSaving(false); }
-  }
-  function moveInGrid(event: KeyboardEvent<HTMLDivElement>) {
-    const buttons = Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []);
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (index < 0) return;
-    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault(); event.stopPropagation(); buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
   }
 
   return (
@@ -265,7 +258,7 @@ function ImageSquarePicker({
             {tab === 'icon' && (
               <>
                 {assetError && <p role="alert">{assetError} <button type="button" onClick={() => setRetry(value => value + 1)}>{tc('retry')}</button></p>}
-                <div ref={grid} className="image-square-picker-grid" aria-label={t('choices')} onKeyDown={moveInGrid}>
+                <div ref={grid} className="image-square-picker-grid" aria-label={t('choices')} onKeyDown={moveInIconGrid}>
                   {names.map(name => {
                     const paths = cachedIconPaths(name);
                     return (

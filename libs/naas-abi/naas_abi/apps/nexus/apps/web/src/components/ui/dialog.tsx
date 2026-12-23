@@ -216,7 +216,7 @@ export function Dialog({
                 data-action="close"
                 disabled={!dismissible}
                 onClick={onClose}
-                className="touch-target -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                className="touch-target -me-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
               >
                 <X size={16} />
               </button>
@@ -233,7 +233,7 @@ export function Dialog({
               </div>
             ) : null}
             {footer ? (
-              <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:mr-auto">
+              <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 max-md:flex-wrap [&>:first-child:not(button)]:me-auto">
                 {footer}
               </footer>
             ) : null}

@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v6.3.1 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The moved head travels in error_detail; SDK conditional writes
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`fd22a52`](https://github.com/jupyter-naas/abi/commit/fd22a5201a2442e39a0b679e098698a226acef97))
+
+### Chores
+
+- Keep the lock files as they were ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`93ae3d1`](https://github.com/jupyter-naas/abi/commit/93ae3d1ea8bbebbdd22bc6a077209a0ea0b0f397))
+
+
 ## v6.3.0 (2026-12-22)
 
 ### Bug Fixes

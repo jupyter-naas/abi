@@ -519,9 +519,6 @@
         "filesTree": "Ontologiebestanden",
         "noFiles": "Geen ontologiebestanden gevonden",
         "loadingOntologies": "Ontologieën laden…",
-        "references": "Verwijzingen ({count})",
-        "referenceCounts": "{classes}k / {properties}e",
-        "moreClasses": "+{count} klassen",
         "unknownModule": "Onbekende module",
         "filesLoadFailed": "Kan de bestanden van de werkruimte niet laden. Gebruik Weergave → Vernieuwen om het opnieuw te proberen.",
         "noWorkspace": "Selecteer een werkruimte voordat u ontologieën laadt.",
@@ -592,7 +589,6 @@
           "refreshBucket": "BFO-categorie uit de cache wissen en opnieuw bepalen",
           "termSection": "Term {name}",
           "referencedBadge": "Verwijzing",
-          "saveUnavailable": "Deze term opslaan is nog niet mogelijk",
           "definition": "Definitie",
           "definitionsAcross": "Definities in de bronbestanden",
           "examples": "Voorbeelden",
@@ -1395,6 +1391,10 @@
     },
     "presence": {
       "online": "{count, plural, one {# persoon online} other {# personen online}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "Snelle toegang tot het rechterpaneel",
+      "chatLauncherHint": "De chatknop rechtsonder op de pagina"
     }
   },
   "auth": {
@@ -1564,6 +1564,7 @@
         "description": "Uw eigen taal. Als u niets instelt, geldt de taal van uw werkruimte en daarna die van uw organisatie.",
         "hint": "Als u een taal kiest, wordt de pagina in die taal opnieuw geladen. De keuze wordt in uw account opgeslagen.",
         "pseudo": "Pseudotaal (ontwikkeling)",
+        "pseudoRtl": "Gespiegelde pseudotaal, van rechts naar links (ontwikkeling)",
         "saveFailed": "Kan uw taal niet in uw account opslaan",
         "notSet": "Niet ingesteld"
       }
@@ -1880,7 +1881,9 @@
       "wallpaper": "Bureaubladachtergrond…",
       "wallpaperAdminsOnly": "Alleen beheerders van de werkruimte kunnen de bureaubladachtergrond wijzigen",
       "widgets": "Widgets bewerken…",
-      "widgetsAdminsOnly": "Alleen beheerders van de werkruimte kunnen de widgets bewerken"
+      "widgetsAdminsOnly": "Alleen beheerders van de werkruimte kunnen de widgets bewerken",
+      "addWidgetsButton": "Knop Widgets toevoegen",
+      "addWidgetsButtonHint": "De knop Widgets toevoegen rechtsonder op Start"
     },
     "widgets": {
       "label": "Widgets",
@@ -4520,7 +4523,6 @@
       "restrictionsTitle": "Unieke owl:Restriction-verklaringen in deze ontologie. Open ze in Termen.",
       "figureTitle": "De zijbalk filteren en Termen openen voor {kind}",
       "openNetwork": "Netwerk openen voor {kind}",
-      "saveUnavailable": "Deze ontologie opslaan is nog niet mogelijk",
       "unreadable": "Deze ontologie kan niet worden gelezen.",
       "noClassesToDraw": "Geen klassen om te tekenen.",
       "noRestrictions": "Deze ontologie bevat geen restricties.",
@@ -4755,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "Kan de klassen niet ophalen: {status}",
       "fetchRelationshipsFailed": "Kan de relaties niet ophalen: {status}",
-      "fetchViewFailed": "Kan {view} niet ophalen: {status}",
-      "apiUnavailable": "API niet beschikbaar",
-      "importFailed": "Kan de ontologie niet importeren"
+      "fetchViewFailed": "Kan {view} niet ophalen: {status}"
     },
     "iconPicker": {
       "libraryFailed": "Kan de pictogrammenbibliotheek niet laden. Probeer het opnieuw.",
@@ -4863,24 +4863,20 @@
       "note": "Exporteert het definitiebestand van de ontologie ongewijzigd. De download begint meteen."
     },
     "importPage": {
-      "status": {
-        "processing": "Wordt verwerkt"
-      },
       "unsupported": "Niet-ondersteund formaat. Toegestaan: {formats}",
-      "importFailedFallback": "Kan de ontologie niet importeren",
       "complete": "Import voltooid",
       "completeDetail": "“{name}” geïmporteerd — {classes, plural, one {# klasse} other {# klassen}}, {properties, plural, one {# eigenschap} other {# eigenschappen}}",
       "failed": "Importeren mislukt",
       "title": "Ontologie importeren",
-      "intro": "Upload een Turtle-, OWL- of RDF-bestand om het als referentieontologie te registreren.",
+      "intro": "Importeer een Turtle-, OWL-, RDF-, N-Triples-, N3- of JSON-LD-bestand in deze werkruimte: het wordt opgeslagen met alle uitspraken erin, en de leden vinden het tussen de ontologieën.",
       "drop": "Zet uw ontologiebestand hier neer",
-      "browse": "of klik om te bladeren — {formats}",
+      "browse": "of klik om te bladeren — {formats} · tot {size}",
       "removeFile": "Bestand verwijderen",
       "importing": "Importeren…",
-      "history": "Importgeschiedenis",
-      "columns": {
-        "properties": "Eigenschappen"
-      }
+      "tooLarge": "Dit bestand is groter dan {size}.",
+      "limitsFailed": "De toegestane indelingen konden niet worden gelezen",
+      "limitsFailedStatus": "De toegestane indelingen konden niet worden gelezen ({status})",
+      "failedStatus": "Importeren mislukt ({status})"
     },
     "create": {
       "nameRequired": "Een naam is verplicht.",
@@ -4896,6 +4892,31 @@
       "menuOpenFirst": "Open een ontologie die in deze werkruimte is aangemaakt om klassen en eigenschappen toe te voegen.",
       "menuModuleReadOnly": "Ontologieën van modules zijn alleen-lezen: maak een ontologie aan om klassen en eigenschappen toe te voegen.",
       "menuReadOnlyHere": "Deze ontologie is hier alleen-lezen: alleen de werkruimte waar ze bij hoort, kan deze wijzigen."
+    },
+    "edit": {
+      "labelRequired": "Een label is verplicht",
+      "saved": "Wijzigingen opgeslagen",
+      "saveFailed": "De wijzigingen konden niet worden opgeslagen",
+      "saveFailedStatus": "De wijzigingen konden niet worden opgeslagen ({status})",
+      "deleteFailed": "Verwijderen mislukt",
+      "deleteFailedStatus": "Verwijderen mislukt ({status})",
+      "deleteTermTitle": "{name} verwijderen?",
+      "deleteTermDescription": "{name} wordt uit {ontology} verwijderd, met elke uitspraak die ernaar verwijst. Dit kan niet ongedaan worden gemaakt.",
+      "deleteTermReferences": "{count, plural, =1 {Wordt ook uit deze term verwijderd:} other {Wordt ook uit deze # termen verwijderd:}}",
+      "referencesLoading": "Termen zoeken die ernaar verwijzen…",
+      "referencesFailed": "De termen die ernaar verwijzen konden niet worden gelezen",
+      "referencesFailedStatus": "De termen die ernaar verwijzen konden niet worden gelezen ({status})",
+      "termDeleted": "Term verwijderd",
+      "addLink": "Toevoegen aan {field}",
+      "addLinkPlaceholder": "Zoek een term of plak een IRI",
+      "removeLink": "{name} verwijderen",
+      "deleteOntology": "Ontologie verwijderen",
+      "deleteOntologyHint": "Verwijdert de ontologie met alle termen, voor elke werkruimte die haar heeft gekregen.",
+      "deleteOntologyTitle": "{name} verwijderen?",
+      "deleteOntologyDescription": "{name} wordt met alle termen verwijderd, en elke werkruimte die haar heeft gekregen raakt haar kwijt. Dit kan niet ongedaan worden gemaakt.",
+      "ontologyDeleted": "Ontologie verwijderd",
+      "nothingChanged": "Hier valt niets te wijzigen",
+      "nothingChangedDetail": "Wat u hebt verwijderd, komt uit een andere ontologie: daar blijft het staan."
     }
   },
   "maps": {
@@ -10503,6 +10524,10 @@
           "column-filter-popover": {
             "label": "Kolomfilter",
             "use": "Het filter van een tabelkolom, geopend via de kolomkop: voorwaarden met operatoren, of waarden uit de facetten met hun aantallen."
+          },
+          "ltr": {
+            "label": "Van links naar rechts",
+            "use": "Een getal met eenheid, een verhouding, een bereik, een versie, een ID, een pad of een URL in een tekst die van rechts naar links kan lopen: in elke taal hetzelfde te lezen. ltrText voor een tekenreeks."
           }
         },
         "demo": {
@@ -10530,9 +10555,9 @@
           "grid": "Raster",
           "list": "Lijst",
           "archive": "Archiveren",
-          "leftPane": "Linkerpaneel · {width}px",
+          "leftPane": "Zijpaneel · {width}px",
           "dragToResize": "Sleep om de grootte aan te passen",
-          "rightPane": "Rechterpaneel",
+          "rightPane": "Hoofdpaneel",
           "rows": {
             "mdHeader": "md (kop)",
             "smInline": "sm (inline)",
@@ -10547,7 +10572,9 @@
             "link": "link",
             "sizes": "formaten",
             "confirm": "bevestigen",
-            "tones": "tinten"
+            "tones": "tinten",
+            "ltr": "geïsoleerd",
+            "ltrBare": "niet geïsoleerd"
           },
           "primary": "Primair",
           "secondary": "Secundair",

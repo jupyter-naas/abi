@@ -79,7 +79,7 @@ export function MapsLayerGeoJsonDebugPanel({
                     aria-expanded={expanded}
                     onClick={() => setOpenLayer(expanded ? null : layerId)}
                   >
-                    <span className="truncate">{title}</span>
+                    <span dir="auto" className="truncate own-direction">{title}</span>
                     <span className="tabular-nums text-muted-foreground">{count}</span>
                   </button>
                   <button

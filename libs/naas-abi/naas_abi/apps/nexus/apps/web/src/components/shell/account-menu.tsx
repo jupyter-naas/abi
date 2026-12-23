@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LogOut, Search, Settings, UserRound } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -37,20 +38,23 @@ const UP_ROOM = 180;
 /**
  * The menu sits in the nav column, above the identity row, at that column's width.
  * An icon rail is narrower than the rows, so the menu keeps a readable width on the
- * rail's left edge instead of opening a side sheet. A control in the phone's top bar
+ * rail's start edge instead of opening a side sheet (its left edge left to right, its right
+ * edge right to left, where the rail is on the right). A control in the phone's top bar
  * has no room above it, so the same menu opens just under that control.
  */
 export function placeAccountMenu(
   anchor: MenuAnchor,
   column: MenuAnchor,
   viewport: { width: number; height: number },
+  rtl = false,
 ): PlacedMenu {
   const cap = Math.max(0, viewport.width - GUTTER * 2);
   const width = Math.min(cap, column.width >= WIDE_COLUMN ? column.width : READABLE_WIDTH);
-  let left = column.left;
+  let left = rtl ? column.left + column.width - width : column.left;
   if (left + width > viewport.width - GUTTER) {
     left = Math.max(GUTTER, viewport.width - width - GUTTER);
   }
+  if (rtl && left < GUTTER) left = GUTTER;
   const spaceAbove = anchor.top - GUTTER;
   if (spaceAbove >= UP_ROOM) {
     return { open: 'up', left, width, bottom: viewport.height - anchor.top, maxHeight: spaceAbove };
@@ -108,7 +112,7 @@ export function AccountMenu({
       if (!btn) return;
       const anchor = btn.getBoundingClientRect();
       const column = (btn.closest('aside') ?? btn).getBoundingClientRect();
-      setBox(placeAccountMenu(anchor, column, { width: window.innerWidth, height: window.innerHeight }));
+      setBox(placeAccountMenu(anchor, column, { width: window.innerWidth, height: window.innerHeight }, isRtlElement(btn)));
     };
     place();
     const onKey = (event: KeyboardEvent) => {
@@ -155,10 +159,10 @@ export function AccountMenu({
       >
         <UserAvatar user={displayUser} className="h-8 w-8 flex-shrink-0" alt="" />
         {placement === 'dock' && labeled && (
-          <span className="min-w-0 flex-1 text-left">
-            <span className="block truncate text-sm font-medium text-foreground">{name}</span>
+          <span className="min-w-0 flex-1 text-start">
+            <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{name}</span>
             {current && (
-              <span className="block truncate text-xs text-muted-foreground">{current.name}</span>
+              <span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{current.name}</span>
             )}
           </span>
         )}
@@ -173,7 +177,7 @@ export function AccountMenu({
           data-org-branded="true"
           className={cn(
             'fixed z-[10000] overflow-y-auto border border-border/60 bg-card p-1 text-foreground shadow-lg',
-            box.open === 'up' ? 'origin-bottom-left' : 'origin-top-left',
+            box.open === 'up' ? 'ltr:origin-bottom-left rtl:origin-bottom-right' : 'ltr:origin-top-left rtl:origin-top-right',
           )}
           style={{
             left: box.left,
@@ -183,7 +187,7 @@ export function AccountMenu({
           }}
         >
           <div data-account-row="identity" className="px-3 py-2">
-            <p data-account-name className="truncate text-sm font-medium" title={name}>{name}</p>
+            <p dir="auto" data-account-name className="truncate text-sm font-medium own-direction" title={name}>{name}</p>
             {displayUser?.email && (
               <p data-account-email className="truncate text-xs text-muted-foreground" title={displayUser.email}>
                 {displayUser.email}
@@ -199,7 +203,7 @@ export function AccountMenu({
             type="button"
             role="menuitem"
             data-account-row="find"
-            className="flex w-full items-center gap-2 border-t border-border/50 px-3 py-2 text-left text-sm hover:bg-muted"
+            className="flex w-full items-center gap-2 border-t border-border/50 px-3 py-2 text-start text-sm hover:bg-muted"
             onClick={() => {
               setOpen(false);
               toggleWorkspacesPanel();
@@ -238,7 +242,7 @@ export function AccountMenu({
             type="button"
             role="menuitem"
             data-account-row="logout"
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-destructive/10 hover:text-destructive"
+            className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-destructive/10 hover:text-destructive"
             onClick={() => {
               setOpen(false);
               logout();

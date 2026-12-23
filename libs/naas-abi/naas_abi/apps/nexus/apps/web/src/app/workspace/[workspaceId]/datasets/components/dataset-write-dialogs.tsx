@@ -67,6 +67,7 @@ function CsvField({
         rows={8}
         value={value}
         spellCheck={false}
+        dir="ltr"
         className="font-mono text-xs"
         onChange={(e) => onChange(e.target.value)}
         data-testid="dataset-csv-text"

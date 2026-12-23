@@ -3841,7 +3841,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.28.1"
+version = "8.30.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3961,7 +3961,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.8.0"
+version = "7.9.0"
 source = { editable = "libs/naas-abi-core" }
 dependencies = [
     { name = "click" },

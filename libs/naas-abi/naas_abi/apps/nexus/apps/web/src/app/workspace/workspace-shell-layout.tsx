@@ -69,7 +69,7 @@ function AsyncErrorCatcher() {
   if (!asyncError) return null;
 
   return (
-    <div style={{ position: 'fixed', bottom: 16, right: 16, zIndex: 99999, maxWidth: 500, backgroundColor: '#1a1a2e', border: '2px solid #e94560', borderRadius: 8, padding: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
+    <div style={{ position: 'fixed', bottom: 16, insetInlineEnd: 16, zIndex: 99999, maxWidth: 500, backgroundColor: '#1a1a2e', border: '2px solid #e94560', borderRadius: 8, padding: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <span style={{ color: '#ff6b6b', fontWeight: 'bold', fontSize: 14 }}>{t('asyncErrorTitle')}</span>
         <button onClick={() => setAsyncError(null)} aria-label={tc('dismiss')} style={{ color: '#a8a8a8', background: 'none', border: 'none', fontSize: 18, cursor: 'pointer' }}>x</button>
@@ -87,7 +87,7 @@ function CrashReport({ error, onRetry }: { error: Error | null; onRetry: () => v
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100vw', backgroundColor: '#1a1a2e', padding: 32 }}>
       <div style={{ maxWidth: 600, textAlign: 'center' }}>
         <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>{t('crashTitle')}</h2>
-        <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16, maxHeight: 300, overflow: 'auto' }}>
+        <div dir="ltr" style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'start', marginBottom: 16, maxHeight: 300, overflow: 'auto' }}>
           <p style={{ color: '#ff6b6b', fontSize: 14, fontWeight: 'bold', marginBottom: 8 }}>{error?.message}</p>
           <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
             {error?.stack}

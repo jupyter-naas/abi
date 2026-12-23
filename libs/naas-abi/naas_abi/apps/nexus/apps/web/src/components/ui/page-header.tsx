@@ -60,7 +60,7 @@ export function PageHeader({
         {leading}
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-lg font-semibold text-foreground">{title}</h2>
+            <h2 dir="auto" className="truncate text-lg font-semibold text-foreground own-direction">{title}</h2>
             {badge !== undefined && badge !== null ? (
               <span className="inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
                 {badge}

@@ -87,7 +87,7 @@ function FilterDropdown({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 max-h-80 w-72 overflow-y-auto rounded-lg border bg-background p-1.5 shadow-lg">
+        <div className="absolute start-0 top-full z-30 mt-1 max-h-80 w-72 overflow-y-auto rounded-lg border bg-background p-1.5 shadow-lg">
           <ul className="space-y-0.5">
             {groups.length === 0 && (
               <li className="px-1.5 py-2 text-[11px] text-muted-foreground">{t('nothingToFilter')}</li>
@@ -110,8 +110,8 @@ function FilterDropdown({
                         className="inline-block h-2 w-2 flex-shrink-0 rounded-sm"
                         style={{ background: def.color, border: `1px solid ${def.border}` }}
                       />
-                      <span className="truncate">{group.label}</span>
-                      <span className="ml-auto flex-shrink-0 tabular-nums text-muted-foreground">
+                      <span dir="auto" className="truncate own-direction">{group.label}</span>
+                      <span className="ms-auto flex-shrink-0 tabular-nums text-muted-foreground">
                         {group.instances.length}
                       </span>
                     </label>
@@ -134,7 +134,7 @@ function FilterDropdown({
                     </button>
                   </div>
                   {isExpanded && (
-                    <ul className="ml-4 space-y-0.5 border-l pl-2">
+                    <ul className="ms-4 space-y-0.5 border-s ps-2">
                       {group.instances.map((instance) => (
                         <li key={instance.id}>
                           <label
@@ -150,7 +150,7 @@ function FilterDropdown({
                               onChange={() => onToggleInstance(instance.id)}
                               className="h-3 w-3"
                             />
-                            <span className="truncate">{instance.label}</span>
+                            <span dir="auto" className="truncate own-direction">{instance.label}</span>
                           </label>
                         </li>
                       ))}
@@ -237,47 +237,50 @@ export function TemporalSlicer({
       <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
         {t('temporal')}
       </span>
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(startValue).toISOString())}
-      </span>
+      {/* A time range: earliest on the left in every language (#2241, D4). */}
+      <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-3">
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(startValue).toISOString())}
+        </span>
 
-      <div className="relative h-4 min-w-0 flex-1">
-        <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
-        <span
-          className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
-          style={{ left: `${pct(startValue)}%`, right: `${100 - pct(endValue)}%` }}
-        />
-        <input
-          type="range"
-          aria-label={t('rangeStart')}
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={startValue}
-          onChange={(e) => {
-            const next = Math.min(Number(e.target.value), endValue);
-            onChange(new Date(next).toISOString(), end);
-          }}
-          className="range-dual"
-        />
-        <input
-          type="range"
-          aria-label={t('rangeEnd')}
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={endValue}
-          onChange={(e) => {
-            const next = Math.max(Number(e.target.value), startValue);
-            onChange(start, new Date(next).toISOString());
-          }}
-          className="range-dual"
-        />
+        <div className="relative h-4 min-w-0 flex-1">
+          <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
+          <span
+            className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
+            style={{ insetInlineStart: `${pct(startValue)}%`, insetInlineEnd: `${100 - pct(endValue)}%` }}
+          />
+          <input
+            type="range"
+            aria-label={t('rangeStart')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={startValue}
+            onChange={(e) => {
+              const next = Math.min(Number(e.target.value), endValue);
+              onChange(new Date(next).toISOString(), end);
+            }}
+            className="range-dual"
+          />
+          <input
+            type="range"
+            aria-label={t('rangeEnd')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={endValue}
+            onChange={(e) => {
+              const next = Math.max(Number(e.target.value), startValue);
+              onChange(start, new Date(next).toISOString());
+            }}
+            className="range-dual"
+          />
+        </div>
+
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(endValue).toISOString())}
+        </span>
       </div>
-
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(endValue).toISOString())}
-      </span>
       <button
         type="button"
         disabled={!sliced}
@@ -331,7 +334,7 @@ export function EventGraphToolbar({
   return (
     <div
       className={cn(
-        'pointer-events-auto absolute left-3 top-3 z-20 flex gap-2 rounded-lg border bg-background/90 p-2 backdrop-blur',
+        'pointer-events-auto absolute start-3 top-3 z-20 flex gap-2 rounded-lg border bg-background/90 p-2 backdrop-blur',
         layout === 'column' ? 'flex-col items-start' : 'flex-wrap items-center',
       )}
     >
@@ -348,7 +351,7 @@ export function EventGraphToolbar({
           placeholder={t('searchProcesses')}
         />
         {suggestOpen && (
-          <ul className="absolute left-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
+          <ul className="absolute start-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
             {suggestions === null && (
               <li className="px-2 py-1.5 text-[11px] text-muted-foreground">
                 {t('typeAtLeast', { count: SEARCH_MIN_CHARS })}
@@ -365,7 +368,7 @@ export function EventGraphToolbar({
                     onPickProcess(instance.id);
                     setSuggestOpen(false);
                   }}
-                  className="flex w-full flex-col items-start rounded px-2 py-1 text-left hover:bg-workspace-accent-10"
+                  className="flex w-full flex-col items-start rounded px-2 py-1 text-start hover:bg-workspace-accent-10"
                 >
                   <span className="text-[11px] font-medium">{instance.label}</span>
                   <span className="font-mono text-[9px] text-muted-foreground">{instance.type}</span>

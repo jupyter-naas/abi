@@ -156,6 +156,21 @@
 }
 
 @layer base {
+  /* Code reads left to right in every language (#2241, D3): a command, a key, a path, a query,
+     isolated from the text around it, inline or in a block. */
+  code,
+  pre,
+  kbd,
+  samp {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  /* Inside a block, the block isolates already: an isolated inline box there would break the first
+     line of a padded code block (an empty line above it, in English too). */
+  pre code {
+    unicode-bidi: normal;
+  }
+
   * {
     @apply border-border;
   }
@@ -167,6 +182,62 @@
     @apply bg-background text-foreground;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
+}
+
+/* Right to left (#2241). An icon that points a way (back, next, open, a closed tree node, a panel's
+   side, log out, send) turns in a right-to-left page or island: every lucide icon of this list, by the
+   class lucide gives it, and any other element given `rtl-mirror`. `rtl-keep` keeps one as drawn. The
+   `scale` property composes with the element's own `transform`, so a chevron rotated open still
+   points down. Icons that mean no way (undo, an external link, a chart, a media control) are not
+   listed. */
+:is(
+  .lucide-arrow-left,
+  .lucide-arrow-right,
+  .lucide-arrow-left-to-line,
+  .lucide-arrow-right-to-line,
+  .lucide-arrow-left-from-line,
+  .lucide-arrow-right-from-line,
+  .lucide-arrow-big-left,
+  .lucide-arrow-big-right,
+  .lucide-chevron-left,
+  .lucide-chevron-right,
+  .lucide-chevrons-left,
+  .lucide-chevrons-right,
+  .lucide-chevron-first,
+  .lucide-chevron-last,
+  .lucide-circle-arrow-left,
+  .lucide-circle-arrow-right,
+  .lucide-circle-chevron-left,
+  .lucide-circle-chevron-right,
+  .lucide-corner-down-left,
+  .lucide-corner-down-right,
+  .lucide-corner-up-left,
+  .lucide-corner-up-right,
+  .lucide-corner-left-up,
+  .lucide-corner-right-up,
+  .lucide-corner-left-down,
+  .lucide-corner-right-down,
+  .lucide-move-left,
+  .lucide-move-right,
+  .lucide-panel-left,
+  .lucide-panel-right,
+  .lucide-panel-left-close,
+  .lucide-panel-left-open,
+  .lucide-panel-right-close,
+  .lucide-panel-right-open,
+  .lucide-log-in,
+  .lucide-log-out,
+  .lucide-reply,
+  .lucide-reply-all,
+  .lucide-forward,
+  .lucide-send,
+  .lucide-send-horizontal,
+  .lucide-list-indent-increase,
+  .lucide-list-indent-decrease,
+  .lucide-text-quote,
+  .rtl-mirror
+):not(.rtl-keep):dir(rtl) {
+  scale: -1 1;
 }
 
 @layer components {
@@ -558,17 +629,32 @@ aside.glass :focus-visible {
   );
 }
 
+/* Text in its own direction (dir="auto" or "ltr") lined up with its container, not with its own start:
+   clipped, it shows its beginning (#2241). Chrome and Safari know only the prefixed value. */
+.own-direction {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
+/* Right to left, what a person types reads in its own direction, each paragraph by its first letter
+   (an English sentence keeps its full stop at its end), lined up with the field. A field with its own
+   `dir` (code, an address), or inside a left-to-right island (a policy's pattern row), keeps it. */
+:where(html[dir='rtl'] :is(input, textarea):not([dir], [dir='ltr'] *)) {
+  unicode-bidi: plaintext;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 /* Border with workspace accent color */
 .border-workspace-accent {
   border-color: var(--workspace-accent, hsl(var(--primary)));
 }
-
-/* Side borders with workspace accent (e.g. the drag-drop column insert indicator). */
-.border-l-workspace-accent {
-  border-left-color: var(--workspace-accent, hsl(var(--primary)));
+/* A border at the start or the end with the workspace accent (the drag-drop column insert indicator). */
+.border-s-workspace-accent {
+  border-inline-start-color: var(--workspace-accent, hsl(var(--primary)));
 }
-.border-r-workspace-accent {
-  border-right-color: var(--workspace-accent, hsl(var(--primary)));
+.border-e-workspace-accent {
+  border-inline-end-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Hover variants */
@@ -739,7 +825,7 @@ aside.glass :focus-visible {
 
 .chat-message-body .chat-table-scroll th,
 .chat-message-body .chat-table-scroll td {
-  @apply px-3 py-2 text-left align-top;
+  @apply px-3 py-2 text-start align-top;
   overflow-wrap: break-word;
   word-break: normal;
 }
@@ -843,7 +929,7 @@ aside.glass :focus-visible {
   border-radius: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   text-decoration: none;
   font-size: 13px;
   font-weight: 500;
@@ -876,8 +962,7 @@ aside.glass :focus-visible {
 }
 /* Search and Maps lists share the home row's side edges (8px margin + 8px padding). */
 .shell-sidebar-home-gutter {
-  margin-left: var(--space-2);
-  margin-right: var(--space-2);
+  margin-inline: var(--space-2);
 }
 
 .shell-sidebar-section-label {

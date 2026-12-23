@@ -311,7 +311,7 @@ export function SlidesSlotBar({
       ) : null}
       {items}
       {picture}
-      <div className="ml-auto flex min-w-0 items-center gap-2">{trailing}</div>
+      <div className="ms-auto flex min-w-0 items-center gap-2">{trailing}</div>
     </div>
   );
 }

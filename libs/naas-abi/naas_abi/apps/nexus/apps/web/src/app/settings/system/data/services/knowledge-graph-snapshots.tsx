@@ -227,12 +227,12 @@ export function KnowledgeGraphSnapshots() {
       {view && view.snapshots.length > 0 ? (
         <table className="kg-snapshots-table w-full text-sm">
           <thead>
-            <tr className="text-left text-muted-foreground">
-              <th className="py-1 font-medium">{tc('date')}</th>
-              <th className="py-1 font-medium">{tc('graphs')}</th>
-              <th className="py-1 font-medium">{t('triples')}</th>
-              <th className="py-1 font-medium">{tc('size')}</th>
-              <th className="py-1 font-medium">{tc('status')}</th>
+            <tr className="text-muted-foreground">
+              <th className="py-1 text-start font-medium">{tc('date')}</th>
+              <th className="py-1 text-start font-medium">{tc('graphs')}</th>
+              <th className="py-1 text-start font-medium">{t('triples')}</th>
+              <th className="py-1 text-start font-medium">{tc('size')}</th>
+              <th className="py-1 text-start font-medium">{tc('status')}</th>
               <th className="py-1" aria-label={tc('actions')} />
             </tr>
           </thead>
@@ -250,7 +250,7 @@ export function KnowledgeGraphSnapshots() {
                       {t('status', { status })}
                     </Badge>
                   </td>
-                  <td className="py-2 text-right">
+                  <td className="py-2 text-end">
                     {snapshot.status === 'complete' ? (
                       <Button
                         variant="secondary"

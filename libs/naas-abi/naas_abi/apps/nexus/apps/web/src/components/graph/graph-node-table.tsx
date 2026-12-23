@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
+import { dropsAfter } from './drop-after';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -258,7 +260,11 @@ function FilterDropdown({
   useEffect(() => {
     if (anchorRef.current) {
       const rect = anchorRef.current.getBoundingClientRect();
-      const left = Math.max(4, rect.right + window.scrollX - 208);
+      // Lined up with the anchor's end (its right edge left to right, its left edge right to left), 4px inside the page.
+      const width = 208; // w-52
+      const left = isRtlElement(anchorRef.current)
+        ? Math.min(rect.left, document.documentElement.clientWidth - width - 4) + window.scrollX
+        : Math.max(4, rect.right + window.scrollX - width);
       setPos({ top: rect.bottom + window.scrollY + 2, left });
     }
     inputRef.current?.focus();
@@ -488,7 +494,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
           <div className="flex flex-1 items-center gap-2 rounded border border-amber-200 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/20 px-3 py-1.5 text-xs text-muted-foreground">
             <ListFilter className="h-3 w-3 shrink-0" />
             <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
-            <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
+            <button onClick={clearAllFilters} className="ms-auto underline hover:text-foreground">
               {tc('clearAllFilters')}
             </button>
           </div>
@@ -496,7 +502,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
         <button
           onClick={() => setCsvExportOpen(true)}
           disabled={sorted.length === 0}
-          className="ml-auto flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          className="ms-auto flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title={t('exportTitle')}
         >
           <Download className="h-3 w-3" />
@@ -525,9 +531,8 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (key === dragCol) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
                       setDragOverCol(key);
-                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2);
+                      setDragInsertAfter(dropsAfter(e));
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -537,8 +542,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     onDrop={(e) => {
                       e.preventDefault();
                       if (!dragCol || dragCol === key) { setDragCol(null); setDragOverCol(null); return; }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const insertAfter = e.clientX > rect.left + rect.width / 2;
+                      const insertAfter = dropsAfter(e);
                       setColOrder((prev) => {
                         const next = [...prev];
                         let from = next.indexOf(dragCol);
@@ -553,10 +557,10 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     }}
                     onDragEnd={() => { setDragCol(null); setDragOverCol(null); }}
                     className={cn(
-                      'border border-border px-0 py-0 text-left cursor-grab select-none',
+                      'border border-border px-0 py-0 text-start cursor-grab select-none',
                       isDragging && 'opacity-40',
-                      isDropTarget && !dragInsertAfter && 'border-l-[3px] border-l-blue-500',
-                      isDropTarget && dragInsertAfter && 'border-r-[3px] border-r-blue-500',
+                      isDropTarget && !dragInsertAfter && 'border-s-[3px] border-s-blue-500',
+                      isDropTarget && dragInsertAfter && 'border-e-[3px] border-e-blue-500',
                     )}
                   >
                     <div className="flex items-stretch">
@@ -585,7 +589,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                           setOpenFilter((prev) => (prev === key ? null : key));
                         }}
                         className={cn(
-                          'flex shrink-0 items-center border-l border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
+                          'flex shrink-0 items-center border-s border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
                           isActiveFilter
                             ? 'text-workspace-accent bg-workspace-accent/5'
                             : 'text-muted-foreground hover:text-foreground',
@@ -620,7 +624,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     key={key}
                     className={cn(
                       'border border-border px-2 py-1.5 max-w-[240px] truncate',
-                      align === 'right' && 'text-right tabular-nums',
+                      align === 'right' && 'text-end tabular-nums',
                     )}
                     title={row.cells[key] ?? ''}
                   >

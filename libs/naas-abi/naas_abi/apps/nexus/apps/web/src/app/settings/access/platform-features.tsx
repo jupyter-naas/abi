@@ -218,7 +218,7 @@ export function PlatformFeatures({
                       ) : null}
                     </td>
                     {hasPages ? (
-                      <td className="whitespace-nowrap text-right">
+                      <td className="whitespace-nowrap text-end">
                         {(() => {
                           const href = platformFeaturePage(row.key, target);
                           return href ? (

@@ -1,8 +1,10 @@
 'use client';
 
 import { useMemo, type ReactNode } from 'react';
+import { DirectionProvider } from '@radix-ui/react-direction';
 import { NextIntlClientProvider, useLocale, useMessages, type AbstractIntlMessages } from 'next-intl';
 import type { Language, RenderLocale } from './config';
+import { localeDirection } from './direction';
 import { LanguagesProvider } from './languages';
 import { registerMessages } from './registry';
 
@@ -12,7 +14,8 @@ const BROWSER_TIME_ZONE =
 
 /**
  * The root provider: the locale of the request, the namespaces every page needs
- * (`ROOT_NAMESPACES`) and the languages to choose from, rendered by the root layout.
+ * (`ROOT_NAMESPACES`) and the languages to choose from, rendered by the root layout. It gives Radix
+ * the page's direction (#2241), so menus, tabs and arrow keys follow it.
  */
 export function IntlRootProvider({
   locale,
@@ -28,7 +31,9 @@ export function IntlRootProvider({
   registerMessages(locale, messages);
   return (
     <NextIntlClientProvider locale={locale} messages={messages} timeZone={BROWSER_TIME_ZONE}>
-      <LanguagesProvider languages={languages}>{children}</LanguagesProvider>
+      <DirectionProvider dir={localeDirection(locale)}>
+        <LanguagesProvider languages={languages}>{children}</LanguagesProvider>
+      </DirectionProvider>
     </NextIntlClientProvider>
   );
 }

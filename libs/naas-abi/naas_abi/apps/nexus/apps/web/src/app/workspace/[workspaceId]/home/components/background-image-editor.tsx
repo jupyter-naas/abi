@@ -498,8 +498,8 @@ export function BackgroundImageEditor({
         </div>
 
         <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
-          <Move size={12} className="mr-1" aria-hidden />
-          <span className="mr-auto">{t('frameHint')}</span>
+          <Move size={12} className="me-1" aria-hidden />
+          <span className="me-auto">{t('frameHint')}</span>
           <button type="button" className={iconButton} disabled={!canFrame || framing.zoom <= MIN_BACKGROUND_ZOOM} onClick={() => zoomBy(-ZOOM_STEP)} title={t('zoomOut')} aria-label={t('zoomOut')}>
             <Minus size={14} />
           </button>
@@ -517,7 +517,7 @@ export function BackgroundImageEditor({
           <button type="button" className={iconButton} disabled={!canFrame || framing.zoom >= MAX_BACKGROUND_ZOOM} onClick={() => zoomBy(ZOOM_STEP)} title={t('zoomIn')} aria-label={t('zoomIn')}>
             <Plus size={14} />
           </button>
-          <span className="w-10 text-right tabular-nums">{format.number(framing.zoom, { style: 'percent', maximumFractionDigits: 0 })}</span>
+          <span className="w-10 text-end tabular-nums">{format.number(framing.zoom, { style: 'percent', maximumFractionDigits: 0 })}</span>
           <button type="button" className={iconButton} disabled={!canFrame} onClick={() => setFraming(DEFAULT_FRAMING)} title={t('resetFraming')} aria-label={t('resetFraming')}>
             <RotateCcw size={13} />
           </button>
@@ -540,7 +540,7 @@ export function BackgroundImageEditor({
               disabled={busy !== null}
               className={cn(
                 'flex items-center gap-1.5 text-sm text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50',
-                inHeader ? 'h-8 px-3' : 'mr-auto px-3 py-2'
+                inHeader ? 'h-8 px-3' : 'me-auto px-3 py-2'
               )}
             >
               {busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}

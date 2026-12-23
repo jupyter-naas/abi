@@ -323,7 +323,7 @@ export default function ExportPage() {
                             type="button"
                             onClick={() => setSelectedFormat(fmt)}
                             className={cn(
-                              'flex flex-col items-start rounded-lg border p-4 text-left transition-colors hover:bg-muted/50',
+                              'flex flex-col items-start rounded-lg border p-4 text-start transition-colors hover:bg-muted/50',
                               selectedFormat === fmt
                                 ? 'border-foreground bg-muted/30'
                                 : 'border-border'
@@ -389,14 +389,14 @@ export default function ExportPage() {
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="border-b bg-muted/30">
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{t('format')}</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('individuals')}</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('relations')}</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('properties')}</th>
-                            <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
-                            <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('download')}</th>
+                            <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('date')}</th>
+                            <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('graph')}</th>
+                            <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{t('format')}</th>
+                            <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{tc('individuals')}</th>
+                            <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{t('relations')}</th>
+                            <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{t('properties')}</th>
+                            <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('status')}</th>
+                            <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{tc('download')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">
@@ -412,19 +412,19 @@ export default function ExportPage() {
                               </td>
                               <td className="px-4 py-3 font-medium">{record.graphLabel}</td>
                               <td className="px-4 py-3">{EXPORT_FORMAT_LABELS[record.format]}</td>
-                              <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                              <td className="px-4 py-3 text-end font-mono text-muted-foreground">
                                 {formatKpiCount(snapshot?.individuals)}
                               </td>
-                              <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                              <td className="px-4 py-3 text-end font-mono text-muted-foreground">
                                 {formatKpiCount(snapshot?.relations)}
                               </td>
-                              <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                              <td className="px-4 py-3 text-end font-mono text-muted-foreground">
                                 {formatKpiCount(snapshot?.properties)}
                               </td>
                               <td className="px-4 py-3">
                                 <StatusBadge status={record.status} error={record.error} />
                               </td>
-                              <td className="px-4 py-3 text-right">
+                              <td className="px-4 py-3 text-end">
                                 {record.status === 'ready' && (
                                   <button
                                     type="button"

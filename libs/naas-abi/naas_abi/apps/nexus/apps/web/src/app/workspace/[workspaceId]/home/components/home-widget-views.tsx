@@ -21,7 +21,7 @@ export interface HomeWidgetData {
 }
 
 const rowClass =
-  'flex w-full min-w-0 items-center gap-2 px-1 py-1 text-left text-[13px] text-white/90 hover:bg-white/10 disabled:hover:bg-transparent';
+  'flex w-full min-w-0 items-center gap-2 px-1 py-1 text-start text-[13px] text-white/90 hover:bg-white/10 disabled:hover:bg-transparent';
 
 function Title({ children }: { children: ReactNode }) {
   return <div className="mb-1.5 truncate text-[11px] font-semibold uppercase tracking-wide text-white/80">{children}</div>;
@@ -136,7 +136,7 @@ function ConversationsWidget({ widget, data }: { widget: HomeWidget; data: HomeW
                 onClick={() => data.onOpenConversation(conversation.id)}
               >
                 <MessageSquare size={13} className="shrink-0 text-white/75" />
-                <span className="truncate">
+                <span dir="auto" className="truncate own-direction">
                   {!conversation.title || conversation.title === UNTITLED_CONVERSATION_TITLE ? tl('untitled') : conversation.title}
                 </span>
               </button>
@@ -172,7 +172,7 @@ function StarredWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetD
                 ) : (
                   <File size={13} className="shrink-0 text-white/75" />
                 )}
-                <span className="truncate">{item.name}</span>
+                <span dir="auto" className="truncate own-direction">{item.name}</span>
               </button>
             </li>
           ))}
@@ -212,7 +212,7 @@ function AppsWidget({ widget, data }: { widget: HomeWidget; data: HomeWidgetData
                   {app.icon_emoji || app.name.slice(0, 1)}
                 </span>
               )}
-              {widget.size !== 'small' && <span className="w-full truncate text-center text-[11px]">{app.name}</span>}
+              {widget.size !== 'small' && <span dir="auto" className="w-full truncate text-center text-[11px]">{app.name}</span>}
             </button>
           ))}
         </div>

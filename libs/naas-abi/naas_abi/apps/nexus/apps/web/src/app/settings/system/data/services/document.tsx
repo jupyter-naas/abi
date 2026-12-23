@@ -63,7 +63,7 @@ function FieldCell({ value }: { value: FieldValue | undefined }) {
   if (typeof value === 'boolean') return <Badge variant={value ? 'success' : 'neutral'}>{String(value)}</Badge>;
   if (typeof value === 'number') return <span className="data-num">{formatCount(value)}</span>;
   return (
-    <span className="data-document-cell" title={value}>
+    <span dir="auto" className="data-document-cell own-direction" title={value}>
       {value}
     </span>
   );
@@ -84,7 +84,7 @@ function FieldChips({ entry }: { entry: ResourceEntry }) {
       {ordered.map((key) => (
         <span key={key} className="data-document-chip">
           <span className="data-document-chip-key">{key}</span>
-          <span className="data-document-chip-value">{String(fields[key])}</span>
+          <span dir="auto" className="data-document-chip-value own-direction">{String(fields[key])}</span>
         </span>
       ))}
       {keys.length > ordered.length && <span className="data-document-chip-more">+{keys.length - ordered.length}</span>}

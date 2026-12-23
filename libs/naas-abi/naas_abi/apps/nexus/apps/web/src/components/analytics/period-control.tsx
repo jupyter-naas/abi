@@ -54,7 +54,7 @@ export function CalendarPeriodControl<P extends string>({
               aria-checked={active}
               onClick={() => onChange(p.id)}
               className={cn(
-                'h-9 border-r border-border px-3 text-sm font-medium transition-colors last:border-r-0',
+                'h-9 border-e border-border px-3 text-sm font-medium transition-colors last:border-e-0',
                 active
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'

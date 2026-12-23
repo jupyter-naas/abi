@@ -60,7 +60,7 @@ export function NetworkBar({
                 onClick={() => onMode(item.id)}
                 className={cn(
                   'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
-                  index === 0 && 'pl-0',
+                  index === 0 && 'ps-0',
                   active ? 'border-b-2 border-foreground font-medium text-foreground' : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -78,10 +78,10 @@ export function NetworkBar({
             <BarTabButton key={item.id} tab={item} />
           ))}
         </div>
-        {afterModes ? <div className="ml-2 flex shrink-0 items-center gap-1">{afterModes}</div> : null}
+        {afterModes ? <div className="ms-2 flex shrink-0 items-center gap-1">{afterModes}</div> : null}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1 py-1">
-        {count ? <span className="hidden pr-1 text-xs text-muted-foreground sm:inline" role="status">{count}</span> : null}
+      <div className="ms-auto flex shrink-0 items-center gap-1 py-1">
+        {count ? <span className="hidden pe-1 text-xs text-muted-foreground sm:inline" role="status">{count}</span> : null}
         {search}
         {tools}
       </div>
@@ -103,7 +103,7 @@ export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: bool
       data-testid={`view-tab-${tab.id}`}
       className={cn(
         'flex h-8 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2 text-sm text-muted-foreground transition-colors hover:text-foreground',
-        first && 'pl-0',
+        first && 'ps-0',
       )}
     >
       <Icon size={13} aria-hidden />
@@ -119,4 +119,4 @@ export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: bool
 
 /** The bar's search box, as the database views' one. */
 export const NETWORK_SEARCH_INPUT =
-  'h-8 w-48 border bg-background pl-7 pr-2 text-xs focus:outline-none focus:w-72 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';
+  'h-8 w-48 border bg-background ps-7 pe-2 text-xs focus:outline-none focus:w-72 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';

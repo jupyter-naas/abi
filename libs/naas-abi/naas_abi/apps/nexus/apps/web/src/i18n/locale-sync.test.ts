@@ -21,7 +21,7 @@ let mounted: Mounted | null = null;
 beforeEach(() => {
   clearCookies();
   refresh.mockReset();
-  useAuthStore.setState({ user: null, view: null, viewer: null, isAuthenticated: false });
+  useAuthStore.setState({ user: null, view: null, viewer: null, csrfToken: null, isAuthenticated: false });
 });
 
 afterEach(async () => {
@@ -38,8 +38,20 @@ describe('LocaleSync (mirrors the account’s language in the cookie)', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it('waits for the session: the person kept in this browser may hold an older language', async () => {
+    writeLanguageChoice('ar');
+    useAuthStore.setState({ user: { ...ada, language: null }, isAuthenticated: true });
+    mounted = await mount(LocaleSync, {});
+    expect(readLanguageChoice()).toBe('ar');
+    await act(async () => {
+      useAuthStore.setState({ user: { ...ada, language: 'ar' }, csrfToken: 'token' });
+    });
+    expect(readLanguageChoice()).toBe('ar');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('on a new device, writes the account’s language in the cookie and renders the page again in it', async () => {
-    useAuthStore.setState({ user: { ...ada, language: 'fr' }, isAuthenticated: true });
+    useAuthStore.setState({ user: { ...ada, language: 'fr' }, csrfToken: 'token', isAuthenticated: true });
     mounted = await mount(LocaleSync, {});
     expect(readLanguageChoice()).toBe('fr');
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -47,7 +59,7 @@ describe('LocaleSync (mirrors the account’s language in the cookie)', () => {
 
   it('clears the cookie when the account has none (Not set)', async () => {
     writeLanguageChoice('fr');
-    useAuthStore.setState({ user: { ...ada, language: null }, isAuthenticated: true });
+    useAuthStore.setState({ user: { ...ada, language: null }, csrfToken: 'token', isAuthenticated: true });
     mounted = await mount(LocaleSync, {});
     expect(readLanguageChoice()).toBeNull();
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -55,7 +67,7 @@ describe('LocaleSync (mirrors the account’s language in the cookie)', () => {
 
   it('leaves a page alone when the cookie already is the account’s language', async () => {
     writeLanguageChoice('fr');
-    useAuthStore.setState({ user: { ...ada, language: 'fr' }, isAuthenticated: true });
+    useAuthStore.setState({ user: { ...ada, language: 'fr' }, csrfToken: 'token', isAuthenticated: true });
     mounted = await mount(LocaleSync, {});
     expect(refresh).not.toHaveBeenCalled();
     await act(async () => {

@@ -91,7 +91,7 @@ export function JobDetail({
                   <li key={i} className="job-trigger">
                     <Icon size={14} aria-hidden="true" className="job-trigger-icon" />
                     <div className="job-trigger-body">
-                      <p className="job-trigger-summary">{trigger.summary}</p>
+                      <p dir="auto" className="job-trigger-summary own-direction">{trigger.summary}</p>
                       <p className="job-trigger-spec">
                         <code className="data-mono">{trigger.spec}</code>
                         {trigger.time_zone && <span className="data-muted"> · {trigger.time_zone}</span>}

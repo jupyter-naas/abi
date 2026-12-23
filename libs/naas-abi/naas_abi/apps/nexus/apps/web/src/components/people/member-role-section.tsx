@@ -200,7 +200,7 @@ export function MemberRoleSection({
               data-role={option.kind}
             >
               <span className="min-w-0">
-                <span className="block truncate text-sm text-foreground">{option.name}</span>
+                <span dir="auto" className="block truncate text-sm text-foreground own-direction">{option.name}</span>
                 {hint && <span className="block text-xs text-muted-foreground">{text(hint)}</span>}
               </span>
               {option.managed ? (

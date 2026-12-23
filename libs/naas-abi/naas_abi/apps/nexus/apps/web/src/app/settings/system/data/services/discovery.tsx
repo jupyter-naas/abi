@@ -151,7 +151,7 @@ function DiscoveryPreview({ detail }: { detail: ResourceDetail }) {
             {view.agents.map((agent) => (
               <div key={agent.name} className="data-discovery-agent">
                 <p className="data-discovery-agent-name">{agent.name}</p>
-                {agent.description && <p className="data-discovery-agent-text">{agent.description}</p>}
+                {agent.description && <p dir="auto" className="data-discovery-agent-text own-direction">{agent.description}</p>}
                 <Chips values={agent.capabilities ?? []} max={4} />
               </div>
             ))}

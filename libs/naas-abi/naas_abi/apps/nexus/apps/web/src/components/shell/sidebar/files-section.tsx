@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { getApiUrl } from '@/lib/config';
 import { useFileViewsStore, useOfferedFileViews } from '@/hooks/use-file-views';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
+import { Ltr } from '@/components/ui/ltr';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
 import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
@@ -593,7 +594,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               void openView(sourceId);
             }}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-1 rounded-md transition-colors',
+              'flex min-w-0 flex-1 items-center gap-1 rounded-md text-start transition-colors',
               rowPadClass,
               EXPLORER_ROW_TYPO,
               'hover:bg-workspace-accent-10',
@@ -601,7 +602,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             )}
           >
             <FileViewIcon source={sourceId} size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-            <span className="flex-1 truncate text-left">{label}</span>
+            <span dir="auto" className="flex-1 truncate own-direction">{label}</span>
             {isMobilePanel && (
               <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
             )}
@@ -633,7 +634,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         onViewChange={chooseView}
       />
       <label className="relative mb-1.5 block px-0.5">
-        <Search size={13} className="absolute left-2.5 top-2.5 text-muted-foreground" />
+        <Search size={13} className="absolute start-2.5 top-2.5 text-muted-foreground" />
         <input
           type="search"
           aria-label={t('searchLabel')}
@@ -657,7 +658,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             type="button"
             aria-label={tc('clearSearch')}
             onClick={clearExplorerQuery}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+            className="absolute end-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
           >
             <X size={12} />
           </button>
@@ -716,15 +717,15 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               className={cn('transition-transform', starredExpanded && 'rotate-90')}
             />
             <Star size={11} className="fill-amber-400 text-amber-400" />
-            <span className="flex-1 truncate text-left">{t('starred')}</span>
+            <span className="flex-1 truncate text-start">{t('starred')}</span>
             {workspaceStarredItems.length > 0 && (
               <span className="text-micro">
-                {filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}
+                <Ltr>{filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}</Ltr>
               </span>
             )}
           </button>
           {starredExpanded && (
-            <div className="ml-3 space-y-0.5">
+            <div className="ms-3 space-y-0.5">
               {workspaceStarredItems.length === 0 ? (
                 <p className="px-2 py-1 text-caption text-muted-foreground">{t('noStarred')}</p>
               ) : visibleStarredItems.length === 0 ? (
@@ -757,7 +758,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                         });
                       }}
                       className={cn(
-                        'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                        'flex flex-1 items-center gap-1 rounded-md text-start transition-colors',
                         rowPadClass,
                         EXPLORER_ROW_TYPO,
                         'hover:bg-workspace-accent-10',
@@ -770,7 +771,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                       ) : (
                         <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
                       )}
-                      <span className="flex-1 truncate text-left">{item.name}</span>
+                      <span dir="auto" className="flex-1 truncate own-direction">{item.name}</span>
                       {isMobilePanel && (
                         <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
                       )}

@@ -519,9 +519,6 @@
         "filesTree": "온톨로지 파일",
         "noFiles": "온톨로지 파일을 찾을 수 없습니다",
         "loadingOntologies": "온톨로지를 불러오는 중…",
-        "references": "참조({count})",
-        "referenceCounts": "{classes}c / {properties}p",
-        "moreClasses": "클래스 {count}개 더 보기",
         "unknownModule": "알 수 없는 모듈",
         "filesLoadFailed": "워크스페이스 파일을 불러올 수 없습니다. 보기 → 새로 고침으로 다시 시도하세요.",
         "noWorkspace": "온톨로지를 불러오기 전에 워크스페이스를 선택하세요.",
@@ -592,7 +589,6 @@
           "refreshBucket": "캐시된 BFO 범주를 지우고 다시 판별합니다",
           "termSection": "용어 {name}",
           "referencedBadge": "참조됨",
-          "saveUnavailable": "이 용어는 아직 저장할 수 없습니다",
           "definition": "정의",
           "definitionsAcross": "소스 파일별 정의",
           "examples": "예시",
@@ -1395,6 +1391,10 @@
     },
     "presence": {
       "online": "{count, plural, other {#명 온라인}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "오른쪽 패널 빠른 실행",
+      "chatLauncherHint": "페이지 오른쪽 아래의 채팅 버튼"
     }
   },
   "auth": {
@@ -1564,6 +1564,7 @@
         "description": "나만의 언어 설정입니다. 설정하지 않으면 워크스페이스, 조직 순으로 해당 언어를 따릅니다.",
         "hint": "언어를 선택하면 해당 언어로 페이지를 다시 불러옵니다. 선택한 언어는 계정에 저장됩니다.",
         "pseudo": "의사 언어(개발용)",
+        "pseudoRtl": "좌우 반전 의사 언어, 오른쪽에서 왼쪽(개발용)",
         "saveFailed": "계정에 언어를 저장할 수 없습니다",
         "notSet": "설정 안 함"
       }
@@ -1880,7 +1881,9 @@
       "wallpaper": "바탕 화면 배경…",
       "wallpaperAdminsOnly": "워크스페이스 관리자만 바탕 화면 배경을 변경할 수 있습니다",
       "widgets": "위젯 편집…",
-      "widgetsAdminsOnly": "워크스페이스 관리자만 위젯을 편집할 수 있습니다"
+      "widgetsAdminsOnly": "워크스페이스 관리자만 위젯을 편집할 수 있습니다",
+      "addWidgetsButton": "위젯 추가 버튼",
+      "addWidgetsButtonHint": "홈 오른쪽 아래의 위젯 추가 버튼"
     },
     "widgets": {
       "label": "위젯",
@@ -4520,7 +4523,6 @@
       "restrictionsTitle": "이 온톨로지에 명시된 고유한 owl:Restriction 문입니다. 용어에서 열어 보세요.",
       "figureTitle": "사이드바를 필터링하고 {kind} 용어 열기",
       "openNetwork": "{kind} 네트워크 열기",
-      "saveUnavailable": "이 온톨로지는 아직 저장할 수 없습니다",
       "unreadable": "이 온톨로지를 읽을 수 없습니다.",
       "noClassesToDraw": "표시할 클래스가 없습니다.",
       "noRestrictions": "이 온톨로지에 명시된 제약 조건이 없습니다.",
@@ -4755,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "클래스를 가져오지 못했습니다: {status}",
       "fetchRelationshipsFailed": "관계를 가져오지 못했습니다: {status}",
-      "fetchViewFailed": "{view}을(를) 가져오지 못했습니다: {status}",
-      "apiUnavailable": "API를 사용할 수 없음",
-      "importFailed": "온톨로지를 가져오지 못했습니다"
+      "fetchViewFailed": "{view}을(를) 가져오지 못했습니다: {status}"
     },
     "iconPicker": {
       "libraryFailed": "아이콘 라이브러리를 불러올 수 없습니다. 다시 시도하세요.",
@@ -4863,24 +4863,20 @@
       "note": "온톨로지 정의 파일을 그대로 내보냅니다. 다운로드가 바로 시작됩니다."
     },
     "importPage": {
-      "status": {
-        "processing": "처리 중"
-      },
       "unsupported": "지원되지 않는 형식입니다. 사용 가능한 형식: {formats}",
-      "importFailedFallback": "온톨로지를 가져오지 못했습니다",
       "complete": "가져오기 완료",
       "completeDetail": "“{name}” 가져옴 — {classes, plural, other {클래스 #개}}, {properties, plural, other {속성 #개}}",
       "failed": "가져오기 실패",
       "title": "온톨로지 가져오기",
-      "intro": "Turtle, OWL 또는 RDF 파일을 업로드해 참조 온톨로지로 등록하세요.",
+      "intro": "Turtle, OWL, RDF, N-Triples, N3 또는 JSON-LD 파일을 이 워크스페이스로 가져오세요. 파일에 담긴 모든 문장과 함께 저장되며, 멤버는 온톨로지 목록에서 찾을 수 있습니다.",
       "drop": "여기에 온톨로지 파일을 놓으세요",
-      "browse": "또는 클릭하여 찾아보기 — {formats}",
+      "browse": "또는 클릭하여 찾아보기 — {formats} · 최대 {size}",
       "removeFile": "파일 제거",
       "importing": "가져오는 중…",
-      "history": "가져오기 기록",
-      "columns": {
-        "properties": "속성"
-      }
+      "tooLarge": "이 파일은 {size}보다 큽니다.",
+      "limitsFailed": "허용되는 형식을 읽을 수 없습니다",
+      "limitsFailedStatus": "허용되는 형식을 읽을 수 없습니다({status})",
+      "failedStatus": "가져오기 실패({status})"
     },
     "create": {
       "nameRequired": "이름을 입력해야 합니다.",
@@ -4896,6 +4892,31 @@
       "menuOpenFirst": "클래스와 속성을 추가하려면 이 워크스페이스에서 만든 온톨로지를 여세요.",
       "menuModuleReadOnly": "모듈 온톨로지는 읽기 전용입니다. 클래스와 속성을 추가하려면 온톨로지를 만드세요.",
       "menuReadOnlyHere": "이 온톨로지는 여기에서 읽기 전용이며, 소유한 워크스페이스에서만 변경할 수 있습니다."
+    },
+    "edit": {
+      "labelRequired": "레이블은 필수입니다",
+      "saved": "변경 사항이 저장되었습니다",
+      "saveFailed": "변경 사항을 저장할 수 없습니다",
+      "saveFailedStatus": "변경 사항을 저장할 수 없습니다({status})",
+      "deleteFailed": "삭제할 수 없습니다",
+      "deleteFailedStatus": "삭제할 수 없습니다({status})",
+      "deleteTermTitle": "{name}을(를) 삭제할까요?",
+      "deleteTermDescription": "{name}이(가) 이를 언급하는 모든 문장과 함께 {ontology}에서 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "deleteTermReferences": "{count, plural, =1 {다음 용어에서도 제거됩니다:} other {다음 용어 #개에서도 제거됩니다:}}",
+      "referencesLoading": "이를 언급하는 용어를 찾는 중…",
+      "referencesFailed": "이를 언급하는 용어를 읽을 수 없습니다",
+      "referencesFailedStatus": "이를 언급하는 용어를 읽을 수 없습니다({status})",
+      "termDeleted": "용어가 삭제되었습니다",
+      "addLink": "{field}에 추가",
+      "addLinkPlaceholder": "용어를 검색하거나 IRI를 붙여넣으세요",
+      "removeLink": "{name} 제거",
+      "deleteOntology": "온톨로지 삭제",
+      "deleteOntologyHint": "모든 용어와 함께 삭제합니다. 제공받은 모든 워크스페이스에서도 삭제됩니다.",
+      "deleteOntologyTitle": "{name}을(를) 삭제할까요?",
+      "deleteOntologyDescription": "{name}이(가) 모든 용어와 함께 삭제되며, 제공받은 모든 워크스페이스에서 사라집니다. 이 작업은 되돌릴 수 없습니다.",
+      "ontologyDeleted": "온톨로지가 삭제되었습니다",
+      "nothingChanged": "여기에서 변경할 내용이 없습니다",
+      "nothingChangedDetail": "제거한 내용은 다른 온톨로지에서 온 것이며 그곳에 그대로 남습니다."
     }
   },
   "maps": {
@@ -10503,6 +10524,10 @@
           "column-filter-popover": {
             "label": "열 필터",
             "use": "머리글에서 여는 표 열 필터입니다. 연산자를 사용한 조건을 지정하거나 개수와 함께 표시되는 값 목록에서 선택합니다."
+          },
+          "ltr": {
+            "label": "왼쪽에서 오른쪽",
+            "use": "오른쪽에서 왼쪽으로 읽힐 수 있는 텍스트 안의 단위가 붙은 숫자, 비율, 범위, 버전, 식별자, 경로 또는 URL: 모든 언어에서 똑같이 읽힙니다. 문자열에는 ltrText를 사용합니다."
           }
         },
         "demo": {
@@ -10530,9 +10555,9 @@
           "grid": "그리드",
           "list": "목록",
           "archive": "보관",
-          "leftPane": "왼쪽 창 · {width}px",
+          "leftPane": "측면 창 · {width}px",
           "dragToResize": "드래그하여 크기 조절",
-          "rightPane": "오른쪽 창",
+          "rightPane": "기본 창",
           "rows": {
             "mdHeader": "md(머리글)",
             "smInline": "sm(인라인)",
@@ -10547,7 +10572,9 @@
             "link": "링크",
             "sizes": "크기",
             "confirm": "확인",
-            "tones": "톤"
+            "tones": "톤",
+            "ltr": "분리됨",
+            "ltrBare": "분리되지 않음"
           },
           "primary": "기본",
           "secondary": "보조",

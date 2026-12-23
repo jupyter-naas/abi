@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
 import { act } from 'react';
 import type { Result } from '../data/data-api';
 import type { TracesApi } from '../traces/traces-api';
@@ -677,7 +678,7 @@ describe('JobsTab workflows', () => {
     ]);
     expect(button('Steps3', panel())).not.toBeNull();
     expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain('attempt 2');
-    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain('+0 ms · 1.0 s');
+    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain(`+${ltrText('0 ms')} · ${ltrText('1.0 s')}`);
     expect(panel().querySelector('[data-step="map[0]"]')?.textContent).toContain('call');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('ChildRunFailed: map_item:2 FAILED');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('Failed');

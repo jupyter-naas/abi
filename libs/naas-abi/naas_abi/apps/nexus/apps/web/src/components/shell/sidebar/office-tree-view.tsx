@@ -156,7 +156,7 @@ function ItemRow({
           className={treeRowClass({ active: item.active })}
         >
           <ItemIcon size={11} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{item.label}</span>
+          <span dir="auto" className="truncate own-direction">{item.label}</span>
         </Link>
       )}
     </TreeRow>
@@ -180,7 +180,7 @@ function FileRows({
 }) {
   const toggleLabel = useToggleLabel();
   return (
-    <ul className="ml-3 list-none space-y-0.5 p-0">
+    <ul className="ms-3 list-none space-y-0.5 p-0">
       {nodes.map((node) => {
         const expandable = node.type === 'dir' && node.children.length > 0;
         const expanded = expandable && expandedDirs.includes(node.path);
@@ -191,7 +191,7 @@ function FileRows({
         const label = (
           <>
             <FileIcon node={node} fileName={kind.fileName} />
-            <span className="truncate">{node.name}</span>
+            <span dir="auto" className="truncate own-direction">{node.name}</span>
           </>
         );
         return (
@@ -340,7 +340,7 @@ export function OfficeTreeView({
                   onToggleDir={onToggleDir}
                 />
               ) : (
-                <p className={cn('ml-3', NOTE_CLASS, 'pl-6')}>{tTree('loading')}</p>
+                <p className={cn('ms-3', NOTE_CLASS, 'ps-6')}>{tTree('loading')}</p>
               )
             ) : null}
           </li>
@@ -379,7 +379,7 @@ export function OfficeTreeView({
           </Link>
         </TreeRow>
 
-        {rootExpanded ? <ul className="ml-3 list-none space-y-0.5 p-0">{list}</ul> : null}
+        {rootExpanded ? <ul className="ms-3 list-none space-y-0.5 p-0">{list}</ul> : null}
       </li>
     </ul>
   );

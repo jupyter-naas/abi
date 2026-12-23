@@ -2,6 +2,7 @@
 
 import { Activity, Clock, Eye, Globe, Layers, Repeat, TrendingUp, Users } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { ltrText } from '@/i18n/bidi';
 import { BarList, type BarItem } from '../bar-list';
 import { Card } from '../card';
 import { EventIcon, formatEventName } from '../event-icon';
@@ -96,7 +97,7 @@ export function OverviewTab({ scope, filters, timeZone, granularity, onUserPick 
                 items={data.top_pages.map<BarItem>((p) => ({
                   key: p.page_path,
                   label: p.page_title,
-                  sublabel: p.page_path,
+                  sublabel: ltrText(p.page_path),
                   value: p.views,
                 }))}
                 valueLabel={(v) => tCommon('viewCount', { count: v })}
@@ -161,7 +162,7 @@ function RecentActivityList({
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
               <span className="truncate font-medium text-foreground">{formatEventName(e.event_name)}</span>
-              {e.page_path && <span className="truncate text-xs text-muted-foreground">{e.page_path}</span>}
+              {e.page_path && <span dir="ltr" className="truncate text-xs text-muted-foreground">{e.page_path}</span>}
             </div>
             <div className="text-xs text-muted-foreground">
               {e.user_id ? (

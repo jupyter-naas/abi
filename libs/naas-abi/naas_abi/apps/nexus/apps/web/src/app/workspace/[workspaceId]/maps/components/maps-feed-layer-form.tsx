@@ -216,6 +216,7 @@ export function MapsFeedLayerForm({
             <Input
               value={id}
               disabled={readOnly}
+              dir="ltr"
               className="font-mono"
               spellCheck={false}
               onChange={(e) => {
@@ -251,7 +252,7 @@ export function MapsFeedLayerForm({
           <p className="text-xs text-muted-foreground">{t('sparqlNoTypes')}</p>
         ) : types === null ? (
           <p className="text-xs text-muted-foreground">
-            <Loader2 size={12} className="mr-1 inline animate-spin" />
+            <Loader2 size={12} className="me-1 inline animate-spin" />
             {t('reading')}
           </p>
         ) : (
@@ -269,7 +270,7 @@ export function MapsFeedLayerForm({
                       onCheckedChange={(on) => toggleType(label, on === true)}
                       aria-label={label}
                     />
-                    <span className="truncate">{label}</span>
+                    <span dir="auto" className="truncate own-direction">{label}</span>
                     <span className="text-xs text-muted-foreground">{count ?? '—'}</span>
                   </label>
                 ))}
