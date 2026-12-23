@@ -204,7 +204,7 @@ export default function PlatformTableRowPage() {
                           <span className="platform-schema-tag">{tTables('schema.primary')}</span>
                         )}
                       </th>
-                      <td className={className}>{cell}</td>
+                      <td dir="ltr" className={className}>{cell}</td>
                     </tr>
                   );
                 })}

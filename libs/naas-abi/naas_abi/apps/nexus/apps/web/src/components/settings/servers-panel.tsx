@@ -372,6 +372,7 @@ export function ServersPanel({
                   value={newServer.endpoint}
                   onChange={(e) => setNewServer({ ...newServer, endpoint: e.target.value })}
                   placeholder="http://localhost:11434"
+                  dir="ltr"
                   className="font-mono"
                 />
               </Field>
@@ -402,6 +403,7 @@ export function ServersPanel({
                   value={newServer.healthPath}
                   onChange={(e) => setNewServer({ ...newServer, healthPath: e.target.value })}
                   placeholder={t('example', { path: '/health' })}
+                  dir="ltr"
                   className="font-mono"
                 />
               </Field>
@@ -411,6 +413,7 @@ export function ServersPanel({
                   value={newServer.modelsPath}
                   onChange={(e) => setNewServer({ ...newServer, modelsPath: e.target.value })}
                   placeholder={t('example', { path: '/api/v1/models' })}
+                  dir="ltr"
                   className="font-mono"
                 />
               </Field>
@@ -532,6 +535,7 @@ export function ServersPanel({
                               value={editForm.endpoint}
                               onChange={(e) => setEditForm({ ...editForm, endpoint: e.target.value })}
                               placeholder={t('endpoint')}
+                              dir="ltr"
                               className="font-mono"
                             />
                           </Field>
@@ -559,6 +563,7 @@ export function ServersPanel({
                               value={editForm.healthPath}
                               onChange={(e) => setEditForm({ ...editForm, healthPath: e.target.value })}
                               placeholder={t('example', { path: '/health' })}
+                              dir="ltr"
                               className="font-mono"
                             />
                           </Field>
@@ -568,6 +573,7 @@ export function ServersPanel({
                               value={editForm.modelsPath}
                               onChange={(e) => setEditForm({ ...editForm, modelsPath: e.target.value })}
                               placeholder={t('example', { path: '/api/v1/models' })}
+                              dir="ltr"
                               className="font-mono"
                             />
                           </Field>

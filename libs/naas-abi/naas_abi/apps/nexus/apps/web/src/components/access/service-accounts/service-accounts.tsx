@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { KeyRound, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { parseDate } from '@/i18n/format';
 import { IamAdminError } from '@/lib/iam-admin/api';
 import { ConfirmDialog, useConfirm } from '@/components/ui/dialogs';
@@ -479,7 +480,7 @@ function KeysPane({
         <tbody>
           {(keys ?? []).map((key) => (
             <tr key={key.id} className="access-table-row" data-key-id={key.id}>
-              <td className="access-mono">{key.prefix}</td>
+              <td className="access-mono"><Ltr>{key.prefix}</Ltr></td>
               <td>{key.description || '–'}</td>
               <td>{when(key.created_at)}</td>
               <td>{when(key.expires_at)}</td>

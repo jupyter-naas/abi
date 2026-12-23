@@ -79,7 +79,7 @@ export default function PlatformTablePage() {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterState>>({});
-  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; top: number; right: number } | null>(
     null
   );
 
@@ -356,7 +356,7 @@ export default function PlatformTablePage() {
                                 return;
                               }
                               const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column, left: rect.left, top: rect.bottom + 4, right: rect.right });
                             }}
                           >
                             <Filter size={11} />
@@ -368,7 +368,7 @@ export default function PlatformTablePage() {
                             label={column}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={columnFilters[column]}
                             onChange={(next) =>
                               setColumnFilters((current) => ({ ...current, [column]: next }))
@@ -414,7 +414,7 @@ export default function PlatformTablePage() {
                             ? 'platform-table-cell-redacted'
                             : undefined;
                       return (
-                        <td key={column} className={className} title={cell}>
+                        <td key={column} dir="ltr" className={className} title={cell}>
                           {cell}
                         </td>
                       );

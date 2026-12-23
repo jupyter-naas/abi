@@ -8,6 +8,7 @@ import { AlertCircle, Camera, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useOrganizationStore } from '@/stores/organization';
+import { Ltr } from '@/components/ui/ltr';
 import { useConfirm } from '@/components/ui/dialogs';
 import { usePageDraft } from '@/hooks/use-page-state';
 import { orgSettingsSectionPath } from '../../lib/nav';
@@ -422,7 +423,7 @@ export default function OrgUserProfilePage() {
                   : 'account-profile-bio-count'
               }
             >
-              {draft.bio.length} / {BIO_MAX_LENGTH}
+              <Ltr>{draft.bio.length} / {BIO_MAX_LENGTH}</Ltr>
             </span>
           </div>
           <textarea

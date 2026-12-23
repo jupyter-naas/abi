@@ -146,7 +146,7 @@ function WildcardField({
   };
   return (
     <div className="access-builder-wildcard">
-      <div className="access-builder-wildcard-row">
+      <div className="access-builder-wildcard-row" dir="ltr">
         <code className="access-builder-prefix">{'${scope}/'}</code>
         <input
           type="text"

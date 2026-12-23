@@ -61,7 +61,7 @@ function LayerSwitch({
       <span
         className={cn(
           'absolute top-[2px] h-[10px] w-[10px] rounded-none bg-white shadow transition-all',
-          on ? 'left-[13px]' : 'left-[2px]',
+          on ? 'start-[13px]' : 'start-[2px]',
         )}
       />
     </button>
@@ -111,7 +111,7 @@ function LayerRow({
   onSelect: () => void;
 }) {
   return (
-    <div className={cn(rowClass(active), nested && 'pl-5')}>
+    <div className={cn(rowClass(active), nested && 'ps-5')}>
       <Link
         href={mapsLayerPath(workspaceId, entry.id)}
         aria-current={active ? 'page' : undefined}
@@ -132,7 +132,7 @@ const NO_SELECTION: string[] = [];
 
 function rowClass(active: boolean) {
   return cn(
-    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
+    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-start search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
     active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-foreground',
   );
 }
@@ -266,7 +266,7 @@ export function MapsDatasetGroups({
                     <button
                       type="button"
                       className={cn(
-                        'flex min-w-0 flex-1 items-center gap-2 text-left',
+                        'flex min-w-0 flex-1 items-center gap-2 text-start',
                         onCount === 0 && 'text-muted-foreground',
                       )}
                       aria-expanded={open}

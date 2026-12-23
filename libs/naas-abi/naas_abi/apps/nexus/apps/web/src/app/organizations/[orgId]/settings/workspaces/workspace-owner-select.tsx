@@ -4,7 +4,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { viewFlagActive } from '@/lib/view-flag';
 import { authFetch } from '@/stores/auth';
+import { useFieldPopupBox } from './use-field-popup-box';
 import '@/components/shell/sidebar/search-picker.css';
 
 export type OrgMemberOption = {
@@ -66,18 +66,12 @@ export function WorkspaceOwnerSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [box, setBox] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
-
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const box = useFieldPopupBox(open, wrapRef, popupRef);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,40 +123,6 @@ export function WorkspaceOwnerSelect({
     setActiveIndex(0);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const anchor = wrapRef.current;
-    if (!anchor) return;
-    function position() {
-      const rect = anchor?.getBoundingClientRect();
-      if (!rect) return;
-      const roomBelow = window.innerHeight - rect.bottom - 12;
-      const roomAbove = rect.top - 12;
-      const below = roomBelow >= 220 || roomBelow >= roomAbove;
-      const maxHeight = Math.max(80, Math.min(448, below ? roomBelow : roomAbove));
-      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
-      setBox({
-        top: below ? rect.bottom + 4 : rect.top - maxHeight - 4,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        width,
-        maxHeight,
-      });
-    }
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(anchor);
-    window.addEventListener('resize', position);
-    const onScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !popupRef.current?.contains(event.target)) position();
-    };
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', position);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [open]);
 
   const positioned = box !== null;
   useEffect(() => {
@@ -291,7 +251,7 @@ export function WorkspaceOwnerSelect({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => pick(index)}
                       className={cn(
-                        'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs',
+                        'flex w-full items-center gap-2 px-3 py-1.5 text-start text-xs',
                         active === index ? 'bg-muted' : 'hover:bg-muted/70'
                       )}
                     >

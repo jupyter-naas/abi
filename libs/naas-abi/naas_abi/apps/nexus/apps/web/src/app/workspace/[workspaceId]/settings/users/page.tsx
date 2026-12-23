@@ -109,7 +109,7 @@ function Members() {
   const [filters, setFilters] = useState<Partial<Record<MemberColumnId, ColumnFilterState>>>({});
   const [sortKey, setSortKey] = useState<MemberColumnId>('member');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [openFilter, setOpenFilter] = useState<{ id: MemberColumnId; left: number; top: number } | null>(null);
+  const [openFilter, setOpenFilter] = useState<{ id: MemberColumnId; left: number; top: number; right: number } | null>(null);
   const { confirm: confirmRemove, dialog: confirmDialog } = useConfirm();
 
   const self = members.find((m) => m.user_id === authUser?.id);
@@ -319,7 +319,7 @@ function Members() {
                 {t('filteredCount', { shown: filteredMembers.length, total: members.length })}
                 <button
                   type="button"
-                  className="org-settings-users-filter-clear ml-3"
+                  className="org-settings-users-filter-clear ms-3"
                   data-action="clear-filters"
                   onClick={() => {
                     setSearchQuery('');
@@ -365,7 +365,7 @@ function Members() {
                               return;
                             }
                             const rect = event.currentTarget.getBoundingClientRect();
-                            setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                            setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                           }}
                         >
                           <Filter size={11} />
@@ -377,7 +377,7 @@ function Members() {
                           label={text(memberColumnLabel(column.id))}
                           datatype="string"
                           facetable
-                          anchor={{ left: openFilter.left, top: openFilter.top }}
+                          anchor={openFilter}
                           state={filters[column.id]}
                           onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                           onClear={() =>
@@ -480,7 +480,7 @@ function Members() {
                       )}
                     </td>
                     <td className="text-muted-foreground">{joinedDay(member, text) || '—'}</td>
-                    <td className="whitespace-nowrap text-right">
+                    <td className="whitespace-nowrap text-end">
                       <Button
                         variant="ghost"
                         size="icon"

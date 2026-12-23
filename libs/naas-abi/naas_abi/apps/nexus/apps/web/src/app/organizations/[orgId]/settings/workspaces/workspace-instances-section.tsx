@@ -76,7 +76,7 @@ function InstanceChecklist({
       <p className="text-sm font-medium text-foreground">
         {title}
         {q && (
-          <span className="ml-2 font-normal text-muted-foreground">
+          <span className="ms-2 font-normal text-muted-foreground">
             {t('count', { shown: visible.length, total: options.length })}
           </span>
         )}

@@ -220,7 +220,7 @@ export function ListHead<T>({
   actions?: boolean;
 }) {
   const { filters, setFilters, loadFacets, sortKey, sortDir, toggleSort } = controls;
-  const [open, setOpen] = useState<{ id: string; left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<{ id: string; left: number; top: number; right: number } | null>(null);
   const t = useTranslations('access.list');
   const tCommon = useTranslations('common');
   return (
@@ -261,7 +261,7 @@ export function ListHead<T>({
                         return;
                       }
                       const rect = event.currentTarget.getBoundingClientRect();
-                      setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                      setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                     }}
                   >
                     <Filter size={11} />
@@ -274,7 +274,7 @@ export function ListHead<T>({
                   label={column.label}
                   datatype="string"
                   facetable
-                  anchor={{ left: open.left, top: open.top }}
+                  anchor={open}
                   state={filters[column.id]}
                   onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                   onClear={() =>

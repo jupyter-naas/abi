@@ -64,7 +64,7 @@
 
 .vector-collection-stats > * {
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 
 .vector-collection-panel {
@@ -82,10 +82,21 @@
 }
 
 .vector-collection-bar__end {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* Text in its own direction (dir="auto" or "ltr") lines up with its cell: clipped, it shows its
+   beginning. Chrome and Safari know only the prefixed value. */
+.vector-id,
+.vector-cell,
+.vector-hit-title,
+.vector-hit-preview,
+.vector-hit-text {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
 }
 
 .vector-id {
