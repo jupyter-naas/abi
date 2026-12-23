@@ -26,8 +26,7 @@ import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
 import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
-import { cn } from '@/lib/utils';
-import { failureText, markdownCodeLtr, useTimeAgo } from './pulls/_components/prkit';
+import { failureText, useTimeAgo } from './pulls/_components/prkit';
 
 interface Entry {
   name: string;
@@ -342,7 +341,7 @@ export default function RepoCodePage() {
                   {t('clone.command')}
                 </div>
                 <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
-                  <code dir="ltr" className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
+                  <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
                   <CopyButton value={gitClone(cloneUrl)} label={t('clone.copyCommand')} className="-my-1 shrink-0" />
                 </div>
               </div>
@@ -372,7 +371,7 @@ export default function RepoCodePage() {
                       {t('clone.ready')}
                     </div>
                     <div className="flex items-start gap-2 rounded-md border border-workspace-accent/40 bg-workspace-accent-5 p-2">
-                      <code dir="ltr" className="min-w-0 flex-1 break-all font-mono">
+                      <code className="min-w-0 flex-1 break-all font-mono">
                         {gitClone(authedUrl)}
                       </code>
                       <CopyButton
@@ -398,7 +397,7 @@ export default function RepoCodePage() {
                   <p className="text-amber-600 dark:text-amber-500">{t('clone.saveToken')}</p>
                   <p className="text-muted-foreground">
                     {t.rich('clone.tokenStored', {
-                      code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
+                      code: (chunks) => <code className="font-mono">{chunks}</code>,
                     })}
                   </p>
                 </div>
@@ -465,7 +464,7 @@ export default function RepoCodePage() {
               {file.is_binary || file.text === null ? (
                 <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
-                <div dir="auto" className={cn('markdown-body p-4 text-sm', markdownCodeLtr)}>
+                <div dir="auto" className="markdown-body p-4 text-sm">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
                 </div>
               ) : (
@@ -532,7 +531,7 @@ export default function RepoCodePage() {
                   <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs font-medium text-muted-foreground">
                     README.md
                   </div>
-                  <div dir="auto" className={cn('markdown-body p-4 text-sm', markdownCodeLtr)}>
+                  <div dir="auto" className="markdown-body p-4 text-sm">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{readme}</ReactMarkdown>
                   </div>
                 </div>

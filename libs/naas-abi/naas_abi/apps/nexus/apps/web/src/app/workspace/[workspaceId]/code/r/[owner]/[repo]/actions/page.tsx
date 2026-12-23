@@ -146,7 +146,7 @@ export default function RepoActionsPage() {
             <p>{t('empty')}</p>
             <p className="text-xs">
               {t.rich('emptyHint', {
-                path: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
+                path: (chunks) => <code className="font-mono">{chunks}</code>,
               })}
             </p>
           </div>
@@ -176,7 +176,7 @@ export default function RepoActionsPage() {
                         <span>{r.event}</span>
                         <BranchChip name={r.head_branch} />
                         {r.head_sha && (
-                          <code dir="ltr" className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+                          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
                             {r.head_sha.slice(0, 7)}
                           </code>
                         )}

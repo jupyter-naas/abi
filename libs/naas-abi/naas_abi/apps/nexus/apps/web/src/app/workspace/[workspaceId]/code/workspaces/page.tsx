@@ -690,7 +690,7 @@ function IdePage() {
                       <span className="text-[11px] text-muted-foreground">
                         {t.rich('new.branchHint', {
                           branch: sourceBranch,
-                          code: (chunks) => <code dir="ltr">{chunks}</code>,
+                          code: (chunks) => <code>{chunks}</code>,
                         })}
                       </span>
                     </label>

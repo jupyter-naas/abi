@@ -246,7 +246,7 @@ export function MapsFeedLayerForm({
       <div className="maps-new-layer-form__field">
         <span>{t('types')}</span>
         <span className="maps-new-layer-form__hint-block">
-          {t.rich('typesHint', { field: 'classLabel', code: (chunks) => <code dir="ltr">{chunks}</code> })}
+          {t.rich('typesHint', { field: 'classLabel', code: (chunks) => <code>{chunks}</code> })}
         </span>
         {feed && !hasFeatureTypes(feed) ? (
           <p className="text-xs text-muted-foreground">{t('sparqlNoTypes')}</p>

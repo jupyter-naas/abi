@@ -208,7 +208,7 @@ export function SearchResults({
                   </td>
                   <td className="align-top">
                     {row.metadata ? (
-                      <pre className="vector-hit-json" dir="ltr" data-hit-metadata="">
+                      <pre className="vector-hit-json" data-hit-metadata="">
                         {row.metadata}
                       </pre>
                     ) : (

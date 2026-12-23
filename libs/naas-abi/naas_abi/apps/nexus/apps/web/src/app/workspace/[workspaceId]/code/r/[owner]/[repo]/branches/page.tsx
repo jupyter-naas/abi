@@ -228,7 +228,7 @@ export default function BranchesPage() {
                       {t.rich('setup.credentials', {
                         username: token.username,
                         token: token.token,
-                        code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
+                        code: (chunks) => <code className="font-mono">{chunks}</code>,
                       })}
                     </p>
                     <div>
@@ -242,7 +242,7 @@ export default function BranchesPage() {
                           {copied ? tc('copied') : tc('copy')}
                         </button>
                       </div>
-                      <code dir="ltr" className="block break-all rounded bg-background/60 px-2 py-1 font-mono">
+                      <code className="block break-all rounded bg-background/60 px-2 py-1 font-mono">
                         {remoteCommand}
                       </code>
                     </div>
@@ -250,21 +250,21 @@ export default function BranchesPage() {
 
                   <div className="space-y-1">
                     <span className="block text-xs font-medium text-muted-foreground">{t('setup.pushExisting')}</span>
-                    <pre dir="ltr" className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
+                    <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`git remote add origin ${pushUrl}\n${sslLine}git branch -M main\ngit push -u origin main`}
                     </pre>
                   </div>
 
                   <div className="space-y-1">
                     <span className="block text-xs font-medium text-muted-foreground">{t('setup.createNew')}</span>
-                    <pre dir="ltr" className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
+                    <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`echo "# ${repoName}" >> README.md\ngit init\ngit add README.md\ngit commit -m "first commit"\ngit branch -M main\ngit remote add origin ${pushUrl}\n${sslLine}git push -u origin main`}
                     </pre>
                   </div>
 
                   <p className="text-[11px] text-muted-foreground">
                     {t.rich('setup.noCommits', {
-                      code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
+                      code: (chunks) => <code className="font-mono">{chunks}</code>,
                     })}
                     {sslLine ? ` ${t('setup.selfSigned')}` : ''}
                   </p>

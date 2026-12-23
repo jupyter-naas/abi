@@ -123,7 +123,7 @@ export function DatasetSqlEditor({
         ) : null}
         <CopySql value={sql} />
         <span className="dataset-table-hint">
-          {t.rich(canRun ? 'runsInReadOnly' : 'runsIn', { namespace, code: (chunks) => <code dir="ltr">{chunks}</code> })}
+          {t.rich(canRun ? 'runsInReadOnly' : 'runsIn', { namespace, code: (chunks) => <code>{chunks}</code> })}
         </span>
       </div>
       {error ? <Notice tone="error">{text(error)}</Notice> : null}

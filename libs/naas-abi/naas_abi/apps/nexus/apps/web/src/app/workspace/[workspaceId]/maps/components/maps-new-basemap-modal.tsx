@@ -200,7 +200,7 @@ export function MapsNewBasemapModal({
     <Dialog
       size="xl"
       title={editing ? t('editTitle') : t('newTitle')}
-      description={t.rich('description', { id: basemapId, code: (chunks) => <code dir="ltr">{chunks}</code> })}
+      description={t.rich('description', { id: basemapId, code: (chunks) => <code>{chunks}</code> })}
       onClose={onClose}
       onSubmit={busy ? undefined : () => void onSubmit()}
       data-testid="maps-new-basemap-modal"

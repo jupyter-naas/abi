@@ -43,7 +43,7 @@ export function MapsLayerGeoJsonDebugPanel({
     <Dialog
       size="lg"
       title={t('title')}
-      description={t.rich('description', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
+      description={t.rich('description', { code: (chunks) => <code>{chunks}</code> })}
       onClose={onClose}
       footer={
         <>
@@ -91,7 +91,7 @@ export function MapsLayerGeoJsonDebugPanel({
                   </button>
                 </div>
                 {expanded ? (
-                  <pre dir="ltr" className="maps-geojson-debug__preview">{JSON.stringify(row.collection, null, 2)}</pre>
+                  <pre className="maps-geojson-debug__preview">{JSON.stringify(row.collection, null, 2)}</pre>
                 ) : null}
                 <div className="maps-geojson-debug__meta">
                   {t('saved', { at: row.savedAt })}
