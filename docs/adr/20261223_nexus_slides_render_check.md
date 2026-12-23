@@ -73,12 +73,16 @@ the same `ShaclEnginePort` (pyshacl) as the structure check: no second engine.
   all of them; sealed, for none, no script runs and no file is read. A deck whose values carry
   URLs (pictures through a careless resolver, links) reaches nothing either.
 
-**The sandbox, and root.** Chromium cannot sandbox as root, and the Nexus API's image runs as
-root. The API stays root (nothing changes for volumes or deployments); its browser does not:
+**The sandbox, and root.** Chromium cannot sandbox as root, and the repository's Docker stack
+runs the Nexus API as root. The API stays root (nothing changes for volumes or deployments); its
+browser does not:
 
-- The image (`docker/images/Dockerfile`) creates a system user `chromium` (no home, no login,
-  its own group) and installs `slides-chromium` at `/usr/local/bin/slides-chromium`, with the
-  headless shell linked as `/usr/local/bin/chrome-headless-shell`. The script has one copy, in
+- The image (`.deploy/docker/images/Dockerfile`, which the root `docker-compose.yml` builds for
+  `abi stack start`) creates a system user `chromium` (no home, no login, its own group) and
+  installs `slides-chromium` at `/usr/local/bin/slides-chromium`, with the headless shell linked
+  as `/usr/local/bin/chrome-headless-shell` (found as `chrome-headless-shell`, or
+  `headless_shell` as Playwright named it before its Chrome for Testing builds, 1.49 for one;
+  the build fails, saying so, when there is not exactly one). The script has one copy, in
   the naas-abi package (`naas_abi/apps/nexus/slides/slides-chromium`, `browser.AS_USER_SOURCE`),
   so the CLI's project and deploy images install the same one (D6).
 - A process running as root, where that user exists, launches `slides-chromium` as the
@@ -108,11 +112,16 @@ root. The API stays root (nothing changes for volumes or deployments); its brows
   logs the missing sandbox; with user namespaces allowed (`--security-opt seccomp=unconfined`),
   every process runs as `chromium` and each renderer in its own PID namespace; with the script
   removed, with a browser missing, and without `CAP_SETUID` / `CAP_SETGID`, the launch is
-  refused. `slides/tests/sealed_render_test.py` passes there in both profiles. On a development
+  refused. `slides/tests/sealed_render_test.py` passes there in both profiles. The two images
+  the repository builds were built and run too (#2201's second audit): in
+  `.deploy/docker/images/Dockerfile`, as root, and in `docker/images/Dockerfile.linux.x86_64`,
+  as `abi`, a sealed page renders with `browser.launch`, every Chromium process runs as
+  `chromium` (resp. `abi`), without the sandbox under the default profile (logged) and in it
+  with user namespaces allowed. On a development
   host, as root through `sudo`, the script started Google Chrome as an unprivileged user with
   Playwright's pipes, and `chrome://sandbox` reported the namespace sandbox.
-- **A process that is not root** (an API image running as its own user, such as the CLI's
-  `Dockerfile.linux.x86_64`, user `abi`; a developer's machine) follows the same policy. It
+- **A process that is not root** (an API image running as its own user, such as the published
+  `docker/images/Dockerfile.linux.x86_64` and the CLI's, user `abi`; a developer's machine) follows the same policy. It
   launches Chromium in its sandbox first. When that fails and this process may not create user
   namespaces, it launches it without the sandbox, as its own user, sealed, and logs it at every
   launch (`AS_USER_UNSANDBOXED`): a save never fails for the missing sandbox, and the seccomp
@@ -178,9 +187,18 @@ the same way.
 
 ### D6: Chromium in the image, playwright at runtime
 
-- `docker/images/Dockerfile` installs Playwright's headless shell and its system libraries with
-  the playwright version `uv.lock` pins (`ARG PLAYWRIGHT_VERSION`, into `/ms-playwright`); a test
-  keeps the two equal. The venv's playwright drives the browser it was built for.
+- Both images the repository builds that run the Nexus API install Playwright's headless shell
+  and its system libraries into `/ms-playwright`, with the playwright version `uv.lock` pins, so
+  the venv's playwright drives the browser it was built for:
+  `.deploy/docker/images/Dockerfile` (`abi stack start`, the API as root), built before the
+  mounted repository's venv is synced, reads the version from `uv.lock`;
+  `docker/images/Dockerfile.linux.x86_64` (`make build`, the published
+  `ghcr.io/jupyter-naas/abi/abi`, the API as `abi`) runs its venv's playwright. They use the
+  CLI's templates' lines (`tests/unit/test_slides_chromium_image.py` keeps them equal), so the
+  version has one source, the lock, and the script one copy. `docker/images/Dockerfile`, the
+  first to carry the browser, was built by nothing (the compose file moved to `.deploy` in May
+  2026) and is gone; its LibreOffice (the Files office previews, the PPTX parity gate) moved to
+  `.deploy/docker/images/Dockerfile`.
 - `playwright` moves from the workspace's dev group to the runtime dependencies of `naas-abi`, the
   package the Nexus API runs from (the API's own `pyproject.toml` lists neither `naas-abi` nor
   `pyshacl`). Its wheel is not in any published file, so `make check-package-size` is unchanged.
@@ -247,7 +265,9 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
   `chromium` in the image; a measurement is read from object storage by every replica.
 - A deploy's own layouts (`slides_template_sources`) are held to the same body area and overlap
   rules at every save.
-- The image grows by Playwright's headless shell and its libraries.
+- The images grow by Playwright's headless shell and its libraries: 428 MB (`.deploy`) and
+  446 MB (`Dockerfile.linux.x86_64`), measured uncompressed on Docker 29; the `.deploy` image
+  grows by 469 MB more for LibreOffice and its fonts.
 - Open: the pictures are rendered as `deck_files` renders them today (`sealed_assets`: drive
   images are empty tiles), so `image-resolution` fires only once #2206 resolves drive images to
   `data:` URIs; the image runs the browser as `chromium`, but in its sandbox only where the
