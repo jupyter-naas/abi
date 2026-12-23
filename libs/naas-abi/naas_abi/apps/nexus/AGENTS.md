@@ -1238,4 +1238,9 @@ Code repository, made on the first deck and placed in the workspace in IAM; imag
 the workspace drive under `operations/slides/<deck>/`; decks of the platform repository are
 read-only legacy; no Coder runtime (`apps/api/app/services/slides/AGENTS.md`, ADR
 `docs/adr/20261222_workspace_code_repo_projects.md`).
+A workspace can be linked to a GitHub repository and a folder (Settings › General, owners
+and admins); Publish, beside Clone on its Code repository, sends the module (`slides/`,
+`assets/slides/` of the default branch) as one review branch and one draft pull request,
+moved again at each publish; no mirror, no submodule (`apps/api/app/services/github_link/AGENTS.md`,
+#2210).
 Dev output is `.next-dev`, separate from the production `.next` build directory.

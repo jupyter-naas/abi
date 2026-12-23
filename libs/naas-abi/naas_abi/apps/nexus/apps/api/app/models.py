@@ -332,6 +332,10 @@ class WorkspaceModel(Base):
 
     # Default git repo (owner/name) cloned for new coding workspaces here.
     coding_default_repo_id = Column(String, nullable=True)
+    # The GitHub repository (owner/name) and folder its module is published to by pull
+    # request (#2210, ``services/github_link``); null: not linked. The token is a secret.
+    github_repo = Column(String(200), nullable=True)
+    github_folder = Column(Text, nullable=True)
     # Made by the configuration's seeding (core/org_seed.py): the only rows it updates,
     # and the only ones its graph assignments reach. NULL for a row older than the flag.
     seeded = Column(Boolean, nullable=True, default=False)
