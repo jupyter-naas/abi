@@ -81,6 +81,8 @@ reader who checks it (epic #2241, D9) may change a word here first, then in the 
   Names of products (Nexus, ABI, Abi), of modules and formats, code, commands, identifiers, Latin acronyms
   (API, SPARQL, JSON, URL, ID, OIDC) and every ICU variable and tag stay as they are. `pnpm i18n:apply ar`
   refuses a plural that lacks a form and a range that is not isolated (`translation-checks.ts`).
+- **A command, a path, an extension or a colour** that starts with a sign (`/create-skill`, `.ttl`,
+  `#F4F4F4`, `@job`) sits inside the same isolate, or its sign jumps to the other end (`create-skill/`).
 - **Arrows in a sentence** (`View → Refresh`, `{branch} → {target}`) are written `←`: the arrow does not
   turn by itself in right-to-left text, and the sentence reads from the right. Arrows of a graph, and
   the layout names of a graph or a network («من اليسار إلى اليمين»), keep their side (D3).
