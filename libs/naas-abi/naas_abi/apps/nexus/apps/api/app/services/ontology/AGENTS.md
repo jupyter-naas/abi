@@ -4,13 +4,14 @@
 
 The Ontology pages of a workspace: the ontologies it reads (modules' files, remote modules' texts, and the ones
 made or imported in a workspace), their dictionary, overview and exports, and the maintenance of a workspace's own:
-create (#1718), import, change and delete terms, rename and delete (#2199). Who reads an ontology is the workspace's
+create (#1718), import, change and delete terms, rename and delete (#2199), and their version history (#2200). Who reads an ontology is the workspace's
 offer (`OfferOntologies`, `OfferOntologiesOrg`) and IAM (`UseOntology`, `GetOntology`); who changes one is a member
 of the workspace that made or imported it.
 
 Decisions: `docs/adr/20261202_ontology_created_as_named_graph.md` (created ontologies, a named graph each, given at
 creation) and `docs/adr/20261222_ontology_import_and_maintenance.md` (import saved whole, blank nodes skolemized,
-term changes and deletions, deleting an ontology). The catalog of in-engine and remote files is described in the
+term changes and deletions, deleting an ontology) and `docs/adr/20261223_ontology_versions.md` (the version
+history: deltas and checkpoints in the Nexus database, concurrency, restore, retention). The catalog of in-engine and remote files is described in the
 Nexus `AGENTS.md`, "Ontology catalog".
 
 ## Files
@@ -18,8 +19,12 @@ Nexus `AGENTS.md`, "Ontology catalog".
 | File | Role |
 |---|---|
 | `port.py` | `OntologyRegistry` (one entry per ontology of a workspace: `list`, `get`, `get_by_name`, `exists`, `add`, `touch`, `update`, `remove`) and `OntologyGraphs` (its content: `has_content`, `graph`, `write_header`, `change`, `drop`) |
-| `factory.py` | The triple-store ports; the read model's projecting registry |
+| `port.py` (`OntologyVersions`) | The history: `head`, `page`, `get`, `contents`, `append`, `discard`, `retire`, `purge` |
+| `factory.py` | The triple-store ports; the read model's projecting registry; `sql_ontology_versions` |
 | `service.py` | `OntologyService`: the catalog, dictionary and overview reads; `create_ontology`, `import_ontology`, `add_class`, `add_object_property`, `update_term`, `term_references`, `delete_term`, `update_ontology`, `delete_ontology`, `export_ontology` |
+| `history.py` | `OntologyHistory`: the per-ontology lock and `base_version` check (`writing`), a version per change (`record`, checkpoints on drift), the baseline, compare, retire and purge |
+| `ontology_versions.py` | Pure: `rebuild` (checkpoint + deltas), `difference`, `compare` (terms added, removed, changed), the version data |
+| `adapters/secondary/ontology_versions_sql.py` | `ontology_histories` and `ontology_versions` in the Nexus database (migration `0089`), triples as gzip N-Triples |
 | `ontology_edit.py` | Pure: the triples a change removes and adds (`set_text`, `set_links`, `axioms_of`), a term's kind and label |
 | `ontology__schema.py` | Domain data (`CreatedOntologyData`, `ImportedOntologyData`, `TermReferenceData`) and errors, each with its HTTP status |
 | `sharing.py` | `share_new_ontology` (a new or imported ontology given to its workspace and the form's targets), `withdraw_ontology` (taken from every workspace before a deletion) |
@@ -53,6 +58,23 @@ module's ontology, or one given to the workspace to read, answers 409 (`_editabl
 - **Headers**: an ontology made in Nexus (`source_file` None) has its `dcterms:modified` updated by each change; an
   imported one's header is never touched but by a rename.
 
+## Version history (#2200)
+
+| Route | IAM | What |
+|---|---|---|
+| `GET /versions?ontology=&before=&limit=` | `ListOntologyVersions` | Newest first, at most 200 a page; `total`, `latest`, `next_before` |
+| `GET /versions/compare?ontology=&target=&base=` | `GetOntologyVersion` | Terms added, removed, changed (and the predicates) from `base`, default the version before |
+| `GET /versions/export?ontology=&version=` | `GetOntologyVersion` | The version as Turtle, `<name>-v<N>.ttl` |
+| `POST /versions/restore?ontology=&version=` | `RestoreOntologyVersion` | A new version with that content; the later ones kept; 409 like any change |
+
+- Every change of `_change` is a version, recorded before the store write and discarded if the write fails; a
+  change with nothing in it is none. Each write route takes an optional `base_version` (body, or query for
+  `DELETE /terms`) and answers `version`: a stale one is 409 (`OntologyChangedError`).
+- An ontology without history gets version 1 (`baseline`) at its first read or write. A module's ontology has none
+  (404).
+- Deleting an ontology retires its history (`deleted_at`); `purge_histories` removes it after 30 days, at each
+  deletion and at API start. The tables are listed in Platform settings › Nexus tables.
+
 ## Tests
 
 ```bash
@@ -61,4 +83,5 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/ontology -
 
 `ontology_create_test.py` holds the world (a real IAM, the embedded Oxigraph, the real offers) that
 `ontology_maintain_test.py` reuses: import, term changes and deletions, renames, deletions with the access given,
-and a denied-access test for each route.
+and a denied-access test for each route. `ontology_versions_test.py` reuses it for the history: versions per
+change, baseline, concurrent saves, compare, download, restore, retention, 1,000 versions paged, denied access.
