@@ -14,7 +14,8 @@
       "test": "turbo run test",
       "clean": "turbo run clean && rm -rf node_modules",
       "typecheck": "turbo run typecheck",
-      "test:responsive": "playwright test -c playwright.responsive.config.ts"
+      "test:responsive": "playwright test -c playwright.responsive.config.ts",
+      "test:rtl": "playwright test -c playwright.rtl.config.ts"
     },
     "devDependencies": {
       "@playwright/test": "^1.66.0",
