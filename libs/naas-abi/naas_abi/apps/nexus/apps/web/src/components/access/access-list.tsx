@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -220,7 +220,7 @@ export function ListHead<T>({
   actions?: boolean;
 }) {
   const { filters, setFilters, loadFacets, sortKey, sortDir, toggleSort } = controls;
-  const [open, setOpen] = useState<{ id: string; left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<({ id: string } & FilterAnchor) | null>(null);
   const t = useTranslations('access.list');
   const tCommon = useTranslations('common');
   return (
@@ -260,8 +260,7 @@ export function ListHead<T>({
                         setOpen(null);
                         return;
                       }
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                      setOpen({ id: column.id, ...filterAnchor(event.currentTarget) });
                     }}
                   >
                     <Filter size={11} />
@@ -274,7 +273,7 @@ export function ListHead<T>({
                   label={column.label}
                   datatype="string"
                   facetable
-                  anchor={{ left: open.left, top: open.top }}
+                  anchor={open}
                   state={filters[column.id]}
                   onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                   onClear={() =>

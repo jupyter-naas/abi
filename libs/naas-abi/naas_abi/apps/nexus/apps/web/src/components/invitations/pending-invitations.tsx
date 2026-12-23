@@ -125,7 +125,7 @@ export function PendingInvitations({
               <th className={settingsTable.th}>{tc('role')}</th>
               <th className={settingsTable.th}>{t('provider')}</th>
               <th className={settingsTable.th}>{t('invited')}</th>
-              <th className={`${settingsTable.th} text-right`}>{tc('actions')}</th>
+              <th className={`${settingsTable.th} text-end`}>{tc('actions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -139,7 +139,7 @@ export function PendingInvitations({
                     ? format.dateTime(parseDate(invitation.created_at) ?? new Date(invitation.created_at), { dateStyle: 'short' })
                     : '—'}
                 </td>
-                <td className={`${settingsTable.td} text-right`}>
+                <td className={`${settingsTable.td} text-end`}>
                   <div className="flex justify-end gap-1">
                     <Button
                       variant="secondary"

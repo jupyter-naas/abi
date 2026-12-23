@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { testText } from '@/i18n/testing';
 
 const en = testText();
+import { ltrText } from '@/i18n/bidi';
 import { formatBytes, formatCount, formatExpiry, formatMs, sourceLabel } from './system-format';
 
 describe('system format', () => {
   it('formats byte sizes with binary units', () => {
-    expect(formatBytes(0)).toBe('0 B');
-    expect(formatBytes(1536)).toBe('1.5 KiB');
-    expect(formatBytes(8 * 1024 * 1024)).toBe('8 MiB');
+    expect(formatBytes(0)).toBe(ltrText('0 B'));
+    expect(formatBytes(1536)).toBe(ltrText('1.5 KiB'));
+    expect(formatBytes(8 * 1024 * 1024)).toBe(ltrText('8 MiB'));
   });
 
   it('formats counts compactly', () => {
@@ -19,8 +20,8 @@ describe('system format', () => {
 
   it('formats milliseconds', () => {
     expect(formatMs(0)).toBe('–');
-    expect(formatMs(0.42)).toBe('0.42 ms');
-    expect(formatMs(1500)).toBe('1.5 s');
+    expect(formatMs(0.42)).toBe(ltrText('0.42 ms'));
+    expect(formatMs(1500)).toBe(ltrText('1.5 s'));
   });
 
   it('formats a lease expiry relative to now', () => {

@@ -310,7 +310,7 @@ export function WorkspaceFiles({
                 <tr key={row.key} data-files={row.key} className="align-top">
                   <td>
                     <p className="font-medium text-foreground">{row.label}</p>
-                    <p className="text-xs text-muted-foreground">{row.description}</p>
+                    <p dir="auto" className="text-xs text-muted-foreground own-direction">{row.description}</p>
                   </td>
                   <td data-field="access">
                     {row.choices.length > 0 ? (

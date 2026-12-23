@@ -164,7 +164,7 @@ function DeleteTermDialog({ term, ontology, onClose }: { term: DictionaryTerm; o
       ) : references?.length ? (
         <div className="mt-3 text-sm" data-term-references="">
           <p className="text-muted-foreground">{t('deleteTermReferences', { count: references.length })}</p>
-          <ul className="mt-2 max-h-48 list-disc space-y-0.5 overflow-y-auto pl-5">
+          <ul className="mt-2 max-h-48 list-disc space-y-0.5 overflow-y-auto ps-5">
             {references.map((reference) => <li key={reference.iri} title={reference.iri}>{reference.label}</li>)}
           </ul>
         </div>
@@ -217,7 +217,7 @@ export function TermLinksField({
         {values.length > 0 && (
           <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {values.map((iri) => (
-              <li key={iri} className="platform-users-badge !ml-0 pr-0.5" title={iri}>
+              <li key={iri} className="platform-users-badge !ms-0 pe-0.5" title={iri}>
                 {nameOf(iri)}
                 <button
                   type="button"

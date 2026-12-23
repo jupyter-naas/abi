@@ -278,6 +278,7 @@ export function MapsNewBasemapModal({
             <Input
               value={tileUrl}
               onChange={(e) => setTileUrl(e.target.value)}
+              dir="ltr"
               placeholder="https://tiles.example.com/{z}/{x}/{y}.png"
             />
           </label>

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Maximize2, Waypoints } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import type { Failure } from '../data/data-api';
 import { absoluteTime } from '../data/data-model';
 import { Badge } from '@/components/ui/badge';
@@ -56,10 +57,10 @@ export function TraceHeader({
         <h2 className="trace-title" title={root?.name}>
           {root ? (
             <>
-              <span className="trace-title-service" style={{ color: serviceColor(root.service) }}>
+              <bdi className="trace-title-service" style={{ color: serviceColor(root.service) }}>
                 {root.service}
-              </span>{' '}
-              {root.name}
+              </bdi>{' '}
+              <Ltr>{root.name}</Ltr>
             </>
           ) : (
             tc('trace')

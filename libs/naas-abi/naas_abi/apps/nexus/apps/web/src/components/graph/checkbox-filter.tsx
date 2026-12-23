@@ -112,7 +112,7 @@ export function CheckboxFilter({
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
-        className="flex w-full items-center justify-between rounded-md border bg-background px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/50"
+        className="flex w-full items-center justify-between rounded-md border bg-background px-3 py-1.5 text-start text-sm text-muted-foreground hover:bg-muted/50"
       >
         <span className="flex min-w-0 items-center gap-2 truncate">
           <span className="shrink-0">{label}</span>
@@ -129,7 +129,7 @@ export function CheckboxFilter({
         <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-1 max-h-72 w-full overflow-hidden rounded-md border bg-background shadow-lg">
+        <div className="absolute start-0 top-full z-20 mt-1 max-h-72 w-full overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b p-2">
             <input
               value={filter}
@@ -188,7 +188,7 @@ export function CheckboxFilter({
                       onChange={() => onToggle(opt.uri)}
                       className="h-3 w-3"
                     />
-                    <span className="flex-1 truncate" title={opt.uri}>
+                    <span dir="auto" className="flex-1 truncate own-direction" title={opt.uri}>
                       {opt.label}
                     </span>
                     {opt.hint && (

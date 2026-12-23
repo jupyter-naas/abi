@@ -171,10 +171,10 @@ export function TrafficView({
                   <tr className={settingsTable.headRow}>
                     <th className={settingsTable.th}>{t('kind')}</th>
                     <th className={settingsTable.th}>{t('serviceMethod')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('calls')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('errors')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('avgLatency')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('bytes')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('calls')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('errors')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('avgLatency')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('bytes')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -182,10 +182,10 @@ export function TrafficView({
                     <tr key={row.key} className={settingsTable.row} data-traffic-summary={row.key}>
                       <td className={settingsTable.td}>{row.kind}</td>
                       <td className={cn(settingsTable.td, 'font-mono text-xs')}>{row.service}.{row.method}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{row.calls}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{row.errors}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatMs(row.averageMs)}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatBytes(row.bytes)}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{row.calls}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{row.errors}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{formatMs(row.averageMs)}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{formatBytes(row.bytes)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -206,9 +206,9 @@ export function TrafficView({
                     <th className={settingsTable.th}>{t('kind')}</th>
                     <th className={settingsTable.th}>{t('serviceMethod')}</th>
                     <th className={settingsTable.th}>{t('caller')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('request')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('reply')}</th>
-                    <th className={cn(settingsTable.th, 'text-right')}>{t('latency')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('request')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('reply')}</th>
+                    <th className={cn(settingsTable.th, 'text-end')}>{t('latency')}</th>
                     <th className={settingsTable.th}>{tc('status')}</th>
                     <th className={settingsTable.th}>{tc('trace')}</th>
                   </tr>
@@ -225,9 +225,9 @@ export function TrafficView({
                       <td className={settingsTable.td}>{e.kind}</td>
                       <td className={cn(settingsTable.td, 'font-mono text-xs')} title={e.subject}>{e.service}.{e.method}</td>
                       <td className={cn(settingsTable.td, e.caller ? 'font-mono text-xs' : 'text-muted-foreground')}>{e.caller || '–'}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{formatBytes(e.request_bytes)}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{e.reply_bytes === null ? '–' : formatBytes(e.reply_bytes)}</td>
-                      <td className={cn(settingsTable.td, 'text-right tabular-nums')}>{e.latency_ms === null ? '–' : formatMs(e.latency_ms)}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{formatBytes(e.request_bytes)}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{e.reply_bytes === null ? '–' : formatBytes(e.reply_bytes)}</td>
+                      <td className={cn(settingsTable.td, 'text-end tabular-nums')}>{e.latency_ms === null ? '–' : formatMs(e.latency_ms)}</td>
                       <td className={settingsTable.td}>
                         <Status tone={statusTone(e.status)} label={e.error_code ? `${e.status} ${e.error_code}` : e.status} />
                       </td>

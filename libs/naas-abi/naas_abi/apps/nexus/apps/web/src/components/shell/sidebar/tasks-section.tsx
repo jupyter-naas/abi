@@ -314,7 +314,7 @@ export function TasksSection({ collapsed, detailOnly }: { collapsed: boolean; de
                   >
                     <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', DOT[choiceColor(settings.stages, task.stage)])} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate">{task.title}</span>
+                      <span dir="auto" className="block truncate own-direction">{task.title}</span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {whereLabel(task.iteration_id, scope)} · {shortDate(format, task.created_at)}
                         {names.length > 0 && ` · ${names.join(', ')}`}

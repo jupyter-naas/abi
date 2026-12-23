@@ -68,6 +68,8 @@ function Slot({
       {leading}
       <span className="shrink-0 text-muted-foreground/70">{label}</span>
       <span
+        // An identifier (a branch, a repository) reads left to right in every language.
+        dir={mono ? 'ltr' : undefined}
         className={cn(
           'truncate',
           mono && 'font-mono',
@@ -259,11 +261,12 @@ export function PlatformStatusFooter() {
                   )}
                   title={t('openInCoder', { url: coderUiUrl })}
                 >
-                  <span className="truncate">{codeWorkspaceValue}</span>
+                  <span className="truncate" dir="ltr">{codeWorkspaceValue}</span>
                   <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
                 </a>
               ) : (
                 <span
+                  dir="ltr"
                   className={cn(
                     'truncate font-mono',
                     coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',

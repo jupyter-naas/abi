@@ -23,6 +23,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
+import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
 import { failureText, useTimeAgo } from './pulls/_components/prkit';
@@ -307,12 +308,12 @@ export default function RepoCodePage() {
           >
             {branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {ltrText(b.name)}
               </option>
             ))}
           </select>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ms-auto flex items-center gap-2">
           <PublishToGitHub workspaceId={workspaceId} repoId={repoId} />
           <button
             onClick={() => setCloneOpen((v) => !v)}
@@ -437,6 +438,7 @@ export default function RepoCodePage() {
                     setPath(crumbs.slice(0, i + 1).join('/'));
                     setFile(null);
                   }}
+                  dir="ltr"
                   className="hover:underline"
                 >
                   {c}
@@ -446,7 +448,7 @@ export default function RepoCodePage() {
             {file && (
               <span className="flex items-center gap-1">
                 <ChevronRight size={13} className="text-muted-foreground" />
-                <span className="font-medium">{file.name}</span>
+                <span dir="ltr" className="font-medium">{file.name}</span>
               </span>
             )}
           </div>
@@ -459,19 +461,19 @@ export default function RepoCodePage() {
           ) : file ? (
             <div className="overflow-hidden rounded-lg border border-border/60">
               <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                {file.name} · {fileSize(format, file.size)}
+                <span dir="ltr">{file.name}</span> · {fileSize(format, file.size)}
               </div>
               {file.is_binary || file.text === null ? (
                 <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
-                <div className="markdown-body p-4 text-sm">
+                <div dir="auto" className="markdown-body p-4 text-sm">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
                 </div>
               ) : (
-                <div className="overflow-auto bg-muted/10 font-mono text-[12px] leading-[1.5]">
+                <div dir="ltr" className="overflow-auto bg-muted/10 font-mono text-[12px] leading-[1.5]">
                   {file.text.split('\n').map((line, i) => (
                     <div key={i} className="flex hover:bg-workspace-accent-5">
-                      <span className="w-12 flex-shrink-0 select-none border-r border-border/40 px-2 text-right text-muted-foreground/50">
+                      <span className="w-12 flex-shrink-0 select-none border-e border-border/40 px-2 text-end text-muted-foreground/50">
                         {i + 1}
                       </span>
                       <code className="whitespace-pre px-3">{line || ' '}</code>
@@ -486,10 +488,10 @@ export default function RepoCodePage() {
                 {latest && (
                   <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs">
                     <span className="font-medium text-foreground">{latest.author}</span>
-                    <span className="truncate text-muted-foreground">{latest.message}</span>
+                    <span dir="auto" className="truncate text-muted-foreground">{latest.message}</span>
                     <Link
                       href={`${codeBase}/r/${repoId}/commits?ref=${encodeURIComponent(ref)}`}
-                      className="ml-auto flex flex-shrink-0 items-center gap-1 text-muted-foreground hover:text-workspace-accent"
+                      className="ms-auto flex flex-shrink-0 items-center gap-1 text-muted-foreground hover:text-workspace-accent"
                     >
                       <History size={12} />
                       <span className="font-mono">{latest.sha.slice(0, 7)}</span>
@@ -512,14 +514,14 @@ export default function RepoCodePage() {
                           void openFile(e);
                         }
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-workspace-accent-5"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-start text-sm hover:bg-workspace-accent-5"
                     >
                       {e.type === 'dir' ? (
                         <Folder size={14} className="text-workspace-accent" />
                       ) : (
                         <FileIcon size={14} className="text-muted-foreground" />
                       )}
-                      <span className="truncate">{e.name}</span>
+                      <span dir="ltr" className="truncate">{e.name}</span>
                     </button>
                   </li>
                 ))}
@@ -531,7 +533,7 @@ export default function RepoCodePage() {
                   <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs font-medium text-muted-foreground">
                     README.md
                   </div>
-                  <div className="markdown-body p-4 text-sm">
+                  <div dir="auto" className="markdown-body p-4 text-sm">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{readme}</ReactMarkdown>
                   </div>
                 </div>

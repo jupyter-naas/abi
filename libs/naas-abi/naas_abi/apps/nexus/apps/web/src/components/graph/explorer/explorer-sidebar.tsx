@@ -419,7 +419,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
         />
       </div>
       <label className="relative block">
-        <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
+        <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" />
         <input
           aria-label={t('searchLabel')}
           placeholder={t('searchPlaceholder')}
@@ -432,9 +432,9 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
               document.querySelector<HTMLButtonElement>('.graph-explorer-search-results button[data-ontology-tree-select], .graph-explorer-class-list button[data-ontology-tree-select]')?.focus();
             }
           }}
-          className={`w-full rounded-md border bg-background py-2 pl-7 text-xs ${searching ? 'pr-7' : 'pr-2'}`}
+          className={`w-full rounded-md border bg-background py-2 ps-7 text-xs ${searching ? 'pe-7' : 'pe-2'}`}
         />
-        {searching && <button type="button" aria-label={tc('clearSearch')} onClick={() => setSearch('')} className="absolute right-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
+        {searching && <button type="button" aria-label={tc('clearSearch')} onClick={() => setSearch('')} className="absolute end-2 top-2.5 text-muted-foreground"><X size={12} /></button>}
       </label>
       {searching || scope.graphs.length || scope.classes.length ? (
         <div className="flex justify-start">

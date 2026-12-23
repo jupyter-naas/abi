@@ -91,7 +91,7 @@ export function serviceLabel(service: string): Text {
 
 const chipClass = (active: boolean) =>
   cn(
-    'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap border-r border-border px-3 text-sm font-medium transition-colors last:border-r-0',
+    'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap border-e border-border px-3 text-sm font-medium transition-colors last:border-e-0',
     active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
   );
 
@@ -230,11 +230,11 @@ export function ActivityFeedList({
                 {event.outcome !== 'success' && (
                   <span className="text-xs font-medium text-destructive">{t(`outcomes.${event.outcome}`)}</span>
                 )}
-                {event.page_path && <span className="break-all text-xs text-muted-foreground">{event.page_path}</span>}
+                {event.page_path && <span dir="ltr" className="break-all text-xs text-muted-foreground">{event.page_path}</span>}
               </div>
               <div className="mt-0.5 truncate text-xs text-muted-foreground">{details.join(' · ')}</div>
             </div>
-            <div className="shrink-0 text-right text-xs text-muted-foreground">{formatDateTime(format, event.timestamp, timeZone)}</div>
+            <div className="shrink-0 text-end text-xs text-muted-foreground">{formatDateTime(format, event.timestamp, timeZone)}</div>
           </li>
         );
       })}

@@ -331,7 +331,7 @@ export function JobsTable({
             trailing={
               <>
                 <th className="jobs-th-plain">{t('schedule')}</th>
-                <th className="jobs-th-plain text-right">{t('run')}</th>
+                <th className="jobs-th-plain text-end">{t('run')}</th>
               </>
             }
           />
@@ -398,7 +398,7 @@ export function JobsTable({
                     <span className="data-muted">—</span>
                   )}
                 </td>
-                <td className="text-right" onClick={(event) => event.stopPropagation()}>
+                <td className="text-end" onClick={(event) => event.stopPropagation()}>
                   {runnable(job) && onStop && activeRun(job) ? (
                     <Button
                       variant="destructive"

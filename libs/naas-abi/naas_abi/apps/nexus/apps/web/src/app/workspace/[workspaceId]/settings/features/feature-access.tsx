@@ -482,7 +482,7 @@ export function FeatureAccess({
                           </p>
                         )}
                       </td>
-                      <td className="whitespace-nowrap text-right">
+                      <td className="whitespace-nowrap text-end">
                         {(() => {
                           // No page to configure for a feature given to no one (Access None).
                           const href =

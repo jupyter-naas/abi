@@ -146,7 +146,7 @@ function WildcardField({
   };
   return (
     <div className="access-builder-wildcard">
-      <div className="access-builder-wildcard-row">
+      <div className="access-builder-wildcard-row" dir="ltr">
         <code className="access-builder-prefix">{'${scope}/'}</code>
         <input
           type="text"
@@ -269,7 +269,7 @@ function TypeSection({
       )}
       {open && (
         <div className="access-builder-type-body">
-          {type.description && <p className="access-policy-muted">{type.description}</p>}
+          {type.description && <p dir="auto" className="access-policy-muted own-direction">{type.description}</p>}
           <div className="access-builder-section">
             <h5 className="access-builder-heading">{tc('actions')}</h5>
             <ul className="access-builder-items">

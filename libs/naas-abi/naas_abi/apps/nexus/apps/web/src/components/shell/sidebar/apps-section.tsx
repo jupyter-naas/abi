@@ -25,6 +25,7 @@ import {
   toggleValue, withAppsFacet, withAppsFacets, type AppsFacetKey, type AppsSidebarLayout,
 } from '@/app/workspace/[workspaceId]/apps/lib/apps-facets';
 import { SearchPicker } from './search-picker';
+import { pastInlineEnd } from '../beside';
 
 const CATEGORY_COLORS: Record<string, string> = {
   application: 'bg-purple-500/10 text-purple-500',
@@ -45,7 +46,7 @@ function CopyButton({ value, secret }: { value: string; secret?: boolean }) {
   };
   return (
     <div className="flex items-center gap-1 border bg-muted/20 px-2 py-1 rounded">
-      <span className={cn('flex-1 font-mono text-xs truncate', secret && !revealed && 'tracking-widest')}>
+      <span dir="ltr" className={cn('flex-1 font-mono text-xs truncate', secret && !revealed && 'tracking-widest')}>
         {secret && !revealed ? '••••••••' : value}
       </span>
       {secret && (
@@ -92,7 +93,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         <div>
           <p className="font-semibold text-sm leading-tight">{mod.name}</p>
           <span className={cn('mt-1 inline-block px-2 py-0.5 text-xs font-medium rounded', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
-            <Tag size={9} className="mr-1 inline" />{mod.category}
+            <Tag size={9} className="me-1 inline" />{mod.category}
           </span>
         </div>
       </div>
@@ -104,7 +105,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
             <p className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <Info size={10} /> {t('about')}
             </p>
-            <p className="text-xs text-muted-foreground leading-relaxed">{mod.description}</p>
+            <p dir="auto" className="text-xs text-muted-foreground leading-relaxed own-direction">{mod.description}</p>
           </div>
         )}
 
@@ -142,7 +143,7 @@ function AppDetailView({ mod, onBack }: { mod: OpenAppModule; onBack: () => void
         {mod.module_path && (
           <div className="space-y-0.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('meta.modulePath')}</p>
-            <p className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
+            <p dir="ltr" className="break-all font-mono text-xs text-muted-foreground">{mod.module_path}</p>
           </div>
         )}
 
@@ -220,7 +221,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const [tooltip, setTooltip] = useState<{
     name: string;
     description: string;
-    position: { top: number; left: number };
+    position: { top: number; start: number };
   } | null>(null);
 
   const showTooltip = (
@@ -232,7 +233,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     setTooltip({
       name,
       description,
-      position: { top: rect.top, left: rect.right + 8 },
+      position: { top: rect.top, start: pastInlineEnd(event.currentTarget, 8, rect) },
     });
   };
   const hideTooltip = () => setTooltip(null);
@@ -279,11 +280,11 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
   const tooltipPortal = tooltip && typeof document !== 'undefined' && createPortal(
     <div
       className="fixed z-[100] max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-sm shadow-lg animate-in fade-in-0 zoom-in-95 duration-100 pointer-events-none"
-      style={{ top: tooltip.position.top, left: tooltip.position.left }}
+      style={{ top: tooltip.position.top, insetInlineStart: tooltip.position.start }}
     >
       <p className="font-medium">{tooltip.name}</p>
       {tooltip.description && (
-        <p className="text-xs text-muted-foreground">{tooltip.description}</p>
+        <p dir="auto" className="text-xs text-muted-foreground own-direction">{tooltip.description}</p>
       )}
     </div>,
     document.body,
@@ -307,12 +308,12 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
           className={cn('flex min-w-0 flex-1 items-center gap-1 px-2 py-1.5 apps-sidebar-list-row', isActive && 'font-medium')}
         >
           <AppIcon record={record} size="sm" />
-          <span className="truncate">{record.name}</span>
+          <span dir="auto" className="truncate own-direction">{record.name}</span>
         </Link>
         <button
           onClick={() => openDetail(record)}
           title={t('appDetails')}
-          className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+          className="me-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100"
         >
           <Info size={12} />
         </button>
@@ -373,13 +374,13 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
             ))}
           </div>
           <label className="relative block">
-            <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+            <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" aria-hidden="true" />
             <input
               aria-label={t('searchLabel')}
               placeholder={t('searchPlaceholder')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+              className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
             />
           </label>
           <div className="flex flex-wrap gap-1" aria-label={t('sidebarView')}>
@@ -412,13 +413,13 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
                     aria-expanded={open}
                     onClick={() => toggleGroup(group.key)}
                     title={group.title}
-                    className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted"
+                    className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs font-medium text-muted-foreground hover:bg-muted"
                   >
                     <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
-                    <span className="min-w-0 truncate">{group.label}</span>
-                    <span className="ml-auto shrink-0">{group.records.length}</span>
+                    <span dir="auto" className="min-w-0 truncate own-direction">{group.label}</span>
+                    <span className="ms-auto shrink-0">{group.records.length}</span>
                   </button>
-                  {open && <div className="space-y-0.5 pl-2">{group.records.map(renderLink)}</div>}
+                  {open && <div className="space-y-0.5 ps-2">{group.records.map(renderLink)}</div>}
                 </div>
               );
             })

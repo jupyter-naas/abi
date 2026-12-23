@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.30.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: Right to left, epic review: the column drop line keeps the accent, code needs no dir,
+  one resize sign helper ([#2241](https://github.com/jupyter-naas/abi/pull/2241),
+  [`c29dbb3`](https://github.com/jupyter-naas/abi/commit/c29dbb31c858177efbe2189bd95caf9fef41c13a))
+
+
 ## v8.29.0 (2026-12-23)
 
 ### Bug Fixes

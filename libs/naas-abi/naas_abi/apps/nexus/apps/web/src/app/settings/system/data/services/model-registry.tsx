@@ -91,7 +91,7 @@ function ModelCard({ entry }: { entry: ResourceEntry }) {
   return (
     <div className="data-models-card">
       {a.display_name && a.display_name !== entry.name && <p className="data-models-name">{a.display_name}</p>}
-      {a.summary && <p className="data-models-summary">{a.summary}</p>}
+      {a.summary && <p className="data-models-summary own-direction" dir="auto">{a.summary}</p>}
       <span className="data-models-providers">
         {providers(entry).map((p) => (
           <Badge key={p} mono>
@@ -164,7 +164,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
           <DefaultBadges value={a.default} />
         </span>
       </header>
-      {description && <p className="data-models-description">{description}</p>}
+      {description && <p className="data-models-description own-direction" dir="auto">{description}</p>}
       <div className="data-models-tiles">
         {embedding ? (
           <Tile label={t('dimensions')} value={a.dimensions ? formatCount(Number(a.dimensions)) : '—'} />

@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ExternalLink } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { Badge } from '@/components/ui/badge';
 import { SettingsFilterSelect, SettingsPageHeader, SettingsTableToolbar, settingsTable } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
@@ -191,7 +192,7 @@ export default function ServicesSettingsPage() {
                           ) : (
                             <p className="font-medium">{text(service.label)}</p>
                           )}
-                          <p className="font-mono text-xs text-muted-foreground">{service.id}</p>
+                          <p className="font-mono text-xs text-muted-foreground"><Ltr>{service.id}</Ltr></p>
                         </div>
                       </div>
                     </td>
@@ -218,7 +219,7 @@ export default function ServicesSettingsPage() {
                           title={t('openInTab', { name: webUi?.label ?? '' })}
                           className="inline-flex items-center gap-1 break-all font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
                         >
-                          {service.url}
+                          <Ltr>{service.url}</Ltr>
                           <ExternalLink size={12} className="shrink-0" />
                         </a>
                       ) : (

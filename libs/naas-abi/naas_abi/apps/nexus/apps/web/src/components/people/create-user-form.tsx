@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { AlertCircle, ArrowLeft, Camera, Mail, UserPlus, X } from 'lucide-react';
+import { Ltr } from '@/components/ui/ltr';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CapabilityGroupPicker, type CapabilityGroupsAt } from '@/components/invitations/invite-policy-picker';
 import { useInviteProviders } from '@/components/invitations/use-invite-providers';
@@ -509,7 +510,7 @@ export function CreateUserForm({
               {t('bio')}
             </label>
             <span className="account-profile-bio-count">
-              {(draft.profile.bio ?? '').length} / {BIO_MAX_LENGTH}
+              <Ltr>{(draft.profile.bio ?? '').length} / {BIO_MAX_LENGTH}</Ltr>
             </span>
           </div>
           <textarea

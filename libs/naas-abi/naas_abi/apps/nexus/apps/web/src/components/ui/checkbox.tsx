@@ -45,10 +45,10 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
       <Check
         size={12}
         strokeWidth={3}
-        className="pointer-events-none absolute left-0.5 top-0.5 hidden text-primary-foreground peer-checked:block"
+        className="pointer-events-none absolute start-0.5 top-0.5 hidden text-primary-foreground peer-checked:block"
       />
       {partial && (
-        <Minus size={12} strokeWidth={3} className="pointer-events-none absolute left-0.5 top-0.5 text-primary-foreground" />
+        <Minus size={12} strokeWidth={3} className="pointer-events-none absolute start-0.5 top-0.5 text-primary-foreground" />
       )}
     </span>
   );

@@ -79,7 +79,9 @@ export function LineChart({ data, granularity, height = 180, unit = 'events' }: 
 
   return (
     <div className="w-full">
+      {/* Time reads left to right in every language (#2241, D4); the tooltip below follows the text. */}
       <svg
+        style={{ direction: 'ltr' }}
         viewBox={`0 0 ${w} ${h}`}
         className="w-full h-auto"
         onMouseLeave={() => setHover(null)}
@@ -114,7 +116,7 @@ export function LineChart({ data, granularity, height = 180, unit = 'events' }: 
             y={tick.y + 3}
             textAnchor="end"
             className="fill-muted-foreground"
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 10, unicodeBidi: 'plaintext' }}
           >
             {format.number(tick.value)}
           </text>
@@ -172,7 +174,7 @@ export function LineChart({ data, granularity, height = 180, unit = 'events' }: 
             y={h - 8}
             textAnchor="middle"
             className="fill-muted-foreground"
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 10, unicodeBidi: 'plaintext' }}
           >
             {formatBucket(format, p.d.date, granularity)}
           </text>

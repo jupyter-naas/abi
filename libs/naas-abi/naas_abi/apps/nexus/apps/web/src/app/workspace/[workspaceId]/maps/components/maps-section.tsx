@@ -61,7 +61,7 @@ function LayerSwitch({
       <span
         className={cn(
           'absolute top-[2px] h-[10px] w-[10px] rounded-none bg-white shadow transition-all',
-          on ? 'left-[13px]' : 'left-[2px]',
+          on ? 'start-[13px]' : 'start-[2px]',
         )}
       />
     </button>
@@ -111,7 +111,7 @@ function LayerRow({
   onSelect: () => void;
 }) {
   return (
-    <div className={cn(rowClass(active), nested && 'pl-5')}>
+    <div className={cn(rowClass(active), nested && 'ps-5')}>
       <Link
         href={mapsLayerPath(workspaceId, entry.id)}
         aria-current={active ? 'page' : undefined}
@@ -120,7 +120,7 @@ function LayerRow({
         className={cn('flex min-w-0 flex-1 items-center gap-2', !on && 'text-muted-foreground')}
       >
         {nested ? <LayerSwatch entry={entry} /> : <MapsLayerBrandIcon entry={entry} size={14} />}
-        <span className="flex-1 truncate">{entry.title}</span>
+        <span dir="auto" className="flex-1 truncate own-direction">{entry.title}</span>
         <PointCount count={count} />
       </Link>
       <LayerSwitch label={entry.title} on={on} onChange={onToggle} />
@@ -132,7 +132,7 @@ const NO_SELECTION: string[] = [];
 
 function rowClass(active: boolean) {
   return cn(
-    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
+    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-start search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
     active ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-foreground',
   );
 }
@@ -266,7 +266,7 @@ export function MapsDatasetGroups({
                     <button
                       type="button"
                       className={cn(
-                        'flex min-w-0 flex-1 items-center gap-2 text-left',
+                        'flex min-w-0 flex-1 items-center gap-2 text-start',
                         onCount === 0 && 'text-muted-foreground',
                       )}
                       aria-expanded={open}
@@ -280,7 +280,7 @@ export function MapsDatasetGroups({
                       ) : (
                         <Layers size={14} aria-hidden />
                       )}
-                      <span className="min-w-0 truncate">{item.title}</span>
+                      <span dir="auto" className="min-w-0 truncate own-direction">{item.title}</span>
                       {open ? (
                         <ChevronDown size={12} className="shrink-0 text-muted-foreground" aria-hidden />
                       ) : (

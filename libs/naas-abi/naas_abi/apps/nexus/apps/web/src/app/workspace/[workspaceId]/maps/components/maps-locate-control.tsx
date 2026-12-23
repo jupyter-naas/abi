@@ -41,14 +41,13 @@ export function MapsLocateControl({ mapRef, leafletRef, mapReady = true, onLocat
       setMount(null);
       return;
     }
-    const corner = map.getContainer().querySelector('.leaflet-bottom.leaflet-right');
-    if (!corner) return;
+    // Above the zoom, in its corner (bottom-right left to right, bottom-left right to left).
+    const zoom = map.getContainer().querySelector('.leaflet-control-zoom');
+    if (!zoom) return;
 
     const host = document.createElement('div');
     host.className = 'leaflet-control maps-locate-leaflet-control';
-    const zoom = corner.querySelector('.leaflet-control-zoom');
-    if (zoom) corner.insertBefore(host, zoom);
-    else corner.appendChild(host);
+    zoom.before(host);
     setMount(host);
 
     return () => {

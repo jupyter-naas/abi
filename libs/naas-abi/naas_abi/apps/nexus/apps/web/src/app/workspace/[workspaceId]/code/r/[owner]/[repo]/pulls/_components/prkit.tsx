@@ -16,6 +16,7 @@ import {
   GitPullRequestClosed,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { msg, UserError, type Message, type Text, TextError } from '@/i18n/message';
 import { mediumDate, parseDate, relativeTime } from '@/i18n/format';
 
@@ -203,7 +204,7 @@ export function BranchChip({ name }: { name: string }) {
 
 export function Markdown({ children }: { children: string }) {
   return (
-    <div className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
+    <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
     </div>
   );
@@ -235,16 +236,18 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
             <span className="rounded border border-border px-1 py-0.5 text-[10px] uppercase text-muted-foreground">
               {f.status}
             </span>
-            <span className="truncate font-mono">
+            <span dir="ltr" className="truncate font-mono">
               {f.old_path && f.old_path !== f.path ? `${f.old_path} → ${f.path}` : f.path}
             </span>
-            <span className="ml-auto flex-shrink-0 font-mono">
-              <span className="text-emerald-600">+{f.additions}</span>{' '}
-              <span className="text-red-600">−{f.deletions}</span>
+            <span className="ms-auto flex-shrink-0 font-mono">
+              <Ltr>
+                <span className="text-emerald-600">+{f.additions}</span>{' '}
+                <span className="text-red-600">−{f.deletions}</span>
+              </Ltr>
             </span>
           </div>
           {f.patch ? (
-            <div className="overflow-x-auto font-mono text-[12px] leading-[1.5]">
+            <div dir="ltr" className="overflow-x-auto font-mono text-[12px] leading-[1.5]">
               {(() => {
                 let oldLn = 0;
                 let newLn = 0;
@@ -276,7 +279,7 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
                   if (!isDel) newLn += 1;
                   return (
                     <div key={i} className={cn('flex', tone)}>
-                      <span className="flex w-[5.5rem] flex-shrink-0 select-none border-r border-border/40 text-right text-[10px] text-muted-foreground/70">
+                      <span className="flex w-[5.5rem] flex-shrink-0 select-none border-e border-border/40 text-end text-[10px] text-muted-foreground/70">
                         <span className="w-1/2 px-1">{oldCell}</span>
                         <span className="w-1/2 px-1">{newCell}</span>
                       </span>
@@ -353,8 +356,8 @@ function TreeRows({
           <div key={d.path}>
             <button
               onClick={() => onToggle(d.path)}
-              className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-workspace-accent-10"
-              style={{ paddingLeft: depth * 12 + 4 }}
+              className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-start hover:bg-workspace-accent-10"
+              style={{ paddingInlineStart: depth * 12 + 4 }}
             >
               {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
               {isCollapsed ? (
@@ -362,7 +365,7 @@ function TreeRows({
               ) : (
                 <FolderOpen size={12} className="text-muted-foreground" />
               )}
-              <span className="truncate">{d.name}</span>
+              <span dir="ltr" className="truncate">{d.name}</span>
             </button>
             {!isCollapsed && (
               <TreeRows
@@ -380,15 +383,17 @@ function TreeRows({
         <button
           key={l.path}
           onClick={() => onSelect(l.path)}
-          className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-workspace-accent-10"
-          style={{ paddingLeft: depth * 12 + 4 }}
+          className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-start hover:bg-workspace-accent-10"
+          style={{ paddingInlineStart: depth * 12 + 4 }}
           title={l.path}
         >
           <File size={12} className={cn('flex-shrink-0', fileStatusColor(l.file!.status))} />
-          <span className="truncate">{l.name}</span>
-          <span className="ml-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
-            <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
-            <span className="text-red-600">−{l.file!.deletions}</span>
+          <span dir="ltr" className="truncate">{l.name}</span>
+          <span className="ms-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
+            <Ltr>
+              <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
+              <span className="text-red-600">−{l.file!.deletions}</span>
+            </Ltr>
           </span>
         </button>
       ))}

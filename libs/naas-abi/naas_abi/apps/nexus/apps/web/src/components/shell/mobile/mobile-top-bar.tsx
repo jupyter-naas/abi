@@ -128,7 +128,7 @@ export function MobileTopBar({
           </button>
         )}
 
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
+        <h1 dir="auto" className="min-w-0 flex-1 truncate text-base font-semibold own-direction">{title}</h1>
 
         {actions}
 

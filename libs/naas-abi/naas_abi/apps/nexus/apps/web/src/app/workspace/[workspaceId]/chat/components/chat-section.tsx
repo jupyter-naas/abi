@@ -21,6 +21,7 @@ import { AgentAvatar } from '@/components/chat/agent-selector';
 import { useFeature } from '@/hooks/use-feature';
 import { useConfirm } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
+import { Ltr } from '@/components/ui/ltr';
 import { useStartNewChat } from '../lib/use-start-new-chat';
 import { ConversationItem } from './conversation-item';
 import { ProjectGroup } from './project-group';
@@ -265,7 +266,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   >
                     <AgentAvatar agent={agent} size={iconSize} />
                   </span>
-                  <span className="chat-list-row-title">{agent.name}</span>
+                  <span dir="auto" className="chat-list-row-title own-direction">{agent.name}</span>
                   {agent.isDefault && (
                     <span className="chat-list-row-badge">{t('default')}</span>
                   )}
@@ -353,9 +354,9 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   className={listRowClass()}
                 >
                   <Zap size={iconSize} className="chat-list-row-icon" />
-                  <span className="chat-list-row-title">
+                  <span dir="auto" className="chat-list-row-title own-direction">
                     {skill.name}
-                    <span className="chat-list-row-skill-slug">/{skill.slug}</span>
+                    <span className="chat-list-row-skill-slug"><Ltr>/{skill.slug}</Ltr></span>
                   </span>
                   <div
                     className="chat-list-row-menu-trigger touch-target"

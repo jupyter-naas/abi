@@ -319,8 +319,8 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
             <div className={cn('grid px-2 py-1.5 bg-muted/40 text-muted-foreground font-medium', ent ? 'grid-cols-4' : 'grid-cols-3')}>
               <span>{tCommon('tier')}</span>
               <span className="text-center">{t('columns.queries')}</span>
-              <span className="text-right">{t('columns.llmCost')}</span>
-              {ent && <span className="text-right text-blue-600">{t('columns.tco')}</span>}
+              <span className="text-end">{t('columns.llmCost')}</span>
+              {ent && <span className="text-end text-blue-600">{t('columns.tco')}</span>}
             </div>
             {cfg.usage_tiers.map(({ label, interactions, avg_tokens, description }) => {
               const llmCost = mod.model ? llmCostForTier(mod.model, interactions, avg_tokens, cfg) : null;
@@ -329,11 +329,11 @@ function TcoBadge({ mod, cfg }: { mod: ModuleInfo; cfg: MarketplaceConfig }) {
                 <div key={label} className={cn('grid px-2 py-1.5', ent ? 'grid-cols-4' : 'grid-cols-3')}>
                   <span className="font-medium text-foreground">{label}</span>
                   <span className="text-center text-muted-foreground/80">{description}</span>
-                  <span className="text-right tabular-nums text-muted-foreground">
+                  <span className="text-end tabular-nums text-muted-foreground">
                     {llmCost !== null ? prices.estimate(llmCost) : t('notAvailable')}
                   </span>
                   {ent && (
-                    <span className="text-right tabular-nums font-semibold text-blue-600">
+                    <span className="text-end tabular-nums font-semibold text-blue-600">
                       {tco !== null ? prices.estimate(tco) : prices.monthly(maintenance)}
                     </span>
                   )}
@@ -475,7 +475,7 @@ function ModuleCard({ mod, onClick, cfg }: { mod: ModuleInfo; onClick: () => voi
         <span className={cn('self-start px-2 py-0.5 text-xs font-medium', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
           {categoryLabel(mod.category)}
         </span>
-        <p className="line-clamp-2 flex-1 text-xs text-muted-foreground">
+        <p dir="auto" className="line-clamp-2 flex-1 text-xs text-muted-foreground own-direction">
           {mod.description || mod.module_path}
         </p>
 
@@ -584,7 +584,7 @@ function ExternalAppCard({ app }: { app: { name: string; url: string; descriptio
         </div>
         <div className="flex-1">
           <h3 className="font-semibold leading-tight">{app.name}</h3>
-          {app.description && <p className="mt-1 text-sm text-muted-foreground leading-relaxed">{app.description}</p>}
+          {app.description && <p dir="auto" className="mt-1 text-sm text-muted-foreground leading-relaxed own-direction">{app.description}</p>}
         </div>
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
           <span className="px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground">{t('tags.free')}</span>
@@ -612,7 +612,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm" onClick={onClose} />
-      <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-background shadow-2xl border-l">
+      <div className="fixed inset-y-0 end-0 z-50 flex w-full max-w-md flex-col bg-background shadow-2xl border-s">
         <div className="flex items-center justify-between border-b px-5 py-4">
           <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('title')}</span>
           <button onClick={onClose} aria-label={tc('close')} className="p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -650,7 +650,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
             {/* Badges */}
             <div className="flex flex-wrap gap-2">
               <span className={cn('px-2.5 py-0.5 text-xs font-medium', CATEGORY_COLORS[mod.category] ?? 'bg-muted text-muted-foreground')}>
-                <Tag size={10} className="mr-1 inline" />
+                <Tag size={10} className="me-1 inline" />
                 {categoryLabel(mod.category)}
               </span>
               {mod.agent_type && (
@@ -665,7 +665,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
 
             {/* Description */}
             {mod.description && (
-              <p className="text-sm leading-relaxed text-muted-foreground">{mod.description}</p>
+              <p dir="auto" className="text-sm leading-relaxed text-muted-foreground own-direction">{mod.description}</p>
             )}
 
             {/* System prompt */}
@@ -896,14 +896,14 @@ export default function MarketplacePage() {
 
           {/* Search */}
           <div className="relative max-w-2xl">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search size={15} className="absolute start-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               placeholder={t('page.searchPlaceholder')}
               aria-label={t('page.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-10 w-full border bg-background pl-10 pr-4 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+              className="h-10 w-full border bg-background ps-10 pe-4 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
@@ -953,7 +953,7 @@ export default function MarketplacePage() {
           {/* States */}
           {loading && (
             <div className="flex items-center justify-center py-20 text-muted-foreground">
-              <LayoutGrid size={20} className="mr-2 animate-pulse" /> {t('page.loading')}
+              <LayoutGrid size={20} className="me-2 animate-pulse" /> {t('page.loading')}
             </div>
           )}
           {error && (
