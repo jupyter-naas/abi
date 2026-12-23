@@ -42,10 +42,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from naas_abi.agents.slides import (
     derive_deck_title,
     is_placeholder_deck_title,
-    note_slides_list,
-    note_slides_section_read,
-    reject_repeat_list_slides_sections,
-    reject_slides_section_read,
+    note_slide_read,
+    note_slides_deck_read,
+    reject_repeat_deck_read,
+    reject_slide_read,
     reject_unresearched_slides_write,
     resolve_deck_title,
 )
@@ -474,13 +474,13 @@ def list_layouts() -> dict[str, Any]:
 
 def read_deck() -> dict[str, Any]:
     def call() -> dict[str, Any]:
-        blocked = reject_repeat_list_slides_sections()
+        blocked = reject_repeat_deck_read()
         if blocked:
             return {"ok": False, **blocked}
         workspace = _session().workspace()
         deck = workspace.get(_open_slug())
         document = workspace.document(deck)
-        note_slides_list()
+        note_slides_deck_read()
         return _deck_view(workspace, deck, document)
 
     return _run(call)
@@ -490,7 +490,7 @@ def read_slide(slide_id: str) -> dict[str, Any]:
     def call() -> dict[str, Any]:
         from naas_abi.apps.nexus.slides.operations import find_slide
 
-        blocked = reject_slides_section_read(slide_id)
+        blocked = reject_slide_read(slide_id)
         if blocked:
             return {"ok": False, **blocked}
         workspace = _session().workspace()
@@ -504,7 +504,7 @@ def read_slide(slide_id: str) -> dict[str, Any]:
             ),
             None,
         )
-        note_slides_section_read(slide_id)
+        note_slide_read(slide_id)
         return {
             "ok": True,
             "slide": slide,
