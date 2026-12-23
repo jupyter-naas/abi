@@ -17,7 +17,6 @@ import {
   sanitizeSlidesEditHtml,
   SLIDES_COVER_FIT_STYLE_ID,
   SLIDES_INDUSTRY_STAGE_SCALE,
-  SLIDES_PDF_EXPORT_ACK_MS,
   SLIDES_PREVIEW_BRIDGE_SCRIPT_ID,
   SLIDES_PREVIEW_FIT_STYLE_ID,
   SLIDES_PREVIEW_MESSAGE_SOURCE,
@@ -29,7 +28,6 @@ import {
   SLIDES_STAGE_WIDTH,
   slidesPreviewStep,
 } from './slides-preview-fit';
-import { SLIDES_PPTX_FROM_DOM_SCRIPT_ID } from './slides-pptx-from-dom';
 
 describe('computeSlidesPreviewScale', () => {
   it('contains a 16:9 stage in a wide pane (letterbox top/bottom)', () => {
@@ -62,8 +60,11 @@ describe('prepareSlidesPreviewHtml', () => {
     const once = prepareSlidesPreviewHtml(src);
     expect(once).toContain(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`);
     expect(once).toContain(`id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}"`);
-    expect(once).toContain(`id="${SLIDES_PPTX_FROM_DOM_SCRIPT_ID}"`);
-    expect(once).toContain('window.buildPptx = buildPptx');
+    // No export in the browser: PPTX and PDF are made on the server (#2208).
+    expect(once).not.toContain('buildPptx');
+    expect(once).not.toContain('pptxgen');
+    expect(once).not.toContain('export-pdf');
+    expect(once).not.toContain('window.print');
     expect(once).toContain(SLIDES_PREVIEW_MESSAGE_SOURCE);
     expect(once).toContain(`${SLIDES_STAGE_WIDTH}px`);
     const fitStart = once.indexOf(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`);
@@ -79,8 +80,6 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(once).toContain('edit-commit');
     expect(once).toContain('contenteditable');
     expect(once).not.toContain('deck-menubar');
-    expect(once).toContain('export-pdf');
-    expect(once).toContain('window.print');
     expect(once).toContain('@media print');
     expect(once).toContain(`size: ${SLIDES_PRINT_PAGE_WIDTH_IN} ${SLIDES_PRINT_PAGE_HEIGHT_IN}; margin: 0;`);
     expect(once).not.toMatch(/@page \{[^}]*landscape/);
@@ -93,15 +92,7 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(once).toContain('page-break-before: always');
     expect(once).toContain('contain: strict');
     expect(once).toContain('beforeprint');
-    const ackAt = once.indexOf("type: 'export-pdf-result', ok: true");
-    const printAt = once.lastIndexOf('window.print()');
-    const timeoutAt = once.indexOf('setTimeout(function ()', ackAt);
-    expect(ackAt).toBeGreaterThan(-1);
-    expect(printAt).toBeGreaterThan(ackAt);
-    expect(timeoutAt).toBeGreaterThan(ackAt);
-    expect(timeoutAt).toBeLessThan(printAt);
     expect(SLIDES_PREVIEW_PRINT_CSS).toContain('@media print');
-    expect(SLIDES_PDF_EXPORT_ACK_MS).toBeGreaterThan(0);
     const twice = prepareSlidesPreviewHtml(once);
     expect(twice).toBe(once);
   });
@@ -142,18 +133,6 @@ describe('prepareSlidesPreviewHtml', () => {
     const onReadyAt = out.indexOf('function onReady()');
     const waitForImagesCallAt = out.indexOf('waitForImages().then');
     expect(waitForImagesCallAt).toBeGreaterThan(onReadyAt);
-  });
-
-  it('overrides a hardcoded seed buildPptx with the DOM walker', () => {
-    const src =
-      '<!doctype html><html><head></head><body><main class="deck"></main>' +
-      '<script>async function buildPptx(){ /* [["1","Context"],["2","Approach"]] */ }</script>' +
-      '</body></html>';
-    const out = prepareSlidesPreviewHtml(src);
-    const walkerAt = out.lastIndexOf('window.buildPptx = buildPptx');
-    const seedAt = out.indexOf('[["1","Context"],["2","Approach"]]');
-    expect(walkerAt).toBeGreaterThan(seedAt);
-    expect(out).toContain(SLIDES_PPTX_FROM_DOM_SCRIPT_ID);
   });
 
   it('prefixes when head is missing', () => {

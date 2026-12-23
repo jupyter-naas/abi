@@ -104,7 +104,8 @@ read them as the user (`GetFile`) into `data:` URIs (`drive_assets.deck_assets`,
 ### D7: the export port
 
 `apps/nexus/slides/export_port.py`: `DeckExportPort.export(DeckRef, format) -> drive path`,
-registered with `set_deck_exporter`. Until #2208 registers its service, an export raises
+registered with `set_deck_exporter`. The API registers #2208's export service at start
+(`services/slides/agent.py`, `WorkspaceDeckExporter`); a process without it raises
 `ExportUnavailable` and `export_deck` reports it.
 
 ## Consequences

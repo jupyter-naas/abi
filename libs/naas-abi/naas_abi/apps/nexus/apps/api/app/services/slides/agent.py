@@ -8,6 +8,11 @@ workspace's theme; IAM; the drive) runs on the API's loop through ``LoopBridge``
 each call with its own database session. The agent acts for the signed-in user:
 every operation is checked in IAM as that user (``CreateProject``,
 ``EditProject``, ``SaveProject``, ``PublishProject``…), like the routes.
+
+``export_deck`` goes through the export port (``slides/export_port.py``): the API
+registers ``WorkspaceDeckExporter`` when it starts (``register_deck_exporter``), which
+runs the export route's service (``deck_export_service``) on the API's loop, as the
+user, into the deck's workspace drive.
 """
 
 from __future__ import annotations
@@ -29,6 +34,12 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
     picture_loader,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import SlidesWorkspace
+from naas_abi.apps.nexus.slides.export_port import (
+    DeckExportPort,
+    DeckRef,
+    ExportFormat,
+    set_deck_exporter,
+)
 from naas_abi.apps.nexus.slides.port import SealedBrowserPort
 
 _KIND = "slides"
@@ -148,4 +159,59 @@ def bind_agent_slides(app: Any, user: Any, workspace_id: str | None) -> AgentSli
     return session
 
 
-__all__ = ["AgentSlides", "DeckAccessDenied", "bind_agent_slides"]
+class WorkspaceDeckExporter(DeckExportPort):
+    """The export port on the export route's service: ``ExportProject`` on the deck,
+    then the export made and kept in its workspace drive, as ``deck.actor``. Called
+    from the agent's thread, run on the API's loop."""
+
+    # A PPTX goes through Chromium and the LibreOffice parity gate: more than a save.
+    TIMEOUT = 300.0
+
+    def __init__(
+        self,
+        app: Any,
+        loop: asyncio.AbstractEventLoop,
+        sessions: Callable[[], Any] | None = None,
+    ) -> None:
+        self.app = app
+        self.bridge = LoopBridge(loop, timeout=self.TIMEOUT)
+        self._sessions = sessions or _default_sessions()
+
+    async def _export(self, deck: DeckRef, format: ExportFormat) -> str:
+        from naas_abi.apps.nexus.apps.api.app.services.slides.adapters.primary.slides__primary_adapter__FastAPI import (  # noqa: E501
+            deck_export_service,
+        )
+
+        await authz.require(
+            "ExportProject",
+            user=deck.actor,
+            workspace=deck.workspace_id,
+            id=(_KIND, deck.slug),
+            feature=_KIND,
+        )
+        async with self._sessions() as db:
+            service = deck_export_service(
+                SimpleNamespace(app=self.app),  # type: ignore[arg-type]
+                db,
+                deck.actor,  # type: ignore[arg-type]
+                deck.workspace_id,
+                commit=deck.commit,
+            )
+            return await service.export(deck.slug, format)
+
+    def export(self, deck: DeckRef, format: ExportFormat) -> str:
+        return self.bridge.run(self._export(deck, format))
+
+
+def register_deck_exporter(app: Any) -> None:
+    """Wire the export port to this API (its start, on its loop)."""
+    set_deck_exporter(WorkspaceDeckExporter(app, asyncio.get_running_loop()))
+
+
+__all__ = [
+    "AgentSlides",
+    "DeckAccessDenied",
+    "WorkspaceDeckExporter",
+    "bind_agent_slides",
+    "register_deck_exporter",
+]

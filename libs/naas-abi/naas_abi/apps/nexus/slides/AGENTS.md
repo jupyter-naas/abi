@@ -1,6 +1,6 @@
 # Slides deck contract
 
-What a Nexus Slides deck is, what it must satisfy before it is saved, and how it is drawn. Decisions: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202), [docs/adr/20261222_nexus_slides_base_layouts.md](../../../../../../docs/adr/20261222_nexus_slides_base_layouts.md) (#2204: grid, elements, render, measured capacities) and [docs/adr/20261223_nexus_slides_render_check.md](../../../../../../docs/adr/20261223_nexus_slides_render_check.md) (#2205: the render check, sealed Chromium, a theme's capacities).
+What a Nexus Slides deck is, what it must satisfy before it is saved, how it is drawn and exported. Decisions: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202), [docs/adr/20261222_nexus_slides_base_layouts.md](../../../../../../docs/adr/20261222_nexus_slides_base_layouts.md) (#2204: grid, elements, render, measured capacities), [docs/adr/20261223_nexus_slides_render_check.md](../../../../../../docs/adr/20261223_nexus_slides_render_check.md) (#2205: the render check, sealed Chromium, a theme's capacities) and [docs/adr/20261223_nexus_slides_exports.md](../../../../../../docs/adr/20261223_nexus_slides_exports.md) (#2208: HTML, native PPTX, PDF, the parity gate).
 
 ## Purpose
 
@@ -44,8 +44,9 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter; `SealedBrowserPort` (`evaluate`, `run`). |
 | `contract.py` | `DeckContract` (`validate`, `check_schema`, `check_structure`, `json_schema`), `default_contract`, `contract_for_theme`. |
 | `operations.py` | What a writer does to a deck, pure (#2206): `add_slide`, `set_slots` (None clears), `change_layout` (maps values, `LayoutChange.dropped`), `move_slide`, `reorder`, `duplicate_slide`, `delete_slide`, `new_slide_id` (next free `s<n>`, ids stable), `outline`, `slide_changes` (per-slide diff), `layout_catalogue` (structured, the editor) and `layout_brief` (one line per slot, the agent). Validity is the contract's. |
-| `export_port.py` | `DeckExportPort.export(DeckRef, format) -> drive path`, `set_deck_exporter` / `deck_exporter`; refuses (`ExportUnavailable`) until #2208 registers its service. |
-| `generate.py` | Writes `generated/` (`deck.schema.json`, `structure_shapes.ttl`, `render_shapes.ttl`, `layouts.ttl`); `--check` exits 1 when one is stale. |
+| `export_port.py` | `DeckExportPort.export(DeckRef, format) -> drive path`, `set_deck_exporter` / `deck_exporter`; the API registers its export service at start (`services/slides/agent.py`, `WorkspaceDeckExporter`), else it refuses (`ExportUnavailable`). |
+| `generate.py` | Writes `generated/` (`deck.schema.json`, `structure_shapes.ttl`, `render_shapes.ttl`, `layouts.ttl`) and `export/base.pptx`; `--check` exits 1 when one is stale. |
+| `export/` | The exports (#2208): `service.py` (`DeckExporter`, `ExportFormat`, `DeckExport`), `master.py` (the PPTX master, `base.pptx`, `themed_package`), `writer.py` (`deck_to_pptx`, `PptxWriter`, `slide_contexts`), `styles.py` (each slot's element and theme roles), `runs.py` (Markdown to runs), `facts.py` (what the PPTX reads from the render), `chromium.py` (PDF, SVG to PNG, slide shots), `office.py` (`OfficeRendererPort`, `LibreOfficeRenderer`, PDF pages and words), `parity.py` (the gate), `stress.py` (the stress gallery as a PPTX). See Exports below. |
 | `tests/fixtures/` | `valid_deck.json`, `structure/<rule>.json` and `render/<rule>.json`: a deck and the exact report it gets, one per rule. |
 
 The classes and properties are in the presentation ontology, `naas_abi/ontologies/modules/PresentationOntology.ttl` (`pres:`, `http://ontology.naas.ai/presentation/`).
@@ -139,6 +140,25 @@ python -m naas_abi.apps.nexus.slides.generate --check
 ```
 
 `generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both, with Chromium installed for the stress gallery and the render check (`tests/render_check_test.py`, `tests/sealed_render_test.py`, `adapters/secondary/chromium_pool_test.py`; `SLIDES_REQUIRE_CHROMIUM=1` makes them fail instead of skip).
+
+## Exports (#2208)
+
+```python
+from naas_abi.apps.nexus.slides.export.service import DeckExporter
+from naas_abi.apps.nexus.slides.export.office import LibreOfficeRenderer
+
+exporter = DeckExporter(browser=default_pool(), office=LibreOfficeRenderer())
+export = exporter.export(deck, theme, "pptx", slug="board-review", assets=resolve)
+export.content, export.filename, export.media_type, export.parity   # parity: ParityReport
+```
+
+- **html** is `render_deck_html`; **pdf** Chromium's print of it (1280 × 720 px pages); **pptx** the native PPTX, then the parity gate when an office renderer is given (a report, never a refusal).
+- **The master** (`master.py`): generated from the specs and the chrome, committed as `export/base.pptx` (`generate` writes it, `--check` fails when stale): 22 slide layouts (one per spec, named `pptx_layout`, plus 3 Office defaults), a placeholder per slot of its type and idx at its box, the footer's date, footer and slide number (idx 10–12) on the master and every layout, autofit off, zero insets. `themed_package(theme)` rewrites `theme1.xml`, the master and the layouts for a theme.
+- **Text** inherits its placeholder's list style: theme fonts (`+mj-lt`, `+mn-lt`), the type scale's sizes, scheme colours (`styles.scheme_colour`: the muted ink is `tx1` with `satMod`/`lumMod`/`lumOff`). Runs carry bold, italic and hyperlinks only (`runs.py` reads the render's own `inline_html`/`block_html`). No `srgbClr` and no named font anywhere (`writer_test.py`).
+- **Native shapes**, all rectangles: the tab bar, the section number, structured items (fields at the boxes the render gives, `facts.py`), links (straight connectors; elbows as open freeforms; arrowheads on a workflow's), the cover-image scrim (a gradient at `chrome.scrim_stops`), the cover logo. The master holds the footer logo.
+- **Line breaks** are the render's: a soft break where Chrome broke each line, the box 2 % wider (`master.WRAP_SLACK`), so LibreOffice and PowerPoint break the same lines. Without facts (no browser) the lines wrap freely.
+- **The parity gate** (`parity.py`): structure (opens, slide count, shape ids, relationships), then each LibreOffice page against the HTML slide: words' position (3 px + 3 % of size down, 3 px + 1 % into the line across), size (1 %), none missing, pixels outside the words (12 grey levels, worst tile of 8 × 6), fonts. `python -m naas_abi.apps.nexus.slides.export.stress --out <dir> [--pages]` writes the stress gallery's PPTX, reports and LibreOffice pages.
+- **Tests**: `export/*_test.py`; the browser and LibreOffice ones skip without them, unless `SLIDES_REQUIRE_CHROMIUM` / `SLIDES_REQUIRE_OFFICE` is set (CI). LibreOffice is `SLIDES_SOFFICE`, else `soffice` on `PATH`.
 
 ## Theme (#2203)
 

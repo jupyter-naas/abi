@@ -2618,7 +2618,9 @@
         "content": "Content",
         "cover": "Cover",
         "section-divider": "Section"
-      }
+      },
+      "exportPdf": "Export to PDF",
+      "showExports": "Show exports in Files"
     },
     "filmstrip": {
       "label": "Slide filmstrip",
@@ -2632,12 +2634,15 @@
       "mutation": "{action, select, moved {Moved slide} inserted {Inserted slide} duplicated {Duplicated slide} other {Deleted slide}} ({index}/{count})",
       "deleteConfirm": "Delete the selected slide?",
       "newPresentation": "New presentation",
-      "subtitle": "HTML source · PPTX is a 1280x720 reconstruction (closest fit)",
+      "subtitle": "Made from deck.json · native PPTX and PDF, kept in Files",
       "agentWriting": "Abi is updating the deck…",
       "liveEditUnavailable": "Slides live-edit unavailable: {detail}",
       "liveEditUnavailableDefault": "Preview still uses saved HTML.",
       "liveEditDegraded": "Slides live-edit degraded: {detail}",
-      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML."
+      "liveEditDegradedDefault": "Sidecar not ready; Preview uses saved HTML.",
+      "exporting": "Exporting to {format}…",
+      "exported": "Exported to {format}, version {version}, kept in Files",
+      "exportedWithDifferences": "Exported to {format}, version {version}, kept in Files. Its check found differences with the preview"
     },
     "index": {
       "badge": "{count, plural, one {# deck} other {# decks}}{archived, plural, =0 {} one { · # archived} other { · # archived}}",

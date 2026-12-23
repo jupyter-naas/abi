@@ -96,6 +96,8 @@ storage/vectorstore/*
 *.docx
 *.ppt
 *.pptx
+# The slides PPTX master, generated from the layout specs (generate --check)
+!libs/naas-abi/naas_abi/apps/nexus/slides/export/base.pptx
 *.xls
 *.xlsx
 *.jpg
