@@ -10,12 +10,15 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
+from naas_abi import IAM_ONTOLOGY_FILE, PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import get_current_user_required
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
     acting_as_header,
     client,
     knowledge_team,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology import ontology_imports
 from naas_abi.apps.nexus.apps.api.app.services.ontology import service as ontology
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import (
     ontology__primary_adapter__FastAPI as http,
@@ -28,8 +31,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_imports import 
     load_catalog_import_graph,
 )
 from rdflib import Graph, URIRef
-from rdflib.namespace import RDFS
+from rdflib.namespace import OWL, RDF, RDFS
 
+ABI = "http://ontology.naas.ai/abi/"
+PLATFORM_ROOT = str(PLATFORM_ONTOLOGY_FILE)
 PREFIXES = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
@@ -636,9 +641,11 @@ async def test_a_request_lists_each_catalog_once() -> None:
         await service.list_ontology_files(catalog_refs=["/a.ttl"])
 
     await contextvars.copy_context().run(lambda: asyncio.ensure_future(one_request()))
-    assert parsed == [["x"]]
+    # Each listed with the platform ontology, every workspace's (#2234).
+    x = ["x", PLATFORM_ONTOLOGY_REF]
+    assert parsed == [x]
     await service.list_ontology_files(catalog_refs=["x"])
-    assert parsed == [["x"], ["x"]]
+    assert parsed == [x, x]
 
 
 @pytest.mark.asyncio
@@ -755,3 +762,92 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         ("ws-1", "created", "ontology", "abi:Invoice", "Invoice"),
         ("ws-1", "deleted", "ontology", "abi:Invoice", ""),
     ]
+
+
+def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
+    """A workspace lists the platform ontology alone (#2234); its imports (the event
+    types, the action types, the Nexus platform model) resolve from the platform's files,
+    none of which the workspace's catalog lists."""
+    clear_catalog_import_caches()
+    graph = ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT])
+    for term, label in (
+        (f"{ABI}LogProcess", "log process"),
+        (f"{ABI}keyvalue/KeyValueSet", "KeyValueSet"),
+        (f"{ABI}action/keyvalue/Set", "keyvalue:Set"),
+        ("http://ontology.naas.ai/nexus/Workspace", "Workspace"),
+        (f"{ABI}service/keyvalue", "keyvalue"),
+    ):
+        assert str(graph.value(URIRef(term), RDFS.label)) == label, term
+    # One graph for every workspace, whatever else its catalog holds.
+    assert ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT, "/elsewhere/Other.ttl"]) is graph
+    # Read again when one of its files changes.
+    with patch.object(ontology_imports, "_version", lambda path: (1, 1)):
+        assert ontology._import_graph(PLATFORM_ROOT, [PLATFORM_ROOT]) is not graph
+    clear_catalog_import_caches()
+
+
+def test_only_what_the_platform_ontology_imports_resolves_outside_the_catalog(
+    tmp_path: Path,
+) -> None:
+    """A workspace's own file resolves an import of what the platform ontology imports
+    (EventOntology), never another file of the platform it does not import."""
+    mine = tmp_path / "Mine.ttl"
+    mine.write_text(
+        PREFIXES
+        + "<urn:mine> a owl:Ontology ;\n"
+        + "  owl:imports <http://ontology.naas.ai/abi/EventService> ,\n"
+        + "    <http://ontology.naas.ai/abi/NaasAbiOntology> .\n"
+    )
+    clear_catalog_import_caches()
+    graph = ontology._import_graph(str(mine), [str(mine)])
+    assert str(graph.value(URIRef(f"{ABI}LogProcess"), RDFS.label)) == "log process"
+    assert (URIRef(f"{ABI}NaasAbiOntology"), None, None) not in graph
+    clear_catalog_import_caches()
+
+
+def test_the_platform_ontology_holds_all_of_abi_in_its_one_card() -> None:
+    """Opened, counted or read into the dictionary, the platform ontology is the whole
+    ontology of ABI (#2234): every file of the platform it imports, not BFO nor CCO, as
+    one ontology (its own header the only one), one shared graph for every read."""
+    clear_catalog_import_caches()
+    graph = ontology._load_ontology_graph(PLATFORM_ROOT)
+    for term in (
+        f"{ABI}LogProcess",
+        f"{ABI}keyvalue/KeyValueSet",
+        f"{ABI}action/nexus/CreateWorkspace",
+        f"{ABI}BuiltInViewerRole",
+        "http://ontology.naas.ai/nexus/Workspace",
+    ):
+        assert (URIRef(term), RDF.type, OWL.Class) in graph, term
+    assert (URIRef(f"{ABI}service/keyvalue"), RDF.type, URIRef(f"{ABI}Service")) in graph
+    assert set(graph.subjects(RDF.type, OWL.Ontology)) == {URIRef(f"{ABI}PlatformOntology")}
+    assert ontology._load_ontology_graph(PLATFORM_ROOT) is graph
+    clear_catalog_import_caches()
+
+
+@pytest.mark.asyncio
+async def test_the_iam_ontology_is_read_through_the_platform_ontology_never_listed() -> None:
+    """The IAM ontology (services, features, built-in roles) is a part of the platform
+    ontology (#2234): its terms are in that card, and no listing shows it on its own."""
+    module = SimpleNamespace(
+        ontologies=[PLATFORM_ROOT, str(IAM_ONTOLOGY_FILE)],
+        engine=SimpleNamespace(modules={}),
+    )
+    service = ontology.OntologyService(abi_module_getter=lambda: module)
+    service._list_remote_ontology_files = lambda _refs: []  # type: ignore[method-assign]
+    service._list_created_ontology_files = lambda _refs: []  # type: ignore[method-assign]
+    listed = await service.list_ontology_files_live(None)
+    assert [item.path for item in listed] == [PLATFORM_ROOT]
+
+
+@pytest.mark.asyncio
+async def test_the_platform_ontology_downloads_as_its_card_shows_it() -> None:
+    """Exported, the platform ontology is all of ABI (#2234), as its card shows it."""
+    clear_catalog_import_caches()
+    service = ontology.OntologyService(abi_module_getter=lambda: None)
+    export = await service.export_ontology(PLATFORM_ROOT)
+    assert export.filename == "PlatformOntology.ttl"
+    graph = Graph().parse(data=export.content.decode("utf-8"), format="turtle")
+    assert (URIRef(f"{ABI}service/keyvalue"), None, None) in graph
+    assert (URIRef(f"{ABI}keyvalue/KeyValueSet"), None, None) in graph
+    clear_catalog_import_caches()

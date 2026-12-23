@@ -185,7 +185,8 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     """The ontology refs the workspace offers ("<W> access", ``OfferOntologies``) that
     IAM lets the caller use there (``UseOntology``): what every route reads from. A
     workspace whose access policy is no allow-list yet reads its stored list, as before
-    the offer."""
+    the offer. The service lists the platform ontology beside them (#2234,
+    ``list_ontology_files``); a module's file, it is read only (409 on ``/entity``)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
     container = await AUTHZ.container_of(workspace_id) if user is not None else None

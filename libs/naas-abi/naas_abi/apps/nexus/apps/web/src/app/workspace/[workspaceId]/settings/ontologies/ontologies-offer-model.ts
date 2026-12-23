@@ -10,6 +10,7 @@ import type { OntologyRow } from '@/lib/access-model/workspace-offer';
 
 /** What a row says under its switch: why it cannot change, or that the catalog lost it. */
 export function ontologyNote(row: OntologyRow): Text | null {
+  if (row.platform) return msg('settings.workspace.ontologies.notes.platform');
   if (row.reason) return row.reason;
   if (!row.available) return msg('settings.workspace.ontologies.notes.unavailable');
   return null;

@@ -64,6 +64,27 @@ NEXUS_EVENT_ONTOLOGY_FILES = tuple(
     )
 )
 
+# The platform ontology (#2234): what every workspace reads of the platform, read only.
+PLATFORM_ONTOLOGY_FILE = (
+    Path(__file__).resolve().parent / "ontologies/modules/PlatformOntology.ttl"
+)
+# Its part generated from IAM's catalogs (services, features, built-in roles), which it
+# imports: read through it, never listed on its own (``services/iam/iam_ontology.py``).
+IAM_ONTOLOGY_FILE = PLATFORM_ONTOLOGY_FILE.with_name("IAMOntology.ttl")
+
+
+def platform_ontology_files() -> tuple[str, ...]:
+    """Where the platform ontology's imports are found: the kernel services' ontologies
+    (events, actions), naas_abi's own modules (the Nexus platform model, the IAM ontology,
+    ABI's base ontologies) and Nexus's action types and event types. A workspace lists
+    the platform ontology alone; Nexus reads those of these it imports, transitively
+    (``services/ontology/service._platform_imports``)."""
+    from naas_abi_core.engine.engine_loaders.EngineOntologyLoader import core_ontologies
+
+    own = sorted(str(p) for p in PLATFORM_ONTOLOGY_FILE.parent.glob("*.ttl"))
+    nexus = [str(p) for p in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES)]
+    return tuple(dict.fromkeys([*core_ontologies(), *own, *nexus]))
+
 
 def _initialize_nexus_service_registry() -> None:
     try:

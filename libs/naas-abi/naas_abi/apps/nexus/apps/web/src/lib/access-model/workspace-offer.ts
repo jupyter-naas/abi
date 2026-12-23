@@ -140,6 +140,8 @@ export type OntologyRow = {
   closed_above?: boolean;
   editable: boolean;
   reason: string | null;
+  /** The platform ontology (#2234): every workspace reads it, no offer gives it or takes it out. */
+  platform?: boolean;
 };
 
 /** The Ontologies part: the offer's refs as written, a row per file, or why they are not listed;

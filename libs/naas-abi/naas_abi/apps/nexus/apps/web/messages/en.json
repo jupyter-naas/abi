@@ -7611,6 +7611,7 @@
           "closedAbove": "Closed above"
         },
         "notes": {
+          "platform": "Every workspace reads the platform ontology: always offered, read only.",
           "unavailable": "Unavailable in the current catalog: offered here only."
         },
         "offered": "Offered",
