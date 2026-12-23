@@ -333,7 +333,7 @@ export const SlidesPreviewFrame = forwardRef<
         }}
       >
         {slideTops.map((top, i) => (
-          <div key={i} aria-hidden="true" className="absolute left-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
+          <div key={i} aria-hidden="true" className="absolute start-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
         ))}
         {previewHtml ? (
           <iframe
