@@ -4901,7 +4901,7 @@
       "deleteFailedStatus": "La suppression a échoué ({status})",
       "deleteTermTitle": "Supprimer {name} ?",
       "deleteTermDescription": "{name} est retiré de {ontology}, avec chaque énoncé qui le nomme. Cette action est irréversible.",
-      "deleteTermReferences": "{count, plural, one {Il est aussi retiré de ce terme :} other {Il est aussi retiré de ces # termes :}}",
+      "deleteTermReferences": "{count, plural, =1 {Il est aussi retiré de ce terme :} other {Il est aussi retiré de ces # termes :}}",
       "referencesLoading": "Recherche des termes qui le nomment…",
       "referencesFailed": "Les termes qui le nomment n’ont pas pu être lus",
       "referencesFailedStatus": "Les termes qui le nomment n’ont pas pu être lus ({status})",

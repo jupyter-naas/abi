@@ -4901,7 +4901,7 @@
       "deleteFailedStatus": "It could not be deleted ({status})",
       "deleteTermTitle": "Delete {name}?",
       "deleteTermDescription": "{name} is removed from {ontology}, with every statement that names it. This cannot be undone.",
-      "deleteTermReferences": "{count, plural, one {It is also taken out of this term:} other {It is also taken out of these # terms:}}",
+      "deleteTermReferences": "{count, plural, =1 {It is also taken out of this term:} other {It is also taken out of these # terms:}}",
       "referencesLoading": "Looking for the terms that name it…",
       "referencesFailed": "The terms that name it could not be read",
       "referencesFailedStatus": "The terms that name it could not be read ({status})",
