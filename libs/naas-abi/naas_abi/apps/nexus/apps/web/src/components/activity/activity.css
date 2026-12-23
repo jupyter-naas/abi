@@ -319,6 +319,8 @@
 
 .activity-fields dd {
   margin: 0;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   overflow-wrap: anywhere;
 }
 

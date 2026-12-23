@@ -118,7 +118,7 @@ export function UserDetailTab({
                     <li key={w.id} className="flex items-center gap-2 border border-border/60 px-3 py-2 text-sm">
                       <Layers size={13} className="text-primary" />
                       <span className="font-medium text-foreground">{w.name}</span>
-                      <span className="ms-auto truncate text-xs text-muted-foreground">{w.id}</span>
+                      <span dir="ltr" className="ms-auto truncate text-xs text-muted-foreground">{w.id}</span>
                     </li>
                   ))}
                 </ul>

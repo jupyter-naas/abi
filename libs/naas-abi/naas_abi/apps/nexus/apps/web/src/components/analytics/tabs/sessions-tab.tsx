@@ -45,7 +45,7 @@ export function SessionsTab({ scope, filters, timeZone }: AnalyticsTabProps) {
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-2">
                       <Avatar email={s.user_email} size={22} />
-                      <span className="truncate text-foreground">{s.user_email}</span>
+                      <span dir="ltr" className="truncate text-foreground">{s.user_email}</span>
                     </div>
                   </td>
                   {workspaces && <td className="px-5 py-3 text-muted-foreground">{workspaceLabel(s)}</td>}

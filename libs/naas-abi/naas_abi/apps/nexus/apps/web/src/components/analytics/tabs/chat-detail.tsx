@@ -87,7 +87,7 @@ export function ChatDetailView({
           </button>
           <div className="min-w-0">
             <div className="text-xs uppercase tracking-wider text-muted-foreground">{tc('conversation')}</div>
-            <div className="truncate font-mono text-sm font-medium text-foreground">{conversationId}</div>
+            <div dir="ltr" className="truncate font-mono text-sm font-medium text-foreground [text-align:-webkit-match-parent]">{conversationId}</div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -123,7 +123,7 @@ export function ChatDetailView({
         />
       )}
       {data && (
-        <Card title={data.title || conversationId} subtitle={t('subtitle', { count: data.messages.length, agent: data.agent })}>
+        <Card title={<bdi>{data.title || conversationId}</bdi>} subtitle={t('subtitle', { count: data.messages.length, agent: data.agent })}>
           {data.messages.length === 0 ? (
             <EmptyBlock>{t('noMessages')}</EmptyBlock>
           ) : (

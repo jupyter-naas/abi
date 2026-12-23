@@ -248,7 +248,7 @@ function FilterDropdown({
                 onChange={() => toggleValue(val)}
                 className="h-3.5 w-3.5 cursor-pointer accent-primary"
               />
-              <span className="truncate">{val}</span>
+              <span dir="auto" className="truncate">{val}</span>
             </label>
           ))
         )}
@@ -491,10 +491,10 @@ export function ConversationsTable({
               >
                 <td className="border border-border px-2 py-1.5">
                   <div className="flex flex-col min-w-0">
-                    <span className="font-medium truncate max-w-[220px] text-foreground">
+                    <span dir="auto" className="font-medium truncate max-w-[220px] text-foreground [text-align:-webkit-match-parent]">
                       {c.title || c.conversation_id}
                     </span>
-                    <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[220px]">
+                    <span dir="ltr" className="font-mono text-[10px] text-muted-foreground truncate max-w-[220px] [text-align:-webkit-match-parent]">
                       {c.conversation_id}
                     </span>
                   </div>
@@ -506,12 +506,12 @@ export function ConversationsTable({
                       className="flex items-center gap-1.5 hover:underline"
                     >
                       <Avatar email={c.user_email} size={18} />
-                      <span className="truncate max-w-[160px]">{c.user_email}</span>
+                      <span dir="ltr" className="truncate max-w-[160px]">{c.user_email}</span>
                     </button>
                   ) : c.user_email ? (
                     <span className="flex items-center gap-1.5">
                       <Avatar email={c.user_email} size={18} />
-                      <span className="truncate max-w-[160px]">{c.user_email}</span>
+                      <span dir="ltr" className="truncate max-w-[160px]">{c.user_email}</span>
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>
