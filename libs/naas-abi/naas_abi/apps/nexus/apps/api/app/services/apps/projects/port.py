@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
     ProjectExistsError,
     ProjectNotFoundError,
     ProjectRepositoryPort,
+    ProjectSubmission,
 )
 
 BRANCH_PREFIX = "apps/"
@@ -118,14 +119,7 @@ class AppOrigin:
     imported_files: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class AppSubmission:
-    branch: str
-    url: str | None
-    commit_sha: str | None
-    pull_request_url: str | None = None
-    target_path: str = ""
-    submitted_at: str | None = None
+AppSubmission = ProjectSubmission
 
 
 @dataclass

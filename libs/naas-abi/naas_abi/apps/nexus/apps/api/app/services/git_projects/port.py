@@ -9,11 +9,14 @@ and works through the port; only the adapter calls the source control service.
   history.
 * ``ProjectFilesPort``: one file or one directory of a project, what changed
   between two of its commits, and publishing it onto the default branch.
+* ``ReviewPublisherPort``: files sent to another repository (GitHub) as a review
+  branch and a draft pull request, under one folder of it.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar
 
@@ -150,3 +153,55 @@ class ProjectFilesPort(ProjectRepositoryPort[K]):
         """Bring the project's files as saved onto the default branch, in one
         commit (files the project no longer has are removed there); returns the
         default branch's head."""
+
+    @abstractmethod
+    def read_published(self, directories: Iterable[str]) -> dict[str, bytes]:
+        """Every file under ``directories`` on the default branch (what publishing
+        brought there), keyed by repository path; a missing directory has none."""
+
+
+@dataclass(frozen=True)
+class ProjectSubmission:
+    """Files sent for review: the review branch, its commit and its pull request."""
+
+    branch: str
+    url: str | None
+    commit_sha: str | None
+    pull_request_url: str | None = None
+    target_path: str = ""
+    submitted_at: str | None = None
+
+
+class ReviewPublisherPort(ABC):
+    """Another repository the files go to for review: one commit on a review
+    branch, under ``target_path``, and a draft pull request."""
+
+    @abstractmethod
+    def describe(self) -> dict[str, Any]:
+        """``{"configured": bool, "repo": str | None, "base_branch": str | None}``."""
+
+    @abstractmethod
+    def repository(self) -> dict[str, Any] | None:
+        """The repository as the token sees it; None when it cannot see it."""
+
+    @abstractmethod
+    def publish(
+        self,
+        *,
+        branch: str,
+        target_path: str,
+        writes: dict[str, bytes],
+        deletes: list[str],
+        message: str,
+        author: ProjectAuthor,
+        title: str,
+        body: str,
+        prune: Iterable[str] = (),
+        unchanged_ok: bool = False,
+    ) -> ProjectSubmission:
+        """One commit on ``branch`` (made from the base branch, or moved forward)
+        writing ``writes`` and removing ``deletes`` under ``target_path``.
+
+        ``prune``: directories under ``target_path`` where any file ``writes`` does
+        not hold is removed too. ``unchanged_ok``: when nothing differs and
+        ``branch`` exists, answer it and its pull request instead of refusing."""

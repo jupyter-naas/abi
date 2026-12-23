@@ -8,7 +8,7 @@ routes authorized the user for the project: users get no repository-wide grant.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
@@ -293,6 +293,14 @@ class GitProjectRepository(ProjectFilesPort[K]):
             author_email=author.email or None,
         )
         return commit.sha
+
+    def read_published(self, directories: Iterable[str]) -> dict[str, bytes]:
+        target = self.default_branch()
+        files: dict[str, bytes] = {}
+        for directory in [d.strip("/") for d in directories if d.strip("/")]:
+            tree = self._read_tree(directory, target, missing=None)
+            files.update({f"{directory}/{path}": data for path, data in tree.items()})
+        return files
 
     def read_file_at(self, path: str, ref: str) -> bytes | None:
         try:

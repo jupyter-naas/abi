@@ -127,3 +127,21 @@ def test_publishing_brings_the_project_onto_the_default_branch(repo) -> None:
     assert repo.sc.list_commits(repo_id="abi/team", ref="main", limit=1)[0].message != (
         "feat: nothing"
     )
+
+
+def test_what_was_published_is_read_from_the_default_branch_only(repo) -> None:
+    one, two = Key("one"), Key("two")
+    _seed(repo, one)
+    _seed(repo, two)
+    repo.publish(one, message="feat: publish one", author=ALICE)
+
+    # Only the default branch, only the directories asked, by repository path.
+    assert repo.read_published(["things"]) == {
+        "things/one/doc.json": b'{"a": 1}\n',
+        "things/one/parts/one.md": b"one\n",
+        "things/one/project.json": repo.read_file_at("things/one/project.json", "main"),
+    }
+    assert repo.read_published(["things/one/parts", "missing"]) == {
+        "things/one/parts/one.md": b"one\n"
+    }
+    assert repo.read_published([]) == {}
