@@ -67,7 +67,6 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from naas_abi_cli.cli import slides_chromium
 from naas_abi_cli.cli.admin_credentials import (
     ADMIN_ADDRESS_ENV,
     ADMIN_EMAIL,
@@ -95,6 +94,7 @@ from naas_abi_cli.cli.dev_modules import (
     with_builtin_idp,
 )
 from naas_abi_cli.cli.private_dir import private_directory
+from naas_abi_cli.cli.slides_chromium import ensure_for_dev as ensure_slides_chromium
 
 DEV_DIR_NAME = ".abi/dev"
 INSTANCE_FILENAME = "instance.json"
@@ -866,7 +866,7 @@ def _nats_server_binary() -> str:
 def _ensure_slides_chromium() -> None:
     """A Chromium for the API's Slides render check: Playwright's headless shell,
     installed once when the machine has no Chrome or Chromium."""
-    slides_chromium.ensure_for_dev(_project_root())
+    ensure_slides_chromium(_project_root())
 
 
 def _launch_nats(spec: ServiceSpec) -> int:

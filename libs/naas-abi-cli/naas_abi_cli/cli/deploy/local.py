@@ -15,7 +15,6 @@ from rich.prompt import Prompt
 
 import naas_abi_cli
 
-from .. import slides_chromium
 from ..admin_credentials import (
     configured_superadmins,
     ensure_data_service_secrets,
@@ -27,6 +26,7 @@ from ..admin_credentials import (
     is_placeholder_address,
 )
 from ..private_dir import keep_out_of_git, private_directory, private_file
+from ..slides_chromium import install_script as install_slides_chromium
 from ..utils.Copier import Copier
 
 LOCAL_ENV_MARKER = "# Added by abi deploy local command execution"
@@ -845,7 +845,7 @@ def setup_local_deploy(
         copier.copy(values=template_values)
         # The script the abi image starts Chromium through, from the naas-abi
         # package (its one copy): the image is built before the venv exists.
-        slides_chromium.install_script(Path(deploy_path) / "docker" / "images")
+        install_slides_chromium(Path(deploy_path) / "docker" / "images")
 
     if os.path.exists(docker_compose_template_path):
         if regenerate and os.path.exists(docker_compose_target_path):
