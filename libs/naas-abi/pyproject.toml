@@ -96,7 +96,6 @@ naas_abi = [
     "apps/nexus/assets/**/*",
     "apps/nexus/languages.json",
     "apps/nexus/apps/web/messages/en.json",
-    "apps/nexus/ontology/**/*",
     "apps/nexus/slides/layouts/**/*",
     "apps/nexus/slides/generated/*",
     "apps/nexus/slides/elements/*",

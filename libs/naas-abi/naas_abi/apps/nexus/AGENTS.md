@@ -1047,6 +1047,10 @@ Decisions:
 
 A workspace's own ontologies (made, or imported from a file) are maintained from the Ontology pages: import, term changes and deletions, rename and delete. Routes, IAM and the rules of a change: `apps/api/app/services/ontology/AGENTS.md`; decisions: ADR `20261222_ontology_import_and_maintenance` (an import saved whole at the IRI it declares, blank nodes skolemized, a change that touches only what it names).
 
+### The platform ontology (#2234)
+
+Every workspace reads `abi:PlatformOntology` (`naas_abi/ontologies/modules/PlatformOntology.ttl`), whatever its offer: `OntologyService.list_ontology_files` adds `PLATFORM_ONTOLOGY_REF` (`core/workspace_catalog_seed.py`, `with_platform_ontology`) to every scope, so the routes, the IAM lister and the ontology agent's tools all see it; no offer holds it (`set_ontologies` drops it). Its catalog entry says `platform` (`ontology_entries`): Settings › Ontologies, the offer editors and Features › Ontologies show it on and read only, with a note. It is a module's file, so read only (`/entity`, `/relationship`: 409). Its card holds all of ABI: `_load_ontology_graph` reads it as the graph of every platform file it imports (no BFO, no CCO), so its counts, dictionary and graph are the whole platform's (655 classes). It lists alone: its imports (event types, action types, the Nexus platform model) resolve outside the catalog (`load_catalog_import_graph(extra=service._platform_imports())`), as one graph shared by every workspace. Its generated part, `IAMOntology.ttl` (what IAM decides: services, features, built-in roles), comes from `services/iam/iam_ontology.py` (`--check`) and is never listed on its own (`list_ontology_files_live` skips it). Decision: [docs/adr/20261223_platform_ontology.md](../../../../../docs/adr/20261223_platform_ontology.md).
+
 ## Mobile list-detail pattern
 
 Several NEXUS surfaces use the same mobile UX: a **list screen first**, then a **detail screen** with back navigation. Desktop keeps the two-column sidebar + content layout unchanged.

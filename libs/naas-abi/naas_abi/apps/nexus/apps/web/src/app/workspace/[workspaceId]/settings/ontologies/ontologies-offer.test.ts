@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { msg } from '@/i18n/message';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import {
   createOfferApi,
@@ -95,6 +96,12 @@ describe('the ontology files of an offer above a workspace (#1913)', () => {
       'core:bfo.ttl': false,
     });
     expect(ontologyNote(SALES)).toBe('Not offered by Platform access: open it there first.');
+  });
+
+  it('keeps the platform ontology offered and read only, and says why (#2234)', () => {
+    const platform = row({ id: 'naas_abi:platformontology.ttl', assignable: false, editable: false, platform: true });
+    expect(ontologyNote(platform)).toEqual(msg('settings.workspace.ontologies.notes.platform'));
+    expect(ontologyBulkChanges([platform], [platform.id], false)).toEqual({});
   });
 
   it('lists each file, shows closed what is closed above, and saves a change at once', async () => {

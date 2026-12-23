@@ -10,12 +10,14 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     filter_ontology_catalog,
     ontology_matches_seed,
+    with_platform_ontology,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
@@ -184,13 +186,18 @@ INVALIDATION.on(CHANNEL, _drop_heard)
 # ── Pure utility functions ────────────────────────────────────────────────────
 
 
-def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph:
+def _load_ontology_graph(ontology_path: str) -> Graph:
+    """What an ontology path holds: a file's triples, a remote text's, a created
+    ontology's named graph, or, for the platform ontology, all of ABI (#2234: the bundle
+    of every platform file it imports, shared and read only: copy it to change it)."""
     if is_remote_id(ontology_path):
         # A remote id is a key of the schema graph, never a file to open.
         return load_remote_graph(ontology_path)
     if is_created_id(ontology_path):
         # A created ontology is a named graph at its IRI, never fetched from the web.
         return load_created_graph(ontology_path)
+    if _is_platform_ontology_file(ontology_path):
+        return _platform_ontology_graph()
     extension = Path(ontology_path).suffix.lower()
     parse_format = {
         ".ttl": "turtle",
@@ -204,24 +211,6 @@ def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph
         graph.parse(ontology_path, format=parse_format)
     except Exception:
         graph.parse(ontology_path)
-
-    if add_imports:
-        for import_uri in graph.objects(None, OWL.imports):
-            graph_imports = Graph()
-            try:
-                import_path = str(import_uri)
-                import_extension = Path(import_path).suffix.lower()
-                import_parse_format = {
-                    ".ttl": "turtle",
-                    ".owl": "xml",
-                    ".rdf": "xml",
-                    ".nt": "nt",
-                }.get(import_extension)
-                graph_imports.parse(import_path, format=import_parse_format)
-            except Exception as e:
-                logger.error(f"Error parsing import {import_uri}: {e}")
-                continue
-            graph += graph_imports
     return graph
 
 
@@ -252,6 +241,81 @@ _IMPORTS_GITHUB_RAW_BASE = (
 # service.py lives at: naas_abi/apps/nexus/apps/api/app/services/ontology/service.py
 # parents[7] = naas_abi/ package root.
 _ABI_IMPORTS_DIR = Path(__file__).parents[7] / "ontologies" / "imports"
+
+
+@lru_cache(maxsize=1)
+def _platform_imports() -> tuple[tuple[str, str], ...]:
+    """The platform ontology and what it imports, transitively, by IRI: its file (#2234).
+    Every workspace reads the platform ontology, so these resolve in every one, listed or
+    not; no other file of the platform does."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE, platform_ontology_files
+    from naas_abi_core.utils.onto2py.consolidate import parse_ttl
+
+    parsed = {path: parse_ttl(Path(path)) for path in platform_ontology_files()}
+    by_iri = {p.ontology_iri: path for path, p in parsed.items() if p.ontology_iri}
+    found: dict[str, str] = {}
+    pending = [str(PLATFORM_ONTOLOGY_FILE)]
+    while pending:
+        path = pending.pop()
+        iri = parsed[path].ontology_iri if path in parsed else None
+        if iri is None or iri in found:
+            continue
+        found[iri] = path
+        pending.extend(by_iri[i] for i in parsed[path].imports if i in by_iri)
+    return tuple(sorted(found.items()))
+
+
+def _same_file(path: str, target: Path) -> bool:
+    return Path(path).resolve() == target
+
+
+def _is_platform_ontology_file(path: str) -> bool:
+    """The platform ontology as the package ships it (``PLATFORM_ONTOLOGY_FILE``): a copy
+    elsewhere is a file like any other, read without its bundle."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    return _same_file(path, PLATFORM_ONTOLOGY_FILE)
+
+
+def _platform_ontology_files() -> list[str]:
+    """The files the platform ontology is read from: itself and what it imports."""
+    return [path for _, path in _platform_imports()]
+
+
+def _platform_ontology_graph() -> Graph:
+    """All of ABI: the platform ontology and every platform file it imports (no BFO or
+    CCO, not ABI's), as one ontology, its own header the only one. Built once for every
+    workspace (again when one of its files changes), shared and read only."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    root = str(PLATFORM_ONTOLOGY_FILE)
+    return _bundle(load_catalog_import_graph(root, [root], {}, extra=_platform_imports()))
+
+
+_PLATFORM_ONTOLOGY = URIRef("http://ontology.naas.ai/abi/PlatformOntology")
+
+
+@lru_cache(maxsize=1)
+def _bundle(closure: Graph) -> Graph:
+    """``closure`` with the headers of the ontologies it imports left out: one card, one
+    ontology (the IAM ontology and the others are its parts, never listed on their own)."""
+    bundle = Graph() + closure
+    for header in set(bundle.subjects(RDF.type, OWL.Ontology)) - {_PLATFORM_ONTOLOGY}:
+        bundle.remove((header, None, None))
+    return bundle
+
+
+def _import_graph(root: str, paths: list[str]) -> Graph:
+    """``root`` and its imports within ``paths``, the bundled BFO/CCO and the platform
+    ontology's files (``load_catalog_import_graph``)."""
+    return load_catalog_import_graph(
+        root,
+        paths,
+        _IMPORT_URI_TO_LOCAL,
+        bundled_dir=str(_ABI_IMPORTS_DIR),
+        extra=_platform_imports(),
+    )
+
 
 # Runtime map: owl:Ontology IRI → absolute local file path.
 # Populated from registered module ontologies so that workspace-specific
@@ -619,9 +683,7 @@ class _ImportResolver:
 
     def graph(self, path: str) -> Graph:
         if path not in self._graphs:
-            self._graphs[path] = load_catalog_import_graph(
-                path, self._paths, _IMPORT_URI_TO_LOCAL, bundled_dir=str(_ABI_IMPORTS_DIR)
-            )
+            self._graphs[path] = _import_graph(path, self._paths)
         return self._graphs[path]
 
     def _ordered(self, preferred: list[str]) -> list[Graph]:
@@ -1049,7 +1111,8 @@ class OntologyService:
         for file in files:
             source = {"path": file.path, "name": file.name, "moduleName": file.module_name}
             try:
-                # Never follow imports: imported files must independently be visible.
+                # A file's own triples, imports never followed (imported files must be
+                # visible on their own); the platform ontology is read whole (#2234).
                 sources.append((source, _load_ontology_graph(file.path)))
             except Exception:
                 logger.exception("Could not read dictionary source %s", file.path)
@@ -1378,15 +1441,18 @@ class OntologyService:
     async def list_ontology_files(
         self, catalog_refs: list[str] | None = None
     ) -> list[OntologyFileItemData]:
-        """List ontology files from registered modules, optionally seed-filtered;
-        once per request and catalog refs after ``remember_listings``."""
-        if catalog_refs == []:
-            return []
+        """List ontology files from registered modules, optionally seed-filtered (and the
+        platform ontology, every workspace's); once per request and catalog refs after
+        ``remember_listings``."""
         memo = _listings.get()
         key = None if catalog_refs is None else tuple(catalog_refs)
         if memo is not None and key in memo:
             return list(memo[key])
-        files = await self._list_ontology_files(catalog_refs)
+        # Every workspace reads the platform ontology (#2234), whatever names its scope (an
+        # offer, a stored list, a seed): no scope leaves it out.
+        files = await self._list_ontology_files(
+            None if catalog_refs is None else with_platform_ontology(catalog_refs)
+        )
         if memo is not None:
             memo[key] = list(files)
         return files
@@ -1413,6 +1479,8 @@ class OntologyService:
     ) -> list[OntologyFileItemData]:
         """The ontologies as the modules, the schema graph and the registry list them
         now: what the read model is built from."""
+        from naas_abi import IAM_ONTOLOGY_FILE
+
         try:
             abi_module = self._get_abi_module()
             abi_ontologies: list[str] = list(abi_module.ontologies)
@@ -1441,6 +1509,8 @@ class OntologyService:
                     "sandbox" in ontology.lower()
                     or "ontologies" not in catalog_folders
                     or "processes" in catalog_folders
+                    # The IAM ontology is read through the platform ontology's card (#2234).
+                    or _same_file(ontology, IAM_ONTOLOGY_FILE)
                 ):
                     continue
 
@@ -1630,15 +1700,10 @@ class OntologyService:
                 """
 
                 for path in target_paths:
-                    # module-only graph: used for all queries (classes, properties, restrictions)
+                    # the ontology's graph (``_load_ontology_graph``): used for all queries
                     graph = _load_ontology_graph(path)
                     # imports graph: used only for BFO ancestor resolution — not for queries
-                    ancestor_graph = load_catalog_import_graph(
-                        path,
-                        [item.path for item in ontologies],
-                        _IMPORT_URI_TO_LOCAL,
-                        bundled_dir=str(_ABI_IMPORTS_DIR),
-                    )
+                    ancestor_graph = _import_graph(path, [item.path for item in ontologies])
 
                     for prefix, namespace in graph.namespaces():
                         p = str(prefix)
@@ -1992,12 +2057,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # Build equivalence normalisation map: BFO IRI → canonical ABI IRI
         _cp_equiv: dict[str, str] = {}
@@ -2114,12 +2174,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # 1. Collect every (sub, super) edge in the upward closure with one SPARQL query.
         closure_query = f"""
@@ -2714,6 +2769,12 @@ class OntologyService:
         ontology serialized as Turtle (``<Name>.ttl``)."""
         if is_created_id(ontology_path):
             return await self.ontology_turtle(ontology_path)
+        if _is_platform_ontology_file(ontology_path):
+            # What its card shows: all of ABI, its imports included (#2234).
+            text = await asyncio.to_thread(
+                lambda: _load_ontology_graph(ontology_path).serialize(format="turtle")
+            )
+            return OntologyExportData(filename=Path(ontology_path).name, content=text.encode())
         if not is_remote_id(ontology_path):
             path = await self.export_ontology_file(ontology_path)
             return OntologyExportData(filename=path.name, path=path)

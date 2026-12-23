@@ -1,0 +1,188 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix nexus: <http://ontology.naas.ai/nexus/> .
+
+# The ontology of the ABI platform (#2234): what the platform is made of and
+# what happens in it, in one ontology every workspace reads.
+#
+#   - the platform model (users, organizations, workspaces, memberships, roles,
+#     features): NexusPlatformOntology;
+#   - the IAM actions as process types: ActionOntology, EngineActionTypes and
+#     NexusActionTypes, generated from the IAM catalogs;
+#   - the event types the EventService records (abi:LogProcess subclasses):
+#     EventOntology and every core and Nexus *EventOntology;
+#   - what IAM decides (services, features, built-in roles): IAMOntology, generated
+#     from the code (naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology).
+#
+# This file holds the schema the generated parts need and the 7 buckets of
+# abi:LogProcess. PlatformOntology_test.py fails when an event ontology or an
+# action-type file is not imported here.
+
+abi:PlatformOntology a owl:Ontology ;
+  dc:title "Platform Ontology"@en ;
+  dc:description "The ontology of the ABI platform: its model (users, organizations, workspaces, roles, features), its services and their IAM actions, the event types recorded when they run, and which built-in role allows which action level. Read only, in every workspace."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  rdfs:comment "Imports every core and Nexus event ontology and both action-type files. The services, features and built-in roles are generated from the code (IAMOntology)."@en ;
+  owl:imports <http://ontology.naas.ai/nexus/PlatformOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/EngineActionTypes> ;
+  owl:imports <http://ontology.naas.ai/abi/NexusActionTypes> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/agent/AgentEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/bus/BusEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/cache/CacheEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/coding_environment/CodingEnvironmentEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/dataset/DatasetEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/discovery/DiscoveryEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/module/ModuleRunEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/document/DocumentEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/email/EmailEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/identity/IdentityEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/keyvalue/KeyValueEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/object_storage/ObjectStorageEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/secret/SecretEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/source_control/SourceControlEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/triple_store/TripleStoreEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/vector_store/VectorStoreEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/AccountEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/AppProjectEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/NexusActionEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/IdentityEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/OrganizationEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/SettingsEventOntology> ;
+  owl:imports <http://ontology.naas.ai/abi/SysadminEventOntology> ;
+  abi:pythonPackage "naas_abi" ;
+  abi:ontologyResource "ontologies/modules/PlatformOntology.ttl" ;
+  abi:pythonResource "ontologies/modules/PlatformOntology.py" ;
+  dc11:date "2026-12-23"^^xsd:date .
+
+#################################################################
+#    Services and their actions
+#################################################################
+
+abi:Service a owl:Class ;
+    rdfs:label "Service"@en ;
+    skos:definition "A generically dependent continuant: a service of the ABI platform, a kernel service of the engine or Nexus, that publishes an IAM action catalog. Its actions are the action types under <http://ontology.naas.ai/abi/action/<service>/>."@en ;
+    skos:example "keyvalue; triple_store; iam; nexus"@en ;
+    rdfs:subClassOf abi:GenericallyDependentContinuant .
+
+# hasAction and isActionOf link an individual (a service) to a class (an action
+# type): annotations, as abi:realizesAction (see the ADR of #1863), not object
+# properties, which would need OWL 2 punning.
+abi:hasAction a owl:AnnotationProperty ;
+    rdfs:label "has action"@en ;
+    skos:definition "Links a service (an abi:Service individual) to an action type of its IAM catalog (an abi:ActionType subclass)."@en ;
+    skos:scopeNote "Generated from the IAM catalogs (IAMOntology). Every action type has exactly one service."@en .
+
+abi:isActionOf a owl:AnnotationProperty ;
+    rdfs:label "is action of"@en ;
+    skos:definition "Links an action type (an abi:ActionType subclass) to the service whose IAM catalog defines it. Inverse of has action."@en .
+
+#################################################################
+#    Features and the actions they gate
+#################################################################
+
+nexus:gatesAction a owl:AnnotationProperty ;
+    rdfs:label "gates action"@en ;
+    skos:definition "Links a Nexus feature (a nexus:Feature individual) to an action type that also needs the feature: whoever runs the action must be allowed nexus:UseFeature on it."@en ;
+    skos:scopeNote "Generated from FEATURE_OF in the nexus IAM catalog (IAMOntology)."@en .
+
+nexus:requiresFeature a owl:AnnotationProperty ;
+    rdfs:label "requires feature"@en ;
+    skos:definition "Links an action type to the Nexus feature it also needs. Inverse of gates action."@en .
+
+nexus:featureKey a owl:AnnotationProperty ;
+    rdfs:label "feature key"@en ;
+    skos:definition "The key of a Nexus feature, as the configuration and the IAM resource feature/<key> name it (e.g. chat)."@en .
+
+#################################################################
+#    Built-in roles and the action levels they allow
+#################################################################
+
+abi:BuiltInRole a owl:Class ;
+    rdfs:label "Built-in Role"@en ;
+    skos:definition "A role borne by a person that a built-in IAM policy grants wherever it is attached: viewer, member, admin, owner, or platform admin. Each subclass names its policy and the action levels it allows."@en ;
+    skos:example "builtin.viewer allows list and read; builtin.member also write"@en ;
+    rdfs:subClassOf abi:Role ,
+        [ a owl:Restriction ;
+          owl:onProperty abi:inheresIn ;
+          owl:allValuesFrom abi:Person
+        ] .
+
+abi:iamPolicy a owl:AnnotationProperty ;
+    rdfs:label "IAM policy"@en ;
+    skos:definition "The id of the managed IAM policy a built-in role stands for (e.g. builtin.viewer)."@en .
+
+abi:allowsActionLevel a owl:AnnotationProperty ;
+    rdfs:label "allows action level"@en ;
+    skos:definition "An access level of the actions a built-in role allows: list, read, write or admin. A role allows the actions of its levels in the catalogs it reaches (abi:actionLevel of each action type)."@en .
+
+#################################################################
+#    The 7 buckets of an event (abi:LogProcess)
+#################################################################
+#
+#    WHAT         abi:LogProcess subclasses, each realizing the action types
+#                 it names (abi:realizesAction, on the class)
+#    WHEN         abi:occupiesTemporalRegion → abi:TemporalInstant
+#    WHO          abi:hasParticipant → abi:Person, the person whose account
+#                 the event happened for
+#    WHERE        nexus:occursInWorkspace → nexus:Workspace,
+#                 nexus:occursInOrganization → nexus:Organization
+#    HOW WE KNOW  nexus:hasActorAccount → nexus:User
+#    HOW IT IS    the action level of the action type (abi:actionLevel)
+#    WHY          abi:realizes → abi:Role (a workspace, organization or
+#                 platform access role)
+#
+# The string properties of EventOntology (actorUserId, actorContainer,
+# createdAt, traceId) stay: the event log records them, and the graphs of the
+# next issues (#2235, #2236) link them to these individuals.
+
+nexus:occursInOrganization a owl:ObjectProperty ;
+    rdfs:subPropertyOf abi:occursIn ;
+    rdfs:label "occurs in organization"@en ;
+    skos:definition "Relates a platform process (such as an event) to the organization it happened in, the container of the workspace or the organization itself."@en ;
+    rdfs:domain abi:Process ;
+    rdfs:range nexus:Organization .
+
+nexus:hasActorAccount a owl:ObjectProperty ;
+    rdfs:subPropertyOf abi:genericallyDependsOn ;
+    rdfs:label "has actor account"@en ;
+    skos:definition "Relates an event to the user account it happened for (abi:actorUserId). The person behind the account (nexus:isUserAccountOf) is the event's participant."@en ;
+    rdfs:domain abi:LogProcess ;
+    rdfs:range nexus:User .
+
+abi:LogProcess rdfs:subClassOf
+    [ a owl:Restriction ;
+      owl:onProperty abi:occupiesTemporalRegion ;
+      owl:allValuesFrom abi:TemporalInstant
+    ] ,
+    [ a owl:Restriction ;
+      owl:onProperty abi:hasParticipant ;
+      owl:allValuesFrom abi:Person
+    ] ,
+    [ a owl:Restriction ;
+      owl:onProperty nexus:occursInWorkspace ;
+      owl:allValuesFrom nexus:Workspace
+    ] ,
+    [ a owl:Restriction ;
+      owl:onProperty nexus:occursInOrganization ;
+      owl:allValuesFrom nexus:Organization
+    ] ,
+    [ a owl:Restriction ;
+      owl:onProperty nexus:hasActorAccount ;
+      owl:allValuesFrom nexus:User
+    ] ,
+    [ a owl:Restriction ;
+      owl:onProperty abi:realizes ;
+      owl:allValuesFrom abi:Role
+    ] .
