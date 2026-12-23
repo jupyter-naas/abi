@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useText, type Text } from '@/i18n/message';
+import { inlineStep, startPanelDelta } from '@/i18n/bidi';
 import type { Failure, Result } from './data-api';
 import { absoluteTime, detectLanguage, formatBytes } from './data-model';
 import type { AuditEntry, ResourceDetail } from './data-types';
@@ -259,7 +260,9 @@ export function Inspector({
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = width;
-    const move = (e: PointerEvent) => onResize(startWidth + (startX - e.clientX));
+    const handle = event.currentTarget;
+    // The inspector sits at the end of the line: it grows as the pointer moves toward the start.
+    const move = (e: PointerEvent) => onResize(startWidth - startPanelDelta(e.clientX - startX, handle));
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
@@ -283,8 +286,8 @@ export function Inspector({
         tabIndex={0}
         onPointerDown={startResize}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') onResize(width + 24);
-          if (e.key === 'ArrowRight') onResize(width - 24);
+          const step = inlineStep(e.key, e.currentTarget);
+          if (step) onResize(width - step * 24);
         }}
       />
       {loading && !detail ? (
@@ -311,7 +314,7 @@ export function Inspector({
                 <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <div className="data-inspector-heading">
-                <h3 className="data-inspector-title" title={detail.entry.name}>
+                <h3 dir="auto" className="data-inspector-title own-direction" title={detail.entry.name}>
                   {text(view.title?.(detail.entry)) || detail.entry.name}
                 </h3>
                 {detail.entry.id !== detail.entry.name ? (

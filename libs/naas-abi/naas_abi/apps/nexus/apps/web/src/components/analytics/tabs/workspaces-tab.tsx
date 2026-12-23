@@ -33,7 +33,7 @@ export function WorkspacesTab({ scope, filters }: AnalyticsTabProps) {
                 <Layers size={14} className="text-primary" />
                 <h4 className="truncate font-medium text-foreground">{w.workspace_name}</h4>
                 {w.organization_name && (
-                  <span className="ml-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">
+                  <span className="ms-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">
                     {w.organization_name}
                   </span>
                 )}

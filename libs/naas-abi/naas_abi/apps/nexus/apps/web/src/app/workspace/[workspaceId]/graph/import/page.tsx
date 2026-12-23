@@ -426,7 +426,7 @@ export default function ImportPage() {
                 ) : (
                   <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
                     <FileText size={16} className="shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
+                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium own-direction">{file.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {fileSize(format, file.size)}
                     </span>
@@ -549,7 +549,7 @@ export default function ImportPage() {
                                     value={newRole}
                                     onChange={(e) => setNewRole(e.target.value)}
                                     onClick={(e) => e.stopPropagation()}
-                                    className="w-full appearance-none rounded-md border bg-background px-3 py-1.5 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary"
+                                    className="w-full appearance-none rounded-md border bg-background px-3 py-1.5 pe-8 text-sm outline-none focus:ring-2 focus:ring-primary"
                                   >
                                     {selectableRoles.map((r) => (
                                       <option key={r} value={r}>
@@ -559,7 +559,7 @@ export default function ImportPage() {
                                   </select>
                                   <ChevronDown
                                     size={13}
-                                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                                    className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
                                   />
                                 </div>
                               )}
@@ -598,7 +598,7 @@ export default function ImportPage() {
                                   value={existingGraphUri}
                                   onChange={(e) => setExistingGraphUri(e.target.value)}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="w-full appearance-none rounded-md border bg-background px-3 py-1.5 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary"
+                                  className="w-full appearance-none rounded-md border bg-background px-3 py-1.5 pe-8 text-sm outline-none focus:ring-2 focus:ring-primary"
                                 >
                                   {graphPacks.map((pack) => (
                                     <optgroup key={pack.role_label} label={formatRoleLabel(pack.role_label, tc('unknown'))}>
@@ -612,7 +612,7 @@ export default function ImportPage() {
                                 </select>
                                 <ChevronDown
                                   size={13}
-                                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                                  className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
                                 />
                               </div>
                             )}
@@ -656,11 +656,11 @@ export default function ImportPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b bg-muted/30">
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('graph')}</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('triples')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('date')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('graph')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{t('triples')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -672,7 +672,7 @@ export default function ImportPage() {
                                 {dateTime(format, rec.createdAt)}
                               </span>
                             </td>
-                            <td className="max-w-[160px] truncate px-4 py-3 font-mono text-xs">
+                            <td dir="auto" className="max-w-[160px] truncate px-4 py-3 font-mono text-xs own-direction">
                               {rec.filename}
                             </td>
                             <td className="px-4 py-3">
@@ -680,7 +680,7 @@ export default function ImportPage() {
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-4 py-3 text-end">
                               {rec.status === 'done' ? (
                                 <span className="font-medium">{format.number(rec.triplesImported)}</span>
                               ) : (

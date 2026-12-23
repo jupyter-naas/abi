@@ -35,7 +35,7 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
 
   const render = (nodes: FileTreeNode[], depth: number) =>
     nodes.map((node) => {
-      const pad = { paddingLeft: `${8 + depth * 12}px` };
+      const pad = { paddingInlineStart: `${8 + depth * 12}px` };
       if (node.children) {
         const open = !collapsed.has(node.path);
         return (
@@ -43,12 +43,12 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
             <button
               type="button"
               onClick={() => toggle(node.path)}
-              className="flex w-full items-center gap-1 py-1 pr-2 text-left text-xs text-muted-foreground hover:bg-muted/60"
+              className="flex w-full items-center gap-1 py-1 pe-2 text-start text-xs text-muted-foreground hover:bg-muted/60"
               style={pad}
             >
               {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <Folder size={12} className="shrink-0" />
-              <span className="truncate">{node.name}</span>
+              <span dir="auto" className="truncate own-direction">{node.name}</span>
             </button>
             {open && render(node.children, depth + 1)}
           </div>
@@ -59,7 +59,7 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
         <div
           key={node.path}
           className={cn(
-            'group flex items-center gap-1 pr-1 text-xs',
+            'group flex items-center gap-1 pe-1 text-xs',
             active ? 'bg-workspace-accent-10 text-foreground' : 'text-foreground/80 hover:bg-muted/60',
           )}
           style={pad}
@@ -68,12 +68,12 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
             type="button"
             onClick={() => onSelect(node.path)}
             title={`${node.path} · ${fileSize(format, node.size)}`}
-            className="flex min-w-0 flex-1 items-center gap-1 py-1 text-left"
+            className="flex min-w-0 flex-1 items-center gap-1 py-1 text-start"
           >
-            <FileIcon size={12} className="ml-3 shrink-0 text-muted-foreground" />
+            <FileIcon size={12} className="ms-3 shrink-0 text-muted-foreground" />
             <span className={cn('truncate', node.path === entry && 'font-semibold')}>{node.name}</span>
             {dirtyPaths.has(node.path) && (
-              <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-label={t('unsaved')} />
+              <span className="ms-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-label={t('unsaved')} />
             )}
           </button>
           <button
@@ -89,7 +89,7 @@ export function AppFileTree({ files, selected, dirtyPaths, entry, onSelect, onCr
     });
 
   return (
-    <div className="flex h-full min-h-0 flex-col border-r border-border bg-background">
+    <div className="flex h-full min-h-0 flex-col border-e border-border bg-background">
       <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           {tc('files')}

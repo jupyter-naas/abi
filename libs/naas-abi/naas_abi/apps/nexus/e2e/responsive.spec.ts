@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { LIMITS, auditPage, watchConsole } from './responsive-audit';
+import { firstWorkspace } from './sign-in';
 
 /**
  * Responsive checks (#2103), kept from the mobile audit of #2114: the key screens at a phone
@@ -67,17 +68,11 @@ test.beforeEach(async ({ context, baseURL }) => {
 });
 
 test.beforeAll(async ({ playwright }, testInfo) => {
-  const api = await playwright.request.newContext({
-    baseURL: process.env.NEXUS_API_URL || testInfo.project.use.baseURL,
-    storageState: testInfo.project.use.storageState,
-  });
+  const { id: workspace, api } = await firstWorkspace(playwright.request, testInfo);
   const read = async (path: string) => {
     const response = await api.get(path);
     return response.ok() ? response.json() : undefined;
   };
-  const workspace =
-    process.env.NEXUS_E2E_WORKSPACE || ((await read('/api/workspaces')) as { id: string }[] | undefined)?.[0]?.id;
-  if (!workspace) throw new Error('No workspace: set NEXUS_E2E_WORKSPACE, or NEXUS_API_URL to the API the session opens');
   const query = `workspace_id=${encodeURIComponent(workspace)}`;
   const [chats, documents] = (await Promise.all([
     read(`/api/chat/conversations?${query}&limit=1`),

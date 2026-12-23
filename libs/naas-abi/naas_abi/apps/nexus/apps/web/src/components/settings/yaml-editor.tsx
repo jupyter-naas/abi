@@ -137,6 +137,7 @@ export function YamlEditor() {
 
       <div className=" border bg-zinc-900 p-4">
         <textarea
+          dir="ltr"
           value={content}
           onChange={(e) => setContent(e.target.value)}
           className="h-96 w-full resize-none bg-transparent font-mono text-sm text-zinc-100 outline-none"

@@ -29,7 +29,7 @@
 }
 
 .data-dataset-stats > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-dataset-stats dt {

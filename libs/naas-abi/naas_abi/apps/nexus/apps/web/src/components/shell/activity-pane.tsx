@@ -119,12 +119,12 @@ export function ActivityPanel({
 
   return (
     <aside
-      className="flex h-full max-w-full shrink-0 flex-col border-l border-border/50 bg-background"
+      className="flex h-full max-w-full shrink-0 flex-col border-s border-border/50 bg-background"
       style={{ width: ACTIVITY_PANE_WIDTH }}
       aria-label={tc('activity')}
       data-activity-pane="true"
     >
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/50 pl-3 pr-1">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/50 ps-3 pe-1">
         <span className="flex items-center gap-1.5 text-sm font-semibold">
           <History size={14} aria-hidden="true" /> {tc('activity')}
         </span>

@@ -11,6 +11,7 @@ import { getLogoUrl } from '@/lib/logo-url';
 import { readAgentRoster, useAgentsStore } from '@/stores/agents';
 import { useIntegrationsStore } from '@/stores/integrations';
 import { usePageDraft } from '@/hooks/use-page-state';
+import { Ltr } from '@/components/ui/ltr';
 import { Input, Textarea } from '@/components/ui/input';
 import { InstanceHeader } from '@/components/access/instance-header';
 import { FormSaveButton, InstanceBack, UnsavedBar } from '@/components/settings/instance-form';
@@ -231,7 +232,7 @@ export default function AgentEditPage() {
         <ul className="space-y-1">
           {items.map((item) => (
             <li key={item} className={cn('bg-muted/50 px-2 py-1', mono ? 'font-mono text-xs' : 'text-sm')}>
-              {item}
+              {mono ? <Ltr>{item}</Ltr> : item}
             </li>
           ))}
         </ul>
@@ -384,7 +385,7 @@ export default function AgentEditPage() {
           ).map(([label, value, mono]) => (
             <div key={label}>
               <dt className="text-muted-foreground">{label}</dt>
-              <dd className={cn(mono && 'break-all font-mono text-xs')}>{value}</dd>
+              <dd className={cn(mono && 'break-all font-mono text-xs')}>{mono ? <Ltr>{value}</Ltr> : value}</dd>
             </div>
           ))}
         </dl>

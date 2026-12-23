@@ -60,7 +60,7 @@ export function ViewBarSearch({
 
   return (
     <div className={cn('relative', className)}>
-      <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <Search size={13} className="absolute start-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
       <input
         ref={input}
         value={value}
@@ -76,7 +76,7 @@ export function ViewBarSearch({
         }}
         placeholder={shown}
         aria-label={name}
-        className={cn('h-8 border bg-background pl-7 pr-2 text-xs focus:outline-none', inputClassName)}
+        className={cn('h-8 border bg-background ps-7 pe-2 text-xs focus:outline-none', inputClassName)}
       />
       {children}
     </div>

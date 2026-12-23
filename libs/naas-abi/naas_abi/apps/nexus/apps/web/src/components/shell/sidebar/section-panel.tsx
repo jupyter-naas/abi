@@ -173,10 +173,10 @@ export function SectionPanel() {
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <div
         className={cn(
-          'flex flex-col border-r border-border/50 overflow-hidden flex-shrink-0',
+          'flex flex-col border-e border-border/50 overflow-hidden flex-shrink-0',
           drawer ? 'max-w-full bg-background' : 'glass',
           !isDragging && !drawer && 'transition-[width] duration-300',
-          !isOpen && 'w-0 border-r-0'
+          !isOpen && 'w-0 border-e-0'
         )}
         style={isOpen ? { width: sectionPanelWidth } : undefined}
       >

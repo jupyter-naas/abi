@@ -333,14 +333,14 @@ export function OfficeSection<V extends string>({
           buttons 8px apart, 4px above, 8px below. */}
       <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
       <label className="relative block">
-        <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+        <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" aria-hidden="true" />
         <input
           aria-label={text(config.search.label)}
           placeholder={text(config.search.placeholder)}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           data-testid={`${prefix}-sidebar-search`}
-          className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+          className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
         />
       </label>
       {phoneList ? null : (

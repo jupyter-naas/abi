@@ -1,0 +1,1451 @@
+# Generated from the code by `python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology`.
+# Do not edit: a test fails when this file is stale.
+# Decision: #2234 (the platform ontology); docs/adr/20261209_activity_permissions_bridge.md.
+
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix nexus: <http://ontology.naas.ai/nexus/> .
+
+<http://ontology.naas.ai/abi/IAMOntology> a owl:Ontology ;
+  dc:title "IAM Ontology"@en ;
+  dc:description "What IAM decides on the ABI platform: its services and their actions, the Nexus features and the actions they gate, the built-in roles and the action levels they allow. Generated from the code; part of abi:PlatformOntology."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/PlatformOntology> ;
+  abi:pythonPackage "naas_abi" ;
+  abi:ontologyResource "ontologies/modules/IAMOntology.ttl" ;
+  abi:pythonResource "ontologies/modules/IAMOntology.py" .
+
+# Services: 19.
+
+<http://ontology.naas.ai/abi/service/activity_log> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "activity_log"@en ;
+    skos:definition "The activity_log service of the ABI platform (a kernel service of the engine): the publisher of the activity_log IAM action catalog, 5 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/activity_log/ListActors> ,
+        <http://ontology.naas.ai/abi/action/activity_log/Query> ,
+        <http://ontology.naas.ai/abi/action/activity_log/QueryStream> ,
+        <http://ontology.naas.ai/abi/action/activity_log/Record> ,
+        <http://ontology.naas.ai/abi/action/activity_log/Shutdown> .
+
+<http://ontology.naas.ai/abi/action/activity_log/ListActors> abi:isActionOf <http://ontology.naas.ai/abi/service/activity_log> .
+<http://ontology.naas.ai/abi/action/activity_log/Query> abi:isActionOf <http://ontology.naas.ai/abi/service/activity_log> .
+<http://ontology.naas.ai/abi/action/activity_log/QueryStream> abi:isActionOf <http://ontology.naas.ai/abi/service/activity_log> .
+<http://ontology.naas.ai/abi/action/activity_log/Record> abi:isActionOf <http://ontology.naas.ai/abi/service/activity_log> .
+<http://ontology.naas.ai/abi/action/activity_log/Shutdown> abi:isActionOf <http://ontology.naas.ai/abi/service/activity_log> .
+
+<http://ontology.naas.ai/abi/service/cache> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "cache"@en ;
+    skos:definition "The cache service of the ABI platform (a kernel service of the engine): the publisher of the cache IAM action catalog, 7 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/cache/Delete> ,
+        <http://ontology.naas.ai/abi/action/cache/Describe> ,
+        <http://ontology.naas.ai/abi/action/cache/Exists> ,
+        <http://ontology.naas.ai/abi/action/cache/Get> ,
+        <http://ontology.naas.ai/abi/action/cache/ListKeys> ,
+        <http://ontology.naas.ai/abi/action/cache/Set> ,
+        <http://ontology.naas.ai/abi/action/cache/SetIfAbsent> .
+
+<http://ontology.naas.ai/abi/action/cache/Delete> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/Describe> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/Exists> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/Get> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/ListKeys> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/Set> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+<http://ontology.naas.ai/abi/action/cache/SetIfAbsent> abi:isActionOf <http://ontology.naas.ai/abi/service/cache> .
+
+<http://ontology.naas.ai/abi/service/coding_environment> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "coding_environment"@en ;
+    skos:definition "The coding_environment service of the ABI platform (a kernel service of the engine): the publisher of the coding_environment IAM action catalog, 11 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/coding_environment/Delete> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/EnsureUser> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/GetAccess> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/GetLogs> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/GetStatus> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/ListAllEnvironments> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/ListEnvironments> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/ListTemplates> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/Provision> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/Start> ,
+        <http://ontology.naas.ai/abi/action/coding_environment/Stop> .
+
+<http://ontology.naas.ai/abi/action/coding_environment/Delete> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/EnsureUser> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/GetAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/GetLogs> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/GetStatus> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/ListAllEnvironments> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/ListEnvironments> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/ListTemplates> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/Provision> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/Start> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+<http://ontology.naas.ai/abi/action/coding_environment/Stop> abi:isActionOf <http://ontology.naas.ai/abi/service/coding_environment> .
+
+<http://ontology.naas.ai/abi/service/dataset> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "dataset"@en ;
+    skos:definition "The dataset service of the ABI platform (a kernel service of the engine): the publisher of the dataset IAM action catalog, 16 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/dataset/Compact> ,
+        <http://ontology.naas.ai/abi/action/dataset/Create> ,
+        <http://ontology.naas.ai/abi/action/dataset/Describe> ,
+        <http://ontology.naas.ai/abi/action/dataset/Drop> ,
+        <http://ontology.naas.ai/abi/action/dataset/Flush> ,
+        <http://ontology.naas.ai/abi/action/dataset/History> ,
+        <http://ontology.naas.ai/abi/action/dataset/InlinedRowCount> ,
+        <http://ontology.naas.ai/abi/action/dataset/List> ,
+        <http://ontology.naas.ai/abi/action/dataset/ListSnapshots> ,
+        <http://ontology.naas.ai/abi/action/dataset/NamespaceVersion> ,
+        <http://ontology.naas.ai/abi/action/dataset/Query> ,
+        <http://ontology.naas.ai/abi/action/dataset/QueryStream> ,
+        <http://ontology.naas.ai/abi/action/dataset/QueryUnchecked> ,
+        <http://ontology.naas.ai/abi/action/dataset/Stats> ,
+        <http://ontology.naas.ai/abi/action/dataset/Write> ,
+        <http://ontology.naas.ai/abi/action/dataset/WriteStream> .
+
+<http://ontology.naas.ai/abi/action/dataset/Compact> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Create> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Describe> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Drop> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Flush> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/History> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/InlinedRowCount> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/List> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/ListSnapshots> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/NamespaceVersion> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Query> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/QueryStream> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/QueryUnchecked> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Stats> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/Write> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+<http://ontology.naas.ai/abi/action/dataset/WriteStream> abi:isActionOf <http://ontology.naas.ai/abi/service/dataset> .
+
+<http://ontology.naas.ai/abi/service/discovery> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "discovery"@en ;
+    skos:definition "The discovery service of the ABI platform (a kernel service of the engine): the publisher of the discovery IAM action catalog, 20 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/discovery/CancelAgentRun> ,
+        <http://ontology.naas.ai/abi/action/discovery/CancelJobRun> ,
+        <http://ontology.naas.ai/abi/action/discovery/ChatModel> ,
+        <http://ontology.naas.ai/abi/action/discovery/Evict> ,
+        <http://ontology.naas.ai/abi/action/discovery/GetAgentRun> ,
+        <http://ontology.naas.ai/abi/action/discovery/GetJobRun> ,
+        <http://ontology.naas.ai/abi/action/discovery/GetModule> ,
+        <http://ontology.naas.ai/abi/action/discovery/GetModuleMaps> ,
+        <http://ontology.naas.ai/abi/action/discovery/InvokeAgent> ,
+        <http://ontology.naas.ai/abi/action/discovery/ListAgents> ,
+        <http://ontology.naas.ai/abi/action/discovery/ListApps> ,
+        <http://ontology.naas.ai/abi/action/discovery/ListJobRuns> ,
+        <http://ontology.naas.ai/abi/action/discovery/ListJobs> ,
+        <http://ontology.naas.ai/abi/action/discovery/ListModules> ,
+        <http://ontology.naas.ai/abi/action/discovery/OpenApp> ,
+        <http://ontology.naas.ai/abi/action/discovery/Register> ,
+        <http://ontology.naas.ai/abi/action/discovery/Renew> ,
+        <http://ontology.naas.ai/abi/action/discovery/ScheduleJob> ,
+        <http://ontology.naas.ai/abi/action/discovery/TriggerJob> ,
+        <http://ontology.naas.ai/abi/action/discovery/Unregister> .
+
+<http://ontology.naas.ai/abi/action/discovery/CancelAgentRun> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/CancelJobRun> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ChatModel> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/Evict> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/GetAgentRun> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/GetJobRun> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/GetModule> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/GetModuleMaps> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/InvokeAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ListAgents> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ListApps> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ListJobRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ListJobs> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ListModules> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/OpenApp> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/Register> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/Renew> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/ScheduleJob> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/TriggerJob> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+<http://ontology.naas.ai/abi/action/discovery/Unregister> abi:isActionOf <http://ontology.naas.ai/abi/service/discovery> .
+
+<http://ontology.naas.ai/abi/service/document> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "document"@en ;
+    skos:definition "The document service of the ABI platform (a kernel service of the engine): the publisher of the document IAM action catalog, 10 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/document/CollectionSpec> ,
+        <http://ontology.naas.ai/abi/action/document/Collections> ,
+        <http://ontology.naas.ai/abi/action/document/Count> ,
+        <http://ontology.naas.ai/abi/action/document/Delete> ,
+        <http://ontology.naas.ai/abi/action/document/DropCollection> ,
+        <http://ontology.naas.ai/abi/action/document/EnsureCollection> ,
+        <http://ontology.naas.ai/abi/action/document/Find> ,
+        <http://ontology.naas.ai/abi/action/document/Get> ,
+        <http://ontology.naas.ai/abi/action/document/Namespaces> ,
+        <http://ontology.naas.ai/abi/action/document/Put> .
+
+<http://ontology.naas.ai/abi/action/document/CollectionSpec> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Collections> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Count> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Delete> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/DropCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/EnsureCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Find> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Get> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Namespaces> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+<http://ontology.naas.ai/abi/action/document/Put> abi:isActionOf <http://ontology.naas.ai/abi/service/document> .
+
+<http://ontology.naas.ai/abi/service/email> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "email"@en ;
+    skos:definition "The email service of the ABI platform (a kernel service of the engine): the publisher of the email IAM action catalog, 4 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/email/DeleteSent> ,
+        <http://ontology.naas.ai/abi/action/email/GetSent> ,
+        <http://ontology.naas.ai/abi/action/email/ListSent> ,
+        <http://ontology.naas.ai/abi/action/email/Send> .
+
+<http://ontology.naas.ai/abi/action/email/DeleteSent> abi:isActionOf <http://ontology.naas.ai/abi/service/email> .
+<http://ontology.naas.ai/abi/action/email/GetSent> abi:isActionOf <http://ontology.naas.ai/abi/service/email> .
+<http://ontology.naas.ai/abi/action/email/ListSent> abi:isActionOf <http://ontology.naas.ai/abi/service/email> .
+<http://ontology.naas.ai/abi/action/email/Send> abi:isActionOf <http://ontology.naas.ai/abi/service/email> .
+
+<http://ontology.naas.ai/abi/service/event> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "event"@en ;
+    skos:definition "The event service of the ABI platform (a kernel service of the engine): the publisher of the event IAM action catalog, 8 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/event/Append> ,
+        <http://ontology.naas.ai/abi/action/event/GetCursor> ,
+        <http://ontology.naas.ai/abi/action/event/ListEventTypes> ,
+        <http://ontology.naas.ai/abi/action/event/MaxSeq> ,
+        <http://ontology.naas.ai/abi/action/event/Query> ,
+        <http://ontology.naas.ai/abi/action/event/QueryForConsumer> ,
+        <http://ontology.naas.ai/abi/action/event/QueryStream> ,
+        <http://ontology.naas.ai/abi/action/event/SetCursor> .
+
+<http://ontology.naas.ai/abi/action/event/Append> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/GetCursor> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/ListEventTypes> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/MaxSeq> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/Query> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/QueryForConsumer> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/QueryStream> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+<http://ontology.naas.ai/abi/action/event/SetCursor> abi:isActionOf <http://ontology.naas.ai/abi/service/event> .
+
+<http://ontology.naas.ai/abi/service/iam> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "iam"@en ;
+    skos:definition "The iam service of the ABI platform (a kernel service of the engine): the publisher of the iam IAM action catalog, 46 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/iam/AddGroupMember> ,
+        <http://ontology.naas.ai/abi/action/iam/ApproveManifest> ,
+        <http://ontology.naas.ai/abi/action/iam/AttachPolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/ClaimPendingGrants> ,
+        <http://ontology.naas.ai/abi/action/iam/CreateGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/CreateKey> ,
+        <http://ontology.naas.ai/abi/action/iam/CreatePolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/CreateServiceAccount> ,
+        <http://ontology.naas.ai/abi/action/iam/CreateUser> ,
+        <http://ontology.naas.ai/abi/action/iam/DeleteGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/DeletePlacement> ,
+        <http://ontology.naas.ai/abi/action/iam/DeletePolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/DeletePrincipal> ,
+        <http://ontology.naas.ai/abi/action/iam/DeleteScope> ,
+        <http://ontology.naas.ai/abi/action/iam/DetachPolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/ExchangeToken> ,
+        <http://ontology.naas.ai/abi/action/iam/Explain> ,
+        <http://ontology.naas.ai/abi/action/iam/GetGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/GetManifest> ,
+        <http://ontology.naas.ai/abi/action/iam/GetPolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/GetPrincipal> ,
+        <http://ontology.naas.ai/abi/action/iam/LinkUser> ,
+        <http://ontology.naas.ai/abi/action/iam/ListAttachments> ,
+        <http://ontology.naas.ai/abi/action/iam/ListGroups> ,
+        <http://ontology.naas.ai/abi/action/iam/ListKeys> ,
+        <http://ontology.naas.ai/abi/action/iam/ListManifests> ,
+        <http://ontology.naas.ai/abi/action/iam/ListPlacements> ,
+        <http://ontology.naas.ai/abi/action/iam/ListPolicies> ,
+        <http://ontology.naas.ai/abi/action/iam/ListPrincipals> ,
+        <http://ontology.naas.ai/abi/action/iam/MapIdpGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/PutPlacement> ,
+        <http://ontology.naas.ai/abi/action/iam/PutScope> ,
+        <http://ontology.naas.ai/abi/action/iam/RegisterCatalog> ,
+        <http://ontology.naas.ai/abi/action/iam/RejectManifest> ,
+        <http://ontology.naas.ai/abi/action/iam/RemoveGroupMember> ,
+        <http://ontology.naas.ai/abi/action/iam/ResumePrincipal> ,
+        <http://ontology.naas.ai/abi/action/iam/RevokeKey> ,
+        <http://ontology.naas.ai/abi/action/iam/RevokeTokens> ,
+        <http://ontology.naas.ai/abi/action/iam/RewriteNames> ,
+        <http://ontology.naas.ai/abi/action/iam/Simulate> ,
+        <http://ontology.naas.ai/abi/action/iam/SubmitManifest> ,
+        <http://ontology.naas.ai/abi/action/iam/SuspendPrincipal> ,
+        <http://ontology.naas.ai/abi/action/iam/UnmapIdpGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/UpdateGroup> ,
+        <http://ontology.naas.ai/abi/action/iam/UpdatePolicy> ,
+        <http://ontology.naas.ai/abi/action/iam/ViewAs> .
+
+<http://ontology.naas.ai/abi/action/iam/AddGroupMember> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ApproveManifest> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/AttachPolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ClaimPendingGrants> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/CreateGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/CreateKey> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/CreatePolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/CreateServiceAccount> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/CreateUser> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DeleteGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DeletePlacement> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DeletePolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DeletePrincipal> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DeleteScope> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/DetachPolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ExchangeToken> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/Explain> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/GetGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/GetManifest> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/GetPolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/GetPrincipal> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/LinkUser> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListAttachments> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListGroups> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListKeys> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListManifests> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListPlacements> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListPolicies> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ListPrincipals> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/MapIdpGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/PutPlacement> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/PutScope> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RegisterCatalog> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RejectManifest> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RemoveGroupMember> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ResumePrincipal> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RevokeKey> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RevokeTokens> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/RewriteNames> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/Simulate> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/SubmitManifest> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/SuspendPrincipal> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/UnmapIdpGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/UpdateGroup> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/UpdatePolicy> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+<http://ontology.naas.ai/abi/action/iam/ViewAs> abi:isActionOf <http://ontology.naas.ai/abi/service/iam> .
+
+<http://ontology.naas.ai/abi/service/identity> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "identity"@en ;
+    skos:definition "The identity service of the ABI platform (a kernel service of the engine): the publisher of the identity IAM action catalog, 9 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/identity/Authenticate> ,
+        <http://ontology.naas.ai/abi/action/identity/DeleteProvisionedUser> ,
+        <http://ontology.naas.ai/abi/action/identity/FindProvisionedUser> ,
+        <http://ontology.naas.ai/abi/action/identity/GetProvider> ,
+        <http://ontology.naas.ai/abi/action/identity/ListProviders> ,
+        <http://ontology.naas.ai/abi/action/identity/ProvisionUser> ,
+        <http://ontology.naas.ai/abi/action/identity/SignIn> ,
+        <http://ontology.naas.ai/abi/action/identity/UpdateProvisionedUser> ,
+        <http://ontology.naas.ai/abi/action/identity/VerifyToken> .
+
+<http://ontology.naas.ai/abi/action/identity/Authenticate> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/DeleteProvisionedUser> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/FindProvisionedUser> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/GetProvider> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/ListProviders> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/ProvisionUser> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/SignIn> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/UpdateProvisionedUser> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+<http://ontology.naas.ai/abi/action/identity/VerifyToken> abi:isActionOf <http://ontology.naas.ai/abi/service/identity> .
+
+<http://ontology.naas.ai/abi/service/keyvalue> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "keyvalue"@en ;
+    skos:definition "The keyvalue service of the ABI platform (a kernel service of the engine): the publisher of the keyvalue IAM action catalog, 8 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/keyvalue/Delete> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/DeleteIfValueMatches> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/Exists> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/Get> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/GetTtl> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/ListKeys> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/Set> ,
+        <http://ontology.naas.ai/abi/action/keyvalue/SetIfNotExists> .
+
+<http://ontology.naas.ai/abi/action/keyvalue/Delete> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/DeleteIfValueMatches> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/Exists> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/Get> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/GetTtl> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/ListKeys> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/Set> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+<http://ontology.naas.ai/abi/action/keyvalue/SetIfNotExists> abi:isActionOf <http://ontology.naas.ai/abi/service/keyvalue> .
+
+<http://ontology.naas.ai/abi/service/model_registry> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "model_registry"@en ;
+    skos:definition "The model_registry service of the ABI platform (a kernel service of the engine): the publisher of the model_registry IAM action catalog, 5 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/model_registry/Chat> ,
+        <http://ontology.naas.ai/abi/action/model_registry/ChatStream> ,
+        <http://ontology.naas.ai/abi/action/model_registry/Embed> ,
+        <http://ontology.naas.ai/abi/action/model_registry/ListModels> ,
+        <http://ontology.naas.ai/abi/action/model_registry/Resolve> .
+
+<http://ontology.naas.ai/abi/action/model_registry/Chat> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/ChatStream> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/Embed> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/ListModels> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/Resolve> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+
+<http://ontology.naas.ai/abi/service/module> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "module"@en ;
+    skos:definition "The module service of the ABI platform (a kernel service of the engine): the publisher of the module IAM action catalog, 10 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/module/OpenApp> ,
+        <http://ontology.naas.ai/abi/action/module/ReadAllPipelineRuns> ,
+        <http://ontology.naas.ai/abi/action/module/ReadAllWorkflowRuns> ,
+        <http://ontology.naas.ai/abi/action/module/ReadJobRuns> ,
+        <http://ontology.naas.ai/abi/action/module/ReadPipelineRuns> ,
+        <http://ontology.naas.ai/abi/action/module/ReadWorkflowRuns> ,
+        <http://ontology.naas.ai/abi/action/module/RunJob> ,
+        <http://ontology.naas.ai/abi/action/module/RunPipeline> ,
+        <http://ontology.naas.ai/abi/action/module/RunWorkflow> ,
+        <http://ontology.naas.ai/abi/action/module/UseAgent> .
+
+<http://ontology.naas.ai/abi/action/module/OpenApp> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/ReadAllPipelineRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/ReadAllWorkflowRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/ReadJobRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/ReadPipelineRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/ReadWorkflowRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/RunJob> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/RunPipeline> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/RunWorkflow> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+<http://ontology.naas.ai/abi/action/module/UseAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/module> .
+
+<http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "nexus"@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 224 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
+        <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
+        <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/Broadcast> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateDatasetTable> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateOrganization> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateView> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateWorkspace> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteMyFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganization> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeletePlatformFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeletePlatformOrganization> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSystemFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteUser> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteView> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> ,
+        <http://ontology.naas.ai/abi/action/nexus/DropDatasetTable> ,
+        <http://ontology.naas.ai/abi/action/nexus/EditProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/EnsureProjectRuntime> ,
+        <http://ontology.naas.ai/abi/action/nexus/EvaluateProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/ExportConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/ExportOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetBilling> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetIngestionJob> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMapsAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMapsCatalog> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMarketplaceConfig> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMyFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetObjectStoreFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOrganization> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetPlatformFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetPresence> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetProviderModel> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetResourceAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetRoleFeatures> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetSystemFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetUserStorage> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetView> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetWorkspace> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetWorkspaceConfiguration> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetWorkspaceStats> ,
+        <http://ontology.naas.ai/abi/action/nexus/ImportOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/ImportSecrets> ,
+        <http://ontology.naas.ai/abi/action/nexus/IngestConversationFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/InstallApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/InviteUser> ,
+        <http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListAbiServers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListAgents> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListAppProjects> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListApps> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListBasemaps> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListCollectionVectors> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListConversations> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListDatasets> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListDrives> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListFeedLayers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListIcons> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListLayers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListLayouts> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListModuleScopes> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListModules> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListMyFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListObjectStoreFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOntologies> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrganizationCatalog> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrganizationDomains> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrganizationMembers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrganizations> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListPlatformFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListProjectTemplates> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListProjects> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListProviderModels> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSecrets> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListServers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSkills> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSystemFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListTopics> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListUserStorage> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListUsers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListVectorCollections> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListViews> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListWorkspaceMembers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListWorkspaces> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManageTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutMyFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutPlatformFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutSystemFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutUserStorage> ,
+        <http://ontology.naas.ai/abi/action/nexus/QueryDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadAnalytics> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadAnalyticsConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadCode> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadOrganizationAnalytics> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadRootStorage> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadSystem> ,
+        <http://ontology.naas.ai/abi/action/nexus/ReadWorkspaceAnalytics> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshGraphCache> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshTopics> ,
+        <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain> ,
+        <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/ResumeUser> ,
+        <http://ontology.naas.ai/abi/action/nexus/SaveProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/Search> ,
+        <http://ontology.naas.ai/abi/action/nexus/SearchVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/SendMessage> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetBasemapVisibility> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetLayoutVisibility> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetSearchScope> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetVectorCollectionModel> ,
+        <http://ontology.naas.ai/abi/action/nexus/Speak> ,
+        <http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/SuspendUser> ,
+        <http://ontology.naas.ai/abi/action/nexus/SyncAgents> ,
+        <http://ontology.naas.ai/abi/action/nexus/Transcribe> ,
+        <http://ontology.naas.ai/abi/action/nexus/UninstallApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateBilling> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformLanguages> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateRoleFeatures> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateUser> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateView> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkflow> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspace> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceTheme> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseFeature> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseModel> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseSearchSource> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/VerifyOrganizationDomain> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteAnalytics> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteCode> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteDatasetTable> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteRootStorage> .
+
+<http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/AssignOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/Broadcast> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateAbiServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateDatasetTable> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateSecret> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateSkill> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateView> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/CreateWorkspace> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteBasemap> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteFeedLayer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrganizationWorkspace> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeletePlatformFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeletePlatformOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSecret> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSkill> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSystemFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteTopic> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteView> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteWorkspace> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/DropDatasetTable> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/EditProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/EnsureProjectRuntime> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/EvaluateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ExportConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ExportOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetAbiServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetBasemap> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetBilling> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetDataset> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetFeedLayer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetIngestionJob> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetLayer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetMapsAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetMapsCatalog> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetMarketplaceConfig> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetOrgFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetPlatformFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetPresence> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetProviderModel> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetResourceAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetRoleFeatures> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetSkill> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetSystemFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetTopic> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetUserStorage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetVectorCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetView> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspace> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspaceConfiguration> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetWorkspaceStats> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ImportOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ImportSecrets> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/IngestConversationFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/InstallApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/InviteOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/InviteUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/InviteWorkspaceMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListAbiServers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListAgents> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListAppProjects> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListApps> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListBasemaps> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListCollectionVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListConversations> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListDatasets> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListDrives> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListFeedLayers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListIcons> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListLayers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListLayouts> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListModuleScopes> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListModules> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListMyFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListObjectStoreFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOntologies> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationCatalog> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationDomains> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizationMembers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrganizations> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListPlatformFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListProjectTemplates> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListProjects> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListProviderModels> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListSecrets> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListServers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListSkills> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListSystemFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListTasks> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListTopics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListUserStorage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListUsers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListVectorCollections> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListViews> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListWorkspaceMembers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListWorkspaces> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ManageSystem> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ManageTasks> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewDataset> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewTopic> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutOrgFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutPlatformFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutSystemFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/PutUserStorage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/QueryDataset> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadAnalytics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadAnalyticsConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadCode> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadOrganizationAnalytics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadRootStorage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadSystem> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ReadWorkspaceAnalytics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshGraphCache> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshTopics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ResumeUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SaveProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/Search> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SearchVectorCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SendMessage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SetBasemapVisibility> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SetLayoutVisibility> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SetSearchScope> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SetVectorCollectionModel> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/Speak> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SuspendUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/SyncAgents> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/Transcribe> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UninstallApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateBasemap> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateBilling> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateConversation> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateFeedLayer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateIcons> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateLayout> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdatePlatformLanguages> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateRoleFeatures> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateSecret> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateServer> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateSkill> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateTasks> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateTopic> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateView> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkflow> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspace> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkspaceTheme> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseAgent> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseApp> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseFeature> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseModel> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseSearchSource> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UseSkill> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/VerifyOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/WriteAnalytics> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/WriteCode> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/WriteDatasetTable> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/WriteRootStorage> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+
+<http://ontology.naas.ai/abi/service/object_storage> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "object_storage"@en ;
+    skos:definition "The object_storage service of the ABI platform (a kernel service of the engine): the publisher of the object_storage IAM action catalog, 8 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/object_storage/DeleteObject> ,
+        <http://ontology.naas.ai/abi/action/object_storage/GetObject> ,
+        <http://ontology.naas.ai/abi/action/object_storage/GetObjectMetadata> ,
+        <http://ontology.naas.ai/abi/action/object_storage/GetObjectStream> ,
+        <http://ontology.naas.ai/abi/action/object_storage/ListObjects> ,
+        <http://ontology.naas.ai/abi/action/object_storage/ListObjectsRecursive> ,
+        <http://ontology.naas.ai/abi/action/object_storage/PutObject> ,
+        <http://ontology.naas.ai/abi/action/object_storage/PutObjectStream> .
+
+<http://ontology.naas.ai/abi/action/object_storage/DeleteObject> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/GetObject> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/GetObjectMetadata> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/GetObjectStream> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/ListObjects> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/ListObjectsRecursive> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/PutObject> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+<http://ontology.naas.ai/abi/action/object_storage/PutObjectStream> abi:isActionOf <http://ontology.naas.ai/abi/service/object_storage> .
+
+<http://ontology.naas.ai/abi/service/secret> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "secret"@en ;
+    skos:definition "The secret service of the ABI platform (a kernel service of the engine): the publisher of the secret IAM action catalog, 4 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/secret/Get> ,
+        <http://ontology.naas.ai/abi/action/secret/List> ,
+        <http://ontology.naas.ai/abi/action/secret/Remove> ,
+        <http://ontology.naas.ai/abi/action/secret/Set> .
+
+<http://ontology.naas.ai/abi/action/secret/Get> abi:isActionOf <http://ontology.naas.ai/abi/service/secret> .
+<http://ontology.naas.ai/abi/action/secret/List> abi:isActionOf <http://ontology.naas.ai/abi/service/secret> .
+<http://ontology.naas.ai/abi/action/secret/Remove> abi:isActionOf <http://ontology.naas.ai/abi/service/secret> .
+<http://ontology.naas.ai/abi/action/secret/Set> abi:isActionOf <http://ontology.naas.ai/abi/service/secret> .
+
+<http://ontology.naas.ai/abi/service/source_control> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "source_control"@en ;
+    skos:definition "The source_control service of the ABI platform (a kernel service of the engine): the publisher of the source_control IAM action catalog, 28 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/source_control/AddCollaborator> ,
+        <http://ontology.naas.ai/abi/action/source_control/AddComment> ,
+        <http://ontology.naas.ai/abi/action/source_control/CreateBranch> ,
+        <http://ontology.naas.ai/abi/action/source_control/CreateProposal> ,
+        <http://ontology.naas.ai/abi/action/source_control/DeleteBranch> ,
+        <http://ontology.naas.ai/abi/action/source_control/DeleteRepo> ,
+        <http://ontology.naas.ai/abi/action/source_control/EnsureRepo> ,
+        <http://ontology.naas.ai/abi/action/source_control/EnsureUser> ,
+        <http://ontology.naas.ai/abi/action/source_control/GetDiff> ,
+        <http://ontology.naas.ai/abi/action/source_control/GetFile> ,
+        <http://ontology.naas.ai/abi/action/source_control/GetProposal> ,
+        <http://ontology.naas.ai/abi/action/source_control/GetProposalDiff> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListBranches> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListChecks> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListComments> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListCommits> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListContents> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListProposals> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListRepos> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListReviews> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListWorkflowRuns> ,
+        <http://ontology.naas.ai/abi/action/source_control/Merge> ,
+        <http://ontology.naas.ai/abi/action/source_control/MintGitToken> ,
+        <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> ,
+        <http://ontology.naas.ai/abi/action/source_control/SubmitReview> ,
+        <http://ontology.naas.ai/abi/action/source_control/UpsertFile> ,
+        <http://ontology.naas.ai/abi/action/source_control/UpsertFiles> .
+
+<http://ontology.naas.ai/abi/action/source_control/AddCollaborator> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/AddComment> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/CreateBranch> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/CreateProposal> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/DeleteBranch> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/DeleteRepo> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/EnsureRepo> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/EnsureUser> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/GetDiff> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/GetFile> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/GetProposal> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/GetProposalDiff> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListBranches> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListChecks> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListComments> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListCommits> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListContents> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListProposals> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListRepos> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListReviews> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListWorkflowRuns> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/Merge> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/MintGitToken> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/SubmitReview> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/UpsertFile> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/UpsertFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+
+<http://ontology.naas.ai/abi/service/triple_store> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "triple_store"@en ;
+    skos:definition "The triple_store service of the ABI platform (a kernel service of the engine): the publisher of the triple_store IAM action catalog, 16 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/triple_store/ClearGraph> ,
+        <http://ontology.naas.ai/abi/action/triple_store/CreateGraph> ,
+        <http://ontology.naas.ai/abi/action/triple_store/DropGraph> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Export> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Get> ,
+        <http://ontology.naas.ai/abi/action/triple_store/GetSubjectGraph> ,
+        <http://ontology.naas.ai/abi/action/triple_store/HandleViewEvent> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Insert> ,
+        <http://ontology.naas.ai/abi/action/triple_store/ListGraphs> ,
+        <http://ontology.naas.ai/abi/action/triple_store/LoadSchema> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Query> ,
+        <http://ontology.naas.ai/abi/action/triple_store/QueryStream> ,
+        <http://ontology.naas.ai/abi/action/triple_store/QueryView> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Remove> ,
+        <http://ontology.naas.ai/abi/action/triple_store/RemoveSchema> ,
+        <http://ontology.naas.ai/abi/action/triple_store/Subscribe> .
+
+<http://ontology.naas.ai/abi/action/triple_store/ClearGraph> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/CreateGraph> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/DropGraph> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Export> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Get> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/GetSubjectGraph> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/HandleViewEvent> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Insert> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/ListGraphs> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/LoadSchema> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Query> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/QueryStream> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/QueryView> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Remove> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/RemoveSchema> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+<http://ontology.naas.ai/abi/action/triple_store/Subscribe> abi:isActionOf <http://ontology.naas.ai/abi/service/triple_store> .
+
+<http://ontology.naas.ai/abi/service/vector_store> a owl:NamedIndividual , abi:Service ;
+    rdfs:label "vector_store"@en ;
+    skos:definition "The vector_store service of the ABI platform (a kernel service of the engine): the publisher of the vector_store IAM action catalog, 14 actions."@en ;
+    abi:hasAction <http://ontology.naas.ai/abi/action/vector_store/Close> ,
+        <http://ontology.naas.ai/abi/action/vector_store/CountVectors> ,
+        <http://ontology.naas.ai/abi/action/vector_store/CreateCollection> ,
+        <http://ontology.naas.ai/abi/action/vector_store/DeleteCollection> ,
+        <http://ontology.naas.ai/abi/action/vector_store/DeleteVectors> ,
+        <http://ontology.naas.ai/abi/action/vector_store/GetCollectionInfo> ,
+        <http://ontology.naas.ai/abi/action/vector_store/GetVector> ,
+        <http://ontology.naas.ai/abi/action/vector_store/Initialize> ,
+        <http://ontology.naas.ai/abi/action/vector_store/ListCollections> ,
+        <http://ontology.naas.ai/abi/action/vector_store/ListVectors> ,
+        <http://ontology.naas.ai/abi/action/vector_store/ListVectorsStream> ,
+        <http://ontology.naas.ai/abi/action/vector_store/Search> ,
+        <http://ontology.naas.ai/abi/action/vector_store/StoreVectors> ,
+        <http://ontology.naas.ai/abi/action/vector_store/UpdateVector> .
+
+<http://ontology.naas.ai/abi/action/vector_store/Close> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/CountVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/CreateCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/DeleteCollection> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/DeleteVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/GetCollectionInfo> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/GetVector> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/Initialize> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/ListCollections> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/ListVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/ListVectorsStream> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/Search> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/StoreVectors> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+<http://ontology.naas.ai/abi/action/vector_store/UpdateVector> abi:isActionOf <http://ontology.naas.ai/abi/service/vector_store> .
+
+# Features: 19.
+
+<http://ontology.naas.ai/nexus/feature/maps> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "maps"@en ;
+    skos:definition "The maps feature of Nexus (IAM resource feature/maps): whoever uses it needs nexus:UseFeature on it; actions that also need it: 20."@en ;
+    nexus:featureKey "maps" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/DeleteBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMapsAccess> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetMapsCatalog> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListBasemaps> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListFeedLayers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListLayers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListLayouts> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetBasemapVisibility> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetLayoutVisibility> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateBasemap> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateFeedLayer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateLayout> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteBasemap> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteFeedLayer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteLayout> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetBasemap> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetFeedLayer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetLayer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetLayout> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetMapsAccess> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/GetMapsCatalog> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/ListBasemaps> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/ListFeedLayers> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/ListLayers> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/ListLayouts> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewLayout> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/SetBasemapVisibility> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/SetLayoutVisibility> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateBasemap> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateFeedLayer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateLayout> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateMapsAccess> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/maps> .
+
+<http://ontology.naas.ai/nexus/feature/chat> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "chat"@en ;
+    skos:definition "The chat feature of Nexus (IAM resource feature/chat): whoever uses it needs nexus:UseFeature on it; actions that also need it: 12."@en ;
+    nexus:featureKey "chat" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/ExportConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetIngestionJob> ,
+        <http://ontology.naas.ai/abi/action/nexus/IngestConversationFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListConversations> ,
+        <http://ontology.naas.ai/abi/action/nexus/SendMessage> ,
+        <http://ontology.naas.ai/abi/action/nexus/Speak> ,
+        <http://ontology.naas.ai/abi/action/nexus/Transcribe> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateConversation> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseModel> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateConversation> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteConversation> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/ExportConversation> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/GetConversation> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/GetIngestionJob> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/IngestConversationFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/ListConversations> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/SendMessage> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/Speak> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/Transcribe> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateConversation> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+<http://ontology.naas.ai/abi/action/nexus/UseModel> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/chat> .
+
+<http://ontology.naas.ai/nexus/feature/files> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "files"@en ;
+    skos:definition "The files feature of Nexus (IAM resource feature/files): whoever uses it needs nexus:UseFeature on it; actions that also need it: 12."@en ;
+    nexus:featureKey "files" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/DeleteFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSystemFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetSystemFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSystemFiles> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutOrgFile> ,
+        <http://ontology.naas.ai/abi/action/nexus/PutSystemFile> .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOrgFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSystemFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/GetFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/GetOrgFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/GetSystemFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/ListFiles> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/ListSystemFiles> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/PutFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/PutOrgFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+<http://ontology.naas.ai/abi/action/nexus/PutSystemFile> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/files> .
+
+<http://ontology.naas.ai/nexus/feature/agents> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "agents"@en ;
+    skos:definition "The agents feature of Nexus (IAM resource feature/agents): whoever uses it needs nexus:UseFeature on it; actions that also need it: 3."@en ;
+    nexus:featureKey "agents" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAgent> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAgent> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAgent> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/agents> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAgent> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/agents> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAgent> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/agents> .
+
+<http://ontology.naas.ai/nexus/feature/skills> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "skills"@en ;
+    skos:definition "The skills feature of Nexus (IAM resource feature/skills): whoever uses it needs nexus:UseFeature on it; actions that also need it: 6."@en ;
+    nexus:featureKey "skills" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetSkill> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSkills> ,
+        <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateSkill> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateSkill> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSkill> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+<http://ontology.naas.ai/abi/action/nexus/GetSkill> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+<http://ontology.naas.ai/abi/action/nexus/ListSkills> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+<http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateSkill> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/skills> .
+
+<http://ontology.naas.ai/nexus/feature/apps> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "apps"@en ;
+    skos:definition "The apps feature of Nexus (IAM resource feature/apps): whoever uses it needs nexus:UseFeature on it; actions that also need it: 10."@en ;
+    nexus:featureKey "apps" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/InstallApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListAppProjects> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> ,
+        <http://ontology.naas.ai/abi/action/nexus/UninstallApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateApp> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAppProject> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/GetAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/InstallApp> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/ListAppProjects> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/SubmitAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/UninstallApp> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateApp> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAppProject> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/apps> .
+
+<http://ontology.naas.ai/nexus/feature/marketplace> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "marketplace"@en ;
+    skos:definition "The marketplace feature of Nexus (IAM resource feature/marketplace): whoever uses it needs nexus:UseFeature on it; actions that also need it: 2."@en ;
+    nexus:featureKey "marketplace" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/GetMarketplaceConfig> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListModules> .
+
+<http://ontology.naas.ai/abi/action/nexus/GetMarketplaceConfig> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/marketplace> .
+<http://ontology.naas.ai/abi/action/nexus/ListModules> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/marketplace> .
+
+<http://ontology.naas.ai/nexus/feature/search> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "search"@en ;
+    skos:definition "The search feature of Nexus (IAM resource feature/search): whoever uses it needs nexus:UseFeature on it; actions that also need it: 9."@en ;
+    nexus:featureKey "search" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/DeleteTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListTopics> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshTopics> ,
+        <http://ontology.naas.ai/abi/action/nexus/Search> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetSearchScope> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateTopic> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseSearchSource> .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteTopic> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/GetTopic> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/ListTopics> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewTopic> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshTopics> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/Search> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/SetSearchScope> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateTopic> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+<http://ontology.naas.ai/abi/action/nexus/UseSearchSource> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/search> .
+
+<http://ontology.naas.ai/nexus/feature/ontology> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "ontology"@en ;
+    skos:definition "The ontology feature of Nexus (IAM resource feature/ontology): whoever uses it needs nexus:UseFeature on it; actions that also need it: 14."@en ;
+    nexus:featureKey "ontology" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/ExportOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/ImportOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListIcons> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOntologies> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> ,
+        <http://ontology.naas.ai/abi/action/nexus/UseOntology> .
+
+<http://ontology.naas.ai/abi/action/nexus/AssignOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/ExportOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/GetOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/ImportOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/ListIcons> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/ListOntologies> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateIcons> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/UseOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+
+<http://ontology.naas.ai/nexus/feature/graph> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "graph"@en ;
+    skos:definition "The graph feature of Nexus (IAM resource feature/graph): whoever uses it needs nexus:UseFeature on it; actions that also need it: 6."@en ;
+    nexus:featureKey "graph" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateView> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteView> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetView> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListViews> ,
+        <http://ontology.naas.ai/abi/action/nexus/RefreshGraphCache> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateView> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateView> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteView> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+<http://ontology.naas.ai/abi/action/nexus/GetView> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+<http://ontology.naas.ai/abi/action/nexus/ListViews> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+<http://ontology.naas.ai/abi/action/nexus/RefreshGraphCache> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateView> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/graph> .
+
+<http://ontology.naas.ai/nexus/feature/datasets> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "datasets"@en ;
+    skos:definition "The datasets feature of Nexus (IAM resource feature/datasets): whoever uses it needs nexus:UseFeature on it; actions that also need it: 7."@en ;
+    nexus:featureKey "datasets" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateDatasetTable> ,
+        <http://ontology.naas.ai/abi/action/nexus/DropDatasetTable> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListDatasets> ,
+        <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/QueryDataset> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteDatasetTable> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateDatasetTable> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/DropDatasetTable> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/GetDataset> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/ListDatasets> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/PreviewDataset> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/QueryDataset> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+<http://ontology.naas.ai/abi/action/nexus/WriteDatasetTable> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/datasets> .
+
+<http://ontology.naas.ai/nexus/feature/settings> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "settings"@en ;
+    skos:definition "The settings feature of Nexus (IAM resource feature/settings): whoever uses it needs nexus:UseFeature on it; actions that also need it: 16."@en ;
+    nexus:featureKey "settings" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/CreateServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/ImportSecrets> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListAbiServers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListSecrets> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListServers> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateSecret> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateServer> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateWorkflow> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateAbiServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/CreateSecret> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/CreateServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteAbiServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteSecret> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/GetAbiServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/ImportSecrets> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/ListAbiServers> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/ListSecrets> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/ListServers> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateAbiServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateSecret> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateServer> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateWorkflow> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/settings> .
+
+<http://ontology.naas.ai/nexus/feature/code> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "code"@en ;
+    skos:definition "The code feature of Nexus (IAM resource feature/code): whoever uses it needs nexus:UseFeature on it; actions that also need it: 3."@en ;
+    nexus:featureKey "code" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/ReadCode> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo> ,
+        <http://ontology.naas.ai/abi/action/nexus/WriteCode> .
+
+<http://ontology.naas.ai/abi/action/nexus/ReadCode> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/code> .
+<http://ontology.naas.ai/abi/action/nexus/SetDefaultRepo> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/code> .
+<http://ontology.naas.ai/abi/action/nexus/WriteCode> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/code> .
+
+<http://ontology.naas.ai/nexus/feature/slides> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "slides"@en ;
+    skos:definition "The slides feature of Nexus (IAM resource feature/slides): whoever uses it needs nexus:UseFeature on it; no action needs it besides nexus:UseFeature itself."@en ;
+    nexus:featureKey "slides" .
+
+<http://ontology.naas.ai/nexus/feature/documents> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "documents"@en ;
+    skos:definition "The documents feature of Nexus (IAM resource feature/documents): whoever uses it needs nexus:UseFeature on it; no action needs it besides nexus:UseFeature itself."@en ;
+    nexus:featureKey "documents" .
+
+<http://ontology.naas.ai/nexus/feature/sheets> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "sheets"@en ;
+    skos:definition "The sheets feature of Nexus (IAM resource feature/sheets): whoever uses it needs nexus:UseFeature on it; no action needs it besides nexus:UseFeature itself."@en ;
+    nexus:featureKey "sheets" .
+
+<http://ontology.naas.ai/nexus/feature/tasks> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "tasks"@en ;
+    skos:definition "The tasks feature of Nexus (IAM resource feature/tasks): whoever uses it needs nexus:UseFeature on it; actions that also need it: 3."@en ;
+    nexus:featureKey "tasks" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/ListTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManageTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdateTasks> .
+
+<http://ontology.naas.ai/abi/action/nexus/ListTasks> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/tasks> .
+<http://ontology.naas.ai/abi/action/nexus/ManageTasks> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/tasks> .
+<http://ontology.naas.ai/abi/action/nexus/UpdateTasks> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/tasks> .
+
+<http://ontology.naas.ai/nexus/feature/orchestrations> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "orchestrations"@en ;
+    skos:definition "The orchestrations feature of Nexus (IAM resource feature/orchestrations): whoever uses it needs nexus:UseFeature on it; no action needs it besides nexus:UseFeature itself."@en ;
+    nexus:featureKey "orchestrations" .
+
+<http://ontology.naas.ai/nexus/feature/vectors> a owl:NamedIndividual , nexus:Feature ;
+    rdfs:label "vectors"@en ;
+    skos:definition "The vectors feature of Nexus (IAM resource feature/vectors): whoever uses it needs nexus:UseFeature on it; actions that also need it: 8."@en ;
+    nexus:featureKey "vectors" ;
+    nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> ,
+        <http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListCollectionVectors> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListVectorCollections> ,
+        <http://ontology.naas.ai/abi/action/nexus/SearchVectorCollection> ,
+        <http://ontology.naas.ai/abi/action/nexus/SetVectorCollectionModel> .
+
+<http://ontology.naas.ai/abi/action/nexus/CreateVectorCollection> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteCollectionVectors> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/DeleteVectorCollection> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/GetVectorCollection> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/ListCollectionVectors> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/ListVectorCollections> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/SearchVectorCollection> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+<http://ontology.naas.ai/abi/action/nexus/SetVectorCollectionModel> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/vectors> .
+
+# Built-in roles: 5.
+
+<http://ontology.naas.ai/abi/BuiltInViewerRole> a owl:Class ;
+    rdfs:subClassOf abi:BuiltInRole ,
+        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
+    rdfs:label "built-in viewer role"@en ;
+    skos:definition "The role the built-in IAM policy builtin.viewer grants wherever it is attached (a workspace or an organization): the list and read actions."@en ;
+    skos:example "builtin.viewer attached as nexus:WorkspaceViewerRole"@en ;
+    abi:iamPolicy "builtin.viewer" ;
+    abi:allowsActionLevel "list" , "read" .
+nexus:WorkspaceViewerRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInViewerRole> .
+
+<http://ontology.naas.ai/abi/BuiltInMemberRole> a owl:Class ;
+    rdfs:subClassOf abi:BuiltInRole ,
+        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
+    rdfs:label "built-in member role"@en ;
+    skos:definition "The role the built-in IAM policy builtin.member grants wherever it is attached (a workspace or an organization): the list, read and write actions."@en ;
+    skos:example "builtin.member attached as nexus:WorkspaceMemberRole and nexus:OrganizationMemberRole"@en ;
+    abi:iamPolicy "builtin.member" ;
+    abi:allowsActionLevel "list" , "read" , "write" .
+nexus:WorkspaceMemberRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInMemberRole> .
+nexus:OrganizationMemberRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInMemberRole> .
+
+<http://ontology.naas.ai/abi/BuiltInAdminRole> a owl:Class ;
+    rdfs:subClassOf abi:BuiltInRole ,
+        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
+    rdfs:label "built-in admin role"@en ;
+    skos:definition "The role the built-in IAM policy builtin.admin grants wherever it is attached (a workspace or an organization): the list, read, write and admin actions."@en ;
+    skos:example "builtin.admin attached as nexus:WorkspaceAdminRole and nexus:OrganizationAdminRole"@en ;
+    abi:iamPolicy "builtin.admin" ;
+    abi:allowsActionLevel "list" , "read" , "write" , "admin" .
+nexus:WorkspaceAdminRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInAdminRole> .
+nexus:OrganizationAdminRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInAdminRole> .
+
+<http://ontology.naas.ai/abi/BuiltInOwnerRole> a owl:Class ;
+    rdfs:subClassOf abi:BuiltInRole ,
+        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
+    rdfs:label "built-in owner role"@en ;
+    skos:definition "The role the built-in IAM policy builtin.owner grants wherever it is attached (a workspace or an organization): the list, read, write and admin actions."@en ;
+    skos:example "builtin.owner attached as nexus:WorkspaceOwnerRole and nexus:OrganizationOwnerRole"@en ;
+    abi:iamPolicy "builtin.owner" ;
+    abi:allowsActionLevel "list" , "read" , "write" , "admin" .
+nexus:WorkspaceOwnerRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInOwnerRole> .
+nexus:OrganizationOwnerRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInOwnerRole> .
+
+<http://ontology.naas.ai/abi/BuiltInPlatformAdminRole> a owl:Class ;
+    rdfs:subClassOf abi:BuiltInRole ,
+        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; owl:allValuesFrom abi:Person ] ;
+    rdfs:label "built-in platform admin role"@en ;
+    skos:definition "The role the built-in IAM policy builtin.platform_admin grants at the platform, attached without scope: the list, read, write and admin actions."@en ;
+    skos:example "builtin.platform_admin attached as nexus:PlatformSuperadminRole"@en ;
+    abi:iamPolicy "builtin.platform_admin" ;
+    abi:allowsActionLevel "list" , "read" , "write" , "admin" .
+nexus:PlatformSuperadminRole rdfs:subClassOf <http://ontology.naas.ai/abi/BuiltInPlatformAdminRole> .

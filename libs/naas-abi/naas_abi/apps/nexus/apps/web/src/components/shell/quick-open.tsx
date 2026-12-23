@@ -399,11 +399,11 @@ export function QuickOpen() {
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => run(item)}
                           className={cn(
-                            'flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm',
+                            'flex w-full items-center gap-2 px-3 py-1.5 text-start text-sm',
                             active ? 'bg-muted text-foreground' : 'text-foreground/90 hover:bg-muted/70',
                           )}
                         >
-                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                          <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{item.label}</span>
                           {item.hint ? (
                             <span className="shrink-0 text-caption text-muted-foreground">{item.hint}</span>
                           ) : null}

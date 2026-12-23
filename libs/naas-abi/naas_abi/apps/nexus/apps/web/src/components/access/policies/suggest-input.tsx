@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { Ltr } from '@/components/ui/ltr';
 import { useText } from '@/i18n/message';
 import type { Suggestion } from './policy-editor-model';
 
@@ -35,6 +36,7 @@ export function SuggestInput({
     <div className="access-policy-suggest">
       <input
         type="text"
+        dir="ltr"
         className="access-policy-input"
         role="combobox"
         aria-label={label}
@@ -75,7 +77,7 @@ export function SuggestInput({
                   setOpen(false);
                 }}
               >
-                <span className="access-policy-suggestion-value">{suggestion.value}</span>
+                <Ltr className="access-policy-suggestion-value">{suggestion.value}</Ltr>
                 {suggestion.badge && <span className="access-policy-badge">{text(suggestion.badge)}</span>}
                 {suggestion.detail && (
                   <span className="access-policy-suggestion-detail">{text(suggestion.detail)}</span>

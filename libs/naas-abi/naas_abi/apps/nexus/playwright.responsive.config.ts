@@ -10,13 +10,13 @@ import { WEB } from './e2e/sign-in';
  */
 
 // The session the `setup` project saves (git-ignored), unless one is given.
-const AUTH_STATE =
+export const AUTH_STATE =
   process.env.NEXUS_E2E_STORAGE_STATE || path.join(__dirname, 'test-results', '.auth', 'responsive.json');
 
 // A phone held both ways, a tablet and a computer, as Chrome emulates them: touch makes the
 // pointer coarse. The tablet is the app's first tablet width (lib/breakpoints.ts); the phone held
 // sideways must stay under its `phoneLandscapeHeight`, or the app takes it for a tablet.
-const SCREENS = [
+export const SCREENS = [
   { name: 'phone', screen: 'phone', width: 390, height: 844, touch: true },
   { name: 'phone-landscape', screen: 'phone', width: 844, height: 390, touch: true },
   { name: 'tablet', screen: 'tablet', width: BREAKPOINTS.tablet, height: 1024, touch: true },

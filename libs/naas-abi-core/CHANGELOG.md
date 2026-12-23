@@ -24,6 +24,21 @@
 
 <!-- version list -->
 
+## v7.9.0 (2026-12-23)
+
+### Features
+
+- **ontology**: One platform ontology of ABI, generated from code, read in every workspace
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`1f68d33`](https://github.com/jupyter-naas/abi/commit/1f68d3327d8a1cfaefd9a655563319b78973ad81))
+
+### Refactoring
+
+- **ontology**: One choke point for the platform ontology, one shared graph
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`e1647ca`](https://github.com/jupyter-naas/abi/commit/e1647ca3c035691ac8991e2a415361b10f9fce16))
+
+
 ## v7.8.0 (2026-12-23)
 
 ### Bug Fixes

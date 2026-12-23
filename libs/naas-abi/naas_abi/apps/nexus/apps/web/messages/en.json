@@ -1564,6 +1564,7 @@
         "description": "Your own language. Not set follows your workspace, then your organization.",
         "hint": "Choosing a language reloads the page in it. The choice is saved to your account.",
         "pseudo": "Pseudo-language (development)",
+        "pseudoRtl": "Mirrored pseudo-language, right to left (development)",
         "saveFailed": "Could not save your language to your account",
         "notSet": "Not set"
       }
@@ -7662,6 +7663,7 @@
           "closedAbove": "Closed above"
         },
         "notes": {
+          "platform": "Every workspace reads the platform ontology: always offered, read only.",
           "unavailable": "Unavailable in the current catalog: offered here only."
         },
         "offered": "Offered",
@@ -10574,6 +10576,10 @@
           "column-filter-popover": {
             "label": "Column filter",
             "use": "The filter of a table column, opened from its header: conditions with operators, or values picked from the facets with their counts."
+          },
+          "ltr": {
+            "label": "Left to right",
+            "use": "A figure with its unit, a ratio, a range, a version, an identifier, a path or a URL inside a text that may read right to left: it reads the same in every language. ltrText for a string."
           }
         },
         "demo": {
@@ -10601,9 +10607,9 @@
           "grid": "Grid",
           "list": "List",
           "archive": "Archive",
-          "leftPane": "Left pane · {width}px",
+          "leftPane": "Side pane · {width}px",
           "dragToResize": "Drag to resize",
-          "rightPane": "Right pane",
+          "rightPane": "Main pane",
           "rows": {
             "mdHeader": "md (header)",
             "smInline": "sm (inline)",
@@ -10618,7 +10624,9 @@
             "link": "link",
             "sizes": "sizes",
             "confirm": "confirm",
-            "tones": "tones"
+            "tones": "tones",
+            "ltr": "isolated",
+            "ltrBare": "not isolated"
           },
           "primary": "Primary",
           "secondary": "Secondary",

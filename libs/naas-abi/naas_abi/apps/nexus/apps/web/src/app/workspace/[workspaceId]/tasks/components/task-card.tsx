@@ -67,7 +67,7 @@ export function TaskPropertyValue({
         // Opens the issue, not the task.
         onClick={(e) => e.stopPropagation()}
       >
-        <CircleDot size={11} className="mr-1 inline" />
+        <CircleDot size={11} className="me-1 inline" />
         {values[0]}
       </a>
     );
@@ -75,7 +75,7 @@ export function TaskPropertyValue({
   if (propertyKey === 'due_date' && values.length > 0) {
     return (
       <span className={cn('tasks-task-card-meta', isOverdue(task, today) && 'tasks-task-card-overdue', className)}>
-        <CalendarDays size={11} className="mr-1 inline" />
+        <CalendarDays size={11} className="me-1 inline" />
         {values[0]}
       </span>
     );
@@ -128,7 +128,7 @@ export function TaskCard({
       </p>
       {preview && (
         <p className="tasks-task-card-meta line-clamp-2">
-          <MessageSquareText size={11} className="mr-1 inline" />
+          <MessageSquareText size={11} className="me-1 inline" />
           {preview}
         </p>
       )}

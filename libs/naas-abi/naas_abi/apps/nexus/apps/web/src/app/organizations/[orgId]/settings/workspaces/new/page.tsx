@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Brush, Camera, Check, Palette, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
@@ -304,7 +305,7 @@ export default function OrgCreateWorkspacePage() {
         </div>
         <div className="min-w-0">
           <h3 className="account-profile-avatar-info-name">{trimmedName || t('placeholderName')}</h3>
-          <p className="account-profile-avatar-info-email">/{effectiveSlug || 'slug'}</p>
+          <p className="account-profile-avatar-info-email"><Ltr>/{effectiveSlug || 'slug'}</Ltr></p>
           <p className="account-profile-avatar-info-hint">
             {t('logo.hint')}
           </p>
@@ -400,7 +401,7 @@ export default function OrgCreateWorkspacePage() {
               {tc('description')}
             </label>
             <span className="account-profile-bio-count">
-              {description.length} / {DESCRIPTION_MAX_LENGTH}
+              <Ltr>{description.length} / {DESCRIPTION_MAX_LENGTH}</Ltr>
             </span>
           </div>
           <textarea

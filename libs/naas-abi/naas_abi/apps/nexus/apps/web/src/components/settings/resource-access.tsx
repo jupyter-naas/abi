@@ -249,7 +249,9 @@ export function ResourceAccessEditor({
   const selectedRows = () => rows.filter((row) => selection.selected.has(row.id));
   /** The selected rows an action fits (a graph read through "every graph" or owned: none). */
   const fitting = (id: string) =>
-    kind === 'ontologies' ? selectedRows() : selectedRows().filter((row) => graphLevelFits(row, id as GraphLevel, policy));
+    kind === 'ontologies'
+      ? selectedRows().filter((row) => !row.platform)
+      : selectedRows().filter((row) => graphLevelFits(row, id as GraphLevel, policy));
   const applyBulk = async (id: string) => {
     const picked = fitting(id);
     if (kind === 'ontologies') {
@@ -416,7 +418,7 @@ export function ResourceAccessEditor({
                         <SelectRowCell selection={selection} rowKey={item.id} label={item.name} disabled={saving} />
                         <td>
                           <p className="break-words font-medium">{item.name}</p>
-                          <p className="break-words text-xs text-muted-foreground">{item.description}</p>
+                          <p dir="auto" className="break-words text-xs text-muted-foreground own-direction">{item.description}</p>
                           {item.organizationShared && (
                             <p className="text-xs text-muted-foreground" data-organization-shared="">
                               {t('organizationShared')}
@@ -427,13 +429,18 @@ export function ResourceAccessEditor({
                               {t('unavailableNote')}
                             </p>
                           )}
+                          {item.platform && (
+                            <p className="text-xs text-muted-foreground" data-platform-ontology="">
+                              {text(msg('settings.workspace.ontologies.notes.platform'))}
+                            </p>
+                          )}
                         </td>
                         {kind === 'ontologies' ? (
                           <td>
                             <Checkbox
                               aria-label={t('enableItem', { name: item.name })}
                               checked={item.enabled}
-                              disabled={saving}
+                              disabled={saving || !!item.platform}
                               onCheckedChange={(checked) => toggleOntology(item.id, checked)}
                             />
                           </td>

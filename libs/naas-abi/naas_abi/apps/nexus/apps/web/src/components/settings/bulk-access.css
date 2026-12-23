@@ -3,8 +3,7 @@
 .org-settings-users-table th.settings-select-cell,
 .org-settings-users-table td.settings-select-cell {
   width: 40px;
-  padding-left: 8px;
-  padding-right: 8px;
+  padding-inline: 8px;
   text-align: center;
   vertical-align: middle;
 }

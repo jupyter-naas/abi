@@ -383,7 +383,7 @@ export function PoliciesView({ api, can, scope, directory, nonce = 0, open, focu
   if (policies === null || held === null) return <p className="access-empty">{tc('loading')}</p>;
 
   const nameCell = (policy: PolicyView, depth: number) => (
-    <span className="access-policy-tree" style={{ paddingLeft: `${depth * 1.25}rem` }}>
+    <span className="access-policy-tree" style={{ paddingInlineStart: `${depth * 1.25}rem` }}>
       {depth > 0 && <CornerDownRight size={12} className="access-policy-tree-mark" aria-label={t('subPolicy')} />}
       <NameCell
         name={policy.name}

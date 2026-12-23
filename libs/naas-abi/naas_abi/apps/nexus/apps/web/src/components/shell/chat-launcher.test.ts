@@ -95,7 +95,7 @@ describe('ChatLauncher corner', () => {
 
     await mounted.unmount();
     const drawer = document.createElement('section');
-    drawer.setAttribute('data-shell-drawer', 'right');
+    drawer.setAttribute('data-shell-drawer', 'end');
     const link = document.createElement('a');
     drawer.append(link);
     under(link);

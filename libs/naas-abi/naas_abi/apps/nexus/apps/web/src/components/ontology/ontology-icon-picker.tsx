@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, Loader2, Search, X } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { ontologyTopicIcon, type OntologyTopicSubject } from '@/lib/ontology-topic-icon';
-import { cachedIconPaths, iconLabel, iconTarget, iconTargetKey, ICON_PREFIX, loadIconCatalog, loadIconPaths, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
+import { cachedIconPaths, iconLabel, iconTarget, iconTargetKey, ICON_PREFIX, loadIconCatalog, loadIconPaths, moveInIconGrid, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
+import { isRtlElement } from '@/i18n/bidi';
 import { OntologyTopicIcon } from './ontology-topic-icon';
 import './ontology-icon-picker.css';
 
@@ -52,7 +53,7 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
 
   useLayoutEffect(() => {
     if (!open) return;
-    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight })); };
+    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, isRtlElement(trigger.current))); };
     update(); window.addEventListener('resize', update); window.addEventListener('scroll', update, true);
     return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
   }, [open]);
@@ -77,14 +78,6 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
     } catch (failure) { setError(failure instanceof Error ? failure.message : t('saveFailed')); }
     finally { setSaving(false); }
   }
-  function moveInGrid(event: KeyboardEvent<HTMLDivElement>) {
-    const buttons = Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []);
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (index < 0) return;
-    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault(); event.stopPropagation(); buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
-  }
   const disabled = ready && !store.error && !store.canEdit;
   return <div className={`ontology-icon-control ${className}`}>
     <Dialog.Root open={open} onOpenChange={value => {
@@ -106,7 +99,7 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
           {store.error && <p role="alert">{store.error} <button type="button" onClick={() => void store.load(workspaceId, true)}>{tc('retry')}</button></p>}
           {error && <p role="alert">{error}</p>}
           {assetError && <p role="alert">{t('iconsFailed')} <button type="button" onClick={() => setRetry(value => value + 1)}>{tc('retry')}</button></p>}
-          <div ref={grid} className="ontology-icon-picker-grid" aria-label={t('choices')} onKeyDown={moveInGrid}>
+          <div ref={grid} className="ontology-icon-picker-grid" aria-label={t('choices')} onKeyDown={moveInIconGrid}>
             {names.map(name => { const paths = cachedIconPaths(name); return <button key={name} type="button" aria-label={iconLabel(name)} title={iconLabel(name)} aria-pressed={name === chosen}
               disabled={saving || !ready || !store.canEdit || !!store.error || !paths} onClick={() => void save(name)}>
               {paths ? <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{paths.map((path, index) => <path key={index} d={path} />)}</svg> : <span className="ontology-icon-picker-placeholder" />}

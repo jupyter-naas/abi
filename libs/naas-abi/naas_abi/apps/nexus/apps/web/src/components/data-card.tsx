@@ -56,15 +56,15 @@ export function DataCard({
         ) : null}
         {subtitle ? (
           <span className="data-card-heading">
-            <span className="data-card-title" title={titleHint}>
+            <span dir="auto" className="data-card-title own-direction" title={titleHint}>
               {title}
             </span>
-            <span className="data-card-id" title={typeof subtitle === 'string' ? subtitle : undefined}>
+            <span dir="auto" className="data-card-id own-direction" title={typeof subtitle === 'string' ? subtitle : undefined}>
               {subtitle}
             </span>
           </span>
         ) : (
-          <span className="data-card-title" title={titleHint}>
+          <span dir="auto" className="data-card-title own-direction" title={titleHint}>
             {title}
           </span>
         )}

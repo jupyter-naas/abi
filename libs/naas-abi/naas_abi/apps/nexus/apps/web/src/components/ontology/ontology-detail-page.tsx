@@ -236,11 +236,11 @@ export function OntologyDetailPage({
     <div className="ontology-page-heading">
       <div className="ontology-page-heading-top">
         <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
-        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
+        <h2 dir="auto" className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground own-direction">{tile.name}</h2>
         {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
         {tab === 'details' && editor ? <OntologySaveButton editor={editor} /> : null}
       </div>
-      <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
+      <p dir="auto" className="ontology-page-heading-description own-direction">{tile.description || tile.moduleName}</p>
     </div>
   );
 

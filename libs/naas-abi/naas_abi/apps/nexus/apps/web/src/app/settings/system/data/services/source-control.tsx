@@ -104,7 +104,7 @@ export const sourceControlView: ServiceView = {
         layout: 'cards',
         card: (entry) =>
           entry.attributes.description ? (
-            <p className="data-scm-description">{entry.attributes.description}</p>
+            <p dir="auto" className="data-scm-description own-direction">{entry.attributes.description}</p>
           ) : (
             <p className="data-scm-description data-muted">
               <Say text={dm('services.sourceControl.noDescription')} />

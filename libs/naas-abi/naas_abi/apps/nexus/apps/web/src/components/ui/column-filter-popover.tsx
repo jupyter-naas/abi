@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2, Plus, Search, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isRtlElement } from '@/i18n/bidi'
 import { cn } from '@/lib/utils'
 import {
   LIST_OPERATORS,
@@ -16,13 +17,25 @@ import type { Datatype, FacetBucket, FilterValue, Operator } from '@/lib/graph-q
 
 const FACET_DEBOUNCE_MS = 250
 
+/** Where a column's filter opens: under its trigger, in screen coordinates (the popover is portalled). */
+export interface FilterAnchor {
+  left: number
+  top: number
+  /** The trigger's right edge, which the popover lines up with in a right-to-left page (#2241). */
+  right: number
+}
+
+export function filterAnchor(trigger: Element): FilterAnchor {
+  const { left, right, bottom } = trigger.getBoundingClientRect()
+  return { left, right, top: bottom + 4 }
+}
+
 export interface ColumnFilterPopoverProps {
   columnId: string
   label: string
   datatype: Datatype
   facetable: boolean
-  /** Viewport coordinates of the trigger (the popover is portalled to escape table clipping). */
-  anchor: { left: number; top: number }
+  anchor: FilterAnchor
   state: ColumnFilterState | undefined
   onChange: (state: ColumnFilterState) => void
   onClear: () => void
@@ -120,8 +133,10 @@ export function ColumnFilterPopover({
   const setCombinator = (cb: 'and' | 'or') => onChange({ ...state, combinator: cb })
 
   if (typeof document === 'undefined') return null
-  // Clamp into the viewport so the popover (and its condition input) is never off-screen.
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - POPOVER_WIDTH - 8))
+  // From the trigger's start (its right edge right to left), clamped into the viewport so the
+  // popover (and its condition input) is never off-screen.
+  const start = isRtlElement(document.documentElement) ? anchor.right - POPOVER_WIDTH : anchor.left
+  const left = Math.max(8, Math.min(start, window.innerWidth - POPOVER_WIDTH - 8))
   const maxHeight = Math.max(200, window.innerHeight - anchor.top - 16)
 
   return createPortal(
@@ -132,7 +147,7 @@ export function ColumnFilterPopover({
       className="z-50 flex flex-col overflow-y-auto border bg-background text-foreground shadow-lg"
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="truncate text-xs font-semibold" title={label}>
+        <span dir="auto" className="truncate text-xs font-semibold own-direction" title={label}>
           {label}
         </span>
         {!isBlank(state) && (
@@ -152,14 +167,14 @@ export function ColumnFilterPopover({
             <div className="relative">
               <Search
                 size={12}
-                className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={tc('searchValues')}
                 data-testid={`column-filter-search-${columnId}`}
-                className="w-full border bg-background py-1 pl-7 pr-2 text-xs outline-none focus:ring-1 focus:ring-primary"
+                className="w-full border bg-background py-1 pe-2 ps-7 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
           </div>

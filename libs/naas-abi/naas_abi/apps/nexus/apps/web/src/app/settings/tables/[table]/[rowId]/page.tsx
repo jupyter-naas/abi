@@ -8,6 +8,7 @@ import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { AlertCircle, ArrowLeft, ShieldCheck, ShieldOff } from 'lucide-react';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useConfirm } from '@/components/ui/dialogs';
+import { cn } from '@/lib/utils';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { cellText, NULL_LABEL, REDACTED_LABEL, type CellValue } from '../../../lib/table-cells';
 import { platformTablePath } from '../../../lib/tables';
@@ -204,7 +205,7 @@ export default function PlatformTableRowPage() {
                           <span className="platform-schema-tag">{tTables('schema.primary')}</span>
                         )}
                       </th>
-                      <td className={className}>{cell}</td>
+                      <td dir="ltr" className={cn('own-direction', className)}>{cell}</td>
                     </tr>
                   );
                 })}

@@ -122,7 +122,7 @@ export function SidebarNewItem({
         <div
           role="menu"
           aria-label={menuLabel}
-          className="absolute left-0 top-full z-[300] mt-1 min-w-[13rem] rounded-md border border-border bg-card py-1 shadow-lg"
+          className="absolute start-0 top-full z-[300] mt-1 min-w-[13rem] rounded-md border border-border bg-card py-1 shadow-lg"
         >
           {(menuOptions ?? []).length === 0 ? (
             <p className="px-3 py-1.5 text-xs text-muted-foreground">{menuEmptyLabel}</p>
@@ -151,7 +151,7 @@ export function SidebarNewItem({
                     onMenuOpenChange?.(false);
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors',
+                    'flex w-full items-center gap-2 px-3 py-1.5 text-start text-xs transition-colors',
                     option.disabled
                       ? 'cursor-not-allowed text-muted-foreground/50'
                       : 'hover:bg-muted',

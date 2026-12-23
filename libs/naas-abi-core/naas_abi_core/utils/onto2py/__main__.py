@@ -2,11 +2,16 @@
 Main entry point for running onto2py as a module.
 
 Usage: python -m onto2py <ttl_file> [<output_file>]
+       python -m onto2py --check <ttl_file>...
        python -m onto2py --check-process-connectivity <ttl_file>...
        python -m onto2py --module <module_dir>... [--force]
 
 If <output_file> is omitted, the .py file is written next to the .ttl file
 (same directory and base name, with a .py extension).
+
+``--check`` writes nothing: it lists every given TTL whose generated .py is stale
+(the TTL, an ontology it imports, or the generator changed since it was generated)
+or missing, and exits 1 if there is one.
 
 ``--check-process-connectivity`` writes nothing: it lists every continuant a file
 declares that no process is tied to, and exits 1 if there is one.
@@ -20,7 +25,22 @@ import sys
 from pathlib import Path
 
 from .module_codegen import onto2py_module
-from .onto2py import check_continuants_connected_to_process, onto2py
+from .onto2py import check_continuants_connected_to_process, is_stale, onto2py
+
+
+def check_generated(ttl_files: list[str]) -> int:
+    failed = False
+    for ttl_file in ttl_files:
+        py_file = Path(ttl_file).with_suffix(".py")
+        if is_stale(ttl_file):
+            failed = True
+            print(
+                f"❌ {py_file} is stale: regenerate it with "
+                f"`uv run python -m naas_abi_core.utils.onto2py {ttl_file}`"
+            )
+        else:
+            print(f"✅ {py_file} is up to date")
+    return int(failed)
 
 
 def check_process_connectivity(ttl_files: list[str]) -> int:
@@ -59,6 +79,12 @@ def main():
     if len(sys.argv) < 2:
         print("Usage: python -m onto2py <ttl_file> [<output_file>]")
         sys.exit(1)
+
+    if sys.argv[1] == "--check":
+        if len(sys.argv) < 3:
+            print("Usage: python -m onto2py --check <ttl_file>...")
+            sys.exit(1)
+        sys.exit(check_generated(sys.argv[2:]))
 
     if sys.argv[1] == "--check-process-connectivity":
         if len(sys.argv) < 3:
