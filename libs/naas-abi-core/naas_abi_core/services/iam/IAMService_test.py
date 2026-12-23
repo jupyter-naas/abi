@@ -1487,14 +1487,23 @@ def test_a_connection_with_an_unknown_key_is_refused(h, iam):
         iam.connection_permissions(account.id, "nokey")
 
 
-def test_a_manifest_naming_a_platform_topic_is_refused(h):
+@pytest.mark.parametrize("topic", ["abi.iam.v1", "nexus.coordination"])
+def test_a_manifest_naming_a_platform_topic_is_refused(h, topic):
     account = _module(h)
-    wide = document(statement("Allow", ["bus:*"], ["abi:bus:topic/abi.iam.v1"]))
+    wide = document(statement("Allow", ["bus:*"], [f"abi:bus:topic/{topic}"]))
     with pytest.raises(PolicyValidationError, match="reserved for the platform"):
         _submit(h, account, wide)
     _submit(h, account)
     with pytest.raises(PolicyValidationError, match="reserved for the platform"):
         h.admin("approve_manifest", account.id, document=wide)
+
+
+def test_a_manifest_naming_a_topic_wildcard_is_refused(h):
+    """``nexus.>`` would be every topic under the Nexus API's root."""
+    account = _module(h)
+    wide = document(statement("Allow", ["bus:*"], ["abi:bus:topic/nexus.>"]))
+    with pytest.raises(PolicyValidationError, match="wildcard"):
+        _submit(h, account, wide)
 
 
 def _topic(topic: str):

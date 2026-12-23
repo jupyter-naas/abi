@@ -14,6 +14,7 @@ as the ``engine`` account (``Engine.__api_services``).
   When it declares the key-value service, the broker lets it call that service: the
   broker grants at the operation level and a key travels in the request body. The
   service refuses it the slot keys, its default grant being its own keys.
+* No manifest may ask for a topic under ``nexus`` (``broker.RESERVED_TOPIC_ROOTS``).
 * The API processes broadcast to one another and take, renew and give back slots,
   through a real broker with the deployed authorization, IAM deciding on the
   serving side.
@@ -56,6 +57,7 @@ from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStor
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.kernel_catalogs import kernel_catalogs
+from naas_abi_core.services.iam.policy import PolicyValidationError
 from naas_abi_core.services.iam.tests.data_service_contract import EventLoopThread
 from naas_abi_core.services.keyvalue.adapters.secondary.PythonAdapter import PythonAdapter
 from naas_abi_core.services.keyvalue.iam_catalog import CATALOG as KV_CATALOG
@@ -180,6 +182,14 @@ def test_a_module_reaches_no_coordination_subject(services, topic) -> None:
     # Nor the topic's queue stream, which the bus would make for it.
     stream = broker.bus_stream(TOPIC)
     assert not [p for p in permissions.publish if stream in p]
+
+
+@pytest.mark.parametrize("topic", [TOPIC, "nexus", "nexus.>"])
+def test_a_module_may_not_ask_for_a_topic_under_the_nexus_root(topic) -> None:
+    """``nexus`` is a reserved root: no admin can approve a module onto it."""
+    iam = _iam()
+    with pytest.raises(PolicyValidationError):
+        _module(iam, SERVICES, topic=topic)
 
 
 def test_a_module_reaches_the_key_value_service_but_not_the_slot_keys() -> None:
