@@ -198,7 +198,7 @@ function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZo
         )}
       </div>
       {steps.length > 0 && <ChatStepsList steps={steps} alignEnd={isUser} />}
-      <div className={bubble}>{message.content || <span className="opacity-50">{t('empty')}</span>}</div>
+      <div className={bubble} dir="auto">{message.content || <span className="opacity-50">{t('empty')}</span>}</div>
       {hasFeedbackDetails && (
         <div className="max-w-[85%] space-y-1 border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-foreground">
           {typeof feedbackType === 'string' && feedbackType && (
@@ -216,7 +216,7 @@ function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZo
           {typeof feedbackDetail === 'string' && feedbackDetail && (
             <div className="whitespace-pre-wrap">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">{t('detail')}</span>{' '}
-              {feedbackDetail}
+              <bdi>{feedbackDetail}</bdi>
             </div>
           )}
         </div>
@@ -247,14 +247,14 @@ function ChatStepsList({ steps, alignEnd }: { steps: ChatMessageStep[]; alignEnd
               </span>
             </div>
             {s.input && (
-              <pre className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+              <pre dir="ltr" className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
                 <span className="font-semibold uppercase tracking-wide">input</span>
                 {'\n'}
                 {s.input}
               </pre>
             )}
             {s.output && (
-              <pre className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+              <pre dir="ltr" className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
                 <span className="font-semibold uppercase tracking-wide">output</span>
                 {'\n'}
                 {s.output}

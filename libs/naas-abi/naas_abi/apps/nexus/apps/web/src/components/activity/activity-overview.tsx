@@ -197,8 +197,8 @@ export function ActivityTimeline({
         ))}
       </div>
       <div className="activity-timeline-axis" dir="ltr">
-        <span>{absoluteTime(summary.since, timeZone)}</span>
-        <span>{absoluteTime(summary.until, timeZone)}</span>
+        <span dir="auto">{absoluteTime(summary.since, timeZone)}</span>
+        <span dir="auto">{absoluteTime(summary.until, timeZone)}</span>
       </div>
       {services.length > 0 ? (
         <ul className="activity-legend" aria-label={legend ?? t('legend')}>

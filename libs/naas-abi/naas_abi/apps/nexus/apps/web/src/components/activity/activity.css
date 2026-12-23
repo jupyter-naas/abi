@@ -206,6 +206,22 @@
   cursor: pointer;
 }
 
+/* A request: its method, then its path. */
+.activity-list-request {
+  display: flex;
+  align-items: baseline;
+  gap: 0.28em;
+}
+
+/* A path reads left to right in every language (#2241, D3) and shows its beginning when cut. */
+.activity-path {
+  min-width: 0;
+  overflow: hidden;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+  text-overflow: ellipsis;
+}
+
 .activity-list-name:hover {
   text-decoration: underline;
 }

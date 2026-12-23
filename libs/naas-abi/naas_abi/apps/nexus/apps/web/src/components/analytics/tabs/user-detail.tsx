@@ -1,6 +1,8 @@
 'use client';
 
 import { useFormatter, useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
+import { ltrText } from '@/i18n/bidi';
 import { useText } from '@/i18n/message';
 import { useState } from 'react';
 import { Activity, Clock, Eye, FileText, Layers, Repeat } from 'lucide-react';
@@ -99,7 +101,7 @@ export function UserDetailTab({
               items={data.pages.map((p) => ({
                 key: p.page_path,
                 label: p.page_title,
-                sublabel: p.page_path,
+                sublabel: ltrText(p.page_path),
                 value: p.views,
               }))}
               valueLabel={(v) => tCommon('viewCount', { count: v })}
@@ -171,7 +173,7 @@ export function UserDetailTab({
                                 <li key={e.event_id} className="flex items-center gap-3 px-5 py-1.5 text-xs">
                                   <EventIcon name={e.event_name} size={11} />
                                   <span className="font-medium text-foreground">{formatEventName(e.event_name)}</span>
-                                  {e.page_path && <span className="truncate text-muted-foreground">{e.page_path}</span>}
+                                  {e.page_path && <span dir="ltr" className="truncate text-muted-foreground">{e.page_path}</span>}
                                   <span className="ms-auto text-muted-foreground">{formatTime(format, e.timestamp, timeZone)}</span>
                                 </li>
                               ))
@@ -195,7 +197,7 @@ export function UserDetailTab({
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">{formatEventName(e.event_name)}</div>
                 <div className="text-xs text-muted-foreground">
-                  {e.page_path ?? ''} {workspaces && e.workspace_name ? `· ${e.workspace_name}` : ''}
+                  <Ltr>{e.page_path ?? ''}</Ltr> {workspaces && e.workspace_name ? `· ${e.workspace_name}` : ''}
                 </div>
               </div>
               <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(format, e.timestamp, timeZone)}</span>

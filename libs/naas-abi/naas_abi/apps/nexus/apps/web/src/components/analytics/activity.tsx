@@ -230,7 +230,7 @@ export function ActivityFeedList({
                 {event.outcome !== 'success' && (
                   <span className="text-xs font-medium text-destructive">{t(`outcomes.${event.outcome}`)}</span>
                 )}
-                {event.page_path && <span className="break-all text-xs text-muted-foreground">{event.page_path}</span>}
+                {event.page_path && <span dir="ltr" className="break-all text-xs text-muted-foreground">{event.page_path}</span>}
               </div>
               <div className="mt-0.5 truncate text-xs text-muted-foreground">{details.join(' · ')}</div>
             </div>
