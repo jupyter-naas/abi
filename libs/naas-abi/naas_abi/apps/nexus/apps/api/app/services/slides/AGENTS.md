@@ -14,7 +14,7 @@ and #2208. Decision:
 
 | File | Role |
 |---|---|
-| `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit (on `base`: `DeckConflictError`), `read_document` / `read_document_at` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
+| `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit (on `base`: a conditional commit of source control, `DeckConflictError`, also across API replicas), `read_document` / `read_document_at` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
 | `workspace.py` | `SlidesWorkspace`: **the one write path** (`save`: agenda in step, schema, structure, render, one commit on `base`; `apply` an operation; `create` checked, one commit; `publish`, `rename`), reads (`document`, `outline`, `layouts`, `layout_brief`, `render_html`: `deck.html` derived on every read), `DeckRejected` (the report) |
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck), `open_workspace` (the routes' `SlidesWorkspace`), `LoopBridge` (a coroutine on the API's loop from a worker thread), `picture_loader` |
 | `agent.py` | `AgentSlides`, `bind_agent_slides`: the Slides tools' session, bound by the chat stream for the signed-in user (IAM checked per operation, the loop reached through `LoopBridge`). `WorkspaceDeckExporter`, `register_deck_exporter`: the export port (`slides/export_port.py`) on `deck_export_service`, registered at the API's start (`ExportProject`, then the export as the user) |
@@ -150,7 +150,9 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/slides \
 disk: the repository made on the first deck and closed to another workspace, history,
 diff (files and slides) and version per deck, two saves on one base (the second 409), no
 route taking raw HTML, publish, legacy decks read-only, an export kept in the drive, no
-Coder runtime, no source control call in the routes. `agent_test.py`: the agent's tools
+Coder runtime, no source control call in the routes. `workspace_test.py`: two replica
+processes on one local git repository, no lock in common, saving on one base inside the
+commit at once: one lands, the other gets the 409. `agent_test.py`: the agent's tools
 through the chat binding, as the user (a viewer's writes refused), and `export_deck` on
 the registered port (the file under `operations/slides/<deck>/`, a viewer refused,
 `ExportUnavailable` without it). `decks_test.py`: `deck.json` as an opaque document,

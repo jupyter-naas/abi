@@ -25,6 +25,10 @@ their own issues. ADR: `docs/adr/20261222_workspace_code_repo_projects.md`.
 - **Nexus writes as itself.** The adapter runs every call as `api` after the route
   authorized the user for the project (the feature's IAM actions); commits carry the
   user as author. Users get no repository-wide grant.
+- **A commit on a base is conditional.** `commit(..., base=<head read>)` passes it to source
+  control as `expected_head`: the head is compared and the commit made atomically, across API
+  processes and replicas, and a moved branch is `ProjectConflictError(base, current)` with
+  nothing committed. No lock in Nexus. Without `base`, the commit lands on whatever the head is.
 - **A project is its branch and its directory.** `list_projects(workspace_id)` lists the
   branches under the feature's prefix (`branch_prefix(workspace_id)`); a diff reports only
   files under `key.root` (or `key.meta_path`), whatever commits the caller names;
