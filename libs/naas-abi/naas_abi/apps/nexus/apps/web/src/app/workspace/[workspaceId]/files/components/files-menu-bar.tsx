@@ -6,6 +6,7 @@ import {
 } from '@/lib/ontology-spacing';
 import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 import { useNavText } from '@/components/shell/nav-registry';
 
 export type FilesViewMode = 'list' | 'grid';
@@ -112,11 +113,12 @@ export function FilesMenuBar({
       onSelect: () => onShowSystemFilesChange(!showSystemFiles),
     },
   ];
+  const viewMenu = useWithShellViewItems(viewItems);
 
   return (
     <MenuBar label={t('menus')} title={nav.label('files')} testId="files-menu-bar">
       <Menu label={tc('file')} testId="files-menu-file" itemTestIdPrefix="files-menuitem-" items={fileItems} />
-      <Menu label={t('view')} testId="files-menu-view" itemTestIdPrefix="files-menuitem-" items={viewItems} />
+      <Menu label={t('view')} testId="files-menu-view" itemTestIdPrefix="files-menuitem-" items={viewMenu} />
     </MenuBar>
   );
 }

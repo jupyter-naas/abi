@@ -1,5 +1,10 @@
 [
   {
+    "text": "Language",
+    "file": "src/components/settings/language-field-card.tsx",
+    "reason": "The Language field is named in English beside its translation, in every language: whoever chose one they do not read finds the way back."
+  },
+  {
     "text": "url( )",
     "reason": "A CSS background-image value built from the branding's image URL, not words."
   },

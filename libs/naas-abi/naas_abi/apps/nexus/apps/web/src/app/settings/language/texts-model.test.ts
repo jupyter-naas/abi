@@ -23,7 +23,7 @@ import {
 const languages = [
   { code: 'en', name: 'English' },
   { code: 'fr', name: 'Français' },
-  { code: 'de', name: 'Deutsch' },
+  { code: 'it', name: 'Italiano' },
 ];
 const catalogs = {
   en: new Map([
@@ -62,17 +62,17 @@ describe('the texts of Nexus, one row each (#2193)', () => {
 
   it('shows the saved text, else the catalog’s, else the English as it is edited', () => {
     expect(save.cells.fr).toEqual({ original: 'Enregistrer', saved: 'Garder' });
-    expect(save.cells.de).toEqual({ original: null, saved: null });
+    expect(save.cells.it).toEqual({ original: null, saved: null });
     expect(fallbackText(save, 'fr')).toBe('Enregistrer');
-    expect(fallbackText(save, 'de')).toBe('Keep');
-    expect(fallbackText(theme, 'de')).toBe('Theme');
+    expect(fallbackText(save, 'it')).toBe('Keep');
+    expect(fallbackText(theme, 'it')).toBe('Theme');
   });
 });
 
 describe('an edit', () => {
   it('is saved over the catalog’s text', () => {
     expect(changeOf(theme, 'fr', ' Style ')).toEqual({ language: 'fr', key: theme.key, text: 'Style' });
-    expect(changeOf(theme, 'de', 'Design')).toEqual({ language: 'de', key: theme.key, text: 'Design' });
+    expect(changeOf(theme, 'it', 'Design')).toEqual({ language: 'it', key: theme.key, text: 'Design' });
   });
 
   it('cleared, or typed back to the catalog’s, forgets what was saved', () => {
@@ -85,26 +85,26 @@ describe('an edit', () => {
     expect(changeOf(save, 'fr', 'Garder')).toBeNull();
     expect(changeOf(theme, 'fr', 'Thème')).toBeNull();
     expect(changeOf(theme, 'fr', '')).toBeNull();
-    expect(changeOf(theme, 'de', ' ')).toBeNull();
+    expect(changeOf(theme, 'it', ' ')).toBeNull();
   });
 
   it('must keep the variables and forms of the English', () => {
     expect(textProblems(count, 'fr', 'Messages')).toEqual([{ code: 'variable-missing', name: 'count' }]);
-    expect(textProblems(count, 'de', '{count, plural, one {# Nachricht} other {# Nachrichten}}')).toEqual([]);
-    expect(textProblems(count, 'de', '')).toEqual([]);
+    expect(textProblems(count, 'it', '{count, plural, one {# Nachricht} other {# Nachrichten}}')).toEqual([]);
+    expect(textProblems(count, 'it', '')).toEqual([]);
   });
 
   it('counts among the changes, and among those to fix when it does not', () => {
     const edits = {
       [editId('fr', theme.key)]: 'Style',
-      [editId('de', count.key)]: 'Nachrichten',
-      [editId('de', theme.key)]: '',
-      'de:gone.key': 'x',
+      [editId('it', count.key)]: 'Nachrichten',
+      [editId('it', theme.key)]: '',
+      'it:gone.key': 'x',
     };
     const pending = pendingChanges(new Map(rows.map((row) => [row.key, row])), edits);
     expect(pending.changes.map((change) => editId(change.language, change.key))).toEqual([
       editId('fr', theme.key),
-      editId('de', count.key),
+      editId('it', count.key),
     ]);
     expect(pending.invalid).toBe(1);
   });
@@ -114,14 +114,14 @@ describe('the filters', () => {
   it('know where a text of a language stands, as it is saved', () => {
     expect(textStatus(save, 'fr')).toBe('edited');
     expect(textStatus(theme, 'fr')).toBe('original');
-    expect(textStatus(theme, 'de')).toBe('missing');
+    expect(textStatus(theme, 'it')).toBe('missing');
     // Nothing to translate: the English is empty.
-    expect(textStatus(empty, 'de')).toBeNull();
-    expect([ownText(save, 'fr'), ownText(theme, 'fr'), ownText(theme, 'de')]).toEqual(['Garder', 'Thème', '']);
+    expect(textStatus(empty, 'it')).toBeNull();
+    expect([ownText(save, 'fr'), ownText(theme, 'fr'), ownText(theme, 'it')]).toEqual(['Garder', 'Thème', '']);
   });
 
   it('are in the address, so the reload after a save finds them', () => {
-    const filters = { de: { selected: ['Not translated'] }, text: { conditions: [{ operator: 'contains' as const, value: 'nav' }] } };
+    const filters = { it: { selected: ['Not translated'] }, text: { conditions: [{ operator: 'contains' as const, value: 'nav' }] } };
     const query = tableQuery('a b', { ...filters, fr: { selected: [] } });
     expect(readTableQuery(new URLSearchParams(query))).toEqual({ search: 'a b', filters });
     expect(tableQuery(' ', {})).toBe('');
@@ -133,13 +133,13 @@ describe('the filters', () => {
 
 describe('a new language', () => {
   it('has its code written the usual way, and its own name proposed', () => {
-    expect(canonicalCode(' DE ')).toBe('de');
+    expect(canonicalCode(' IT ')).toBe('it');
     expect(canonicalCode('pt_br')).toBe('pt-BR');
     expect(canonicalCode('not a code')).toBeNull();
     expect(canonicalCode('')).toBeNull();
     expect(isLanguageCode(canonicalCode('zh-hant'))).toBe(true);
-    expect(ownName('de')).toBe('Deutsch');
-    expect(ownName('es')).toBe('Español');
+    expect(ownName('it')).toBe('Italiano');
+    expect(ownName('pl')).toBe('Polski');
     expect(ownName('zz')).toBe('');
   });
 });

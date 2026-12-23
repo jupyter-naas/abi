@@ -121,6 +121,62 @@
 
 <!-- version list -->
 
+## v8.27.0 (2026-12-23)
+
+### Features
+
+- **nexus**: The Language field says "Language" in English too, whatever the page's language
+  ([`f4cd837`](https://github.com/jupyter-naas/abi/commit/f4cd83758bc62791cd0dfcc63e2ab5478e22159e))
+
+
+## v8.26.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: A neutral name for the China and Taiwan news region in Chinese
+  ([#2223](https://github.com/jupyter-naas/abi/pull/2223),
+  [`1a37280`](https://github.com/jupyter-naas/abi/commit/1a37280461537d11645a9b3ab2635de5ffd7bc20))
+
+- **nexus**: Scripts Inter does not hold take the system's sans-serif, not a serif
+  ([#2224](https://github.com/jupyter-naas/abi/pull/2224),
+  [`2978369`](https://github.com/jupyter-naas/abi/commit/2978369821d47e65e58bc93a4edd36dc5053bfb8))
+
+- **nexus**: The event log knows the platform's colors and an organization's offer of graphs and
+  ontologies
+  ([`31b16fe`](https://github.com/jupyter-naas/abi/commit/31b16fead523383f388e7fca86e48d2164b37e78))
+
+### Features
+
+- **nexus**: A pull request never touches the languages that may lag
+  ([`0a41d83`](https://github.com/jupyter-naas/abi/commit/0a41d833467bdc57ceae9f789e4dc4bc423de1ce))
+
+- **nexus**: Spanish, German, Dutch, Chinese, Russian, Japanese, Korean and Hindi (#2220 to #2227)
+  ([`882c6f8`](https://github.com/jupyter-naas/abi/commit/882c6f859e038d528b8e18090305c038757df254))
+
+- **nexus**: The English stays in view beside the key when the languages scroll
+  ([`5b40736`](https://github.com/jupyter-naas/abi/commit/5b4073684e7bc2357eeae9fd27ddf61fcc6b9b88))
+
+### Testing
+
+- **nexus**: The Language page's tests wait for the catalogs, not a number of turns
+  ([`84256d0`](https://github.com/jupyter-naas/abi/commit/84256d050759aa12dbc0a978d5f016f7266c9374))
+
+
+## v8.25.0 (2026-12-23)
+
+### Features
+
+- **nexus**: View menu to show or hide the floating chat and Add widgets buttons
+  ([#2232](https://github.com/jupyter-naas/abi/pull/2232),
+  [`81f3e2d`](https://github.com/jupyter-naas/abi/commit/81f3e2d7c264493443a98d3d88651dee38a366e2))
+
+### Refactoring
+
+- **nexus**: Simplify the View menu and the corner buttons
+  ([#2232](https://github.com/jupyter-naas/abi/pull/2232),
+  [`ebb67e7`](https://github.com/jupyter-naas/abi/commit/ebb67e736ee1ef9bbb9337071988296670a12489))
+
+
 ## v8.24.0 (2026-12-23)
 
 ### Features

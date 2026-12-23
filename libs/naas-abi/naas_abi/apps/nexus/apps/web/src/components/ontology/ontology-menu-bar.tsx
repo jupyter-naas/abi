@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { ontologyMenuRoute } from '@/lib/ontology-page';
 import { ONTOLOGY_SPACING, ontologySpacing, ontologySpacingRoute } from '@/lib/ontology-spacing';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 import { termMenuState } from '@/lib/ontology-create';
 import { NewTermDialog, type NewTermKind } from './new-term-dialog';
 import { useOntologyMeta } from './use-ontology-inventory';
@@ -113,6 +114,7 @@ export function OntologyMenuBar() {
     { id: 'sep-refresh', kind: 'separator' },
     { id: 'refresh', label: refreshing ? tc('refreshing') : tc('refresh'), disabled: refreshing, onSelect: () => void refresh() },
   ];
+  const viewMenu = useWithShellViewItems(viewItems);
   return <MenuBar
     label={t('label')}
     title={tc('ontology')}
@@ -120,7 +122,7 @@ export function OntologyMenuBar() {
     trailing={refreshError && <span role="alert" className="ml-2 text-xs text-destructive">{refreshError}</span>}
   >
     <Menu label={tc('file')} items={fileItems} />
-    <Menu label={t('view')} items={viewItems} />
+    <Menu label={t('view')} items={viewMenu} />
     {newTerm && openPath && <NewTermDialog kind={newTerm} ontology={openPath} onClose={() => setNewTerm(null)}
       onCreated={() => { setNewTerm(null); refreshOntologies(); }} />}
   </MenuBar>;

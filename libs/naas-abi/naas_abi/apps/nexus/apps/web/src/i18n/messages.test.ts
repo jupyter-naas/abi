@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import en from '../../messages/en.json';
 import fr from '../../messages/fr.json';
+import { LOCALES } from './config';
 import { loadMessages, resetMergedCatalogs } from './messages';
+import { completeMessages, type MessageTree } from './overlay';
 import { platformLanguages, resetPlatformLanguages, type PlatformLanguage } from './platform-languages';
 
 /** The API: the languages, and the texts edited in each. */
@@ -72,23 +74,38 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
   });
 
   it('starts an added language from the English texts, those edited included', async () => {
-    languages.push(language('de', 'Deutsch', null));
-    expect(await load('de')).toEqual(en);
+    languages.push(language('it', 'Italiano', null));
+    expect(await load('it')).toEqual(en);
 
     languages[0].revision = '1-a';
     texts.en = { [THEME]: 'Look' };
-    expect(theme(await load('de'))).toBe('Look');
+    expect(theme(await load('it'))).toBe('Look');
 
     languages[2].revision = '1-a';
-    texts.de = { 'settings.platform.nav.items.general': 'Allgemein' };
-    const german = await load('de');
+    texts.it = { 'settings.platform.nav.items.general': 'Allgemein' };
+    const german = await load('it');
     expect(german.settings.platform.nav.items.general).toBe('Allgemein');
     expect(theme(german)).toBe('Look');
 
     // An English text saved since shows in the added language too.
     languages[0] = { ...languages[0], revision: '1-b' };
     texts.en = { [THEME]: 'Style' };
-    expect(theme(await load('de'))).toBe('Style');
+    expect(theme(await load('it'))).toBe('Style');
+  });
+
+  it('shows the English where a language’s file has no text, or one its message outgrew', async () => {
+    const partial = {
+      common: { save: 'Speichern' },
+      gone: { key: 'x' },
+      // Written for an English message whose variable was renamed since.
+      settings: { platform: { language: { count: '{texte} Texte' } } },
+    };
+    const complete = completeMessages(en as MessageTree, partial, 'de') as unknown as typeof en;
+    expect(complete.settings.platform.language.count).toBe(en.settings.platform.language.count);
+    expect(complete.common.save).toBe('Speichern');
+    expect(complete.common.cancel).toBe(en.common.cancel);
+    expect(theme(complete)).toBe('Theme');
+    expect('gone' in complete).toBe(false);
   });
 
   it('leaves out a text whose message an upgrade dropped or changed', async () => {
@@ -113,17 +130,17 @@ describe('the catalog of a page, with what an administrator changed (#2193)', ()
   });
 
   it('shows the file’s texts when the API fails, and keeps the languages it last gave', async () => {
-    languages.push(language('de', 'Deutsch', null));
+    languages.push(language('it', 'Italiano', null));
     await platformLanguages(null);
     down = true;
-    expect((await platformLanguages(null)).map(({ code }) => code)).toEqual(['en', 'fr', 'de']);
+    expect((await platformLanguages(null)).map(({ code }) => code)).toEqual([...LOCALES, 'it']);
     const edited = [{ ...languages[1], revision: 'never-read' }, { ...languages[2], revision: 'never-read' }];
     expect(await loadMessages('fr', edited)).toEqual(fr);
-    expect(await loadMessages('de', edited)).toEqual(en);
+    expect(await loadMessages('it', edited)).toEqual(en);
   });
 
   it('keeps the catalogs of this build and drops what is not a language', async () => {
-    languages = [language('de', 'Deutsch', null), language('../x', 'Bad', null)];
-    expect((await platformLanguages(null)).map(({ code }) => code)).toEqual(['en', 'fr', 'de']);
+    languages = [language('it', 'Italiano', null), language('../x', 'Bad', null)];
+    expect((await platformLanguages(null)).map(({ code }) => code)).toEqual([...LOCALES, 'it']);
   });
 });

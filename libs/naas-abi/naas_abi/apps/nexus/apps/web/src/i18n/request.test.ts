@@ -71,7 +71,7 @@ describe('the language of a request (#2186)', () => {
     languages['ws:ws-7'] = 'en';
     const page = await request('/auth/login', { 'nexus-language': 'en', 'nexus-last-workspace': 'ws-7' }, { 'accept-language': 'fr-CA,fr;q=0.9' });
     expect(page.locale).toBe('fr');
-    expect((await request('/auth/login', {}, { 'accept-language': 'de' })).locale).toBe('en');
+    expect((await request('/auth/login', {}, { 'accept-language': 'it' })).locale).toBe('en');
   });
 
   it('an organization’s sign-in page follows that organization', async () => {
