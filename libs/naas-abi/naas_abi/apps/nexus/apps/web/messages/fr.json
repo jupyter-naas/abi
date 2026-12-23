@@ -4952,7 +4952,7 @@
       "noTermChanged": "Aucun terme modifié.",
       "triples": "{added, plural, =0 {# triplet ajouté} =1 {# triplet ajouté} other {# triplets ajoutés}}, {removed, plural, =0 {# supprimé} =1 {# supprimé} other {# supprimés}}",
       "comparing": "Comparaison…",
-      "download": "Télécharger .ttl",
+      "download": "Télécharger cette version",
       "restore": "Restaurer cette version",
       "restoreTitle": "Restaurer la version {number} ?",
       "restoreDescription": "{name} reprend le contenu de la version {number}, enregistré comme une nouvelle version. Les versions suivantes sont conservées.",

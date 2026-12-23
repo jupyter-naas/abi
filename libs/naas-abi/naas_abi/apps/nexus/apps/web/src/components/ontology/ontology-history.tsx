@@ -180,7 +180,8 @@ function VersionDetail({
   // The version compared with: the one before by default (none before version 1).
   const before = versions.find((version) => version.number === target.number - 1)?.id ?? null;
   const [base, setBase] = useState<string | null>(null);
-  const shownBase = base ?? before;
+  // Past the versions loaded, the one before is still the server's default ('').
+  const shownBase = base ?? before ?? '';
   const [comparison, setComparison] = useState<VersionComparison | null>(null);
   const [failed, setFailed] = useState<Text | null>(null);
   const [busy, setBusy] = useState<'download' | 'restore' | null>(null);
@@ -265,11 +266,12 @@ function VersionDetail({
         <span>{t('comparedWith')}</span>
         <select
           className="ontology-history-select"
-          value={shownBase ?? ''}
-          disabled={others.length === 0}
+          value={shownBase}
+          disabled={target.number === 1}
           onChange={(event) => setBase(event.target.value || null)}
         >
-          {others.length === 0 ? <option value="">{t('nothingBefore')}</option> : null}
+          {target.number === 1 ? <option value="">{t('nothingBefore')}</option> : null}
+          {target.number > 1 && !before ? <option value="">{t('version', { number: target.number - 1 })}</option> : null}
           {others.map((version) => (
             <option key={version.id} value={version.id}>
               {t('version', { number: version.number })}

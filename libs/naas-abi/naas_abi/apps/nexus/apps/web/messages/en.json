@@ -4952,7 +4952,7 @@
       "noTermChanged": "No term changed.",
       "triples": "{added, plural, =1 {# triple added} other {# triples added}}, {removed, plural, =1 {# removed} other {# removed}}",
       "comparing": "Comparing…",
-      "download": "Download .ttl",
+      "download": "Download this version",
       "restore": "Restore this version",
       "restoreTitle": "Restore version {number}?",
       "restoreDescription": "{name} gets the content of version {number} again, saved as a new version. The later versions are kept.",
