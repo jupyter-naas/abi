@@ -109,7 +109,6 @@ function route(request: NextRequest, forwarded: { headers: Headers }) {
     url.search = request.nextUrl.search;
     return NextResponse.redirect(url);
   }
-  // A bare `/graph` opens the explorer as an HTTP redirect, not a client one while the page hydrates (#2231).
   const graphHome = graphHomeRedirect(pathname, request.nextUrl.search);
   if (graphHome) {
     return NextResponse.redirect(new URL(graphHome, request.url));

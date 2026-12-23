@@ -134,14 +134,11 @@ export default function OntologyPage() {
       : null,
   );
   // A bare /ontology reopens this tab's last Ontology route; the shell remembers each one.
-  // Written in place (`replaceState`), not with `router.replace` (#2231): a router navigation
-  // fired while the page hydrates, next to the workspace's own, at times crashed Next's Router
-  // ("Rendered more hooks than during the previous render"). Only the query changes and the page
-  // reads it on the client. Nothing is written while a navigation is in flight: Next would drop
-  // it; its landing runs this again.
+  // Written in place, not with `router.replace`, which at times crashed Next's Router on arrival
+  // (#2231); never while a navigation is in flight (lib/router-navigation.ts).
   useEffect(() => {
     const next = query ? normalizeOntologyRoute(query) : lastOntologyRoute(routeWorkspaceId);
-    const route = view !== requestedView ? viewRoute(next.toString(), view).toString() : next.toString();
+    const route = (view !== requestedView ? viewRoute(next.toString(), view) : next).toString();
     if (route === query || routerNavigationPending()) return;
     window.history.replaceState(null, '', `?${route}`);
   }, [query, requestedView, routeWorkspaceId, view]);

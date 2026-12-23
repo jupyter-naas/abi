@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { graphHomePath } from './redirect';
 
-/** src/middleware.ts redirects `/graph` before it renders (#2231); this covers a request it let through. */
+/** Fallback: src/middleware.ts redirects `/graph` first (#2231). */
 export default async function GraphPage({
   params,
   searchParams,
