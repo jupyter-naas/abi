@@ -63,6 +63,9 @@ dependencies = [
     # measurement. The browser itself is the image's (docker/images/Dockerfile) or
     # `playwright install chromium`.
     "playwright>=1.49,<2",
+    # Writes a Slides deck's native PPTX: the master, its layouts and placeholders, the
+    # slides filled by idx (docs/adr/20261223_nexus_slides_exports.md).
+    "python-pptx>=1.0.2,<2",
     # The plural forms and the codes of the world's languages (CLDR, as the browser's
     # Intl): what a translated text of the web app is checked with (Nexus /api/languages).
     "babel>=2.12",
@@ -98,6 +101,7 @@ naas_abi = [
     "apps/nexus/slides/generated/*",
     "apps/nexus/slides/elements/*",
     "apps/nexus/slides/themes_fixtures/*",
+    "apps/nexus/slides/export/base.pptx",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",
 ]
