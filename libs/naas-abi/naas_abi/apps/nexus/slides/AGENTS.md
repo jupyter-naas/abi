@@ -12,7 +12,7 @@ Three levels of checks return one report:
 2. **structure** (`check_structure`), on every write: the deck as an RDF graph against SHACL structure shapes (also: exactly one cover, first; the agenda lists the section titles in order; unique slide titles; alt text on every image).
 3. **render** (`check_render`), on every save: the deck rendered and measured in a sealed headless Chromium, the measurements an RDF graph checked by SHACL render shapes. Same report, `level: "render"`. It runs when the contract has a renderer (`DeckContract(renderer=RenderCheck(theme))`), so levels 1 and 2 need no browser.
 
-This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_abi/tools/slides_tools.py`, `naas_abi/agents/slides/`) import it, as they import `apps/nexus/sheets`. It imports neither.
+This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_abi/tools/slides_tools.py`, `naas_abi/agents/slides/`) import it, as they import `apps/nexus/sheets`. It imports neither. The one write path that applies the checks and commits is the API's (`services/slides/workspace.py`, [docs/adr/20261223_nexus_slides_write_path.md](../../../../../../docs/adr/20261223_nexus_slides_write_path.md)).
 
 ## Files
 
@@ -43,6 +43,8 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 | `report.py` | `Violation`, `Report`: the report every level returns. |
 | `port.py`, `adapters/secondary/pyshacl_engine.py` | `ShaclEnginePort` and its pyshacl adapter; `SealedBrowserPort` (`evaluate`, `run`). |
 | `contract.py` | `DeckContract` (`validate`, `check_schema`, `check_structure`, `json_schema`), `default_contract`, `contract_for_theme`. |
+| `operations.py` | What a writer does to a deck, pure (#2206): `add_slide`, `set_slots` (None clears), `change_layout` (maps values, `LayoutChange.dropped`), `move_slide`, `reorder`, `duplicate_slide`, `delete_slide`, `new_slide_id` (next free `s<n>`, ids stable), `outline`, `slide_changes` (per-slide diff), `layout_catalogue` (structured, the editor) and `layout_brief` (one line per slot, the agent). Validity is the contract's. |
+| `export_port.py` | `DeckExportPort.export(DeckRef, format) -> drive path`, `set_deck_exporter` / `deck_exporter`; refuses (`ExportUnavailable`) until #2208 registers its service. |
 | `generate.py` | Writes `generated/` (`deck.schema.json`, `structure_shapes.ttl`, `render_shapes.ttl`, `layouts.ttl`); `--check` exits 1 when one is stale. |
 | `tests/fixtures/` | `valid_deck.json`, `structure/<rule>.json` and `render/<rule>.json`: a deck and the exact report it gets, one per rule. |
 

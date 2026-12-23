@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpcore
 import pytest
 
-from naas_abi.tools import slides_tools, web_tools
+from naas_abi.tools import slides_images, web_tools
 
 LOOPBACK = "127.0.0.1"
 PUBLIC = "93.184.216.34"
@@ -146,7 +146,7 @@ def test_web_fetch_still_reads_public_pages(listener: _Listener) -> None:
 def test_slides_image_fetch_keeps_to_public_addresses(
     listener: _Listener, host: str
 ) -> None:
-    result = slides_tools._download_remote_image(
+    result = slides_images._download_remote_image(
         f"http://{host}:{listener.port}/img.png"
     )
     assert "bytes" not in result
@@ -158,7 +158,7 @@ def test_slides_image_fetch_keeps_redirects_to_public_addresses(
     listener: _Listener,
 ) -> None:
     listener.redirect_to = f"http://{LOOPBACK}:{listener.port}/img.png"
-    result = slides_tools._download_remote_image(
+    result = slides_images._download_remote_image(
         f"http://{PUBLIC_NAME}:{listener.port}/redirect"
     )
     assert "bytes" not in result
@@ -172,7 +172,7 @@ def test_slides_image_fetch_keeps_redirects_on_http(listener: _Listener) -> None
     ftp.settimeout(0.5)
     listener.redirect_to = f"ftp://{LOOPBACK}:{ftp.getsockname()[1]}/x.png"
     try:
-        result = slides_tools._download_remote_image(
+        result = slides_images._download_remote_image(
             f"http://{PUBLIC_NAME}:{listener.port}/redirect"
         )
         assert "error" in result
@@ -183,7 +183,7 @@ def test_slides_image_fetch_keeps_redirects_on_http(listener: _Listener) -> None
 
 
 def test_slides_image_fetch_still_reads_public_images(listener: _Listener) -> None:
-    result = slides_tools._download_remote_image(
+    result = slides_images._download_remote_image(
         f"http://{PUBLIC_NAME}:{listener.port}/img.png"
     )
     assert result.get("media_type") == "image/png", result
@@ -194,7 +194,7 @@ def test_slides_image_fetch_still_reads_public_images(listener: _Listener) -> No
 def test_slides_profile_fetch_keeps_to_public_addresses(
     listener: _Listener, host: str
 ) -> None:
-    result = slides_tools._fetch_public_profile_page(
+    result = slides_images._fetch_public_profile_page(
         f"http://{host}:{listener.port}/profile"
     )
     assert "html" not in result
@@ -205,7 +205,7 @@ def test_slides_profile_fetch_keeps_redirects_to_public_addresses(
     listener: _Listener,
 ) -> None:
     listener.redirect_to = f"http://localhost:{listener.port}/profile"
-    result = slides_tools._fetch_public_profile_page(
+    result = slides_images._fetch_public_profile_page(
         f"http://{PUBLIC_NAME}:{listener.port}/redirect"
     )
     assert "html" not in result

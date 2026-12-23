@@ -449,6 +449,16 @@ async def stream_chat_response(
 
                 bind_feature_context(client_ctx)
 
+                # The Slides tools write through the deck's one write path, for this
+                # user in the turn's workspace (#2206).
+                from naas_abi.apps.nexus.apps.api.app.services.slides.agent import (
+                    bind_agent_slides,
+                )
+
+                bind_agent_slides(
+                    None, current_user, str(turn_workspace) if turn_workspace else None
+                )
+
                 sheets_ctx = client_ctx.get("sheets") if isinstance(client_ctx, dict) else None
                 open_sheet_slug = ""
                 if isinstance(sheets_ctx, dict):

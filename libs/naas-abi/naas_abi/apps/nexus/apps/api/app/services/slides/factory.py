@@ -1,18 +1,24 @@
-"""Wire a workspace's decks to the engine's source control and the workspace repo."""
+"""Wire a workspace's decks to the engine's source control and the workspace repo, and
+the write path (``workspace.SlidesWorkspace``) to the event loop."""
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from collections.abc import Callable, Coroutine
+from types import SimpleNamespace
+from typing import Any, TypeVar
 
 from fastapi import HTTPException, Request
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.source_control import (  # noqa: E501
     GitProjectRepository,
 )
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectAuthor
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.workspace_repo import (
     ensure_workspace_repo,
     find_workspace_repo,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
 from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     BRANCH_PREFIX,
     DeckKey,
@@ -21,10 +27,14 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     SlidesDecks,
     workspace_segment,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import SlidesWorkspace
+from naas_abi.apps.nexus.slides.render import sealed_assets
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+
+T = TypeVar("T")
 
 FORGEJO_NOT_CONFIGURED = "Forgejo is not configured. Slides needs git storage."
 
@@ -113,3 +123,84 @@ async def open_decks(
     resolve = ensure_workspace_repo if create else find_workspace_repo
     repo_id = await resolve(db, sc, workspace_id)
     return slides_decks(sc, workspace_id, repo_id)
+
+
+class LoopBridge:
+    """Run a coroutine on the API's event loop from a worker thread (a route's
+    ``run_in_threadpool``, the agent's thread) and wait for its result."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, timeout: float = 120.0) -> None:
+        self.loop = loop
+        self.timeout = timeout
+
+    def run(self, coroutine: Coroutine[Any, Any, T]) -> T:
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self.loop:
+            coroutine.close()
+            raise RuntimeError("LoopBridge.run is called off the event loop, from a thread")
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(self.timeout)
+
+
+def author_of(user: Any) -> ProjectAuthor:
+    """Who a commit is by: the signed-in user (Nexus writes as itself)."""
+    email = str(getattr(user, "email", "") or "")
+    name = (getattr(user, "name", "") or "").strip() or email.split("@", 1)[0] or "abi-user"
+    return ProjectAuthor(user_id=str(getattr(user, "id", "") or ""), name=name, email=email)
+
+
+def files_service(app: Any) -> Any:
+    """The Files service of the workspace drive (a deck's pictures)."""
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+        get_files_service,
+        get_object_storage,
+    )
+
+    return get_files_service(get_object_storage(SimpleNamespace(app=app)))
+
+
+def picture_loader(
+    bridge: LoopBridge, user: Any, workspace_id: str, files: Callable[[], Any]
+) -> Callable[[Any], Any]:
+    """The pictures of documents, read from the workspace drive as ``user``."""
+
+    def load(documents: Any) -> Any:
+        if not drive_assets.picture_sources(documents):
+            return sealed_assets
+        found = bridge.run(drive_assets.deck_assets(user, workspace_id, files(), documents))
+        return lambda src: src if src.startswith("data:") else found.get(src)
+
+    return load
+
+
+async def open_workspace(
+    request: Request,
+    db: AsyncSession | None,
+    user: Any,
+    workspace_id: str,
+) -> SlidesWorkspace:
+    """The workspace's decks for the routes (which authorize themselves): read now,
+    its Code repository made on the first deck."""
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import slides_browser
+    from naas_abi.apps.nexus.apps.api.app.services.slides.theme import (
+        resolve_workspace_theme,
+    )
+
+    found = await open_decks(request, db, workspace_id)
+    bridge = LoopBridge(asyncio.get_running_loop())
+
+    def decks(create: bool) -> SlidesDecks:
+        if not create or found.workspace is not None:
+            return found
+        return bridge.run(open_decks(request, db, workspace_id, create=True))
+
+    return SlidesWorkspace(
+        workspace_id=workspace_id,
+        decks=decks,
+        author=author_of(user),
+        browser=slides_browser(request),
+        theme=await resolve_workspace_theme(db, workspace_id) if db is not None else None,
+        assets=picture_loader(bridge, user, workspace_id, lambda: files_service(request.app)),
+    )

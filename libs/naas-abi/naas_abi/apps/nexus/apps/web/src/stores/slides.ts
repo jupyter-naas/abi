@@ -156,7 +156,7 @@ export const useSlidesStore = create<SlidesState>()(
 
 /**
  * Every backend tool in slides_tools.py that persists a deck change: must
- * stay in sync with that file's `@tool` defs. Missing one here means a real
+ * stay in sync with that file's `slides_tools()` list. Missing one here means a real
  * edit (e.g. insert_slide) never triggers a Files/version refresh: the
  * chat-driven write succeeds, but the composer strip goes stale until the
  * user does something else that happens to match.
@@ -165,21 +165,23 @@ export const useSlidesStore = create<SlidesState>()(
  * (ok + nexus_shipped + slug), so product tools that create/write under the
  * hood still refresh the open preview without a name allowlist.
  */
+const SLIDES_WRITE_TOOLS = new Set([
+  'create_deck',
+  'rename_deck',
+  'add_slide',
+  'set_slots',
+  'change_layout',
+  'move_slide',
+  'duplicate_slide',
+  'delete_slide',
+]);
+
 export function isSlidesWriteTool(
   rawName: string | null | undefined,
   output?: string | null,
 ): boolean {
   const raw = (rawName || '').toLowerCase().replace(/[\s-]+/g, '_');
-  if (
-    raw.includes('write_slides') ||
-    raw.includes('replace_in_slides') ||
-    raw.includes('replace_slide_image') ||
-    raw.includes('insert_slide') ||
-    raw.includes('delete_slide') ||
-    raw.includes('duplicate_slide') ||
-    raw.includes('reorder_slides') ||
-    raw.includes('create_slides_project')
-  ) {
+  if (SLIDES_WRITE_TOOLS.has(raw)) {
     return true;
   }
   if (!output || !output.trim()) return false;

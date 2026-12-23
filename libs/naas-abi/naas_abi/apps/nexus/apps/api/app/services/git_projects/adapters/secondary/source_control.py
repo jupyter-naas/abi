@@ -226,6 +226,9 @@ class GitProjectRepository(ProjectFilesPort[K]):
             return None
         return _bytes(content)
 
+    def read_version(self, key: K, path: str, ref: str) -> bytes | None:
+        return self.read_file_at(self._path(key, path), ref)
+
     def list_dir(self, key: K, path: str = "") -> list[ProjectEntry]:
         directory = self._path(key, path)
         try:

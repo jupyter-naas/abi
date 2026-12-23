@@ -139,6 +139,11 @@ class ProjectFilesPort(ProjectRepositoryPort[K]):
         None when there is none."""
 
     @abstractmethod
+    def read_version(self, key: K, path: str, ref: str) -> bytes | None:
+        """The file at ``path`` (relative to ``key.root``) as it was at commit
+        ``ref`` (a version of the project); None when it had none."""
+
+    @abstractmethod
     def list_dir(self, key: K, path: str = "") -> list[ProjectEntry]:
         """The entries of a directory of the project (relative to ``key.root``);
         empty when there is none."""
