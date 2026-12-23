@@ -83,7 +83,7 @@ button.jobs-strip-cell:hover {
 }
 
 .jobs-tab-count {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 0 5px;
   border-radius: 9999px;
   font-size: var(--font-size-micro);
@@ -200,7 +200,7 @@ button.jobs-strip-cell:hover {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -298,7 +298,7 @@ button.jobs-strip-cell:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 2px;
   background-color: var(--color-primary);
 }
@@ -535,7 +535,7 @@ button.jobs-strip-cell:hover {
   position: absolute;
   top: 14px;
   bottom: 0;
-  left: 5px;
+  inset-inline-start: 5px;
   width: 1px;
   background-color: var(--border-hex);
 }
@@ -602,7 +602,8 @@ button.jobs-strip-cell:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px 4px 10px;
+  padding-block: 4px;
+  padding-inline: 10px 6px;
   border-bottom: 1px solid var(--border-hex);
 }
 
@@ -630,7 +631,7 @@ button.jobs-strip-cell:hover {
 .run-logs-number {
   flex: none;
   width: 28px;
-  text-align: right;
+  text-align: end;
   color: var(--muted-foreground-hex);
   user-select: none;
 }
@@ -653,7 +654,7 @@ button.jobs-strip-cell:hover {
   .run-panel {
     position: absolute;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     bottom: 0;
     z-index: 5;
     max-width: calc(100% - 48px);
@@ -704,7 +705,8 @@ button.jobs-strip-cell:hover {
   flex-direction: column;
   gap: 14px;
   max-height: 420px;
-  padding: 2px 2px 2px 0;
+  padding-block: 2px;
+  padding-inline: 0 2px;
   overflow: auto;
 }
 
@@ -839,7 +841,7 @@ button.jobs-strip-cell:hover {
 }
 
 .step-time {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
   white-space: nowrap;
@@ -967,7 +969,7 @@ button.jobs-strip-cell:hover {
   font: inherit;
   font-weight: var(--font-weight-medium);
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -982,7 +984,7 @@ button.jobs-strip-cell:hover {
   flex: none;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--font-size-xs);
 }
 
@@ -1031,7 +1033,7 @@ button.jobs-strip-cell:hover {
 .jobs-switch-knob {
   position: absolute;
   top: 1px;
-  left: 1px;
+  inset-inline-start: 1px;
   width: 13px;
   height: 13px;
   border-radius: 0;
@@ -1042,6 +1044,10 @@ button.jobs-strip-cell:hover {
 
 .jobs-switch[data-on] .jobs-switch-knob {
   transform: translateX(13px);
+}
+
+.jobs-switch[data-on] .jobs-switch-knob:dir(rtl) {
+  transform: translateX(-13px);
 }
 
 .jobs-switch-label {
@@ -1166,7 +1172,7 @@ button.jobs-strip-cell:hover {
   top: 3px;
   width: 9px;
   height: 12px;
-  margin-left: -4px;
+  margin-inline-start: -4px;
   border: 1px dashed var(--color-primary);
   border-radius: 2px;
 }
@@ -1226,6 +1232,12 @@ button.jobs-strip-cell:hover {
   gap: 6px;
 }
 
+.orch-frame-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* The timeline as a grid: a rule above and below each orchestration's row, and one at each edge
    of each time slot (the marks, and the frame's two ends). */
 .orch-gantt-row {
@@ -1246,8 +1258,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-row .orch-gantt-track {
   height: auto;
   min-height: 27px;
-  border-right: 1px solid var(--border-hex);
-  border-left: 1px solid var(--border-hex);
+  border-inline: 1px solid var(--border-hex);
 }
 
 .orch-gantt-row .orch-gantt-bar,
@@ -1328,7 +1339,7 @@ button.jobs-strip-cell:hover {
   color: var(--foreground-hex, inherit);
   white-space: nowrap;
   text-overflow: ellipsis;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .orch-gantt-axis .orch-gantt-hours {
@@ -1360,7 +1371,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-row .orch-gantt-tick {
   z-index: 1;
   width: 6px;
-  margin-left: -3px;
+  margin-inline-start: -3px;
   border: none;
   border-radius: 2px;
   background-color: var(--muted-foreground-hex);
@@ -1370,7 +1381,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-now {
   z-index: 3;
   width: 2px;
-  margin-left: -1px;
+  margin-inline-start: -1px;
   pointer-events: none;
   background-color: var(--muted-foreground-hex);
 }
@@ -1470,7 +1481,7 @@ button.jobs-strip-cell:hover {
   .jobs-table:not(.runs-table) :is(th, td):first-child,
   .runs-table-by-job :is(th, td):first-child {
     position: sticky;
-    left: 0;
+    inset-inline-start: 0;
     z-index: 1;
     background-color: var(--card-hex);
   }
@@ -1520,7 +1531,7 @@ button.jobs-strip-cell:hover {
     inset: 0;
     width: 100%;
     max-width: none;
-    border-left: none;
+    border-inline-start: none;
     box-shadow: none;
   }
 

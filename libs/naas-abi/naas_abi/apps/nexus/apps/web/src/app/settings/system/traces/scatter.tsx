@@ -16,7 +16,7 @@ export function Scatter({ traces, onOpen }: { traces: TraceSummary[]; onOpen: (t
   const x = (t: number) => (t1 === t0 ? 50 : 2 + ((t - t0) / (t1 - t0)) * 96);
   const y = (d: number) => (d1 === d0 ? 50 : 92 - ((d - d0) / (d1 - d0)) * 84);
   return (
-    <div className="trace-scatter">
+    <div className="trace-scatter" dir="ltr">
       <div className="trace-scatter-axis-y" aria-hidden="true">
         <span>{formatSpanMs(10 ** d1)}</span>
         <span>{formatSpanMs(10 ** d0)}</span>
@@ -28,7 +28,7 @@ export function Scatter({ traces, onOpen }: { traces: TraceSummary[]; onOpen: (t
             type="button"
             // rounded-full keeps the dot round under org branding (square buttons).
             className={t.errors ? 'trace-dot trace-dot-error rounded-full' : 'trace-dot rounded-full'}
-            style={{ left: `${x(times[i])}%`, top: `${y(logs[i])}%` }}
+            style={{ insetInlineStart: `${x(times[i])}%`, top: `${y(logs[i])}%` }}
             title={`${t.root.service} ${t.root.name} · ${formatSpanMs(t.duration_ms)} · ${absoluteTime(t.start)}`}
             aria-label={`${t.root.name}, ${formatSpanMs(t.duration_ms)}`}
             onClick={() => onOpen(t.trace_id)}

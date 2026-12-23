@@ -59,8 +59,8 @@ export function StepTimeline({
                 {offsetMs === null ? '—' : `+${formatMs(offsetMs)}`} · {formatMs(durationMs)}
               </span>
             </div>
-            <div className="step-bar" aria-hidden="true">
-              <span className={`step-bar-fill step-bar-${step.status.toLowerCase()}`} style={{ left: `${left}%`, width: `${width}%` }} />
+            <div className="step-bar" dir="ltr" aria-hidden="true">
+              <span className={`step-bar-fill step-bar-${step.status.toLowerCase()}`} style={{ insetInlineStart: `${left}%`, width: `${width}%` }} />
             </div>
             {step.child && (
               <button type="button" className="data-link step-child" onClick={() => step.child && onOpenChild(step.child.key)}>

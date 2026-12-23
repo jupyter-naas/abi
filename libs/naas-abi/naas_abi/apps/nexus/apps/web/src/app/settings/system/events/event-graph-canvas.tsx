@@ -460,7 +460,7 @@ export function EventGraphCanvas({
         )}
 
         {params.legend && (
-          <div className="pointer-events-none absolute right-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
+          <div className="pointer-events-none absolute end-3 bottom-24 flex flex-col gap-1 rounded-lg border bg-background/90 p-2 text-[10px]">
             <strong className="text-[10px]">{t('bfoBuckets')}</strong>
             {(['Process', ...EVENT_GRAPH_BUCKETS] as BfoBucketType[]).map((bucket) => {
               const def = BFO_BUCKET_BY_TYPE[bucket];
@@ -479,8 +479,8 @@ export function EventGraphCanvas({
           </div>
         )}
 
-        <div className="absolute bottom-14 right-3 flex items-center gap-1">
-          <span className="mr-2 text-[10px] text-muted-foreground">
+        <div className="absolute bottom-14 end-3 flex items-center gap-1">
+          <span className="me-2 text-[10px] text-muted-foreground">
             {params.view === '3d' ? t('help3d') : t('help2d')}
           </span>
           <button
@@ -525,7 +525,7 @@ export function EventGraphCanvas({
         )}
 
         {selectedNode && (
-          <aside className="absolute right-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
+          <aside className="absolute end-3 top-3 max-h-[calc(100%-9rem)] w-64 overflow-y-auto rounded-lg border bg-background/95 p-3 text-xs shadow-sm">
             <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{tc('inspect')}</p>
             <p className="mt-1 flex items-center gap-1.5 font-medium">
               <span
