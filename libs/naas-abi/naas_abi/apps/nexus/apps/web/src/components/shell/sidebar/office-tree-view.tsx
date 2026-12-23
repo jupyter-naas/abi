@@ -156,7 +156,7 @@ function ItemRow({
           className={treeRowClass({ active: item.active })}
         >
           <ItemIcon size={11} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{item.label}</span>
+          <span dir="auto" className="truncate own-direction">{item.label}</span>
         </Link>
       )}
     </TreeRow>
@@ -191,7 +191,7 @@ function FileRows({
         const label = (
           <>
             <FileIcon node={node} fileName={kind.fileName} />
-            <span className="truncate">{node.name}</span>
+            <span dir="auto" className="truncate own-direction">{node.name}</span>
           </>
         );
         return (

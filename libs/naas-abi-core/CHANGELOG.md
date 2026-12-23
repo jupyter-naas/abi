@@ -24,6 +24,33 @@
 
 <!-- version list -->
 
+## v7.8.0 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The Oxigraph adapter writes exactly what it is given, in its graph
+  ([`c41532c`](https://github.com/jupyter-naas/abi/commit/c41532c811e719b43231428520ba1cee9382f530))
+
+- **iam**: A clock step back no longer makes a new signing key that verifiers refuse
+  ([`f6d7148`](https://github.com/jupyter-naas/abi/commit/f6d7148d6576cee8532bd1cef8824333684cf668))
+
+- **iam**: A module that leaves the engine frees its module id
+  ([`51d4973`](https://github.com/jupyter-naas/abi/commit/51d49737d59146850092225c93fba9673b710521))
+
+- **iam**: Reserve the nexus bus topic root
+  ([`68a5f55`](https://github.com/jupyter-naas/abi/commit/68a5f5592f50ebb12dc5bbfd3ca67577142fa13a))
+
+### Documentation
+
+- **iam**: Record why the serving engine retires jobs accounts
+  ([`09bbfae`](https://github.com/jupyter-naas/abi/commit/09bbfae67d822c502d057062fc0ca90f30f96aef))
+
+### Features
+
+- **core**: The abi dev SPARQL server bulk loads into a named graph
+  ([`70439a6`](https://github.com/jupyter-naas/abi/commit/70439a60b45c967d995f4d7120a7f2ff327828af))
+
+
 ## v7.7.0 (2026-12-22)
 
 ### Bug Fixes

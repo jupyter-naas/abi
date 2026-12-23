@@ -519,9 +519,6 @@
         "filesTree": "ملفات الأنطولوجيا",
         "noFiles": "لم يُعثر على ملفات أنطولوجيا",
         "loadingOntologies": "جارٍ تحميل الأنطولوجيات...",
-        "references": "المراجع ({count})",
-        "referenceCounts": "⁦{classes}c / {properties}p⁩",
-        "moreClasses": "+{count} من الأصناف الأخرى",
         "unknownModule": "وحدة غير معروفة",
         "filesLoadFailed": "تعذّر تحميل ملفات مساحة العمل. يُرجى استخدام عرض ← تحديث لإعادة المحاولة.",
         "noWorkspace": "يُرجى اختيار مساحة عمل قبل تحميل الأنطولوجيات.",
@@ -592,7 +589,6 @@
           "refreshBucket": "مسح فئة BFO المخزنة مؤقتًا وتحديدها من جديد",
           "termSection": "المصطلح {name}",
           "referencedBadge": "مُشار إليه",
-          "saveUnavailable": "حفظ هذا المصطلح غير متاح بعد",
           "definition": "التعريف",
           "definitionsAcross": "التعريفات في الملفات المصدرية",
           "examples": "أمثلة",
@@ -2735,7 +2731,7 @@
       "submit": "إنشاء المهمة"
     },
     "iterationBar": {
-      "range": "{range} · {week}",
+      "range": "{range} · ⁦{week}⁩",
       "notPlanned": "لم يُخطَّط بعد: {when, select, ended {انتهى} other {يبدأ}} نحو {day}",
       "descriptions": {
         "inbox": "طلبات جديدة في انتظار الفرز. يمكن سحب أي منها إلى تكرار أو إلى الأعمال المتراكمة.",
@@ -2772,7 +2768,7 @@
       "required": "{name} مطلوب",
       "colors": {
         "label": "اللون",
-        "current": "اللون: {color}",
+        "current": "اللون: ⁦{color}⁩",
         "names": {
           "slate": "رمادي أردوازي",
           "blue": "أزرق",
@@ -3225,8 +3221,8 @@
         "openFull": "فتح في عرض المثيلات",
         "relations": "العلاقات",
         "inspect": "فحص {uri}",
-        "outgoing": "→ العلاقات الصادرة ({count, number})",
-        "incoming": "← العلاقات الواردة ({count, number})",
+        "outgoing": "← العلاقات الصادرة ({count, number})",
+        "incoming": "→ العلاقات الواردة ({count, number})",
         "none": "لا يوجد."
       },
       "resultsTable": {
@@ -4527,7 +4523,6 @@
       "restrictionsTitle": "عبارات owl:Restriction المميّزة في هذه الأنطولوجيا. يمكن فتحها في «المصطلحات».",
       "figureTitle": "تصفية الشريط الجانبي وفتح «المصطلحات» لـ {kind}",
       "openNetwork": "فتح «الشبكة» لـ {kind}",
-      "saveUnavailable": "حفظ هذه الأنطولوجيا غير متاح بعد",
       "unreadable": "تعذّرت قراءة هذه الأنطولوجيا.",
       "noClassesToDraw": "لا توجد أصناف لرسمها.",
       "noRestrictions": "لا تنص هذه الأنطولوجيا على أي قيود.",
@@ -4762,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "تعذّر جلب الأصناف: {status}",
       "fetchRelationshipsFailed": "تعذّر جلب العلاقات: {status}",
-      "fetchViewFailed": "تعذّر جلب {view}: {status}",
-      "apiUnavailable": "واجهة API غير متاحة",
-      "importFailed": "تعذّر استيراد الأنطولوجيا"
+      "fetchViewFailed": "تعذّر جلب {view}: {status}"
     },
     "iconPicker": {
       "libraryFailed": "تعذّر تحميل مكتبة الأيقونات. يُرجى إعادة المحاولة.",
@@ -4870,24 +4863,20 @@
       "note": "يُصدَّر ملف تعريف الأنطولوجيا كما هو. يبدأ التنزيل فورًا."
     },
     "importPage": {
-      "status": {
-        "processing": "قيد المعالجة"
-      },
       "unsupported": "تنسيق غير مدعوم. التنسيقات المقبولة: {formats}",
-      "importFailedFallback": "تعذّر استيراد الأنطولوجيا",
       "complete": "اكتمل الاستيراد",
       "completeDetail": "تم استيراد «{name}» — {classes, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}}، {properties, plural, zero {# خاصية} one {خاصية واحدة} two {خاصيتان} few {# خصائص} many {# خاصيةً} other {# خاصية}}",
       "failed": "تعذّر الاستيراد",
       "title": "استيراد أنطولوجيا",
-      "intro": "يمكنك رفع ملف Turtle أو OWL أو RDF لتسجيله كأنطولوجيا مرجعية.",
+      "intro": "يمكنك استيراد ملف Turtle أو OWL أو RDF أو N-Triples أو N3 أو JSON-LD إلى مساحة العمل هذه: يُحفظ بكل ما فيه من عبارات، ويجده الأعضاء بين الأنطولوجيات.",
       "drop": "يمكنك إفلات ملف الأنطولوجيا هنا",
-      "browse": "أو النقر للتصفح — {formats}",
+      "browse": "أو النقر للتصفح — ⁦{formats}⁩ · حتى {size}",
       "removeFile": "إزالة الملف",
       "importing": "جارٍ الاستيراد…",
-      "history": "سجل الاستيراد",
-      "columns": {
-        "properties": "الخصائص"
-      }
+      "tooLarge": "حجم هذا الملف أكبر من {size}.",
+      "limitsFailed": "تعذّرت قراءة التنسيقات المقبولة",
+      "limitsFailedStatus": "تعذّرت قراءة التنسيقات المقبولة ({status})",
+      "failedStatus": "فشل الاستيراد ({status})"
     },
     "create": {
       "nameRequired": "الاسم مطلوب.",
@@ -4903,6 +4892,31 @@
       "menuOpenFirst": "يُرجى فتح أنطولوجيا أُنشئت في مساحة العمل هذه لإضافة أصناف وخصائص.",
       "menuModuleReadOnly": "أنطولوجيات الوحدات للقراءة فقط: يُرجى إنشاء أنطولوجيا لإضافة أصناف وخصائص.",
       "menuReadOnlyHere": "هذه الأنطولوجيا للقراءة فقط هنا: مساحة العمل الخاصة بها هي التي تعدّلها."
+    },
+    "edit": {
+      "labelRequired": "التسمية مطلوبة",
+      "saved": "تم حفظ التغييرات",
+      "saveFailed": "تعذّر حفظ التغييرات",
+      "saveFailedStatus": "تعذّر حفظ التغييرات ({status})",
+      "deleteFailed": "تعذّر الحذف",
+      "deleteFailedStatus": "تعذّر الحذف ({status})",
+      "deleteTermTitle": "حذف {name}؟",
+      "deleteTermDescription": "يُزال {name} من {ontology} مع كل عبارة تذكره. لا يمكن التراجع عن هذا الإجراء.",
+      "deleteTermReferences": "{count, plural, =1 {يُزال أيضًا من هذا المصطلح:} zero {يُزال أيضًا من # مصطلح:} one {يُزال أيضًا من # مصطلح:} two {يُزال أيضًا من هذين المصطلحين:} few {يُزال أيضًا من هذه المصطلحات (#):} many {يُزال أيضًا من هذه المصطلحات (#):} other {يُزال أيضًا من هذه المصطلحات (#):}}",
+      "referencesLoading": "جارٍ البحث عن المصطلحات التي تذكره…",
+      "referencesFailed": "تعذّرت قراءة المصطلحات التي تذكره",
+      "referencesFailedStatus": "تعذّرت قراءة المصطلحات التي تذكره ({status})",
+      "termDeleted": "تم حذف المصطلح",
+      "addLink": "إضافة إلى {field}",
+      "addLinkPlaceholder": "البحث عن مصطلح أو لصق IRI",
+      "removeLink": "إزالة {name}",
+      "deleteOntology": "حذف الأنطولوجيا",
+      "deleteOntologyHint": "يحذفها بكل مصطلحاتها من كل مساحة عمل مُنحت لها.",
+      "deleteOntologyTitle": "حذف {name}؟",
+      "deleteOntologyDescription": "تُحذف {name} بكل مصطلحاتها، وتفقدها كل مساحة عمل مُنحت لها. لا يمكن التراجع عن هذا الإجراء.",
+      "ontologyDeleted": "تم حذف الأنطولوجيا",
+      "nothingChanged": "لا شيء لتغييره هنا",
+      "nothingChangedDetail": "ما أزلته يأتي من أنطولوجيا أخرى: يبقى فيها."
     }
   },
   "maps": {
@@ -6452,7 +6466,7 @@
           "reset": "إعادة تعيين الألوان",
           "primary": "اللون الأساسي",
           "accent": "لون التمييز",
-          "current": "الحالي: {color}",
+          "current": "الحالي: ⁦{color}⁩",
           "notSet": "غير محدد"
         },
         "configuration": {
@@ -6866,8 +6880,8 @@
         },
         "colorChoices": {
           "custom": "لون مخصّص",
-          "tooLight": "{color} فاتح جدًا ولا يمكن قراءته: ⁦{ratio}:1⁩ على الأبيض، والمطلوب ⁦{min}:1⁩.",
-          "use": "استخدام {color}"
+          "tooLight": "⁦{color}⁩ فاتح جدًا ولا يمكن قراءته: ⁦{ratio}:1⁩ على الأبيض، والمطلوب ⁦{min}:1⁩.",
+          "use": "استخدام ⁦{color}⁩"
         },
         "instanceForm": {
           "saving": "جارٍ الحفظ...",
@@ -7931,7 +7945,7 @@
           "primary": "اللون الأساسي",
           "primaryHint": "الأزرار والروابط وحدود التركيز. مثال: ⁦#171C8F⁩",
           "accent": "لون التمييز",
-          "accentHint": "حالة التمرير فوق الزر الأساسي، والنصوص والأيقونات على الأسطح الفاتحة: يجب أن يكون مقروءًا على الأبيض (4.5:1). مثال: ⁦#0072CE⁩"
+          "accentHint": "حالة التمرير فوق الزر الأساسي، والنصوص والأيقونات على الأسطح الفاتحة: يجب أن يكون مقروءًا على الأبيض (⁦4.5:1⁩). مثال: ⁦#0072CE⁩"
         },
         "font": {
           "family": "عائلة الخط",
@@ -8192,7 +8206,7 @@
         "colors": {
           "title": "الألوان",
           "primary": "اللون الأساسي",
-          "current": "الحالي: {color}",
+          "current": "الحالي: ⁦{color}⁩",
           "custom": "لون مخصص",
           "accent": "لون التمييز",
           "notSet": "غير محدد"
@@ -8926,7 +8940,7 @@
                 "noJobs": "مضيف الوظائف غير متاح: تعمل اللقطات كوظائف في الأتمتة."
               },
               "title": "اللقطات",
-              "intro": "كل رسم بياني مسمّى، مكتوبًا في تخزين الكائنات{hasSchedule, select, true { وفق الجدول {schedule}{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true {؛ ويُحتفظ بأحدث {retention}} other {}}.",
+              "intro": "كل رسم بياني مسمّى، مكتوبًا في تخزين الكائنات{hasSchedule, select, true { وفق الجدول ⁦{schedule}⁩{hasTimeZone, select, true { ({timeZone})} other {}}} other {}}{hasRetention, select, true {؛ ويُحتفظ بأحدث {retention}} other {}}.",
               "snapshotNow": "التقاط لقطة الآن",
               "noSnapshot": "لا توجد لقطات بعد.",
               "triples": "الثلاثيات",
@@ -10367,7 +10381,7 @@
         "reset": "العودة إلى التهيئة",
         "primaryColor": "اللون الأساسي",
         "accentColor": "لون التمييز",
-        "current": "الحالي: {color}{configured, select, yes { (التهيئة)} other {}}",
+        "current": "الحالي: ⁦{color}⁩{configured, select, yes { (التهيئة)} other {}}",
         "shown": "معروض",
         "hidden": "مخفي",
         "sections": {

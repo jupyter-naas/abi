@@ -18,7 +18,10 @@ Endpoints:
   POST /update  — SPARQL update (application/sparql-update only)
   GET  /store          — dump default graph (text/turtle)
   POST /store?default  — bulk insert default graph (application/n-triples)
-  DELETE /store?default — bulk delete default graph (application/n-triples)
+  POST /store?graph=<iri> — bulk insert into that named graph (Graph Store
+                  Protocol)
+  DELETE /store?default — bulk delete default graph (application/n-triples);
+                  ``?graph=`` is refused
 
 Who may call it: a request is served only when its ``Host`` names the bound
 address or loopback (a page that rebinds a name to 127.0.0.1 is refused), and,
@@ -336,7 +339,7 @@ def create_app(
         return Response(status_code=204)
 
     # ------------------------------------------------------------------
-    # /store — bulk RDF I/O on the default graph
+    # /store — bulk RDF I/O (the default graph, or ?graph=<iri> on POST)
     # ------------------------------------------------------------------
     @app.get("/store")
     async def store_get(request: Request) -> Response:
@@ -351,12 +354,21 @@ def create_app(
 
     @app.post("/store")
     async def store_post(request: Request) -> Response:
+        """Load the body into the default graph, or into ``?graph=<iri>`` as the
+        Graph Store Protocol does."""
         _require_media_type(request, *_RDF_TYPES)
         content_type = _media_type(request)
+        graph = request.query_params.get("graph")
+        try:
+            to_graph = NamedNode(graph) if graph is not None else None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"graph: {exc}")
         body = await request.body()
         fmt, _ = _rdf_format_for_accept(content_type)
         try:
-            await run_in_threadpool(store.bulk_load, io.BytesIO(body), format=fmt)
+            await run_in_threadpool(
+                store.bulk_load, io.BytesIO(body), format=fmt, to_graph=to_graph
+            )
         except Exception as exc:  # pragma: no cover
             logger.exception("bulk load failed")
             raise HTTPException(status_code=500, detail=str(exc))
@@ -367,8 +379,15 @@ def create_app(
         """Remove every triple supplied in the request body.
 
         N-Triples / Turtle in, each parsed triple is removed from the default
-        graph. Matches the contract the existing Oxigraph adapter expects.
+        graph. Not the Graph Store Protocol, whose ``DELETE ?graph=<iri>`` drops
+        the whole graph: a ``graph`` parameter is refused rather than ignored.
+        The Oxigraph adapter removes with SPARQL Update, not with this.
         """
+        if "graph" in request.query_params:
+            raise HTTPException(
+                status_code=400,
+                detail="bulk delete reads the default graph only: use DELETE DATA",
+            )
         _require_media_type(request, *_RDF_TYPES)
         content_type = _media_type(request)
         body = await request.body()

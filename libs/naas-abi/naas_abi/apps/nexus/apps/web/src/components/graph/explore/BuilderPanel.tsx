@@ -212,7 +212,7 @@ export function BuilderPanel({
               )}
             >
               <GripVertical size={10} className="text-muted-foreground/40" />
-              <span className="max-w-[140px] truncate" title={col.label || col.id}>
+              <span dir="auto" className="max-w-[140px] truncate own-direction" title={col.label || col.id}>
                 {col.label || col.id}
               </span>
               <button
@@ -354,7 +354,7 @@ function GraphMultiSelect({
         data-testid="explore-graph-select"
         className="flex min-w-[180px] items-center justify-between gap-2 rounded border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
       >
-        <span className="truncate">{summary}</span>
+        <span dir="auto" className="truncate own-direction">{summary}</span>
         <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
       </button>
       {open && (
@@ -384,7 +384,7 @@ function GraphMultiSelect({
                       >
                         {checked && <Check size={10} />}
                       </span>
-                      <span className="flex-1 truncate">{g.label}</span>
+                      <span dir="auto" className="flex-1 truncate own-direction">{g.label}</span>
                     </button>
                   )
                 })}
@@ -526,7 +526,7 @@ function AddColumnMenu({
                           >
                             {d.kind === 'relation' ? t('relBadge') : d.datatype}
                           </span>
-                          <span className="max-w-[150px] truncate">{d.label}</span>
+                          <span dir="auto" className="max-w-[150px] truncate own-direction">{d.label}</span>
                         </span>
                         <span className="text-[10px] text-muted-foreground">
                           {d.instance_count > 0 ? format.number(d.instance_count) : d.source === 'ontology' ? format.number(0) : ''}
@@ -566,7 +566,7 @@ function AddColumnMenu({
                                 <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
                                   {f.kind === 'relation' ? t('relBadge') : f.datatype}
                                 </span>
-                                <span className="max-w-[160px] truncate">{f.label}</span>
+                                <span dir="auto" className="max-w-[160px] truncate own-direction">{f.label}</span>
                               </span>
                               <span className="text-[10px] text-muted-foreground">{format.number(f.instance_count)}</span>
                             </button>
@@ -620,7 +620,7 @@ function AddColumnMenu({
                                   <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
                                     {f.kind === 'relation' ? t('relBadge') : f.datatype}
                                   </span>
-                                  <span className="max-w-[160px] truncate">{f.label}</span>
+                                  <span dir="auto" className="max-w-[160px] truncate own-direction">{f.label}</span>
                                 </span>
                                 <span className="text-[10px] text-muted-foreground">{format.number(f.instance_count)}</span>
                               </button>

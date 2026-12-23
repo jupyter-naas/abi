@@ -136,7 +136,7 @@ export function SearchPicker({ items, value, onToggle, onClear, loading, error, 
     return <button key={item.value} type="button" role="option" aria-selected={checked} id={`${listId}-${index + base}`} data-option-index={index + base} tabIndex={-1}
       title={nativeTitles ? item.title || item.label : undefined} onMouseEnter={() => setActiveIndex(index + base)} onMouseDown={event => event.preventDefault()} onClick={() => pick(index + base)}
       className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-start', size === 'sm' ? 'text-sm' : 'text-xs', active === index + base ? 'bg-muted' : 'hover:bg-muted/70')}>
-      <span className="min-w-0 flex-1"><span className="block truncate">{item.label}</span>{item.detail && <span className="block truncate text-caption text-muted-foreground">{item.detail}</span>}</span>
+      <span className="min-w-0 flex-1"><span dir="auto" className="block truncate own-direction">{item.label}</span>{item.detail && <span dir="auto" className="block truncate text-caption text-muted-foreground own-direction">{item.detail}</span>}</span>
       {single ? checked && <Check size={14} className="text-workspace-accent" />
         : <span aria-hidden="true" className={cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border', checked ? 'border-workspace-accent text-workspace-accent' : 'border-muted-foreground/50')}>
           {checked && <Check size={12} />}

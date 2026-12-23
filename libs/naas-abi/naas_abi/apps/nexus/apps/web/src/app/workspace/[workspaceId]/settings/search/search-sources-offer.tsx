@@ -234,7 +234,7 @@ export function SearchSourcesOffer({
                           </div>
                           <div className="min-w-0">
                             <div className="font-medium">{name}</div>
-                            <div className="truncate text-xs text-muted-foreground" title={description}>
+                            <div dir="auto" className="truncate text-xs text-muted-foreground own-direction" title={description}>
                               {description}
                             </div>
                           </div>

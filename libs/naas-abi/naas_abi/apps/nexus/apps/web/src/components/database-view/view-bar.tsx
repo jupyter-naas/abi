@@ -727,7 +727,7 @@ export function ViewBar<R, K extends string, T extends string>({
             )}
             {view.visible.map((key, index) => (
               <div key={key} className="flex items-center gap-1 px-1 py-0.5">
-                <span className="flex-1 truncate text-sm">{schema.propertyByKey[key].label}</span>
+                <span dir="auto" className="flex-1 truncate text-sm own-direction">{schema.propertyByKey[key].label}</span>
                 <button
                   onClick={() => moveProperty(key, -1)}
                   disabled={index === 0}
@@ -762,7 +762,7 @@ export function ViewBar<R, K extends string, T extends string>({
               .filter((property) => !view.visible.includes(property.key))
               .map((property) => (
                 <div key={property.key} className="flex items-center gap-1 px-1 py-0.5">
-                  <span className="flex-1 truncate text-sm text-muted-foreground">{property.label}</span>
+                  <span dir="auto" className="flex-1 truncate text-sm text-muted-foreground own-direction">{property.label}</span>
                   <button
                     onClick={() => toggleProperty(property.key)}
                     title={t('showProperty')}

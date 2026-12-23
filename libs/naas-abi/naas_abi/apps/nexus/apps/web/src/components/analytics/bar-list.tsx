@@ -64,7 +64,7 @@ export function BarList({
                 {item.label}
               </p>
               {item.sublabel && (
-                <p className="truncate text-xs text-muted-foreground">{item.sublabel}</p>
+                <p dir="auto" className="truncate text-xs text-muted-foreground own-direction">{item.sublabel}</p>
               )}
             </div>
             <span className={cn('text-sm tabular-nums', isActive ? 'text-primary font-semibold' : 'text-muted-foreground')}>

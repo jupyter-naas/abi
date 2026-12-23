@@ -608,7 +608,7 @@ export function ServersPanel({
                           <div>
                             <span className="font-medium">{server.name}</span>
                             {server.description && (
-                              <p className="text-xs text-muted-foreground">{server.description}</p>
+                              <p dir="auto" className="text-xs text-muted-foreground own-direction">{server.description}</p>
                             )}
                           </div>
                         </div>

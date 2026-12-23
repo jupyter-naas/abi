@@ -253,7 +253,7 @@ export default function SkillsSettingsPage() {
                       <div className="min-w-0">
                         <p className="font-medium">{skill.name}</p>
                         {skill.description && (
-                          <p className="truncate text-xs text-muted-foreground">{skill.description}</p>
+                          <p dir="auto" className="truncate text-xs text-muted-foreground own-direction">{skill.description}</p>
                         )}
                       </div>
                     </div>

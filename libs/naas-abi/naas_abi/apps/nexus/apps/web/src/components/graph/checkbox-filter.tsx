@@ -188,7 +188,7 @@ export function CheckboxFilter({
                       onChange={() => onToggle(opt.uri)}
                       className="h-3 w-3"
                     />
-                    <span className="flex-1 truncate" title={opt.uri}>
+                    <span dir="auto" className="flex-1 truncate own-direction" title={opt.uri}>
                       {opt.label}
                     </span>
                     {opt.hint && (

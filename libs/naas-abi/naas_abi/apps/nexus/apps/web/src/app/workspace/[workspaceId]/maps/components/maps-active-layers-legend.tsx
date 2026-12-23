@@ -87,7 +87,7 @@ function LayerRow({
             aria-expanded={!collapsed}
             onClick={onToggle}
           >
-            <span className="min-w-0 truncate text-start">{entry.title}</span>
+            <span dir="auto" className="min-w-0 truncate own-direction">{entry.title}</span>
             <ChevronDown
               size={12}
               className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}
@@ -186,7 +186,7 @@ function FeedRow({
           onClick={onToggle}
           title={t('feedLayersOn', { title, count: layers.length })}
         >
-          <span className="min-w-0 truncate text-start">{title}</span>
+          <span dir="auto" className="min-w-0 truncate own-direction">{title}</span>
           <ChevronDown
             size={12}
             className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}

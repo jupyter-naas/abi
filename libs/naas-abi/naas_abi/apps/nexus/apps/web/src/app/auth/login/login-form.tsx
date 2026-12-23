@@ -378,6 +378,7 @@ const TYPING_WELCOME_PHRASES = [
   '환영합니다',
   'Добро пожаловать',
   'Bem-vindo',
+  'مرحبًا',
 ];
 
 function TypingWelcome({ textColor, mutedColor }: { textColor: string; mutedColor: string }) {

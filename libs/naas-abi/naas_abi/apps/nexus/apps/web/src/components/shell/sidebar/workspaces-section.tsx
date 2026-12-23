@@ -159,7 +159,7 @@ function OrganizationBlock({
               />
             </WorkspaceMarkFrame>
           ) : null}
-          <span className="min-w-0 flex-1 truncate">{name}</span>
+          <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{name}</span>
           <span className="tabular-nums text-caption font-normal text-muted-foreground">{count}</span>
           <ChevronRight
             size={14}
@@ -289,7 +289,7 @@ function WorkspaceRow({
           letterClassName="text-xs text-white"
         />
       </WorkspaceMarkFrame>
-      <span className="min-w-0 flex-1 truncate font-medium">{workspace.name}</span>
+      <span dir="auto" className="min-w-0 flex-1 truncate font-medium own-direction">{workspace.name}</span>
       {current && <Check size={14} className="flex-shrink-0 text-workspace-accent" />}
     </button>
   );

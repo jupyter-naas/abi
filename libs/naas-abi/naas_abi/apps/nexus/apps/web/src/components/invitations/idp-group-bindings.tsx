@@ -112,7 +112,7 @@ export function IdpGroupBindings({
                 <th className={settingsTable.th}>{t('provider')}</th>
                 <th className={settingsTable.th}>{tc('group')}</th>
                 <th className={settingsTable.th}>{tc('role')}</th>
-                <th className={`${settingsTable.th} text-right`}>{tc('actions')}</th>
+                <th className={`${settingsTable.th} text-end`}>{tc('actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -124,7 +124,7 @@ export function IdpGroupBindings({
                   </td>
                   <td className={settingsTable.td}>{binding.group}</td>
                   <td className={settingsTable.td}>{label(binding.role)}</td>
-                  <td className={`${settingsTable.td} text-right`}>
+                  <td className={`${settingsTable.td} text-end`}>
                     <Button
                       variant="destructive-ghost"
                       size="icon"

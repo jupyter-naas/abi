@@ -256,7 +256,7 @@ export function WorkspaceOwnerSelect({
                       )}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate">
+                        <span dir="auto" className="block truncate own-direction">
                           {member.name || member.email}
                         </span>
                         {memberDetail(member) && (

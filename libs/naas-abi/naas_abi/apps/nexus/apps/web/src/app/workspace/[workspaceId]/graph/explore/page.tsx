@@ -2869,7 +2869,7 @@ function PreviewTable({
               {instances.map((inst) => (
                 <tr key={inst.uri} className="border-b hover:bg-muted/50">
                   <td className="max-w-[260px] truncate px-3 py-1.5 font-mono text-[11px]" title={inst.uri}>{inst.uri}</td>
-                  <td className="max-w-[200px] truncate px-3 py-1.5" title={inst.label}>{inst.label}</td>
+                  <td dir="auto" className="max-w-[200px] truncate px-3 py-1.5 own-direction" title={inst.label}>{inst.label}</td>
                   <td className="max-w-[200px] truncate px-3 py-1.5" title={inst.class_uri}>{inst.class_label || compactUri(inst.class_uri)}</td>
                   <td className="max-w-[200px] px-3 py-1.5"><BfoBucketBadge uri={inst.bfo_bucket_uri} label={inst.bfo_bucket_label} /></td>
                 </tr>
@@ -3745,7 +3745,7 @@ function ColumnVisibilityMenu({
                   }}
                   className="h-3 w-3"
                 />
-                <span className="truncate">{col.label}</span>
+                <span dir="auto" className="truncate own-direction">{col.label}</span>
               </label>
             );
           })}

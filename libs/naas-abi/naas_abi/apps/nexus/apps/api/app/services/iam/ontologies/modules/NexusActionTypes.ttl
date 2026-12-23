@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 221 actions.
+# nexus: 224 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -222,6 +222,13 @@
     skos:definition "A run of the IAM action nexus:DeleteObjectStoreFile, a write action on system_file."@en ;
     rdfs:comment "Delete any file of the object storage (System Files)."@en ;
     abi:iamAction "nexus:DeleteObjectStoreFile" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOntology"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOntology, a write action on ontology."@en ;
+    abi:iamAction "nexus:DeleteOntology" ;
     abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> a owl:Class ;
@@ -1371,6 +1378,20 @@
     skos:definition "A run of the IAM action nexus:UpdateMapsAccess, a admin action on maps_access."@en ;
     abi:iamAction "nexus:UpdateMapsAccess" ;
     abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOntology"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOntology, a write action on ontology."@en ;
+    abi:iamAction "nexus:UpdateOntology" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOntologyEntity"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOntologyEntity, a write action on ontology."@en ;
+    abi:iamAction "nexus:UpdateOntologyEntity" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

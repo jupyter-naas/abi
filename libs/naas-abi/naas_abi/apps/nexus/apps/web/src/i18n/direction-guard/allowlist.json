@@ -7,7 +7,12 @@
   {
     "file": "src/components/ui/column-filter-popover.tsx",
     "text": "left",
-    "reason": "The popover is placed in screen coordinates from its trigger's rectangle; it lines up with the trigger's end in a right-to-left page (anchor.right)."
+    "reason": "The portalled popover is placed in screen coordinates from its trigger's rectangle (filterAnchor), its edge picked from the direction (isRtlElement)."
+  },
+  {
+    "file": "src/components/ui/column-filter-popover.tsx",
+    "text": "right",
+    "reason": "The right edge of the same trigger's rectangle, which the popover lines up with right to left."
   },
   {
     "file": "src/components/shell/account-menu.tsx",
@@ -70,16 +75,6 @@
     "reason": "The portalled panel is placed in screen coordinates from its trigger's rectangle; which edge it lines up with asks the direction (isRtlElement)."
   },
   {
-    "file": "src/components/database-view/views.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its header's rectangle in screen coordinates (left, top and right); the popover picks the edge from the direction."
-  },
-  {
-    "file": "src/components/database-view/views.tsx",
-    "text": "right",
-    "reason": "The right edge of the same header rectangle as `left`."
-  },
-  {
     "file": "src/components/sheets/workbook-grid.tsx",
     "text": "left",
     "reason": "The sheet is content (D5): its grid stays left to right (dir=\"ltr\" on the viewport) and places its cells, headers and frozen corner in pixels from the left."
@@ -123,16 +118,6 @@
     "file": "src/components/graph/bfo-zone-layout.ts",
     "text": "left",
     "reason": "Geometry of the BFO zones canvas, drawn left to right in every language (D3): `left` is a margin of the drawing, not a style."
-  },
-  {
-    "file": "src/components/graph/explore/ResultsTable.tsx",
-    "text": "left",
-    "reason": "The column filter is placed in screen coordinates from its trigger's rectangle; ColumnFilterPopover lines up with the trigger's end right to left (anchor.right)."
-  },
-  {
-    "file": "src/components/graph/explore/ResultsTable.tsx",
-    "text": "right",
-    "reason": "The trigger's right edge, given to ColumnFilterPopover so that it lines up with the trigger's end right to left."
   },
   {
     "file": "src/components/graph/explorer/graph-flow-canvas.tsx",
@@ -180,113 +165,23 @@
     "reason": "The column filter is placed in page coordinates from its anchor's rectangle; it lines up with the anchor's end, its left edge in a right-to-left page (isRtlElement)."
   },
   {
-    "file": "src/app/organizations/[orgId]/settings/users/users.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/organizations/[orgId]/settings/users/users.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/organizations/[orgId]/settings/workspaces/workspaces.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/organizations/[orgId]/settings/workspaces/workspaces.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/settings/organizations/organizations.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/settings/organizations/organizations.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/settings/tables/[table]/page.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/settings/tables/[table]/page.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/settings/tables/page.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/settings/tables/page.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/settings/users/users.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/settings/users/users.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/app/workspace/[workspaceId]/settings/users/page.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/app/workspace/[workspaceId]/settings/users/page.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/components/access/access-list.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/components/access/access-list.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
-    "file": "src/components/settings/users-table/settings-table.tsx",
-    "text": "left",
-    "reason": "The column filter's anchor is its trigger's rectangle in screen coordinates (left, top and right); ColumnFilterPopover picks the edge from the direction."
-  },
-  {
-    "file": "src/components/settings/users-table/settings-table.tsx",
-    "text": "right",
-    "reason": "The right edge of the same trigger rectangle as `left`."
-  },
-  {
     "file": "src/app/organizations/[orgId]/settings/workspaces/use-field-popup-box.ts",
     "text": "left",
     "reason": "The portalled list is placed in screen coordinates from its field's rectangle, from the field's start in both directions (isRtlElement)."
   },
   {
-    "file": "src/app/organizations/[orgId]/settings/general/general.css",
-    "text": "left: 50%",
-    "reason": "The floating save bar is centred (left: 50% with translateX(-50%)): the same in both directions."
-  },
-  {
-    "file": "src/app/workspace/[workspaceId]/maps/components/maps-components.css",
-    "text": "left: 50%",
-    "reason": "The empty-map message is centred on the map (left: 50% with translate(-50%, -50%)): the same in both directions."
-  },
-  {
     "file": "src/app/workspace/[workspaceId]/maps/components/maps-region-labels.tsx",
     "text": "left",
     "reason": "A region's label is placed on the map from its position on it, in the map's coordinates: the map does not mirror (D3)."
+  },
+  {
+    "file": "src/components/image-square.tsx",
+    "text": "left",
+    "reason": "The picker's position before it is measured; pickerPosition then gives screen coordinates and takes the direction."
+  },
+  {
+    "file": "src/lib/graph-exploration.ts",
+    "text": "left",
+    "reason": "Not a side: how many nodes are left out of the budget, a value of the message graph.exploration.notice."
   }
 ]

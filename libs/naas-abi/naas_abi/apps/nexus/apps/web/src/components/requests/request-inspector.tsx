@@ -99,7 +99,7 @@ export function RequestInspector({
               {fields.map((field) => (
                 <div key={field.key} className="contents">
                   <dt>{field.key}</dt>
-                  <dd dir="auto">{field.value}</dd>
+                  <dd dir="auto" className="own-direction">{field.value}</dd>
                 </div>
               ))}
             </dl>

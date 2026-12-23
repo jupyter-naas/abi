@@ -256,7 +256,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
                 <span className="graph-individual-type-option-tick">{item.uri === value ? <Check size={14} aria-hidden /> : null}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-foreground">{item.label}</span>
-                  {item.description ? <span className="graph-individual-type-option-description">{item.description}</span> : null}
+                  {item.description ? <span dir="auto" className="graph-individual-type-option-description own-direction">{item.description}</span> : null}
                   <span dir="ltr" className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
                     {item.uri}
                   </span>
@@ -421,7 +421,7 @@ function InstancePicker({
                 data-instance-option={item.uri}
                 onClick={() => onPick({ uri: item.uri, label: item.label || localName(item.uri) })}
               >
-                <span className="truncate">{item.label || localName(item.uri)}</span>
+                <span dir="auto" className="truncate own-direction">{item.label || localName(item.uri)}</span>
                 {item.class_label ? <span className="text-xs text-muted-foreground">{item.class_label}</span> : null}
               </button>
             </li>

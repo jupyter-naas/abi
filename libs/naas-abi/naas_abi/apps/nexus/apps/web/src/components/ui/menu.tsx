@@ -64,7 +64,7 @@ export function MenuItems({ items, itemTestIdPrefix }: { items: MenuEntry[]; ite
             <DropdownMenu.Sub key={item.id}>
               <DropdownMenu.SubTrigger className={menuClasses.row} disabled={item.disabled} data-testid={testIdOf(item)}>
                 {item.icon}
-                <span className="flex-1 truncate">{item.label}</span>
+                <span dir="auto" className="flex-1 truncate own-direction">{item.label}</span>
                 {item.value ? <span className="ms-auto ps-4 text-muted-foreground">{item.value}</span> : null}
                 <ChevronRight size={12} className="opacity-60" />
               </DropdownMenu.SubTrigger>
@@ -92,7 +92,7 @@ export function MenuItems({ items, itemTestIdPrefix }: { items: MenuEntry[]; ite
               <span className="w-3.5 shrink-0">{item.checked ? <Check size={12} className="text-workspace-accent" /> : null}</span>
             ) : null}
             {item.icon}
-            <span className="flex-1 truncate">{item.label}</span>
+            <span dir="auto" className="flex-1 truncate own-direction">{item.label}</span>
             {item.shortcut ? <span className={menuClasses.shortcut}>{item.shortcut}</span> : null}
           </>
         );

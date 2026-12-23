@@ -16,7 +16,7 @@ export function DataGridCell({ value }: { value: unknown }) {
   if (typeof value === 'boolean') return <span className="data-grid-boolean">{String(value)}</span>;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   return (
-    <span dir="auto" className="data-grid-text" title={text.length > 60 ? text : undefined}>
+    <span dir="auto" className="data-grid-text own-direction" title={text.length > 60 ? text : undefined}>
       {text}
     </span>
   );

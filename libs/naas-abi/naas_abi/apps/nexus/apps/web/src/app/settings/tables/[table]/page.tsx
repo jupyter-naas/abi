@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
@@ -40,6 +40,7 @@ import { fetchTableSchema, SchemaTable, type SchemaState } from '../../component
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { countFacets, readApiError, safeDecode } from '../../lib/page-helpers';
 import { SearchBox } from '@/components/ui/search-box';
+import { cn } from '@/lib/utils';
 
 /** One table, as `GET /api/admin/tables/{name}` returns it. */
 interface PlatformTable {
@@ -79,7 +80,7 @@ export default function PlatformTablePage() {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterState>>({});
-  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; top: number; right: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: string } & FilterAnchor) | null>(
     null
   );
 
@@ -355,8 +356,7 @@ export default function PlatformTablePage() {
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column, left: rect.left, top: rect.bottom + 4, right: rect.right });
+                              setOpenFilter({ id: column, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />
@@ -414,7 +414,7 @@ export default function PlatformTablePage() {
                             ? 'platform-table-cell-redacted'
                             : undefined;
                       return (
-                        <td key={column} dir="ltr" className={className} title={cell}>
+                        <td key={column} dir="ltr" className={cn('own-direction', className)} title={cell}>
                           {cell}
                         </td>
                       );

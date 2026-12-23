@@ -293,7 +293,7 @@ function ExplorerFileRow({
           )}
         >
           <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{file.name}</span>
+          <span dir="auto" className="truncate own-direction">{file.name}</span>
         </button>
         {!readOnly && (
           <FilesExplorerRowMenu
@@ -448,7 +448,7 @@ function ExplorerFolderRow({
           )}
         >
           <Folder size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{folder.name}</span>
+          <span dir="auto" className="truncate own-direction">{folder.name}</span>
         </button>
         {!readOnly && (
           <FilesExplorerRowMenu

@@ -16,7 +16,8 @@ import { guardedFiles, textOf } from '../guard/audit';
  *   `textAlign: 'left'`), apart from a `left` and a `right` of the same value in one object, and from
  *   a box (`left`, `right`, `top` and `bottom` together: bounds, a rectangle);
  * - `css`: a declaration of a `.css` file (`margin-left`, `padding-right`, `left`, `border-left…`,
- *   `text-align: left`, `float: right`), with the same symmetric exception within a rule, and a
+ *   `text-align: left`, `float: right`), with the same exceptions within a rule (a symmetric pair, or
+ *   `left: 50%` centred by `translate(-50%)`), and a
  *   shorthand that gives the left and the right different values (`padding: 4px 10px 4px 30px`,
  *   `border-radius: 4px 0 0 4px`);
  * - `side`: a Radix `side="left" | "right"`, which Radix does not mirror (its `align="start"` is).
@@ -223,8 +224,13 @@ export function auditCss(file: string, source: string): DirectionFinding[] {
     const left = declarations.find((d) => d.property === 'left')?.value;
     const right = declarations.find((d) => d.property === 'right')?.value;
     const symmetric = left !== undefined && left === right;
+    // Centring, as `left-1/2 -translate-x-1/2`: the same in both directions.
+    const centred = left === '50%' && declarations.some((d) => /^(?:transform|translate)$/.test(d.property) && /^(?:translate(?:X|3d)?\()?-50%/.test(d.value));
     for (const { property, value, index } of declarations) {
-      const sidedProperty = SIDED_DECLARATION.test(property) && !(symmetric && (property === 'left' || property === 'right'));
+      const sidedProperty =
+        SIDED_DECLARATION.test(property) &&
+        !(symmetric && (property === 'left' || property === 'right')) &&
+        !(centred && property === 'left');
       const sidedValue = /^(?:text-align|float|clear)$/.test(property) && /^(?:left|right)\b/.test(value);
       if (sidedProperty || sidedValue || sidedShorthand(property, value)) findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
     }
@@ -266,12 +272,4 @@ function auditFile(file: string, source: string): DirectionFinding[] {
 /** Every finding of `src/` (the test applies the allowlist, and checks each entry is still used). */
 export function auditDirection(webDir: string): DirectionFinding[] {
   return directionGuardedFiles(webDir).flatMap((file) => auditFile(file, fs.readFileSync(path.join(webDir, file), 'utf8')));
-}
-
-/** The count of findings per file, files without any left out: the shape of `baseline.json`. */
-export function countByFile(findings: readonly DirectionFinding[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const finding of findings) counts[finding.file] = (counts[finding.file] ?? 0) + 1;
-  // A code-point order, the same on every machine.
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }

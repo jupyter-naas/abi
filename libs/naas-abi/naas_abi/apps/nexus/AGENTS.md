@@ -211,7 +211,7 @@ Nexus speaks English and French, kept whole by every pull request, and Spanish, 
 
 A right-to-left language (Arabic; Hebrew, Persian or Urdu once an administrator adds them) lays the whole of Nexus out from the right. The direction comes from the page's language (`src/i18n/direction.ts`), never from a setting: the root layout renders `<html dir>` on the server and gives it to Radix. One code serves both directions: layout uses logical sides (`ms-`, `pe-`, `start-`, `border-s`, `text-start`, `margin-inline-start`), icons that point a way turn by one rule of `globals.css` (lucide's class names; `rtl-keep` keeps one as drawn), code placed from the pointer asks `src/i18n/bidi.ts`, and figures, ratios, versions, paths and code stay left to right (`<Ltr>`, `ltrText`). Content (a message, a document, a sheet) keeps its own direction; a chart keeps time left to right. Checklist, recipe for an area and captures: `apps/web/src/i18n/README.md`, "Right to left". ADR `docs/adr/20261223_nexus_rtl.md`.
 
-- **The rule is a test.** `src/i18n/direction-guard/guard.test.ts` (in `pnpm test`) counts, per file, the classes, styles, CSS declarations and Radix sides still tied to a side, against `direction-guard/baseline.json`: a file may go down, never up. A count that went down asks for the baseline to be written again (`DIRECTION_BASELINE=write pnpm test src/i18n/direction-guard`). What is physical on purpose is on `direction-guard/allowlist.json`, with its reason.
+- **The rule is a test.** `src/i18n/direction-guard/guard.test.ts` (in `pnpm test`) fails on any class, style, CSS declaration or Radix side tied to a side: there is no baseline, the count is zero. What is physical on purpose is on `direction-guard/allowlist.json`, with its reason.
 - **Check it mirrored** in the development pseudo-language `ar-XB` (Account › Appearance, or the `nexus-language=ar-XB` cookie), and with `pnpm test:rtl` from `apps/nexus/` (`e2e/rtl.spec.ts`: English and mirrored captures compared with a former run; English must not move).
 
 ### Server routes that fetch for a page
@@ -1050,6 +1050,8 @@ Decisions:
 - Export: `export_ontology` returns a file (in-engine) or the stored text (remote); the `/export` route answers either as an attachment. `process_slices` is empty for a remote file (its slice files stay in the module).
 - A change a module pushes shows within the cache TTL (or at once after `POST /cache/clear`). Files a module later removes stay listed: nothing unloads them.
 - Tests: `ontology_remote_test.py` (fake schema graph, listing, stats, export, traversal, cache bounds).
+
+A workspace's own ontologies (made, or imported from a file) are maintained from the Ontology pages: import, term changes and deletions, rename and delete. Routes, IAM and the rules of a change: `apps/api/app/services/ontology/AGENTS.md`; decisions: ADR `20261222_ontology_import_and_maintenance` (an import saved whole at the IRI it declares, blank nodes skolemized, a change that touches only what it names).
 
 ## Mobile list-detail pattern
 

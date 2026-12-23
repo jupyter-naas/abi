@@ -17,7 +17,7 @@ import { authFetch } from '@/stores/auth';
 import { cn } from '@/lib/utils';
 import { useText, type Text } from '@/i18n/message';
 import { duration as formatDuration, type Formatter } from '@/i18n/format';
-import { BranchChip, btnOutline, failureText, ownDirection, readJson, useTimeAgo } from '../pulls/_components/prkit';
+import { BranchChip, btnOutline, failureText, readJson, useTimeAgo } from '../pulls/_components/prkit';
 
 interface WorkflowRun {
   id: number;
@@ -167,7 +167,7 @@ export default function RepoActionsPage() {
                   >
                     <Icon size={16} className={cn('mt-0.5 flex-shrink-0', cls, spin && 'animate-spin')} />
                     <div className="min-w-0 flex-1">
-                      <p dir="auto" className={`truncate text-sm font-semibold ${ownDirection}`}>
+                      <p dir="auto" className="truncate text-sm font-semibold own-direction">
                         {r.display_title || r.name}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">

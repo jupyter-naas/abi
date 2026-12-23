@@ -87,7 +87,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
                 <Link href={href(WEB_SCOPE)} title={engine.description}
                   className={cn('flex min-w-0 flex-1 items-center gap-2', !engine.enabled && 'text-muted-foreground')}>
                   <TopicIcon name={engine.icon} className="flex-shrink-0" />
-                  <span className="flex-1 truncate">{engine.name}</span>
+                  <span dir="auto" className="flex-1 truncate own-direction">{engine.name}</span>
                 </Link>
                 <ScopeSwitch label={engine.name} on={engine.enabled} onChange={() => { toggleSource(engine.id); invalidate(WEB_SCOPE); }} />
               </div>

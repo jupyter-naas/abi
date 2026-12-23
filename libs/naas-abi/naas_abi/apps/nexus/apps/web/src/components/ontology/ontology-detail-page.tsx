@@ -36,6 +36,7 @@ import {
 import { isCreatedOntology } from '@/lib/ontology-create';
 import { CreatedOntologyActions } from './created-ontology-actions';
 import { OntologyDetails } from './ontology-details';
+import { OntologySaveButton, useOntologyEditor } from './ontology-editor';
 import { OntologyHierarchyQuality } from './ontology-hierarchy-quality';
 import { OntologyIconPicker } from './ontology-icon-picker';
 import { OntologyMetadataCoverage } from './ontology-metadata-coverage';
@@ -127,6 +128,11 @@ export function OntologyDetailPage({
     return () => window.clearTimeout(id);
   }, []);
   const kpis = useMemo(() => (tile ? ontologyKpis(tile, terms, ontologies) : null), [tile, terms, ontologies]);
+  // An ontology made or imported in this workspace is edited on its Details tab (#2199).
+  const editor = useOntologyEditor(tile && meta?.editable ? tile.path : null, {
+    label: tile?.name || '',
+    description: tile?.description,
+  });
   const kinds = dictionaryFilters(query);
   const dashboardType = params.get('dashboardType');
   const typed = termsKind(query);
@@ -207,21 +213,11 @@ export function OntologyDetailPage({
     <div className="ontology-page-heading">
       <div className="ontology-page-heading-top">
         <OntologyIconPicker subject={tile} className="ontology-page-title-icon" />
-        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{tile.name}</h2>
+        <h2 dir="auto" className="min-w-0 flex-1 truncate text-lg font-semibold text-foreground own-direction">{tile.name}</h2>
         {isCreatedOntology(meta) ? <CreatedOntologyActions path={tile.path} name={tile.name} /> : null}
-        {tab === 'details' ? (
-          <button
-            type="button"
-            className="org-settings-primary-button shrink-0"
-            data-action="save-ontology"
-            disabled
-            title={t('saveUnavailable')}
-          >
-            {tc('save')}
-          </button>
-        ) : null}
+        {tab === 'details' && editor ? <OntologySaveButton editor={editor} /> : null}
       </div>
-      <p className="ontology-page-heading-description">{tile.description || tile.moduleName}</p>
+      <p dir="auto" className="ontology-page-heading-description own-direction">{tile.description || tile.moduleName}</p>
     </div>
   );
 
@@ -281,7 +277,7 @@ export function OntologyDetailPage({
       />
     );
   } else {
-    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} />;
+    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} editor={editor} onDeleted={back} />;
   }
 
   return (

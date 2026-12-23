@@ -2,9 +2,6 @@
 
 .access-holding-table code.access-holding-id {
   display: block;
-  /* Code reads left to right; its line starts where the page's does. */
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);

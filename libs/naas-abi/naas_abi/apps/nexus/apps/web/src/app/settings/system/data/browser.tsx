@@ -199,7 +199,7 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
           </span>
           {view.badges && <span className="data-row-badges">{view.badges(entry)}</span>}
         </span>
-        {summary && <span dir="auto" className="data-row-summary">{summary}</span>}
+        {summary && <span dir="auto" className="data-row-summary own-direction">{summary}</span>}
       </span>
     </span>
   );

@@ -381,7 +381,7 @@ export function AIPane() {
                             isOpen ? 'text-workspace-accent' : 'text-muted-foreground'
                           )}
                         />
-                        <span className="min-w-0 flex-1 truncate">{conv.title || t('untitled')}</span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{conv.title || t('untitled')}</span>
                       </button>
                     );
                   })

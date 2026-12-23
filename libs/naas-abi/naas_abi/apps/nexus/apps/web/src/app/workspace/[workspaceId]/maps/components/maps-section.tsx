@@ -120,7 +120,7 @@ function LayerRow({
         className={cn('flex min-w-0 flex-1 items-center gap-2', !on && 'text-muted-foreground')}
       >
         {nested ? <LayerSwatch entry={entry} /> : <MapsLayerBrandIcon entry={entry} size={14} />}
-        <span className="flex-1 truncate">{entry.title}</span>
+        <span dir="auto" className="flex-1 truncate own-direction">{entry.title}</span>
         <PointCount count={count} />
       </Link>
       <LayerSwitch label={entry.title} on={on} onChange={onToggle} />
@@ -280,7 +280,7 @@ export function MapsDatasetGroups({
                       ) : (
                         <Layers size={14} aria-hidden />
                       )}
-                      <span className="min-w-0 truncate">{item.title}</span>
+                      <span dir="auto" className="min-w-0 truncate own-direction">{item.title}</span>
                       {open ? (
                         <ChevronDown size={12} className="shrink-0 text-muted-foreground" aria-hidden />
                       ) : (

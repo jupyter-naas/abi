@@ -121,6 +121,97 @@
 
 <!-- version list -->
 
+## v8.28.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: A dictionary term's tabs sit under its title, as on the graph explorer
+  ([#2252](https://github.com/jupyter-naas/abi/pull/2252),
+  [`11873e0`](https://github.com/jupyter-naas/abi/commit/11873e03dbf75912726f6c1b0bbcd70915cb39c1))
+
+- **nexus**: A workspace ontology's graph is not registered as a knowledge graph
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`56a21c8`](https://github.com/jupyter-naas/abi/commit/56a21c8027d921a1ada2990f9d9ba7e7f04866ef))
+
+- **nexus**: Audit points on maintaining ontologies
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`ad5e71b`](https://github.com/jupyter-naas/abi/commit/ad5e71bede35d238d126a3ef6cf049648ef1a630))
+
+- **nexus**: Give back the ontologies a platform rebuild took out of their workspace
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`46d6c1f`](https://github.com/jupyter-naas/abi/commit/46d6c1f7ee3eeb2361d3569bcb9e5c2709820229))
+
+- **nexus**: Keep workspace ontologies in the catalog when the platform pipeline rebuilds
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`068827f`](https://github.com/jupyter-naas/abi/commit/068827f1cb77de97e1ee2f7184464a1c911393d6))
+
+- **nexus**: Key the read-only domain, range and inverse fields of a term page
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`d8b3b62`](https://github.com/jupyter-naas/abi/commit/d8b3b623a31ae43aaf1959f36f6e3e2df44ce76a))
+
+- **nexus**: Rebuild the platform catalog once to untangle workspace ontologies
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`55e79c0`](https://github.com/jupyter-naas/abi/commit/55e79c0d97ce15c5ef0c33826730b46dccf79a7e))
+
+- **nexus**: The term deletion's plural fits the languages without a singular
+  ([#2198](https://github.com/jupyter-naas/abi/pull/2198),
+  [`eaba96b`](https://github.com/jupyter-naas/abi/commit/eaba96beedd2853509835eca06bfc9155e20dd7f))
+
+- **nexus**: Untangle the knowledge graph's individual type from a workspace ontology
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`e155ee9`](https://github.com/jupyter-naas/abi/commit/e155ee957d760879a375ec8062a98c100d59c12c))
+
+### Code Style
+
+- **nexus**: No rounded corners on the ontology import and term editor
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`362710e`](https://github.com/jupyter-naas/abi/commit/362710eaf17c0e934a219eadc3ade46c7a89c25b))
+
+### Documentation
+
+- **nexus**: ADR and AGENTS.md for maintaining a workspace's ontologies
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`ded3b2d`](https://github.com/jupyter-naas/abi/commit/ded3b2de98d229c9de50c039b3f318f38db24bba))
+
+### Features
+
+- **nexus**: Import, edit and delete ontologies from the Ontology pages
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`9e9f762`](https://github.com/jupyter-naas/abi/commit/9e9f76239e721de38846724bd76ff967fad89f0a))
+
+- **nexus**: Save imported ontologies, edit and delete their terms
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`b07c472`](https://github.com/jupyter-naas/abi/commit/b07c47254e7fa88e73dc439731c662eb27ccc669))
+
+### Refactoring
+
+- **nexus**: Simplify the ontology maintenance code
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`32aa04f`](https://github.com/jupyter-naas/abi/commit/32aa04f9dfc33ee6631b093000d3f67821f8514b))
+
+### Testing
+
+- **nexus**: Share the ontology test world through a conftest; import limit of 10 MB
+  ([#2199](https://github.com/jupyter-naas/abi/pull/2199),
+  [`5240fee`](https://github.com/jupyter-naas/abi/commit/5240fee7b181b81eca94ffeb835b1b676b10b1ff))
+
+
+## v8.27.1 (2026-12-23)
+
+### Bug Fixes
+
+- **iam**: Reserve the nexus bus topic root
+  ([`68a5f55`](https://github.com/jupyter-naas/abi/commit/68a5f5592f50ebb12dc5bbfd3ca67577142fa13a))
+
+- **nexus**: List the Home widgets table in Platform settings › Nexus tables
+  ([`a5ba793`](https://github.com/jupyter-naas/abi/commit/a5ba793631c7c84c271e8ac2186e11a0b274ef37))
+
+### Testing
+
+- **iam**: Only the API processes reach the Nexus coordination on NATS
+  ([`8d7c021`](https://github.com/jupyter-naas/abi/commit/8d7c0217fad92817ce0bd3854eed354739a385bd))
+
+
 ## v8.27.0 (2026-12-23)
 
 ### Features

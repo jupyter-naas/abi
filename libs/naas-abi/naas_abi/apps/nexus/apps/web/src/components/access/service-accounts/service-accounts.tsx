@@ -366,7 +366,7 @@ export function ServiceAccountPolicies({ api, can, nonce }: PlatformViewProps) {
               {open === policy.id && (
                 <tr data-sa-policy-document={policy.id}>
                   <td colSpan={2}>
-                    {policy.description && <p className="access-empty">{policy.description}</p>}
+                    {policy.description && <p dir="auto" className="access-empty own-direction">{policy.description}</p>}
                     <pre className="access-sa-policy-document">{JSON.stringify(policy.document, null, 2)}</pre>
                   </td>
                 </tr>

@@ -38,7 +38,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -175,12 +175,7 @@ export default function OrgUsersPage() {
   >({});
   const [sortKey, setSortKey] = useState<SortKey>('user');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [openFilter, setOpenFilter] = useState<{
-    id: ColumnId;
-    left: number;
-    top: number;
-    right: number;
-  } | null>(null);
+  const [openFilter, setOpenFilter] = useState<({ id: ColumnId } & FilterAnchor) | null>(null);
   const isMobile = useIsMobile();
   const [paneHost, setPaneHost] = useState<HTMLElement | null>(null);
   const [paneWidth, setPaneWidth] = useState(PANE_WIDTH_DEFAULT);
@@ -661,13 +656,7 @@ export default function OrgUsersPage() {
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({
-                                id: column.id,
-                                left: rect.left,
-                                top: rect.bottom + 4,
-                                right: rect.right,
-                              });
+                              setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />
@@ -887,9 +876,9 @@ export default function OrgUsersPage() {
               aria-labelledby="org-assign-workspaces-title"
             >
               <div className="org-settings-users-pane-header">
-                <h3
+                <h3 dir="auto"
                   id="org-assign-workspaces-title"
-                  className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                  className="min-w-0 flex-1 truncate text-xs font-medium text-foreground own-direction"
                 >
                   {pickerUser?.name || pickerUser?.email || tc('workspaces')}
                 </h3>
@@ -962,7 +951,7 @@ export default function OrgUsersPage() {
                                   toggleDraftWorkspace(workspace.id)
                                 }
                               />
-                              <span className="min-w-0 flex-1 truncate">
+                              <span dir="auto" className="min-w-0 flex-1 truncate own-direction">
                                 {workspace.name}
                               </span>
                             </label>

@@ -173,7 +173,7 @@ export function InstanceDrawer({
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold" title={detail?.label || uri}>
+            <div dir="auto" className="truncate text-sm font-semibold own-direction" title={detail?.label || uri}>
               {detail?.label || compactUri(uri)}
             </div>
             <div className="truncate text-[11px] text-muted-foreground" title={detail?.class_uri || ''}>

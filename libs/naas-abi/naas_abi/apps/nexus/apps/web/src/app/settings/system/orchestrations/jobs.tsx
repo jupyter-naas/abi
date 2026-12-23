@@ -594,7 +594,7 @@ export function JobsTab({
               {job.module_id}
             </span>
             {job.description && (
-              <span className="mt-1 block" data-job-description="">
+              <span dir="auto" className="mt-1 block own-direction" data-job-description="">
                 {job.description}
               </span>
             )}

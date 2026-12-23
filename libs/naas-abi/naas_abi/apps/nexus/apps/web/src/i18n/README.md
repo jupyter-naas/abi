@@ -117,7 +117,7 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `locale-cookies.ts`, `locale-sync.tsx`, `reload.ts` | The language cookies, the account mirror, the reload after a save |
 | `pseudo.ts` | The pseudo-languages (`en-XA`, and `ar-XB` mirrored) |
 | `direction.ts`, `bidi.ts` | The direction of a language, and right to left in code |
-| `direction-guard/audit.ts`, `direction-guard/guard.test.ts`, `direction-guard/baseline.json`, `direction-guard/allowlist.json` | The right-to-left guard |
+| `direction-guard/audit.ts`, `direction-guard/guard.test.ts`, `direction-guard/allowlist.json` | The right-to-left guard |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
@@ -424,26 +424,24 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
    A range or a ratio written inside a message (`Rows {start}–{end} of {total}`) is isolated by the
    right-to-left translation itself, with `⁦…⁩` around it.
 6. **Content keeps its own direction (D5):** a message, a document, a sheet, a name typed by someone
-   follow their text (`dir="auto"` on their element); only the tool around them mirrors.
+   follow their text (`dir="auto"` on their element); only the tool around them mirrors. A name or a
+   line cut short or in a list also takes the class `own-direction`, which lines it up with its
+   container (it does nothing on an element with no direction of its own). A field needs neither:
+   `globals.css` handles inputs without a `dir`.
 7. **Check:** `pnpm test` (the guard below) and the page in the mirrored pseudo-language.
 
-**The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) counts, per file, what is still tied
-to a side: Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations
-(a shorthand that gives the left and the right different values too: `padding: 4px 10px 4px 30px`),
-and Radix `side="left" | "right"` (`direction-guard/audit.ts` says what counts and what does not; it
-reads the files of the label guard, `guard/audit.ts`, and the `.css` ones). `direction-guard/baseline.json`
-holds the counts when the rule came in (1,130 in 257 files): a file may go down, never up, and a file not in it holds nothing. It counts, it does not compare: a file that trades one side for another at the same count passes, which the review of its pull request sees. When a
-count goes down, write the baseline again (the test asks for it):
-
-```bash
-DIRECTION_BASELINE=write pnpm test src/i18n/direction-guard
-```
-
+**The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) fails on anything tied to a side:
+Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations (a shorthand
+that gives the left and the right different values too: `padding: 4px 10px 4px 30px`), and Radix
+`side="left" | "right"`. A symmetric pair and a centring (`left: 50%` with `translate(-50%)`) pass.
+`direction-guard/audit.ts` says what counts and what does not; it reads the files of the label guard,
+`guard/audit.ts`, and the `.css` ones. There is no baseline: the count is zero (#2251).
 `direction-guard/allowlist.json` names what is physical on purpose, each with its reason: a file, or one
 text of a file (`left` where a box is placed from screen coordinates).
 
 **Captures, before and after.** `e2e/rtl.spec.ts` (`playwright.rtl.config.ts`) opens the key screens
-in English and mirrored, at a computer's and a phone's size, checks `<html dir>` and compares each with
+in English, French, Arabic and the mirrored pseudo-language, at a computer's, a tablet's and a phone's
+size, checks `<html dir>` and compares each with
 the former run's capture, kept in `test-results/rtl-before/` (git-ignored). From `apps/nexus/`, against
 `abi dev up` (a development build: the pseudo-language exists only there):
 
@@ -451,18 +449,18 @@ the former run's capture, kept in `test-results/rtl-before/` (git-ignored). From
 export WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api>
 pnpm test:rtl --update-snapshots   # on the branch the work starts from: before
 pnpm test:rtl                      # after: a screen that moved fails, with expected, actual and diff
+pnpm test:rtl --project 'fr-*'     # one language (setup runs with it)
 ```
 
 English must not move; a mirrored screen that moved is what the change fixed, to look at. A screen
 whose data changes between two runs (an agent list that arrives late) shows as moved too: run it again.
 
-**Recipe for an area of the epic (S2 to S8).** On a branch from `2241-nexus-rtl`:
+**Recipe for a new area.** On its branch:
 1. add the area's screens to `ROUTES` in `e2e/rtl.spec.ts`, and take the captures before;
 2. fix its files, by the checklist above, and look at each page in the mirrored pseudo-language (a
-   column filter opened from a header gets the header's `right` too: `anchor={{ left, top, right }}`);
-3. write the baseline again: its files' counts go down, nobody else's move;
-4. run the captures after: English unchanged, mirrored as it should be; put both in the pull request,
-   which goes into `2241-nexus-rtl`.
+   column filter opened from a header is placed by `filterAnchor(trigger)`);
+3. run the guard: nothing tied to a side is left;
+4. run the captures after: English unchanged, mirrored as it should be; put both in the pull request.
 
 ## Glossary (D7)
 

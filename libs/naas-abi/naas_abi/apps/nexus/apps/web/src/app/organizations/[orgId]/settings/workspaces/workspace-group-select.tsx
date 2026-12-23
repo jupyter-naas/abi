@@ -240,7 +240,7 @@ export function WorkspaceGroupSelect({
                       {row.kind === 'create' && (
                         <Plus size={14} className="shrink-0 opacity-80" aria-hidden />
                       )}
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{label}</span>
                       {checked && <Check size={14} className="shrink-0 text-workspace-accent" />}
                     </button>
                   );

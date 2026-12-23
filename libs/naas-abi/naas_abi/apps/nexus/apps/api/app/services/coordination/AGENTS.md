@@ -57,3 +57,5 @@ processes at once but must run in each: the lifespan's boot section (`BOOT_LOCK`
 - Every adapter implements all the port's methods; the contracts are tested on each (`slots_test.py`,
   `job_claims_test.py`, PostgreSQL with `NEXUS_TEST_POSTGRES_DSN`).
 - Never start or stop the coordination outside the lifespan (`main.py`): tests use `use_coordination`.
+- On NATS, only the API processes reach the coordination: a module with its default manifest gets no permission
+  on `nexus.coordination.*` and the key-value service refuses it the slot keys (`nats_permissions_test.py`, #1843).

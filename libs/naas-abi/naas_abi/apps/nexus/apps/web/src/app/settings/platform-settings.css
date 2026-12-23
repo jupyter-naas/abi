@@ -17,12 +17,6 @@
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 
-/* A raw value reads left to right (dir="ltr"), lined up with its column's start in both directions. */
-.platform-table-page .org-settings-users-table td[dir] {
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
-}
-
 .platform-table-page .org-settings-users-table th {
   white-space: nowrap;
   text-transform: none;

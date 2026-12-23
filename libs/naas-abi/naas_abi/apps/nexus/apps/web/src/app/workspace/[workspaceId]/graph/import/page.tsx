@@ -426,7 +426,7 @@ export default function ImportPage() {
                 ) : (
                   <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
                     <FileText size={16} className="shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</span>
+                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium own-direction">{file.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {fileSize(format, file.size)}
                     </span>
@@ -672,7 +672,7 @@ export default function ImportPage() {
                                 {dateTime(format, rec.createdAt)}
                               </span>
                             </td>
-                            <td className="max-w-[160px] truncate px-4 py-3 font-mono text-xs">
+                            <td dir="auto" className="max-w-[160px] truncate px-4 py-3 font-mono text-xs own-direction">
                               {rec.filename}
                             </td>
                             <td className="px-4 py-3">

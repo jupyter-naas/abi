@@ -519,9 +519,6 @@
         "filesTree": "Ontologiedateien",
         "noFiles": "Keine Ontologiedateien gefunden",
         "loadingOntologies": "Ontologien werden geladen…",
-        "references": "Referenzen ({count})",
-        "referenceCounts": "{classes}K / {properties}E",
-        "moreClasses": "+{count} weitere Klassen",
         "unknownModule": "Unbekanntes Modul",
         "filesLoadFailed": "Die Workspace-Dateien konnten nicht geladen werden. Versuchen Sie es über „Ansicht → Aktualisieren“ erneut.",
         "noWorkspace": "Wählen Sie einen Workspace aus, bevor Sie Ontologien laden.",
@@ -592,7 +589,6 @@
           "refreshBucket": "Zwischengespeicherte BFO-Kategorie löschen und neu ermitteln",
           "termSection": "Begriff {name}",
           "referencedBadge": "Referenziert",
-          "saveUnavailable": "Dieser Begriff kann noch nicht gespeichert werden",
           "definition": "Definition",
           "definitionsAcross": "Definitionen in den Quelldateien",
           "examples": "Beispiele",
@@ -1395,6 +1391,10 @@
     },
     "presence": {
       "online": "{count, plural, one {# Person online} other {# Personen online}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "Schnellzugriff auf den rechten Bereich",
+      "chatLauncherHint": "Die Chat-Schaltfläche unten rechts auf der Seite"
     }
   },
   "auth": {
@@ -1564,6 +1564,7 @@
         "description": "Ihre persönliche Sprache. Ohne Festlegung gilt die Sprache Ihres Workspace, dann die Ihrer Organisation.",
         "hint": "Bei der Auswahl einer Sprache wird die Seite in dieser Sprache neu geladen. Die Auswahl wird in Ihrem Konto gespeichert.",
         "pseudo": "Pseudosprache (Entwicklung)",
+        "pseudoRtl": "Gespiegelte Pseudosprache, von rechts nach links (Entwicklung)",
         "saveFailed": "Ihre Sprache konnte nicht in Ihrem Konto gespeichert werden",
         "notSet": "Nicht festgelegt"
       }
@@ -1880,7 +1881,9 @@
       "wallpaper": "Desktop-Hintergrund…",
       "wallpaperAdminsOnly": "Nur Workspace-Administratoren können den Desktop-Hintergrund ändern",
       "widgets": "Widgets bearbeiten…",
-      "widgetsAdminsOnly": "Nur Workspace-Administratoren können die Widgets bearbeiten"
+      "widgetsAdminsOnly": "Nur Workspace-Administratoren können die Widgets bearbeiten",
+      "addWidgetsButton": "Schaltfläche „Widgets hinzufügen“",
+      "addWidgetsButtonHint": "Die Schaltfläche „Widgets hinzufügen“ unten rechts auf der Startseite"
     },
     "widgets": {
       "label": "Widgets",
@@ -4520,7 +4523,6 @@
       "restrictionsTitle": "Eindeutige owl:Restriction-Aussagen in dieser Ontologie. Öffnen Sie sie unter „Begriffe“.",
       "figureTitle": "Seitenleiste filtern und „Begriffe“ für {kind} öffnen",
       "openNetwork": "Netzwerk für {kind} öffnen",
-      "saveUnavailable": "Diese Ontologie kann noch nicht gespeichert werden",
       "unreadable": "Diese Ontologie konnte nicht gelesen werden.",
       "noClassesToDraw": "Keine darstellbaren Klassen.",
       "noRestrictions": "Diese Ontologie enthält keine Restriktionen.",
@@ -4755,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "Die Klassen konnten nicht abgerufen werden: {status}",
       "fetchRelationshipsFailed": "Die Beziehungen konnten nicht abgerufen werden: {status}",
-      "fetchViewFailed": "{view} konnte nicht abgerufen werden: {status}",
-      "apiUnavailable": "API nicht verfügbar",
-      "importFailed": "Die Ontologie konnte nicht importiert werden"
+      "fetchViewFailed": "{view} konnte nicht abgerufen werden: {status}"
     },
     "iconPicker": {
       "libraryFailed": "Die Symbolbibliothek konnte nicht geladen werden. Versuchen Sie es erneut.",
@@ -4863,24 +4863,20 @@
       "note": "Exportiert die Definitionsdatei der Ontologie unverändert. Der Download beginnt sofort."
     },
     "importPage": {
-      "status": {
-        "processing": "In Bearbeitung"
-      },
       "unsupported": "Nicht unterstütztes Format. Zulässig: {formats}",
-      "importFailedFallback": "Die Ontologie konnte nicht importiert werden",
       "complete": "Import abgeschlossen",
       "completeDetail": "„{name}“ importiert – {classes, plural, one {# Klasse} other {# Klassen}}, {properties, plural, one {# Eigenschaft} other {# Eigenschaften}}",
       "failed": "Import fehlgeschlagen",
       "title": "Ontologie importieren",
-      "intro": "Laden Sie eine Turtle-, OWL- oder RDF-Datei hoch, um sie als Referenzontologie zu registrieren.",
+      "intro": "Importieren Sie eine Turtle-, OWL-, RDF-, N-Triples-, N3- oder JSON-LD-Datei in diesen Workspace: Sie wird mit allen enthaltenen Aussagen gespeichert, und die Mitglieder finden sie unter den Ontologien.",
       "drop": "Ontologiedatei hier ablegen",
-      "browse": "oder klicken, um sie auszuwählen – {formats}",
+      "browse": "oder klicken, um sie auszuwählen – {formats} · bis {size}",
       "removeFile": "Datei entfernen",
       "importing": "Wird importiert…",
-      "history": "Importverlauf",
-      "columns": {
-        "properties": "Eigenschaften"
-      }
+      "tooLarge": "Diese Datei ist größer als {size}.",
+      "limitsFailed": "Die zulässigen Formate konnten nicht gelesen werden",
+      "limitsFailedStatus": "Die zulässigen Formate konnten nicht gelesen werden ({status})",
+      "failedStatus": "Import fehlgeschlagen ({status})"
     },
     "create": {
       "nameRequired": "Ein Name ist erforderlich.",
@@ -4896,6 +4892,31 @@
       "menuOpenFirst": "Öffnen Sie eine in diesem Workspace erstellte Ontologie, um Klassen und Eigenschaften hinzuzufügen.",
       "menuModuleReadOnly": "Modulontologien sind schreibgeschützt: Erstellen Sie eine Ontologie, um Klassen und Eigenschaften hinzuzufügen.",
       "menuReadOnlyHere": "Diese Ontologie ist hier schreibgeschützt: Sie wird in ihrem eigenen Workspace geändert."
+    },
+    "edit": {
+      "labelRequired": "Eine Bezeichnung ist erforderlich",
+      "saved": "Änderungen gespeichert",
+      "saveFailed": "Die Änderungen konnten nicht gespeichert werden",
+      "saveFailedStatus": "Die Änderungen konnten nicht gespeichert werden ({status})",
+      "deleteFailed": "Löschen fehlgeschlagen",
+      "deleteFailedStatus": "Löschen fehlgeschlagen ({status})",
+      "deleteTermTitle": "{name} löschen?",
+      "deleteTermDescription": "{name} wird aus {ontology} entfernt, mit jeder Aussage, die darauf verweist. Dies kann nicht rückgängig gemacht werden.",
+      "deleteTermReferences": "{count, plural, =1 {Wird auch aus diesem Begriff entfernt:} other {Wird auch aus diesen # Begriffen entfernt:}}",
+      "referencesLoading": "Begriffe, die darauf verweisen, werden gesucht …",
+      "referencesFailed": "Die Begriffe, die darauf verweisen, konnten nicht gelesen werden",
+      "referencesFailedStatus": "Die Begriffe, die darauf verweisen, konnten nicht gelesen werden ({status})",
+      "termDeleted": "Begriff gelöscht",
+      "addLink": "Zu {field} hinzufügen",
+      "addLinkPlaceholder": "Begriff suchen oder IRI einfügen",
+      "removeLink": "{name} entfernen",
+      "deleteOntology": "Ontologie löschen",
+      "deleteOntologyHint": "Löscht sie mit allen Begriffen, für jeden Workspace, der sie erhalten hat.",
+      "deleteOntologyTitle": "{name} löschen?",
+      "deleteOntologyDescription": "{name} wird mit allen Begriffen gelöscht, und jeder Workspace, der sie erhalten hat, verliert sie. Dies kann nicht rückgängig gemacht werden.",
+      "ontologyDeleted": "Ontologie gelöscht",
+      "nothingChanged": "Hier gibt es nichts zu ändern",
+      "nothingChangedDetail": "Was Sie entfernt haben, stammt aus einer anderen Ontologie: Dort bleibt es erhalten."
     }
   },
   "maps": {
@@ -10503,6 +10524,10 @@
           "column-filter-popover": {
             "label": "Spaltenfilter",
             "use": "Der Filter einer Tabellenspalte, über den Spaltenkopf geöffnet: Bedingungen mit Operatoren oder aus den Facetten gewählte Werte mit ihrer Anzahl."
+          },
+          "ltr": {
+            "label": "Von links nach rechts",
+            "use": "Eine Zahl mit Einheit, ein Verhältnis, ein Bereich, eine Version, eine Kennung, ein Pfad oder eine URL in einem Text, der von rechts nach links gelesen werden kann: In jeder Sprache gleich zu lesen. ltrText für eine Zeichenkette."
           }
         },
         "demo": {
@@ -10530,9 +10555,9 @@
           "grid": "Raster",
           "list": "Liste",
           "archive": "Archivieren",
-          "leftPane": "Linker Bereich · {width}px",
+          "leftPane": "Seitenbereich · {width}px",
           "dragToResize": "Ziehen, um die Größe zu ändern",
-          "rightPane": "Rechter Bereich",
+          "rightPane": "Hauptbereich",
           "rows": {
             "mdHeader": "md (Kopfbereich)",
             "smInline": "sm (inline)",
@@ -10547,7 +10572,9 @@
             "link": "Link",
             "sizes": "Größen",
             "confirm": "Bestätigung",
-            "tones": "Töne"
+            "tones": "Töne",
+            "ltr": "isoliert",
+            "ltrBare": "nicht isoliert"
           },
           "primary": "Primär",
           "secondary": "Sekundär",

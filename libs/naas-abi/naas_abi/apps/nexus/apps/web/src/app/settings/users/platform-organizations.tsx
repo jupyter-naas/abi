@@ -80,7 +80,7 @@ export function PlatformOrganizations({
                 .map((org) => (
                   <li key={org.id} className="flex items-center justify-between gap-3 py-2" data-organization={org.id}>
                     <span className="min-w-0">
-                      <span className="block truncate text-sm text-foreground">{org.name}</span>
+                      <span dir="auto" className="block truncate text-sm text-foreground own-direction">{org.name}</span>
                       <span className="block text-xs text-muted-foreground">{org.org_admin ? t('administers') : tc('member')}</span>
                     </span>
                     <Link

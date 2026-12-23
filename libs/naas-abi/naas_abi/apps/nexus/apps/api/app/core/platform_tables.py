@@ -187,6 +187,14 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Inference servers registered in each workspace.",
         ),
     ),
+    *_section(
+        "Home",
+        (
+            "workspace_home_widgets",
+            "Home widgets",
+            "The widgets of each workspace's Home, in order, shared by its members.",
+        ),
+    ),
     *_section("Apps", ("app_configs", "Apps", "Apps installed in each workspace.")),
     *_section(
         "Files",

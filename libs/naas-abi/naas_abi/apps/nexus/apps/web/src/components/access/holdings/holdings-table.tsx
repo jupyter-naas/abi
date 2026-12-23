@@ -108,7 +108,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                   ) : (
                     <span>{name}</span>
                   )}
-                  {!role && !companion && <code className="access-holding-id">{a.policy_id}</code>}
+                  {!role && !companion && <code className="access-holding-id own-direction">{a.policy_id}</code>}
                 </td>
                 <td title={a.scope ?? ''}>{level}</td>
                 <td>

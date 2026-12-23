@@ -219,8 +219,6 @@
   unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   text-overflow: ellipsis;
 }
 
@@ -322,8 +320,6 @@
 
 .activity-fields dd {
   margin: 0;
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   overflow-wrap: anywhere;
 }
 

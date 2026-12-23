@@ -525,7 +525,7 @@ export default function CreateGraphPage() {
                     <ul className="space-y-1 text-sm">
                       {graphsForSelectedRole.map((graph) => (
                         <li key={graph.uri} className="flex items-center justify-between gap-2">
-                          <span className="truncate">{graph.label}</span>
+                          <span dir="auto" className="truncate own-direction">{graph.label}</span>
                           <span className="shrink-0 text-xs text-muted-foreground">{graph.id}</span>
                         </li>
                       ))}
