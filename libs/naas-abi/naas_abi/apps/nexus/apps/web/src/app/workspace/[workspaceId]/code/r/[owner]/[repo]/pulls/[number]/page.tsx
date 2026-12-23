@@ -428,7 +428,7 @@ export default function PrDetailPage() {
                   <li key={c.sha} className="flex items-center gap-3 px-3 py-2.5">
                     <GitCommitVertical size={16} className="flex-shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <p dir="auto" className="truncate text-sm font-medium">{c.message}</p>
+                      <p dir="auto" className="truncate text-sm font-medium [text-align:match-parent] [text-align:-webkit-match-parent]">{c.message}</p>
                       <p className="text-xs text-muted-foreground">
                         {c.author} · {timeAgo(c.date)}
                       </p>

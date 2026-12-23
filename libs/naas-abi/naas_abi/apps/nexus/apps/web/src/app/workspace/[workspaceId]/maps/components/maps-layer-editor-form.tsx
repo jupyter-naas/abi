@@ -7,6 +7,7 @@ import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select, Textarea } from '@/components/ui/input';
+import { Ltr } from '@/components/ui/ltr';
 import { MapsIconGallery } from './maps-icon-gallery';
 import {
   downloadLayerTemplate,
@@ -353,6 +354,7 @@ export function MapsLayerEditorForm({
             }}
             placeholder="my-sites"
             spellCheck={false}
+            dir="ltr"
             className="font-mono"
             data-testid="maps-new-layer-slug"
           />
@@ -485,6 +487,7 @@ export function MapsLayerEditorForm({
             }}
             rows={variant === 'modal' ? 10 : 12}
             spellCheck={false}
+            dir="ltr"
             className="font-mono text-xs"
             placeholder={t('geoJsonPlaceholder', { legacy: '{ "pins": [ … ] }' })}
             data-testid="maps-new-layer-geojson"
@@ -510,6 +513,7 @@ export function MapsLayerEditorForm({
               onChange={(e) => setDraftField('feed_url', e.target.value)}
               placeholder="/api/maps/organization-facilities/acme-facilities"
               spellCheck={false}
+              dir="ltr"
               className="font-mono"
             />
             <span className="maps-new-layer-form__hint-block">
@@ -523,6 +527,7 @@ export function MapsLayerEditorForm({
                 value={draft.logo_url ?? ''}
                 disabled={readOnly}
                 onChange={(e) => setDraftField('logo_url', e.target.value)}
+                dir="ltr"
                 placeholder="/api/organizations/logos/Acme/Acme.ico"
               />
             </label>
@@ -607,6 +612,7 @@ export function MapsLayerEditorForm({
               spellCheck={false}
               rows={variant === 'modal' ? 10 : 14}
               onChange={(e) => setDraftField('query', e.target.value)}
+              dir="ltr"
               className="font-mono text-xs"
               aria-label={t('query')}
             />
@@ -617,7 +623,7 @@ export function MapsLayerEditorForm({
                   <ul className="mt-1 max-h-36 overflow-auto text-xs text-muted-foreground">
                     {layoutPreviewPinRows(preview, t('unnamedPoint')).slice(0, 15).map((pin) => (
                       <li key={pin.id} className="truncate">
-                        <span className="text-foreground">{pin.label}</span> · {pin.lat.toFixed(4)}, {pin.lng.toFixed(4)}
+                        <span className="text-foreground">{pin.label}</span> · <Ltr>{pin.lat.toFixed(4)}, {pin.lng.toFixed(4)}</Ltr>
                       </li>
                     ))}
                   </ul>

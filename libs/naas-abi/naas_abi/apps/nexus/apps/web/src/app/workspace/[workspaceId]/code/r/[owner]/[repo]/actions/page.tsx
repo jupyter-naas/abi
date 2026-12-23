@@ -146,7 +146,7 @@ export default function RepoActionsPage() {
             <p>{t('empty')}</p>
             <p className="text-xs">
               {t.rich('emptyHint', {
-                path: (chunks) => <code className="font-mono">{chunks}</code>,
+                path: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
               })}
             </p>
           </div>
@@ -167,7 +167,7 @@ export default function RepoActionsPage() {
                   >
                     <Icon size={16} className={cn('mt-0.5 flex-shrink-0', cls, spin && 'animate-spin')} />
                     <div className="min-w-0 flex-1">
-                      <p dir="auto" className="truncate text-sm font-semibold">
+                      <p dir="auto" className="truncate text-sm font-semibold [text-align:match-parent] [text-align:-webkit-match-parent]">
                         {r.display_title || r.name}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -176,7 +176,7 @@ export default function RepoActionsPage() {
                         <span>{r.event}</span>
                         <BranchChip name={r.head_branch} />
                         {r.head_sha && (
-                          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+                          <code dir="ltr" className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
                             {r.head_sha.slice(0, 7)}
                           </code>
                         )}

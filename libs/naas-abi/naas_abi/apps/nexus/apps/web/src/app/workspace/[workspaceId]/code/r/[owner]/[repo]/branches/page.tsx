@@ -227,7 +227,7 @@ export default function BranchesPage() {
                       {t.rich('setup.credentials', {
                         username: token.username,
                         token: token.token,
-                        code: (chunks) => <code className="font-mono">{chunks}</code>,
+                        code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
                       })}
                     </p>
                     <div>
@@ -263,7 +263,7 @@ export default function BranchesPage() {
 
                   <p className="text-[11px] text-muted-foreground">
                     {t.rich('setup.noCommits', {
-                      code: (chunks) => <code className="font-mono">{chunks}</code>,
+                      code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
                     })}
                     {sslLine ? ` ${t('setup.selfSigned')}` : ''}
                   </p>

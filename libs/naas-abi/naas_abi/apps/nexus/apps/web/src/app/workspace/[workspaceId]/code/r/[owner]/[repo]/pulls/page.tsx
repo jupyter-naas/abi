@@ -227,7 +227,7 @@ export default function RepoPullsPage() {
                 </option>
               ))}
             </select>
-            <span className="text-muted-foreground">→</span>
+            <span className="rtl-mirror text-muted-foreground">→</span>
             <select
               value={prTarget}
               onChange={(e) => setPrTarget(e.target.value)}

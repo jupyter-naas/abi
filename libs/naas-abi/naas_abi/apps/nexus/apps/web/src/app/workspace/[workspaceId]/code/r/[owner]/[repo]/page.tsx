@@ -396,7 +396,7 @@ export default function RepoCodePage() {
                   <p className="text-amber-600 dark:text-amber-500">{t('clone.saveToken')}</p>
                   <p className="text-muted-foreground">
                     {t.rich('clone.tokenStored', {
-                      code: (chunks) => <code className="font-mono">{chunks}</code>,
+                      code: (chunks) => <code dir="ltr" className="font-mono">{chunks}</code>,
                     })}
                   </p>
                 </div>

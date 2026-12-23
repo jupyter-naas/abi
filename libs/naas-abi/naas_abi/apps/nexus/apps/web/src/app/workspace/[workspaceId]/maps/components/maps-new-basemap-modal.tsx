@@ -200,7 +200,7 @@ export function MapsNewBasemapModal({
     <Dialog
       size="xl"
       title={editing ? t('editTitle') : t('newTitle')}
-      description={t.rich('description', { id: basemapId, code: (chunks) => <code>{chunks}</code> })}
+      description={t.rich('description', { id: basemapId, code: (chunks) => <code dir="ltr">{chunks}</code> })}
       onClose={onClose}
       onSubmit={busy ? undefined : () => void onSubmit()}
       data-testid="maps-new-basemap-modal"
@@ -278,6 +278,7 @@ export function MapsNewBasemapModal({
             <Input
               value={tileUrl}
               onChange={(e) => setTileUrl(e.target.value)}
+              dir="ltr"
               placeholder="https://tiles.example.com/{z}/{x}/{y}.png"
             />
           </label>

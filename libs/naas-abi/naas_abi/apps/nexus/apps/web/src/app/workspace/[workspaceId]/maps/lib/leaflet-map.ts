@@ -82,7 +82,7 @@ export function mapsPinPopupHtml(pin: MapsPinMarker): string {
     : '';
   const previewSrc = media.photoUrl ?? media.previewUrl;
   const previewHtml = `<a class="maps-pin-popup__photo" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer"><img src="${escapeMapsHtml(previewSrc)}" alt="" referrerpolicy="no-referrer"/></a>`;
-  return `<div class="maps-pin-popup"><strong>${escapeMapsHtml(pin.label)}</strong>${addressHtml}${detailHtml}${previewHtml}<div class="maps-pin-popup__actions"><a class="maps-pin-popup__streetview-btn" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer">Open Street View</a></div></div>`;
+  return `<div class="maps-pin-popup" dir="auto"><strong>${escapeMapsHtml(pin.label)}</strong>${addressHtml}${detailHtml}${previewHtml}<div class="maps-pin-popup__actions"><a class="maps-pin-popup__streetview-btn" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer">Open Street View</a></div></div>`;
 }
 
 export const MAPS_USER_LOCATION_COLOR = '#4285F4';
