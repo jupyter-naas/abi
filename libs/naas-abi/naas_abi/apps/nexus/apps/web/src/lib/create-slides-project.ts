@@ -95,7 +95,7 @@ export function openSlidesAgentPane(opts?: {
     }
   }
   // An open deck always binds Slides. The workspace default has no
-  // write_slides_* tools; keeping an explicit pick burns the step budget
+  // deck operation tools; keeping an explicit pick burns the step budget
   // on transfers.
   openFeatureAgentPane('slides', { freshChat: opts?.freshChat, resourceId: slug });
 }
@@ -138,7 +138,7 @@ export async function createUntitledSlidesProject(
 /** Open the Slides feature on a deck (Forgejo HTML preview).
 
  * Used for intentional UI actions (New presentation, apply template). Chat
- * publish results (create_slides_project and other deck-shaped tool outputs)
+ * publish results (create_deck and other deck-shaped tool outputs)
  * do not call this: they render a presentation card and the user clicks to open.
  * No-ops navigation when already on that deck route.
  */

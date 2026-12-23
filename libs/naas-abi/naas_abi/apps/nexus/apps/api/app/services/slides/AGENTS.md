@@ -2,19 +2,22 @@
 
 ## Purpose
 
-Business slide decks of a workspace (epic #2201). This scope stores them: where a deck
-lives, its history, and its images. The deck contract (`deck.json`), the write pipeline
-and the agent's operation tools, the editor and the exports are #2202, #2206, #2207 and
-#2208.
+Business slide decks of a workspace (epic #2201). This scope stores them (where a deck
+lives, its history, its images) and writes them: the one write path of the agent, the
+editor and the CLI (#2206). The deck contract (`deck.json`) is the shared package's
+(`apps/nexus/slides`); the editor and the exports are #2207 and #2208. Decision:
+[docs/adr/20261223_nexus_slides_write_path.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_write_path.md).
 
 ## Files
 
 | File | Role |
 |---|---|
-| `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit, `read_document` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
-| `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
-| `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets`, `read_drive_file`; `authorize` and `storage_path` (the Files rules) |
-| `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), `DeckExportService` (#2206's port shape), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
+| `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit (on `base`: `DeckConflictError`), `read_document` / `read_document_at` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
+| `workspace.py` | `SlidesWorkspace`: **the one write path** (`save`: agenda in step, schema, structure, render, one commit on `base`; `apply` an operation; `create` checked, one commit; `publish`, `rename`), reads (`document`, `outline`, `layouts`, `layout_brief`, `render_html`: `deck.html` derived on every read), `DeckRejected` (the report) |
+| `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck), `open_workspace` (the routes' `SlidesWorkspace`), `LoopBridge` (a coroutine on the API's loop from a worker thread), `picture_loader` |
+| `agent.py` | `AgentSlides`, `bind_agent_slides`: the Slides tools' session, bound by the chat stream for the signed-in user (IAM checked per operation, the loop reached through `LoopBridge`). `WorkspaceDeckExporter`, `register_deck_exporter`: the export port (`slides/export_port.py`) on `deck_export_service`, registered at the API's start (`ExportProject`, then the export as the user) |
+| `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets`, `read_drive_file`, `deck_assets` (its pictures as `data:` URIs, read as the user, for the render, the check and the exports); `authorize` and `storage_path` (the Files rules) |
+| `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), `DeckExportService` (the port's shape), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
 | `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
 | `deck_check.py` | The deck contract on a save (#2205): `require_valid_deck` (levels 1 to 3 on the template's theme and layouts; 422 with the report, 503 without Chromium), `check_deck`, `deck_contract`, the capacities store (`storage/slides/capacities/`), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
 | `theme.py` | A workspace's deck theme (#2203): `workspace_theme`, `resolve_workspace_theme`, from its organization's branding with the workspace's overrides; `GET /api/slides/theme?workspace_id=`. See the shared package's AGENTS.md (Theme) |
@@ -24,8 +27,9 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 
 - **One Code repository per workspace** (`git_projects/workspace_repo.py`), shaped like an
   ABI module: a deck is the branch `slides/<deck>` and the directory `slides/<deck>/`
-  (`deck.json`, `project.json`; a deck made before `deck.json` holds `deck.html`). It is
-  published onto the default branch by `SlidesDecks.publish`. Theme overrides go under
+  (`deck.json`, `project.json`; a deck made before `deck.json` holds `deck.html` and is
+  read-only). It is published onto the default branch by `SlidesDecks.publish`
+  (`POST /projects/{slug}/publish`, the agent's `publish_deck`). Theme overrides go under
   `assets/slides/theme/`. Nothing goes under `ontologies/`, which a module loads as
   ontologies.
 - **The repository is made on the first deck** (`POST /projects`): as `api`, placed in the
@@ -69,10 +73,14 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   run under `BoundedWork("slides exports")` (2 at once, 20 a minute per caller). `GET
   /projects/{slug}/exports` is `exports.json`; `GET /projects/{slug}/exports/{file}` downloads one.
   Without Chromium 503; a deck without `deck.json` 409 (the editor downloads its HTML as it is).
-- **#2206's port** (`slides/export_port.py`, `export(deck_ref, format) -> stored path`) is
-  `DeckExportService.export(deck_ref, format)` (async), built for a caller and a workspace by
-  `deck_export_service(request, db, user, workspace_id)` in the routes: it reads the deck as the
-  export route does (`_export_source`), then `WorkspaceDeckExports.export` makes and keeps it.
+  The route reads the deck as the document route does (`_workspace_deck`): `deck.json` from the
+  workspace's repository, at `commit=` when one is given.
+- **The agent's port** (`slides/export_port.py`, `export(DeckRef, format) -> drive path`, sync) is
+  `agent.WorkspaceDeckExporter`, registered at the API's start (`register_deck_exporter`, reset
+  at shutdown): from the agent's thread it runs on the API's loop (`LoopBridge`), checks
+  `ExportProject` as `DeckRef.actor`, then `deck_export_service(request, db, user, workspace_id,
+  commit=)` (async `DeckExportService.export`): the route's source (`_export_source`), then
+  `WorkspaceDeckExports.export` makes and keeps it in the deck's workspace drive, as the user.
 
 ## Templates (#2204)
 
@@ -84,26 +92,45 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   template of a plain New (unknown: ABI's, with a warning); `slides_hidden_template_ids`
   leaves ids out of `GET /templates`, which flags the default (`is_default`). No template id
   is named in code, here or in the web app.
-- `POST /projects` writes `deck.json` (a cover holding the title, on the template's theme)
-  and `deck.html`, its render (`apps/nexus/slides/render.py`), which the HTML tools edit until
-  #2206. `project.json` keeps `template_id` and `theme`.
-- `POST /projects/{slug}/apply-template` sets the deck's theme in `deck.json` and renders
-  `deck.html` again, in one commit; a deck without `deck.json` answers 409, a legacy one 409.
-  It checks the deck on its new theme first (`deck_check.require_valid_deck`, #2205): a deck
-  that does not fit is refused with the report (422), nothing is committed.
+- `POST /projects` checks the new deck (a cover holding the title, on the template's theme)
+  and writes `deck.json` and `project.json` in one commit; a title the cover cannot hold is
+  refused with the report (422). `project.json` keeps `template_id` and `theme`.
+- `POST /projects/{slug}/apply-template` sets the deck's theme in `deck.json` through the
+  write path; a deck without `deck.json` answers 409, a legacy one 409; a deck that does not
+  fit is refused with the report (422), nothing is committed.
 
-## Render check (#2205)
+## The write path (#2206)
 
-Every route that writes `deck.json` checks it first: schema, structure and render
-(`apps/nexus/slides`, [docs/adr/20261223_nexus_slides_render_check.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_render_check.md)).
-Today that is `apply-template`; #2206 routes every write through `require_valid_deck`
-(with `base=` the saved document, so only the changed slides are measured). Without
-Chromium a save answers 503; `slides_render_check: optional` (`SLIDES_RENDER_CHECK`) is for
-development only. The Chromium pool starts with the API (`main._startup`) and closes at
+Every write of `deck.json` (routes, the agent's tools) goes through
+`SlidesWorkspace.save`: the agenda set to the sections, schema, structure and render
+(`deck_check.check_deck`, on the deck's template and theme, its own layouts first, its
+pictures from the drive; with `base` only the slides that changed are measured), then one
+commit only if the deck's head is still `base`. 422 `{message, report}` when a check
+fails, 409 `{message, base, conflict}` when the deck moved on, 503 without Chromium
+(`slides_render_check: optional`, `SLIDES_RENDER_CHECK`, is for development only).
+`deck.html` is never stored: `GET /deck` renders `deck.json`; a `deck.html` left from #2204
+is deleted by the next write. ADRs:
+[render check](../../../../../../../../../../docs/adr/20261223_nexus_slides_render_check.md),
+[write path](../../../../../../../../../../docs/adr/20261223_nexus_slides_write_path.md).
+
+| Route | What it does |
+|---|---|
+| `GET /projects/{slug}/document?workspace_id=&ref=` | `deck.json` and its `commit_sha` (the next save's `base`); at commit `ref`; 409 for a deck without one |
+| `PUT /projects/{slug}/document` `{workspace_id, document, base, message}` | Save through the write path; answers the saved document (the agenda in step) and its `commit_sha` |
+| `POST /projects/{slug}/publish` `{workspace_id}` | The deck onto the default branch (IAM `PublishProject`) |
+| `GET /projects/{slug}/deck` | The HTML: `deck.json` rendered, or a deck made before's stored HTML (`read_only`) |
+| `PUT /projects/{slug}/deck` | Always 409: no route takes raw HTML |
+| `GET /projects/{slug}/slides`, `POST …/slides/insert\|delete\|duplicate\|reorder` | The outline of `deck.json`, and the editor's structure actions by index, through the write path |
+| `GET /projects/{slug}/history/diff` | Files changed, and `slides`: per slide `added`, `removed`, `changed`, `moved` |
+
+The agent's tools (`naas_abi/tools/slides_tools.py`) get their `SlidesWorkspace` from
+`AgentSlides`, bound by the chat stream (`bind_agent_slides`): what needs the event loop
+(the repository made on the first deck, the theme, IAM, the drive) runs there through
+`LoopBridge`, with a database session of its own. The Chromium pool starts with the API (`main._startup`) and closes at
 shutdown. Tests set `app.state.slides_browser` (`slides.testing.CleanBrowser`,
 `MissingBrowser`); `conftest.py` measures every slide clean by default.
 - The HTML seeds, their catalog and their image folders are gone (#2204); a deck made from
-  one keeps its `deck.html`.
+  one keeps its `deck.html`, read-only.
 
 ## Tests
 
@@ -114,8 +141,14 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/slides \
 
 `slides__primary_adapter__FastAPI_repo_test.py` runs the routes on a real IAM and git on
 disk: the repository made on the first deck and closed to another workspace, history,
-diff and version per deck, legacy decks read-only, no Coder runtime, no source control
-call in the routes. `decks_test.py`: `deck.json` as an opaque document, publish, legacy.
-`drive_assets_test.py`: the drive folder and the Files rules. `exports_test.py`: exports under
-`operations/slides/<deck>/` through the drive port, the versions, a reader refused. `deck_check_test.py`: a save
-refused with the report (schema, render), 503 without Chromium, `optional`.
+diff (files and slides) and version per deck, two saves on one base (the second 409), no
+route taking raw HTML, publish, legacy decks read-only, an export kept in the drive, no
+Coder runtime, no source control call in the routes. `agent_test.py`: the agent's tools
+through the chat binding, as the user (a viewer's writes refused), and `export_deck` on
+the registered port (the file under `operations/slides/<deck>/`, a viewer refused,
+`ExportUnavailable` without it). `decks_test.py`: `deck.json` as an opaque document,
+publish, legacy. `drive_assets_test.py`: the drive folder and the Files rules.
+`exports_test.py`: exports under `operations/slides/<deck>/` through the drive port, the
+versions, a reader refused. `deck_check_test.py`: a new deck checked before its one
+commit, a save refused with the report (schema, render), only the changed slides
+measured, 503 without Chromium, `optional`.

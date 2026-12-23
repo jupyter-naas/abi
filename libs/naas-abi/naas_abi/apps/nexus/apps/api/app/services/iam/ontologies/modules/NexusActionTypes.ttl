@@ -1033,6 +1033,13 @@
     abi:iamAction "nexus:PreviewTopic" ;
     abi:actionLevel "admin" .
 
+<http://ontology.naas.ai/abi/action/nexus/PublishProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PublishProject"@en ;
+    skos:definition "A run of the IAM action nexus:PublishProject, a write action on project."@en ;
+    abi:iamAction "nexus:PublishProject" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/nexus/PutFile> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:PutFile"@en ;

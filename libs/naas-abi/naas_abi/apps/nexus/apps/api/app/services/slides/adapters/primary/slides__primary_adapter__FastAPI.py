@@ -1,8 +1,13 @@
 """Slides FastAPI primary adapter.
 
 Business-facing slide decks in the workspace's Code repository: one branch per
-deck (``slides/<deck>``), its files under ``slides/<deck>/`` (``decks.py``). Decks
-made before (#2209) live in the platform repository and are read-only (legacy).
+deck (``slides/<deck>``), its files under ``slides/<deck>/`` (``decks.py``). A deck is
+``deck.json`` (layouts and slot values); every write goes through the one write path
+(``workspace.SlidesWorkspace``): schema, structure and render checks, then one commit
+on the version the writer read (``base``), else 409. ``deck.html`` is derived from it
+on every read, never stored. Decks without ``deck.json`` (made before layouts) and
+decks of the platform repository (before #2209) are read-only, with their HTML.
+
 Images are in the workspace drive under ``operations/slides/<deck>/assets/``
 (``drive_assets.py``). The routes go through the git-backed project layer
 (``services/git_projects``) and never call source control themselves; no Coder
@@ -16,6 +21,7 @@ import logging
 import mimetypes
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -42,11 +48,13 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
     readable_projects,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
-from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import require_valid_deck
+from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import RENDER_UNAVAILABLE
 from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     ASSETS,
     DECK_HTML,
+    DECK_JSON,
     Deck,
+    DeckConflictError,
     DeckDocumentError,
     DeckError,
     DeckExistsError,
@@ -64,25 +72,34 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.exports import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
     FORGEJO_NOT_CONFIGURED,
+    author_of,
+    files_service,
     open_decks,
+    open_workspace,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.templates import (
     SlidesTemplate,
     UnknownTemplateError,
-    deck_files,
     default_template_id,
     find_template,
     on_theme,
     picker_templates,
-    starter_deck,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.theme import resolve_workspace_theme
+from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import (
+    NOT_LAYOUTS,
+    DeckRejected,
+    SlidesWorkspace,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
     recorded,
     settings_summary,
 )
+from naas_abi.apps.nexus.slides import operations
+from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
 from naas_abi.apps.nexus.slides.export.service import DeckExporter
+from naas_abi.apps.nexus.slides.operations import DeckOperationError
 from naas_abi.apps.nexus.slides.theme import theme_fingerprint
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -108,6 +125,10 @@ _REPO_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 _FORGEJO_UNREACHABLE = "Forgejo is not reachable. Slides needs git storage."
 _READ_ONLY = (
     "This deck was made before decks moved to the workspace's Code repository: it is read-only."
+)
+_NO_HTML = (
+    "This deck is deck.json, on layouts: its HTML is derived, never written. Save its "
+    "slot values with PUT /api/slides/projects/{slug}/document."
 )
 
 
@@ -188,6 +209,18 @@ def _deck_http_error(exc: BaseException) -> HTTPException:
     """The HTTP answer to a failure of the deck layer or of git under it."""
     if isinstance(exc, HTTPException):
         return exc
+    if isinstance(exc, DeckRejected):
+        return HTTPException(status_code=422, detail=exc.detail())
+    if isinstance(exc, DeckConflictError):
+        return HTTPException(
+            status_code=409, detail={"message": str(exc), "base": exc.current, "conflict": True}
+        )
+    if isinstance(exc, BrowserUnavailable):
+        return HTTPException(status_code=503, detail=RENDER_UNAVAILABLE.format(reason=exc))
+    if isinstance(exc, DeckOperationError):
+        return HTTPException(status_code=409 if "last one" in str(exc) else 422, detail=str(exc))
+    if isinstance(exc, DeckReadOnlyError) and str(exc) == NOT_LAYOUTS:
+        return HTTPException(status_code=409, detail=NOT_LAYOUTS)
     if isinstance(exc, DeckNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, (DeckExistsError, DeckReadOnlyError)):
@@ -213,6 +246,8 @@ def _deck_http_error(exc: BaseException) -> HTTPException:
 
 _DECK_FAILURES = (
     DeckError,
+    DeckOperationError,
+    BrowserUnavailable,
     WorkspaceRepoUnavailableError,
     SourceControlError,
     OSError,
@@ -294,14 +329,7 @@ def _semver_from_commits(commits: list[ProjectCommit]) -> str:
 
 
 def _author(user: User) -> ProjectAuthor:
-    """Who a commit is by: the signed-in user (Nexus writes as itself)."""
-    email = str(user.email or "")
-    name = (user.name or "").strip() or email.split("@", 1)[0] or "abi-user"
-    return ProjectAuthor(user_id=str(user.id), name=name, email=email)
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
+    return author_of(user)
 
 
 _ASSET_FILENAME_RE = drive_assets.ASSET_NAME_RE
@@ -322,12 +350,7 @@ def _assets_note(*, copied: int, embedded: int) -> str | None:
 
 def _get_files_service(request: Request) -> Any:
     """The Files service, built only when a deck's images are read or written."""
-    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
-        get_files_service,
-        get_object_storage,
-    )
-
-    return get_files_service(get_object_storage(request))
+    return files_service(request.app)
 
 
 def _deck_meta(deck: Deck, workspace_id: str, **changes: Any) -> dict[str, Any]:
@@ -336,11 +359,12 @@ def _deck_meta(deck: Deck, workspace_id: str, **changes: Any) -> dict[str, Any]:
     meta.update(changes)
     meta["slug"] = meta.get("slug") or deck.slug
     meta["workspace_id"] = workspace_id
-    meta["updated_at"] = _now()
+    meta["updated_at"] = datetime.now(UTC).isoformat()
     return meta
 
 
 def _read_deck_html(decks: SlidesDecks, deck: Deck) -> str:
+    """A legacy deck's stored HTML (a deck on layouts has none: it is rendered)."""
     html = decks.read_text(deck, DECK_HTML)
     if html is None:
         raise DeckNotFoundError(f"slides project {deck.slug} has no deck.html")
@@ -363,6 +387,8 @@ def _template(template_id: str) -> SlidesTemplate:
 
 class ProjectCreateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The deck's name (metadata): the cover holds it too, so it must fit the cover's
+    # title slot, or the deck is refused with the report (422).
     title: str = Field(..., min_length=1, max_length=120)
     slug: str | None = Field(default=None, max_length=64)
     # Empty: the configured default (slides_default_template_id, else abi/default).
@@ -399,6 +425,38 @@ class DeckResponse(BaseModel):
     # Where the deck was read from: its git repository ("forgejo", also for
     # local git). The Coder sidecar is gone (#2209).
     source: str | None = None
+    # A deck on layouts (deck.json): html is its render. Else its stored HTML,
+    # read-only.
+    read_only: bool = False
+
+
+class DeckDocumentResponse(BaseModel):
+    slug: str
+    path: str
+    # deck.json: {"version", "theme", "slides": [{"id", "layout", "slots", "notes"?}]}.
+    document: dict[str, Any]
+    # The version read: pass it back as ``base`` to save on it.
+    commit_sha: str | None = None
+    read_only: bool = False
+
+
+class DeckDocumentRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    document: dict[str, Any]
+    # The version the change starts from (``commit_sha`` of the read): a save on an
+    # older version is refused with 409, never merged.
+    base: str = Field(..., min_length=7, max_length=64)
+    message: str = Field(default="chore(slides): edit the deck", max_length=200)
+
+
+class PublishRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+
+
+class PublishResponse(BaseModel):
+    slug: str
+    # The default branch's head after publishing.
+    commit_sha: str
 
 
 class DeckUpdateRequest(BaseModel):
@@ -430,10 +488,19 @@ class DeckDiffFileResponse(BaseModel):
     old_path: str | None = None
 
 
+class SlideChangeResponse(BaseModel):
+    id: str
+    # added | removed | changed | moved
+    change: str
+    index: int | None = None
+
+
 class DeckDiffResponse(BaseModel):
     base: str
     head: str
     files: list[DeckDiffFileResponse]
+    # Per slide, from deck.json at base and head (empty for a deck without one).
+    slides: list[SlideChangeResponse] = Field(default_factory=list)
 
 
 class DeckVersionResponse(BaseModel):
@@ -463,15 +530,25 @@ def _project(deck: Deck) -> ProjectResponse:
         slug=deck.slug,
         title=str(meta.get("title") or deck.slug.replace("-", " ").title()),
         branch=deck.branch,
-        deck_path=deck.path(DECK_HTML),
+        # A deck on layouts carries its theme in project.json (#2204).
+        deck_path=deck.path(DECK_JSON if deck.meta.get("theme") else DECK_HTML),
         template_id=str(meta.get("template_id") or ""),
         updated_at=meta.get("updated_at"),
         commit_sha=deck.head,
         archived=bool(meta.get("archived")),
         repo_id=deck.repo_id,
         legacy=deck.legacy,
-        read_only=deck.read_only,
+        read_only=deck.read_only or not meta.get("theme"),
     )
+
+
+async def _workspace(
+    request: Request, db: AsyncSession | None, user: User, workspace_id: str
+) -> SlidesWorkspace:
+    try:
+        return await open_workspace(request, db, user, workspace_id)
+    except _DECK_FAILURES as exc:
+        raise _deck_http_error(exc) from exc
 
 
 @router.get(
@@ -505,7 +582,9 @@ async def create_project(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
-    """A new deck in the workspace's Code repository, made on the first deck."""
+    """A new deck in the workspace's Code repository, made on the first deck: its
+    cover holds the title, checked like any save (422 with the report when the title
+    does not fit the cover), then one commit."""
     await authz.require(
         "CreateProject",
         user=current_user,
@@ -519,34 +598,21 @@ async def create_project(
             status_code=422,
             detail="Slug must be lowercase kebab-case (a-z, 0-9, hyphens).",
         )
-    template = on_theme(
-        _template(body.template_id or default_template_id()),
-        await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
-    )
-    files = deck_files(starter_deck(body.title, template), template)
-    decks = await _decks(request, db, body.workspace_id, create=True)
-    if await _in_thread(decks.find, slug) is not None:
-        raise HTTPException(status_code=409, detail=f"Slides project '{slug}' already exists")
-    meta = {
-        "slug": slug,
-        "workspace_id": body.workspace_id,
-        "title": body.title,
-        "template_id": template.id,
-        "theme": template.theme_id,
-        "archived": False,
-        "updated_at": None,
-        "created_by": str(current_user.id),
-    }
-    deck = await _in_thread(
-        decks.create,
-        slug,
-        files=files,
-        meta=meta,
-        message=f"feat(slides): create {slug} from {template.id}",
-        author=_author(current_user),
-    )
+    template_id = body.template_id or default_template_id()
+    _template(template_id)
+    workspace = await _workspace(request, db, current_user, body.workspace_id)
+    saved = await _in_thread(workspace.create, body.title, slug=slug, template_id=template_id)
     await record_activity(body.workspace_id, "created", _KIND, slug, body.title, label=body.title)
-    return _project(deck)
+    return _project(saved.deck)
+
+
+async def _workspace_deck(
+    request: Request, db: AsyncSession | None, user: User, workspace_id: str, slug: str
+) -> tuple[SlidesWorkspace, Deck]:
+    if not _SLUG_RE.match(slug):
+        raise HTTPException(status_code=422, detail="Invalid slug")
+    workspace = await _workspace(request, db, user, workspace_id)
+    return workspace, await _in_thread(workspace.decks().get, slug)
 
 
 async def _deck(
@@ -632,13 +698,144 @@ async def get_deck(
     slug: str,
     workspace_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
-    """The deck's HTML, as saved in its repository."""
-    decks, deck = await _deck(request, db, workspace_id, slug)
-    html = await _in_thread(_read_deck_html, decks, deck)
+    """The deck's HTML: the render of ``deck.json`` on the workspace's theme, its
+    pictures from the drive; a deck without one, its stored HTML (read-only)."""
+    workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
+
+    def _html() -> tuple[str, bool]:
+        decks = workspace.decks()
+        document = None if deck.legacy else decks.read_document(deck)
+        if document is None:
+            return _read_deck_html(decks, deck), True
+        return workspace.render_html(deck, document), False
+
+    html, read_only = await _in_thread(_html)
     return DeckResponse(
-        slug=slug, path=deck.path(DECK_HTML), html=html, commit_sha=deck.head, source="forgejo"
+        slug=slug,
+        path=deck.path(DECK_HTML),
+        html=html,
+        commit_sha=deck.head,
+        source="forgejo",
+        read_only=read_only,
+    )
+
+
+@router.get(
+    "/projects/{slug}/document",
+    response_model=DeckDocumentResponse,
+    dependencies=[project_guard("GetProject", _KIND)],
+)
+async def get_document(
+    slug: str,
+    workspace_id: str,
+    request: Request,
+    ref: str | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> DeckDocumentResponse:
+    """``deck.json`` as saved (``commit_sha`` is the ``base`` of the next save), or as
+    it was at commit ``ref``. A deck without one answers 409: it is read-only."""
+    if ref is not None and not commit_ok(ref):
+        raise HTTPException(status_code=422, detail="ref is a commit id")
+    decks, deck = await _deck(request, db, workspace_id, slug)
+
+    def _read() -> dict[str, Any] | None:
+        if deck.legacy:
+            return None
+        return decks.read_document_at(deck, ref) if ref else decks.read_document(deck)
+
+    document = await _in_thread(_read)
+    if document is None:
+        raise HTTPException(status_code=409, detail=NOT_LAYOUTS)
+    return DeckDocumentResponse(
+        slug=slug,
+        path=deck.path(DECK_JSON),
+        document=document,
+        commit_sha=ref or deck.head,
+        read_only=deck.read_only,
+    )
+
+
+@router.put(
+    "/projects/{slug}/document",
+    response_model=DeckDocumentResponse,
+    dependencies=[declares("SaveProject")],
+)
+async def put_document(
+    slug: str,
+    body: DeckDocumentRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> DeckDocumentResponse:
+    """Save ``deck.json`` (the editor, the CLI): the one write path, on ``base``.
+    422 with the report when a check fails, 409 with the current ``base`` when the
+    deck moved on since ``base``, 503 without Chromium. The agenda is kept in step
+    with the sections, so the saved document is returned."""
+    await authz.require(
+        "SaveProject",
+        user=current_user,
+        workspace=body.workspace_id,
+        id=(_KIND, slug),
+        feature=_KIND,
+    )
+    if not commit_ok(body.base):
+        raise HTTPException(status_code=422, detail="base is a commit id")
+    workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
+    saved = await _in_thread(
+        workspace.save,
+        deck,
+        body.document,
+        message=_conventional_message(body.message),
+        base=body.base,
+    )
+    return await recorded(
+        DeckDocumentResponse(
+            slug=slug,
+            path=deck.path(DECK_JSON),
+            document=saved.document,
+            commit_sha=saved.commit_sha,
+        ),
+        body.workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        "Edited",
+    )
+
+
+@router.post(
+    "/projects/{slug}/publish",
+    response_model=PublishResponse,
+    dependencies=[declares("PublishProject")],
+)
+async def publish_project(
+    slug: str,
+    body: PublishRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> PublishResponse:
+    """The deck as saved, onto the default branch of the workspace's repository: what
+    the workspace's GitHub link publishes (#2210)."""
+    await authz.require(
+        "PublishProject",
+        user=current_user,
+        workspace=body.workspace_id,
+        id=(_KIND, slug),
+        feature=_KIND,
+    )
+    workspace = await _workspace(request, db, current_user, body.workspace_id)
+    sha = await _in_thread(workspace.publish, slug)
+    return await recorded(
+        PublishResponse(slug=slug, commit_sha=sha),
+        body.workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        "Published",
     )
 
 
@@ -671,26 +868,6 @@ async def get_project_asset(
     return Response(content=payload, media_type=media)
 
 
-def _save_html(
-    decks: SlidesDecks,
-    deck: Deck,
-    *,
-    html: str,
-    message: str,
-    workspace_id: str,
-    author: ProjectAuthor,
-    **meta_changes: Any,
-) -> str:
-    """One commit: the deck's HTML and its touched ``project.json``."""
-    return decks.commit(
-        deck,
-        writes={DECK_HTML: html.encode("utf-8")},
-        meta=_deck_meta(deck, workspace_id, **meta_changes),
-        message=message,
-        author=author,
-    )
-
-
 @router.put(
     "/projects/{slug}/deck",
     response_model=DeckResponse,
@@ -703,7 +880,8 @@ async def put_deck(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
-    """Save the deck: one commit on its branch."""
+    """Raw HTML is never saved: a deck on layouts is written as ``deck.json``
+    (``PUT /document``), a deck made before is read-only. Always 409."""
     await authz.require(
         "SaveProject",
         user=current_user,
@@ -712,27 +890,10 @@ async def put_deck(
         feature=_KIND,
     )
     decks, deck = await _deck(request, db, body.workspace_id, slug)
-    changes = {"template_id": body.template_id} if body.template_id else {}
-    sha = await _in_thread(
-        _save_html,
-        decks,
-        deck,
-        html=body.html,
-        message=_conventional_message(body.message),
-        workspace_id=body.workspace_id,
-        author=_author(current_user),
-        **changes,
-    )
-    return await recorded(
-        DeckResponse(
-            slug=slug, path=deck.path(DECK_HTML), html=body.html, commit_sha=sha, source="forgejo"
-        ),
-        body.workspace_id,
-        "updated",
-        _KIND,
-        slug,
-        "Edited",
-    )
+    if deck.read_only:
+        raise _deck_http_error(DeckReadOnlyError(slug))
+    has_document = await _in_thread(decks.read, deck, DECK_JSON)
+    raise HTTPException(status_code=409, detail=_NO_HTML if has_document else NOT_LAYOUTS)
 
 
 @router.post(
@@ -747,10 +908,9 @@ async def apply_template(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
-    """Put the deck on a template's theme: ``deck.json`` keeps its slides, and
-    ``deck.html`` is rendered again. A deck made before ``deck.json`` has no theme to
-    change: 409. The deck is checked on its new theme first (schema, structure,
-    render, #2205): 422 with the report when it does not fit it."""
+    """Put the deck on a template's theme: ``deck.json`` keeps its slides, through the
+    write path (422 with the report when it does not fit the new theme). A deck made
+    before ``deck.json`` has no theme to change: 409."""
     await authz.require(
         "ApplyProjectTemplate",
         user=current_user,
@@ -762,33 +922,31 @@ async def apply_template(
         _template(body.template_id),
         await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
     )
-    decks, deck = await _deck(request, db, body.workspace_id, slug)
+    workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
     if deck.read_only:
         raise _deck_http_error(DeckReadOnlyError(slug))
-    try:
-        document = await _in_thread(decks.read_document, deck)
-    except DeckError as exc:
-        raise _deck_http_error(exc) from exc
-    if document is None:
-        raise HTTPException(
-            status_code=409,
-            detail="This deck was made before layouts: its template cannot change.",
+
+    def _apply() -> str:
+        document = workspace.document(deck)
+        themed = {**document, "theme": template.theme_id}
+        saved = workspace.save(
+            deck,
+            themed,
+            message=f"feat(slides): apply template {template.id}",
+            template=template,
+            template_id=template.id,
+            theme=template.theme_id,
         )
-    themed = {**document, "theme": template.theme_id}
-    await require_valid_deck(request, themed, template)
-    files = deck_files(themed, template)
-    sha = await _in_thread(
-        decks.commit,
-        deck,
-        writes=files,
-        message=f"feat(slides): apply template {template.id}",
-        author=_author(current_user),
-        meta=_deck_meta(deck, body.workspace_id, template_id=template.id, theme=template.theme_id),
-    )
-    html = files[DECK_HTML].decode("utf-8")
+        return workspace.render_html(deck, saved.document)
+
+    html = await _in_thread(_apply)
     return await recorded(
         DeckResponse(
-            slug=slug, path=deck.path(DECK_HTML), html=html, commit_sha=sha, source="forgejo"
+            slug=slug,
+            path=deck.path(DECK_HTML),
+            html=html,
+            commit_sha=deck.head,
+            source="forgejo",
         ),
         body.workspace_id,
         "updated",
@@ -837,7 +995,9 @@ async def get_history_diff(
     head: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> DeckDiffResponse:
-    """Files changed between two commits on the deck branch, for the Files panel.
+    """What changed between two commits on the deck branch: its files (the Files
+    panel) and, from ``deck.json`` at both, its slides (added, removed, changed,
+    moved).
 
     ``base`` is the commit the caller wants to diff against (its own baseline,
     e.g. the branch head when the chat session opened this deck). ``head``
@@ -850,7 +1010,16 @@ async def get_history_diff(
     resolved_head = head or deck.head
     if not resolved_head:
         raise HTTPException(status_code=404, detail=f"slides project {slug}")
-    changes = await _in_thread(decks.diff, deck, base, resolved_head)
+
+    def _diff() -> tuple[list[Any], list[dict[str, Any]]]:
+        changes = decks.diff(deck, base, resolved_head)
+        if deck.legacy or not any(c.path == deck.path(DECK_JSON) for c in changes):
+            return changes, []
+        return changes, operations.slide_changes(
+            decks.read_document_at(deck, base), decks.read_document_at(deck, resolved_head)
+        )
+
+    changes, slides = await _in_thread(_diff)
     return DeckDiffResponse(
         base=base,
         head=resolved_head,
@@ -864,6 +1033,7 @@ async def get_history_diff(
             )
             for c in changes
         ],
+        slides=[SlideChangeResponse(**row) for row in slides],
     )
 
 
@@ -896,7 +1066,7 @@ async def get_project_tree(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectTreeResponse:
-    """The deck's folder (``deck.html``, ``project.json``…) for the sidebar tree,
+    """The deck's folder (``deck.json``, ``project.json``…) for the sidebar tree,
     and its images (the drive's, or a legacy deck's ``assets/``)."""
     decks, deck = await _deck(request, db, workspace_id, slug)
 
@@ -905,7 +1075,8 @@ async def get_project_tree(
             TreeEntryResponse(name=e.name, path=deck.path(e.path), type=e.type, size=e.size)
             for e in decks.list_dir(deck)
         ]
-        if DECK_HTML not in {e.name for e in entries}:
+        names = {e.name for e in entries}
+        if deck.legacy and DECK_HTML not in names:
             entries.append(
                 TreeEntryResponse(name=DECK_HTML, path=deck.path(DECK_HTML), type="file")
             )
@@ -921,7 +1092,7 @@ async def get_project_tree(
             embedded = int(deck.meta.get("embedded_images") or 0)
         except (TypeError, ValueError):
             embedded = 0
-        if not embedded:
+        if not embedded and DECK_HTML in names:
             embedded = _count_embedded_images(decks.read_text(deck, DECK_HTML) or "")
         return entries, assets, embedded
 
@@ -976,8 +1147,11 @@ class SlideOutlineItem(BaseModel):
 class SlideInsertRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     after_index: int = -1
-    layout: str = Field(default="content", max_length=32)
+    # A layout id of the catalog; the old names (content, section-divider) still map.
+    layout: str = Field(default="one-column", max_length=32)
     title: str = Field(default="", max_length=200)
+    # The rest of the new slide's slot values, by slot name.
+    slots: dict[str, Any] = Field(default_factory=dict)
 
 
 class SlideIndexRequest(BaseModel):
@@ -1010,6 +1184,7 @@ class SlidesListResponse(BaseModel):
     section_count: int
     ids: list[str | None] = Field(default_factory=list)
     slides: list[SlideOutlineItem] = Field(default_factory=list)
+    read_only: bool = False
 
 
 class TemplateAssetItem(BaseModel):
@@ -1110,28 +1285,31 @@ def _deck_exports(request: Request, current_user: User, workspace_id: str) -> Wo
 
 
 async def _export_source(
-    request: Request, db: AsyncSession | None, workspace_id: str, slug: str
+    request: Request,
+    db: AsyncSession | None,
+    user: User,
+    workspace_id: str,
+    slug: str,
+    commit: str | None = None,
 ) -> tuple[dict[str, Any], SlidesTemplate]:
-    """The deck to export: ``deck.json`` and its template on the workspace's theme. A
-    deck made before ``deck.json`` has none: 409 (the editor downloads its HTML as it
-    is)."""
-    decks, deck = await _deck(request, db, workspace_id, slug)
-    template_id = str(deck.meta.get("template_id") or "") or default_template_id()
-    try:
-        template = find_template(template_id)
-    except UnknownTemplateError:
-        template = find_template(default_template_id())
-    if db is not None:
-        template = on_theme(template, await resolve_workspace_theme(db, workspace_id))
-    document = None
-    if not deck.legacy:
-        try:
-            document = await _in_thread(decks.read_document, deck)
-        except DeckError:
-            document = None
+    """The deck to export, read as the document route reads it: ``deck.json`` from the
+    workspace's repository (at ``commit`` when one is given) and its template on the
+    workspace's theme. A deck made before ``deck.json`` has none: 409 (the editor
+    downloads its HTML as it is)."""
+    if commit is not None and not commit_ok(commit):
+        raise HTTPException(status_code=422, detail="commit is a commit id")
+    workspace, deck = await _workspace_deck(request, db, user, workspace_id, slug)
+
+    def _read() -> dict[str, Any] | None:
+        if deck.legacy:
+            return None
+        decks = workspace.decks()
+        return decks.read_document_at(deck, commit) if commit else decks.read_document(deck)
+
+    document = await _in_thread(_read)
     if document is None:
         raise HTTPException(status_code=409, detail=_EXPORT_BEFORE_LAYOUTS)
-    return document, template
+    return document, workspace.template_of(deck)
 
 
 _EXPORT_BEFORE_LAYOUTS = (
@@ -1154,23 +1332,29 @@ async def _run_export(
 
 
 def deck_export_service(
-    request: Request, db: AsyncSession | None, current_user: User, workspace_id: str
+    request: Request,
+    db: AsyncSession | None,
+    current_user: User,
+    workspace_id: str,
+    *,
+    commit: str | None = None,
 ) -> DeckExportService:
     """``export(deck_ref, format) -> stored path`` for ``current_user`` in the workspace,
-    the deck read as the export route reads it: what the agent's export port (#2206)
-    is wired to."""
+    the deck read as the export route reads it (at ``commit`` when one is given): what
+    the agent's export port (``slides/export_port.py``, ``agent.WorkspaceDeckExporter``)
+    runs."""
     from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import layout_dirs
 
     async def source(slug: str) -> tuple[dict[str, Any], Any, tuple[Any, ...]]:
-        document, template = await _export_source(request, db, workspace_id, slug)
+        document, template = await _export_source(
+            request, db, current_user, workspace_id, slug, commit
+        )
         return document, template.theme, layout_dirs(template)
 
     return DeckExportService(_deck_exports(request, current_user, workspace_id), source)
 
 
 def _export_http_error(exc: BaseException) -> HTTPException:
-    from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
-
     if isinstance(exc, HTTPException):
         return exc
     if isinstance(exc, BrowserUnavailable):
@@ -1199,6 +1383,7 @@ async def export_project(
     workspace_id: str,
     request: Request,
     format: str = Query(..., pattern="^(html|pptx|pdf)$"),
+    commit: str | None = None,
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
@@ -1206,8 +1391,11 @@ async def export_project(
     under ``operations/slides/<deck>/`` (``exports.py``): the export's path, version
     and, for a PPTX, its parity report. A deck of more than ``LONG_DECK_SLIDES`` slides
     runs as a job: 202 with its id (``GET .../export/jobs/{job_id}``). A deck made
-    before ``deck.json`` has no server export (409)."""
-    document, template = await _export_source(request, db, workspace_id, slug)
+    before ``deck.json`` has no server export (409). ``commit`` exports the deck as it
+    was at that commit (its head by default)."""
+    document, template = await _export_source(
+        request, db, current_user, workspace_id, slug, commit
+    )
     exports = _deck_exports(request, current_user, workspace_id)
     slides = len(document.get("slides") or [])
     if slides <= LONG_DECK_SLIDES:
@@ -1320,78 +1508,58 @@ async def download_export(
     )
 
 
-def _mutation_outline(html: str) -> tuple[list[SlideOutlineItem], list[str | None]]:
-    from naas_abi.tools.slides_tools import (
-        _slide_outline_items,
-        _split_sections,
-    )
+# --- slides by index: the editor's structure actions, on deck.json -----------------------
 
-    _prefix, sections, _suffix = _split_sections(html)
-    items = _slide_outline_items(sections)
-    slides = [
-        SlideOutlineItem(
-            index=int(item["index"]),
-            id=item.get("id"),
-            title=str(item.get("title") or ""),
-            layout=str(item.get("layout") or ""),
-        )
-        for item in items
+# The layouts of the HTML decks, as the editor still names them.
+_LAYOUT_ALIASES = {"content": "one-column", "section-divider": "section"}
+
+
+def _outline_items(rows: list[dict[str, Any]]) -> list[SlideOutlineItem]:
+    return [
+        SlideOutlineItem(index=r["index"], id=r["id"], title=r["title"], layout=r["layout"])
+        for r in rows
     ]
-    return slides, [s.id for s in slides]
 
 
-def _mutation_http_error(result: dict) -> HTTPException:
-    detail = str(result.get("error") or "Slide mutation failed")
-    status = 409 if "last slide" in detail.lower() else 422
-    return HTTPException(status_code=status, detail=detail)
+def _slide_at(document: dict[str, Any], index: int) -> str:
+    slides = operations.slides_of(document)
+    if not -len(slides) <= index < len(slides):
+        raise DeckOperationError(f"no slide at index {index}: the deck has {len(slides)}")
+    return str(slides[index].get("id"))
 
 
-async def _run_slide_html_mutation(
+async def _run_slide_mutation(
     *,
     slug: str,
     workspace_id: str,
     request: Request,
     current_user: User,
     db: AsyncSession,
-    mutate,
+    mutate: Callable[[dict[str, Any], Any], tuple[dict[str, Any], str]],
     message: str,
 ) -> SlideMutationResponse:
-    decks, deck = await _deck(request, db, workspace_id, slug)
-    if deck.read_only:
-        raise _deck_http_error(DeckReadOnlyError(slug))
+    """A structure action through the write path: ``mutate`` (deck, contract -> new
+    deck, the id of the slide it leaves selected)."""
+    workspace = await _workspace(request, db, current_user, workspace_id)
 
     def _run() -> SlideMutationResponse:
-        html = _read_deck_html(decks, deck)
-        mutated = mutate(html)
-        if mutated.get("error"):
-            raise _mutation_http_error(mutated)
-        new_html = str(mutated["html"])
-        commit_sha = _save_html(
-            decks,
-            deck,
-            html=new_html,
-            message=message,
-            workspace_id=workspace_id,
-            author=_author(current_user),
-        )
-        slides = [
-            SlideOutlineItem(
-                index=int(item["index"]),
-                id=item.get("id"),
-                title=str(item.get("title") or ""),
-                layout=str(item.get("layout") or ""),
-            )
-            for item in mutated.get("slides") or []
-        ]
+        def operation(document: dict[str, Any], contract: Any) -> Any:
+            updated, selected = mutate(document, contract)
+            return updated, {"selected": selected}
+
+        saved = workspace.apply(slug, operation, message=message)
+        rows = workspace.outline(saved.deck, saved.document)
+        ids = [r["id"] for r in rows]
+        selected = saved.extra["selected"]
         return SlideMutationResponse(
             ok=True,
             slug=slug,
-            section_index=int(mutated["section_index"]),
-            section_count=int(mutated["section_count"]),
-            ids=list(mutated.get("ids") or []),
-            slides=slides,
-            html=new_html,
-            commit_sha=commit_sha,
+            section_index=ids.index(selected) if selected in ids else max(0, len(ids) - 1),
+            section_count=len(rows),
+            ids=list(ids),
+            slides=_outline_items(rows),
+            html=workspace.render_html(saved.deck, saved.document),
+            commit_sha=saved.commit_sha,
             source="forgejo",
         )
 
@@ -1409,18 +1577,26 @@ async def list_slides(
     slug: str,
     workspace_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> SlidesListResponse:
-    """Outline of ``<section>`` slides. No HTML body."""
-    decks, deck = await _deck(request, db, workspace_id, slug)
-    html = await _in_thread(_read_deck_html, decks, deck)
-    slides, ids = _mutation_outline(html)
+    """The outline of ``deck.json``: each slide's index, id, layout and title. A deck
+    without one has no outline here (it is read-only)."""
+    workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
+
+    def _rows() -> list[dict[str, Any]] | None:
+        document = None if deck.legacy else workspace.decks().read_document(deck)
+        return None if document is None else workspace.outline(deck, document)
+
+    rows = await _in_thread(_rows)
+    items = _outline_items(rows or [])
     return SlidesListResponse(
         ok=True,
         slug=slug,
-        section_count=len(slides),
-        ids=ids,
-        slides=slides,
+        section_count=len(items),
+        ids=[s.id for s in items],
+        slides=items,
+        read_only=rows is None,
     )
 
 
@@ -1436,9 +1612,8 @@ async def insert_slide(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> SlideMutationResponse:
-    """Insert a slide after ``after_index`` (-1 appends). Same mutation as the agent tool."""
-    from naas_abi.tools.slides_tools import _insert_slide_html
-
+    """Insert a slide on ``layout`` after ``after_index`` (-1 appends), its title and
+    ``slots`` as given; refused with the report when they do not make a valid slide."""
     await authz.require(
         "EditProject",
         user=current_user,
@@ -1446,18 +1621,28 @@ async def insert_slide(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    return await _run_slide_html_mutation(
+    layout = _LAYOUT_ALIASES.get(body.layout, body.layout)
+
+    def mutate(document: dict[str, Any], contract: Any) -> tuple[dict[str, Any], str]:
+        count = len(operations.slides_of(document))
+        after = (
+            None
+            if body.after_index < 0 or body.after_index >= count - 1
+            else (_slide_at(document, body.after_index))
+        )
+        slots = dict(body.slots)
+        spec = contract.catalog.get(layout)
+        if body.title and spec is not None and spec.title_slot:
+            slots.setdefault(spec.title_slot, body.title)
+        return operations.add_slide(document, contract.catalog, layout, after=after, slots=slots)
+
+    return await _run_slide_mutation(
         slug=slug,
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
         db=db,
-        mutate=lambda html: _insert_slide_html(
-            html,
-            after_index=body.after_index,
-            layout=body.layout,
-            title=body.title,
-        ),
+        mutate=mutate,
         message=f"feat(slides): insert slide in {slug}",
     )
 
@@ -1475,8 +1660,6 @@ async def delete_slide(
     db: AsyncSession = Depends(get_db),
 ) -> SlideMutationResponse:
     """Delete the slide at index. Refuses the last slide."""
-    from naas_abi.tools.slides_tools import _delete_slide_html
-
     await authz.require(
         "EditProject",
         user=current_user,
@@ -1484,13 +1667,20 @@ async def delete_slide(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    return await _run_slide_html_mutation(
+
+    def mutate(document: dict[str, Any], contract: Any) -> tuple[dict[str, Any], str]:
+        del contract
+        updated = operations.delete_slide(document, _slide_at(document, body.index))
+        remaining = operations.slides_of(updated)
+        return updated, str(remaining[min(body.index, len(remaining) - 1)].get("id"))
+
+    return await _run_slide_mutation(
         slug=slug,
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
         db=db,
-        mutate=lambda html: _delete_slide_html(html, body.index),
+        mutate=mutate,
         message=f"refactor(slides): delete slide in {slug}",
     )
 
@@ -1507,9 +1697,8 @@ async def duplicate_slide(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> SlideMutationResponse:
-    """Duplicate the slide at index and insert the copy after it."""
-    from naas_abi.tools.slides_tools import _duplicate_slide_html
-
+    """Duplicate the slide at index and insert the copy after it (refused with the
+    report when the copy's title repeats one: slide titles are unique)."""
     await authz.require(
         "EditProject",
         user=current_user,
@@ -1517,13 +1706,18 @@ async def duplicate_slide(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    return await _run_slide_html_mutation(
+
+    def mutate(document: dict[str, Any], contract: Any) -> tuple[dict[str, Any], str]:
+        del contract
+        return operations.duplicate_slide(document, _slide_at(document, body.index))
+
+    return await _run_slide_mutation(
         slug=slug,
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
         db=db,
-        mutate=lambda html: _duplicate_slide_html(html, body.index),
+        mutate=mutate,
         message=f"feat(slides): duplicate slide in {slug}",
     )
 
@@ -1541,8 +1735,6 @@ async def reorder_slides(
     db: AsyncSession = Depends(get_db),
 ) -> SlideMutationResponse:
     """Move one slide (from_index/to_index) or apply a full ``order`` permutation."""
-    from naas_abi.tools.slides_tools import _reorder_slides_html
-
     await authz.require(
         "EditProject",
         user=current_user,
@@ -1550,17 +1742,32 @@ async def reorder_slides(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    return await _run_slide_html_mutation(
+
+    def mutate(document: dict[str, Any], contract: Any) -> tuple[dict[str, Any], str]:
+        del contract
+        ids = [str(s.get("id")) for s in operations.slides_of(document)]
+        if body.order is not None:
+            if sorted(body.order) != list(range(len(ids))):
+                raise DeckOperationError("order must list every slide index once")
+            return operations.reorder(document, [ids[i] for i in body.order]), ids[body.order[0]]
+        if body.from_index is None or body.to_index is None:
+            raise DeckOperationError("Provide from_index and to_index, or order")
+        moving = _slide_at(document, body.from_index)
+        rest = [i for i in ids if i != moving]
+        if not 0 <= body.to_index < len(ids):
+            raise DeckOperationError(f"no slide at index {body.to_index}")
+        after = rest[body.to_index - 1] if body.to_index > 0 else None
+        if after is None:
+            order = [moving, *rest]
+            return operations.reorder(document, order), moving
+        return operations.move_slide(document, moving, after), moving
+
+    return await _run_slide_mutation(
         slug=slug,
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
         db=db,
-        mutate=lambda html: _reorder_slides_html(
-            html,
-            from_index=body.from_index,
-            to_index=body.to_index,
-            order=body.order,
-        ),
+        mutate=mutate,
         message=f"style(slides): reorder slides in {slug}",
     )

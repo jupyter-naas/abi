@@ -10,10 +10,14 @@ when it is not yet, and the Files service acts as the caller.
 
 from __future__ import annotations
 
+import base64
+import logging
 import mimetypes
 import re
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from fastapi import HTTPException
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     workspace_drive_root,
 )
@@ -28,7 +32,15 @@ from naas_abi.apps.nexus.apps.api.app.services.files.placement import (
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
 
+logger = logging.getLogger(__name__)
+
 ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# What a deck's render embeds: pictures only, each at most 8 MB, 32 MB for a deck.
+PICTURE_TYPES = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/avif"}
+)
+MAX_PICTURE_BYTES = 8 * 1024 * 1024
+MAX_DECK_PICTURE_BYTES = 32 * 1024 * 1024
 
 
 def deck_drive_path(slug: str, *parts: str) -> str:
@@ -107,9 +119,62 @@ async def list_deck_assets(
     return [f for f in listed.files if f.type == "file" and not f.name.startswith(".")]
 
 
+def picture_sources(documents: Iterable[Mapping[str, Any] | None]) -> list[str]:
+    """The drive paths of the pictures of ``documents`` (image slots), in order."""
+    found: list[str] = []
+    for document in documents:
+        for slide in (document or {}).get("slides") or []:
+            values = slide.get("slots") if isinstance(slide, Mapping) else None
+            for value in (values or {}).values() if isinstance(values, Mapping) else ():
+                src = value.get("src") if isinstance(value, Mapping) else None
+                if isinstance(src, str) and src and src not in found:
+                    found.append(src)
+    return found
+
+
+def _drive_path(src: str) -> bool:
+    parts = src.split("/")
+    return bool(src) and ":" not in src and not src.startswith("/") and ".." not in parts
+
+
+async def deck_assets(
+    user: Any,
+    workspace_id: str,
+    files: Any,
+    documents: Iterable[Mapping[str, Any] | None],
+) -> dict[str, str]:
+    """The pictures of ``documents`` as ``data:`` URIs, by drive path, read as ``user``
+    (``GetFile``): what the sealed render and the render check show. A picture the
+    user cannot read, that is missing, not a picture or too large is left out (an
+    empty tile with its alt text)."""
+    resolved: dict[str, str] = {}
+    total = 0
+    for src in picture_sources(documents):
+        media = (mimetypes.guess_type(src)[0] or "").lower()
+        if not _drive_path(src) or media not in PICTURE_TYPES:
+            continue
+        try:
+            await authorize("GetFile", user, workspace_id, src)
+            payload = files.read_file_raw(storage_path(workspace_id, src)).content
+        except (NotFoundError, IsDirectoryError, HTTPException):
+            continue
+        except Exception as error:  # noqa: BLE001 - one picture never fails a deck
+            logger.warning("Slides picture %s unreadable: %s", src, error)
+            continue
+        if not payload or len(payload) > MAX_PICTURE_BYTES:
+            continue
+        total += len(payload)
+        if total > MAX_DECK_PICTURE_BYTES:
+            break
+        resolved[src] = f"data:{media};base64,{base64.b64encode(payload).decode('ascii')}"
+    return resolved
+
+
 __all__ = [
     "ASSET_NAME_RE",
     "authorize",
+    "deck_assets",
+    "picture_sources",
     "deck_drive_path",
     "list_deck_assets",
     "read_deck_asset",

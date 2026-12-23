@@ -134,7 +134,7 @@ async def test_the_first_deck_makes_the_workspace_repo_and_another_workspace_can
     assert deck["repo_id"] == "abi/team-ws-1"
     assert (deck["branch"], deck["deck_path"]) == (
         "slides/board-review",
-        "slides/board-review/deck.html",
+        "slides/board-review/deck.json",
     )
     assert await _default_repo(world, "ws-1") == "abi/team-ws-1"
     with as_service_account("api"):
@@ -173,18 +173,10 @@ async def test_history_diff_and_version_work_per_deck_on_the_workspace_repo(
     assert world.create("member", "ws-1", "pipeline", "Pipeline").status_code == 200
     http = world.as_("member")
     base = http.get("/slides/projects/board-review", params=WS1).json()["commit_sha"]
-    html = http.get("/slides/projects/board-review/deck", params=WS1).json()["html"]
-    saved = http.put(
-        "/slides/projects/board-review/deck",
-        json={**WS1, "html": html.replace("</body>", "<p>Q3</p></body>"), "message": "fix: Q3"},
-    )
+    saved = _save(http, "board-review", lambda d: _retitle(d, "Board review Q3"), "fix: Q3")
     assert saved.status_code == 200, saved.text
     # The other deck changes on its own branch.
-    other_html = http.get("/slides/projects/pipeline/deck", params=WS1).json()["html"]
-    http.put(
-        "/slides/projects/pipeline/deck",
-        json={**WS1, "html": other_html + "\n", "message": "fix: pipeline"},
-    )
+    _save(http, "pipeline", lambda d: _retitle(d, "Pipeline Q3"), "fix: pipeline")
 
     history = http.get("/slides/projects/board-review/history", params=WS1).json()
     assert [c["message"] for c in history][:2] == [
@@ -199,12 +191,109 @@ async def test_history_diff_and_version_work_per_deck_on_the_workspace_repo(
     assert diff.status_code == 200, diff.text
     files = {f["path"]: f for f in diff.json()["files"]}
     assert set(files) == {
-        "slides/board-review/deck.html",
+        "slides/board-review/deck.json",
         "slides/board-review/project.json",
     }
-    assert files["slides/board-review/deck.html"]["status"] == "modified"
-    assert files["slides/board-review/deck.html"]["additions"] >= 1
+    assert files["slides/board-review/deck.json"]["status"] == "modified"
+    assert files["slides/board-review/deck.json"]["additions"] >= 1
+    # The diff of deck.json, slide by slide.
+    assert diff.json()["slides"] == [{"id": "s1", "change": "changed", "index": 0}]
+    # A version of the deck reads as it was.
+    old = http.get("/slides/projects/board-review/document", params={**WS1, "ref": base})
+    assert old.json()["document"]["slides"][0]["slots"]["title"] == "Board review"
     assert world.provisioned == []
+
+
+def _retitle(document: dict, title: str) -> dict:
+    document["slides"][0]["slots"]["title"] = title
+    return document
+
+
+def _save(http: TestClient, slug: str, change, message: str, base: str | None = None):
+    read = http.get(f"/slides/projects/{slug}/document", params=WS1).json()
+    return http.put(
+        f"/slides/projects/{slug}/document",
+        json={
+            **WS1,
+            "document": change(read["document"]),
+            "base": base or read["commit_sha"],
+            "message": message,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_two_writes_on_the_same_base_the_second_is_refused(world: World) -> None:
+    """Conditional writes (#1301 for Slides): a save names the version it starts
+    from; a second save from that same version is refused with the current one,
+    never merged, and nothing of it is committed."""
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    base = http.get("/slides/projects/board-review/document", params=WS1).json()["commit_sha"]
+    first = _save(http, "board-review", lambda d: _retitle(d, "First"), "fix: first", base)
+    assert first.status_code == 200, first.text
+    second = _save(http, "board-review", lambda d: _retitle(d, "Second"), "fix: second", base)
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"]["base"] == first.json()["commit_sha"]
+    assert second.json()["detail"]["conflict"] is True
+    now = http.get("/slides/projects/board-review/document", params=WS1).json()
+    assert now["document"]["slides"][0]["slots"]["title"] == "First"
+    assert now["commit_sha"] == first.json()["commit_sha"]
+    # Read again, then the change lands on the new version.
+    third = _save(http, "board-review", lambda d: _retitle(d, "Second"), "fix: second")
+    assert third.status_code == 200, third.text
+
+
+@pytest.mark.asyncio
+async def test_no_route_takes_raw_html_for_a_deck_on_layouts(world: World) -> None:
+    """A deck on layouts is deck.json: PUT /deck refuses HTML, and no other route
+    accepts HTML (document, slides, templates) since none has an html field."""
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    html = http.get("/slides/projects/board-review/deck", params=WS1).json()["html"]
+    refused = http.put(
+        "/slides/projects/board-review/deck",
+        json={**WS1, "html": html.replace("Board review", "<script>x</script>")},
+    )
+    assert refused.status_code == 409, refused.text
+    assert "deck.json" in refused.json()["detail"]
+    # HTML in a value is not Markdown: the write path refuses it with the report.
+    smuggled = _save(
+        http, "board-review", lambda d: _retitle(d, "<b onclick=x>Board</b>"), "fix: html"
+    )
+    assert smuggled.status_code == 422, smuggled.text
+    assert smuggled.json()["detail"]["report"]["violations"][0]["rule"] == "markdown"
+    # Nothing was written: the deck is as created.
+    title = http.get("/slides/projects/board-review/document", params=WS1).json()
+    assert title["document"]["slides"][0]["slots"]["title"] == "Board review"
+    # No request body of the routes carries an html field but the refused PUT /deck.
+    takes_html = {
+        route.path
+        for route in slides_api.router.routes
+        for dependant in [getattr(route, "dependant", None)]
+        if dependant is not None
+        for param in dependant.body_params
+        if "html" in getattr(param.field_info.annotation, "model_fields", {})
+    }
+    assert takes_html == {"/projects/{slug}/deck"}
+
+
+@pytest.mark.asyncio
+async def test_publishing_a_deck_puts_it_on_the_default_branch(world: World) -> None:
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    published = http.post("/slides/projects/board-review/publish", json=WS1)
+    assert published.status_code == 200, published.text
+    with as_service_account("api"):
+        on_main = world.sc.get_file(
+            repo_id="abi/team-ws-1", path="slides/board-review/deck.json", ref="main"
+        )
+    assert json.loads(on_main.text or "")["slides"][0]["slots"]["title"] == "Board review"
+    # Someone who may only read the deck cannot publish it.
+    assert (
+        world.as_("viewer").post("/slides/projects/board-review/publish", json=WS1).status_code
+        == 403
+    )
 
 
 @pytest.mark.asyncio
@@ -257,7 +346,10 @@ async def test_legacy_decks_are_listed_and_read_but_never_written(world: World) 
 
     deck = http.get("/slides/projects/old-deck/deck", params=WS1)
     assert deck.status_code == 200 and "<h1>Old</h1>" in deck.json()["html"]
-    assert http.get("/slides/projects/older/slides", params=WS1).json()["section_count"] == 1
+    outline = http.get("/slides/projects/older/slides", params=WS1).json()
+    # A deck without deck.json has no outline: it is read-only, its HTML as it is.
+    assert (outline["section_count"], outline["read_only"]) == (0, True)
+    assert http.get("/slides/projects/older/document", params=WS1).status_code == 409
     asset = http.get("/slides/projects/old-deck/assets/logo.svg", params=WS1)
     assert asset.status_code == 200 and asset.content == b"<svg/>"
     assert http.get("/slides/projects/someone-else", params=WS1).status_code == 404

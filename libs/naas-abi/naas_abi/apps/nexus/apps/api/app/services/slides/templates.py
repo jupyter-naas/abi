@@ -8,9 +8,8 @@ folders, each with optional ``<stem>/layouts/<id>/`` (served as ``<namespace>/<s
 ``slides_default_template_id`` picks the template of a plain New, and
 ``slides_hidden_template_ids`` leaves some out of the picker, as Documents does.
 
-A new deck is ``deck.json`` (a cover holding its title, on the template's theme) and
-``deck.html``, its render: the HTML tools of the agent and the editor work on it
-until they move to ``deck.json`` (#2206, #2207).
+A new deck is ``deck.json``: a cover holding its title, on the template's theme. Its
+HTML is rendered from it on every read, never stored (``workspace.SlidesWorkspace``).
 """
 
 from __future__ import annotations
@@ -26,8 +25,6 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
     ABI_SLIDES_TEMPLATE_NAMESPACE,
     settings,
 )
-from naas_abi.apps.nexus.slides.render import render_deck_html
-from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
 from naas_abi.apps.nexus.slides.theme import Theme, css_variables, default_theme, load_theme
 
 logger = logging.getLogger(__name__)
@@ -218,14 +215,4 @@ def starter_deck(title: str, template: SlidesTemplate) -> dict[str, Any]:
         "version": 1,
         "theme": template.theme_id,
         "slides": [{"id": "s1", "layout": "cover", "slots": {"title": title}}],
-    }
-
-
-def deck_files(deck: dict[str, Any], template: SlidesTemplate) -> dict[str, bytes]:
-    """``deck.json`` and its render ``deck.html``."""
-    layout_dirs = (template.layouts_dir,) if template.layouts_dir else ()
-    html = render_deck_html(deck, template.theme, layout_dirs=(*layout_dirs, LAYOUTS_DIR))
-    return {
-        "deck.json": (json.dumps(deck, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
-        "deck.html": html.encode("utf-8"),
     }

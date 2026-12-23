@@ -188,7 +188,7 @@ slides_writes_completed: ContextVar[list[str] | None] = ContextVar(
 # and dumps every slide HTML into the checkpointer. The tools refuse the
 # second list and the fourth unique section read.
 slides_list_calls: ContextVar[int] = ContextVar("slides_list_calls", default=0)
-slides_section_read_indexes: ContextVar[list[int] | None] = ContextVar(
+slides_section_read_indexes: ContextVar[list[int | str] | None] = ContextVar(
     "slides_section_read_indexes", default=None
 )
 

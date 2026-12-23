@@ -157,8 +157,9 @@ def test_the_default_template_takes_the_workspaces_theme(tmp_path, monkeypatch) 
     assert house.theme_id == "house-theme"
     deck = slides_templates.starter_deck("Q3", default)
     assert deck["theme"] == "org-1"
-    files = slides_templates.deck_files(deck, default)
-    assert b'data-slides-theme="org-1"' in files["deck.html"]
+    from naas_abi.apps.nexus.slides.render import render_deck_html
+
+    assert 'data-slides-theme="org-1"' in render_deck_html(deck, default.theme)
 
 
 @pytest.mark.parametrize("namespace", ["abi", "ABI", "with space", "", "under_score"])
@@ -216,6 +217,23 @@ def _slides_client(
     return TestClient(app)
 
 
+def _save_title(client: TestClient, slug: str, title: str, message: str):
+    """Set the cover's title through PUT /document, on the version read."""
+    read = client.get(f"/slides/projects/{slug}/document", params={"workspace_id": "ws-test"})
+    assert read.status_code == 200, read.text
+    document = read.json()["document"]
+    document["slides"][0]["slots"]["title"] = title
+    return client.put(
+        f"/slides/projects/{slug}/document",
+        json={
+            "workspace_id": "ws-test",
+            "document": document,
+            "base": read.json()["commit_sha"],
+            "message": message,
+        },
+    )
+
+
 def test_list_and_create_projects_seed_in_memory_repo(monkeypatch) -> None:
     sc = SourceControlService(InMemoryAdapter())
     client = _slides_client(monkeypatch, sc)
@@ -233,7 +251,7 @@ def test_list_and_create_projects_seed_in_memory_repo(monkeypatch) -> None:
     assert created.status_code == 200, created.text
     body = created.json()
     assert body["slug"] == "untitled-local"
-    assert body["deck_path"] == "slides/untitled-local/deck.html"
+    assert body["deck_path"] == "slides/untitled-local/deck.json"
     assert body["branch"] == "slides/untitled-local"
     assert body["repo_id"] == "abi/ws-test"
     assert (body["legacy"], body["read_only"]) == (False, False)
@@ -244,12 +262,25 @@ def test_list_and_create_projects_seed_in_memory_repo(monkeypatch) -> None:
     templates = client.get("/slides/templates", params={"workspace_id": "ws-test"})
     assert templates.status_code == 200, templates.text
     assert [(t["id"], t["is_default"]) for t in templates.json()] == [("abi/default", True)]
-    # A new deck is deck.json, a cover holding its title, and its render.
+    # A new deck is deck.json, a cover holding its title, in one commit; its HTML
+    # is its render, never stored.
     deck = client.get("/slides/projects/untitled-local/deck", params={"workspace_id": "ws-test"})
     assert deck.status_code == 200, deck.text
     html = deck.json()["html"]
     assert 'data-layout="cover"' in html and "Untitled presentation" in html
     assert "<script" not in html and "deck-menubar" not in html
+    assert deck.json()["read_only"] is False
+    document = client.get(
+        "/slides/projects/untitled-local/document", params={"workspace_id": "ws-test"}
+    )
+    assert document.status_code == 200, document.text
+    assert document.json()["document"]["slides"] == [
+        {"id": "s1", "layout": "cover", "slots": {"title": "Untitled presentation"}}
+    ]
+    assert document.json()["commit_sha"] == body["commit_sha"]
+    tree = client.get("/slides/projects/untitled-local/tree", params={"workspace_id": "ws-test"})
+    files = {e["path"].rsplit("/", 1)[-1] for e in tree.json()["entries"]}
+    assert files == {"deck.json", "project.json"}, tree.text
     proj = client.get("/slides/projects/untitled-local", params={"workspace_id": "ws-test"})
     assert proj.json()["template_id"] == "abi/default"
     applied = client.post(
@@ -294,7 +325,7 @@ def test_patch_project_renames_and_archives_without_changing_slug(monkeypatch) -
     assert renamed.json()["slug"] == slug
     assert renamed.json()["title"] == "Board update"
     assert renamed.json()["archived"] is False
-    assert renamed.json()["deck_path"] == "slides/untitled-patch/deck.html"
+    assert renamed.json()["deck_path"] == "slides/untitled-patch/deck.json"
 
     archived = client.patch(
         f"/slides/projects/{slug}",
@@ -365,6 +396,14 @@ def test_slide_mutations_insert_delete_duplicate_reorder(monkeypatch) -> None:
     assert start["section_count"] >= 1
     n = start["section_count"]
 
+    # The old layout names still map ("content" is one-column), and a slide's
+    # required slots come with it, or the insert is refused with the report.
+    refused = client.post(
+        "/slides/projects/mutation-deck/slides/insert",
+        json={"workspace_id": "ws-test", "after_index": 0, "layout": "content", "title": "Risks"},
+    )
+    assert refused.status_code == 422, refused.text
+    assert [v["rule"] for v in refused.json()["detail"]["report"]["violations"]] == ["required"]
     inserted = client.post(
         "/slides/projects/mutation-deck/slides/insert",
         json={
@@ -372,6 +411,7 @@ def test_slide_mutations_insert_delete_duplicate_reorder(monkeypatch) -> None:
             "after_index": 0,
             "layout": "content",
             "title": "Risks",
+            "slots": {"body": "Supply and pricing."},
         },
     )
     assert inserted.status_code == 200, inserted.text
@@ -379,16 +419,29 @@ def test_slide_mutations_insert_delete_duplicate_reorder(monkeypatch) -> None:
     assert body["ok"] is True
     assert body["section_index"] == 1
     assert body["section_count"] == n + 1
+    assert body["ids"] == ["s1", "s2"]
     assert "Risks" in (body.get("html") or "")
     assert any(s.get("title") == "Risks" for s in body["slides"])
+    client.post(
+        "/slides/projects/mutation-deck/slides/insert",
+        json={
+            "workspace_id": "ws-test",
+            "after_index": -1,
+            "layout": "one-column",
+            "title": "Next steps",
+            "slots": {"body": "Hire two engineers."},
+        },
+    ).raise_for_status()
 
+    # Slide titles are unique: a plain copy is refused with the report.
     duplicated = client.post(
         "/slides/projects/mutation-deck/slides/duplicate",
         json={"workspace_id": "ws-test", "index": 1},
     )
-    assert duplicated.status_code == 200, duplicated.text
-    assert duplicated.json()["section_count"] == n + 2
-    assert duplicated.json()["section_index"] == 2
+    assert duplicated.status_code == 422, duplicated.text
+    assert "unique-title" in {
+        v["rule"] for v in duplicated.json()["detail"]["report"]["violations"]
+    }
 
     reordered = client.post(
         "/slides/projects/mutation-deck/slides/reorder",
@@ -396,13 +449,15 @@ def test_slide_mutations_insert_delete_duplicate_reorder(monkeypatch) -> None:
     )
     assert reordered.status_code == 200, reordered.text
     assert reordered.json()["section_index"] == 2
+    assert reordered.json()["ids"] == ["s1", "s3", "s2"]
 
     deleted = client.post(
         "/slides/projects/mutation-deck/slides/delete",
-        json={"workspace_id": "ws-test", "index": 2},
+        json={"workspace_id": "ws-test", "index": 1},
     )
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["section_count"] == n + 1
+    assert deleted.json()["ids"] == ["s1", "s2"]
 
     deck = client.get(
         "/slides/projects/mutation-deck/deck",
@@ -440,7 +495,7 @@ def test_delete_last_slide_is_refused(monkeypatch) -> None:
         json={"workspace_id": "ws-test", "index": 0},
     )
     assert last.status_code == 409
-    assert "last slide" in last.json()["detail"].lower()
+    assert "last one" in last.json()["detail"].lower()
 
 
 def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -> None:
@@ -462,16 +517,7 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
     assert history.status_code == 200, history.text
     assert history.json()[0]["message"].startswith("feat(slides): create")
 
-    deck = client.get("/slides/projects/diff-deck/deck", params={"workspace_id": "ws-test"})
-    assert deck.status_code == 200, deck.text
-    saved = client.put(
-        "/slides/projects/diff-deck/deck",
-        json={
-            "workspace_id": "ws-test",
-            "html": deck.json()["html"],
-            "message": "made a copy tweak",
-        },
-    )
+    saved = _save_title(client, "diff-deck", "Diff deck, tweaked", "made a copy tweak")
     assert saved.status_code == 200, saved.text
     assert saved.json()["commit_sha"] != base_sha
 
@@ -526,16 +572,7 @@ def test_deck_version_bumps_from_conventional_commit_history(monkeypatch) -> Non
     # Seed commit is `feat(slides): create ...` -> one minor bump.
     assert version.json() == {"version": "0.1.0", "commit_count": 1}
 
-    deck = client.get("/slides/projects/version-deck/deck", params={"workspace_id": "ws-test"})
-    assert deck.status_code == 200, deck.text
-    saved = client.put(
-        "/slides/projects/version-deck/deck",
-        json={
-            "workspace_id": "ws-test",
-            "html": deck.json()["html"],
-            "message": "fix(deck): correct typo",
-        },
-    )
+    saved = _save_title(client, "version-deck", "Version deck v2", "fix(deck): correct typo")
     assert saved.status_code == 200, saved.text
 
     version2 = client.get(
@@ -548,7 +585,7 @@ def test_deck_version_bumps_from_conventional_commit_history(monkeypatch) -> Non
 
     inserted = client.post(
         "/slides/projects/version-deck/slides/insert",
-        json={"workspace_id": "ws-test", "after_index": -1},
+        json={"workspace_id": "ws-test", "after_index": -1, "title": "Q", "slots": {"body": "A"}},
     )
     assert inserted.status_code == 200, inserted.text
 
@@ -577,23 +614,12 @@ def test_history_tracks_version_per_commit(monkeypatch) -> None:
     )
     assert created.status_code == 200, created.text
 
-    deck = client.get(
-        "/slides/projects/history-version-deck/deck", params={"workspace_id": "ws-test"}
-    )
-    assert deck.status_code == 200, deck.text
-    saved = client.put(
-        "/slides/projects/history-version-deck/deck",
-        json={
-            "workspace_id": "ws-test",
-            "html": deck.json()["html"],
-            "message": "fix(deck): correct typo",
-        },
-    )
+    saved = _save_title(client, "history-version-deck", "History v2", "fix(deck): correct typo")
     assert saved.status_code == 200, saved.text
 
     inserted = client.post(
         "/slides/projects/history-version-deck/slides/insert",
-        json={"workspace_id": "ws-test", "after_index": -1},
+        json={"workspace_id": "ws-test", "after_index": -1, "title": "Q", "slots": {"body": "A"}},
     )
     assert inserted.status_code == 200, inserted.text
 
@@ -683,7 +709,13 @@ def test_a_decks_changes_are_the_workspaces_activity(monkeypatch, workspace_acti
     assert created.status_code == 200, created.text
     inserted = client.post(
         "/slides/projects/board-deck/slides/insert",
-        json={"workspace_id": "ws-test", "after_index": 0, "layout": "content", "title": "Risks"},
+        json={
+            "workspace_id": "ws-test",
+            "after_index": 0,
+            "layout": "content",
+            "title": "Risks",
+            "slots": {"body": "Supply."},
+        },
     )
     assert inserted.status_code == 200, inserted.text
     assert workspace_activity.entries[-1].summary == "Edited its slides"

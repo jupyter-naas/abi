@@ -219,10 +219,12 @@ class WorkspaceDeckExports:
         return name if ASSET_NAME_RE.match(name) and ".." not in name else None
 
     async def pictures(self, slug: str, deck: Mapping[str, Any], theme: Theme) -> dict[str, str]:
-        """Each picture the deck and its theme name, as a ``data:`` URI."""
-        resolved: dict[str, str] = {}
+        """Each picture the deck and its theme name, as a ``data:`` URI: drive paths as
+        the editor's render reads them (``drive_assets.deck_assets``), then bare names
+        of the deck's ``assets/``."""
+        resolved = await drive_assets.deck_assets(self.user, self.workspace_id, self.files, [deck])
         for src in deck_pictures(deck):
-            if src.startswith("data:"):
+            if src.startswith("data:") or src in resolved:
                 continue
             name = self._asset_name(slug, src)
             if name is None:

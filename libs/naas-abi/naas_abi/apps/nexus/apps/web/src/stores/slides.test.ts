@@ -37,16 +37,22 @@ describe('slides sidebar filmstrip', () => {
 
 describe('isSlidesWriteTool', () => {
   it('recognizes every deck-mutating tool in slides_tools.py', () => {
-    expect(isSlidesWriteTool('write_slides_section')).toBe(true);
-    expect(isSlidesWriteTool('write_slides_sections')).toBe(true);
-    expect(isSlidesWriteTool('write_slides_deck')).toBe(true);
-    expect(isSlidesWriteTool('replace_in_slides_deck')).toBe(true);
-    expect(isSlidesWriteTool('replace_slide_image')).toBe(true);
-    expect(isSlidesWriteTool('insert_slide')).toBe(true);
-    expect(isSlidesWriteTool('delete_slide')).toBe(true);
-    expect(isSlidesWriteTool('duplicate_slide')).toBe(true);
-    expect(isSlidesWriteTool('reorder_slides')).toBe(true);
-    expect(isSlidesWriteTool('create_slides_project')).toBe(true);
+    for (const name of [
+      'create_deck',
+      'rename_deck',
+      'add_slide',
+      'set_slots',
+      'change_layout',
+      'move_slide',
+      'duplicate_slide',
+      'delete_slide',
+    ]) {
+      expect(isSlidesWriteTool(name)).toBe(true);
+    }
+    // Reads change nothing, and the HTML write tools are gone.
+    expect(isSlidesWriteTool('read_deck')).toBe(false);
+    expect(isSlidesWriteTool('list_layouts')).toBe(false);
+    expect(isSlidesWriteTool('write_slides_sections')).toBe(false);
   });
 
   it('recognizes shipped publish results by shape, not product tool name', () => {

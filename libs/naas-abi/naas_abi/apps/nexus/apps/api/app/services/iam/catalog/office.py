@@ -22,6 +22,8 @@ ACTIONS = (
     # Replace the content (PUT).
     action("SaveProject", "write", "project"),
     action("ApplyProjectTemplate", "write", "project"),
+    # Copy a project as saved onto its repository's default branch (Slides).
+    action("PublishProject", "write", "project"),
     # Slides, sections, tabs and document commands: inserted, deleted,
     # duplicated, reordered, edited.
     action("EditProject", "write", "project"),

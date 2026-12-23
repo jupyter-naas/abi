@@ -121,8 +121,15 @@ files move to `versions/<previous>/` first, so the root holds only the latest ve
 once per process, 20 a minute per caller), off the event loop. A deck of more than 20 slides is a
 job: 202 with its id, the export run in the API process as an asyncio task under the same bound,
 polled at `GET .../export/jobs/{job_id}`; its result is also in `exports.json`, which
-`GET .../exports` returns. `GET .../exports/{file}` downloads a stored export. A deck made before
-`deck.json` has no server export (409): the editor downloads its HTML as it is.
+`GET .../exports` returns. `GET .../exports/{file}` downloads a stored export. The deck is read
+as the document route reads it (#2206): `deck.json` from the workspace's repository, at
+`commit=` when one is given. A deck made before `deck.json` has no server export (409): the
+editor downloads its HTML as it is.
+
+The agent's `export_deck` reaches the same service through #2206's port
+(`slides/export_port.py`): the API registers `WorkspaceDeckExporter` at start, which checks
+`ExportProject` as the acting user and exports the deck at the commit the tool read, into its
+workspace drive.
 
 ### D9: the browser exports are gone
 
