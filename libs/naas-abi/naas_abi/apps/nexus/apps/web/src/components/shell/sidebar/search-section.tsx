@@ -118,7 +118,7 @@ export function SearchSection({ collapsed, detailOnly }: { collapsed: boolean; d
 
 function rowClass(isActive: boolean) {
   return cn(
-    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
+    'flex w-full items-center gap-2 rounded-md px-2 py-1 text-start search-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
     isActive ? 'bg-workspace-accent-15 text-workspace-accent' : 'text-foreground',
   );
 }
@@ -136,7 +136,7 @@ function ScopeSwitch({ label, on, onChange }: { label: string; on: boolean; onCh
       onClick={onChange}
       className={cn('relative h-[14px] w-[25px] flex-shrink-0 rounded-none transition-colors', on ? 'bg-workspace-accent' : 'bg-muted-foreground/30')}
     >
-      <span className={cn('absolute top-[2px] h-[10px] w-[10px] rounded-none bg-white shadow transition-all', on ? 'left-[13px]' : 'left-[2px]')} />
+      <span className={cn('absolute top-[2px] h-[10px] w-[10px] rounded-none bg-white shadow transition-all', on ? 'start-[13px]' : 'start-[2px]')} />
     </button>
   );
 }

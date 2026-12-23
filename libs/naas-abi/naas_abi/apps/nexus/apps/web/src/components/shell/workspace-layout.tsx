@@ -472,7 +472,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             drawer && (
               <ShellDrawer
                 key={drawer}
-                side={drawer === 'column' ? 'left' : 'right'}
+                side={drawer === 'column' ? 'start' : 'end'}
                 label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : tc('activity')}
                 onClose={() => closeShellPane(drawer)}
               >

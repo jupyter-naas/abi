@@ -111,19 +111,19 @@ export function TopNav() {
           {/* The app menu bar belongs to the page: it shows whether or not the
               panel is open. Without one, an open panel shows its title. */}
           {mounted && nav ? (
-            <div className="ml-1 flex min-w-0 items-center" data-testid="app-menu-bar">
+            <div className="ms-1 flex min-w-0 items-center" data-testid="app-menu-bar">
               <ShellViewClaimProvider value={shellView.claim}>{nav}</ShellViewClaimProvider>
             </div>
           ) : sectionTitleOpen && panelHref ? (
             <Link
               href={panelHref}
               data-testid="section-panel-title"
-              className="ml-1 truncate text-sm font-semibold hover:text-workspace-accent"
+              className="ms-1 truncate text-sm font-semibold hover:text-workspace-accent"
             >
               {panelTitle}
             </Link>
           ) : sectionTitleOpen ? (
-            <span data-testid="section-panel-title" className="ml-1 truncate text-sm font-semibold">
+            <span data-testid="section-panel-title" className="ms-1 truncate text-sm font-semibold">
               {panelTitle}
             </span>
           ) : null}
@@ -141,7 +141,7 @@ export function TopNav() {
           </div>
         </div>
 
-        <div className="relative z-10 ml-auto flex items-center gap-1 pr-4">
+        <div className="relative z-10 ms-auto flex items-center gap-1 pe-4">
           {actions}
 
           <button
