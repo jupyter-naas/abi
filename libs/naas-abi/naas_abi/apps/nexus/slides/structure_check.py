@@ -16,7 +16,13 @@ from naas_abi.apps.nexus.slides.graph import LAYOUT, PRES, SHAPE, SLOT
 from naas_abi.apps.nexus.slides.markdown import plain_text
 from naas_abi.apps.nexus.slides.port import ShaclResult
 from naas_abi.apps.nexus.slides.report import Violation, violation
-from naas_abi.apps.nexus.slides.spec import LayoutCatalog, LayoutRole
+from naas_abi.apps.nexus.slides.schema_check import chosen, placed_items
+from naas_abi.apps.nexus.slides.spec import (
+    STRUCTURED_KINDS,
+    LayoutCatalog,
+    LayoutRole,
+    SlotKind,
+)
 from rdflib import RDF, Graph, Literal, URIRef
 from rdflib.term import Node
 
@@ -86,7 +92,115 @@ class StructureExplainer:
             return len(list(self.graph.objects(subject, SLOT[slot])))
         return 0
 
+    def _slide_and_slot(
+        self, node: Node | None
+    ) -> tuple[URIRef | None, str | None, list[Node]]:
+        """Walk up from a nested node (a field, an item, a child) to its slide: the
+        slide node, the slot's name and the chain of nodes below the slot."""
+        chain: list[Node] = []
+        current = node
+        for _ in range(8):
+            if current is None:
+                return None, None, chain
+            chain.insert(0, current)
+            parents = list(self.graph.subject_predicates(current))
+            if not parents:
+                return None, None, chain
+            subject, predicate = parents[0]
+            if (subject, RDF.type, PRES.Slide) in self.graph:
+                return subject, _local(predicate, str(SLOT)), chain  # type: ignore[return-value]
+            current = subject
+        return None, None, chain
+
+    def _structured(self, result: ShaclResult) -> Violation | None:
+        """A result on a node inside a structured slot: a field, an item, a person."""
+        slide_node, slot, chain = self._slide_and_slot(result.focus)
+        if slide_node is None or slot is None:
+            return None
+        slide = str(self.graph.value(slide_node, PRES.slideId))
+        layout = self._layout_of(slide)
+        spec = self.catalog.get(layout) if layout else None
+        if spec is None or slot not in spec.slots:
+            return None
+        slot_spec = spec.slots[slot]
+        if slot_spec.kind not in STRUCTURED_KINDS:
+            return None
+        raw = next((r for r in self.slides if r.get("id") == slide), {})
+        value = (raw.get("slots") or {}).get(slot)
+        keys = [key for key, _ in placed_items(value)]
+        # The item: its preset key from the node's place in the slot.
+        key = self._key(chain, slot_spec.kind is SlotKind.TREE)
+        item = keys.index(key) + 1 if key in keys else None
+        field = None
+        if chain and result.path == PRES.text:
+            field = _local(self._parent_predicate(chain[-1]), str(SLOT))
+        if result.path == PRES.text and field is not None:
+            preset = slot_spec.preset_for(value, chosen(raw, spec, slot))
+            capacity = (
+                self.capacities.field(spec.id, slot, preset.id, field)
+                if preset
+                else None
+            ) or 0
+            length = max(
+                (len(str(t)) for t in self.graph.objects(result.focus, PRES.text)),
+                default=0,
+            )
+            box = f"box {key}, " if slot_spec.kind is SlotKind.TREE else ""
+            return violation(
+                "structure",
+                "capacity",
+                f"{box}field {field}: {length} characters, capacity {capacity}",
+                slide=slide,
+                slot=slot,
+                item=item,
+                limit=capacity,
+                actual=length,
+            )
+        field = _local(result.path, str(SLOT))
+        if field is not None and result.component == MIN_COUNT:
+            box = f"box {key}, " if slot_spec.kind is SlotKind.TREE else ""
+            return violation(
+                "structure",
+                "required",
+                f"{box}field {field} is required",
+                slide=slide,
+                slot=slot,
+                item=item,
+            )
+        if result.path == PRES.child:
+            return violation(
+                "structure",
+                "arrangement",
+                f"no arrangement of layout {spec.id} places this tree: it places "
+                f"{slot_spec.presets_named()}",
+                slide=slide,
+                slot=slot,
+            )
+        return None
+
+    def _parent_predicate(self, node: Node) -> Node | None:
+        for _, predicate in self.graph.subject_predicates(node):
+            return predicate
+        return None
+
+    def _key(self, chain: list[Node], tree: bool) -> str | None:
+        """``1``, ``2``… for an item; ``root``, ``1``, ``1.2`` for a person."""
+        positions = []
+        for node in chain:
+            if self._parent_predicate(node) in (PRES.child,) or (
+                not tree and isinstance(self.graph.value(node, PRES.position), Literal)
+            ):
+                position = self.graph.value(node, PRES.position)
+                if isinstance(position, Literal):
+                    positions.append(int(position) + 1)
+        if not tree:
+            return str(positions[0]) if positions else None
+        return ".".join(str(p) for p in positions) if positions else "root"
+
     def explain(self, result: ShaclResult) -> Violation:
+        structured = self._structured(result) if result.component != SPARQL else None
+        if structured is not None:
+            return structured
         slide, slot, item = self.locate(result.focus)
         path_slot = _local(result.path, str(SLOT))
         layout = self._layout_of(slide)
@@ -182,6 +296,40 @@ class StructureExplainer:
         self, result: ShaclResult, slide: str | None, slot: str | None
     ) -> Violation:
         rule = _local(result.shape, str(SHAPE))
+        if rule == "rule-arrangement":
+            slot = _local(result.path, str(SLOT))
+            layout = self._layout_of(slide)
+            spec = self.catalog[layout].slots[slot] if layout and slot else None
+            return violation(
+                "structure",
+                "arrangement",
+                f"no arrangement of layout {layout} places this value: it places "
+                f"{spec.presets_named() if spec else 'other values'}",
+                slide=slide,
+                slot=slot,
+            )
+        if rule is not None and rule.startswith("rule-tab-label-"):
+            title = str(self.graph.value(result.value, PRES.text) or "")
+            layout = rule[len("rule-tab-label-") :]
+            spec = self.catalog.get(layout)
+            label = (
+                next(
+                    (n for n, s in spec.slots.items() if s.shown == "tabs"), "tab_label"
+                )
+                if spec
+                else "tab_label"
+            )
+            capacity = self.capacities.of(layout, label) or 0
+            return violation(
+                "structure",
+                "tab-label",
+                f"the title ({len(title)} characters) does not fit its tab "
+                f"({capacity}): give the section a shorter tab label (slot {label})",
+                slide=slide,
+                slot=label,
+                limit=capacity,
+                actual=len(title),
+            )
         if rule == "rule-cover-missing":
             return violation(
                 "structure", "cover", "no cover slide, the first slide must be one"

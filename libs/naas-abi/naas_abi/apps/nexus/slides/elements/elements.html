@@ -31,8 +31,8 @@ turned into HTML by the inline and block filters, the subset of markdown.py.
 {%- endmacro %}
 
 {#- A list of short items, one per line. -#}
-{% macro bullets(items) -%}
-<ul class="el-bullets">
+{% macro bullets(items, size="body") -%}
+<ul class="el-bullets el-bullets--{{ size }}">
 {%- for item in items %}<li data-fill>{{ item | inline }}</li>{% endfor -%}
 </ul>
 {%- endmacro %}
@@ -61,8 +61,8 @@ turned into HTML by the inline and block filters, the subset of markdown.py.
     tile in the surface colour stands in, with the alt text. -#}
 {% macro picture(value, src=None) -%}
 <figure class="el-picture">
-{%- if src %}<img src="{{ src }}" alt="{{ value.alt or '' }}">
-{%- else %}<div class="el-picture__empty" role="img" aria-label="{{ value.alt or '' }}"><span>{{ value.alt or '' }}</span></div>
+{%- if src %}<img src="{{ src }}" alt="{{ value.get('alt') or '' }}">
+{%- else %}<div class="el-picture__empty" role="img" aria-label="{{ value.get('alt') or '' }}"><span>{{ value.get('alt') or '' }}</span></div>
 {%- endif -%}
 </figure>
 {%- endmacro %}
@@ -82,16 +82,38 @@ turned into HTML by the inline and block filters, the subset of markdown.py.
 </blockquote>
 {%- endmacro %}
 
-{#- Steps in order, each a number, a heading and a line of text. -#}
-{% macro steps(items) -%}
-<ol class="el-steps">
-{%- for item in items %}<li class="el-steps__step"><span class="el-steps__number">{{ loop.index }}</span><h3 class="el-heading">{{ item.heading | inline }}</h3><p class="el-steps__text">{{ item.text | inline }}</p></li>{% endfor -%}
-</ol>
-{%- endmacro %}
-
 {#- Cards: a heading over its text, on the surface colour. -#}
 {% macro cards(items) -%}
 <div class="el-cards">
 {%- for item in items %}<div class="el-cards__card"><h3 class="el-heading">{{ item.heading | inline }}</h3><div class="el-text">{{ item.text | block }}</div></div>{% endfor -%}
 </div>
 {%- endmacro %}
+
+{#- A logo, contained in its box, from the left. -#}
+{% macro logo(value, src) -%}
+<figure class="el-logo"><img src="{{ src }}" alt="{{ value.get('alt') or '' }}"></figure>
+{%- endmacro %}
+
+{#- A structured slot, placed by its preset: the links under the items, then each item
+    in its box with its fields, each field a box of its own (data-fit). ``variant``
+    names the look: flow (workflow steps), nodes (graph boxes), org (people), rows
+    (experiences). -#}
+{% macro structured(drawn, variant) -%}
+{%- if drawn.links -%}
+<svg class="el-links" viewBox="0 0 {{ drawn.width }} {{ drawn.height }}" width="{{ drawn.width }}" height="{{ drawn.height }}" aria-hidden="true">
+{%- for points in drawn.links %}<polyline points="{{ points }}"/>{% endfor -%}
+{%- for head in drawn.heads %}<polygon class="el-links__head" points="{{ head }}"/>{% endfor -%}
+</svg>
+{%- endif -%}
+{%- for item in drawn["items"] %}
+<div class="el-{{ variant }} el-item el-item--depth-{{ item.depth }}" data-item="{{ item.key }}" data-fit style="{{ item.style }}">
+{%- if variant == "flow" %}<span class="el-flow__number">{{ item.number }}</span>{% endif -%}
+{%- for f in item.fields %}<div class="el-field el-field--{{ f.kind }} el-field--{{ f.name }}" data-field="{{ f.name }}" data-fit><p data-fill>{{ f.value | inline }}</p></div>{% endfor -%}
+</div>
+{%- endfor -%}
+{%- endmacro %}
+
+{% macro flow(drawn) %}{{ structured(drawn, "flow") }}{% endmacro %}
+{% macro nodes(drawn) %}{{ structured(drawn, "nodes") }}{% endmacro %}
+{% macro org(drawn) %}{{ structured(drawn, "org") }}{% endmacro %}
+{% macro rows(drawn) %}{{ structured(drawn, "rows") }}{% endmacro %}

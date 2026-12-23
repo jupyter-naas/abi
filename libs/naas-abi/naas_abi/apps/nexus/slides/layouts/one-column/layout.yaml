@@ -3,24 +3,25 @@ name: One column
 description: A title, a lead and one column of text.
 role: content
 pptx_layout: Title and Content
+tabs: true
 slots:
   title:
     kind: title
     required: true
     capacity: 95
-    box: {x: 48, y: 48, w: 983, h: 88}
+    box: {x: 48, y: 72, w: 983, h: 88}
     pptx: {type: title, idx: 0}
   lead:
     kind: lead
     description: The sentence that introduces the slide
     capacity: 133
-    box: {x: 48, y: 152, w: 781, h: 64}
+    box: {x: 48, y: 176, w: 781, h: 64}
     pptx: {type: body, idx: 13}
   body:
     kind: text
     required: true
-    capacity: 609
-    box: {x: 48, y: 248, w: 781, h: 368}
+    capacity: 543
+    box: {x: 48, y: 264, w: 781, h: 352}
     pptx: {type: body, idx: 1}
   source:
     kind: caption

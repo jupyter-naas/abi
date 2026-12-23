@@ -3,30 +3,31 @@ name: Two columns
 description: A title, a lead and two columns of text.
 role: content
 pptx_layout: Two Content
+tabs: true
 slots:
   title:
     kind: title
     required: true
     capacity: 95
-    box: {x: 48, y: 48, w: 983, h: 88}
+    box: {x: 48, y: 72, w: 983, h: 88}
     pptx: {type: title, idx: 0}
   lead:
     kind: lead
     description: The sentence that introduces the slide
     capacity: 133
-    box: {x: 48, y: 152, w: 781, h: 64}
+    box: {x: 48, y: 176, w: 781, h: 64}
     pptx: {type: body, idx: 13}
   left:
     kind: text
     required: true
     capacity: 353
-    box: {x: 48, y: 248, w: 580, h: 368}
+    box: {x: 48, y: 264, w: 580, h: 352}
     pptx: {type: body, idx: 1}
   right:
     kind: text
     required: true
     capacity: 353
-    box: {x: 652, y: 248, w: 580, h: 368}
+    box: {x: 652, y: 264, w: 580, h: 352}
     pptx: {type: body, idx: 2}
   source:
     kind: caption

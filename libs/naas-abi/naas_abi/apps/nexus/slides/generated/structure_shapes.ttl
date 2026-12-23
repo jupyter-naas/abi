@@ -48,7 +48,7 @@ shape:layout-agenda a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-agenda-title , shape:layout-agenda-items .
 
 shape:layout-agenda-title a sh:PropertyShape ;
@@ -78,7 +78,7 @@ shape:layout-blank a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) .
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) .
 
 shape:layout-closing a sh:NodeShape ;
   rdfs:label "Closing slides"@en ;
@@ -89,8 +89,12 @@ shape:layout-closing a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
-  sh:property shape:layout-closing-title , shape:layout-closing-message .
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-closing-logo , shape:layout-closing-title , shape:layout-closing-message .
+
+shape:layout-closing-logo a sh:PropertyShape ;
+  sh:path slot:logo ;
+  sh:maxCount 1 .
 
 shape:layout-closing-title a sh:PropertyShape ;
   sh:path slot:title ;
@@ -118,7 +122,7 @@ shape:layout-comparison a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-comparison-title , shape:layout-comparison-lead , shape:layout-comparison-left-header , shape:layout-comparison-left-body , shape:layout-comparison-right-header , shape:layout-comparison-right-body , shape:layout-comparison-source .
 
 shape:layout-comparison-title a sh:PropertyShape ;
@@ -154,7 +158,7 @@ shape:layout-comparison-left-body a sh:PropertyShape ;
   sh:node shape:layout-comparison-left-body-value .
 
 shape:layout-comparison-left-body-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 345 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 291 ] .
 
 shape:layout-comparison-right-header a sh:PropertyShape ;
   sh:path slot:right_header ;
@@ -172,7 +176,7 @@ shape:layout-comparison-right-body a sh:PropertyShape ;
   sh:node shape:layout-comparison-right-body-value .
 
 shape:layout-comparison-right-body-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 345 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 291 ] .
 
 shape:layout-comparison-source a sh:PropertyShape ;
   sh:path slot:source ;
@@ -191,7 +195,7 @@ shape:layout-cover a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-cover-title , shape:layout-cover-subtitle , shape:layout-cover-date , shape:layout-cover-picture .
 
 shape:layout-cover-title a sh:PropertyShape ;
@@ -201,7 +205,7 @@ shape:layout-cover-title a sh:PropertyShape ;
   sh:node shape:layout-cover-title-value .
 
 shape:layout-cover-title-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 63 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 41 ] .
 
 shape:layout-cover-subtitle a sh:PropertyShape ;
   sh:path slot:subtitle ;
@@ -232,7 +236,7 @@ shape:layout-four-cells a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-four-cells-title , shape:layout-four-cells-lead , shape:layout-four-cells-header-1 , shape:layout-four-cells-body-1 , shape:layout-four-cells-header-2 , shape:layout-four-cells-body-2 , shape:layout-four-cells-header-3 , shape:layout-four-cells-body-3 , shape:layout-four-cells-header-4 , shape:layout-four-cells-body-4 , shape:layout-four-cells-source .
 
 shape:layout-four-cells-title a sh:PropertyShape ;
@@ -268,7 +272,7 @@ shape:layout-four-cells-body-1 a sh:PropertyShape ;
   sh:node shape:layout-four-cells-body-1-value .
 
 shape:layout-four-cells-body-1-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 159 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 104 ] .
 
 shape:layout-four-cells-header-2 a sh:PropertyShape ;
   sh:path slot:header_2 ;
@@ -286,7 +290,7 @@ shape:layout-four-cells-body-2 a sh:PropertyShape ;
   sh:node shape:layout-four-cells-body-2-value .
 
 shape:layout-four-cells-body-2-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 159 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 104 ] .
 
 shape:layout-four-cells-header-3 a sh:PropertyShape ;
   sh:path slot:header_3 ;
@@ -304,7 +308,7 @@ shape:layout-four-cells-body-3 a sh:PropertyShape ;
   sh:node shape:layout-four-cells-body-3-value .
 
 shape:layout-four-cells-body-3-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 159 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 104 ] .
 
 shape:layout-four-cells-header-4 a sh:PropertyShape ;
   sh:path slot:header_4 ;
@@ -322,7 +326,7 @@ shape:layout-four-cells-body-4 a sh:PropertyShape ;
   sh:node shape:layout-four-cells-body-4-value .
 
 shape:layout-four-cells-body-4-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 159 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 104 ] .
 
 shape:layout-four-cells-source a sh:PropertyShape ;
   sh:path slot:source ;
@@ -341,7 +345,7 @@ shape:layout-frame a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-frame-title , shape:layout-frame-lead , shape:layout-frame-source .
 
 shape:layout-frame-title a sh:PropertyShape ;
@@ -369,6 +373,228 @@ shape:layout-frame-source a sh:PropertyShape ;
 shape:layout-frame-source-value a sh:NodeShape ;
   sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
 
+shape:layout-graph a sh:NodeShape ;
+  rdfs:label "Graph slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:graph . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-graph-title , shape:layout-graph-lead , shape:layout-graph-arrangement , shape:layout-graph-nodes , shape:layout-graph-source .
+
+shape:layout-graph-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-graph-title-value .
+
+shape:layout-graph-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-graph-lead a sh:PropertyShape ;
+  sh:path slot:lead ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-graph-lead-value .
+
+shape:layout-graph-lead-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 133 ] .
+
+shape:layout-graph-arrangement a sh:PropertyShape ;
+  sh:path slot:arrangement ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-graph-arrangement-value .
+
+shape:layout-graph-arrangement-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:in ( "hub" "chain" "grid" ) ] .
+
+shape:layout-graph-nodes a sh:PropertyShape ;
+  sh:path slot:nodes ;
+  sh:minCount 3 ;
+  sh:maxCount 6 .
+
+shape:layout-graph-nodes-value a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:graph ; slot:nodes ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:label ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:text ; sh:maxCount 1 ] .
+
+shape:layout-graph-nodes-value-hub-3-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-3" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-hub-3-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-3" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-hub-4-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-4" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-hub-4-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-4" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-hub-5-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-5" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-hub-5-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@hub-5" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-chain-3-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-3" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-chain-3-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-3" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-chain-4-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-4" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-chain-4-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-4" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-chain-5-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-5" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-chain-5-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-5" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-chain-6-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-6" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-chain-6-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@chain-6" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-grid-4-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@grid-4" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-grid-4-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@grid-4" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-nodes-value-grid-6-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@grid-6" ; slot:nodes ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-graph-nodes-value-grid-6-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "nodes@grid-6" ; slot:nodes ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 69 ] .
+
+shape:layout-graph-source a sh:PropertyShape ;
+  sh:path slot:source ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-graph-source-value .
+
+shape:layout-graph-source-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
+
 shape:layout-key-figures a sh:NodeShape ;
   rdfs:label "Key figures slides"@en ;
   sh:target [
@@ -378,7 +604,7 @@ shape:layout-key-figures a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-key-figures-title , shape:layout-key-figures-lead , shape:layout-key-figures-figure-1 , shape:layout-key-figures-label-1 , shape:layout-key-figures-figure-2 , shape:layout-key-figures-label-2 , shape:layout-key-figures-figure-3 , shape:layout-key-figures-label-3 , shape:layout-key-figures-figure-4 , shape:layout-key-figures-label-4 , shape:layout-key-figures-source .
 
 shape:layout-key-figures-title a sh:PropertyShape ;
@@ -485,7 +711,7 @@ shape:layout-one-column a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-one-column-title , shape:layout-one-column-lead , shape:layout-one-column-body , shape:layout-one-column-source .
 
 shape:layout-one-column-title a sh:PropertyShape ;
@@ -512,7 +738,7 @@ shape:layout-one-column-body a sh:PropertyShape ;
   sh:node shape:layout-one-column-body-value .
 
 shape:layout-one-column-body-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 609 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 543 ] .
 
 shape:layout-one-column-source a sh:PropertyShape ;
   sh:path slot:source ;
@@ -521,6 +747,345 @@ shape:layout-one-column-source a sh:PropertyShape ;
 
 shape:layout-one-column-source-value a sh:NodeShape ;
   sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
+
+shape:layout-org-chart a sh:NodeShape ;
+  rdfs:label "Organization chart slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:org-chart . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-org-chart-title , shape:layout-org-chart-lead , shape:layout-org-chart-people , shape:layout-org-chart-source .
+
+shape:layout-org-chart-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-org-chart-title-value .
+
+shape:layout-org-chart-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-org-chart-lead a sh:PropertyShape ;
+  sh:path slot:lead ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-org-chart-lead-value .
+
+shape:layout-org-chart-lead-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 133 ] .
+
+shape:layout-org-chart-people a sh:PropertyShape ;
+  sh:path slot:people ;
+  sh:minCount 1 ;
+  sh:maxCount 1 .
+
+shape:layout-org-chart-people-value a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:org-chart ; slot:people ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:name ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:role ; sh:maxCount 1 ] ;
+  sh:property [ sh:path pres:child ; sh:minCount 2 ; sh:maxCount 4 ] .
+
+shape:layout-org-chart-people-value-child a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:org-chart ; slot:people/pres:child ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:name ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:role ; sh:maxCount 1 ] ;
+  sh:property [ sh:path pres:child ; sh:maxCount 3 ] .
+
+shape:layout-org-chart-people-value-leaf a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:org-chart ; slot:people/pres:child/pres:child ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:name ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:role ; sh:maxCount 1 ] ;
+  sh:property [ sh:path pres:child ; sh:maxCount 0 ] .
+
+shape:layout-org-chart-people-value-levels-2-2-name a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-2" ; slot:people/pres:child* ?item . ?item slot:name ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-org-chart-people-value-levels-2-2-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-2" ; slot:people/pres:child* ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-org-chart-people-value-levels-2-3-name a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-3" ; slot:people/pres:child* ?item . ?item slot:name ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-org-chart-people-value-levels-2-3-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-3" ; slot:people/pres:child* ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-org-chart-people-value-levels-2-4-name a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-4" ; slot:people/pres:child* ?item . ?item slot:name ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-org-chart-people-value-levels-2-4-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-2-4" ; slot:people/pres:child* ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-org-chart-people-value-levels-3-2-name a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-3-2" ; slot:people/pres:child* ?item . ?item slot:name ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-org-chart-people-value-levels-3-2-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-3-2" ; slot:people/pres:child* ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-org-chart-people-value-levels-3-3-name a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-3-3" ; slot:people/pres:child* ?item . ?item slot:name ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-org-chart-people-value-levels-3-3-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "people@levels-3-3" ; slot:people/pres:child* ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-org-chart-source a sh:PropertyShape ;
+  sh:path slot:source ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-org-chart-source-value .
+
+shape:layout-org-chart-source-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
+
+shape:layout-profile a sh:NodeShape ;
+  rdfs:label "Profile slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:profile . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-profile-title , shape:layout-profile-role , shape:layout-profile-photo , shape:layout-profile-skills , shape:layout-profile-summary , shape:layout-profile-experiences .
+
+shape:layout-profile-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-profile-title-value .
+
+shape:layout-profile-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-profile-role a sh:PropertyShape ;
+  sh:path slot:role ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-profile-role-value .
+
+shape:layout-profile-role-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 63 ] .
+
+shape:layout-profile-photo a sh:PropertyShape ;
+  sh:path slot:photo ;
+  sh:maxCount 1 .
+
+shape:layout-profile-skills a sh:PropertyShape ;
+  sh:path slot:skills ;
+  sh:maxCount 5 ;
+  sh:node shape:layout-profile-skills-value .
+
+shape:layout-profile-skills-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 36 ] .
+
+shape:layout-profile-summary a sh:PropertyShape ;
+  sh:path slot:summary ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-profile-summary-value .
+
+shape:layout-profile-summary-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 104 ] .
+
+shape:layout-profile-experiences a sh:PropertyShape ;
+  sh:path slot:experiences ;
+  sh:minCount 3 ;
+  sh:maxCount 5 .
+
+shape:layout-profile-experiences-value a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:profile ; slot:experiences ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:period ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:role ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:organization ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:line ; sh:maxCount 1 ] .
+
+shape:layout-profile-experiences-value-rows-3-period a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-3" ; slot:experiences ?item . ?item slot:period ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-profile-experiences-value-rows-3-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-3" ; slot:experiences ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 26 ] .
+
+shape:layout-profile-experiences-value-rows-3-organization a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-3" ; slot:experiences ?item . ?item slot:organization ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 47 ] .
+
+shape:layout-profile-experiences-value-rows-3-line a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-3" ; slot:experiences ?item . ?item slot:line ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-profile-experiences-value-rows-4-period a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-4" ; slot:experiences ?item . ?item slot:period ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-profile-experiences-value-rows-4-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-4" ; slot:experiences ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 26 ] .
+
+shape:layout-profile-experiences-value-rows-4-organization a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-4" ; slot:experiences ?item . ?item slot:organization ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 47 ] .
+
+shape:layout-profile-experiences-value-rows-4-line a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-4" ; slot:experiences ?item . ?item slot:line ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-profile-experiences-value-rows-5-period a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-5" ; slot:experiences ?item . ?item slot:period ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
+
+shape:layout-profile-experiences-value-rows-5-role a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-5" ; slot:experiences ?item . ?item slot:role ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 26 ] .
+
+shape:layout-profile-experiences-value-rows-5-organization a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-5" ; slot:experiences ?item . ?item slot:organization ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 47 ] .
+
+shape:layout-profile-experiences-value-rows-5-line a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "experiences@rows-5" ; slot:experiences ?item . ?item slot:line ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
 
 shape:layout-section a sh:NodeShape ;
   rdfs:label "Section slides"@en ;
@@ -531,16 +1096,8 @@ shape:layout-section a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
-  sh:property shape:layout-section-number , shape:layout-section-title , shape:layout-section-description , shape:layout-section-picture .
-
-shape:layout-section-number a sh:PropertyShape ;
-  sh:path slot:number ;
-  sh:maxCount 1 ;
-  sh:node shape:layout-section-number-value .
-
-shape:layout-section-number-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 4 ] .
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-section-title , shape:layout-section-tab-label , shape:layout-section-description , shape:layout-section-picture .
 
 shape:layout-section-title a sh:PropertyShape ;
   sh:path slot:title ;
@@ -550,6 +1107,14 @@ shape:layout-section-title a sh:PropertyShape ;
 
 shape:layout-section-title-value a sh:NodeShape ;
   sh:property [ sh:path pres:text ; sh:maxLength 41 ] .
+
+shape:layout-section-tab-label a sh:PropertyShape ;
+  sh:path slot:tab_label ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-section-tab-label-value .
+
+shape:layout-section-tab-label-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 14 ] .
 
 shape:layout-section-description a sh:PropertyShape ;
   sh:path slot:description ;
@@ -572,7 +1137,7 @@ shape:layout-text-picture a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-text-picture-title , shape:layout-text-picture-lead , shape:layout-text-picture-body , shape:layout-text-picture-picture , shape:layout-text-picture-source .
 
 shape:layout-text-picture-title a sh:PropertyShape ;
@@ -623,7 +1188,7 @@ shape:layout-three-columns a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-three-columns-title , shape:layout-three-columns-lead , shape:layout-three-columns-header-1 , shape:layout-three-columns-body-1 , shape:layout-three-columns-header-2 , shape:layout-three-columns-body-2 , shape:layout-three-columns-header-3 , shape:layout-three-columns-body-3 , shape:layout-three-columns-source .
 
 shape:layout-three-columns-title a sh:PropertyShape ;
@@ -659,7 +1224,7 @@ shape:layout-three-columns-body-1 a sh:PropertyShape ;
   sh:node shape:layout-three-columns-body-1-value .
 
 shape:layout-three-columns-body-1-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 291 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 261 ] .
 
 shape:layout-three-columns-header-2 a sh:PropertyShape ;
   sh:path slot:header_2 ;
@@ -677,7 +1242,7 @@ shape:layout-three-columns-body-2 a sh:PropertyShape ;
   sh:node shape:layout-three-columns-body-2-value .
 
 shape:layout-three-columns-body-2-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 291 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 261 ] .
 
 shape:layout-three-columns-header-3 a sh:PropertyShape ;
   sh:path slot:header_3 ;
@@ -695,7 +1260,7 @@ shape:layout-three-columns-body-3 a sh:PropertyShape ;
   sh:node shape:layout-three-columns-body-3-value .
 
 shape:layout-three-columns-body-3-value a sh:NodeShape ;
-  sh:property [ sh:path pres:text ; sh:maxLength 291 ] .
+  sh:property [ sh:path pres:text ; sh:maxLength 261 ] .
 
 shape:layout-three-columns-source a sh:PropertyShape ;
   sh:path slot:source ;
@@ -714,7 +1279,7 @@ shape:layout-title-subtitle a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-title-subtitle-title , shape:layout-title-subtitle-subtitle .
 
 shape:layout-title-subtitle-title a sh:PropertyShape ;
@@ -743,7 +1308,7 @@ shape:layout-two-columns a sh:NodeShape ;
 """
   ] ;
   sh:closed true ;
-  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes ) ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
   sh:property shape:layout-two-columns-title , shape:layout-two-columns-lead , shape:layout-two-columns-left , shape:layout-two-columns-right , shape:layout-two-columns-source .
 
 shape:layout-two-columns-title a sh:PropertyShape ;
@@ -788,6 +1353,149 @@ shape:layout-two-columns-source a sh:PropertyShape ;
 
 shape:layout-two-columns-source-value a sh:NodeShape ;
   sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
+
+shape:layout-workflow a sh:NodeShape ;
+  rdfs:label "Workflow slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:workflow . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-workflow-title , shape:layout-workflow-lead , shape:layout-workflow-steps , shape:layout-workflow-source .
+
+shape:layout-workflow-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-workflow-title-value .
+
+shape:layout-workflow-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 95 ] .
+
+shape:layout-workflow-lead a sh:PropertyShape ;
+  sh:path slot:lead ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-workflow-lead-value .
+
+shape:layout-workflow-lead-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 133 ] .
+
+shape:layout-workflow-steps a sh:PropertyShape ;
+  sh:path slot:steps ;
+  sh:minCount 3 ;
+  sh:maxCount 6 .
+
+shape:layout-workflow-steps-value a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:usesLayout layout:workflow ; slot:steps ?this . }
+"""
+  ] ;
+  sh:property [ sh:path slot:label ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path slot:text ; sh:maxCount 1 ] .
+
+shape:layout-workflow-steps-value-row-3-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@row-3" ; slot:steps ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-workflow-steps-value-row-3-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@row-3" ; slot:steps ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 56 ] .
+
+shape:layout-workflow-steps-value-row-4-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@row-4" ; slot:steps ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-workflow-steps-value-row-4-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@row-4" ; slot:steps ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 56 ] .
+
+shape:layout-workflow-steps-value-snake-5-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@snake-5" ; slot:steps ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-workflow-steps-value-snake-5-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@snake-5" ; slot:steps ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 56 ] .
+
+shape:layout-workflow-steps-value-snake-6-label a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@snake-6" ; slot:steps ?item . ?item slot:label ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 18 ] .
+
+shape:layout-workflow-steps-value-snake-6-text a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?slide pres:arrangement "steps@snake-6" ; slot:steps ?item . ?item slot:text ?this . }
+"""
+  ] ;
+  sh:property [ sh:path pres:text ; sh:maxLength 56 ] .
+
+shape:layout-workflow-source a sh:PropertyShape ;
+  sh:path slot:source ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-workflow-source-value .
+
+shape:layout-workflow-source-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 137 ] .
+
+shape:rule-arrangement a sh:NodeShape ;
+  sh:targetClass pres:Slide ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "No preset of the layout places this value." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT DISTINCT $this ?path WHERE {
+  $this pres:usesLayout/pres:hasSlot ?slot .
+  { ?slot a pres:ItemsSlot . } UNION { ?slot a pres:TreeSlot . }
+  ?slot pres:slotPredicate ?path ; pres:slotName ?name .
+  $this ?path ?value .
+  FILTER NOT EXISTS {
+    $this pres:arrangement ?arrangement .
+    FILTER (STRSTARTS(STR(?arrangement), CONCAT(STR(?name), "@")))
+  }
+}
+"""
+  ] .
 
 shape:rule-cover-missing a sh:NodeShape ;
   sh:targetClass pres:Deck ;
@@ -919,6 +1627,27 @@ shape:rule-unique-title a sh:NodeShape ;
     }
   }
   FILTER (?keyearlier = ?keyvalue && ?before < ?position)
+}
+"""
+  ] .
+
+shape:rule-tab-label-section a sh:NodeShape ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:section . }
+"""
+  ] ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message "The section's title is too long for its tab: give it a shorter tab label." ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT $this ?path ?value WHERE {
+  BIND (slot:title AS ?path)
+  $this slot:title ?value .
+  ?value pres:text ?text .
+  FILTER NOT EXISTS { $this slot:tab_label ?label . }
+  FILTER (STRLEN(?text) > 14)
 }
 """
   ] .

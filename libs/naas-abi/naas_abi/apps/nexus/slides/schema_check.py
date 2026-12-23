@@ -14,7 +14,13 @@ from naas_abi.apps.nexus.slides.capacities import Capacities
 from naas_abi.apps.nexus.slides.graph import slide_id_of
 from naas_abi.apps.nexus.slides.markdown import plain_text
 from naas_abi.apps.nexus.slides.report import Violation, violation
-from naas_abi.apps.nexus.slides.spec import LayoutCatalog, SlotKind
+from naas_abi.apps.nexus.slides.spec import (
+    STRUCTURED_KINDS,
+    LayoutCatalog,
+    LayoutSpec,
+    SlotKind,
+    tree_nodes,
+)
 from pydantic import BaseModel, ValidationError
 from pydantic_core import ErrorDetails
 
@@ -59,9 +65,11 @@ def _from_error(data: Mapping[str, Any], error: ErrorDetails) -> Violation:
         field = ".".join(str(part) for part in loc) or "deck"
         return violation("schema", "format", f"{field}: {message}")
     slide = slide_id_of(data, loc[1])
-    if kind in ("union_tag_invalid", "union_tag_not_found", "literal_error") or loc[
-        2:
-    ] == ("layout",):
+    if (
+        kind in ("union_tag_invalid", "union_tag_not_found")
+        or loc[2:] == ("layout",)
+        or (kind == "literal_error" and len(loc) <= 3)
+    ):
         raw = data["slides"][loc[1]]
         layout = raw.get("layout") if isinstance(raw, Mapping) else None
         if layout is None:
@@ -119,6 +127,9 @@ def _capacity_violations(
     for slide in deck["slides"]:
         spec = catalog[slide["layout"]]
         for name, value in slide["slots"].items():
+            if value is not None and spec.slots[name].kind in STRUCTURED_KINDS:
+                found += structured_violations("schema", slide, spec, name, capacities)
+                continue
             capacity = capacities.of(spec.id, name)
             if value is None or capacity is None:
                 continue
@@ -146,4 +157,82 @@ def _capacity_violations(
                             actual=length,
                         )
                     )
+    return found
+
+
+def chosen(slide: Mapping[str, Any], spec: LayoutSpec, name: str) -> str | None:
+    """The value of the choice a structured slot is arranged by, else its default."""
+    by = spec.slots[name].arranged_by
+    if by is None:
+        return None
+    value = (slide.get("slots") or {}).get(by)
+    return str(value) if value else spec.slots[by].choices[0]
+
+
+def placed_items(value: Any) -> list[tuple[str, Mapping[str, Any]]]:
+    """A structured value's items or people, with their preset keys (``1``, ``1.2``)."""
+    if isinstance(value, list):
+        return [
+            (str(i), item)
+            for i, item in enumerate(value, start=1)
+            if isinstance(item, Mapping)
+        ]
+    if isinstance(value, Mapping):
+        return tree_nodes(value)
+    return []
+
+
+def structured_violations(
+    level: str,
+    slide: Mapping[str, Any],
+    spec: LayoutSpec,
+    name: str,
+    capacities: Capacities,
+) -> list[Violation]:
+    """No preset for the value (refused with the shapes the layout has), or a field
+    over its capacity in the value's preset."""
+    slot = spec.slots[name]
+    value = (slide.get("slots") or {}).get(name)
+    preset = slot.preset_for(value, chosen(slide, spec, name))
+    if preset is None:
+        nodes = placed_items(value)
+        what = (
+            f"{len(nodes)} people"
+            if slot.kind is SlotKind.TREE
+            else f"{len(nodes)} items"
+        )
+        return [
+            violation(
+                level,  # type: ignore[arg-type]
+                "arrangement",
+                f"no arrangement of layout {spec.id} places {what} here: it places "
+                f"{slot.presets_named()}",
+                slide=slide.get("id"),
+                slot=name,
+                actual=len(nodes),
+            )
+        ]
+    found = []
+    for position, (key, item) in enumerate(placed_items(value), start=1):
+        for field_name in slot.fields or {}:
+            text = item.get(field_name)
+            if not isinstance(text, str):
+                continue
+            capacity = capacities.field(spec.id, name, preset.id, field_name)
+            length = len(plain_text(text))
+            if capacity is not None and length > capacity:
+                box = f"box {key}, " if slot.kind is SlotKind.TREE else ""
+                found.append(
+                    violation(
+                        level,  # type: ignore[arg-type]
+                        "capacity",
+                        f"{box}field {field_name}: {length} characters, capacity "
+                        f"{capacity}",
+                        slide=slide.get("id"),
+                        slot=name,
+                        item=position,
+                        limit=capacity,
+                        actual=length,
+                    )
+                )
     return found

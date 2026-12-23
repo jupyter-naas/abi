@@ -11,7 +11,7 @@ from naas_abi.apps.nexus.slides.spec import load_catalog
 
 def test_the_spec_capacity_is_the_fallback() -> None:
     capacities = resolve_capacities(load_catalog())
-    assert capacities.of("one-column", "body") == 609
+    assert capacities.of("one-column", "body") == 543
     assert capacities.of("cover", "picture") is None  # an image has no capacity
 
 

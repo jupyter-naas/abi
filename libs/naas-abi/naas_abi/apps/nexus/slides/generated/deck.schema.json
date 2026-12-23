@@ -157,6 +157,19 @@
       "additionalProperties": false,
       "description": "Ends the deck: a title, contacts or a message, and the logo.",
       "properties": {
+        "logo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The logo; the theme's when empty",
+          "x-kind": "image"
+        },
         "title": {
           "description": "title (at most 41 characters, Markdown markup not counted)",
           "title": "Title",
@@ -258,10 +271,10 @@
           "x-kind": "heading"
         },
         "left_body": {
-          "description": "text (at most 345 characters, Markdown markup not counted)",
+          "description": "text (at most 291 characters, Markdown markup not counted)",
           "title": "Left Body",
           "type": "string",
-          "x-capacity": 345,
+          "x-capacity": 291,
           "x-kind": "text"
         },
         "right_header": {
@@ -272,10 +285,10 @@
           "x-kind": "heading"
         },
         "right_body": {
-          "description": "text (at most 345 characters, Markdown markup not counted)",
+          "description": "text (at most 291 characters, Markdown markup not counted)",
           "title": "Right Body",
           "type": "string",
-          "x-capacity": 345,
+          "x-capacity": 291,
           "x-kind": "text"
         },
         "source": {
@@ -347,10 +360,10 @@
       "description": "Opens the deck: its title, a subtitle, a date or recipient and an optional picture.",
       "properties": {
         "title": {
-          "description": "title (at most 63 characters, Markdown markup not counted)",
+          "description": "title (at most 41 characters, Markdown markup not counted)",
           "title": "Title",
           "type": "string",
-          "x-capacity": 63,
+          "x-capacity": 41,
           "x-kind": "title"
         },
         "subtitle": {
@@ -475,10 +488,10 @@
           "x-kind": "heading"
         },
         "body_1": {
-          "description": "text (at most 159 characters, Markdown markup not counted)",
+          "description": "text (at most 104 characters, Markdown markup not counted)",
           "title": "Body 1",
           "type": "string",
-          "x-capacity": 159,
+          "x-capacity": 104,
           "x-kind": "text"
         },
         "header_2": {
@@ -489,10 +502,10 @@
           "x-kind": "heading"
         },
         "body_2": {
-          "description": "text (at most 159 characters, Markdown markup not counted)",
+          "description": "text (at most 104 characters, Markdown markup not counted)",
           "title": "Body 2",
           "type": "string",
-          "x-capacity": 159,
+          "x-capacity": 104,
           "x-kind": "text"
         },
         "header_3": {
@@ -503,10 +516,10 @@
           "x-kind": "heading"
         },
         "body_3": {
-          "description": "text (at most 159 characters, Markdown markup not counted)",
+          "description": "text (at most 104 characters, Markdown markup not counted)",
           "title": "Body 3",
           "type": "string",
-          "x-capacity": 159,
+          "x-capacity": 104,
           "x-kind": "text"
         },
         "header_4": {
@@ -517,10 +530,10 @@
           "x-kind": "heading"
         },
         "body_4": {
-          "description": "text (at most 159 characters, Markdown markup not counted)",
+          "description": "text (at most 104 characters, Markdown markup not counted)",
           "title": "Body 4",
           "type": "string",
-          "x-capacity": 159,
+          "x-capacity": 104,
           "x-kind": "text"
         },
         "source": {
@@ -639,6 +652,156 @@
       "title": "FrameSlots",
       "type": "object"
     },
+    "GraphNodesItem": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "description": "heading (at most 18 characters in the tightest arrangement)",
+          "title": "Label",
+          "type": "string",
+          "x-capacity": 18,
+          "x-kind": "heading"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "caption (at most 69 characters in the tightest arrangement)",
+          "title": "Text",
+          "x-capacity": 69,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "GraphNodesItem",
+      "type": "object"
+    },
+    "GraphSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the graph layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "graph",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/GraphSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "GraphSlide",
+      "type": "object"
+    },
+    "GraphSlots": {
+      "additionalProperties": false,
+      "description": "A title, a lead and three to six linked boxes, arranged as a hub, a chain or a grid.",
+      "properties": {
+        "title": {
+          "description": "title (at most 95 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 95,
+          "x-kind": "title"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The sentence that introduces the slide (at most 133 characters, Markdown markup not counted)",
+          "title": "Lead",
+          "x-capacity": 133,
+          "x-kind": "lead"
+        },
+        "arrangement": {
+          "anyOf": [
+            {
+              "enum": [
+                "hub",
+                "chain",
+                "grid"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the boxes are arranged (one of hub, chain, grid; hub by default)",
+          "title": "Arrangement",
+          "x-kind": "choice"
+        },
+        "nodes": {
+          "description": "The boxes (hub: 3 to 5 items; chain: 3 to 6 items; grid: 4 or 6 items)",
+          "items": {
+            "$ref": "#/$defs/GraphNodesItem"
+          },
+          "maxItems": 6,
+          "minItems": 3,
+          "title": "Nodes",
+          "type": "array",
+          "x-kind": "items",
+          "x-presets": "hub: 3 to 5 items; chain: 3 to 6 items; grid: 4 or 6 items"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the figures or facts come from (at most 137 characters, Markdown markup not counted)",
+          "title": "Source",
+          "x-capacity": 137,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "title",
+        "nodes"
+      ],
+      "title": "GraphSlots",
+      "type": "object"
+    },
     "ImageValue": {
       "additionalProperties": false,
       "properties": {
@@ -698,7 +861,7 @@
     },
     "KeyFiguresSlots": {
       "additionalProperties": false,
-      "description": "A title, a lead and three or four figures, each with its label.",
+      "description": "A title, a lead and three or four figures, each with its label, centred in the content area.",
       "properties": {
         "title": {
           "description": "title (at most 95 characters, Markdown markup not counted)",
@@ -887,10 +1050,10 @@
           "x-kind": "lead"
         },
         "body": {
-          "description": "text (at most 609 characters, Markdown markup not counted)",
+          "description": "text (at most 543 characters, Markdown markup not counted)",
           "title": "Body",
           "type": "string",
-          "x-capacity": 609,
+          "x-capacity": 543,
           "x-kind": "text"
         },
         "source": {
@@ -914,6 +1077,408 @@
         "body"
       ],
       "title": "OneColumnSlots",
+      "type": "object"
+    },
+    "OrgChartPeopleChild": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/OrgChartPeopleLeaf"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Children"
+        },
+        "name": {
+          "description": "heading (at most 14 characters in the tightest arrangement)",
+          "title": "Name",
+          "type": "string",
+          "x-capacity": 14,
+          "x-kind": "heading"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "caption (at most 18 characters in the tightest arrangement)",
+          "title": "Role",
+          "x-capacity": 18,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "OrgChartPeopleChild",
+      "type": "object"
+    },
+    "OrgChartPeopleLeaf": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "heading (at most 14 characters in the tightest arrangement)",
+          "title": "Name",
+          "type": "string",
+          "x-capacity": 14,
+          "x-kind": "heading"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "caption (at most 18 characters in the tightest arrangement)",
+          "title": "Role",
+          "x-capacity": 18,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "OrgChartPeopleLeaf",
+      "type": "object"
+    },
+    "OrgChartPeopleRoot": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/OrgChartPeopleChild"
+          },
+          "maxItems": 4,
+          "minItems": 2,
+          "title": "Children",
+          "type": "array"
+        },
+        "name": {
+          "description": "heading (at most 14 characters in the tightest arrangement)",
+          "title": "Name",
+          "type": "string",
+          "x-capacity": 14,
+          "x-kind": "heading"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "caption (at most 18 characters in the tightest arrangement)",
+          "title": "Role",
+          "x-capacity": 18,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "children",
+        "name"
+      ],
+      "title": "OrgChartPeopleRoot",
+      "type": "object"
+    },
+    "OrgChartSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the org-chart layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "org-chart",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/OrgChartSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "OrgChartSlide",
+      "type": "object"
+    },
+    "OrgChartSlots": {
+      "additionalProperties": false,
+      "description": "A title, an optional lead and a tree of up to three levels: a root, two to four under it, and people under them.",
+      "properties": {
+        "title": {
+          "description": "title (at most 95 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 95,
+          "x-kind": "title"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The sentence that introduces the slide (at most 133 characters, Markdown markup not counted)",
+          "title": "Lead",
+          "x-capacity": 133,
+          "x-kind": "lead"
+        },
+        "people": {
+          "$ref": "#/$defs/OrgChartPeopleRoot",
+          "description": "The tree: the root, its children and theirs (2 under the root; 2 under the root, at most 3 under each; 3 under the root; 3 under the root, at most 2 under each; 4 under the root)",
+          "x-kind": "tree",
+          "x-presets": "2 under the root; 2 under the root, at most 3 under each; 3 under the root; 3 under the root, at most 2 under each; 4 under the root"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the figures or facts come from (at most 137 characters, Markdown markup not counted)",
+          "title": "Source",
+          "x-capacity": 137,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "title",
+        "people"
+      ],
+      "title": "OrgChartSlots",
+      "type": "object"
+    },
+    "ProfileExperiencesItem": {
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "description": "caption (at most 14 characters in the tightest arrangement)",
+          "title": "Period",
+          "type": "string",
+          "x-capacity": 14,
+          "x-kind": "caption"
+        },
+        "role": {
+          "description": "heading (at most 26 characters in the tightest arrangement)",
+          "title": "Role",
+          "type": "string",
+          "x-capacity": 26,
+          "x-kind": "heading"
+        },
+        "organization": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "caption (at most 47 characters in the tightest arrangement)",
+          "title": "Organization",
+          "x-capacity": 47,
+          "x-kind": "caption"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One line on the work (at most 95 characters in the tightest arrangement)",
+          "title": "Line",
+          "x-capacity": 95,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "period",
+        "role"
+      ],
+      "title": "ProfileExperiencesItem",
+      "type": "object"
+    },
+    "ProfileSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the profile layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "profile",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/ProfileSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "ProfileSlide",
+      "type": "object"
+    },
+    "ProfileSlots": {
+      "additionalProperties": false,
+      "description": "One person on one page: photo, name, role, a summary, three to five experiences and skills or education.",
+      "properties": {
+        "title": {
+          "description": "The person's name (at most 95 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 95,
+          "x-kind": "title"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The person's role (at most 63 characters, Markdown markup not counted)",
+          "title": "Role",
+          "x-capacity": 63,
+          "x-kind": "subtitle"
+        },
+        "photo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "image",
+          "x-kind": "image"
+        },
+        "skills": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 5,
+              "minItems": 0,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skills or education (at most 36 characters per item, Markdown markup not counted)",
+          "title": "Skills",
+          "x-capacity": 36,
+          "x-kind": "bullets"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who the person is, in two lines (at most 104 characters, Markdown markup not counted)",
+          "title": "Summary",
+          "x-capacity": 104,
+          "x-kind": "text"
+        },
+        "experiences": {
+          "description": "Experiences, latest first (3 to 5 items)",
+          "items": {
+            "$ref": "#/$defs/ProfileExperiencesItem"
+          },
+          "maxItems": 5,
+          "minItems": 3,
+          "title": "Experiences",
+          "type": "array",
+          "x-kind": "items",
+          "x-presets": "3 to 5 items"
+        }
+      },
+      "required": [
+        "title",
+        "experiences"
+      ],
+      "title": "ProfileSlots",
       "type": "object"
     },
     "SectionSlide": {
@@ -956,9 +1521,16 @@
     },
     "SectionSlots": {
       "additionalProperties": false,
-      "description": "Opens a section: its number, its title, an optional description and picture.",
+      "description": "Opens a section: its title (numbered by the render), an optional description and picture.",
       "properties": {
-        "number": {
+        "title": {
+          "description": "title (at most 41 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 41,
+          "x-kind": "title"
+        },
+        "tab_label": {
           "anyOf": [
             {
               "type": "string"
@@ -968,17 +1540,10 @@
             }
           ],
           "default": null,
-          "description": "The section's number; the render numbers it when empty (at most 4 characters, Markdown markup not counted)",
-          "title": "Number",
-          "x-capacity": 4,
-          "x-kind": "figure"
-        },
-        "title": {
-          "description": "title (at most 41 characters, Markdown markup not counted)",
-          "title": "Title",
-          "type": "string",
-          "x-capacity": 41,
-          "x-kind": "title"
+          "description": "The section's name in the tab bar of the content slides, when the title is too long (at most 14 characters, Markdown markup not counted)",
+          "title": "Tab Label",
+          "x-capacity": 14,
+          "x-kind": "caption"
         },
         "description": {
           "anyOf": [
@@ -1187,10 +1752,10 @@
           "x-kind": "heading"
         },
         "body_1": {
-          "description": "text (at most 291 characters, Markdown markup not counted)",
+          "description": "text (at most 261 characters, Markdown markup not counted)",
           "title": "Body 1",
           "type": "string",
-          "x-capacity": 291,
+          "x-capacity": 261,
           "x-kind": "text"
         },
         "header_2": {
@@ -1201,10 +1766,10 @@
           "x-kind": "heading"
         },
         "body_2": {
-          "description": "text (at most 291 characters, Markdown markup not counted)",
+          "description": "text (at most 261 characters, Markdown markup not counted)",
           "title": "Body 2",
           "type": "string",
-          "x-capacity": 291,
+          "x-capacity": 261,
           "x-kind": "text"
         },
         "header_3": {
@@ -1215,10 +1780,10 @@
           "x-kind": "heading"
         },
         "body_3": {
-          "description": "text (at most 291 characters, Markdown markup not counted)",
+          "description": "text (at most 261 characters, Markdown markup not counted)",
           "title": "Body 3",
           "type": "string",
-          "x-capacity": 291,
+          "x-capacity": 261,
           "x-kind": "text"
         },
         "source": {
@@ -1421,6 +1986,137 @@
       ],
       "title": "TwoColumnsSlots",
       "type": "object"
+    },
+    "WorkflowSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the workflow layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "workflow",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/WorkflowSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "WorkflowSlide",
+      "type": "object"
+    },
+    "WorkflowSlots": {
+      "additionalProperties": false,
+      "description": "A title, a lead and three to six steps in order, linked by arrows.",
+      "properties": {
+        "title": {
+          "description": "title (at most 95 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 95,
+          "x-kind": "title"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The sentence that introduces the slide (at most 133 characters, Markdown markup not counted)",
+          "title": "Lead",
+          "x-capacity": 133,
+          "x-kind": "lead"
+        },
+        "steps": {
+          "description": "The steps, in order (3 to 6 items)",
+          "items": {
+            "$ref": "#/$defs/WorkflowStepsItem"
+          },
+          "maxItems": 6,
+          "minItems": 3,
+          "title": "Steps",
+          "type": "array",
+          "x-kind": "items",
+          "x-presets": "3 to 6 items"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the figures or facts come from (at most 137 characters, Markdown markup not counted)",
+          "title": "Source",
+          "x-capacity": 137,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ],
+      "title": "WorkflowSlots",
+      "type": "object"
+    },
+    "WorkflowStepsItem": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "description": "heading (at most 18 characters in the tightest arrangement)",
+          "title": "Label",
+          "type": "string",
+          "x-capacity": 18,
+          "x-kind": "heading"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the step does (at most 56 characters in the tightest arrangement)",
+          "title": "Text",
+          "x-capacity": 56,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "WorkflowStepsItem",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1447,13 +2143,17 @@
             "cover": "#/$defs/CoverSlide",
             "four-cells": "#/$defs/FourCellsSlide",
             "frame": "#/$defs/FrameSlide",
+            "graph": "#/$defs/GraphSlide",
             "key-figures": "#/$defs/KeyFiguresSlide",
             "one-column": "#/$defs/OneColumnSlide",
+            "org-chart": "#/$defs/OrgChartSlide",
+            "profile": "#/$defs/ProfileSlide",
             "section": "#/$defs/SectionSlide",
             "text-picture": "#/$defs/TextPictureSlide",
             "three-columns": "#/$defs/ThreeColumnsSlide",
             "title-subtitle": "#/$defs/TitleSubtitleSlide",
-            "two-columns": "#/$defs/TwoColumnsSlide"
+            "two-columns": "#/$defs/TwoColumnsSlide",
+            "workflow": "#/$defs/WorkflowSlide"
           },
           "propertyName": "layout"
         },
@@ -1480,10 +2180,19 @@
             "$ref": "#/$defs/FrameSlide"
           },
           {
+            "$ref": "#/$defs/GraphSlide"
+          },
+          {
             "$ref": "#/$defs/KeyFiguresSlide"
           },
           {
             "$ref": "#/$defs/OneColumnSlide"
+          },
+          {
+            "$ref": "#/$defs/OrgChartSlide"
+          },
+          {
+            "$ref": "#/$defs/ProfileSlide"
           },
           {
             "$ref": "#/$defs/SectionSlide"
@@ -1499,6 +2208,9 @@
           },
           {
             "$ref": "#/$defs/TwoColumnsSlide"
+          },
+          {
+            "$ref": "#/$defs/WorkflowSlide"
           }
         ]
       },

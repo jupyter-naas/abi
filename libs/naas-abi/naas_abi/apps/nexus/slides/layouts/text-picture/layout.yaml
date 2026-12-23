@@ -3,29 +3,30 @@ name: Text and picture
 description: A title, a lead and text on the left half, a picture on the right half.
 role: content
 pptx_layout: Picture with Caption
+tabs: true
 slots:
   title:
     kind: title
     required: true
     capacity: 56
-    box: {x: 48, y: 48, w: 580, h: 88}
+    box: {x: 48, y: 72, w: 580, h: 88}
     pptx: {type: title, idx: 0}
   lead:
     kind: lead
     description: The sentence that introduces the slide
     capacity: 95
-    box: {x: 48, y: 152, w: 580, h: 64}
+    box: {x: 48, y: 176, w: 580, h: 64}
     pptx: {type: body, idx: 13}
   body:
     kind: text
     required: true
     capacity: 353
-    box: {x: 48, y: 248, w: 580, h: 368}
+    box: {x: 48, y: 264, w: 580, h: 352}
     pptx: {type: body, idx: 2}
   picture:
     kind: image
     required: true
-    box: {x: 652, y: 48, w: 580, h: 568}
+    box: {x: 652, y: 72, w: 580, h: 544}
     pptx: {type: pic, idx: 1}
   source:
     kind: caption

@@ -1,0 +1,57 @@
+/* Structured slots: items placed by a preset, the links between them, and each
+   field in a box of its own. Geometry from the spec and chrome.py
+   (--el-item-padding, --el-field-gap); colours and type from theme roles. */
+.slot--structured { overflow: visible; }
+.el-links { position: absolute; left: 0; top: 0; overflow: visible; }
+.el-links polyline { fill: none; stroke: var(--slide-ink-muted); stroke-width: 1.5; }
+.el-links__head { fill: var(--slide-ink-muted); }
+.el-item {
+  position: absolute; display: flex; flex-direction: column; gap: var(--el-field-gap);
+  overflow: hidden;
+}
+.el-field { flex: none; overflow: hidden; }
+.slide .el-field p { margin: 0; }
+.el-field--heading {
+  font-family: var(--slide-font-heading); font-size: var(--slide-size-body);
+  font-weight: 700; line-height: var(--slide-line-body); color: var(--slide-ink);
+  height: calc(1em * var(--slide-line-body));
+}
+.el-field--caption, .el-field--subtitle {
+  font-size: var(--slide-size-caption); line-height: var(--slide-line-body);
+  color: var(--slide-ink-muted);
+}
+/* Workflow steps and graph boxes: cards on the surface, the last field takes the rest. */
+.el-flow, .el-nodes {
+  padding: var(--el-item-padding); background: var(--slide-surface); border-radius: 12px;
+}
+.el-flow > .el-field:last-child, .el-nodes > .el-field:last-child { flex: 1 1 auto; min-height: 0; }
+.el-flow .el-field--text { font-size: var(--slide-size-body); }
+.el-flow__number {
+  flex: none; font-family: var(--slide-font-heading); font-size: var(--slide-size-caption);
+  font-weight: 700; line-height: var(--slide-line-body); color: var(--slide-accent-text);
+  font-variant-numeric: tabular-nums;
+}
+/* A hub's centre: the one box in the accent. */
+.slot--nodes[data-preset^="hub"] [data-item="1"] { background: var(--slide-accent-1); }
+.slot--nodes[data-preset^="hub"] [data-item="1"] .el-field { color: var(--slide-on-accent-1); }
+/* People of an organization chart: centred, the root in the accent. */
+.el-org {
+  padding: var(--el-item-padding); background: var(--slide-surface); border-radius: 12px;
+  justify-content: center; text-align: center;
+}
+.el-org .el-field--caption { height: calc(1em * var(--slide-line-body)); }
+/* The third level is narrower: its name at the caption size. */
+.el-item--depth-2.el-org .el-field--heading { font-size: var(--slide-size-caption); }
+.el-item--depth-0.el-org { background: var(--slide-accent-1); }
+.el-item--depth-0.el-org .el-field { color: var(--slide-on-accent-1); }
+/* Experiences: the period on the left, the role and the organization on one line,
+   the line of text under them. */
+.el-rows {
+  display: grid; grid-template-columns: 136px 344px 1fr;
+  grid-template-rows: auto auto; column-gap: 16px; row-gap: var(--el-field-gap);
+  align-content: start;
+}
+.el-rows .el-field--period { grid-column: 1; grid-row: 1; height: calc(1em * var(--slide-line-body)); }
+.el-rows .el-field--role { grid-column: 2; grid-row: 1; }
+.el-rows .el-field--organization { grid-column: 3; grid-row: 1; align-self: center; height: calc(1em * var(--slide-line-body)); }
+.el-rows .el-field--line { grid-column: 2 / 4; grid-row: 2; height: calc(1em * var(--slide-line-body)); }

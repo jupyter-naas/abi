@@ -3,4 +3,5 @@
 .slide .el-text > * + * { margin-top: 0.6em; }
 .slide .el-text ul, .slide .el-bullets { padding-left: 1.1em; list-style: disc outside; }
 .slide .el-text li + li, .slide .el-bullets li + li { margin-top: 0.4em; }
+.el-bullets--caption { font-size: var(--slide-size-caption); color: var(--slide-ink-muted); }
 .el-text li::marker, .el-bullets li::marker { color: var(--slide-ink-muted); }

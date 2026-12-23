@@ -1,12 +1,13 @@
 {
   "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
   "slots": {
     "title": 95,
     "lead": 133,
     "left_header": 47,
-    "left_body": 345,
+    "left_body": 291,
     "right_header": 47,
-    "right_body": 345,
+    "right_body": 291,
     "source": 137
   }
 }

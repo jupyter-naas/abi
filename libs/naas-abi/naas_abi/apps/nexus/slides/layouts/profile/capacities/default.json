@@ -1,0 +1,30 @@
+{
+  "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
+  "slots": {
+    "title": 95,
+    "role": 63,
+    "skills": 36,
+    "summary": 104,
+    "experiences": {
+      "rows-3": {
+        "period": 14,
+        "role": 26,
+        "organization": 47,
+        "line": 95
+      },
+      "rows-4": {
+        "period": 14,
+        "role": 26,
+        "organization": 47,
+        "line": 95
+      },
+      "rows-5": {
+        "period": 14,
+        "role": 26,
+        "organization": 47,
+        "line": 95
+      }
+    }
+  }
+}

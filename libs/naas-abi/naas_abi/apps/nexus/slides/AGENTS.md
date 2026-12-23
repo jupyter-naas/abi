@@ -72,9 +72,9 @@ A layout's `role` (cover, agenda, section, content, closing) is what the deck ru
 from naas_abi.apps.nexus.slides.render import RenderOptions, render_deck_html
 
 html = render_deck_html(
-    deck,                       # deck.json, a dict
-    "default",                  # a built-in theme id, or a theme.json dict
-    assets=resolve,             # drive path -> data: URI, or None (an empty tile with the alt text)
+    deck,  # deck.json, a dict
+    "default",  # a built-in theme id, or a theme.json dict
+    assets=resolve,  # drive path -> data: URI, or None (an empty tile with the alt text)
     options=RenderOptions(confidentiality="Confidential"),
 )
 ```
@@ -120,12 +120,16 @@ python -m naas_abi.apps.nexus.slides.generate --check
 
 ```python
 from naas_abi.apps.nexus.slides.theme import (
-    Brand, theme_from_brand, to_css_variables, to_theme1_xml, measurement_fingerprint,
+    Brand,
+    theme_from_brand,
+    to_css_variables,
+    to_theme1_xml,
+    measurement_fingerprint,
 )
 
 theme = theme_from_brand(Brand(primary_color="#171c8f"), id="org-1", name="Acme")
-css = to_css_variables(theme)   # ":root { --slide-ink: #1d1d1f; ... }"
-xml = to_theme1_xml(theme)      # bytes of ppt/theme/theme1.xml
+css = to_css_variables(theme)  # ":root { --slide-ink: #1d1d1f; ... }"
+xml = to_theme1_xml(theme)  # bytes of ppt/theme/theme1.xml
 ```
 
 - **CSS variables**: `--slide-ink`, `--slide-ink-muted`, `--slide-background`, `--slide-surface`, `--slide-accent-1`…`6`, `--slide-on-accent-1`…`6`, `--slide-accent-text`, `--slide-link`, `--slide-font-heading`, `--slide-font-body`, `--slide-size-title`, `-lead`, `-body`, `-body-min`, `-caption`, `-footer`, `-floor` (pt), `--slide-line-title`, `--slide-line-body` (unitless).

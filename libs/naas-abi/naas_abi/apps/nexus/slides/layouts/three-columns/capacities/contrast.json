@@ -1,14 +1,15 @@
 {
   "theme": "contrast",
+  "fingerprint": "3b2b31796df2f40a",
   "slots": {
     "title": 104,
     "lead": 133,
     "header_1": 36,
-    "body_1": 291,
+    "body_1": 261,
     "header_2": 36,
-    "body_2": 291,
+    "body_2": 261,
     "header_3": 36,
-    "body_3": 291,
+    "body_3": 261,
     "source": 137
   }
 }

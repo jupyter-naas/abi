@@ -1,9 +1,10 @@
 {
   "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
   "slots": {
     "title": 95,
     "lead": 133,
-    "body": 609,
+    "body": 543,
     "source": 137
   }
 }

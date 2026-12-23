@@ -23,7 +23,11 @@ from naas_abi.apps.nexus.slides.capacities import (
     resolve_capacities,
 )
 from naas_abi.apps.nexus.slides.deck import deck_json_schema, deck_model
-from naas_abi.apps.nexus.slides.graph import deck_graph, slide_id_of
+from naas_abi.apps.nexus.slides.graph import (
+    annotate_arrangements,
+    deck_graph,
+    slide_id_of,
+)
 from naas_abi.apps.nexus.slides.port import ShaclEnginePort
 from naas_abi.apps.nexus.slides.report import Report, ordered, violation
 from naas_abi.apps.nexus.slides.schema_check import schema_violations
@@ -85,7 +89,7 @@ class DeckContract:
         data, report = _read(deck)
         if data is None:
             return report
-        graph = deck_graph(data)
+        graph = annotate_arrangements(deck_graph(data), data, self.catalog)
         results = self.engine.validate(graph, self.shapes, self.layouts)
         explainer = StructureExplainer(data, graph, self.catalog, self.capacities)
         return ordered([explainer.explain(r) for r in results], _slide_order(data))

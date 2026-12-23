@@ -1,0 +1,47 @@
+{
+  "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "nodes": {
+      "hub-3": {
+        "label": 22,
+        "text": 76
+      },
+      "hub-4": {
+        "label": 22,
+        "text": 76
+      },
+      "hub-5": {
+        "label": 22,
+        "text": 76
+      },
+      "chain-3": {
+        "label": 22,
+        "text": 76
+      },
+      "chain-4": {
+        "label": 22,
+        "text": 76
+      },
+      "chain-5": {
+        "label": 18,
+        "text": 69
+      },
+      "chain-6": {
+        "label": 18,
+        "text": 69
+      },
+      "grid-4": {
+        "label": 41,
+        "text": 349
+      },
+      "grid-6": {
+        "label": 26,
+        "text": 226
+      }
+    },
+    "source": 137
+  }
+}

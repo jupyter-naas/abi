@@ -1,9 +1,14 @@
 id: closing
 name: Closing
-description: "Ends the deck: a title, contacts or a message, and the logo."
+description: 'Ends the deck: a title, contacts or a message, and the logo.'
 role: closing
 pptx_layout: Closing
 slots:
+  logo:
+    kind: image
+    description: The logo; the theme's when empty
+    box: {x: 48, y: 48, w: 278, h: 64}
+    pptx: {type: pic, idx: 14}
   title:
     kind: title
     required: true

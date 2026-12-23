@@ -1,0 +1,70 @@
+id: workflow
+name: Workflow
+description: A title, a lead and three to six steps in order, linked by arrows.
+role: content
+pptx_layout: Workflow
+tabs: true
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    description: The sentence that introduces the slide
+    capacity: 133
+    box: {x: 48, y: 176, w: 781, h: 64}
+    pptx: {type: body, idx: 13}
+  steps:
+    kind: items
+    description: The steps, in order
+    required: true
+    min_items: 3
+    max_items: 6
+    box: {x: 48, y: 264, w: 1184, h: 352}
+    fields:
+      label: {kind: heading, required: true, capacity: 18}
+      text: {kind: caption, capacity: 56, description: What the step does}
+    presets:
+    - id: row-3
+      count: 3
+      boxes:
+        '1': {x: 48, y: 344, w: 357, h: 192}
+        '2': {x: 461, y: 344, w: 357, h: 192}
+        '3': {x: 874, y: 344, w: 357, h: 192}
+      links: [['1', '2'], ['2', '3']]
+    - id: row-4
+      count: 4
+      boxes:
+        '1': {x: 48, y: 344, w: 260, h: 192}
+        '2': {x: 356, y: 344, w: 260, h: 192}
+        '3': {x: 664, y: 344, w: 260, h: 192}
+        '4': {x: 972, y: 344, w: 260, h: 192}
+      links: [['1', '2'], ['2', '3'], ['3', '4']]
+    - id: snake-5
+      count: 5
+      boxes:
+        '1': {x: 48, y: 264, w: 357, h: 152}
+        '2': {x: 461, y: 264, w: 357, h: 152}
+        '3': {x: 874, y: 264, w: 357, h: 152}
+        '4': {x: 874, y: 464, w: 357, h: 152}
+        '5': {x: 461, y: 464, w: 357, h: 152}
+      links: [['1', '2'], ['2', '3'], ['3', '4'], ['4', '5']]
+    - id: snake-6
+      count: 6
+      boxes:
+        '1': {x: 48, y: 264, w: 357, h: 152}
+        '2': {x: 461, y: 264, w: 357, h: 152}
+        '3': {x: 874, y: 264, w: 357, h: 152}
+        '4': {x: 874, y: 464, w: 357, h: 152}
+        '5': {x: 461, y: 464, w: 357, h: 152}
+        '6': {x: 48, y: 464, w: 357, h: 152}
+      links: [['1', '2'], ['2', '3'], ['3', '4'], ['4', '5'], ['5', '6']]
+  source:
+    kind: caption
+    description: Where the figures or facts come from
+    capacity: 137
+    box: {x: 48, y: 628, w: 983, h: 20}
+    pptx: {type: body, idx: 14}

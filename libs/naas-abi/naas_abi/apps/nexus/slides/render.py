@@ -1,24 +1,26 @@
 """``deck.json`` and a theme to one sealed HTML document.
 
-    html = render_deck_html(deck, "default")                       # a theme id
-    html = render_deck_html(deck, theme_json, assets=resolve, options=RenderOptions(
-        confidentiality="Confidential"))
+    html = render_deck_html(deck, "default")                     # a built-in theme id
+    html = render_deck_html(deck, theme, assets=resolve, options=RenderOptions(
+        confidentiality="Confidential"))                       # a slides.theme Theme
 
 The one render the editor (#2207), the render check (#2205) and the HTML export
 (#2208) share. Each slide is a ``<section class="slide">`` of 1280×720 px in
 ``<main class="deck">``. Its layout's template (``layouts/<id>/slide.html``) places
 elements (``elements/elements.html``) in the boxes of the layout's spec, one box per
 filled slot (``data-slot``, ``data-kind``, ``data-fit``), and the master chrome
-(``chrome.py``) adds the footer and the logo. The theme reaches the page only as the
-``--slide-*`` custom properties (``_theme.py``, then ``slides.theme``, #2203).
+(``chrome.py``) adds the footer, the logo, the tab bar and the section number. The
+theme reaches the page only as the ``--slide-*`` custom properties
+(``slides.theme.to_css_variables``, #2203).
 
 The document is self-contained: no script, no stylesheet or font to fetch, and images
 only as the ``assets`` resolver gives them (a ``data:`` URI). An image it cannot
 resolve is drawn as an empty tile with its alt text.
 
-Section dividers are numbered (01, 02…) when their ``number`` slot is empty, and an
-agenda lists the deck's section dividers, as the structure rule requires; a deck
-without one lists the agenda's own entries.
+What is derived from the section dividers, never written: their numbers (01, 02…),
+the agenda's entries and the tab bar of the content slides. A structured slot (a
+workflow's steps, a graph's boxes, an organization chart, experiences) is placed by the
+preset of its count or shape, its links drawn by ``connectors.py``.
 """
 
 from __future__ import annotations
@@ -32,16 +34,33 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
-from naas_abi.apps.nexus.slides import _theme
-from naas_abi.apps.nexus.slides.chrome import FOOTER, LOGO, box_style, chrome_for
+from naas_abi.apps.nexus.slides.chrome import (
+    FIELD_GAP,
+    FOOTER,
+    ITEM_PADDING,
+    LOGO,
+    MAX_TABS,
+    SECTION_NUMBER,
+    TAB_BAR,
+    box_style,
+    chrome_for,
+    tab_box,
+)
+from naas_abi.apps.nexus.slides.connectors import preset_links
 from naas_abi.apps.nexus.slides.markdown import block_html, inline_html, plain_text
+from naas_abi.apps.nexus.slides.schema_check import chosen, placed_items
 from naas_abi.apps.nexus.slides.spec import (
     LAYOUTS_DIR,
+    STRUCTURED_KINDS,
+    Box,
     LayoutCatalog,
     LayoutRole,
     LayoutSpec,
+    SlotKind,
     load_catalog,
 )
+from naas_abi.apps.nexus.slides.theme import Theme, to_css_variables
+from naas_abi.apps.nexus.slides.themes import ThemeInput, as_theme, theme_logo
 
 ELEMENTS_DIR = Path(__file__).resolve().parent / "elements"
 SLIDE_TEMPLATE = "slide.html"
@@ -69,7 +88,7 @@ def sealed_assets(src: str) -> str | None:
 
 def render_deck_html(
     deck: Mapping[str, Any],
-    theme: str | Mapping[str, Any],
+    theme: ThemeInput,
     *,
     catalog: LayoutCatalog | None = None,
     layout_dirs: Sequence[Path] = (LAYOUTS_DIR,),
@@ -78,6 +97,7 @@ def render_deck_html(
 ) -> str:
     """The whole deck, one HTML document."""
     options = options or RenderOptions()
+    theme = as_theme(theme)
     slides = render_slides(
         deck,
         theme,
@@ -93,21 +113,21 @@ def render_deck_html(
 
 def render_document(
     slides: Sequence[str],
-    theme: str | Mapping[str, Any],
+    theme: ThemeInput,
     *,
     title: str | None = None,
     lang: str = "en",
 ) -> str:
     """Rendered slides (``render_slides``) in one HTML document, with the theme's
     custom properties and the element stylesheets."""
-    theme_id = str(_theme.load_theme(theme).get("id") or "")
+    theme = as_theme(theme)
     return (
         f'<!DOCTYPE html>\n<html lang="{html.escape(lang)}"'
-        f' data-slides-theme="{html.escape(theme_id)}">\n<head>\n'
+        f' data-slides-theme="{html.escape(theme.id)}">\n<head>\n'
         '<meta charset="utf-8">\n<meta name="viewport" content="width=1280">\n'
         '<meta name="generator" content="Nexus Slides">\n'
         f"<title>{html.escape(title or 'Presentation')}</title>\n"
-        f"<style>{_theme.to_css_variables(theme)}</style>\n"
+        f"<style>\n{to_css_variables(theme)}</style>\n"
         f"<style>{stylesheet()}</style>\n</head>\n<body>\n"
         f'<main class="deck">\n{"".join(slides)}</main>\n</body>\n</html>\n'
     )
@@ -115,7 +135,7 @@ def render_document(
 
 def render_slides(
     deck: Mapping[str, Any],
-    theme: str | Mapping[str, Any],
+    theme: ThemeInput,
     *,
     catalog: LayoutCatalog | None = None,
     layout_dirs: Sequence[Path] = (LAYOUTS_DIR,),
@@ -125,27 +145,43 @@ def render_slides(
 ) -> list[str]:
     """Each slide's ``<section>``, in deck order, numbered from ``start``."""
     options = options or RenderOptions()
+    theme = as_theme(theme)
     catalog = catalog if catalog is not None else _builtin_catalog(tuple(layout_dirs))
     env = _environment(tuple(str(d) for d in layout_dirs))
     elements = env.get_template("elements.html").module
     slides = [s for s in deck.get("slides") or [] if isinstance(s, Mapping)]
     numbers = section_numbers(slides, catalog)
     agenda = agenda_entries(slides, catalog)
+    tabs = tab_entries(slides, catalog)
     logo = _logo_src(theme, assets)
     out = []
+    current: int | None = None
     for index, slide in enumerate(slides, start=start):
         spec = catalog.get(str(slide.get("layout")))
         if spec is None:
             out.append(_unknown_slide(slide, index))
             continue
+        if spec.role is LayoutRole.SECTION:
+            current = 0 if current is None else current + 1
         values = slide.get("slots") if isinstance(slide.get("slots"), Mapping) else {}
         body = env.get_template(f"{spec.id}/{SLIDE_TEMPLATE}").render(
-            slot=_slot_placer(spec, values, elements, assets),
+            slot=_slot_placer(slide, spec, values, elements, assets, logo),
             spec=spec,
             agenda=agenda,
-            section_number=numbers.get(str(slide.get("id"))),
         )
-        out.append(_section(slide, spec, index, body.strip(), logo, options))
+        out.append(
+            _section(
+                slide,
+                spec,
+                index,
+                body.strip(),
+                logo,
+                options,
+                tabs=tabs if spec.tabs else [],
+                active=current,
+                number=numbers.get(str(slide.get("id"))),
+            )
+        )
     return out
 
 
@@ -161,28 +197,38 @@ def _stylesheet(directory: str) -> str:
     return "\n".join(files[name].read_text(encoding="utf-8").strip() for name in order)
 
 
-# --- the deck's structure: section numbers and the agenda ---------------------------
+# --- the deck's structure: section numbers, the agenda, the tabs -------------------------
 
 
-def _role(slide: Mapping[str, Any], catalog: LayoutCatalog) -> LayoutRole | None:
-    spec = catalog.get(str(slide.get("layout")))
-    return spec.role if spec else None
+def _spec_of(slide: Mapping[str, Any], catalog: LayoutCatalog) -> LayoutSpec | None:
+    return catalog.get(str(slide.get("layout")))
+
+
+def _sections(
+    slides: Iterable[Mapping[str, Any]], catalog: LayoutCatalog
+) -> list[tuple[Mapping[str, Any], LayoutSpec]]:
+    found = []
+    for slide in slides:
+        spec = _spec_of(slide, catalog)
+        if spec is not None and spec.role is LayoutRole.SECTION:
+            found.append((slide, spec))
+    return found
+
+
+def _value(slide: Mapping[str, Any], name: str | None) -> str:
+    values = slide.get("slots")
+    value = values.get(name) if isinstance(values, Mapping) and name else None
+    return str(value) if isinstance(value, str) else ""
 
 
 def section_numbers(
     slides: Iterable[Mapping[str, Any]], catalog: LayoutCatalog
 ) -> dict[str, str]:
-    """Each section divider's number, by slide id: its own, else its rank (01, 02…)."""
-    numbers: dict[str, str] = {}
-    rank = 0
-    for slide in slides:
-        if _role(slide, catalog) is not LayoutRole.SECTION:
-            continue
-        rank += 1
-        values = slide.get("slots") or {}
-        own = values.get("number") if isinstance(values, Mapping) else None
-        numbers[str(slide.get("id"))] = str(own).strip() if own else f"{rank:02d}"
-    return numbers
+    """Each section divider's number, by slide id: its rank in the deck (01, 02…)."""
+    return {
+        str(slide.get("id")): f"{rank:02d}"
+        for rank, (slide, _) in enumerate(_sections(slides, catalog), start=1)
+    }
 
 
 def agenda_entries(
@@ -191,21 +237,14 @@ def agenda_entries(
     """What an agenda lists: the section dividers' numbers and titles, in order; a
     deck without one lists its first agenda's own entries."""
     slides = list(slides)
-    numbers = section_numbers(slides, catalog)
-    entries = []
-    for slide in slides:
-        spec = catalog.get(str(slide.get("layout")))
-        if spec is None or spec.role is not LayoutRole.SECTION or not spec.title_slot:
-            continue
-        values = slide.get("slots") or {}
-        title = values.get(spec.title_slot) if isinstance(values, Mapping) else None
-        entries.append(
-            {"number": numbers[str(slide.get("id"))], "text": str(title or "")}
-        )
+    entries = [
+        {"number": f"{rank:02d}", "text": _value(slide, spec.title_slot)}
+        for rank, (slide, spec) in enumerate(_sections(slides, catalog), start=1)
+    ]
     if entries:
         return entries
     for slide in slides:
-        spec = catalog.get(str(slide.get("layout")))
+        spec = _spec_of(slide, catalog)
         if spec is not None and spec.entries_slot:
             items = (slide.get("slots") or {}).get(spec.entries_slot) or []
             return [
@@ -215,6 +254,19 @@ def agenda_entries(
     return []
 
 
+def tab_entries(
+    slides: Iterable[Mapping[str, Any]], catalog: LayoutCatalog
+) -> list[dict[str, str]]:
+    """The tab bar: one tab per section divider, at most MAX_TABS, labelled by its
+    tab label, else its title."""
+    tabs = []
+    for rank, (slide, spec) in enumerate(_sections(slides, catalog), start=1):
+        label_slot = next((n for n, s in spec.slots.items() if s.shown == "tabs"), None)
+        label = _value(slide, label_slot) or _value(slide, spec.title_slot)
+        tabs.append({"number": f"{rank:02d}", "label": label})
+    return tabs[:MAX_TABS]
+
+
 def sync_agenda(
     deck: Mapping[str, Any], catalog: LayoutCatalog | None = None
 ) -> dict[str, Any]:
@@ -222,14 +274,12 @@ def sync_agenda(
     rule of the structure check: what a writer calls after moving sections."""
     catalog = catalog if catalog is not None else load_catalog()
     slides = [dict(s) for s in deck.get("slides") or [] if isinstance(s, Mapping)]
+    if not _sections(slides, catalog):
+        return {**deck, "slides": slides}
     titles = [e["text"] for e in agenda_entries(slides, catalog)]
     for slide in slides:
-        spec = catalog.get(str(slide.get("layout")))
-        if (
-            spec is not None
-            and spec.entries_slot
-            and any(_role(s, catalog) is LayoutRole.SECTION for s in slides)
-        ):
+        spec = _spec_of(slide, catalog)
+        if spec is not None and spec.entries_slot:
             slide["slots"] = {**(slide.get("slots") or {}), spec.entries_slot: titles}
     return {**deck, "slides": slides}
 
@@ -243,14 +293,87 @@ def _empty(value: Any) -> bool:
     if isinstance(value, str):
         return not value.strip()
     if isinstance(value, Mapping):
-        return not value.get("src")
+        return not value
     if isinstance(value, (list, tuple)):
         return not value
     return False
 
 
+def _relative(box: Box, area: Box) -> str:
+    return box_style(Box(x=box.x - area.x, y=box.y - area.y, w=box.w, h=box.h))
+
+
+def _structured(
+    slide: Mapping[str, Any], spec: LayoutSpec, name: str, value: Any
+) -> dict[str, Any] | None:
+    """What a structured element draws: its preset, each item's box (relative to the
+    slot's area), its number and fields, and its links as SVG paths."""
+    slot = spec.slots[name]
+    preset = slot.preset_for(value, chosen(slide, spec, name))
+    if preset is None or slot.box is None:
+        return None
+    area = slot.box
+    items = []
+    for number, (key, item) in enumerate(placed_items(value), start=1):
+        fields = [
+            {"name": f, "kind": fs.kind.value, "value": item.get(f)}
+            for f, fs in (slot.fields or {}).items()
+            if isinstance(item.get(f), str) and item.get(f, "").strip()
+        ]
+        items.append(
+            {
+                "key": key,
+                "number": f"{number:02d}",
+                "depth": 0 if key == "root" else key.count(".") + 1,
+                "style": _relative(preset.boxes[key], area),
+                "fields": fields,
+            }
+        )
+    directed = spec.id == "workflow"
+    paths, heads = [], []
+    for link in preset_links(preset, slot.kind):
+        points = [(x - area.x, y - area.y) for x, y in link["points"]]
+        if directed:
+            points, head = _arrowhead(points)
+            heads.append(head)
+        paths.append(" ".join(f"{x:g},{y:g}" for x, y in points))
+    return {
+        "preset": preset.id,
+        "items": items,
+        "links": paths,
+        "heads": heads,
+        "directed": directed,
+        "width": area.w,
+        "height": area.h,
+    }
+
+
+ARROW_LENGTH = 9
+ARROW_HALF_WIDTH = 4.5
+
+
+def _arrowhead(
+    points: list[tuple[float, float]],
+) -> tuple[list[tuple[float, float]], str]:
+    """The line shortened by the head's length, and the head: a triangle whose tip is
+    the line's end."""
+    (x0, y0), (x1, y1) = points[-2], points[-1]
+    length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5 or 1
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    bx, by = x1 - ux * ARROW_LENGTH, y1 - uy * ARROW_LENGTH
+    left = (bx - uy * ARROW_HALF_WIDTH, by + ux * ARROW_HALF_WIDTH)
+    right = (bx + uy * ARROW_HALF_WIDTH, by - ux * ARROW_HALF_WIDTH)
+    head = " ".join(f"{x:.1f},{y:.1f}" for x, y in ((x1, y1), left, right))
+    return [*points[:-1], (bx, by)], head
+
+
 def _slot_placer(
-    spec: LayoutSpec, values: Mapping[str, Any], elements: Any, assets: AssetResolver
+    slide: Mapping[str, Any],
+    spec: LayoutSpec,
+    values: Mapping[str, Any],
+    elements: Any,
+    assets: AssetResolver,
+    logo: str | None,
 ) -> Callable[..., Markup]:
     missing = object()
 
@@ -266,30 +389,76 @@ def _slot_placer(
         slot_spec = spec.slots[name]
         if value is missing:
             value = values.get(name)
-        if _empty(value):
+        extra = ""
+        if element == "logo":
+            src = (
+                assets(str(value.get("src")))
+                if isinstance(value, Mapping) and value.get("src")
+                else logo
+            )
+            if not src:
+                return Markup("")
+            inner = macro_call(elements, element, value or {}, src=src)
+        elif _empty(value):
             return Markup("")
-        macro = getattr(elements, element)
-        if element == "picture":
+        elif slot_spec.kind in STRUCTURED_KINDS:
+            drawn = _structured(slide, spec, name, value)
+            if drawn is None:
+                return Markup("")
+            inner = macro_call(elements, element, drawn)
+            extra = f' data-preset="{drawn["preset"]}"'
+        elif element == "picture":
             src = str(value.get("src") or "")
-            inner = macro(value, src=assets(src) if src else None)
+            inner = macro_call(
+                elements, element, value, src=assets(src) if src else None
+            )
         elif element == "entries":
-            inner = macro(value, options["rows"])
+            inner = macro_call(elements, element, value, options["rows"])
         else:
-            inner = macro(value, **options)
+            inner = macro_call(elements, element, value, **options)
         classes = ["slot", f"slot--{name.replace('_', '-')}"]
         if anchor != "top":
             classes.append(f"slot--{anchor}")
         if align != "start":
             classes.append(f"slot--{align}")
+        structured = slot_spec.kind in STRUCTURED_KINDS
+        if structured:
+            classes.append("slot--structured")
+        fit = "" if structured else " data-fit"
+        assert slot_spec.box is not None
         # The slot's name and options come from the locked template, its box from the
         # spec, and ``inner`` from an autoescaped macro: no deck text is unescaped.
         return Markup(  # nosec B704
             f'<div class="{" ".join(classes)}" data-slot="{name}"'
-            f' data-kind="{slot_spec.kind.value}" data-fit'
+            f' data-kind="{slot_spec.kind.value}"{fit}{extra}'
             f' style="{box_style(slot_spec.box)}">{inner}</div>'
         )
 
     return slot
+
+
+def macro_call(elements: Any, element: str, *args: Any, **kwargs: Any) -> Markup:
+    return getattr(elements, element)(*args, **kwargs)
+
+
+def _tab_bar(tabs: list[dict[str, str]], active: int | None) -> str:
+    """The deck's sections as tabs; the current section's the active one."""
+    if not tabs:
+        return ""
+    cells = []
+    for index, tab in enumerate(tabs):
+        on = index == active
+        state = ' aria-current="true"' if on else ""
+        classes = "chrome-tab chrome-tab--active" if on else "chrome-tab"
+        cells.append(
+            f'<li class="{classes}" data-tab="{index + 1}" data-fit{state}'
+            f' style="{box_style(tab_box(index))}">'
+            f'<span class="chrome-tab__label" data-fill>{inline_html(tab["label"])}</span></li>'
+        )
+    return (
+        f'<nav class="chrome-tabs" data-chrome="tabs" style="{box_style(TAB_BAR)}"'
+        f' aria-label="Sections"><ol>{"".join(cells)}</ol></nav>'
+    )
 
 
 def _section(
@@ -299,10 +468,24 @@ def _section(
     body: str,
     logo: str | None,
     options: RenderOptions,
+    *,
+    tabs: list[dict[str, str]],
+    active: int | None,
+    number: str | None,
 ) -> str:
     slide_id = html.escape(str(slide.get("id") or index))
     chrome = chrome_for(spec.role)
-    parts = [body] if body else []
+    parts = []
+    bar = _tab_bar(tabs, active)
+    if bar:
+        parts.append(bar)
+    if number is not None:
+        parts.append(
+            f'<div class="chrome-number" data-chrome="section-number"'
+            f' style="{box_style(SECTION_NUMBER)}"><p class="el-figure">{number}</p></div>'
+        )
+    if body:
+        parts.append(body)
     if chrome.logo and logo:
         parts.append(
             f'<div class="chrome-logo" data-chrome="logo" style="{box_style(LOGO)}">'
@@ -311,12 +494,12 @@ def _section(
     footer = _footer(chrome, index, logo, options)
     if footer:
         parts.append(footer)
+    variables = f"--el-item-padding:{ITEM_PADDING}px;--el-field-gap:{FIELD_GAP}px"
     return (
         f'<section class="slide slide--{spec.id}" id="slide-{slide_id}"'
         f' data-slide-id="{slide_id}" data-layout="{spec.id}"'
-        f' data-role="{spec.role.value}" aria-label="Slide {index}">\n'
-        + "\n".join(parts)
-        + "\n</section>\n"
+        f' data-role="{spec.role.value}" aria-label="Slide {index}"'
+        f' style="{variables}">\n' + "\n".join(parts) + "\n</section>\n"
     )
 
 
@@ -362,8 +545,8 @@ def _deck_title(deck: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _logo_src(theme: str | Mapping[str, Any], assets: AssetResolver) -> str | None:
-    logo = _theme.theme_logo(theme)
+def _logo_src(theme: Theme, assets: AssetResolver) -> str | None:
+    logo = theme_logo(theme)
     if not logo:
         return None
     return logo if logo.startswith("data:") else assets(logo)
@@ -390,3 +573,18 @@ def _environment(layout_dirs: tuple[str, ...]) -> Environment:
     env.filters["inline"] = lambda value: Markup(inline_html(str(value)))  # nosec B704
     env.filters["block"] = lambda value: Markup(block_html(str(value)))  # nosec B704
     return env
+
+
+__all__ = [
+    "AssetResolver",
+    "RenderOptions",
+    "SlotKind",
+    "agenda_entries",
+    "render_deck_html",
+    "render_document",
+    "render_slides",
+    "section_numbers",
+    "stylesheet",
+    "sync_agenda",
+    "tab_entries",
+]

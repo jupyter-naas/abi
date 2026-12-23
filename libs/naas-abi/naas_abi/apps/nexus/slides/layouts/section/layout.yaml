@@ -1,21 +1,21 @@
 id: section
 name: Section
-description: "Opens a section: its number, its title, an optional description and picture."
+description: 'Opens a section: its title (numbered by the render), an optional description and picture.'
 role: section
 pptx_layout: Section Header
 slots:
-  number:
-    kind: figure
-    description: The section's number; the render numbers it when empty
-    capacity: 4
-    box: {x: 48, y: 184, w: 177, h: 64}
-    pptx: {type: body, idx: 13}
   title:
     kind: title
     required: true
     capacity: 41
     box: {x: 48, y: 264, w: 681, h: 128}
     pptx: {type: title, idx: 0}
+  tab_label:
+    kind: caption
+    description: The section's name in the tab bar of the content slides, when the title is too long
+    capacity: 14
+    box: {x: 64, y: 8, w: 128, h: 32}
+    shown: tabs
   description:
     kind: lead
     capacity: 166

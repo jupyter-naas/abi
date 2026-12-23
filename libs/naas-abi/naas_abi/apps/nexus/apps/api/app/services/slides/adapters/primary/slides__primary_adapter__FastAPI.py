@@ -60,6 +60,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.templates import (
     deck_files,
     default_template_id,
     find_template,
+    on_theme,
     picker_templates,
     starter_deck,
 )
@@ -505,7 +506,10 @@ async def create_project(
             status_code=422,
             detail="Slug must be lowercase kebab-case (a-z, 0-9, hyphens).",
         )
-    template = _template(body.template_id or default_template_id())
+    template = on_theme(
+        _template(body.template_id or default_template_id()),
+        await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
+    )
     files = deck_files(starter_deck(body.title, template), template)
     decks = await _decks(request, db, body.workspace_id, create=True)
     if await _in_thread(decks.find, slug) is not None:
@@ -740,7 +744,10 @@ async def apply_template(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    template = _template(body.template_id)
+    template = on_theme(
+        _template(body.template_id),
+        await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
+    )
     decks, deck = await _deck(request, db, body.workspace_id, slug)
     if deck.read_only:
         raise _deck_http_error(DeckReadOnlyError(slug))

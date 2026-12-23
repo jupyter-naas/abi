@@ -25,6 +25,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.adapters.primary.slides__p
     _slugify,
     _source_control_http_error,
 )
+from naas_abi.apps.nexus.slides.theme import default_theme
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (
     ObjectStorageSecondaryAdapterFS,
 )
@@ -60,9 +61,7 @@ def _write_template_dir(directory: Path, stem: str, name: str) -> Path:
     """One base template: a folder holding its theme.json."""
     folder = directory / stem
     folder.mkdir(parents=True, exist_ok=True)
-    theme = json.loads(
-        (Path(slides_templates._theme.THEMES_DIR) / "default.json").read_text(encoding="utf-8")
-    )
+    theme = default_theme().to_json()
     (folder / "theme.json").write_text(
         json.dumps({**theme, "id": f"{stem}-theme", "name": name}), encoding="utf-8"
     )
@@ -145,6 +144,21 @@ def test_the_default_and_hidden_templates_are_settings(tmp_path, monkeypatch) ->
         slides_templates.settings, "slides_default_template_id", "acme/nope", raising=False
     )
     assert slides_templates.default_template_id() == "abi/default"
+
+
+def test_the_default_template_takes_the_workspaces_theme(tmp_path, monkeypatch) -> None:
+    """A new deck on abi/default starts on the organization's theme (#2203); a
+    tenant's template keeps its own."""
+    _configure_sources(monkeypatch, ("acme", _write_template_dir(tmp_path, "house", "House")))
+    org = default_theme().model_copy(update={"id": "org-1", "name": "Acme"})
+    default = slides_templates.on_theme(slides_templates.find_template("abi/default"), org)
+    assert default.theme_id == "org-1"
+    house = slides_templates.on_theme(slides_templates.find_template("acme/house"), org)
+    assert house.theme_id == "house-theme"
+    deck = slides_templates.starter_deck("Q3", default)
+    assert deck["theme"] == "org-1"
+    files = slides_templates.deck_files(deck, default)
+    assert b'data-slides-theme="org-1"' in files["deck.html"]
 
 
 @pytest.mark.parametrize("namespace", ["abi", "ABI", "with space", "", "under_score"])

@@ -111,7 +111,7 @@ def test_capacity_counts_what_a_reader_sees() -> None:
     _slide(deck, "s4")["slots"]["body"] = "x" * 700
     _slide(deck, "s2")["slots"]["items"][1] = "**" + "y" * 57 + "**"
     _slide(deck, "s6")["slots"]["body"] = (
-        "[" + "z" * 609 + "](https://example.org/a-long-target)"
+        "[" + "z" * 543 + "](https://example.org/a-long-target)"
     )
     assert _report(deck) == [
         *_one(
@@ -125,10 +125,10 @@ def test_capacity_counts_what_a_reader_sees() -> None:
         ),
         *_one(
             "capacity",
-            "slide s4, slot body: 700 characters, capacity 609",
+            "slide s4, slot body: 700 characters, capacity 543",
             slide="s4",
             slot="body",
-            limit=609,
+            limit=543,
             actual=700,
         ),
     ]

@@ -7,22 +7,26 @@ import json
 import re
 
 import pytest
-from naas_abi.apps.nexus.slides._theme import BUILTIN_THEMES
 from naas_abi.apps.nexus.slides.capacities import read_measured_capacities
 from naas_abi.apps.nexus.slides.chrome import (
     COLUMNS,
     PPTX_FOOTER_PLACEHOLDERS,
+    TAB_BAR,
     column_x,
     span_width,
+    tab_label_box,
 )
+from naas_abi.apps.nexus.slides.connectors import preset_geometry
 from naas_abi.apps.nexus.slides.render import SLIDE_TEMPLATE
 from naas_abi.apps.nexus.slides.spec import (
     CANVAS_WIDTH,
     COUNTED_KINDS,
     LAYOUTS_DIR,
+    STRUCTURED_KINDS,
     LayoutRole,
     load_catalog,
 )
+from naas_abi.apps.nexus.slides.themes import BUILTIN_THEMES
 
 BASE_LAYOUTS = {
     "cover": LayoutRole.COVER,
@@ -37,6 +41,10 @@ BASE_LAYOUTS = {
     "four-cells": LayoutRole.CONTENT,
     "text-picture": LayoutRole.CONTENT,
     "key-figures": LayoutRole.CONTENT,
+    "workflow": LayoutRole.CONTENT,
+    "graph": LayoutRole.CONTENT,
+    "org-chart": LayoutRole.CONTENT,
+    "profile": LayoutRole.CONTENT,
     "closing": LayoutRole.CLOSING,
     "blank": LayoutRole.CONTENT,
 }
@@ -69,10 +77,19 @@ def test_each_slot_maps_to_one_pptx_placeholder(layout_id: str) -> None:
     unique in the layout, off the master's footer placeholders."""
     spec = CATALOG[layout_id]
     assert spec.pptx_layout
-    indexes = [slot.pptx.idx for slot in spec.slots.values()]
+    placed = {n: s for n, s in spec.slots.items() if s.pptx is not None}
+    indexes = [slot.pptx.idx for slot in placed.values()]  # type: ignore[union-attr]
     assert len(indexes) == len(set(indexes))
     assert not set(indexes) & set(PPTX_FOOTER_PLACEHOLDERS.values())
     for name, slot in spec.slots.items():
+        if slot.pptx is None:
+            # Native shapes (structured slots, #2208), a choice, or the tab bar.
+            assert (
+                slot.kind in STRUCTURED_KINDS
+                or slot.kind.value == "choice"
+                or slot.shown == "tabs"
+            ), name
+            continue
         assert slot.pptx.type, name
         if name == spec.title_slot:
             assert slot.pptx.idx == 0
@@ -92,13 +109,19 @@ def test_boxes_sit_on_the_grid(layout_id: str) -> None:
     column's left edge and ends on a column's right edge (1 px of rounding)."""
     for name, slot in CATALOG[layout_id].slots.items():
         box = slot.box
+        if box is None or slot.shown == "tabs":
+            continue
         assert min(abs(box.x - e) for e in LEFT_EDGES) <= 1, (name, box)
         assert min(abs(box.x + box.w - e) for e in RIGHT_EDGES) <= 1, (name, box)
 
 
 @pytest.mark.parametrize("layout_id", sorted(BASE_LAYOUTS))
 def test_boxes_do_not_overlap(layout_id: str) -> None:
-    boxes = [(n, s.box) for n, s in CATALOG[layout_id].slots.items()]
+    boxes = [
+        (n, s.box)
+        for n, s in CATALOG[layout_id].slots.items()
+        if s.box is not None and s.shown == "slide"
+    ]
     for i, (a, ba) in enumerate(boxes):
         for b, bb in boxes[i + 1 :]:
             apart = (
@@ -119,28 +142,39 @@ def test_the_title_band_is_the_same_on_content_slides() -> None:
             and spec.id != "title-subtitle"
         ):
             box = spec.slots[spec.title_slot].box
-            assert (box.x, box.y, box.h) == (48, 48, 88), spec.id
+            assert (box.x, box.y, box.h) == (48, 72, 88), spec.id
+            # Under the tab bar.
+            assert spec.tabs, spec.id
 
 
 @pytest.mark.parametrize("theme", BUILTIN_THEMES)
 def test_capacities_are_measured_for_every_counted_slot(theme: str) -> None:
     measured = read_measured_capacities(theme)
     for layout_id, spec in CATALOG.items():
-        counted = {n for n, s in spec.slots.items() if s.kind in COUNTED_KINDS}
+        counted = {
+            n
+            for n, s in spec.slots.items()
+            if s.kind in COUNTED_KINDS or s.kind in STRUCTURED_KINDS
+        }
         assert set(measured.get(layout_id, {})) == counted, layout_id
 
 
 def test_the_spec_fallback_is_the_smallest_measured_capacity() -> None:
     """A theme with no measurement of its own gets what fits in every built-in one."""
     for layout_id, spec in CATALOG.items():
+        files = list((LAYOUTS_DIR / layout_id / "capacities").glob("*.json"))
         for name, slot in spec.slots.items():
-            if slot.capacity is None:
-                continue
             measured = [
                 json.loads(p.read_text())["slots"][name]
-                for p in (LAYOUTS_DIR / layout_id / "capacities").glob("*.json")
+                for p in files
+                if slot.fields or slot.capacity
             ]
-            assert slot.capacity == min(measured), (layout_id, name)
+            if slot.fields:
+                for field, field_spec in slot.fields.items():
+                    smallest = min(m[preset][field] for m in measured for preset in m)
+                    assert field_spec.capacity == smallest, (layout_id, name, field)
+            elif slot.capacity is not None:
+                assert slot.capacity == min(measured), (layout_id, name)
 
 
 def test_an_agenda_entry_holds_any_section_title() -> None:
@@ -149,3 +183,70 @@ def test_an_agenda_entry_holds_any_section_title() -> None:
     for theme in BUILTIN_THEMES:
         measured = read_measured_capacities(theme)
         assert measured["agenda"]["items"] >= measured["section"]["title"], theme
+
+
+def test_the_tab_bar_tops_the_content_slides_only() -> None:
+    with_tabs = {lid for lid, spec in CATALOG.items() if spec.tabs}
+    assert with_tabs == {
+        "frame",
+        "one-column",
+        "two-columns",
+        "comparison",
+        "three-columns",
+        "four-cells",
+        "text-picture",
+        "key-figures",
+        "workflow",
+        "graph",
+        "org-chart",
+        "profile",
+    }
+    for spec in CATALOG.values():
+        if spec.tabs:
+            for slot in spec.slots.values():
+                if slot.box is not None:
+                    assert slot.box.y >= TAB_BAR.y + TAB_BAR.h, spec.id
+
+
+def test_a_section_has_a_tab_label_and_no_number_slot() -> None:
+    section = CATALOG["section"]
+    assert "number" not in section.slots
+    label = section.slots["tab_label"]
+    assert label.shown == "tabs" and label.pptx is None
+    assert label.box == tab_label_box(0)
+
+
+@pytest.mark.parametrize("layout_id", ["workflow", "graph", "org-chart", "profile"])
+def test_presets_place_every_item_inside_the_area(layout_id: str) -> None:
+    """Fixed presets, by count or shape: every box inside the slot's area and apart
+    from the others; their links declared for #2208."""
+    spec = CATALOG[layout_id]
+    geometry = preset_geometry(spec)
+    for name, slot in spec.slots.items():
+        if slot.kind not in STRUCTURED_KINDS:
+            continue
+        area = slot.box
+        assert area is not None
+        for preset in slot.presets:
+            boxes = list(preset.boxes.values())
+            for b in boxes:
+                assert area.x <= b.x and b.x + b.w <= area.x + area.w, (preset.id, b)
+                assert area.y <= b.y and b.y + b.h <= area.y + area.h, (preset.id, b)
+            for i, a in enumerate(boxes):
+                for b in boxes[i + 1 :]:
+                    apart = (
+                        a.x + a.w <= b.x
+                        or b.x + b.w <= a.x
+                        or a.y + a.h <= b.y
+                        or b.y + b.h <= a.y
+                    )
+                    assert apart, (preset.id, a, b)
+            for link in geometry[name][preset.id]["links"]:
+                assert len(link["points"]) >= 2
+
+
+def test_display_titles_hold_two_lines() -> None:
+    """The cover's, a section's and the closing slide's titles are set large on two
+    lines at most."""
+    for layout_id in ("cover", "section", "closing"):
+        assert CATALOG[layout_id].slots["title"].box.h <= 136, layout_id  # type: ignore[union-attr]

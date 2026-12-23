@@ -26,6 +26,8 @@ from naas_abi.apps.nexus.slides.markdown import MarkdownError, check_block, chec
 from naas_abi.apps.nexus.slides.spec import (
     CANVAS_HEIGHT,
     CANVAS_WIDTH,
+    STRUCTURED_KINDS,
+    FieldSpec,
     LayoutCatalog,
     LayoutSpec,
     SlotKind,
@@ -131,7 +133,61 @@ class DeckDocument(_DeckBase):
     slides: list[DeckSlide] = Field(default_factory=list)
 
 
+def _field_type(field: FieldSpec, capacity: int | None) -> tuple[Any, Any]:
+    extra: dict[str, Any] = {"x-kind": field.kind.value}
+    description = field.description or field.kind.value
+    if capacity is not None:
+        extra["x-capacity"] = capacity
+        description += f" (at most {capacity} characters in the tightest arrangement)"
+    documented = {"description": description, "json_schema_extra": extra}
+    if field.required:
+        return (InlineMarkdown, Field(**documented))
+    return (InlineMarkdown | None, Field(default=None, **documented))
+
+
+def _structured_type(
+    spec: LayoutSpec, name: str, slot: SlotSpec, capacities: Capacities
+) -> Any:
+    """An items slot: a list of items with the slot's fields. A tree: a person with
+    the fields, and children, at most two levels down."""
+    fields = {
+        field_name: _field_type(
+            field, capacities.smallest_field(spec.id, name, field_name)
+        )
+        for field_name, field in (slot.fields or {}).items()
+    }
+    base = f"{_class_name(spec.id)}{_class_name(name.replace('_', '-'))}"
+    config = ConfigDict(extra="forbid")
+    if slot.kind is SlotKind.ITEMS:
+        item = create_model(f"{base}Item", __config__=config, **fields)  # type: ignore[call-overload]
+        return list[item]  # type: ignore[valid-type]
+    deepest = max((p.grandchildren or 0) for p in slot.presets)
+    widest = max((p.children or 0) for p in slot.presets)
+    narrowest = min((p.children or 0) for p in slot.presets)
+    leaf = create_model(f"{base}Leaf", __config__=config, **fields)  # type: ignore[call-overload]
+    child = create_model(  # type: ignore[call-overload]
+        f"{base}Child",
+        __config__=config,
+        children=(
+            Annotated[list[leaf], Field(max_length=deepest)] | None,  # type: ignore[valid-type]
+            Field(default=None),
+        ),
+        **fields,
+    )
+    return create_model(  # type: ignore[call-overload]
+        f"{base}Root",
+        __config__=config,
+        children=(
+            Annotated[list[child], Field(min_length=narrowest, max_length=widest)],  # type: ignore[valid-type]
+            ...,
+        ),
+        **fields,
+    )
+
+
 def _value_type(slot: SlotSpec) -> Any:
+    if slot.kind is SlotKind.CHOICE:
+        return Literal[slot.choices]  # type: ignore[valid-type]
     if slot.kind is SlotKind.IMAGE:
         return ImageValue
     if slot.kind is SlotKind.TEXT:
@@ -143,7 +199,9 @@ def _value_type(slot: SlotSpec) -> Any:
     return InlineMarkdown
 
 
-def _slot_field(slot: SlotSpec, capacity: int | None) -> tuple[Any, Any]:
+def _slot_field(
+    slot: SlotSpec, capacity: int | None, value_type: Any = None
+) -> tuple[Any, Any]:
     extra: dict[str, Any] = {"x-kind": slot.kind.value}
     description = slot.description or slot.kind.value
     if capacity is not None:
@@ -152,7 +210,14 @@ def _slot_field(slot: SlotSpec, capacity: int | None) -> tuple[Any, Any]:
         description += (
             f" (at most {capacity} characters{per}, Markdown markup not counted)"
         )
-    value_type = _value_type(slot)
+    if slot.presets:
+        extra["x-presets"] = slot.presets_named()
+        description += f" ({slot.presets_named()})"
+    if slot.kind is SlotKind.CHOICE:
+        description += (
+            f" (one of {', '.join(slot.choices)}; {slot.choices[0]} by default)"
+        )
+    value_type = value_type if value_type is not None else _value_type(slot)
     if slot.max_items is not None:
         value_type = Annotated[
             value_type, Field(min_length=slot.min_count, max_length=slot.max_items)
@@ -172,7 +237,13 @@ def _class_name(layout_id: str) -> str:
 
 def _slide_model(spec: LayoutSpec, capacities: Capacities) -> type[BaseModel]:
     fields = {
-        name: _slot_field(slot, capacities.of(spec.id, name))
+        name: _slot_field(
+            slot,
+            capacities.of(spec.id, name),
+            _structured_type(spec, name, slot, capacities)
+            if slot.kind in STRUCTURED_KINDS
+            else None,
+        )
         for name, slot in spec.slots.items()
     }
     slots_model = create_model(  # type: ignore[call-overload]

@@ -1,6 +1,6 @@
 id: title-subtitle
 name: Title and subtitle
-description: "One message, centred: a title and an optional subtitle."
+description: 'One message, centred: a title and an optional subtitle.'
 role: content
 pptx_layout: Title and Subtitle
 slots:

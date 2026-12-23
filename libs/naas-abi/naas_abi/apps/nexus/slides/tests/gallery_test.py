@@ -10,7 +10,6 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from naas_abi.apps.nexus.slides._theme import BUILTIN_THEMES
 from naas_abi.apps.nexus.slides.browser import (
     REQUIRE_ENV,
     BrowserUnavailable,
@@ -23,6 +22,7 @@ from naas_abi.apps.nexus.slides.gallery import SHAPES, gallery_problems, stress_
 from naas_abi.apps.nexus.slides.measure import measure_capacities
 from naas_abi.apps.nexus.slides.render import render_deck_html
 from naas_abi.apps.nexus.slides.spec import LayoutCatalog, load_catalog
+from naas_abi.apps.nexus.slides.themes import BUILTIN_THEMES
 
 
 @pytest.fixture(scope="module")

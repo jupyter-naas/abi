@@ -1,7 +1,8 @@
 """Slides base templates: what a new deck starts from.
 
 A base template is a theme, and the base layouts (``apps/nexus/slides``) with any
-layouts of its own. ABI ships one, ``abi/default`` (the built-in theme). A deploy
+layouts of its own. ABI ships one, ``abi/default``: the base layouts on the workspace's
+own theme, derived from its organization's branding (#2203), else the built-in one. A deploy
 adds others with ``slides_template_sources``: a directory of ``<stem>/theme.json``
 folders, each with optional ``<stem>/layouts/<id>/`` (served as ``<namespace>/<stem>``).
 ``slides_default_template_id`` picks the template of a plain New, and
@@ -25,9 +26,9 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
     ABI_SLIDES_TEMPLATE_NAMESPACE,
     settings,
 )
-from naas_abi.apps.nexus.slides import _theme
 from naas_abi.apps.nexus.slides.render import render_deck_html
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
+from naas_abi.apps.nexus.slides.theme import Theme, css_variables, default_theme, load_theme
 
 logger = logging.getLogger(__name__)
 
@@ -51,17 +52,17 @@ class SlidesTemplate:
     id: str
     source: str
     origin: str
-    theme: dict[str, Any]
+    theme: Theme
     layouts_dir: Path | None = None
     description: str = ""
 
     @property
     def name(self) -> str:
-        return str(self.theme.get("name") or self.id.rsplit("/", 1)[-1].title())
+        return self.theme.name
 
     @property
     def theme_id(self) -> str:
-        return str(self.theme.get("id") or self.id.rsplit("/", 1)[-1])
+        return self.theme.id
 
 
 def _builtin() -> SlidesTemplate:
@@ -69,8 +70,8 @@ def _builtin() -> SlidesTemplate:
         id=DEFAULT_TEMPLATE_ID,
         source=ABI_SLIDES_TEMPLATE_NAMESPACE,
         origin="naas_abi.apps.nexus.slides",
-        theme=_theme.load_theme(DEFAULT_STEM),
-        description="The base layouts on a neutral theme.",
+        theme=default_theme(),
+        description="The base layouts on the organization's theme.",
     )
 
 
@@ -84,9 +85,9 @@ def _from_source(namespace: str, directory: Path) -> list[SlidesTemplate]:
         if not _STEM_RE.match(folder.name) or not (folder / THEME_FILE).is_file():
             continue
         try:
-            theme = json.loads((folder / THEME_FILE).read_text(encoding="utf-8"))
-            _theme.css_variables(theme)  # a theme the render can read
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raw = json.loads((folder / THEME_FILE).read_text(encoding="utf-8"))
+            theme = load_theme(raw)
+        except (OSError, ValueError, TypeError) as exc:
             logger.warning("Slides template %s/%s is unreadable: %s", namespace, folder.name, exc)
             continue
         layouts = folder / LAYOUTS
@@ -97,7 +98,7 @@ def _from_source(namespace: str, directory: Path) -> list[SlidesTemplate]:
                 origin=str(folder),
                 theme=theme,
                 layouts_dir=layouts if layouts.is_dir() else None,
-                description=str(theme.get("description") or ""),
+                description=str(raw.get("description") or ""),
             )
         )
     return found
@@ -180,7 +181,7 @@ def picker_templates() -> list[dict[str, Any]]:
 
 def template_record(template: SlidesTemplate) -> dict[str, Any]:
     """What the picker shows: its name, its colours and what a new deck holds."""
-    variables = _theme.css_variables(template.theme)
+    variables = css_variables(template.theme)
     return {
         "id": template.id,
         "source": template.source,
@@ -194,6 +195,21 @@ def template_record(template: SlidesTemplate) -> dict[str, Any]:
         "slides": [{"index": 0, "id": "s1", "eyebrow": "", "title": "Cover"}],
         "assets": [],
     }
+
+
+def on_theme(template: SlidesTemplate, theme: Theme | None) -> SlidesTemplate:
+    """ABI's default template on the workspace's own theme, when it has one; any
+    other template keeps its theme."""
+    if template.id != DEFAULT_TEMPLATE_ID or theme is None:
+        return template
+    return SlidesTemplate(
+        id=template.id,
+        source=template.source,
+        origin=template.origin,
+        theme=theme,
+        layouts_dir=template.layouts_dir,
+        description=template.description,
+    )
 
 
 def starter_deck(title: str, template: SlidesTemplate) -> dict[str, Any]:

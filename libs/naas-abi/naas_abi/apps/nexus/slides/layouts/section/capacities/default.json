@@ -1,8 +1,9 @@
 {
   "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
   "slots": {
-    "number": 4,
     "title": 41,
+    "tab_label": 14,
     "description": 166
   }
 }

@@ -54,7 +54,7 @@ def test_validate_stops_at_the_schema() -> None:
     deck["slides"][3]["slots"]["body"] = "x" * 700
     report = default_contract().validate(deck)
     assert [(v.level, v.message) for v in report.violations] == [
-        ("schema", "slide s4, slot body: 700 characters, capacity 609")
+        ("schema", "slide s4, slot body: 700 characters, capacity 543")
     ]
 
 

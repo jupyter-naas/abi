@@ -34,7 +34,6 @@
         "id": "s3",
         "layout": "section",
         "slots": {
-          "number": "1",
           "title": "Results"
         }
       },
@@ -51,7 +50,6 @@
         "id": "s5",
         "layout": "section",
         "slots": {
-          "number": "2",
           "title": "Customers",
           "description": "Who bought, and why."
         }
@@ -68,7 +66,6 @@
         "id": "s7",
         "layout": "section",
         "slots": {
-          "number": "3",
           "title": "Next steps"
         }
       },
@@ -86,11 +83,11 @@
     {
       "level": "structure",
       "rule": "capacity",
-      "message": "slide s4, slot body: 700 characters, capacity 609",
+      "message": "slide s4, slot body: 700 characters, capacity 543",
       "slide": "s4",
       "slot": "body",
       "item": null,
-      "limit": 609,
+      "limit": 543,
       "actual": 700
     }
   ]

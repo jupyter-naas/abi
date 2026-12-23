@@ -8,10 +8,8 @@ import re
 from pathlib import Path
 
 import pytest
-from naas_abi.apps.nexus.slides._theme import BUILTIN_THEMES, css_variables
 from naas_abi.apps.nexus.slides.chrome import LOGO, box_style
 from naas_abi.apps.nexus.slides.render import (
-    ELEMENTS_DIR,
     RenderOptions,
     agenda_entries,
     render_deck_html,
@@ -20,6 +18,8 @@ from naas_abi.apps.nexus.slides.render import (
     sync_agenda,
 )
 from naas_abi.apps.nexus.slides.spec import load_catalog
+from naas_abi.apps.nexus.slides.theme import Logos, css_variables, default_theme
+from naas_abi.apps.nexus.slides.themes import BUILTIN_THEMES, as_theme
 
 VALID = json.loads(
     (Path(__file__).parent / "tests" / "fixtures" / "valid_deck.json").read_text()
@@ -85,12 +85,11 @@ def test_markdown_becomes_html_and_text_is_escaped() -> None:
     assert "<li>renewals up <em>12 %</em></li>" in html
 
 
-def test_sections_are_numbered_when_their_number_is_empty() -> None:
-    deck = copy.deepcopy(VALID)
-    del deck["slides"][4]["slots"]["number"]
-    sections = _sections(render_deck_html(deck, "default"))
-    assert ">1</p>" in sections[2]  # its own number
-    assert ">02</p>" in sections[4]  # its rank
+def test_sections_are_numbered_by_their_order() -> None:
+    sections = _sections(render_deck_html(VALID, "default"))
+    assert 'data-chrome="section-number"' in sections[2]
+    assert ">01</p>" in sections[2]
+    assert ">02</p>" in sections[4]
 
 
 def test_the_agenda_lists_the_section_dividers() -> None:
@@ -121,12 +120,9 @@ def test_without_sections_the_agenda_lists_its_own_entries() -> None:
 
 
 def test_the_chrome_follows_the_role() -> None:
-    theme = {
-        **json.loads(
-            (ELEMENTS_DIR.parent / "themes_fixtures" / "default.json").read_text()
-        ),
-        "logos": {"light": "data:image/svg+xml;base64,PHN2Zy8+", "dark": None},
-    }
+    theme = default_theme().model_copy(
+        update={"logos": Logos(light="data:image/svg+xml;base64,PHN2Zy8+")}
+    )
     sections = _sections(
         render_deck_html(
             VALID, theme, options=RenderOptions(confidentiality="Confidential")
@@ -152,8 +148,8 @@ def test_an_unknown_layout_renders_an_empty_slide() -> None:
 
 def test_the_theme_reaches_the_page_as_its_custom_properties_only() -> None:
     html = render_deck_html(VALID, "contrast")
-    for name, value in css_variables("contrast").items():
-        assert f"{name}:{value};" in html
+    for name, value in css_variables(as_theme("contrast")).items():
+        assert f"{name}: {value};" in html
 
 
 def test_elements_read_only_theme_roles() -> None:

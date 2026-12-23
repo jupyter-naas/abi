@@ -1,14 +1,14 @@
 id: cover
 name: Cover
-description: "Opens the deck: its title, a subtitle, a date or recipient and an optional picture."
+description: 'Opens the deck: its title, a subtitle, a date or recipient and an optional picture.'
 role: cover
 pptx_layout: Title Slide
 slots:
   title:
     kind: title
     required: true
-    capacity: 63
-    box: {x: 48, y: 184, w: 681, h: 208}
+    capacity: 41
+    box: {x: 48, y: 256, w: 681, h: 136}
     pptx: {type: ctrTitle, idx: 0}
   subtitle:
     kind: subtitle
