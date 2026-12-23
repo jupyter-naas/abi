@@ -275,21 +275,26 @@ def test_a_read_on_its_own_runs_outside_any_transaction(tmp_path) -> None:
     holds a transaction for it, not even between the read and its ``COMMIT``.
     A read inside a transaction the session must keep runs in that transaction."""
 
-    async def scenario() -> tuple[list[tuple[str, str | None]], list[int]]:
+    async def scenario() -> tuple[list[tuple[str, str | None]], int]:
         engine = await _engine(tmp_path)
         sessions = _sessions(engine, ReleasingAsyncSession)
         seen = _isolation_of_each_statement(engine)
-        checkouts: list[int] = []
-        event.listen(engine.sync_engine.pool, "checkout", lambda *_: checkouts.append(1))
+        checkouts = 0
+
+        def _count(*_: Any) -> None:
+            nonlocal checkouts
+            checkouts += 1
+
+        event.listen(engine.sync_engine.pool, "checkout", _count)
         async with sessions() as db:
             await db.execute(select(Note.id))
             await db.scalar(select(Note.body))
             list(await db.scalars(select(Note.body)))
             await db.execute(text("SELECT body FROM released_session_notes"))
             note = await db.get(Note, 1)
-            before = len(checkouts)
+            before = checkouts
             assert await db.get(Note, 1) is note  # in the identity map: no statement, no connection
-            checkouts_for_a_known_object = len(checkouts) - before
+            checkouts_for_a_known_object = checkouts - before
         async with sessions() as db:
             async with db.begin():
                 await db.execute(select(Note.id))
@@ -304,9 +309,9 @@ def test_a_read_on_its_own_runs_outside_any_transaction(tmp_path) -> None:
             await db.execute(select(Note.id))  # autoflush: in the insert's transaction
             await db.rollback()
         await engine.dispose()
-        return seen, [checkouts_for_a_known_object]
+        return seen, checkouts_for_a_known_object
 
-    seen, [checkouts_for_a_known_object] = _run(scenario)
+    seen, checkouts_for_a_known_object = _run(scenario)
     assert seen == [("SELECT", "AUTOCOMMIT")] * 5 + [
         ("SELECT", None),
         ("SELECT", None),
@@ -330,9 +335,11 @@ def test_a_read_on_its_own_never_lets_a_later_write_autocommit(tmp_path) -> None
             await db.flush()
             await db.rollback()
         async with sessions() as db:
+            loaded = await db.get(Note, 1)
             with pytest.raises(DBAPIError):
                 await db.execute(text("SELECT body FROM no_such_table"))
             in_transaction_after_a_failed_read = db.in_transaction()
+            assert "body" in loaded.__dict__  # a failed read expires nothing
             db.add(Note(id=6, body="after a failed read"))
             await db.flush()
             await db.rollback()
@@ -346,10 +353,8 @@ def test_a_read_on_its_own_never_lets_a_later_write_autocommit(tmp_path) -> None
 
 @pytest.mark.skipif(not POSTGRES_DSN, reason="NEXUS_TEST_POSTGRES_DSN is not set")
 def test_the_pre_ping_runs_outside_a_transaction_on_postgres(tmp_path) -> None:
-    """#1840: asyncpg pings a connection in a transaction of its own (``BEGIN``,
-    ``;``, ``ROLLBACK``) unless it is in autocommit. A pooled connection rests in
-    autocommit, so each checkout's pre-ping begins nothing; once checked out,
-    the connection is back to its isolation level."""
+    """#1840 (``ping_outside_a_transaction``): the pre-ping runs in autocommit, a
+    checked-out connection does not."""
 
     async def scenario() -> tuple[list[bool], list[bool]]:
         engine = await _engine(tmp_path)

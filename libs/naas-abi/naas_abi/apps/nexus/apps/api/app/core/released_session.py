@@ -92,15 +92,18 @@ def _note_statement(state: ORMExecuteState) -> None:
         session.info[_ON_ITS_OWN] = True
 
 
-def _begins_nothing(session: Session) -> bool:
-    """Whether the session has no transaction, nothing to flush, and may end the
-    one a read would begin."""
+def _keeps_nothing(session: Session) -> bool:
+    """Whether ending the session's transaction now loses or commits nothing."""
     return (
-        not session.in_transaction()
-        and not session.info.get(HOLD)
+        not session.info.get(HOLD)
         and not session.expire_on_commit
         and not (session.new or session.dirty or session.deleted)
     )
+
+
+def _begins_nothing(session: Session) -> bool:
+    """Whether the session has no transaction, and may end the one a read would begin."""
+    return not session.in_transaction() and _keeps_nothing(session)
 
 
 @event.listens_for(TrackingSession, "after_flush")
@@ -128,10 +131,8 @@ class ReleasingAsyncSession(AsyncSession):
         return (
             transaction is not None
             and transaction.origin is SessionTransactionOrigin.AUTOBEGIN
-            and not sync.info.get(HOLD)
             and not sync.in_nested_transaction()
-            and not sync.expire_on_commit
-            and not (sync.new or sync.dirty or sync.deleted)
+            and _keeps_nothing(sync)
         )
 
     async def release(self) -> None:
@@ -152,7 +153,8 @@ class ReleasingAsyncSession(AsyncSession):
             found = await read
         except Exception:
             if info.get(_ON_ITS_OWN):
-                await self.rollback()
+                # Nothing to undo in autocommit; a rollback would expire every loaded object.
+                await self.commit()
             raise
         finally:
             info.pop(_READING, None)
