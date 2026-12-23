@@ -42,10 +42,10 @@
 
 .platform-language-table :is(th, td):first-child {
   position: sticky;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 1;
   width: 260px;
-  border-right: 1px solid var(--border-hex);
+  border-inline-end: 1px solid var(--border-hex);
 }
 
 .platform-language-table :is(th, td):nth-child(2) {
@@ -55,9 +55,9 @@
 @media (min-width: 1200px) {
   .platform-language-table :is(th, td):nth-child(2) {
     position: sticky;
-    left: 260px;
+    inset-inline-start: 260px;
     z-index: 1;
-    border-right: 1px solid var(--border-hex);
+    border-inline-end: 1px solid var(--border-hex);
   }
 }
 
@@ -87,15 +87,19 @@
 
 .org-settings-users-table .platform-language-cell {
   padding: 0;
-  border-right: 1px solid var(--border-hex);
+  border-inline-end: 1px solid var(--border-hex);
 }
 
 .org-settings-users-table .platform-language-cell:last-child {
-  border-right: none;
+  border-inline-end: none;
 }
 
 .platform-language-cell[data-changed] {
   box-shadow: inset 2px 0 0 hsl(var(--primary));
+}
+
+.platform-language-cell[data-changed]:dir(rtl) {
+  box-shadow: inset -2px 0 0 hsl(var(--primary));
 }
 
 .platform-language-input {

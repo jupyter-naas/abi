@@ -70,7 +70,7 @@ function Value({ value }: { value: SiteValue }) {
       return (
         <span className="platform-general-color">
           <span className="platform-general-swatch" style={{ backgroundColor: value.color }} aria-hidden />
-          <code>{value.color}</code>
+          <code dir="ltr">{value.color}</code>
         </span>
       );
     case 'flag':
@@ -251,7 +251,7 @@ export default function PlatformGeneralPage() {
                 : t('shared')}
             </p>
             <p className="account-profile-avatar-info-hint">
-              {t.rich('identityHint', { code: (chunks) => <code>{chunks}</code> })}
+              {t.rich('identityHint', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
             </p>
           </div>
         </div>
@@ -337,7 +337,7 @@ export default function PlatformGeneralPage() {
                 <div key={row.id} className="platform-general-row">
                   <dt className="platform-general-label">
                     {t(`rows.${row.id}`)}
-                    {row.key ? <code className="platform-general-key">{row.key}</code> : null}
+                    {row.key ? <code dir="ltr" className="platform-general-key">{row.key}</code> : null}
                   </dt>
                   <dd className="platform-general-value">
                     <Value value={row.value} />

@@ -39,7 +39,7 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
             {drive.location.map((part) => (
               <span key={part.label} className="platform-drives-location-part">
                 <span className="platform-users-muted">{part.label}</span>{' '}
-                <code className="platform-users-mono">{part.value}</code>
+                <code dir="ltr" className="platform-users-mono">{part.value}</code>
               </span>
             ))}
           </span>
@@ -150,7 +150,7 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
         </div>
 
         <p className="org-settings-footnote">
-          {t.rich('footnote', { code: (chunks) => <code>{chunks}</code> })}
+          {t.rich('footnote', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
         </p>
       </div>
     </div>

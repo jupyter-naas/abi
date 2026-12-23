@@ -294,7 +294,7 @@ export function PlatformOrganizations({
   const [sortKey, setSortKey] = useState<OrganizationColumnId>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filters, setFilters] = useState<Partial<Record<OrganizationColumnId, ColumnFilterState>>>({});
-  const [openFilter, setOpenFilter] = useState<{ id: OrganizationColumnId; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<{ id: OrganizationColumnId; left: number; top: number; right: number } | null>(
     null
   );
 
@@ -494,7 +494,7 @@ export function PlatformOrganizations({
                                 return;
                               }
                               const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                             }}
                           >
                             <Filter size={11} />
@@ -506,7 +506,7 @@ export function PlatformOrganizations({
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={filters[column.id]}
                             onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                             onClear={() =>

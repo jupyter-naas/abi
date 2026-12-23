@@ -17,6 +17,12 @@
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 
+/* A raw value reads left to right (dir="ltr"), lined up with its column's start in both directions. */
+.platform-table-page .org-settings-users-table td[dir] {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 .platform-table-page .org-settings-users-table th {
   white-space: nowrap;
   text-transform: none;
@@ -39,7 +45,7 @@
 
 /* Dashboard: tables by section, schema opens under the clicked row. */
 .platform-dashboard-number {
-  text-align: right !important;
+  text-align: end !important;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -89,7 +95,8 @@
 }
 
 .platform-dashboard-schema > td {
-  padding: var(--space-3) var(--space-4) var(--space-4) var(--space-8);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  padding-inline-start: var(--space-8);
   background-color: var(--surface-subtle-hex);
 }
 
@@ -153,7 +160,7 @@
 .platform-table-page .platform-row-table th.platform-row-field {
   width: 1%;
   padding: 8px 12px;
-  border-right: 1px solid var(--border-hex);
+  border-inline-end: 1px solid var(--border-hex);
   border-bottom: 1px solid var(--border-hex);
   background-color: var(--surface-subtle-hex);
   vertical-align: top;
@@ -161,7 +168,7 @@
 }
 
 .platform-row-field .platform-schema-tag {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   text-transform: none;
 }
 

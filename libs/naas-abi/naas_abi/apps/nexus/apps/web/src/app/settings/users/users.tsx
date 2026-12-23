@@ -130,7 +130,7 @@ function DeletionSummary({ deletion }: { deletion: Deletion }) {
               user: goes.iam_user,
               attachments: goes.attachments,
               groups: goes.groups,
-              code: (chunks) => <code>{chunks}</code>,
+              code: (chunks) => <code dir="ltr">{chunks}</code>,
             })}
           </li>
         )}
@@ -534,7 +534,7 @@ export function PlatformUsers({
   const [filters, setFilters] = useState<Partial<Record<ColumnId, ColumnFilterState>>>({});
   const [sortKey, setSortKey] = useState<ColumnId>('user');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number } | null>(null);
+  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number; right: number } | null>(null);
 
   const [pageNotice, setPageNotice] = useState<string | null>(null);
   const reload = useCallback((notice?: string | null) => {
@@ -728,7 +728,7 @@ export function PlatformUsers({
                                 return;
                               }
                               const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                             }}
                           >
                             <Filter size={11} />
@@ -740,7 +740,7 @@ export function PlatformUsers({
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={filters[column.id]}
                             onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                             onClear={() =>

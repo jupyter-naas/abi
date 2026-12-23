@@ -102,7 +102,7 @@ export default function NexusTablesPage() {
     openTable,
     setOpenTable,
   } = useTablesView();
-  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number; right: number } | null>(
     null
   );
 
@@ -354,7 +354,7 @@ export default function NexusTablesPage() {
                                 return;
                               }
                               const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                             }}
                           >
                             <Filter size={11} />
@@ -366,7 +366,7 @@ export default function NexusTablesPage() {
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={columnFilters[column.id]}
                             onChange={(next) =>
                               setColumnFilters((current) => ({ ...current, [column.id]: next }))
