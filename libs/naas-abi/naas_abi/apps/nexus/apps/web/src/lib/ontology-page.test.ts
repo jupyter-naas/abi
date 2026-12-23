@@ -241,7 +241,7 @@ describe('the ontology detail', () => {
     ]);
   });
 
-  it('reads its tab off the route: Overview, Network, Terms or Details', () => {
+  it('reads its tab off the route: Overview, Network, Terms, Details or History', () => {
     const base = `browser=dictionary&dashboardFile=${encodeURIComponent(people.path)}`;
     expect(ontologyDetailTab(`${base}&view=overview`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=hierarchy`)).toBe('overview');
@@ -251,6 +251,7 @@ describe('the ontology detail', () => {
     expect(ontologyDetailTab(`${base}&view=classes&term=x&termType=entity`)).toBe('types');
     expect(ontologyDetailTab(`${base}&view=term&term=x&termType=entity`)).toBe('overview');
     expect(ontologyDetailTab(`${base}&view=details`)).toBe('details');
+    expect(ontologyDetailTab(`${base}&view=history`)).toBe('history');
     // A type view without a term (the sidebar's type picker) lists the types.
     expect(ontologyDetailTab(`${base}&view=classes`)).toBe('types');
   });
@@ -272,6 +273,10 @@ describe('the ontology detail', () => {
     expect(types.get('dashboardFile')).toBe(people.path);
     expect(types.getAll('termFilter')).toEqual(['entity']);
     expect(ontologyTabRoute(base, 'overview').get('view')).toBe('overview');
+    const history = ontologyTabRoute(`${base}&term=${encodeURIComponent(person.id)}&termType=entity&view=term`, 'history');
+    expect(history.get('view')).toBe('history');
+    expect(history.has('term')).toBe(false);
+    expect(history.get('dashboardFile')).toBe(people.path);
   });
 
   it('a KPI figure opens Terms filtered to its kind, even when that kind is already picked', () => {

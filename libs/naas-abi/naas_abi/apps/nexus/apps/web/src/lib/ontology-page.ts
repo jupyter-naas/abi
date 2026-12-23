@@ -394,17 +394,18 @@ export function ontologyMetadataCoverage(figures: OntologyKindFigure[]): Ontolog
   }));
 }
 
-export type OntologyTab = 'overview' | 'types' | 'terms' | 'details';
+export type OntologyTab = 'overview' | 'types' | 'terms' | 'details' | 'history';
 
 /**
  * The open ontology's tab: Overview by default; Network (`view=types` or `view=network`);
- * Terms (`view=terms`, Gallery and Table); Details (the ontology's own facts).
- * A term is a different page (`view=term`), not a tab.
+ * Terms (`view=terms`, Gallery and Table); Details (the ontology's own facts); History
+ * (`view=history`, a workspace ontology's versions, #2200). A term is a different page (`view=term`), not a tab.
  */
 export function ontologyDetailTab(query: string): OntologyTab {
   const params = new URLSearchParams(query);
   const view = params.get('view') || 'overview';
   if (view === 'details') return 'details';
+  if (view === 'history') return 'history';
   if (view === 'terms') return 'terms';
   if (view === 'types' || view === 'network' || kindForView(view)) return 'types';
   return 'overview';
@@ -413,11 +414,11 @@ export function ontologyDetailTab(query: string): OntologyTab {
 /** A tab of the open ontology: the ontology stays open, and the sidebar's filters too. */
 export function ontologyTabRoute(query: string, tab: OntologyTab): URLSearchParams {
   const params = new URLSearchParams(query);
-  if (tab === 'details') {
+  if (tab === 'details' || tab === 'history') {
     params.delete('term');
     params.delete('termType');
     params.delete('from');
-    params.set('view', 'details');
+    params.set('view', tab);
     return params;
   }
   params.set('view', tab);

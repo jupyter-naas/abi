@@ -16,6 +16,7 @@ import { Notice } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
 import { getApiUrl } from '@/lib/config';
 import { termLocalName } from '@/lib/ontology-create';
+import { forgetVersion } from '@/lib/ontology-edit';
 import { ontologyApiQuery } from '@/lib/ontology-query';
 import { authFetch } from '@/stores/auth';
 
@@ -57,6 +58,8 @@ export function NewTermDialog({
         const payload = await res.json().catch(() => ({}));
         throw new Error(typeof payload?.detail === 'string' ? payload.detail : t('failedStatus', { kind, status: res.status }));
       }
+      // Its answer names no version (#2200): the next change names none.
+      forgetVersion(ontology);
       toast.success(t('added', { kind }), t('addedName', { name: name.trim() }));
       onCreated();
     } catch (err) {

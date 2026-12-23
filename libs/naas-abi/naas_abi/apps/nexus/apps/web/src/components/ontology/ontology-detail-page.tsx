@@ -34,10 +34,12 @@ import {
   type OntologyTab,
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
+import { listVersions, type OntologyVersion } from '@/lib/ontology-history';
 import { CreatedOntologyActions } from './created-ontology-actions';
 import { OntologyDetails } from './ontology-details';
 import { OntologySaveButton, useOntologyEditor } from './ontology-editor';
 import { OntologyHierarchyQuality } from './ontology-hierarchy-quality';
+import { OntologyHistory } from './ontology-history';
 import { OntologyIconPicker } from './ontology-icon-picker';
 import { OntologyMetadataCoverage } from './ontology-metadata-coverage';
 import { OntologyTermsDatabase } from './ontology-terms-database';
@@ -46,6 +48,8 @@ import './ontology-dashboard.css';
 import './ontology-page.css';
 
 const TAB_IDS: readonly OntologyTab[] = ['overview', 'types', 'terms', 'details'];
+// A workspace ontology keeps its versions (#2200): one more tab.
+const VERSIONED_TAB_IDS: readonly OntologyTab[] = [...TAB_IDS, 'history'];
 
 function OntologyDetailChrome({
   tab,
@@ -54,6 +58,7 @@ function OntologyDetailChrome({
   back,
   heading,
   showTabs = true,
+  versioned = false,
 }: {
   tab: OntologyTab;
   query: string;
@@ -62,9 +67,11 @@ function OntologyDetailChrome({
   /** The ontology's heading, above the tabs on every tab. */
   heading?: ReactNode;
   showTabs?: boolean;
+  /** The ontology has a History tab. */
+  versioned?: boolean;
 }) {
   const t = useTranslations('ontology.detail');
-  const tabs: TabItem<OntologyTab>[] = TAB_IDS.map((id) => ({ id, label: t(`tabs.${id}`) }));
+  const tabs: TabItem<OntologyTab>[] = (versioned ? VERSIONED_TAB_IDS : TAB_IDS).map((id) => ({ id, label: t(`tabs.${id}`) }));
   return (
     <div className="ontology-detail-chrome">
       <div className="ontology-detail-toolbar">
@@ -114,7 +121,9 @@ export function OntologyDetailPage({
   const router = useRouter();
   const query = useSearchParams()?.toString() || '';
   const params = new URLSearchParams(query);
-  const tab = ontologyDetailTab(query);
+  const versioned = isCreatedOntology(meta);
+  const asked = ontologyDetailTab(query);
+  const tab: OntologyTab = asked === 'history' && !versioned ? 'overview' : asked;
   const navigate = (next: URLSearchParams) => router.push(`?${next}`, { scroll: false });
   const back = () => navigate(dashboardRoute(query));
   // Fetch the graph's code once the tab in view has painted, so Network opens without waiting for it.
@@ -133,6 +142,19 @@ export function OntologyDetailPage({
     label: tile?.name || '',
     description: tile?.description,
   });
+  // The latest version: who changed the ontology last, and the version the next save names.
+  const [latest, setLatest] = useState<OntologyVersion | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
+  const versionedPath = versioned && tile ? tile.path : null;
+  useEffect(() => {
+    setLatest(null);
+    if (!versionedPath) return;
+    const controller = new AbortController();
+    listVersions(versionedPath, { limit: 1 }, controller.signal)
+      .then((page) => { if (!controller.signal.aborted) setLatest(page.items[0] ?? null); })
+      .catch(() => { /* The Details tab shows no last change; the History tab says why. */ });
+    return () => controller.abort();
+  }, [versionedPath, tab, historyKey]);
   const kinds = dictionaryFilters(query);
   const dashboardType = params.get('dashboardType');
   const typed = termsKind(query);
@@ -276,13 +298,25 @@ export function OntologyDetailPage({
         onOpen={(item) => openTerm(item.term)}
       />
     );
+  } else if (tab === 'history') {
+    panel = (
+      <OntologyHistory
+        path={tile.path}
+        name={tile.name}
+        editable={Boolean(meta?.editable)}
+        onRestored={() => {
+          setHistoryKey((value) => value + 1);
+          onReload();
+        }}
+      />
+    );
   } else {
-    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} editor={editor} onDeleted={back} />;
+    panel = <OntologyDetails tile={tile} record={record} meta={meta} ontologies={ontologies} editor={editor} latest={latest} onDeleted={back} />;
   }
 
   return (
     <div className="ontology-page ontology-page--detail">
-      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} heading={ontologyTitle} />
+      <OntologyDetailChrome tab={tab} query={query} navigate={navigate} back={back} heading={ontologyTitle} versioned={versioned} />
       <main className="ontology-page-body ontology-page-body--detail" aria-label={t('section', { name: tile.name })}>
         {panel}
       </main>
