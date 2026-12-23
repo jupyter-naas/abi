@@ -80,6 +80,17 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('is named in English beside its translation, so a language one does not read can be left', async () => {
+    mounted = await mount(LanguageCard, { pseudoEnabled: false }, { locale: 'fr' });
+    expect(mounted.host.querySelector('span[lang="en"]')?.textContent).toBe('Language');
+    // The choices are not translated: English reads English in every language.
+    expect(options()).toContainEqual(['en', 'English']);
+    await mounted.unmount();
+
+    mounted = await mount(LanguageCard, { pseudoEnabled: false });
+    expect(mounted.host.querySelector('span[lang="en"]')).toBeNull();
+  });
+
   it('writes each language in its own script', async () => {
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
     expect(options().slice(1)).toEqual(CATALOG_LANGUAGES.map(({ code, name }) => [code, name]));
