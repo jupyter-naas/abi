@@ -251,3 +251,14 @@ describe('middleware hands the page’s path to the language of the request (#21
     expect(forwarded(middleware(request))).toBe('/workspace/ws-1/home');
   });
 });
+
+describe('middleware: a bare /graph opens its page as an HTTP redirect (#2231)', () => {
+  const location = (path: string) =>
+    middleware(requestFor(path, { 'nexus-auth-flag': 'true' })).headers.get('location');
+
+  // The paths it matches are graph/redirect.test.ts's: here, that the middleware answers them.
+  it('redirects /graph and leaves the graph pages alone', () => {
+    expect(location('/workspace/ws-1/graph?view=create-graph')).toBe('https://nexus.example.com/workspace/ws-1/graph/create-graph');
+    expect(location('/workspace/ws-1/graph/explorer?view=instances')).toBeNull();
+  });
+});

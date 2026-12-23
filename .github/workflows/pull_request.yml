@@ -65,6 +65,14 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
         run: make test-agent-memory-core
+      - name: Nexus request sessions hold no transaction while they wait, on PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+        run: |
+          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
+            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/released_session_test.py
 
   # The CLI's own suite, which includes the reference-completeness test: every
   # command and option has a row in https://docs.naas.ai/user-guide/reference/cli.

@@ -121,6 +121,25 @@
 
 <!-- version list -->
 
+## v8.28.1 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: No client router navigation on Graph and Ontology arrival
+  ([`f41330a`](https://github.com/jupyter-naas/abi/commit/f41330a550ea975ba6da7e62ef40b31ddced68a4))
+
+- **nexus**: Released reads and pre-pings hold no transaction on PostgreSQL
+  ([`05515b2`](https://github.com/jupyter-naas/abi/commit/05515b2a8435870e35a142bade912837391a6543))
+
+### Refactoring
+
+- **nexus**: One rule for a transaction with nothing to keep; a failed read expires nothing
+  ([`2fee32f`](https://github.com/jupyter-naas/abi/commit/2fee32f802bfc23f7485d7baf394369e3dae2fcf))
+
+- **nexus**: Simplify the /graph redirect and the Ontology URL write
+  ([`de098db`](https://github.com/jupyter-naas/abi/commit/de098db56f4cd53c1de03815a90441b16931f8dd))
+
+
 ## v8.28.0 (2026-12-23)
 
 ### Bug Fixes
