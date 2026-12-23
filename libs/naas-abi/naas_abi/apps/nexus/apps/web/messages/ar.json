@@ -398,7 +398,7 @@
         }
       },
       "code": {
-        "description": "المستودعات وبيئات التطوير والمراجعات",
+        "description": "المستودعات ومساحات البرمجة والمراجعات",
         "allRepositories": "كل المستودعات",
         "newRepository": "مستودع جديد",
         "search": "البحث في المستودعات…",
@@ -7127,7 +7127,7 @@
           "redis-commander": "متصفّح المفاتيح والقيم في Redis",
           "streamlit": "تطبيق Streamlit الخاص بـ ABI",
           "forgejo": "مستودعات Git",
-          "coder": "بيئات تطوير سحابية",
+          "coder": "مساحات برمجة سحابية",
           "yasgui": "محرّر استعلامات SPARQL"
         },
         "platformServices": {
