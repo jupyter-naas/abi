@@ -251,3 +251,26 @@ describe('middleware hands the page’s path to the language of the request (#21
     expect(forwarded(middleware(request))).toBe('/workspace/ws-1/home');
   });
 });
+
+describe('middleware: a bare /graph opens its page as an HTTP redirect (#2231)', () => {
+  const location = (path: string) =>
+    middleware(requestFor(path, { 'nexus-auth-flag': 'true' })).headers.get('location');
+
+  it('sends /graph to the explorer, or to the creation page its view names', () => {
+    for (const mode of ['production', 'development']) {
+      process.env.NODE_ENV = mode;
+      expect(location('/workspace/ws-1/graph')).toBe('https://nexus.example.com/workspace/ws-1/graph/explorer');
+      expect(location('/workspace/ws-1/graph/')).toBe('https://nexus.example.com/workspace/ws-1/graph/explorer');
+      expect(location('/workspace/ws-1/graph?view=create-graph')).toBe('https://nexus.example.com/workspace/ws-1/graph/create-graph');
+      expect(location('/workspace/ws-1/graph?view=create-individual')).toBe('https://nexus.example.com/workspace/ws-1/graph/create-individual');
+      expect(location('/org/acme/workspace/ws-1/graph')).toBe('https://nexus.example.com/org/acme/workspace/ws-1/graph/explorer');
+    }
+  });
+
+  it('leaves the graph pages themselves alone', () => {
+    process.env.NODE_ENV = 'production';
+    expect(location('/workspace/ws-1/graph/explorer')).toBeNull();
+    expect(location('/workspace/ws-1/graph/explorer?view=instances')).toBeNull();
+    expect(location('/workspace/ws-1/graphs')).toBeNull();
+  });
+});

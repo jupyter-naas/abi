@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isPlatformSettingsPath, platformSettingsRedirect } from './app/settings/lib/redirects';
 import { orgSettingsRedirect } from './app/organizations/[orgId]/settings/lib/redirects';
+import { graphHomeRedirect } from './app/workspace/[workspaceId]/graph/redirect';
 import { VIEW_FLAG_COOKIE, parseViewFlag } from './lib/view-flag';
 import { LAST_WORKSPACE_COOKIE, PATHNAME_HEADER } from './i18n/config';
 import { WEB_PASS_COOKIE } from './lib/web-pass';
@@ -107,6 +108,11 @@ function route(request: NextRequest, forwarded: { headers: Headers }) {
     const url = new URL(users, request.url);
     url.search = request.nextUrl.search;
     return NextResponse.redirect(url);
+  }
+  // A bare `/graph` opens the explorer as an HTTP redirect, not a client one while the page hydrates (#2231).
+  const graphHome = graphHomeRedirect(pathname, request.nextUrl.search);
+  if (graphHome) {
+    return NextResponse.redirect(new URL(graphHome, request.url));
   }
 
   if (pathname.match(orgAuthRegex)) {
