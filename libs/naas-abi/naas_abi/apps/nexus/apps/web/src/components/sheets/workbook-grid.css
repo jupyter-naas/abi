@@ -13,7 +13,7 @@
 .sheets-grid-viewport { flex: 1; min-height: 0; overflow: auto; outline: none; position: relative; }
 .sheets-grid-canvas { position: relative; }
 .sheets-grid-cell, .sheets-grid-row, .sheets-grid-column, .sheets-grid-corner { position: absolute; border-inline-end: 1px solid var(--border-hex); border-bottom: 1px solid var(--border-hex); box-sizing: border-box; }
-.sheets-grid-cell { padding: 4px 7px; white-space: nowrap; overflow: hidden; cursor: cell; user-select: none; }
+.sheets-grid-cell { padding: 4px 7px; white-space: nowrap; overflow: hidden; cursor: cell; user-select: none; unicode-bidi: plaintext; }
 .sheets-grid-cell.is-selected { background: color-mix(in srgb, var(--grid-accent) 10%, transparent); }
 .sheets-grid-cell.is-active { outline: 2px solid var(--grid-accent); outline-offset: -2px; z-index: 2; }
 .sheets-grid-cell.is-number { text-align: end; font-variant-numeric: tabular-nums; }

@@ -22,7 +22,7 @@
   {
     "file": "src/components/database-view/views.tsx",
     "text": "right",
-    "reason": "The column filter's anchor is its header's rectangle in screen coordinates (left, top and right); the popover picks the edge from the direction."
+    "reason": "The right edge of the same header rectangle as `left`."
   },
   {
     "file": "src/components/sheets/workbook-grid.tsx",

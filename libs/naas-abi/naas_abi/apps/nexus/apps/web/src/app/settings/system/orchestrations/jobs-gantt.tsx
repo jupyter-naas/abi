@@ -58,7 +58,7 @@ export function RunsFrameBar({
         onChange={onKind}
         items={TYPE_FILTERS.map((f) => ({ id: f.value, label: text(f.label) }))}
       />
-      {/* The frame moves along the timeline, which keeps time left to right (#2241, D4): so do its controls. */}
+      {/* The frame moves along the timeline: its controls read left to right like it. */}
       <span className="orch-frame-controls" dir="ltr">
         <Tabs
           variant="segmented"

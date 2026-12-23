@@ -252,7 +252,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       <input ref={formulaBar} aria-label={t('cellValue')} dir="auto" value={draft} disabled={disabled} onFocus={() => { cancelBlur.current = false; clearPoint(); setEditSource('bar'); setEditing(true); }} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} placeholder={t('cellPlaceholder')} />
     </div>
     </>}
-    {/* The sheet is content (#2241, D5): its columns run A, B, C left to right in every interface, placed in pixels; each cell's text follows its own direction. */}
+    {/* The sheet is content (#2241, D5): its columns run A to Z left to right; each cell's text takes its own direction (CSS). */}
     <div ref={viewport} className="sheets-grid-viewport" dir="ltr" role="grid" aria-label={model.sheets[index].name} aria-rowcount={rows + 1} aria-colcount={cols + 1} aria-activedescendant={`sheet-cell-${active.row}-${active.col}`} tabIndex={0}
       onScroll={e => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       onCopy={e => { if (editing || e.target !== viewport.current) return; e.preventDefault(); e.clipboardData.setData('text/plain', copyRange(model, index, active, end)); }}
@@ -283,7 +283,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
             const formula = typeof value === 'string' && value.startsWith('=');
             const shown = formula && !showFormulas ? displayModel.sheets[index]?.rows[r]?.[c] ?? value : value;
             const current = r === active.row && c === active.col;
-            return <div role="gridcell" dir="auto" aria-colindex={c + 2} aria-selected={inRange(r, c)} aria-label={`${columnLabel(c)}${r + 1}: ${shown}`} id={`sheet-cell-${r}-${c}`} key={c}
+            return <div role="gridcell" aria-colindex={c + 2} aria-selected={inRange(r, c)} aria-label={`${columnLabel(c)}${r + 1}: ${shown}`} id={`sheet-cell-${r}-${c}`} key={c}
               className={`sheets-grid-cell ${inRange(r, c) ? 'is-selected' : ''} ${current ? 'is-active' : ''} ${pointed?.row === r && pointed?.col === c ? 'is-reference' : ''} ${typeof shown === 'number' ? 'is-number' : ''} ${shown === '#ERR' ? 'is-error' : ''}`}
               style={{ left: gutter + horizontal.offset(c), top: rowHeight + vertical.offset(r), width: horizontal.size(c), height: vertical.size(r) }} title={formula ? value : undefined}
               onPointerDown={e => { if (e.target instanceof HTMLInputElement) return; if (editing && draft.startsWith('=')) { e.preventDefault(); pickCell({ row: r, col: c }); return; } if (editing && current) return; e.preventDefault(); select({ row: r, col: c }, e.shiftKey); dragging.current = true; viewport.current?.focus(); }}

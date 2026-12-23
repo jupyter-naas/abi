@@ -433,9 +433,10 @@ export default function AppEditorPage() {
     const container = splitRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    // The code panel is at the start of the line: its right edge right to left.
+    const rtl = isRtlElement(container);
     const move = (e: PointerEvent) => {
-      // The code panel is at the start of the line: its edge is the pointer's distance from the right right to left.
-      const fromStart = isRtlElement(container) ? rect.right - e.clientX : e.clientX - rect.left;
+      const fromStart = rtl ? rect.right - e.clientX : e.clientX - rect.left;
       const pct = (fromStart / rect.width) * 100;
       setCodeWidth(Math.min(75, Math.max(25, pct)));
     };

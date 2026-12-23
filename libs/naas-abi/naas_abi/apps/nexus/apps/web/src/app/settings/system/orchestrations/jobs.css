@@ -1248,8 +1248,7 @@ button.jobs-strip-cell:hover {
 .orch-gantt-row .orch-gantt-track {
   height: auto;
   min-height: 27px;
-  border-inline-end: 1px solid var(--border-hex);
-  border-inline-start: 1px solid var(--border-hex);
+  border-inline: 1px solid var(--border-hex);
 }
 
 .orch-gantt-row .orch-gantt-bar,

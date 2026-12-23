@@ -90,13 +90,13 @@ export function Popover({
       setPosition(null);
       return;
     }
+    // Screen coordinates: the trigger's end is its left edge right to left.
+    const atRight = (align === 'end') !== isRtlElement(ref.current);
     const place = () => {
       const rect = ref.current?.getBoundingClientRect();
       if (!rect) return;
       const margin = 8;
       const panelWidth = panelRef.current?.offsetWidth ?? 0;
-      // Screen coordinates: the trigger's end is its left edge right to left.
-      const atRight = (align === 'end') !== isRtlElement(ref.current);
       const preferred = atRight ? rect.right - panelWidth : rect.left;
       const left = Math.max(margin, Math.min(preferred, window.innerWidth - panelWidth - margin));
       setPosition({ position: 'fixed', top: rect.bottom + 4, left });
