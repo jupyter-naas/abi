@@ -162,7 +162,11 @@ def test_elements_read_only_theme_roles() -> None:
     for size in re.findall(r"font-size:\s*([^;]+);", css):
         assert size.strip().startswith(("var(--slide-size-", "var(--el-size-")), size
     for colour in re.findall(r"(?<![-\w])(?:color|background):\s*([^;]+);", css):
-        assert colour.strip().startswith(("var(--slide-", "none")), colour
+        # --el-on-scrim is one of two theme roles, ink or background, picked by the
+        # render for the dark scrim of a full-bleed picture.
+        assert colour.strip().startswith(
+            ("var(--slide-", "var(--el-on-scrim)", "none")
+        ), colour
 
 
 def test_every_shape_is_square() -> None:
@@ -201,3 +205,41 @@ def test_a_picture_cover_sets_its_text_on_the_scrim() -> None:
     assert section.index('data-chrome="scrim"') < section.index('data-slot="title"')
     assert section.count("slot--inverse") == 2
     assert "chrome-footer--inverse" in section
+
+
+def test_the_scrim_is_dark_on_a_dark_theme_too() -> None:
+    """On the contrast theme (light ink on a dark background) the scrim takes the
+    background, the text the ink, and the logo is the dark one."""
+    deck = {
+        "version": 1,
+        "theme": "contrast",
+        "slides": [
+            {
+                "id": "s1",
+                "layout": "cover-image",
+                "slots": {
+                    "title": "Platform review",
+                    "picture": {"src": "data:image/png;base64,AAAA", "alt": "Hills"},
+                },
+            }
+        ],
+    }
+    theme = as_theme("contrast").model_copy(
+        update={
+            "logos": Logos(
+                light="data:image/png;base64,TElHSFQ=",
+                dark="data:image/png;base64,REFSSw==",
+            )
+        }
+    )
+    (section,) = _sections(render_deck_html(deck, theme))
+    assert (
+        "--el-scrim-tone:var(--slide-background);--el-on-scrim:var(--slide-ink)"
+        in section
+    )
+    assert "REFSSw==" in section and "TElHSFQ=" not in section
+    (default,) = _sections(render_deck_html({**deck, "theme": "default"}, "default"))
+    assert (
+        "--el-scrim-tone:var(--slide-ink);--el-on-scrim:var(--slide-background)"
+        in default
+    )

@@ -114,13 +114,15 @@ def box_style(box: Box) -> str:
 
 # --- the scrim of a full-bleed picture (cover-image) -------------------------------------
 #
-# A picture covering the slide carries its text in the theme's background colour, on a
-# scrim of the theme's ink: a vertical gradient, opaque at SCRIM_TEXT_TOP and below (the
-# text zone, from the bottom of the slide), fading to SCRIM_TOP_RATIO of that opacity at
-# the top, where the logo sits. Its opacity is the least that keeps the text readable on
-# the worst picture, pure white or pure black: TEXT_CONTRAST (4.5:1) for the subtitle,
-# the date and the footer, LARGE_TEXT_CONTRAST (3:1) for the display title. The PPTX
-# (#2208) draws the same rectangle with a gradient fill of the ink, at the same stops.
+# A picture covering the slide carries its text on a scrim that is always dark: the
+# darker of the theme's ink and background, the text in the lighter of the two
+# (``scrim_roles``), and the dark logo. The scrim is a vertical gradient, opaque at
+# SCRIM_TEXT_TOP and below (the text zone, from the bottom of the slide), fading to
+# SCRIM_TOP_RATIO of that opacity at the top, where the logo sits. Its opacity is the
+# least that keeps the text readable over the worst picture, pure white (a black one
+# only helps a light text): TEXT_CONTRAST (4.5:1) for the subtitle, the date and the
+# footer, LARGE_TEXT_CONTRAST (3:1) for the display title. The PPTX (#2208) draws the
+# same rectangle with a gradient fill of the scrim's role, at the same stops.
 
 SCRIM = Box(x=0, y=0, w=CANVAS_WIDTH, h=720)
 # Where the full opacity starts, from the top of the slide: above the title's box.
@@ -136,16 +138,36 @@ def _composite(ink: str, picture: str, alpha: float) -> str:
     return mix(picture, ink, alpha)
 
 
+def scrim_roles(theme: Any) -> tuple[str, str]:
+    """The scrim's role and the text's, as custom property names: the darker of the
+    ink and the background for the scrim, the lighter for the text."""
+    from naas_abi.apps.nexus.slides.theme import css_variables
+    from naas_abi.apps.nexus.slides.theme.color import luminance
+
+    roles = css_variables(theme)
+    ink, background = "--slide-ink", "--slide-background"
+    if luminance(roles[ink]) <= luminance(roles[background]):
+        return ink, background
+    return background, ink
+
+
+def scrim_colours(theme: Any) -> tuple[str, str]:
+    """The scrim's colour and the text's, as the theme resolves them."""
+    from naas_abi.apps.nexus.slides.theme import css_variables
+
+    roles = css_variables(theme)
+    scrim, text = scrim_roles(theme)
+    return roles[scrim], roles[text]
+
+
 def scrim_contrast(theme: Any, alpha: float) -> float:
     """The text's worst contrast on the scrim at ``alpha``, over a white or a black
     picture."""
-    from naas_abi.apps.nexus.slides.theme import css_variables
     from naas_abi.apps.nexus.slides.theme.color import contrast_ratio
 
-    roles = css_variables(theme)
-    ink, text = roles["--slide-ink"], roles["--slide-background"]
+    scrim, text = scrim_colours(theme)
     return min(
-        contrast_ratio(text, _composite(ink, picture, alpha))
+        contrast_ratio(text, _composite(scrim, picture, alpha))
         for picture in ("#ffffff", "#000000")
     )
 

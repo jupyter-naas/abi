@@ -259,15 +259,18 @@ def test_display_titles_hold_two_lines() -> None:
 
 @pytest.mark.parametrize("theme_id", BUILTIN_THEMES)
 def test_text_on_a_picture_reads_on_any_picture(theme_id: str) -> None:
-    """cover-image: the text sits where the scrim is opaque, and there it reads at
+    """cover-image: the scrim is always dark (the darker of ink and background), the
+    text the lighter; the text sits where the scrim is opaque, and there it reads at
     4.5:1 (3:1 for the display title) on a white and on a black picture."""
     from naas_abi.apps.nexus.slides.chrome import (
         FOOTER,
         SCRIM_TEXT_TOP,
         scrim_alpha,
+        scrim_colours,
         scrim_contrast,
         scrim_stops,
     )
+    from naas_abi.apps.nexus.slides.theme.color import luminance
     from naas_abi.apps.nexus.slides.themes import as_theme
 
     theme = as_theme(theme_id)
@@ -276,6 +279,8 @@ def test_text_on_a_picture_reads_on_any_picture(theme_id: str) -> None:
     for name in ("title", "subtitle", "date"):
         assert spec.slots[name].box.y >= SCRIM_TEXT_TOP, name  # type: ignore[union-attr]
     assert FOOTER.y >= SCRIM_TEXT_TOP
+    scrim, text = scrim_colours(theme)
+    assert luminance(scrim) < luminance(text)
     alpha = scrim_alpha(theme)
     assert scrim_contrast(theme, alpha) >= 4.5
     assert scrim_alpha(theme, 3.0) <= alpha

@@ -26,13 +26,14 @@
 .chrome-number { position: absolute; }
 .el-logo { width: 100%; height: 100%; }
 .el-logo img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; object-position: left center; }
-/* The ink scrim over a full-bleed picture: opaque from the text zone down, fading
-   toward the top. Its opacity (--el-scrim) is computed from the theme (chrome.py). */
+/* The dark scrim over a full-bleed picture: opaque from the text zone down, fading
+   toward the top. Its role (--el-scrim-tone: the darker of ink and background) and
+   its opacity (--el-scrim) come from the theme (chrome.py). */
 .chrome-scrim {
   position: absolute; pointer-events: none;
   background-image: linear-gradient(to bottom,
-    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * var(--el-scrim-top) * 100%), transparent) 0%,
-    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * 100%), transparent) var(--el-scrim-from),
-    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * 100%), transparent) 100%);
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * var(--el-scrim-top) * 100%), transparent) 0%,
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * 100%), transparent) var(--el-scrim-from),
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * 100%), transparent) 100%);
 }
-.chrome-footer--inverse { color: var(--slide-background); }
+.chrome-footer--inverse { color: var(--el-on-scrim); }

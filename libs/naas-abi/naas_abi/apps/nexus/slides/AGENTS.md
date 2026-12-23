@@ -73,7 +73,7 @@ A workflow's steps, a graph's boxes, experiences (`items`) and an organization c
 
 ## A cover on a picture
 
-`cover-image` (`backdrop: true` in its spec) covers the slide with its picture, then the chrome's ink scrim (`chrome.SCRIM`: opaque from y = 360 down, fading toward the top; its opacity `scrim_alpha(theme)` is the least that keeps the text at 4.5:1 on a white or a black picture), then its text in the background colour (`tone="inverse"`) and the logo for the ink's darkness. `pictures.py` draws the gallery's own pictures (a landscape, a light and busy one).
+`cover-image` (`backdrop: true` in its spec) covers the slide with its picture, then the chrome's scrim, always dark (`chrome.SCRIM`, `scrim_roles`: the darker of ink and background; opaque from y = 360 down, fading toward the top; its opacity `scrim_alpha(theme)` is the least that keeps the text at 4.5:1 over a white picture), then its text in the lighter of the two (`tone="inverse"`) and the dark logo. `pictures.py` draws the gallery's own pictures (a landscape, a light and busy one).
 
 ## Tab bar and section numbers
 

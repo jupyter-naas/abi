@@ -40,5 +40,6 @@ html, body { margin: 0; padding: 0; background: var(--slide-surface); }
   .slide { break-after: page; }
   .slide:last-child { break-after: auto; }
 }
-/* Text set on a picture, over the ink scrim: in the background colour. */
-.slide .slot--inverse, .slide .slot--inverse * { color: var(--slide-background); }
+/* Text set on a picture, over the dark scrim: in the lighter of ink and background
+   (--el-on-scrim, set on the slide from the theme). */
+.slide .slot--inverse, .slide .slot--inverse * { color: var(--el-on-scrim); }

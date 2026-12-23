@@ -65,17 +65,18 @@ layouts are drawn, rendered and measured, and what a new deck starts from.
 ### D2a: a second cover, on a picture
 
 - `cover-image` (role `cover`, PowerPoint "Title Slide Picture") lays a picture over the whole
-  slide, the master's ink scrim over it, then the title (display size, two lines), the subtitle and
-  the date in the background colour. Its spec says `backdrop: true`; the cover rule ("exactly one
+  slide, the master's scrim over it, then the title (display size, two lines), the subtitle and
+  the date. The scrim is always dark: the darker of the theme's ink and background, the text in
+  the lighter of the two, the logo the dark one (`logos.dark`, falling back to the light one). Its spec says `backdrop: true`; the cover rule ("exactly one
   cover, first") reads the role and accepts either cover, with no new rule.
-- The scrim (`chrome.SCRIM`, `scrim_alpha`, `scrim_stops`) is a vertical gradient of the theme's
-  ink, opaque from y = 360 down (the text zone and the footer), fading to 35 % of that toward the
+- The scrim (`chrome.SCRIM`, `scrim_roles`, `scrim_alpha`, `scrim_stops`) is a vertical gradient of
+  that dark role, opaque from y = 360 down (the text zone and the footer), fading to 35 % of that toward the
   top where the logo sits. Its opacity is the least, by steps of 0.01 and at least 0.5, at which
   the text reads at 4.5:1 on a pure white and on a pure black picture (the display title needs
-  3:1). Built-in themes: `default` 0.61 (4.60:1 at worst), `contrast` 0.54 (4.58:1). The logo is
-  the theme's for the ink's darkness (`logos.dark` on a dark ink, falling back to the light one).
+  3:1). Built-in themes: `default` a scrim of the ink at 0.61 (white text, 4.60:1 at worst),
+  `contrast` a scrim of the background at 0.64 (text in the ink, 4.62:1).
 - PPTX (#2208): a picture placeholder over the slide, the scrim as a native rectangle with a
-  gradient fill of the ink at `scrim_stops`, then the text placeholders.
+  gradient fill of `scrim_colours(theme)[0]` at `scrim_stops`, then the text placeholders.
 
 ### D2b: structured layouts, placed by presets
 

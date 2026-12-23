@@ -48,6 +48,7 @@ from naas_abi.apps.nexus.slides.chrome import (
     box_style,
     chrome_for,
     scrim_alpha,
+    scrim_roles,
     tab_box,
 )
 from naas_abi.apps.nexus.slides.connectors import preset_links
@@ -64,7 +65,6 @@ from naas_abi.apps.nexus.slides.spec import (
     load_catalog,
 )
 from naas_abi.apps.nexus.slides.theme import Theme, to_css_variables
-from naas_abi.apps.nexus.slides.theme.color import is_light
 from naas_abi.apps.nexus.slides.themes import ThemeInput, as_theme, theme_logo
 
 ELEMENTS_DIR = Path(__file__).resolve().parent / "elements"
@@ -188,6 +188,7 @@ def render_slides(
                 tabs=tabs if spec.tabs else [],
                 active=current,
                 number=numbers.get(str(slide.get("id"))),
+                theme=theme,
             )
         )
     return out
@@ -483,6 +484,7 @@ def _section(
     tabs: list[dict[str, str]],
     active: int | None,
     number: str | None,
+    theme: Theme,
 ) -> str:
     slide_id = html.escape(str(slide.get("id") or index))
     chrome = chrome_for(spec.role)
@@ -506,6 +508,11 @@ def _section(
     if footer:
         parts.append(footer)
     variables = f"--el-item-padding:{ITEM_PADDING}px;--el-field-gap:{FIELD_GAP}px"
+    if spec.backdrop:
+        scrim_role, text_role = scrim_roles(theme)
+        variables += (
+            f";--el-scrim-tone:var({scrim_role});--el-on-scrim:var({text_role})"
+        )
     return (
         f'<section class="slide slide--{spec.id}" id="slide-{slide_id}"'
         f' data-slide-id="{slide_id}" data-layout="{spec.id}"'
@@ -567,8 +574,8 @@ def _deck_title(deck: Mapping[str, Any]) -> str | None:
 
 
 def _scrim(theme: Theme) -> Markup:
-    """The ink scrim over a full-bleed picture, its opacity from the theme
-    (``chrome.scrim_alpha``)."""
+    """The dark scrim over a full-bleed picture: its role and opacity from the theme
+    (``chrome.scrim_roles``, ``chrome.scrim_alpha``)."""
     variables = (
         f"--el-scrim:{scrim_alpha(theme):g};--el-scrim-top:{SCRIM_TOP_RATIO:g};"
         f"--el-scrim-from:{SCRIM_TEXT_TOP / SCRIM.h * 100:g}%"
@@ -582,12 +589,10 @@ def _scrim(theme: Theme) -> Markup:
 def _logo_src(
     theme: Theme, assets: AssetResolver, *, on_ink: bool = False
 ) -> str | None:
-    """The theme's logo for its background, or, ``on_ink``, for the ink scrim of a
-    full-bleed picture (the dark logo on a dark ink, falling back to the light one)."""
+    """The theme's logo for its background, or, ``on_ink``, for the dark scrim of a
+    full-bleed picture: the dark logo, falling back to the light one."""
     if on_ink:
-        dark_ink = not is_light(theme.palette.ink)
-        logos = theme.logos
-        logo = (logos.dark or logos.light) if dark_ink else (logos.light or logos.dark)
+        logo = theme.logos.dark or theme.logos.light
     else:
         logo = theme_logo(theme)
     if not logo:
