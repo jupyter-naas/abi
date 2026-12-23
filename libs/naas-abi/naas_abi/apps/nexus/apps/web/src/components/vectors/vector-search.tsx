@@ -177,13 +177,14 @@ export function SearchResults({
                     </td>
                   ) : null}
                   <td className="align-top">
-                    <div className="vector-hit-title" data-hit-title="">
+                    <div className="vector-hit-title" dir="auto" data-hit-title="">
                       <Marked text={row.title} terms={terms} />
                     </div>
-                    {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
+                    {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground" dir="ltr">{row.hit.id}</div> : null}
                     {row.text ? (
                       <div
                         className={open ? 'vector-hit-text' : 'vector-hit-preview'}
+                        dir="auto"
                         data-hit-preview={open ? undefined : ''}
                         data-hit-text={open ? row.hit.id : undefined}
                         aria-label={open ? text(FULL_TEXT_HINT) : undefined}
@@ -206,7 +207,7 @@ export function SearchResults({
                   </td>
                   <td className="align-top">
                     {row.metadata ? (
-                      <pre className="vector-hit-json" data-hit-metadata="">
+                      <pre className="vector-hit-json" dir="ltr" data-hit-metadata="">
                         {row.metadata}
                       </pre>
                     ) : (

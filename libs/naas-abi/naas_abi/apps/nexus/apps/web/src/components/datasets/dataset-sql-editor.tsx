@@ -101,6 +101,7 @@ export function DatasetSqlEditor({
       <textarea
         className="dataset-table-sql"
         aria-label="SQL"
+        dir="ltr"
         value={sql}
         readOnly={!canRun}
         onChange={(event) => setSql(event.target.value)}
@@ -122,7 +123,7 @@ export function DatasetSqlEditor({
         ) : null}
         <CopySql value={sql} />
         <span className="dataset-table-hint">
-          {t.rich(canRun ? 'runsInReadOnly' : 'runsIn', { namespace, code: (chunks) => <code>{chunks}</code> })}
+          {t.rich(canRun ? 'runsInReadOnly' : 'runsIn', { namespace, code: (chunks) => <code dir="ltr">{chunks}</code> })}
         </span>
       </div>
       {error ? <Notice tone="error">{text(error)}</Notice> : null}

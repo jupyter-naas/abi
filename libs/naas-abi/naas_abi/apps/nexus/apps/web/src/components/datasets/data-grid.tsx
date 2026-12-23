@@ -15,7 +15,11 @@ export function DataGridCell({ value }: { value: unknown }) {
   if (typeof value === 'number') return <span className="data-grid-number">{format.number(value)}</span>;
   if (typeof value === 'boolean') return <span className="data-grid-boolean">{String(value)}</span>;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
-  return <span title={text.length > 60 ? text : undefined}>{text}</span>;
+  return (
+    <span dir="auto" title={text.length > 60 ? text : undefined}>
+      {text}
+    </span>
+  );
 }
 
 export type GridT = ReturnType<typeof useTranslations<'datasets.grid'>>;

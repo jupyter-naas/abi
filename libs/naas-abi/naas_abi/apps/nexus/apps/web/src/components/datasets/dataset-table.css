@@ -73,7 +73,7 @@
 }
 
 .dataset-table-hint {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--font-size-xs, 12px);
   color: var(--muted-foreground-hex);
 }
@@ -217,7 +217,7 @@
 }
 
 .dataset-history-open {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .dataset-table-updated {

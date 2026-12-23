@@ -39,7 +39,7 @@
   border-bottom: 1px solid var(--border-hex);
   font-family: inherit;
   font-weight: var(--font-weight-semibold);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   background-color: var(--muted-bg-hex);
 }
@@ -70,12 +70,12 @@
 
 .data-grid-rownum {
   width: 1%;
-  text-align: right !important;
+  text-align: end !important;
   color: var(--muted-foreground-hex);
 }
 
 .data-grid-cell-number {
-  text-align: right;
+  text-align: end;
 }
 
 .data-grid-number {
