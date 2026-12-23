@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship
 
@@ -614,6 +615,59 @@ class OntologyIconModel(Base):
     icon_name = Column(Text, nullable=False)
     updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class OntologyHistoryModel(Base):
+    """The version history of one ontology of a workspace (#2200, migration 0089). One live
+    history per IRI; deleting the ontology retires it (``deleted_at``), purged 30 days later."""
+
+    __tablename__ = "ontology_histories"
+    __table_args__ = (
+        Index(
+            "idx_ontology_histories_live",
+            "iri_key",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+        Index("idx_ontology_histories_deleted", "deleted_at"),
+    )
+
+    id = Column(String(36), primary_key=True)
+    ontology_iri = Column(Text, nullable=False)
+    iri_key = Column(String(64), nullable=False)
+    # No foreign key: the history follows the ontology, which outlives no workspace row.
+    workspace_id = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    deleted_at = Column(DateTime(timezone=False), nullable=True)
+
+
+class OntologyVersionModel(Base):
+    """A saved change to an ontology (#2200): the triples it removed and added (gzip
+    N-Triples), or at a checkpoint its whole content after it. Never changed once written."""
+
+    __tablename__ = "ontology_versions"
+    __table_args__ = (UniqueConstraint("history_id", "number", name="uq_ontology_versions_number"),)
+
+    id = Column(String(36), primary_key=True)
+    history_id = Column(
+        String(36), ForeignKey("ontology_histories.id", ondelete="CASCADE"), nullable=False
+    )
+    number = Column(Integer, nullable=False)
+    # No foreign key: a removed account's versions stay on the record.
+    author_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=False)
+    # created, imported, baseline, added, updated, deleted, renamed, restored
+    action = Column(String(32), nullable=False)
+    subject = Column(Text, nullable=True)
+    subject_label = Column(String(500), nullable=False, default="")
+    restored_from = Column(Integer, nullable=True)
+    triples = Column(Integer, nullable=False)
+    removed_count = Column(Integer, nullable=False, default=0)
+    added_count = Column(Integer, nullable=False, default=0)
+    checkpoint = Column(Boolean, nullable=False, default=False)
+    removed = Column(LargeBinary, nullable=True)
+    added = Column(LargeBinary, nullable=True)
 
 
 # ============================================

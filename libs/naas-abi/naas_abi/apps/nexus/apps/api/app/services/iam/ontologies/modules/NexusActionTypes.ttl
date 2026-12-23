@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 224 actions.
+# nexus: 227 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -520,6 +520,13 @@
     abi:iamAction "nexus:GetOntology" ;
     abi:actionLevel "read" .
 
+<http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetOntologyVersion"@en ;
+    skos:definition "A run of the IAM action nexus:GetOntologyVersion, a read action on ontology."@en ;
+    abi:iamAction "nexus:GetOntologyVersion" ;
+    abi:actionLevel "read" .
+
 <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:GetOrgFile"@en ;
@@ -826,6 +833,13 @@
     skos:definition "A run of the IAM action nexus:ListOntologies, a list action on ontology."@en ;
     abi:iamAction "nexus:ListOntologies" ;
     abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOntologyVersions"@en ;
+    skos:definition "A run of the IAM action nexus:ListOntologyVersions, a read action on ontology."@en ;
+    abi:iamAction "nexus:ListOntologyVersions" ;
+    abi:actionLevel "read" .
 
 <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1186,6 +1200,13 @@
     skos:definition "A run of the IAM action nexus:RemoveWorkspaceMember, a admin action on member."@en ;
     abi:iamAction "nexus:RemoveWorkspaceMember" ;
     abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RestoreOntologyVersion"@en ;
+    skos:definition "A run of the IAM action nexus:RestoreOntologyVersion, a write action on ontology."@en ;
+    abi:iamAction "nexus:RestoreOntologyVersion" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/nexus/ResumeUser> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

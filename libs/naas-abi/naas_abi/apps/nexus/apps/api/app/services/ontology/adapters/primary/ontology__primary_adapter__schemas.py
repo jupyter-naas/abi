@@ -128,10 +128,14 @@ class OntologyUpdate(BaseModel):
 
     label: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = Field(None, max_length=2000)
+    # The version the change was made from (#2200): refused (409) when another came since.
+    base_version: int | None = Field(None, ge=1)
 
 
 class UpdatedOntology(CreatedOntology):
     changed: bool
+    # Its latest version after the change (#2200); None where no history is kept.
+    version: int | None = None
 
 
 class TermUpdate(BaseModel):
@@ -145,10 +149,13 @@ class TermUpdate(BaseModel):
     parents: list[str] | None = Field(None, max_length=50)
     domain: list[str] | None = Field(None, max_length=50)
     range: list[str] | None = Field(None, max_length=50)
+    # The version the change was made from (#2200): refused (409) when another came since.
+    base_version: int | None = Field(None, ge=1)
 
 
 class UpdatedTerm(OntologyItem):
     changed: bool
+    version: int | None = None
 
 
 class TermReference(BaseModel):
@@ -162,6 +169,7 @@ class TermReference(BaseModel):
 class DeletedTerm(BaseModel):
     iri: str
     references: list[TermReference]
+    version: int | None = None
 
 
 class SavedToDrive(BaseModel):
@@ -231,6 +239,8 @@ class EntityCreate(BaseModel):
     ontology: str | None = Field(
         None, max_length=4096, description="The created ontology it goes to (its IRI)"
     )
+    # The version the change was made from (#2200): refused (409) when another came since.
+    base_version: int | None = Field(None, ge=1)
 
 
 class RelationshipCreate(BaseModel):
@@ -242,6 +252,8 @@ class RelationshipCreate(BaseModel):
     ontology: str | None = Field(
         None, max_length=4096, description="The created ontology it goes to (its IRI)"
     )
+    # The version the change was made from (#2200): refused (409) when another came since.
+    base_version: int | None = Field(None, ge=1)
 
 
 class ImportRequest(BaseModel):
@@ -255,3 +267,58 @@ class ImportRequest(BaseModel):
         pattern=r"^[\w\-. ]+\.\w+$",
         description="Original filename",
     )
+
+
+# ── Version history (#2200) ───────────────────────────────────────────────────────────
+
+
+class OntologyVersion(BaseModel):
+    """A version of an ontology: who saved it, when (UTC), and what it was."""
+
+    id: str
+    number: int
+    author_id: str | None = None
+    author_name: str = ""
+    created_at: datetime
+    # created, imported, baseline, added, updated, deleted, renamed, restored
+    action: str
+    subject: str | None = None
+    subject_label: str = ""
+    restored_from: int | None = None
+    triples: int
+    removed_count: int
+    added_count: int
+
+
+class OntologyVersionPage(BaseModel):
+    """Versions newest first; ``next_before`` reads the next page (None: the last)."""
+
+    items: list[OntologyVersion]
+    total: int
+    latest: int | None = None
+    next_before: int | None = None
+
+
+class VersionTermChange(BaseModel):
+    iri: str
+    label: str
+    type: str
+    # A changed term's predicates whose values changed.
+    properties: list[str] = Field(default_factory=list)
+
+
+class OntologyVersionComparison(BaseModel):
+    """What changed from ``base`` (None: nothing before) to ``target``."""
+
+    base: OntologyVersion | None = None
+    target: OntologyVersion
+    added: list[VersionTermChange]
+    removed: list[VersionTermChange]
+    changed: list[VersionTermChange]
+    triples_added: int
+    triples_removed: int
+
+
+class VersionRestore(BaseModel):
+    # The version the change was made from (#2200): refused (409) when another came since.
+    base_version: int | None = Field(None, ge=1)

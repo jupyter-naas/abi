@@ -57,4 +57,20 @@ def projected_ontology_registry(registry: OntologyRegistry, projector: Any) -> O
     return ProjectingOntologyRegistry(registry, projector)
 
 
-__all__ = ["engine_triple_store", "projected_ontology_registry", "triple_store_ontology_ports"]
+def sql_ontology_versions() -> Any:
+    """The version history of the ontologies (#2200), in Nexus's database: the engine the
+    app runs on, read when a call needs it (it is made at startup)."""
+    from naas_abi.apps.nexus.apps.api.app.core import database
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_sql import (  # noqa: E501
+        SqlOntologyVersions,
+    )
+
+    return SqlOntologyVersions(lambda: database.async_engine)
+
+
+__all__ = [
+    "engine_triple_store",
+    "projected_ontology_registry",
+    "sql_ontology_versions",
+    "triple_store_ontology_ports",
+]

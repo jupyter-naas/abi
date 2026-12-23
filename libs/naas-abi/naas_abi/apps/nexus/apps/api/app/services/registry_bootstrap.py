@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.read_
 from naas_abi.apps.nexus.apps.api.app.services.ontology.factory import (
     engine_triple_store,
     projected_ontology_registry,
+    sql_ontology_versions,
     triple_store_ontology_ports,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import OntologyService
@@ -82,6 +83,8 @@ def initialize_nexus_service_registry() -> ServiceRegistry:
         registry=projected_ontology_registry(ontology_registry, read_model),
         graphs=ontology_graphs,
         read_model=read_model,
+        # Each saved change a version (#2200), in Nexus's database.
+        versions=sql_ontology_versions(),
     )
     read_model.bind_sources(
         TripleStoreGraphSource(graph_service._get_catalog_store, graph_iam.owners),

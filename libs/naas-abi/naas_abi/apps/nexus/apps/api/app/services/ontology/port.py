@@ -20,6 +20,11 @@ from datetime import datetime
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_versions import (
+    NewVersion,
+    OntologyVersionData,
+    VersionContent,
+)
 from rdflib import Graph
 
 
@@ -91,4 +96,48 @@ class OntologyGraphs(ABC):
         entry with no workspace: what can bring back a registry entry that was lost."""
 
 
-__all__ = ["OntologyGraphs", "OntologyRegistry"]
+class OntologyVersions(ABC):
+    """The version history of each ontology of a workspace, by its IRI (#2200): its live
+    history, and those of deleted ontologies until they are purged. Versions are never
+    changed once recorded."""
+
+    @abstractmethod
+    async def head(self, iri: str) -> OntologyVersionData | None:
+        """The latest version of ``iri``, else None (no history yet)."""
+
+    @abstractmethod
+    async def page(
+        self, iri: str, *, before: int | None = None, limit: int = 50
+    ) -> tuple[list[OntologyVersionData], int]:
+        """Versions of ``iri`` newest first, numbered below ``before`` when given, at most
+        ``limit``; and how many it has in all."""
+
+    @abstractmethod
+    async def get(self, iri: str, version_id: str) -> OntologyVersionData | None:
+        """The version ``version_id`` of ``iri``'s live history, else None."""
+
+    @abstractmethod
+    async def contents(self, iri: str, number: int) -> list[VersionContent]:
+        """What rebuilds version ``number``: the nearest checkpoint at or before it, then
+        each version after it up to ``number``, oldest first."""
+
+    @abstractmethod
+    async def append(self, iri: str, workspace_id: str, version: NewVersion) -> OntologyVersionData:
+        """Record ``version``, the next of ``iri``'s history (1 starts the history).
+        ``OntologyChangedError`` when that number is taken: another save came first."""
+
+    @abstractmethod
+    async def discard(self, iri: str, version_id: str) -> None:
+        """Take back a version whose content could not be written."""
+
+    @abstractmethod
+    async def retire(self, iri: str, when: datetime) -> None:
+        """The ontology ``iri`` was deleted ``when``: its history is no longer read, and a
+        new ontology at ``iri`` starts its own."""
+
+    @abstractmethod
+    async def purge(self, before: datetime) -> int:
+        """Delete the histories retired before ``before``; how many."""
+
+
+__all__ = ["OntologyGraphs", "OntologyRegistry", "OntologyVersions"]
