@@ -9,7 +9,7 @@
 import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { matchesSearch } from '@/app/settings/lib/search';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
@@ -181,7 +181,7 @@ export function SettingsTableHead<T, C extends string>({
   trailing?: ReactNode;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ id: C; left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<({ id: C } & FilterAnchor) | null>(null);
   return (
     <thead>
       <tr>
@@ -220,8 +220,7 @@ export function SettingsTableHead<T, C extends string>({
                       setOpen(null);
                       return;
                     }
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                    setOpen({ id: column.id, ...filterAnchor(event.currentTarget) });
                   }}
                 >
                   <Filter size={11} />
@@ -234,7 +233,7 @@ export function SettingsTableHead<T, C extends string>({
                   label={column.label}
                   datatype="string"
                   facetable
-                  anchor={{ left: open.left, top: open.top }}
+                  anchor={open}
                   state={table.filters[column.id]}
                   onChange={(next) => table.setFilter(column.id, next)}
                   onClear={() => table.setFilter(column.id, null)}
@@ -259,7 +258,7 @@ export function SettingsTableClear<T, C extends string>({ table }: { table: Sett
   return (
     <button
       type="button"
-      className="org-settings-users-filter-clear ml-3"
+      className="org-settings-users-filter-clear ms-3"
       data-action="clear-filters"
       onClick={table.clear}
     >

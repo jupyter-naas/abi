@@ -50,7 +50,7 @@ export function WorkspaceSwitcher() {
           />
         </WorkspaceMarkFrame>
         {labeled && (
-          <span className="truncate text-sm font-medium text-foreground">
+          <span dir="auto" className="truncate text-sm font-medium text-foreground own-direction">
             {currentWorkspace?.name || 'NEXUS'}
           </span>
         )}

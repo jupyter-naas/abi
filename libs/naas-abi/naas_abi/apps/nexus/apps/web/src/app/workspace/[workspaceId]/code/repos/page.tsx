@@ -60,7 +60,7 @@ export default function ReposIndexPage() {
                 )}
               </div>
               {r.description && (
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">{r.description}</p>
+                <p dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground own-direction">{r.description}</p>
               )}
               <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
                 {r.default_branch && (

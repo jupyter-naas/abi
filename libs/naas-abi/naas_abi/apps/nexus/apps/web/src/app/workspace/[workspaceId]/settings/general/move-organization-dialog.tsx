@@ -168,7 +168,7 @@ export function MoveOrganizationDialog({
           ? sections.map((section) => (
               <section key={section.key} data-move-section={section.key}>
                 <h3 className="text-sm font-medium">{text(section.title)}</h3>
-                <ul className="list-disc pl-5 text-sm text-muted-foreground">
+                <ul className="list-disc ps-5 text-sm text-muted-foreground">
                   {section.lines.map((line) => text(line)).map((line) => (
                     <li key={line}>{line}</li>
                   ))}

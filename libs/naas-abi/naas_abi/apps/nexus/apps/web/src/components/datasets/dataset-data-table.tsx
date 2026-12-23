@@ -105,7 +105,7 @@ export function DatasetDataTable({
               <tr key={row.position} data-row={row.position}>
                 <td className="text-muted-foreground tabular-nums">{row.position}</td>
                 {columns.map((c, index) => (
-                  <td key={c.name} className={typeof row.values[index] === 'number' ? 'text-right tabular-nums' : undefined}>
+                  <td key={c.name} className={typeof row.values[index] === 'number' ? 'text-end tabular-nums' : undefined}>
                     <DataGridCell value={row.values[index]} />
                   </td>
                 ))}

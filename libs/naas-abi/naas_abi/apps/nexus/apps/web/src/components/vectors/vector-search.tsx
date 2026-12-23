@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
+import { Ltr } from '@/components/ui/ltr';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -173,17 +174,18 @@ export function SearchResults({
                   <td className="text-muted-foreground tabular-nums align-top">{row.rank}</td>
                   {ranked ? (
                     <td className="tabular-nums align-top" data-score="">
-                      {formatScore(row.hit.score)}
+                      <Ltr>{formatScore(row.hit.score)}</Ltr>
                     </td>
                   ) : null}
                   <td className="align-top">
-                    <div className="vector-hit-title" data-hit-title="">
+                    <div className="vector-hit-title own-direction" dir="auto" data-hit-title="">
                       <Marked text={row.title} terms={terms} />
                     </div>
-                    {row.title !== row.hit.id ? <div className="vector-id text-muted-foreground">{row.hit.id}</div> : null}
+                    {row.title !== row.hit.id ? <div className="vector-id own-direction text-muted-foreground" dir="ltr">{row.hit.id}</div> : null}
                     {row.text ? (
                       <div
-                        className={open ? 'vector-hit-text' : 'vector-hit-preview'}
+                        className={open ? 'vector-hit-text own-direction' : 'vector-hit-preview own-direction'}
+                        dir="auto"
                         data-hit-preview={open ? undefined : ''}
                         data-hit-text={open ? row.hit.id : undefined}
                         aria-label={open ? text(FULL_TEXT_HINT) : undefined}

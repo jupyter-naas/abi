@@ -11,7 +11,7 @@ export interface AuditLimits {
   minFieldPx: number;
   /** A kit control's hit area on a touch screen (`touch-target`). */
   minTargetPx: number;
-  /** How far a control may pass the right edge of its header or toolbar. */
+  /** How far a control may pass the end edge of its header or toolbar (its right, its left right to left). */
   clipSlackPx: number;
   /** A title row's text, squeezed by its actions under this width, wraps word by word (#2098). */
   minTitleTextPx: number;
@@ -119,13 +119,16 @@ export function auditPage(limits: AuditLimits): Audit {
     const barBox = bar.getBoundingClientRect();
     if (!onScreen(barBox)) continue;
     measuredBars += 1;
+    // Measured from the start of the line, so a mirrored page is held to the same rule (#2241).
+    const rtl = getComputedStyle(bar).direction === 'rtl';
+    const endOf = (left: number, right: number): number => (rtl ? width - left : right);
     for (const control of bar.querySelectorAll(CONTROLS)) {
       if (!shown(control)) continue;
       const box = control.getBoundingClientRect();
       if (box.bottom <= 0 || box.top >= height) continue;
       // The edge it must stay inside: the screen, the bar, and every ancestor that clips it. A
       // strip that scrolls sideways inside the bar (tabs) is meant to overflow.
-      let edge = Math.min(width, barBox.right);
+      let edge = Math.min(width, endOf(barBox.left, barBox.right));
       let scrollable = false;
       for (let parent = control.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
         const overflow = getComputedStyle(parent).overflowX;
@@ -135,9 +138,10 @@ export function auditPage(limits: AuditLimits): Audit {
           break;
         }
         const parentBox = parent.getBoundingClientRect();
-        edge = Math.min(edge, parentBox.left + parent.clientLeft + parent.clientWidth);
+        const parentLeft = parentBox.left + parent.clientLeft;
+        edge = Math.min(edge, endOf(parentLeft, parentLeft + parent.clientWidth));
       }
-      const past = box.right - edge;
+      const past = endOf(box.left, box.right) - edge;
       if (!scrollable && past > limits.clipSlackPx) clipped.add(`${name(control)}: ${Math.round(past)}px past the edge`);
     }
   }

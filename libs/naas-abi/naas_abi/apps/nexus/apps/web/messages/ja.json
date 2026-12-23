@@ -519,9 +519,6 @@
         "filesTree": "オントロジーファイル",
         "noFiles": "オントロジーファイルが見つかりません",
         "loadingOntologies": "オントロジーを読み込み中...",
-        "references": "参照（{count}）",
-        "referenceCounts": "{classes}c / {properties}p",
-        "moreClasses": "ほか{count}件のクラス",
         "unknownModule": "不明なモジュール",
         "filesLoadFailed": "ワークスペースのファイルを読み込めませんでした。「表示」→「更新」で再試行してください。",
         "noWorkspace": "オントロジーを読み込む前にワークスペースを選択してください。",
@@ -592,7 +589,6 @@
           "refreshBucket": "キャッシュされたBFOカテゴリをクリアして再判定",
           "termSection": "用語 {name}",
           "referencedBadge": "参照",
-          "saveUnavailable": "この用語の保存はまだ利用できません",
           "definition": "定義",
           "definitionsAcross": "ソースファイルごとの定義",
           "examples": "例",
@@ -1395,6 +1391,10 @@
     },
     "presence": {
       "online": "{count, plural, other {#人がオンライン}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "右パネルのクイックアクセス",
+      "chatLauncherHint": "ページの右下にあるチャットボタン"
     }
   },
   "auth": {
@@ -1564,6 +1564,7 @@
         "description": "自分用の言語です。未設定の場合は、ワークスペース、次に組織の言語に従います。",
         "hint": "言語を選択すると、その言語でページが再読み込みされます。選択内容はアカウントに保存されます。",
         "pseudo": "疑似言語（開発用）",
+        "pseudoRtl": "左右反転の疑似言語、右から左（開発用）",
         "saveFailed": "言語をアカウントに保存できませんでした",
         "notSet": "未設定"
       }
@@ -1880,7 +1881,9 @@
       "wallpaper": "デスクトップの壁紙…",
       "wallpaperAdminsOnly": "デスクトップの壁紙を変更できるのはワークスペースの管理者だけです",
       "widgets": "ウィジェットを編集…",
-      "widgetsAdminsOnly": "ウィジェットを編集できるのはワークスペースの管理者だけです"
+      "widgetsAdminsOnly": "ウィジェットを編集できるのはワークスペースの管理者だけです",
+      "addWidgetsButton": "「ウィジェットを追加」ボタン",
+      "addWidgetsButtonHint": "ホームの右下にある「ウィジェットを追加」ボタン"
     },
     "widgets": {
       "label": "ウィジェット",
@@ -4520,7 +4523,6 @@
       "restrictionsTitle": "このオントロジーに記述された一意のowl:Restriction。「用語」で開けます。",
       "figureTitle": "サイドバーを絞り込み、「用語」で{kind}を表示",
       "openNetwork": "{kind}のネットワークを開く",
-      "saveUnavailable": "このオントロジーの保存はまだ利用できません",
       "unreadable": "このオントロジーを読み取れませんでした。",
       "noClassesToDraw": "描画するクラスがありません。",
       "noRestrictions": "このオントロジーには制限が記述されていません。",
@@ -4755,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "クラスを取得できませんでした：{status}",
       "fetchRelationshipsFailed": "関係を取得できませんでした：{status}",
-      "fetchViewFailed": "{view}を取得できませんでした：{status}",
-      "apiUnavailable": "APIを利用できません",
-      "importFailed": "オントロジーをインポートできませんでした"
+      "fetchViewFailed": "{view}を取得できませんでした：{status}"
     },
     "iconPicker": {
       "libraryFailed": "アイコンライブラリを読み込めませんでした。もう一度お試しください。",
@@ -4863,24 +4863,20 @@
       "note": "オントロジーの定義ファイルをそのままエクスポートします。ダウンロードはすぐに始まります。"
     },
     "importPage": {
-      "status": {
-        "processing": "処理中"
-      },
       "unsupported": "対応していない形式です。使用できる形式：{formats}",
-      "importFailedFallback": "オントロジーをインポートできませんでした",
       "complete": "インポートが完了しました",
       "completeDetail": "「{name}」をインポートしました — {classes, plural, other {クラス#件}}、{properties, plural, other {プロパティ#件}}",
       "failed": "インポートに失敗しました",
       "title": "オントロジーをインポート",
-      "intro": "Turtle、OWL、RDFのいずれかのファイルをアップロードして、参照オントロジーとして登録します。",
+      "intro": "Turtle、OWL、RDF、N-Triples、N3、JSON-LDのいずれかのファイルをこのワークスペースにインポートします。含まれるすべてのステートメントとともに保存され、メンバーはオントロジーの一覧で見つけられます。",
       "drop": "ここにオントロジーファイルをドロップ",
-      "browse": "またはクリックしてファイルを選択 — {formats}",
+      "browse": "またはクリックしてファイルを選択 — {formats} · 最大{size}",
       "removeFile": "ファイルを削除",
       "importing": "インポート中…",
-      "history": "インポート履歴",
-      "columns": {
-        "properties": "プロパティ"
-      }
+      "tooLarge": "このファイルは{size}を超えています。",
+      "limitsFailed": "対応形式を読み込めませんでした",
+      "limitsFailedStatus": "対応形式を読み込めませんでした（{status}）",
+      "failedStatus": "インポートに失敗しました（{status}）"
     },
     "create": {
       "nameRequired": "名前を入力してください。",
@@ -4896,6 +4892,31 @@
       "menuOpenFirst": "クラスやプロパティを追加するには、このワークスペースで作成したオントロジーを開いてください。",
       "menuModuleReadOnly": "モジュールのオントロジーは読み取り専用です。クラスやプロパティを追加するには、オントロジーを作成してください。",
       "menuReadOnlyHere": "このオントロジーはここでは読み取り専用です。変更できるのは所有元のワークスペースだけです。"
+    },
+    "edit": {
+      "labelRequired": "ラベルは必須です",
+      "saved": "変更を保存しました",
+      "saveFailed": "変更を保存できませんでした",
+      "saveFailedStatus": "変更を保存できませんでした（{status}）",
+      "deleteFailed": "削除できませんでした",
+      "deleteFailedStatus": "削除できませんでした（{status}）",
+      "deleteTermTitle": "{name}を削除しますか？",
+      "deleteTermDescription": "{name}は、それを参照するすべてのステートメントとともに{ontology}から削除されます。この操作は元に戻せません。",
+      "deleteTermReferences": "{count, plural, =1 {次の用語からも削除されます:} other {次の#件の用語からも削除されます:}}",
+      "referencesLoading": "これを参照する用語を検索しています…",
+      "referencesFailed": "これを参照する用語を読み込めませんでした",
+      "referencesFailedStatus": "これを参照する用語を読み込めませんでした（{status}）",
+      "termDeleted": "用語を削除しました",
+      "addLink": "{field}に追加",
+      "addLinkPlaceholder": "用語を検索するか、IRIを貼り付け",
+      "removeLink": "{name}を外す",
+      "deleteOntology": "オントロジーを削除",
+      "deleteOntologyHint": "すべての用語とともに削除します。提供先のすべてのワークスペースからも削除されます。",
+      "deleteOntologyTitle": "{name}を削除しますか？",
+      "deleteOntologyDescription": "{name}はすべての用語とともに削除され、提供先のすべてのワークスペースで使えなくなります。この操作は元に戻せません。",
+      "ontologyDeleted": "オントロジーを削除しました",
+      "nothingChanged": "ここで変更するものはありません",
+      "nothingChangedDetail": "外した内容は別のオントロジーのもので、そちらに残ります。"
     }
   },
   "maps": {
@@ -10503,6 +10524,10 @@
           "column-filter-popover": {
             "label": "列のフィルター",
             "use": "テーブルの列のヘッダーから開くフィルターです。演算子を使った条件、または件数付きの候補から選んだ値で絞り込みます。"
+          },
+          "ltr": {
+            "label": "左から右",
+            "use": "右から左に読まれる可能性のあるテキスト内の、単位付きの数値、比率、範囲、バージョン、識別子、パス、URL。どの言語でも同じように読めます。文字列にはltrTextを使います。"
           }
         },
         "demo": {
@@ -10530,9 +10555,9 @@
           "grid": "グリッド",
           "list": "リスト",
           "archive": "アーカイブ",
-          "leftPane": "左ペイン · {width}px",
+          "leftPane": "サイドペイン · {width}px",
           "dragToResize": "ドラッグしてサイズを変更",
-          "rightPane": "右ペイン",
+          "rightPane": "メインペイン",
           "rows": {
             "mdHeader": "md（ヘッダー）",
             "smInline": "sm（インライン）",
@@ -10547,7 +10572,9 @@
             "link": "リンク",
             "sizes": "サイズ",
             "confirm": "確認",
-            "tones": "トーン"
+            "tones": "トーン",
+            "ltr": "分離あり",
+            "ltrBare": "分離なし"
           },
           "primary": "プライマリ",
           "secondary": "セカンダリ",

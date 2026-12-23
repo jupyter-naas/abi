@@ -184,7 +184,7 @@
 }
 
 .data-activity-log-ctype {
-  margin-left: 8px;
+  margin-inline-start: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-transform: none;
   letter-spacing: 0;

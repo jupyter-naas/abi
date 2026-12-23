@@ -24,7 +24,7 @@
 
 .access-people-kind,
 .access-people-badge {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   padding: 0 var(--space-1);
   border: 1px solid var(--border-hex);
   font-size: var(--font-size-xs);
@@ -145,7 +145,7 @@
   background: none;
   font: inherit;
   font-weight: var(--font-weight-medium);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   text-decoration: underline;
   text-decoration-color: var(--border-hex);
@@ -161,7 +161,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* A View as that is not possible: a no-entry cursor, the button and its icon greyed, and the
@@ -190,7 +190,7 @@
 .access-view-as-tooltip {
   position: absolute;
   top: calc(100% + var(--space-2));
-  right: 0;
+  inset-inline-end: 0;
   z-index: 50;
   width: max-content;
   max-width: 340px;

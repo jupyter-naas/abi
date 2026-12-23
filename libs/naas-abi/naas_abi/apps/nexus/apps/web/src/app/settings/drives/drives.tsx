@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Archive, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText, type Text } from '@/i18n/message';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { listDrives, type Fetcher } from './drives-api';
@@ -25,7 +26,7 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
             <p className="org-settings-users-name" data-field="name">
               {drive.name}
             </p>
-            <p className="org-settings-users-email platform-users-mono">{drive.adapter}</p>
+            <p className="org-settings-users-email platform-users-mono"><Ltr>{drive.adapter}</Ltr></p>
           </div>
         </div>
       </td>

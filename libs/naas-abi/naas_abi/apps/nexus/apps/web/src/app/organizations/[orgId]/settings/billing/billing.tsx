@@ -187,7 +187,7 @@ export default function OrganizationBillingPage() {
             <h3 className="text-2xl font-bold capitalize">{plans.some((plan) => plan.id === currentPlan) ? t(`plans.${currentPlan as PlanId}.name`) : currentPlan}</h3>
           </div>
           {usage && (
-            <div className="text-right">
+            <div className="text-end">
               <p className="text-sm text-muted-foreground">{t('usage')}</p>
               <p className="text-lg font-semibold">
                 {t('usageValue', { used: usage.used, limit: usage.limit })}
@@ -222,7 +222,7 @@ export default function OrganizationBillingPage() {
                 )}
               >
                 {plan.popular && (
-                  <span className="absolute -top-3 left-4 bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
+                  <span className="absolute -top-3 start-4 bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
                     {t('popular')}
                   </span>
                 )}

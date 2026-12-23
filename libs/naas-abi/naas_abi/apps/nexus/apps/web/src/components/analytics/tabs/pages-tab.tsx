@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { ltrText } from '@/i18n/bidi';
 import { BarList } from '../bar-list';
 import { Card } from '../card';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../states';
@@ -25,7 +26,7 @@ export function PagesTab({ scope, filters }: AnalyticsTabProps) {
           items={pages.map((p) => ({
             key: p.page_path,
             label: p.page_title,
-            sublabel: t('sublabel', { path: p.page_path, count: p.unique_users }),
+            sublabel: t('sublabel', { path: ltrText(p.page_path), count: p.unique_users }),
             value: p.views,
           }))}
           valueLabel={(v) => tCommon('viewCount', { count: v })}

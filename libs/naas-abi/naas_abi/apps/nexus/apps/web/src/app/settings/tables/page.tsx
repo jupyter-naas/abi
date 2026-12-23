@@ -20,7 +20,7 @@ import {
   downloadJsonExport,
   downloadWorkbookExport,
 } from '@/components/settings/users-table/users-table-export';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -102,7 +102,7 @@ export default function NexusTablesPage() {
     openTable,
     setOpenTable,
   } = useTablesView();
-  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: ColumnId } & FilterAnchor) | null>(
     null
   );
 
@@ -353,8 +353,7 @@ export default function NexusTablesPage() {
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />
@@ -366,7 +365,7 @@ export default function NexusTablesPage() {
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={columnFilters[column.id]}
                             onChange={(next) =>
                               setColumnFilters((current) => ({ ...current, [column.id]: next }))

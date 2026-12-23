@@ -40,9 +40,9 @@ function AppCard({
       <div className="flex items-start gap-3">
         <AppIcon record={record} />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate font-semibold leading-tight">{record.name}</h3>
+          <h3 dir="auto" className="truncate font-semibold leading-tight own-direction">{record.name}</h3>
           {showsDescription && record.description && (
-            <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+            <p dir="auto" className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground own-direction">
               {record.description}
             </p>
           )}
@@ -53,7 +53,7 @@ function AppCard({
         <div className="space-y-1.5 border-t border-border/50 pt-2.5">
           {rest.map((key) => (
             <div key={key} className="flex items-baseline gap-2">
-              <span className="w-20 flex-shrink-0 truncate text-[11px] uppercase tracking-wide text-muted-foreground">
+              <span dir="auto" className="w-20 flex-shrink-0 truncate text-[11px] uppercase tracking-wide text-muted-foreground own-direction">
                 {schema.propertyByKey[key].label}
               </span>
               <PropertyValue record={record} propertyKey={key} className="min-w-0 flex-1 truncate" />

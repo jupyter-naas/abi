@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, Edit2, File, Folder, MoreVertical, Trash2 } from 'lucide-react';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { isSystemPath } from '@/lib/system-files';
 import type { FileInfo } from '@/stores/files';
@@ -32,7 +33,7 @@ import {
 const EXPLORER_ROW_TYPO = 'files-explorer-list-row';
 
 const ROW_CLASS =
-  'flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-left transition-colors hover:bg-workspace-accent-10';
+  'flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-start transition-colors hover:bg-workspace-accent-10';
 
 const useIsoLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -85,6 +86,8 @@ function FilesExplorerRowMenu({
       setPos(null);
       return;
     }
+    // The direction does not change while the menu is open: read it once.
+    const rtl = isRtlElement(triggerRef.current);
     const update = () => {
       const trigger = triggerRef.current;
       if (!trigger) return;
@@ -98,6 +101,7 @@ function FilesExplorerRowMenu({
             width: menuEl?.offsetWidth || 160,
             height: menuEl?.offsetHeight || 68,
           },
+          rtl,
         ),
       );
     };
@@ -289,7 +293,7 @@ function ExplorerFileRow({
           )}
         >
           <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{file.name}</span>
+          <span dir="auto" className="truncate own-direction">{file.name}</span>
         </button>
         {!readOnly && (
           <FilesExplorerRowMenu
@@ -444,7 +448,7 @@ function ExplorerFolderRow({
           )}
         >
           <Folder size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate">{folder.name}</span>
+          <span dir="auto" className="truncate own-direction">{folder.name}</span>
         </button>
         {!readOnly && (
           <FilesExplorerRowMenu
@@ -539,7 +543,7 @@ export function FilesExplorerTree({
       <p
         className={cn(
           'px-2 py-1 text-muted-foreground',
-          depth > 0 && 'ml-3',
+          depth > 0 && 'ms-3',
           EXPLORER_ROW_TYPO,
         )}
         role="status"
@@ -555,7 +559,7 @@ export function FilesExplorerTree({
         role="alert"
         className={cn(
           'px-2 py-1 text-destructive',
-          depth > 0 && 'ml-3',
+          depth > 0 && 'ms-3',
           EXPLORER_ROW_TYPO,
         )}
       >
@@ -569,7 +573,7 @@ export function FilesExplorerTree({
       <p
         className={cn(
           'px-2 py-1 text-muted-foreground',
-          depth > 0 && 'ml-3',
+          depth > 0 && 'ms-3',
           EXPLORER_ROW_TYPO,
         )}
       >
@@ -580,7 +584,7 @@ export function FilesExplorerTree({
 
   return (
     <ul
-      className={cn('list-none space-y-0.5 p-0', depth > 0 && 'ml-3')}
+      className={cn('list-none space-y-0.5 p-0', depth > 0 && 'ms-3')}
       data-testid="files-explorer-tree"
     >
       {entries.map((entry) =>

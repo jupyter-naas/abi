@@ -418,7 +418,7 @@ export function ResourceAccessEditor({
                         <SelectRowCell selection={selection} rowKey={item.id} label={item.name} disabled={saving} />
                         <td>
                           <p className="break-words font-medium">{item.name}</p>
-                          <p className="break-words text-xs text-muted-foreground">{item.description}</p>
+                          <p dir="auto" className="break-words text-xs text-muted-foreground own-direction">{item.description}</p>
                           {item.organizationShared && (
                             <p className="text-xs text-muted-foreground" data-organization-shared="">
                               {t('organizationShared')}

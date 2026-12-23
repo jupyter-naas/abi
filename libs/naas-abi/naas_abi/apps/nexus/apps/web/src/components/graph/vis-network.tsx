@@ -9,6 +9,7 @@ import 'vis-network/styles/vis-network.css';
 import type { GraphNode, GraphEdge } from '@/stores/knowledge-graph';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
 import { logoDataUri as fetchLogoDataUri } from '@/lib/logo-data-uri';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, bfoBucketTag } from '@/lib/bfo-buckets';
 import { edgeSides } from './bfo-edge-rules';
@@ -2121,8 +2122,10 @@ export function VisNetwork({
           background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='15 3 21 3 21 9'%3E%3C/polyline%3E%3Cpolyline points='9 21 3 21 3 15'%3E%3C/polyline%3E%3Cline x1='21' y1='3' x2='14' y2='10'%3E%3C/line%3E%3Cline x1='3' y1='21' x2='10' y2='14'%3E%3C/line%3E%3C/svg%3E") !important;
         }
       `}</style>
+      {/* The canvas is drawn left to right in every language (#2241, D3). */}
       <div
         ref={containerRef}
+        dir="ltr"
         className={cn('h-full w-full', fillContainer && 'min-h-0')}
         style={{ background: 'var(--background-hex)', ...(fillContainer ? {} : { minHeight: '400px' }) }}
       />
@@ -2149,7 +2152,8 @@ export function BFOBucketFilters({
     label: string;
     type: string;
     description: string;
-    position: { top: number; left: number };
+    /** From the viewport's end edge: the tip sits before the item, toward the start of the line. */
+    position: { top: number; end: number };
   } | null>(null);
   const [expandedBuckets, setExpandedBuckets] = useState<Set<string>>(new Set());
   const t = useTranslations('graph.visNetwork');
@@ -2158,7 +2162,7 @@ export function BFOBucketFilters({
   const displayActive = effectiveActiveBuckets ?? activeBuckets;
 
   return (
-    <div className="absolute top-4 right-4 z-10 max-h-[calc(100vh-8rem)] w-44 overflow-y-auto rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
+    <div className="absolute top-4 end-4 z-10 max-h-[calc(100vh-8rem)] w-44 overflow-y-auto rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {t('bfoBuckets')}
       </h4>
@@ -2180,15 +2184,16 @@ export function BFOBucketFilters({
                   onClick={() => onToggle(bucket.type)}
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
+                    const itemStart = isRtlElement(e.currentTarget) ? rect.right : document.documentElement.clientWidth - rect.left;
                     setTooltip({
                       label: text(bucket.label),
                       type: text(bucket.name),
                       description: text(bucket.description),
-                      position: { top: rect.top, left: rect.left - 8 },
+                      position: { top: rect.top, end: itemStart + 8 },
                     });
                   }}
                   onMouseLeave={() => setTooltip(null)}
-                  className="flex flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-muted"
+                  className="flex flex-1 items-center gap-2 rounded-md px-2 py-1 text-start text-xs hover:bg-muted"
                 >
                   <div
                     className="h-3 w-3 flex-shrink-0 rounded-full"
@@ -2216,7 +2221,7 @@ export function BFOBucketFilters({
                 )}
               </div>
               {isExpanded && bucketNodes.length > 0 && (
-                <div className="ml-3 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                <div className="ms-3 mt-0.5 space-y-0.5 border-s border-border ps-2">
                   {bucketNodes.map((node) => {
                     const isHidden = hiddenNodeIds?.has(node.id) ?? false;
                     return (
@@ -2230,7 +2235,7 @@ export function BFOBucketFilters({
                           onChange={() => onNodeToggle?.(node.id)}
                           className="h-3 w-3 cursor-pointer"
                         />
-                        <span className="max-w-[100px] truncate text-[11px]">{node.label}</span>
+                        <span dir="auto" className="max-w-[100px] truncate text-[11px] own-direction">{node.label}</span>
                       </label>
                     );
                   })}
@@ -2243,10 +2248,10 @@ export function BFOBucketFilters({
       {tooltip && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed z-[100] whitespace-nowrap rounded-md border border-border bg-popover px-3 py-2 text-sm shadow-lg animate-in fade-in-0 zoom-in-95 duration-100"
-          style={{ top: tooltip.position.top, left: tooltip.position.left, transform: 'translateX(-100%)' }}
+          style={{ top: tooltip.position.top, insetInlineEnd: tooltip.position.end }}
         >
           <p className="font-medium">{tooltip.label} <span className="font-normal text-muted-foreground">({tooltip.type})</span></p>
-          <p className="text-xs text-muted-foreground">{tooltip.description}</p>
+          <p dir="auto" className="text-xs text-muted-foreground own-direction">{tooltip.description}</p>
         </div>,
         document.body
       )}
@@ -2259,7 +2264,7 @@ export function BFOLegend() {
   const t = useTranslations('graph.visNetwork');
   const text = useText();
   return (
-    <div className="absolute top-4 right-4 z-10 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
+    <div className="absolute top-4 end-4 z-10 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-sm">
       <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {t('bfoBuckets')}
       </h4>

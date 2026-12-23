@@ -173,13 +173,13 @@ export function DatasetsNamespaceGroups() {
             />
           </div>
           <label className="relative block">
-            <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
+            <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" />
             <input
               aria-label={t('search')}
               placeholder={t('searchPlaceholder')}
               value={query}
               onChange={(event) => setSearchQuery(event.target.value)}
-              className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+              className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
             />
           </label>
         </div>

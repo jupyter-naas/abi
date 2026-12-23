@@ -155,7 +155,7 @@ function ViewTabs<K extends string, T extends string>({
               }}
               className={cn(
                 'flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-sm transition-colors',
-                flush && index === 0 && !leading && 'pl-0',
+                flush && index === 0 && !leading && 'ps-0',
                 isActive
                   ? 'border-b-2 border-foreground font-medium text-foreground'
                   : 'border-b-2 border-transparent text-muted-foreground hover:text-foreground',
@@ -526,7 +526,7 @@ export function ViewBar<R, K extends string, T extends string>({
   // A network view keeps the button and refuses it: only Properties adds detail.
   const filterNode = (
     annotated ? <LockedTool name={tc('filter')} icon={FilterIcon} iconOnly={iconOnly} /> : <Popover
-      align="right"
+      align="end"
       width="w-80"
       trigger={({ toggle }) => (
         <ToolbarButton onClick={toggle} active={activeFilters > 0} title={tc('filter')} aria-label={tc('filter')}>
@@ -590,7 +590,7 @@ export function ViewBar<R, K extends string, T extends string>({
   const sortNode = (
     arrangeLocked ? <LockedTool name={tc('sort')} icon={ArrowUpDown} iconOnly={iconOnly} /> : (
       <Popover
-        align="right"
+        align="end"
         width="w-64"
         trigger={({ toggle }) => (
           <ToolbarButton onClick={toggle} active={!!view.sort} title={tc('sort')} aria-label={tc('sort')}>
@@ -648,7 +648,7 @@ export function ViewBar<R, K extends string, T extends string>({
   const groupNode = (
     arrangeLocked ? <LockedTool name={t('group')} icon={Group} iconOnly={iconOnly} /> : (
       <Popover
-        align="right"
+        align="end"
         width="w-56"
         trigger={({ toggle }) => (
           <ToolbarButton onClick={toggle} active={!!view.groupBy} title={t('group')} aria-label={t('group')}>
@@ -707,7 +707,7 @@ export function ViewBar<R, K extends string, T extends string>({
 
   const propertiesNode = (
     propertiesLocked ? <LockedTool name={t('properties')} icon={Settings2} iconOnly={iconOnly} /> : <Popover
-          align="right"
+          align="end"
           width="w-64"
           trigger={({ toggle }) => (
             <ToolbarButton onClick={toggle} title={t('properties')} aria-label={t('properties')}>
@@ -727,7 +727,7 @@ export function ViewBar<R, K extends string, T extends string>({
             )}
             {view.visible.map((key, index) => (
               <div key={key} className="flex items-center gap-1 px-1 py-0.5">
-                <span className="flex-1 truncate text-sm">{schema.propertyByKey[key].label}</span>
+                <span dir="auto" className="flex-1 truncate text-sm own-direction">{schema.propertyByKey[key].label}</span>
                 <button
                   onClick={() => moveProperty(key, -1)}
                   disabled={index === 0}
@@ -762,7 +762,7 @@ export function ViewBar<R, K extends string, T extends string>({
               .filter((property) => !view.visible.includes(property.key))
               .map((property) => (
                 <div key={property.key} className="flex items-center gap-1 px-1 py-0.5">
-                  <span className="flex-1 truncate text-sm text-muted-foreground">{property.label}</span>
+                  <span dir="auto" className="flex-1 truncate text-sm text-muted-foreground own-direction">{property.label}</span>
                   <button
                     onClick={() => toggleProperty(property.key)}
                     title={t('showProperty')}
@@ -851,7 +851,7 @@ export function ViewBar<R, K extends string, T extends string>({
 
   const toolItems: ToolbarItem[] = [
     ...(count !== undefined && countLabel
-      ? [{ id: 'count', node: <span className="hidden pr-1 text-xs text-muted-foreground sm:inline">{countLabel(count)}</span> }]
+      ? [{ id: 'count', node: <span className="hidden pe-1 text-xs text-muted-foreground sm:inline">{countLabel(count)}</span> }]
       : []),
     ...(toolsHidden
       ? []
@@ -893,7 +893,7 @@ export function ViewBar<R, K extends string, T extends string>({
         items={toolItems}
         label={t('moreViewOptions')}
         className={cn(
-          'ml-auto gap-1 py-1',
+          'ms-auto gap-1 py-1',
           // On a phone the tools take what the tabs leave, and fold what does not fit.
           singleRow ? 'shrink-0 justify-end phone:flex-1' : 'phone:basis-full phone:justify-end',
         )}

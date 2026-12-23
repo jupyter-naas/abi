@@ -82,7 +82,7 @@ export function DocumentsOutline({
                   setDragging(null);
                 }}
                 className={cn(
-                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left',
+                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-start',
                   dragging === section.index && 'opacity-50',
                   active
                     ? 'bg-workspace-accent/10 text-workspace-accent'
@@ -97,7 +97,7 @@ export function DocumentsOutline({
                 >
                   {section.index + 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-xs leading-snug">{label}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate text-xs leading-snug own-direction">{label}</span>
               </button>
             </li>
           );

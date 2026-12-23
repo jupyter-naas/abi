@@ -98,7 +98,7 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
         <div
           role="menu"
           aria-label={t('actions')}
-          className="absolute right-0 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
+          className="absolute end-0 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
         >
           <button
             type="button"
@@ -106,7 +106,7 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
             disabled={!canExport}
             onClick={() => handleExport('md')}
             className={cn(
-              'flex w-full px-3 py-2 text-left text-xs transition-colors',
+              'flex w-full px-3 py-2 text-start text-xs transition-colors',
               canExport
                 ? 'text-foreground hover:bg-muted'
                 : 'cursor-not-allowed text-muted-foreground'
@@ -120,7 +120,7 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
             disabled={!canExport}
             onClick={() => handleExport('txt')}
             className={cn(
-              'flex w-full px-3 py-2 text-left text-xs transition-colors',
+              'flex w-full px-3 py-2 text-start text-xs transition-colors',
               canExport
                 ? 'text-foreground hover:bg-muted'
                 : 'cursor-not-allowed text-muted-foreground'

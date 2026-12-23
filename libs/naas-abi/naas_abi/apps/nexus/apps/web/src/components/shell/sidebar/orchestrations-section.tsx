@@ -60,7 +60,7 @@ function JobMark({ job }: { job: JobView }) {
     <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded border border-workspace-accent/40 bg-workspace-accent-10 text-workspace-accent">
       <Icon size={11} aria-hidden="true" />
       <span
-        className={cn('absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-background', dotClass(job))}
+        className={cn('absolute -bottom-0.5 -end-0.5 h-2 w-2 rounded-full ring-2 ring-background', dotClass(job))}
         aria-hidden="true"
       />
     </span>
@@ -140,7 +140,7 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
         )}
       >
         <JobMark job={job} />
-        <span className="min-w-0 flex-1 truncate">{job.name}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{job.name}</span>
         {failed > 0 && (
           <span
             className="shrink-0 rounded-full bg-destructive px-1.5 text-micro font-semibold leading-4 text-destructive-foreground"
@@ -210,13 +210,13 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
           />
         </div>
         <label className="relative block">
-          <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+          <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" aria-hidden="true" />
           <input
             aria-label={t('searchLabel')}
             placeholder={t('searchPlaceholder')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+            className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
           />
         </label>
         <div className="flex flex-wrap gap-1" aria-label={t('sidebarView')}>
@@ -272,13 +272,13 @@ export function OrchestrationsSection({ collapsed, detailOnly }: { collapsed: bo
                       return next;
                     })
                   }
-                  className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted"
+                  className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs font-medium text-muted-foreground hover:bg-muted"
                 >
                   <ChevronRight size={12} className={cn('shrink-0', open && 'rotate-90')} aria-hidden="true" />
                   <span className="min-w-0 truncate">{text(group.label)}</span>
-                  <span className="ml-auto shrink-0">{group.jobs.length}</span>
+                  <span className="ms-auto shrink-0">{group.jobs.length}</span>
                 </button>
-                {open && <div className="space-y-0.5 pl-2">{group.jobs.map(renderJob)}</div>}
+                {open && <div className="space-y-0.5 ps-2">{group.jobs.map(renderJob)}</div>}
               </div>
             );
           })}

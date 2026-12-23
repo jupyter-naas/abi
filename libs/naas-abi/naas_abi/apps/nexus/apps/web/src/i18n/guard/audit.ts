@@ -58,7 +58,8 @@ export function isLabel(value: string | null | undefined): boolean {
   return true;
 }
 
-function textOf(node: ts.Node | undefined): string | null {
+/** The text of a string literal, a template (its pieces joined by spaces) or a JSX expression holding one. */
+export function textOf(node: ts.Node | undefined): string | null {
   if (!node) return null;
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(' ');
@@ -153,10 +154,11 @@ export function auditSource(file: string, source: string): Finding[] {
 }
 
 /**
- * What the guard reads: every `.ts` / `.tsx` under `src/`, except tests, declarations, and the test
- * helpers (`src/lib/testing/`, `*.testkit.ts`), which no person reads.
+ * What the guard reads: every `.ts` / `.tsx` under `src/` (or the extensions given: the right-to-left
+ * guard adds `.css`), except tests, declarations, and the test helpers (`src/lib/testing/`,
+ * `*.testkit.ts`), which no person reads.
  */
-export function guardedFiles(webDir: string): string[] {
+export function guardedFiles(webDir: string, extensions: RegExp = /\.(ts|tsx)$/): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -166,7 +168,7 @@ export function guardedFiles(webDir: string): string[] {
         if (entry.name === 'node_modules' || entry.name === '__tests__' || rel === 'src/lib/testing') continue;
         walk(full);
       } else if (
-        /\.(ts|tsx)$/.test(entry.name) &&
+        extensions.test(entry.name) &&
         !/\.(test|spec)\.tsx?$/.test(entry.name) &&
         !/\.testkit\.tsx?$/.test(entry.name) &&
         !entry.name.endsWith('.d.ts')

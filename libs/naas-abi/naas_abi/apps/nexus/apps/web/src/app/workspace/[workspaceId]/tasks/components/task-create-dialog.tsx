@@ -199,7 +199,7 @@ export function TaskCreateDialog({
                     onClick={() => toggleAssignee(member.user_id)}
                   >
                     <input type="checkbox" readOnly checked={assignees.includes(member.user_id)} tabIndex={-1} />
-                    <span className="truncate">{member.name || member.email}</span>
+                    <span dir="auto" className="truncate own-direction">{member.name || member.email}</span>
                     {member.name && member.email && (
                       <span className="tasks-drawer-member-email truncate">{member.email}</span>
                     )}

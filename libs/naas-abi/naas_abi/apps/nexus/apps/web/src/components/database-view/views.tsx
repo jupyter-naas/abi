@@ -4,7 +4,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, ChevronUp, Filter as FilterIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -158,7 +158,7 @@ function ListRows<R, K extends string, T extends ViewLayout>({
   );
 }
 
-const HEADER_CLASS = 'px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground';
+const HEADER_CLASS = 'px-3 py-2 text-start text-xs font-semibold uppercase tracking-wide text-muted-foreground';
 
 /** A table's header cell: its label, or (with ``onViewChange``) a sort button and a filter
  *  funnel with the column's values, as in Settings' tables. */
@@ -178,7 +178,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<FilterAnchor | null>(null);
   const loadFacets = useCallback(
     async (_column: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
@@ -231,8 +231,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
               setOpen(null);
               return;
             }
-            const rect = event.currentTarget.getBoundingClientRect();
-            setOpen({ left: rect.left, top: rect.bottom + 4 });
+            setOpen(filterAnchor(event.currentTarget));
           }}
         >
           <FilterIcon size={11} />
@@ -277,7 +276,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           </colgroup>
         ) : null}
         <thead>
-          <tr className="border-b border-border/50 bg-muted/30 text-left">
+          <tr className="border-b border-border/50 bg-muted/30">
             {[schema.titleKey, ...view.visible].map((key) => (
               <HeaderCell
                 key={key}
@@ -306,7 +305,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
               <td className={cn('database-view-title px-3 py-2', titleWidth && 'max-w-0')}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
-                  <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
+                  <span dir="auto" className="truncate font-medium own-direction">{schema.propertyText(record, schema.titleKey)}</span>
                 </div>
               </td>
               {view.visible.map((key) => {
@@ -314,14 +313,15 @@ function TableRows<R, K extends string, T extends ViewLayout>({
                 return (
                   // `data-empty`: a card leaves out a value the row does not have.
                   <td key={key} className="database-view-value max-w-[22rem] px-3 py-2" data-empty={text ? undefined : ''}>
-                    <div className="truncate" title={text}>
+                    {/* An IRI or a URL is cut at its end, on a right-to-left page too. */}
+                    <div dir={/^\w+:\/\//.test(text) ? 'ltr' : undefined} className="truncate own-direction" title={text}>
                       {renderValue(record, key)}
                     </div>
                   </td>
                 );
               })}
               {renderTableTrailing && (
-                <td className="database-view-trailing px-3 py-2 text-right">{renderTableTrailing(record)}</td>
+                <td className="database-view-trailing px-3 py-2 text-end">{renderTableTrailing(record)}</td>
               )}
             </tr>
           ))}

@@ -271,7 +271,7 @@ export function GraphTabsPage({
         ) : (
           <GraphStar size={28} className="ontology-page-title-icon" aria-hidden />
         )}
-        <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">{label}</h2>
+        <h2 dir="auto" className="min-w-0 truncate text-lg font-semibold text-foreground own-direction">{label}</h2>
         {graphHeadingBadges(overview).map((badge) => (
           <span key={badge.key} className="graph-composition-sum graph-heading-badge" title={t(`badges.${badge.key}.title`)}>
             {t(`badges.${badge.key}.value`, { count: badge.value })}

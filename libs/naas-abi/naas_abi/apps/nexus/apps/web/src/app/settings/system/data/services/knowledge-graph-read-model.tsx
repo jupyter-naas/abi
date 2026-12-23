@@ -101,7 +101,7 @@ export function KnowledgeGraphReadModel() {
         <p className="text-sm" data-testid="read-model-summary">
           {text(readModelSummary(view))}
           {view.status.rebuilding ? (
-            <Badge variant="info" className="ml-2">
+            <Badge variant="info" className="ms-2">
               {t('rebuilding')}
             </Badge>
           ) : null}

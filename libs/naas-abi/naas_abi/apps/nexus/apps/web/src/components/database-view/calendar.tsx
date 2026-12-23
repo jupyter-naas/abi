@@ -94,7 +94,7 @@ export function CalendarView<R>({
         <span className="text-sm font-medium">
           {format.dateTime(month, { month: 'long', year: 'numeric' })}
         </span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ms-auto flex items-center gap-1">
           <button type="button" onClick={() => shift(-1)} title={t('previousMonth')} className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground">
             <ChevronLeft size={14} />
           </button>
@@ -111,9 +111,9 @@ export function CalendarView<R>({
         </div>
       </div>
 
-      <div className="grid grid-cols-7 border-l border-t border-border/50">
+      <div className="grid grid-cols-7 border-s border-t border-border/50">
         {WEEK.map((day) => (
-          <div key={day.getDay()} className="border-b border-r border-border/50 px-1.5 py-1 text-caption font-medium text-muted-foreground">
+          <div key={day.getDay()} className="border-b border-e border-border/50 px-1.5 py-1 text-caption font-medium text-muted-foreground">
             {format.dateTime(day, { weekday: 'short' })}
           </div>
         ))}
@@ -139,7 +139,7 @@ export function CalendarView<R>({
                 if (getDate(record) !== day) onMoveToDate(record, day);
               }}
               className={cn(
-                'flex min-h-[6rem] min-w-0 flex-col gap-1 border-b border-r border-border/50 p-1',
+                'flex min-h-[6rem] min-w-0 flex-col gap-1 border-b border-e border-border/50 p-1',
                 !day.startsWith(monthPrefix) && 'bg-muted/30',
                 dropDay === day && 'bg-workspace-accent/5 ring-1 ring-inset ring-workspace-accent/30',
               )}

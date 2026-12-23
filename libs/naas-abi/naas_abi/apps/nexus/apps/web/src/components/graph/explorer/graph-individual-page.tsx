@@ -223,7 +223,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
     <DropdownMenu.Root onOpenChange={(open) => !open && setQuery('')}>
       <DropdownMenu.Trigger asChild>
         <button type="button" id={id} className={cn(INPUT, 'graph-individual-type-trigger')} data-field="type" title={value || undefined}>
-          <span className="min-w-0 flex-1 truncate text-left">{current ? current.label : value ? localName(value) : t('notTyped')}</span>
+          <span className="min-w-0 flex-1 truncate text-start">{current ? current.label : value ? localName(value) : t('notTyped')}</span>
           {value ? <span className="graph-individual-type-trigger-uri">{curie(value)}</span> : null}
           <ChevronDown size={16} aria-hidden className="shrink-0 text-muted-foreground" />
         </button>
@@ -256,8 +256,8 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
                 <span className="graph-individual-type-option-tick">{item.uri === value ? <Check size={14} aria-hidden /> : null}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-foreground">{item.label}</span>
-                  {item.description ? <span className="graph-individual-type-option-description">{item.description}</span> : null}
-                  <span className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
+                  {item.description ? <span dir="auto" className="graph-individual-type-option-description own-direction">{item.description}</span> : null}
+                  <span dir="ltr" className="block truncate font-mono text-micro text-muted-foreground" title={item.uri}>
                     {item.uri}
                   </span>
                 </span>
@@ -350,7 +350,7 @@ function FieldNotes({ iri, definition, examples }: { iri: string; definition?: s
 /** A field's property as namespace:id, after its name. */
 function FieldCurie({ iri }: { iri: string }) {
   return (
-    <span className="ml-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
+    <span className="ms-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
       {curie(iri)}
     </span>
   );
@@ -421,7 +421,7 @@ function InstancePicker({
                 data-instance-option={item.uri}
                 onClick={() => onPick({ uri: item.uri, label: item.label || localName(item.uri) })}
               >
-                <span className="truncate">{item.label || localName(item.uri)}</span>
+                <span dir="auto" className="truncate own-direction">{item.label || localName(item.uri)}</span>
                 {item.class_label ? <span className="text-xs text-muted-foreground">{item.class_label}</span> : null}
               </button>
             </li>

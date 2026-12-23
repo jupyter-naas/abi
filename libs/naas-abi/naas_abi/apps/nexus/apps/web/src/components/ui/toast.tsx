@@ -104,7 +104,7 @@ export function Toaster() {
       role="region"
       aria-label={t('region')}
       aria-live="polite"
-      className="pointer-events-none fixed bottom-4 right-4 z-[10000] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-2"
+      className="pointer-events-none fixed bottom-4 end-4 z-[10000] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-2"
     >
       {list.map((item) => {
         const Icon = icons[item.tone];

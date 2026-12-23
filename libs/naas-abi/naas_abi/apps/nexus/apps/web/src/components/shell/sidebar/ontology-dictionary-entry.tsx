@@ -350,7 +350,7 @@ export function OntologyDictionaryEntry({
           <OntologyUsedIn key={`used-in:${term.type}:${term.id}`} term={term} terms={terms} basePath={context?.basePath} />
           <Card title={t('definedIn', { count: term.sources?.length ?? 0 })}>
             <ul className="m-0 list-none space-y-2 p-0">{term.sources?.map(source => <li key={source.path}>
-              <button type="button" title={source.path} className="flex max-w-full items-start gap-2 text-left text-sm text-workspace-accent hover:underline" onClick={() => {
+              <button type="button" title={source.path} className="flex max-w-full items-start gap-2 text-start text-sm text-workspace-accent hover:underline" onClick={() => {
                 const next = new URLSearchParams({ browser: 'files', view: params?.get('view') || 'classes', ontology: source.path, term: term.id, termType: term.type });
                 router.push(`${context?.basePath || ''}?${next}`);
               }}>

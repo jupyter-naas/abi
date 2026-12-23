@@ -343,7 +343,7 @@ function EmbedView({
             editDisabled={!APP_EDIT_ENABLED}
             editDisabledTitle={t('editUnavailable')}
             trailing={
-              <span className="ml-2 min-w-0 truncate border-l border-border pl-2 text-xs font-medium text-foreground">
+              <span className="ms-2 min-w-0 truncate border-s border-border ps-2 text-xs font-medium text-foreground">
                 {record.name}
               </span>
             }
@@ -483,11 +483,11 @@ function AppProjectsStrip({ projects, onOpen }: { projects: AppProject[]; onOpen
             key={project.slug}
             type="button"
             onClick={() => onOpen(project)}
-            className="flex items-start gap-2 border border-border bg-background p-3 text-left transition-colors hover:border-workspace-accent/50 hover:bg-muted/40"
+            className="flex items-start gap-2 border border-border bg-background p-3 text-start transition-colors hover:border-workspace-accent/50 hover:bg-muted/40"
           >
             <span className="text-lg leading-none">{project.icon_emoji || '✨'}</span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-foreground">{project.title}</span>
+              <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{project.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
                 {project.submission
                   ? t('submitted', { branch: project.submission.branch })
@@ -707,7 +707,7 @@ export default function AppsPage() {
           />
           {loading && (
             <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
-              <AppWindow size={18} className="mr-2 animate-pulse" /> {t('page.loading')}
+              <AppWindow size={18} className="me-2 animate-pulse" /> {t('page.loading')}
             </div>
           )}
           {error && (

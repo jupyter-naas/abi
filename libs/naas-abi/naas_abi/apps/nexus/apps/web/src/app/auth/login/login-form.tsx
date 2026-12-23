@@ -278,7 +278,7 @@ export default function LoginForm() {
           >
             {redirecting ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 {t('redirecting')}
               </>
             ) : (
@@ -378,6 +378,7 @@ const TYPING_WELCOME_PHRASES = [
   '환영합니다',
   'Добро пожаловать',
   'Bem-vindo',
+  'مرحبًا',
 ];
 
 function TypingWelcome({ textColor, mutedColor }: { textColor: string; mutedColor: string }) {
@@ -425,7 +426,7 @@ function TypingWelcome({ textColor, mutedColor }: { textColor: string; mutedColo
       <h1 className="text-2xl font-bold leading-none" style={{ color: textColor }}>
         <span className="inline-block align-baseline">{display}</span>
         <span
-          className="ml-0.5 inline-block w-[2px] align-baseline"
+          className="ms-0.5 inline-block w-[2px] align-baseline"
           style={{
             backgroundColor: textColor,
             height: '0.9em',
