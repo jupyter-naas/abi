@@ -59,7 +59,8 @@ export function StepTimeline({
                 {offsetMs === null ? '—' : `+${formatMs(offsetMs)}`} · {formatMs(durationMs)}
               </span>
             </div>
-            <div className="step-bar" aria-hidden="true">
+            {/* A waterfall on a time axis: left to right in every language (#2241, D4). */}
+            <div className="step-bar" dir="ltr" aria-hidden="true">
               <span className={`step-bar-fill step-bar-${step.status.toLowerCase()}`} style={{ left: `${left}%`, width: `${width}%` }} />
             </div>
             {step.child && (

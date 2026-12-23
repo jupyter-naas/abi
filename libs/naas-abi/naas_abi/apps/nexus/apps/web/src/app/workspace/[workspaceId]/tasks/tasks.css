@@ -105,7 +105,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* Scope tabs ---------------------------------------------------------------- */
@@ -206,7 +206,8 @@
   align-items: center;
   gap: var(--space-1);
   height: 32px;
-  padding: 0 var(--space-1) 0 var(--space-2);
+  padding-block: 0;
+  padding-inline: var(--space-2) var(--space-1);
   border: 1px solid var(--tasks-accent);
   border-radius: var(--org-border-radius, 0px);
   font-size: var(--font-size-xs);
@@ -432,7 +433,7 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin-left: -4px;
+  margin-inline-start: -4px;
   border: 1px solid var(--card-hex);
   border-radius: 9999px;
   background-color: var(--tasks-accent-subtle);
@@ -442,7 +443,7 @@
 }
 
 .tasks-avatar:first-child {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 /* Column footer ------------------------------------------------------------- */
@@ -587,22 +588,22 @@
 }
 
 .tasks-markdown ul {
-  padding-left: 1.25rem;
+  padding-inline-start: 1.25rem;
   list-style: disc;
 }
 
 .tasks-markdown ol {
-  padding-left: 1.25rem;
+  padding-inline-start: 1.25rem;
   list-style: decimal;
 }
 
 .tasks-markdown li.task-list-item {
-  margin-left: -1.25rem;
+  margin-inline-start: -1.25rem;
   list-style: none;
 }
 
 .tasks-markdown li.task-list-item input {
-  margin-right: var(--space-1);
+  margin-inline-end: var(--space-1);
   accent-color: var(--workspace-accent, #22c55e);
 }
 
@@ -631,8 +632,8 @@
 }
 
 .tasks-markdown blockquote {
-  padding-left: var(--space-3);
-  border-left: 3px solid var(--border-hex);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--border-hex);
   color: var(--muted-foreground-hex);
 }
 
@@ -763,7 +764,7 @@
   background: none;
   font-size: var(--font-size-sm);
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -772,7 +773,7 @@
 }
 
 .tasks-drawer-member-email {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
 }
@@ -873,9 +874,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin: var(--space-2) 0 0 var(--space-3);
-  padding: 0 0 0 var(--space-3);
-  border-left: 2px solid var(--border-hex);
+  margin-block: var(--space-2) 0;
+  margin-inline: var(--space-3) 0;
+  padding-block: 0;
+  padding-inline: var(--space-3) 0;
+  border-inline-start: 2px solid var(--border-hex);
   list-style: none;
 }
 
@@ -992,7 +995,7 @@
 
   .tasks-iteration-actions {
     width: 100%;
-    margin-left: 0;
+    margin-inline-start: 0;
     flex-wrap: wrap;
   }
 

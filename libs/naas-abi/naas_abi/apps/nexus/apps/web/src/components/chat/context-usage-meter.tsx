@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { useDismiss } from '@/hooks/use-dismiss';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import {
   formatCompactTokens,
   formatUsagePercent,
@@ -88,7 +89,7 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
         </svg>
         {/* No hover tooltip on a touch screen: the percent is written next to the ring. */}
         <span className="chat-context-usage-label" aria-hidden>
-          {percentLabel}
+          <Ltr>{percentLabel}</Ltr>
         </span>
       </button>
 
@@ -101,7 +102,7 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
           <div className="chat-context-usage-popover-head">
             <span className="chat-context-usage-popover-title">{t('title')}</span>
             <span className={cn('chat-context-usage-percent', `is-${snapshot.tone}`)}>
-              {percentLabel}
+              <Ltr>{percentLabel}</Ltr>
             </span>
           </div>
           <p className="chat-context-usage-total">
@@ -132,8 +133,10 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
                   {t(`buckets.${bucket.id}`)}
                 </span>
                 <span className="chat-context-usage-count">
-                  {bucket.estimated ? '~' : ''}
-                  {formatCompactTokens(bucket.tokens, format)}
+                  <Ltr>
+                    {bucket.estimated ? '~' : ''}
+                    {formatCompactTokens(bucket.tokens, format)}
+                  </Ltr>
                 </span>
               </li>
             ))}

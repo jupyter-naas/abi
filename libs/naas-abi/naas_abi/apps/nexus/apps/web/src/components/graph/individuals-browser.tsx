@@ -626,7 +626,7 @@ export default function IndividualsPage() {
             ) : (
               <>
                 {/* Left panel */}
-                <div className="flex w-[30rem] shrink-0 flex-col border-r bg-muted/20">
+                <div className="flex w-[30rem] shrink-0 flex-col border-e bg-muted/20">
                   <div className="border-b p-4">
                     <div className="mb-3 flex items-center gap-2">
                       <Users size={18} className="text-orange-500 dark:text-orange-400" />
@@ -637,7 +637,7 @@ export default function IndividualsPage() {
                         </span>
                       )}
                       {hasActiveFilter && filteredInstances.length > 0 && (
-                        <div className="ml-auto flex items-center gap-1.5">
+                        <div className="ms-auto flex items-center gap-1.5">
                           <input
                             ref={selectAllRef}
                             type="checkbox"
@@ -658,7 +658,7 @@ export default function IndividualsPage() {
                     <div className="relative mb-3">
                       <Search
                         size={14}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                        className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground"
                       />
                       <input
                         value={search}
@@ -680,7 +680,7 @@ export default function IndividualsPage() {
                             handleSubmitSearch('');
                           }}
                           title={tc('clearSearch')}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         >
                           <X size={14} />
                         </button>
@@ -789,7 +789,7 @@ export default function IndividualsPage() {
                               <button
                                 type="button"
                                 onClick={() => toggleClassSection(cls)}
-                                className="flex flex-1 items-center gap-1 text-left"
+                                className="flex flex-1 items-center gap-1 text-start"
                               >
                                 <ChevronRight
                                   size={14}
@@ -811,7 +811,7 @@ export default function IndividualsPage() {
                                 <div
                                   key={ind.uri}
                                   className={cn(
-                                    'flex w-full items-center gap-2 rounded-md py-1 pl-7 pr-2 text-sm transition-colors',
+                                    'flex w-full items-center gap-2 rounded-md py-1 ps-7 pe-2 text-sm transition-colors',
                                     checkedUris.has(ind.uri)
                                       ? 'bg-orange-50/60 dark:bg-orange-900/10'
                                       : 'hover:bg-background'
@@ -829,7 +829,7 @@ export default function IndividualsPage() {
                                     onClick={() => router.push(individualHref(workspaceId, activeGraph.uri, ind.class_uri, ind.uri))}
                                     title={ind.uri}
                                     className={cn(
-                                      'flex flex-1 items-center gap-2 text-left',
+                                      'flex flex-1 items-center gap-2 text-start',
                                       selectedIndividualUri === ind.uri
                                         ? 'text-workspace-accent'
                                         : ''

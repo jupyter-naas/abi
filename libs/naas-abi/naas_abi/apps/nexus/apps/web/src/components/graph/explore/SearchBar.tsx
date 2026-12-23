@@ -238,7 +238,7 @@ function ResultRow({
       data-testid={`explore-search-hit-${hit.kind}`}
       data-active={active || undefined}
       className={cn(
-        'flex w-full items-center gap-2 px-3 py-1.5 text-left',
+        'flex w-full items-center gap-2 px-3 py-1.5 text-start',
         active ? 'bg-muted' : 'hover:bg-muted',
       )}
       title={hit.uri}
