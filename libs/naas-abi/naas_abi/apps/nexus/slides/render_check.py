@@ -217,7 +217,7 @@ def _layouts_digest(layout_dirs: tuple[Path, ...]) -> str:
             relative = path.relative_to(root)
             if relative.parts[1:2] == ("capacities",):
                 continue
-            digest.update(f"{root.name}/{relative.as_posix()}".encode("utf-8"))
+            digest.update(f"{root.name}/{relative.as_posix()}".encode())
             digest.update(b"\0")
             digest.update(path.read_bytes())
             digest.update(b"\0")
@@ -744,8 +744,8 @@ __all__ = [
     "RenderStats",
     "check_render",
     "measurement_graph",
-    "measurement_stamp",
     "measurement_graph_terms",
+    "measurement_stamp",
     "pixel_ratio",
     "render_shapes",
 ]
