@@ -4,9 +4,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { Layers } from 'lucide-react';
+import { pastInlineEnd } from '@/components/shell/beside';
 
 import { useAuthedImageUrl } from '@/hooks/use-authed-image-url';
-import { isRtlElement } from '@/i18n/bidi';
 import { basemapsApi } from '../lib/basemaps-api';
 import {
   basemapLabel,
@@ -103,7 +103,7 @@ export function MapsBasemapControl({
     const syncAnchor = () => {
       const rect = toggle.getBoundingClientRect();
       setAnchor({
-        start: Math.round(isRtlElement(toggle) ? document.documentElement.clientWidth - rect.left + 6 : rect.right + 6),
+        start: Math.round(pastInlineEnd(toggle, 6, rect)),
         bottom: Math.round(window.innerHeight - rect.bottom),
       });
     };

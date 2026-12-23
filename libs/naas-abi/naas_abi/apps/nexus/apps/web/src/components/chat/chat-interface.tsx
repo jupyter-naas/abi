@@ -3754,16 +3754,16 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           {!isToolCall && tool.input && (
             <div>
               <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.input')}</p>
-              <pre dir="ltr" className={TOOL_DETAIL_PRE}>{tool.input}</pre>
+              <pre className={TOOL_DETAIL_PRE}>{tool.input}</pre>
             </div>
           )}
           {isToolCall && tool.output && (
-            <pre dir="ltr" className={TOOL_DETAIL_PRE}>{prettyPrintedOutput}</pre>
+            <pre className={TOOL_DETAIL_PRE}>{prettyPrintedOutput}</pre>
           )}
           {!isToolCall && tool.output && (
             <div>
               <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.output')}</p>
-              <pre dir="ltr" className={TOOL_DETAIL_PRE}>{tool.output}</pre>
+              <pre className={TOOL_DETAIL_PRE}>{tool.output}</pre>
             </div>
           )}
         </div>
@@ -3997,10 +3997,6 @@ const MessageBubble = React.memo(function MessageBubble({
       // compact cells on one line (chat-table.tsx).
       table: ChatTable,
       td: ChatTableCell,
-      // Code, inline or in a block, reads left to right in any page (D3).
-      code: ({ children, className }: React.HTMLAttributes<HTMLElement>) => (
-        <code dir="ltr" className={className}>{children}</code>
-      ),
       pre: ({
         children,
         ...props
@@ -4040,7 +4036,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 </button>
               )}
             </div>
-            <pre dir="ltr" {...props}>{children}</pre>
+            <pre {...props}>{children}</pre>
           </div>
         );
       },

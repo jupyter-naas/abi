@@ -710,7 +710,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                 {copiedSparql ? <Check size={11} /> : <Copy size={11} />} {copiedSparql ? tc('copied') : tc('copy')}
               </button>
             </div>
-            <pre dir="ltr" className="max-h-44 overflow-auto px-4 pb-2 font-mono text-[11px] leading-relaxed">
+            <pre className="max-h-44 overflow-auto px-4 pb-2 font-mono text-[11px] leading-relaxed">
               {result.resolved_sparql}
             </pre>
           </div>

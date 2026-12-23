@@ -638,7 +638,7 @@ aside.glass :focus-visible {
 
 /* Right to left, what a person types reads in its own direction, each paragraph by its first letter
    (an English sentence keeps its full stop at its end), lined up with the field. A field with its own
-   `dir` (code, an address) keeps it. */
+   `dir` (code, an address), or inside a left-to-right island (a policy's pattern row), keeps it. */
 :where(html[dir='rtl'] :is(input, textarea):not([dir], [dir='ltr'] *)) {
   unicode-bidi: plaintext;
   text-align: match-parent;
@@ -648,6 +648,13 @@ aside.glass :focus-visible {
 /* Border with workspace accent color */
 .border-workspace-accent {
   border-color: var(--workspace-accent, hsl(var(--primary)));
+}
+/* A border at the start or the end with the workspace accent (the drag-drop column insert indicator). */
+.border-s-workspace-accent {
+  border-inline-start-color: var(--workspace-accent, hsl(var(--primary)));
+}
+.border-e-workspace-accent {
+  border-inline-end-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Hover variants */

@@ -419,7 +419,8 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
 5. **What does not mirror (D3) keeps left to right:** a figure with its unit, a ratio (`13 / 16`, which
    would read `16 / 13`), a range, a version, an identifier, a path, an email, a URL: `<Ltr>`
    (`components/ui/ltr.tsx`) in JSX, `ltrText()` for a string (an attribute, a value given to a
-   message). Code, SPARQL, JSON and logs, maps, graph and flow canvases: `dir="ltr"` on their container.
+   message). `code`, `pre`, `kbd` and `samp` read left to right by a base rule of `globals.css`: they need
+   nothing. Logs and JSON shown outside them, maps, graph and flow canvases: `dir="ltr"` on their container.
    A chart keeps time left to right (D4): `dir="ltr"` on its plot, its title and legend outside it.
    A range or a ratio written inside a message (`Rows {start}–{end} of {total}`) is isolated by the
    right-to-left translation itself, with `⁦…⁩` around it.

@@ -178,7 +178,7 @@ export const busView: ServiceView = {
     entry.kind === 'container' ? (
       <Subjects value={entry.attributes.subjects} />
     ) : entry.attributes.summary ? (
-      <span dir="auto" className="data-bus-summary own-direction">{entry.attributes.summary}</span>
+      <span className="data-bus-summary">{entry.attributes.summary}</span>
     ) : null,
   level: (depth, parent) =>
     depth === 0

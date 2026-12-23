@@ -57,7 +57,6 @@ const ROUTES: Route[] = [
   { name: 'data-objects', path: () => '/settings/data/object-storage' },
   { name: 'data-documents', path: () => '/settings/data/documents' },
   { name: 'analytics', path: () => '/settings/analytics' },
-  { name: 'activity-log', path: () => '/settings/activity/log' },
   { name: 'activity-requests', path: () => '/settings/activity/requests' },
   { name: 'maps', path: (w) => `/workspace/${w}/maps` },
   { name: 'datasets', path: (w) => `/workspace/${w}/datasets` },
