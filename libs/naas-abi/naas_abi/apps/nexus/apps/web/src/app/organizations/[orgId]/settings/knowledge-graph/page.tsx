@@ -7,19 +7,16 @@
  * workspace offers. As Platform Settings › Data › Knowledge graph, through its own routes.
  */
 import { Suspense, useMemo } from 'react';
-import { useParams, usePathname, useSearchParams } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import { KnowledgeGraphPage } from '@/components/graph/explorer/knowledge-graph-page';
 import { Loading } from '@/components/ui/spinner';
-import { useGraphRequest } from '@/hooks/use-graph-request';
-import { explorerRequest, explorerScope, type ExplorerCatalog, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { useExplorerCatalog } from '@/hooks/use-explorer-catalog';
+import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 
 function OrganizationKnowledgeGraph({ orgId }: { orgId: string }) {
   const pathname = usePathname();
-  const scope = explorerScope(useSearchParams().toString());
   const target = useMemo<KnowledgeGraphTarget>(() => ({ scope: 'organization', orgId }), [orgId]);
-  const read = explorerRequest(target, 'catalog', { graph_uris: scope.graphs });
-  const { data } = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
-  const catalog = useMemo(() => ({ data, revision: 0 }), [data]);
+  const catalog = useExplorerCatalog(target);
   return <KnowledgeGraphPage target={target} basePath={pathname} catalog={catalog} />;
 }
 
