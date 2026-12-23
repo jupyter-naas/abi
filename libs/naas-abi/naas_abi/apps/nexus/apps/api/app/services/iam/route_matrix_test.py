@@ -321,6 +321,26 @@ def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
     assert _declared(table[("GET", "/api/tenant")]) == []
 
 
+# Platform Settings › Language (#2193): the platform's own action, on the platform-level
+# ``platform_languages``; the reads stay public (every page is rendered with them).
+PLATFORM_LANGUAGE_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("POST", "/api/languages"): ("UpdatePlatformLanguages",),
+    ("PUT", "/api/languages/texts"): ("UpdatePlatformLanguages",),
+    ("PATCH", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
+    ("DELETE", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
+    ("GET", "/api/languages"): (),
+    ("GET", "/api/languages/{code}/texts"): (),
+}
+
+
+def test_the_platform_language_routes_declare_what_they_authorize(table) -> None:
+    found = {
+        key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_LANGUAGE_ROUTES
+    }
+    assert found == PLATFORM_LANGUAGE_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformLanguages"]].placement == "platform"
+
+
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
     offenders = []
     for key, calls in table.items():

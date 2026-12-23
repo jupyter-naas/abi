@@ -1,5 +1,6 @@
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
 import { printAST } from '@formatjs/icu-messageformat-parser/printer.js';
+import type { MessageTree } from './overlay';
 
 /**
  * The pseudo-language (D8, development only): every message of `en.json`, accented, about 40 %
@@ -58,11 +59,9 @@ export function pseudoMessage(message: string): string {
   return printAST([literal('['), ...transform(ast), literal(` ${'~'.repeat(padding)}]`)]);
 }
 
-type Tree = { [key: string]: string | Tree };
-
 /** The whole catalog in the pseudo-language, same keys. */
-export function pseudoMessages<T extends Tree>(messages: T): T {
-  const out: Tree = {};
+export function pseudoMessages<T extends MessageTree>(messages: T): T {
+  const out: MessageTree = {};
   for (const [key, value] of Object.entries(messages)) {
     out[key] = typeof value === 'string' ? pseudoMessage(value) : pseudoMessages(value);
   }

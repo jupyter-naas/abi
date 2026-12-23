@@ -243,6 +243,14 @@ def test_access_says_who_changes_the_platforms_colors(world):
     assert scoped["nexus:UpdatePlatformColors"] is False
 
 
+def test_access_says_who_changes_the_languages(world):
+    """Platform Settings > Language shows for ``nexus:UpdatePlatformLanguages``, as Colors."""
+    assert get(world, "/access").json()["actions"]["nexus:UpdatePlatformLanguages"] is True
+    for user in ("admin", "owner", "lister", "stranger"):
+        actions = get(world, "/access", user).json()["actions"]
+        assert actions["nexus:UpdatePlatformLanguages"] is False, user
+
+
 PLATFORM_ONLY = (
     "iam:ListPrincipals",
     "iam:CreateServiceAccount",

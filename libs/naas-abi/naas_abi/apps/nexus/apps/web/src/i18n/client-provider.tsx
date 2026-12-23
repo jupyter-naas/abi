@@ -2,7 +2,8 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, type AbstractIntlMessages } from 'next-intl';
-import type { RenderLocale } from './config';
+import type { Language, RenderLocale } from './config';
+import { LanguagesProvider } from './languages';
 import { registerMessages } from './registry';
 
 /** The browser's time zone (dates show in it); the server renders in its own. */
@@ -10,22 +11,24 @@ const BROWSER_TIME_ZONE =
   typeof window !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
 
 /**
- * The root provider: the locale of the request and the namespaces every page needs
- * (`ROOT_NAMESPACES`), rendered by the root layout.
+ * The root provider: the locale of the request, the namespaces every page needs
+ * (`ROOT_NAMESPACES`) and the languages to choose from, rendered by the root layout.
  */
 export function IntlRootProvider({
   locale,
   messages,
+  languages,
   children,
 }: {
   locale: RenderLocale;
   messages: AbstractIntlMessages;
+  languages: readonly Language[];
   children: ReactNode;
 }) {
   registerMessages(locale, messages);
   return (
     <NextIntlClientProvider locale={locale} messages={messages} timeZone={BROWSER_TIME_ZONE}>
-      {children}
+      <LanguagesProvider languages={languages}>{children}</LanguagesProvider>
     </NextIntlClientProvider>
   );
 }

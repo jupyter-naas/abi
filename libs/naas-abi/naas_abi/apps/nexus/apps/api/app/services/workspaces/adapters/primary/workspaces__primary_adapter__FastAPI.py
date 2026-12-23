@@ -74,6 +74,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     role_options,
     roles_of_batch,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.adapters.primary.languages__primary_adapter__dependencies import (  # noqa: E501
+    get_languages_service,
+    require_language,
+)
+from naas_abi.apps.nexus.apps.api.app.services.languages.service import LanguagesService
 from naas_abi.apps.nexus.apps.api.app.services.organizations import (
     logo_store as org_logo_store,
 )
@@ -655,6 +660,7 @@ async def update_workspace(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
     org_service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> Workspace:
     # The drive flags of earlier versions are gone: Platform Files and System Files are
     # IAM's (``GET /api/files/views``). An older client sending them is ignored.
@@ -665,6 +671,7 @@ async def update_workspace(
             detail="A workspace moves to another organization with "
             f"POST /api/workspaces/{workspace_id}/move",
         )
+    await require_language(languages, changes.get("language"))
     role = await service.get_workspace_role(current_user.id, workspace_id)
 
     if "accent_color" in changes:
@@ -1543,12 +1550,15 @@ async def upload_workspace_logo(
 async def get_workspace_language(
     workspace_id: str,
     service: WorkspaceService = Depends(get_workspace_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> LanguageResponse:
     """The language the workspace gives the people who chose none (its own, else its
     organization's, else English) and nothing else. Public: the web server renders the first
     paint of a workspace page in it, and has no session to ask with (#2186). ``workspace_id``
     is an id or a slug; an unknown one reads as English, so no workspace is revealed."""
-    return LanguageResponse(language=await service.effective_language(workspace_id))
+    return LanguageResponse(
+        language=await service.effective_language(workspace_id, await languages.codes())
+    )
 
 
 @router.get("/{workspace_id}/logo")

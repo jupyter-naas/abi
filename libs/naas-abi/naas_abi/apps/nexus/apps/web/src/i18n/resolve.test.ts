@@ -58,6 +58,23 @@ describe('resolveLocale (D4, #2186)', () => {
   });
 });
 
+describe('a language an administrator added (#2193)', () => {
+  const locales = ['en', 'fr', 'de', 'pt-BR'];
+
+  it('counts at every level, once Nexus has it', () => {
+    expect(resolveLocale({ person: 'de', workspace: 'fr', locales })).toBe('de');
+    expect(resolveLocale({ workspace: 'de', locales })).toBe('de');
+    expect(resolveLocale({ organization: 'pt-BR', locales })).toBe('pt-BR');
+    expect(resolveLocale({ person: 'de', workspace: 'fr' })).toBe('fr');
+  });
+
+  it('is one the sign-in page may follow the browser to', () => {
+    expect(resolveLocale({ isAnonymousSignIn: true, acceptLanguage: 'de-AT,fr;q=0.5', locales })).toBe('de');
+    expect(resolveLocale({ isAnonymousSignIn: true, acceptLanguage: 'de-AT,fr;q=0.5' })).toBe('fr');
+    expect(resolveLocale({ isAnonymousSignIn: true, organization: 'de', locales })).toBe('de');
+  });
+});
+
 describe('negotiateLocale', () => {
   it('follows the weights, then the order', () => {
     expect(negotiateLocale('en;q=0.5,fr;q=0.9')).toBe('fr');
@@ -77,6 +94,7 @@ describe('baseLocale', () => {
   it('formats the pseudo-language as English', () => {
     expect(baseLocale('en-XA')).toBe('en');
     expect(baseLocale('fr')).toBe('fr');
-    expect(baseLocale('zz')).toBe('en');
+    // A language an administrator added formats as itself.
+    expect(baseLocale('de')).toBe('de');
   });
 });

@@ -9919,6 +9919,7 @@
         "items": {
           "general": "General",
           "theme": "Theme",
+          "language": "Language",
           "organizations": "Organizations",
           "users": "Users",
           "groups": "Groups",
@@ -10630,6 +10631,88 @@
           "toastDownloading": "Downloading reports.zip",
           "withAction": "With an action"
         }
+      },
+      "language": {
+        "title": "Language",
+        "subtitle": "Every text of Nexus, in every language. Clear a text to go back to the original.",
+        "count": "{count, plural, one {# text} other {# texts}}",
+        "add": "Add a language",
+        "searchPlaceholder": "Search a text or its key",
+        "status": {
+          "original": "Original",
+          "edited": "Edited",
+          "missing": "Not translated"
+        },
+        "text": "Text",
+        "cell": "{language}: {key}",
+        "unsaved": "{count, plural, one {# unsaved change.} other {# unsaved changes.}}",
+        "invalid": "{count, plural, one {# text to fix.} other {# texts to fix.}}",
+        "showChanges": "Show them",
+        "showAll": "Show all",
+        "loadFailed": "The texts could not be read.",
+        "saveFailed": "The texts were not saved.",
+        "manage": "Actions on {name}",
+        "renameTitle": "Rename {name}",
+        "renameFailed": "The language was not renamed.",
+        "removeTitle": "Delete {name}?",
+        "removeDescription": "{count, plural, =0 {It has no translation yet.} one {Its translation is deleted.} other {Its # translations are deleted.}} Whoever chose it sees the language of their workspace or organization, else English.",
+        "removeFailed": "The language was not deleted.",
+        "problems": {
+          "syntax": "A brace or a tag is not closed, or a form is missing.",
+          "variable-missing": "Keep {name}.",
+          "variable-extra": "The English has no {name}.",
+          "variable-type": "Keep {name} written as in English.",
+          "tag-missing": "Keep the tag {name}.",
+          "tag-extra": "The English has no tag {name}.",
+          "options": "{name} needs the forms {forms}."
+        },
+        "dialog": {
+          "title": "Add a language",
+          "description": "Everyone can choose it at once. Its texts start in English.",
+          "code": "Code",
+          "codeHint": "For example de, es or pt-BR",
+          "nameHint": "In the language itself: Deutsch, Español",
+          "invalidCode": "This is not a language code.",
+          "exists": "Nexus already has this language.",
+          "failed": "The language was not added."
+        },
+        "sections": {
+          "common": "Shared words",
+          "ui": "Design kit",
+          "shell": "Navigation",
+          "auth": "Sign-in",
+          "account": "Account",
+          "chat": "Chat",
+          "home": "Home",
+          "search": "Search",
+          "files": "Files",
+          "documents": "Documents",
+          "sheets": "Sheets",
+          "slides": "Slides",
+          "tasks": "Tasks",
+          "apps": "Apps",
+          "marketplace": "Marketplace",
+          "orchestrations": "Orchestrations",
+          "verticals": "Verticals",
+          "help": "Help",
+          "graph": "Graph",
+          "ontology": "Ontology",
+          "maps": "Maps",
+          "datasets": "Datasets",
+          "vectors": "Vectors",
+          "code": "Code",
+          "settings": {
+            "workspace": "Workspace settings",
+            "organization": "Organization settings",
+            "platform": "Platform settings"
+          },
+          "access": "Access",
+          "people": "People",
+          "invitations": "Invitations",
+          "activity": "Activity",
+          "analytics": "Analytics",
+          "requests": "Requests"
+        }
       }
     }
   },
@@ -11189,6 +11272,7 @@
         "platform": {
           "general": "Name and identity every organization shares",
           "theme": "Every component of the design kit, in its states",
+          "language": "Every text of Nexus, in every language",
           "organizations": "Every organization on the platform",
           "users": "Every account, and what each holds at every level",
           "workflows": "Every workflow and pipeline of the modules, read only",

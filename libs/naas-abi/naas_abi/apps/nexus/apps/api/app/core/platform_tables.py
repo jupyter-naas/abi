@@ -347,6 +347,17 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Settings a platform admin changed over the configuration, one JSON document per "
             "key (colors: Platform Settings › General's primary and accent).",
         ),
+        (
+            "ui_languages",
+            "Added languages",
+            "Languages added to Nexus in Platform Settings › Language, over the ones it "
+            "ships with.",
+        ),
+        (
+            "ui_texts",
+            "Edited texts",
+            "Texts of Nexus changed in Platform Settings › Language, by language and key.",
+        ),
     ),
 ]
 
