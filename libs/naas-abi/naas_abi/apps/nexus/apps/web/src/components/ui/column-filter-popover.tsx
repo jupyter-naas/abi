@@ -152,14 +152,14 @@ export function ColumnFilterPopover({
             <div className="relative">
               <Search
                 size={12}
-                className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={tc('searchValues')}
                 data-testid={`column-filter-search-${columnId}`}
-                className="w-full border bg-background py-1 pl-7 pr-2 text-xs outline-none focus:ring-1 focus:ring-primary"
+                className="w-full border bg-background py-1 pe-2 ps-7 text-xs outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
           </div>

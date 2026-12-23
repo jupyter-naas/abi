@@ -48,6 +48,7 @@ export const KIT_CATALOG: readonly KitEntry[] = [
   { module: 'dialog', id: 'dialogs' },
   { module: 'dialogs', id: 'dialogs' },
   { module: 'toast', id: 'toasts' },
+  { module: 'ltr', id: 'ltr' },
 ];
 
 /** The page's sections, in order, each once. */

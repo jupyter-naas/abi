@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth';
-import { isLanguageCode, PSEUDO_LOCALE } from './config';
+import { isLanguageCode, isPseudoLocale } from './config';
 import { readLanguageChoice, writeLanguageChoice } from './locale-cookies';
 
 /**
@@ -22,10 +22,10 @@ export function LocaleSync() {
   const accountLanguage = useAuthStore((s) => (s.view ? s.viewer : s.user)?.language);
 
   // The account's choice wins over what this browser held (another person, another device's pick).
-  // Unknown (`undefined`: not read yet) changes nothing; the pseudo-language is a browser's own.
+  // Unknown (`undefined`: not read yet) changes nothing; a pseudo-language is a browser's own.
   useEffect(() => {
     if (accountLanguage === undefined) return;
-    if (readLanguageChoice() === PSEUDO_LOCALE) return;
+    if (isPseudoLocale(readLanguageChoice())) return;
     if (writeLanguageChoice(isLanguageCode(accountLanguage) ? accountLanguage : null)) router.refresh();
   }, [accountLanguage, router]);
 

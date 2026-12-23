@@ -1,0 +1,7 @@
+[
+  {
+    "file": "src/components/ui/hover-tip.tsx",
+    "text": "left",
+    "reason": "The tip is placed in screen coordinates from getBoundingClientRect; placeHoverTip chooses its side from the page's direction."
+  }
+]

@@ -1,18 +1,24 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { startPanelDelta } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 
+/**
+ * Resizing a column at the start of the line (a sidebar, a settings column) by its handle: it grows
+ * towards the end, to the right, or to the left in a right-to-left page.
+ */
 export function useColumnResize(width: number, setWidth: (next: number) => void) {
   const [isDragging, setIsDragging] = useState(false);
   const dragStartX = useRef(0);
+  const handle = useRef<Element | null>(null);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      const delta = e.clientX - dragStartX.current;
+      const delta = startPanelDelta(e.clientX - dragStartX.current, handle.current);
       setWidth(dragStartWidth.current + delta);
     };
     const onUp = () => {
@@ -38,6 +44,7 @@ export function useColumnResize(width: number, setWidth: (next: number) => void)
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = e.clientX;
+      handle.current = e.currentTarget as Element;
       dragStartWidth.current = width;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';

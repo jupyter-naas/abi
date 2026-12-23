@@ -28,7 +28,7 @@ export function TreeTwisty({
       onClick={onToggle}
       className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
     >
-      <ChevronRight size={11} className={cn('transition-transform', expanded && 'rotate-90')} />
+      <ChevronRight size={11} className={cn('rtl-mirror transition-transform', expanded && 'rotate-90')} />
     </button>
   );
 }

@@ -169,6 +169,14 @@
   }
 }
 
+/* Right to left (#2241). An icon that points a way (back, next, open, a closed tree node, a panel's
+   side) turns in a right-to-left page or island: `rtl-mirror` on it. The `scale` property composes
+   with the element's own `transform`, so a chevron rotated open still points down. Icons that mean
+   no way (undo, an external link, a chart) never take it. */
+.rtl-mirror:dir(rtl) {
+  scale: -1 1;
+}
+
 @layer components {
   /* Glassmorphism effects */
   .glass {
