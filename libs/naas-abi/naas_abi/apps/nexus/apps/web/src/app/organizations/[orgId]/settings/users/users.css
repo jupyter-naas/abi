@@ -10,7 +10,8 @@
   height: var(--org-settings-header-height, 56px);
   flex-shrink: 0;
   align-items: center;
-  padding: 0 6px 0 12px;
+  padding: 0 6px;
+  padding-inline-start: 12px;
   border-bottom: 1px solid var(--border-hex);
 }
 
@@ -78,8 +79,8 @@
 .org-settings-users-table th {
   padding: 0;
   border-bottom: 1px solid var(--border-hex);
-  border-right: 1px solid var(--border-hex);
-  text-align: left;
+  border-inline-end: 1px solid var(--border-hex);
+  text-align: start;
   font-weight: var(--font-weight-medium);
   color: var(--muted-foreground-hex);
   text-transform: uppercase;
@@ -87,7 +88,7 @@
 }
 
 .org-settings-users-table th:last-child {
-  border-right: none;
+  border-inline-end: none;
 }
 
 .org-settings-users-th {
@@ -107,7 +108,7 @@
   font: inherit;
   color: inherit;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 
 .org-settings-users-sort:hover {
@@ -120,7 +121,7 @@
   justify-content: center;
   padding: 0 10px;
   border: none;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
   background: transparent;
   color: var(--muted-foreground-hex);
   cursor: pointer;
@@ -229,7 +230,7 @@
   font: inherit;
   color: var(--foreground-hex);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 
 .org-settings-users-workspace-summary.is-static {
@@ -451,7 +452,7 @@
 .org-member-detail-count {
   display: inline-flex;
   align-items: center;
-  margin-left: var(--space-1);
+  margin-inline-start: var(--space-1);
   padding: 0 var(--space-2);
   background-color: hsl(var(--muted));
   font-size: var(--font-size-xs);

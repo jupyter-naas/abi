@@ -86,14 +86,14 @@ export function AttachDialog({
       data-attach-dialog=""
     >
       <div className="relative">
-        <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Search size={14} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('searchPlaceholder')}
           aria-label={t('searchLabel')}
-          className="pl-9"
+          className="ps-9"
           data-field="attach-search"
         />
       </div>
@@ -107,7 +107,7 @@ export function AttachDialog({
           <li key={candidate.id} className="border-b border-border last:border-b-0" data-attach-option={candidate.id}>
             <button
               type="button"
-              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50 disabled:opacity-50"
+              className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-muted/50 disabled:opacity-50"
               disabled={busy !== null}
               onClick={() => void pick(candidate)}
             >

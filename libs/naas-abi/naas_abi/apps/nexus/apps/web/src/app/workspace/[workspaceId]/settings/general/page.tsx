@@ -11,6 +11,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
+import { Ltr } from '@/components/ui/ltr';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -455,8 +456,10 @@ export default function GeneralSettingsPage() {
         <div className="min-w-0">
           <h3 className="account-profile-avatar-info-name">{workspace.name}</h3>
           <p className="account-profile-avatar-info-email">
-            {workspace.slug ? `/${workspace.slug} · ` : ''}
-            {workspace.id}
+            <Ltr>
+              {workspace.slug ? `/${workspace.slug} · ` : ''}
+              {workspace.id}
+            </Ltr>
             {workspace.currentUserRole ? ` · ${t('yourRole', { role: workspace.currentUserRole })}` : ''}
           </p>
           <p className="account-profile-avatar-info-hint">
@@ -553,7 +556,7 @@ export default function GeneralSettingsPage() {
             <label className="account-profile-field-label" htmlFor="workspace-description">
               {tc('description')}
             </label>
-            <span className="account-profile-bio-count">{description.length} / {DESCRIPTION_MAX_LENGTH}</span>
+            <span className="account-profile-bio-count"><Ltr>{description.length} / {DESCRIPTION_MAX_LENGTH}</Ltr></span>
           </div>
           <textarea
             id="workspace-description"

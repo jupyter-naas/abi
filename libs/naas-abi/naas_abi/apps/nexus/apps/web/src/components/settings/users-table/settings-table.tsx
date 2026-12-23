@@ -181,7 +181,7 @@ export function SettingsTableHead<T, C extends string>({
   trailing?: ReactNode;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ id: C; left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<{ id: C; left: number; top: number; right: number } | null>(null);
   return (
     <thead>
       <tr>
@@ -221,7 +221,7 @@ export function SettingsTableHead<T, C extends string>({
                       return;
                     }
                     const rect = event.currentTarget.getBoundingClientRect();
-                    setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                    setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
                   }}
                 >
                   <Filter size={11} />
@@ -234,7 +234,7 @@ export function SettingsTableHead<T, C extends string>({
                   label={column.label}
                   datatype="string"
                   facetable
-                  anchor={{ left: open.left, top: open.top }}
+                  anchor={open}
                   state={table.filters[column.id]}
                   onChange={(next) => table.setFilter(column.id, next)}
                   onClear={() => table.setFilter(column.id, null)}
@@ -259,7 +259,7 @@ export function SettingsTableClear<T, C extends string>({ table }: { table: Sett
   return (
     <button
       type="button"
-      className="org-settings-users-filter-clear ml-3"
+      className="org-settings-users-filter-clear ms-3"
       data-action="clear-filters"
       onClick={table.clear}
     >

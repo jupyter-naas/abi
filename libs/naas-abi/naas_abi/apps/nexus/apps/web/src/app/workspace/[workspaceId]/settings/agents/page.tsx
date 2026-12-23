@@ -369,7 +369,7 @@ export default function AgentsPage() {
                             )}
                           </td>
                           <EnabledCell state={catalog} item={item} label={row.name} builtHere={builtHere(row)} />
-                          <td className="whitespace-nowrap text-right">
+                          <td className="whitespace-nowrap text-end">
                             <div className="flex items-center justify-end gap-1">
                               <Button
                                 variant="ghost"
