@@ -16,6 +16,7 @@ import {
   GitPullRequestClosed,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { msg, UserError, type Message, type Text, TextError } from '@/i18n/message';
 import { mediumDate, parseDate, relativeTime } from '@/i18n/format';
 
@@ -244,9 +245,11 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
             <span dir="ltr" className="truncate font-mono">
               {f.old_path && f.old_path !== f.path ? `${f.old_path} → ${f.path}` : f.path}
             </span>
-            <span dir="ltr" className="ms-auto flex-shrink-0 font-mono">
-              <span className="text-emerald-600">+{f.additions}</span>{' '}
-              <span className="text-red-600">−{f.deletions}</span>
+            <span className="ms-auto flex-shrink-0 font-mono">
+              <Ltr>
+                <span className="text-emerald-600">+{f.additions}</span>{' '}
+                <span className="text-red-600">−{f.deletions}</span>
+              </Ltr>
             </span>
           </div>
           {f.patch ? (
@@ -392,9 +395,11 @@ function TreeRows({
         >
           <File size={12} className={cn('flex-shrink-0', fileStatusColor(l.file!.status))} />
           <span dir="ltr" className="truncate">{l.name}</span>
-          <span dir="ltr" className="ms-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
-            <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
-            <span className="text-red-600">−{l.file!.deletions}</span>
+          <span className="ms-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
+            <Ltr>
+              <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
+              <span className="text-red-600">−{l.file!.deletions}</span>
+            </Ltr>
           </span>
         </button>
       ))}
@@ -437,8 +442,9 @@ export function DiffFileTree({
 /** A clipped text in its own direction (dir="auto") lines up with its row and shows its beginning;
  * Chrome and Safari know only the prefixed value. Not through `cn`, which would keep one of the two. */
 export const ownDirection = '[text-align:match-parent] [text-align:-webkit-match-parent]';
-/** Code inside a Markdown text that follows its own direction reads left to right. */
-export const markdownCodeLtr = '[&_pre]:[direction:ltr] [&_code]:[direction:ltr] [&_code]:[unicode-bidi:isolate]';
+/** Code inside a Markdown text that follows its own direction reads left to right. Only inline
+ * code is isolated: in a `pre`, that would add a line for the final newline. */
+export const markdownCodeLtr = '[&_pre]:[direction:ltr] [&_:not(pre)>code]:[direction:ltr] [&_:not(pre)>code]:[unicode-bidi:isolate]';
 
 export const btnPrimary =
   'inline-flex items-center justify-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50';

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { msg, useText, type Text } from '@/i18n/message';
 import {
   Avatar,
@@ -532,9 +533,11 @@ function CommentCard({ comment }: { comment: Comment }) {
         <span className="font-medium text-foreground">{comment.author}</span>
         <span>{t('commented', { when: timeAgo(comment.created_at) })}</span>
         {comment.path && (
-          <code dir="ltr" className="ms-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-            {comment.path}
-            {comment.line ? `:${comment.line}` : ''}
+          <code className="ms-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+            <Ltr>
+              {comment.path}
+              {comment.line ? `:${comment.line}` : ''}
+            </Ltr>
           </code>
         )}
       </div>
