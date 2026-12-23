@@ -1,8 +1,8 @@
-"""The parts of the platform ontology (#2234) that come from code.
+"""The IAM ontology: the part of the platform ontology (#2234) that comes from code.
 
 ``abi:PlatformOntology`` (``naas_abi/ontologies/modules/PlatformOntology.ttl``) holds
-the schema; this writes ``PlatformCatalog.ttl`` beside it, the individuals and links
-the code decides, never written by hand:
+the schema; this writes ``IAMOntology.ttl`` beside it, what IAM decides, never written by
+hand:
 
 - one ``abi:Service`` per IAM catalog, the engine's (IAM's own and the kernel
   services') and Nexus's, linked to its action types (``abi:hasAction``, and
@@ -13,10 +13,10 @@ the code decides, never written by hand:
   ``builtin.platform_admin``) with the action levels it allows, and the Nexus access
   roles it stands for as its subclasses.
 
-``platform_catalog_test.py`` fails when the committed file is stale, like the action
+``iam_ontology_test.py`` fails when the committed file is stale, like the action
 types (``action_types.py``).
 
-Regenerate: ``python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog``
+Regenerate: ``python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology``
 (``--check``: exit 1 when stale, writing nothing).
 """
 
@@ -25,14 +25,14 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 
-from naas_abi import PLATFORM_ONTOLOGY_FILE
+from naas_abi import IAM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
+from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NEXUS_CATALOG
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.action_types import (
     ABI,
     action_iri,
-    engine_catalogs,
     text_literal,
     write_or_check,
 )
@@ -40,9 +40,8 @@ from naas_abi_core.services.iam.catalog import LEVELS, ActionCatalog, Level
 from rdflib import Literal
 
 NEXUS = "http://ontology.naas.ai/nexus/"
-PLATFORM_CATALOG = f"{ABI}PlatformCatalog"
-PLATFORM_CATALOG_FILE = PLATFORM_ONTOLOGY_FILE.with_name("PlatformCatalog.ttl")
-COMMAND = "python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog"
+IAM_ONTOLOGY = f"{ABI}IAMOntology"
+COMMAND = "python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology"
 
 # What each built-in role allows: ``roles.ROLE_LEVELS``, and every level for the
 # platform admin (``Allow *`` on ``*``).
@@ -76,11 +75,6 @@ def role_iri(policy: str) -> str:
     """``builtin.viewer`` -> ``abi:BuiltInViewerRole``."""
     name = "".join(part.capitalize() for part in policy.removeprefix("builtin.").split("_"))
     return f"{ABI}BuiltIn{name}Role"
-
-
-def platform_catalogs() -> tuple[ActionCatalog, ...]:
-    """Every catalog the platform registers: the engine's and Nexus's, by service."""
-    return tuple(sorted((*engine_catalogs(), NEXUS_CATALOG), key=lambda c: c.service))
 
 
 def _string(value: str) -> str:
@@ -182,7 +176,7 @@ def _role(policy: str, levels: Sequence[str], nexus_roles: Sequence[str]) -> str
     return "\n".join([block, *subclasses]) + "\n"
 
 
-def render_platform_catalog(
+def render_iam_ontology(
     catalogs: Iterable[ActionCatalog],
     features: Sequence[str],
     feature_of: Mapping[str, str],
@@ -200,20 +194,20 @@ def render_platform_catalog(
 @prefix abi: <{ABI}> .
 @prefix nexus: <{NEXUS}> .
 
-<{PLATFORM_CATALOG}> a owl:Ontology ;
-  dc:title {text_literal("Platform Catalog")} ;
+<{IAM_ONTOLOGY}> a owl:Ontology ;
+  dc:title {text_literal("IAM Ontology")} ;
   dc:description {
         text_literal(
-            "The services of the ABI platform and their IAM actions, the Nexus "
-            "features and the actions they gate, and the built-in roles with the "
-            "action levels they allow. Generated from the code; part of abi:PlatformOntology."
+            "What IAM decides on the ABI platform: its services and their actions, the "
+            "Nexus features and the actions they gate, the built-in roles and the action "
+            "levels they allow. Generated from the code; part of abi:PlatformOntology."
         )
     } ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <{ABI}PlatformOntology> ;
   abi:pythonPackage {_string("naas_abi")} ;
-  abi:ontologyResource {_string("ontologies/modules/PlatformCatalog.ttl")} ;
-  abi:pythonResource {_string("ontologies/modules/PlatformCatalog.py")} .
+  abi:ontologyResource {_string("ontologies/modules/IAMOntology.ttl")} ;
+  abi:pythonResource {_string("ontologies/modules/IAMOntology.py")} .
 """
     ordered = sorted(catalogs, key=lambda c: c.service)
     sections = [header, f"# Services: {len(ordered)}.\n"]
@@ -230,11 +224,11 @@ def render_platform_catalog(
 
 
 def render() -> str:
-    return render_platform_catalog(platform_catalogs(), KNOWN_FEATURE_KEYS, FEATURE_OF)
+    return render_iam_ontology(platform_catalogs(), KNOWN_FEATURE_KEYS, FEATURE_OF)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return write_or_check(PLATFORM_CATALOG_FILE, render(), sys.argv[1:] if argv is None else argv)
+    return write_or_check(IAM_ONTOLOGY_FILE, render(), sys.argv[1:] if argv is None else argv)
 
 
 if __name__ == "__main__":

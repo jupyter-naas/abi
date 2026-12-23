@@ -293,6 +293,14 @@ def _is_platform_ontology_file(path: str) -> bool:
     return str(Path(path).resolve()) == _platform_ontology_root()
 
 
+def _is_iam_ontology_file(path: str) -> bool:
+    """The platform ontology's part generated from IAM (``IAMOntology.ttl``): never listed
+    on its own, its terms are in the platform ontology's card."""
+    from naas_abi import IAM_ONTOLOGY_FILE
+
+    return str(Path(path).resolve()) == str(IAM_ONTOLOGY_FILE)
+
+
 def _platform_ontology_graph() -> Graph:
     """The platform ontology and every file of the platform it imports, transitively (no
     BFO or CCO: not ABI's), as a fresh graph its caller may change: the shared one,
@@ -1507,6 +1515,8 @@ class OntologyService:
                     "sandbox" in ontology.lower()
                     or "ontologies" not in catalog_folders
                     or "processes" in catalog_folders
+                    # The IAM ontology is read through the platform ontology's card (#2234).
+                    or _is_iam_ontology_file(ontology)
                 ):
                     continue
 

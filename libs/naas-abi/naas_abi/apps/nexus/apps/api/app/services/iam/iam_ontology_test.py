@@ -1,4 +1,4 @@
-"""The generated part of the platform ontology (#2234): the committed file is the
+"""The IAM ontology, the generated part of the platform ontology (#2234): the committed file is the
 code's, every action has exactly one service, every known feature its actions
 (``FEATURE_OF``), every built-in role the levels ``roles.py`` gives it."""
 
@@ -8,14 +8,14 @@ from collections import defaultdict
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
+from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.iam.action_types import NEXUS_ACTION_TYPES_FILE
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NEXUS_CATALOG
-from naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog import (
+from naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology import (
     COMMAND,
+    IAM_ONTOLOGY_FILE,
     NEXUS,
-    PLATFORM_CATALOG_FILE,
     feature_iri,
-    platform_catalogs,
     render,
     role_iri,
     service_iri,
@@ -41,7 +41,7 @@ ALLOWS_LEVEL = URIRef(f"{ABI}allowsActionLevel")
 def graph() -> Graph:
     """The catalog and the action types it links, as the triple store holds them."""
     found = Graph()
-    for path in (PLATFORM_CATALOG_FILE, ENGINE_ACTION_TYPES_FILE, NEXUS_ACTION_TYPES_FILE):
+    for path in (IAM_ONTOLOGY_FILE, ENGINE_ACTION_TYPES_FILE, NEXUS_ACTION_TYPES_FILE):
         found.parse(path, format="turtle")
     return found
 
@@ -53,8 +53,8 @@ def _action_types(graph: Graph) -> set[URIRef]:
 
 
 def test_the_committed_catalog_is_that_of_the_code():
-    assert PLATFORM_CATALOG_FILE.read_text(encoding="utf-8") == render(), (
-        f"PlatformCatalog.ttl is stale: regenerate it with `{COMMAND}`"
+    assert IAM_ONTOLOGY_FILE.read_text(encoding="utf-8") == render(), (
+        f"IAMOntology.ttl is stale: regenerate it with `{COMMAND}`"
     )
 
 

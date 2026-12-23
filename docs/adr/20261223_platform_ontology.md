@@ -23,8 +23,8 @@ ontology only when its offer named it.
    needs (`abi:Service`, `abi:BuiltInRole`, `abi:hasAction`, `nexus:gatesAction`,
    `abi:allowsActionLevel`) and the 7 buckets of `abi:LogProcess`. `PlatformOntology_test.py`
    fails when an event ontology or an action-type file is not imported.
-2. **What the code decides is generated, never edited**: `PlatformCatalog.ttl`, written by
-   `naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog` (`--check` in CI, like
+2. **What the code decides is generated, never edited**: `IAMOntology.ttl` (`abi:IAMOntology`, what IAM decides), written by
+   `naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology` (`--check` in CI, like
    `action_types`): one `abi:Service` per IAM catalog linked to its action types (each action has
    exactly one), one `nexus:Feature` per `KNOWN_FEATURE_KEYS` linked to the actions `FEATURE_OF`
    gives it, one `abi:BuiltInRole` subclass per built-in role with the levels `roles.ROLE_LEVELS`
@@ -59,11 +59,11 @@ ontology only when its offer named it.
 
 - An edit to an event ontology, an action type or `NexusPlatformOntology` makes
   `PlatformOntology.py` stale: regenerate it with onto2py (the CI step says so).
-- A new IAM catalog, action, feature or role changes `PlatformCatalog.ttl`: regenerate it.
+- A new IAM catalog, action, feature or role changes `IAMOntology.ttl`: regenerate it. It is never listed on its own: its terms are in the platform ontology's card.
 - `libs/naas-abi/naas_abi/apps/nexus/ontology/` (64 drafts in another namespace, never loaded) is
   gone, and one `BFO7BucketsProcessOntology.ttl` is left: the ontology engineer module's, which
   `naas_abi`'s `OntologyEngineerAgent` reads too.
-- Tests: `PlatformOntology_test.py`, `services/iam/platform_catalog_test.py`,
+- Tests: `PlatformOntology_test.py`, `services/iam/iam_ontology_test.py`,
   `ontology_create_test.py` (every workspace reads it, 409), `ontology_workspace_scope_test.py`
   (its imports, one shared graph), `feature_access/service_test.py` (its row, never written),
   `resource-access-model.test.ts`, `ontologies-offer.test.ts`, onto2py's

@@ -828,3 +828,23 @@ def test_the_platform_ontology_holds_all_of_abi_in_its_one_card() -> None:
     graph.remove((URIRef(f"{abi}LogProcess"), None, None))
     assert (URIRef(f"{abi}LogProcess"), RDF.type, OWL.Class) in again
     clear_catalog_import_caches()
+
+
+@pytest.mark.asyncio
+async def test_the_iam_ontology_is_read_through_the_platform_ontology_never_listed() -> None:
+    """The IAM ontology (services, features, built-in roles) is a part of the platform
+    ontology (#2234): its terms are in that card, and no listing shows it on its own."""
+    from naas_abi import IAM_ONTOLOGY_FILE, PLATFORM_ONTOLOGY_FILE
+
+    module = SimpleNamespace(
+        ontologies=[str(PLATFORM_ONTOLOGY_FILE), str(IAM_ONTOLOGY_FILE)],
+        engine=SimpleNamespace(modules={}),
+    )
+    service = ontology.OntologyService(abi_module_getter=lambda: module)
+    service._list_remote_ontology_files = lambda _refs: []  # type: ignore[method-assign]
+    service._list_created_ontology_files = lambda _refs: []  # type: ignore[method-assign]
+    listed = await service.list_ontology_files_live(None)
+    assert [item.path for item in listed] == [str(PLATFORM_ONTOLOGY_FILE)]
+    graph = ontology._load_ontology_graph(str(PLATFORM_ONTOLOGY_FILE))
+    abi = "http://ontology.naas.ai/abi/"
+    assert (URIRef(f"{abi}service/keyvalue"), None, None) in graph

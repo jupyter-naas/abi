@@ -1,4 +1,4 @@
-# Generated from the code by `python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog`.
+# Generated from the code by `python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology`.
 # Do not edit: a test fails when this file is stale.
 # Decision: #2234 (the platform ontology); docs/adr/20261209_activity_permissions_bridge.md.
 
@@ -9,14 +9,14 @@
 @prefix abi: <http://ontology.naas.ai/abi/> .
 @prefix nexus: <http://ontology.naas.ai/nexus/> .
 
-<http://ontology.naas.ai/abi/PlatformCatalog> a owl:Ontology ;
-  dc:title "Platform Catalog"@en ;
-  dc:description "The services of the ABI platform and their IAM actions, the Nexus features and the actions they gate, and the built-in roles with the action levels they allow. Generated from the code; part of abi:PlatformOntology."@en ;
+<http://ontology.naas.ai/abi/IAMOntology> a owl:Ontology ;
+  dc:title "IAM Ontology"@en ;
+  dc:description "What IAM decides on the ABI platform: its services and their actions, the Nexus features and the actions they gate, the built-in roles and the action levels they allow. Generated from the code; part of abi:PlatformOntology."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <http://ontology.naas.ai/abi/PlatformOntology> ;
   abi:pythonPackage "naas_abi" ;
-  abi:ontologyResource "ontologies/modules/PlatformCatalog.ttl" ;
-  abi:pythonResource "ontologies/modules/PlatformCatalog.py" .
+  abi:ontologyResource "ontologies/modules/IAMOntology.ttl" ;
+  abi:pythonResource "ontologies/modules/IAMOntology.py" .
 
 # Services: 19.
 

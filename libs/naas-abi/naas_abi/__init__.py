@@ -68,6 +68,9 @@ NEXUS_EVENT_ONTOLOGY_FILES = tuple(
 PLATFORM_ONTOLOGY_FILE = (
     Path(__file__).resolve().parent / "ontologies/modules/PlatformOntology.ttl"
 )
+# Its part generated from IAM's catalogs (services, features, built-in roles), which it
+# imports: read through it, never listed on its own (``services/iam/iam_ontology.py``).
+IAM_ONTOLOGY_FILE = PLATFORM_ONTOLOGY_FILE.with_name("IAMOntology.ttl")
 
 
 def platform_ontology_files() -> tuple[str, ...]:

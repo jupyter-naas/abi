@@ -1,4 +1,4 @@
-from naas_abi.ontologies.modules.PlatformCatalog import (
+from naas_abi.ontologies.modules.IAMOntology import (
     BuiltinAdminRole as _BuiltinAdminRole,
 )
 

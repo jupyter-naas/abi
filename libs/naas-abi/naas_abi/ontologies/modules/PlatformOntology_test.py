@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from naas_abi import (
+    IAM_ONTOLOGY_FILE,
     NEXUS_ACTION_TYPES_FILE,
     NEXUS_EVENT_ONTOLOGY_FILES,
     PLATFORM_ONTOLOGY_FILE,
@@ -21,7 +22,6 @@ from rdflib import OWL, RDF, RDFS, SKOS, Graph, URIRef
 
 ABI = "http://ontology.naas.ai/abi/"
 PLATFORM_ONTOLOGY = URIRef(f"{ABI}PlatformOntology")
-PLATFORM_CATALOG_FILE = PLATFORM_ONTOLOGY_FILE.with_name("PlatformCatalog.ttl")
 # Every file the platform ontology must import.
 IMPORTED = (
     *event_ontology_files(),
@@ -29,7 +29,7 @@ IMPORTED = (
     ENGINE_ACTION_TYPES_FILE,
     NEXUS_ACTION_TYPES_FILE,
     PLATFORM_ONTOLOGY_FILE.with_name("NexusPlatformOntology.ttl"),
-    PLATFORM_CATALOG_FILE,
+    IAM_ONTOLOGY_FILE,
 )
 
 
@@ -45,7 +45,9 @@ def _ontology_iri(path: Path) -> URIRef:
 def _imports() -> frozenset[URIRef]:
     graph = Graph().parse(PLATFORM_ONTOLOGY_FILE, format="turtle")
     return frozenset(
-        i for i in graph.objects(PLATFORM_ONTOLOGY, OWL.imports) if isinstance(i, URIRef)
+        i
+        for i in graph.objects(PLATFORM_ONTOLOGY, OWL.imports)
+        if isinstance(i, URIRef)
     )
 
 
@@ -59,12 +61,14 @@ def test_the_platform_ontology_imports_it(path):
 
 
 def test_it_imports_only_files_of_the_platform():
-    known = {_ontology_iri(path) for path in IMPORTED} | {URIRef(f"{ABI}ActionOntology")}
+    known = {_ontology_iri(path) for path in IMPORTED} | {
+        URIRef(f"{ABI}ActionOntology")
+    }
     assert _imports() - known == set()
 
 
 @pytest.mark.parametrize(
-    "path", [PLATFORM_ONTOLOGY_FILE, PLATFORM_CATALOG_FILE], ids=lambda p: p.name
+    "path", [PLATFORM_ONTOLOGY_FILE, IAM_ONTOLOGY_FILE], ids=lambda p: p.name
 )
 def test_it_passes_the_bfo_checks(path):
     report = validate_bfo_ontology.validate(str(path))
@@ -73,7 +77,7 @@ def test_it_passes_the_bfo_checks(path):
 
 
 @pytest.mark.parametrize(
-    "path", [PLATFORM_ONTOLOGY_FILE, PLATFORM_CATALOG_FILE], ids=lambda p: p.name
+    "path", [PLATFORM_ONTOLOGY_FILE, IAM_ONTOLOGY_FILE], ids=lambda p: p.name
 )
 def test_every_class_it_declares_has_a_label_and_a_definition(path):
     graph = Graph().parse(path, format="turtle")

@@ -17,8 +17,8 @@
 #     NexusActionTypes, generated from the IAM catalogs;
 #   - the event types the EventService records (abi:LogProcess subclasses):
 #     EventOntology and every core and Nexus *EventOntology;
-#   - the services, features and built-in roles: PlatformCatalog, generated from
-#     the code (naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog).
+#   - what IAM decides (services, features, built-in roles): IAMOntology, generated
+#     from the code (naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology).
 #
 # This file holds the schema the generated parts need and the 7 buckets of
 # abi:LogProcess. PlatformOntology_test.py fails when an event ontology or an
@@ -28,13 +28,13 @@ abi:PlatformOntology a owl:Ontology ;
   dc:title "Platform Ontology"@en ;
   dc:description "The ontology of the ABI platform: its model (users, organizations, workspaces, roles, features), its services and their IAM actions, the event types recorded when they run, and which built-in role allows which action level. Read only, in every workspace."@en ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
-  rdfs:comment "Imports every core and Nexus event ontology and both action-type files. The services, features and built-in roles are generated from the code (PlatformCatalog)."@en ;
+  rdfs:comment "Imports every core and Nexus event ontology and both action-type files. The services, features and built-in roles are generated from the code (IAMOntology)."@en ;
   owl:imports <http://ontology.naas.ai/nexus/PlatformOntology> ;
   owl:imports <http://ontology.naas.ai/abi/EventService> ;
   owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
   owl:imports <http://ontology.naas.ai/abi/EngineActionTypes> ;
   owl:imports <http://ontology.naas.ai/abi/NexusActionTypes> ;
-  owl:imports <http://ontology.naas.ai/abi/PlatformCatalog> ;
+  owl:imports <http://ontology.naas.ai/abi/IAMOntology> ;
   owl:imports <http://ontology.naas.ai/abi/ActionEventOntology> ;
   owl:imports <http://ontology.naas.ai/abi/IAMChangeEventOntology> ;
   owl:imports <http://ontology.naas.ai/abi/IAMEventOntology> ;
@@ -82,7 +82,7 @@ abi:Service a owl:Class ;
 abi:hasAction a owl:AnnotationProperty ;
     rdfs:label "has action"@en ;
     skos:definition "Links a service (an abi:Service individual) to an action type of its IAM catalog (an abi:ActionType subclass)."@en ;
-    skos:scopeNote "Generated from the IAM catalogs (PlatformCatalog). Every action type has exactly one service."@en .
+    skos:scopeNote "Generated from the IAM catalogs (IAMOntology). Every action type has exactly one service."@en .
 
 abi:isActionOf a owl:AnnotationProperty ;
     rdfs:label "is action of"@en ;
@@ -95,7 +95,7 @@ abi:isActionOf a owl:AnnotationProperty ;
 nexus:gatesAction a owl:AnnotationProperty ;
     rdfs:label "gates action"@en ;
     skos:definition "Links a Nexus feature (a nexus:Feature individual) to an action type that also needs the feature: whoever runs the action must be allowed nexus:UseFeature on it."@en ;
-    skos:scopeNote "Generated from FEATURE_OF in the nexus IAM catalog (PlatformCatalog)."@en .
+    skos:scopeNote "Generated from FEATURE_OF in the nexus IAM catalog (IAMOntology)."@en .
 
 nexus:requiresFeature a owl:AnnotationProperty ;
     rdfs:label "requires feature"@en ;

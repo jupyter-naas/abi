@@ -117,15 +117,15 @@ jobs:
       # event ontology and both action-type files.
       - name: The platform ontology
         run: |
-          uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog --check
+          uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology --check
           uv run python -m naas_abi_core.utils.onto2py --check \
             libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology.ttl \
-            libs/naas-abi/naas_abi/ontologies/modules/PlatformCatalog.ttl
+            libs/naas-abi/naas_abi/ontologies/modules/IAMOntology.ttl
           uv run pytest --import-mode=importlib -q \
             libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology_test.py
           uv run pytest -q -o asyncio_mode=auto -c /dev/null \
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
-            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/platform_catalog_test.py
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/iam_ontology_test.py
       - name: The coverage report (counts and exemptions by reason)
         if: always()
         run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
