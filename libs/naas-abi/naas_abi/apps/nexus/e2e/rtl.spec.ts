@@ -23,6 +23,10 @@ const ROUTES: Route[] = [
   { name: 'files', path: (w) => `/workspace/${w}/files` },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+  { name: 'graph', path: (w) => `/workspace/${w}/graph/explorer` },
+  { name: 'graph-instances', path: (w) => `/workspace/${w}/graph/explorer?tab=instances` },
+  { name: 'graph-explore', path: (w) => `/workspace/${w}/graph/explore`, desktopOnly: true },
+  { name: 'ontology', path: (w) => `/workspace/${w}/ontology` },
 ];
 
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
