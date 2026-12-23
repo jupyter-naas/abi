@@ -146,7 +146,7 @@ export function IndividualsTable({
           {readOnly ? tc('instanceCount', { count: instances.length }) : t('countSelected', { count: instances.length })}
         </span>
         {!readOnly && (
-          <div className="ml-auto">
+          <div className="ms-auto">
             {deleting ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 size={14} className="animate-spin" />
@@ -252,7 +252,7 @@ export function IndividualsTable({
                     {onOpen ? (
                       <button
                         type="button"
-                        className="block max-w-full truncate text-left text-workspace-accent hover:underline"
+                        className="block max-w-full truncate text-start text-workspace-accent hover:underline"
                         onClick={() => onOpen(inst)}
                       >
                         {instanceLabel(inst)}
@@ -273,13 +273,13 @@ export function IndividualsTable({
                   >
                     {inst.bfo_bucket_label ?? '—'}
                   </td>
-                  <td className="graph-table-instance-cell text-right tabular-nums">
+                  <td className="graph-table-instance-cell text-end tabular-nums">
                     {inst.domain_relations_count ?? '—'}
                   </td>
-                  <td className="graph-table-instance-cell text-right tabular-nums">
+                  <td className="graph-table-instance-cell text-end tabular-nums">
                     {inst.range_relations_count ?? '—'}
                   </td>
-                  <td className="graph-table-instance-cell text-right tabular-nums">
+                  <td className="graph-table-instance-cell text-end tabular-nums">
                     {inst.properties_count ?? '—'}
                   </td>
                 </tr>

@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { ontologyTopicIcon, type OntologyTopicSubject } from '@/lib/ontology-topic-icon';
 import { cachedIconPaths, iconLabel, iconTarget, iconTargetKey, ICON_PREFIX, loadIconCatalog, loadIconPaths, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
+import { inlineStep, isRtlElement } from '@/i18n/bidi';
 import { OntologyTopicIcon } from './ontology-topic-icon';
 import './ontology-icon-picker.css';
 
@@ -52,7 +53,7 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
 
   useLayoutEffect(() => {
     if (!open) return;
-    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight })); };
+    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, isRtlElement(trigger.current))); };
     update(); window.addEventListener('resize', update); window.addEventListener('scroll', update, true);
     return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
   }, [open]);
@@ -81,7 +82,8 @@ function IconPickerSession({ subject, className, workspaceId }: { subject: Ontol
     const buttons = Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []);
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (index < 0) return;
-    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
+    const step = inlineStep(event.key, event.currentTarget);
+    const next = step ? index + step : { ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault(); event.stopPropagation(); buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
   }
