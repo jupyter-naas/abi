@@ -39,6 +39,9 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
     PlatformGraphsService,
 )
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
+    platform_ontologies,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityOrganization,
     IdentitySnapshot,
@@ -48,6 +51,8 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
 from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.cache.adapters.secondary.CacheFSAdapter import CacheFSAdapter
+from naas_abi_core.services.cache.CacheService import TIER_COLD, CacheService
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
@@ -62,6 +67,7 @@ _CONFIG = SimpleNamespace(
     )
 )
 with patch.object(ABIModule, "get_instance", return_value=_CONFIG):
+    from naas_abi.apps.nexus.apps.api.app.services.graph import service as graph_service
     from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary import (
         graph__primary_adapter__FastAPI as api,
     )
@@ -71,6 +77,7 @@ T0 = datetime.datetime(2026, 5, 1, 9, 30)
 ACME, GLOBEX = organization_graph("acme"), organization_graph("globex")
 OWN = (PLATFORM_GRAPH, ACME, GLOBEX)
 ORGANIZATION = "http://ontology.naas.ai/nexus/Organization"
+MATERIAL_ENTITY = "http://purl.obolibrary.org/obo/BFO_0000040"
 PEOPLE = ("root", "alice", "carol", "bob", "dora", "erin", "stranger")
 
 
@@ -143,6 +150,7 @@ class World:
                 access=PlatformGraphAccessSecondaryAdapterIam(),
                 catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(lambda: self.store),
                 vocabulary=Graph,
+                ontologies=platform_ontologies,
             ).sync(_snapshot())
 
     async def post(self, user: str, path: str, body: dict):
@@ -173,6 +181,9 @@ async def world(tmp_path, monkeypatch):
             return False
 
     monkeypatch.setattr(database, "AsyncSessionLocal", NoSession())
+    # Kept on disk: another run's answers are not this one's.
+    kept = CacheService(adapters=[(TIER_COLD, CacheFSAdapter(str(tmp_path / "cache")))])
+    monkeypatch.setattr(graph_service, "_cache", kept)
     everything = list(KNOWN_FEATURE_KEYS)
     nexus = NexusIam(
         FeatureFlagsConfig(
@@ -243,6 +254,17 @@ async def test_every_read_of_the_explorer_answers_over_the_organizations_graph(w
     assert [(g["uri"], g["label"], g["can_write"]) for g in catalog["graphs"]] == [
         (ACME, "Acme", False)
     ]
+    # Alice does not read the schema graph (every ontology of the deployment): the classes'
+    # names and buckets come from the organization's graph.
+    classes = {c["uri"]: c for c in catalog["classes"]}
+    assert classes[ORGANIZATION]["label"] == "Nexus Organization"
+    above, todo = set(), [ORGANIZATION]
+    while todo:
+        found = classes[todo.pop()]
+        links = {*found["parents"], *found.get("equivalents", ())} - above
+        above |= links
+        todo += links
+    assert MATERIAL_ENTITY in above
     found = await read("instances", class_uris=[ORGANIZATION])
     assert [row["label"] for row in found["items"]] == ["Acme"]
     await read("network")

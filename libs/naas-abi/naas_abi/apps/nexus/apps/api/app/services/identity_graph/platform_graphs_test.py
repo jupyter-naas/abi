@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import replace
-from pathlib import Path
 
-import naas_abi
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
@@ -18,6 +16,10 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs im
     build_platform_graph,
     platform_graphs,
     signature,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
+    platform_ontologies,
+    terms_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
     ALLOWED_ACTIONS,
@@ -291,20 +293,6 @@ def test_an_organization_graph_is_part_of_the_platform_graph(snapshot) -> None:
 
 # --- the seven buckets -------------------------------------------------------------
 
-ONTOLOGIES = Path(naas_abi.__file__).parent / "ontologies" / "modules"
-
-
-@pytest.fixture(scope="module")
-def ontologies() -> Graph:
-    graph = Graph()
-    for name in ("ABI", "Person", "Organization", "NexusPlatform", "Platform"):
-        graph.parse(ONTOLOGIES / f"{name}Ontology.ttl")
-    # What a person is, above ABI's own class (Common Core Ontologies, then BFO).
-    graph.parse(ONTOLOGIES.parent / "imports" / "mid-level" / "AgentOntology.ttl")
-    graph.parse(ONTOLOGIES.parent / "imports" / "top-level" / "bfo-core.ttl")
-    return graph
-
-
 BUCKET_OF = {
     ABI.occupiesTemporalRegion: "WHEN (temporal region)",
     ABI.hasParticipant: "WHO (material entity)",
@@ -315,11 +303,13 @@ BUCKET_OF = {
 
 
 @pytest.mark.parametrize("build", [_platform, _acme])
-def test_every_process_fills_its_buckets(snapshot, ontologies, build) -> None:
+def test_every_process_fills_its_buckets(snapshot, build) -> None:
     graph = build(snapshot)
+    # The graph defines its own terms: nothing else is needed to know their buckets.
+    graph += terms_of(graph, platform_ontologies())
     process_root = BUCKET_ROOTS["WHAT (process)"]
     ancestors = {
-        cls: _all_superclasses(cls, ontologies) | {cls}
+        cls: _all_superclasses(cls, graph) | {cls}
         for cls in set(graph.objects(None, RDF.type))
         if cls not in (OWL.Class, OWL.NamedIndividual)
     }
@@ -453,22 +443,25 @@ class _Access(PlatformGraphAccessPort):
 class _Catalog(PlatformGraphCatalogPort):
     def __init__(self) -> None:
         self.recorded: list[PlatformGraph] = []
+        self.rewritten: set[str] = set()
 
-    async def record(self, graphs) -> None:
-        self.recorded = list(graphs)
+    async def record(self, graphs, rewritten=()) -> None:
+        self.recorded, self.rewritten = list(graphs), set(rewritten)
 
 
 class _World:
     def __init__(self) -> None:
         self.store, self.access, self.catalog = _Store(), _Access(), _Catalog()
         self.service = PlatformGraphsService(
-            self.store, self.access, self.catalog, platform_vocabulary
+            self.store, self.access, self.catalog, platform_vocabulary, platform_ontologies
         )
 
     async def sync(self, snapshot: IdentitySnapshot) -> set[URIRef]:
         """The graphs a sync wrote."""
         self.store.written = []
         await self.service.sync(snapshot)
+        # The pages are told of the ones written, no more.
+        assert self.catalog.rewritten == {str(uri) for uri in self.store.written}
         return set(self.store.written)
 
 
@@ -526,3 +519,20 @@ async def test_a_graph_a_workspace_owns_under_that_name_is_left_alone(snapshot) 
 
     assert world.store.graphs[PLATFORM][0] is theirs and old in world.store.graphs
     assert PLATFORM not in {g.uri for g in (*world.access.allowed, *world.catalog.recorded)}
+
+
+def test_a_graph_defines_the_terms_it_uses_and_no_others(snapshot) -> None:
+    graph = _acme(snapshot)
+    terms = terms_of(graph, platform_ontologies())
+
+    used = set(graph.objects(None, RDF.type)) - {OWL.Class, OWL.NamedIndividual}
+    assert {cls for cls in used if (cls, RDFS.label, None) not in terms} == set()
+    # No configuration in these graphs, so no word of it.
+    assert (NEXUS.PlatformConfiguration, None, None) not in terms
+    # Definitions only: they make no one and nothing exist.
+    assert set(terms.objects(None, RDF.type)) <= {
+        OWL.Class,
+        OWL.ObjectProperty,
+        OWL.DatatypeProperty,
+        OWL.AnnotationProperty,
+    }

@@ -161,6 +161,9 @@ async def _sync_identity_graph_now() -> None:
         from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
             PlatformGraphsService,
         )
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
+            platform_ontologies,
+        )
         from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
             platform_vocabulary,
         )
@@ -187,6 +190,7 @@ async def _sync_identity_graph_now() -> None:
                         triple_store, get_graph_read_model(), _invalidate_graph_cache
                     ),
                     vocabulary=platform_vocabulary,
+                    ontologies=platform_ontologies,
                 ),
             )
             # Boot races Fuseki writes from schema load and seeds. A single

@@ -65,7 +65,10 @@ async def test_the_graphs_are_listed_under_their_names_and_only_when_that_change
     ):
         store.records.add(triple)
     sales = set(store.records.triples((SALES, None, None)))
-    catalog = PlatformGraphCatalogSecondaryAdapterTripleStore(lambda: store, projector)
+    changed: list[str] = []
+    catalog = PlatformGraphCatalogSecondaryAdapterTripleStore(
+        lambda: store, projector, changed.append
+    )
 
     await catalog.record([_graph(PLATFORM, "Platform"), _graph(ACME, "Acme")])
 
@@ -77,6 +80,11 @@ async def test_the_graphs_are_listed_under_their_names_and_only_when_that_change
     projector.told, store.writes = [], 0
     await catalog.record([_graph(PLATFORM, "Platform"), _graph(ACME, "Acme")])
     assert (projector.told, store.writes) == ([], 0)
+
+    # Its content alone changed: the pages drop what they kept of it.
+    changed.clear()
+    await catalog.record([_graph(PLATFORM, "Platform"), _graph(ACME, "Acme")], [str(ACME)])
+    assert (changed, projector.told, store.writes) == ([str(ACME)], [], 0)
 
     await catalog.record([_graph(PLATFORM, "Platform")])
     assert not list(store.records.triples((ACME, None, None)))

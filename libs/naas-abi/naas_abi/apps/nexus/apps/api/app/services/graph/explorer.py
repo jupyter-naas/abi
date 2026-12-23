@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
     sparql_string_literal,
 )
+from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +153,13 @@ def _catalog_class_counts(store: QueryStore, graphs: list[str]) -> dict[str, dic
     return _catalog_class_counts_per_graph(store, graphs)
 
 
+def _defining_graphs(graphs: list[str], schema_uri: str) -> list[str]:
+    """Where the classes of ``graphs`` are defined: the schema graph, and the platform's
+    graphs among them, which define their own terms (an organization's admin reads that
+    one and not the schema graph, #2235)."""
+    return [schema_uri, *(graph for graph in graphs if is_platform_graph(graph))]
+
+
 def _enrich_catalog_classes(
     store: QueryStore,
     classes: dict[str, dict[str, Any]],
@@ -165,7 +173,8 @@ def _enrich_catalog_classes(
     if not ranked:
         return
     class_values = " ".join(map(sparql_iri, (c["uri"] for c in ranked)))
-    schema_scope = values([schema_uri])
+    defining = _defining_graphs(graphs, schema_uri)
+    schema_scope = values(defining)
     # Up the hierarchy through superclasses and equivalent classes alike (either way
     # round): `abi:Quality owl:equivalentClass bfo:BFO_0000019` is how many reach BFO.
     step = "(rdfs:subClassOf|owl:equivalentClass|^owl:equivalentClass)"
@@ -208,7 +217,7 @@ def _enrich_catalog_classes(
         ):
             classes[str(row["cls"])]["label"] = str(row["label"])
     # Their description, where the schema graph gives one: what a class picker shows.
-    for uri, description in term_definitions(store, uris, schema_uri).items():
+    for uri, description in term_definitions(store, uris, *defining).items():
         classes[uri]["description"] = description
 
 
@@ -219,12 +228,12 @@ _DEFINITION_PREDICATES = (
 )
 
 
-def term_definitions(store: QueryStore, iris: list[str], schema_uri: str) -> dict[str, str]:
-    """``{IRI: definition}`` for the terms the schema graph defines: their
+def term_definitions(store: QueryStore, iris: list[str], *schema_uris: str) -> dict[str, str]:
+    """``{IRI: definition}`` for the terms the schema graphs define: their
     ``skos:definition``, else IAO's definition, else their ``rdfs:comment``. A term it
     does not define is left out; a failed read defines none."""
     found: dict[str, tuple[int, str]] = {}
-    schema = values([schema_uri])
+    schema = values(list(schema_uris))
     predicates = " ".join(map(sparql_iri, _DEFINITION_PREDICATES))
     unique = sorted(set(iris))
     for offset in range(0, len(unique), _CATALOG_LABEL_BATCH):

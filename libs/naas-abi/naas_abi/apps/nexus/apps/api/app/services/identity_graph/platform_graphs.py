@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import terms_of
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityGraphStorePort,
     IdentityOffer,
@@ -298,11 +299,13 @@ class PlatformGraphsService:
         access: PlatformGraphAccessPort,
         catalog: PlatformGraphCatalogPort,
         vocabulary: Callable[[], Graph],
+        ontologies: Callable[[], Graph],
     ) -> None:
         self._store = store
         self._access = access
         self._catalog = catalog
         self._vocabulary = vocabulary
+        self._ontologies = ontologies
 
     async def sync(self, snapshot: IdentitySnapshot) -> PlatformGraphsResult:
         graphs = platform_graphs(snapshot)
@@ -335,12 +338,16 @@ class PlatformGraphsService:
 
         written, unchanged = await asyncio.to_thread(write)
         await self._access.allow(graphs)
-        await self._catalog.record(graphs)
+        await self._catalog.record(graphs, written)
         return PlatformGraphsResult(
             tuple(written), tuple(unchanged), tuple(str(uri) for uri in gone)
         )
 
     def _content(self, snapshot: IdentitySnapshot, graph: PlatformGraph) -> Graph:
-        if graph.organization_id is None:
-            return build_platform_graph(snapshot, self._vocabulary())
-        return build_organization_graph(snapshot, graph.organization_id, self._vocabulary())
+        vocabulary = self._vocabulary()
+        content = (
+            build_platform_graph(snapshot, vocabulary)
+            if graph.organization_id is None
+            else build_organization_graph(snapshot, graph.organization_id, vocabulary)
+        )
+        return content + terms_of(content, self._ontologies())

@@ -211,6 +211,7 @@ class PlatformGraphCatalogPort(ABC):
     """The knowledge graph catalog the Graph pages list."""
 
     @abstractmethod
-    async def record(self, graphs: Sequence[PlatformGraph]) -> None:
-        """List ``graphs`` under their labels, and no other platform graph."""
+    async def record(self, graphs: Sequence[PlatformGraph], rewritten: Sequence[str] = ()) -> None:
+        """List ``graphs`` under their labels, and no other platform graph; what the pages
+        keep of the ones ``rewritten`` (by IRI) is out of date."""
         raise NotImplementedError

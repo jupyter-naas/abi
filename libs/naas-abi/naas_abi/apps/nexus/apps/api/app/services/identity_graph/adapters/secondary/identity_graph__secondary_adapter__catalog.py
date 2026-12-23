@@ -33,12 +33,13 @@ class PlatformGraphCatalogSecondaryAdapterTripleStore(PlatformGraphCatalogPort):
     ) -> None:
         self._store = triple_store_getter
         self._projector = projector
-        # Told of each record written or removed (the graph service's own cache).
+        # Told of each graph whose record or content changed (the graph service's cache).
         self._changed = changed
 
-    async def record(self, graphs: Sequence[PlatformGraph]) -> None:
+    async def record(self, graphs: Sequence[PlatformGraph], rewritten: Sequence[str] = ()) -> None:
         written, removed = await asyncio.to_thread(self._write, graphs)
-        for iri in (*written, *removed):
+        # The read model hears of a rewritten graph from the store itself.
+        for iri in dict.fromkeys((*written, *removed, *rewritten)):
             if self._changed is not None:
                 self._changed(iri)
         if self._projector is not None:
