@@ -21,7 +21,7 @@
 #     the code (naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog).
 #
 # This file holds the schema the generated parts need and the 7 buckets of
-# abi:LogProcess. platform_ontology_test.py fails when an event ontology or an
+# abi:LogProcess. PlatformOntology_test.py fails when an event ontology or an
 # action-type file is not imported here.
 
 abi:PlatformOntology a owl:Ontology ;

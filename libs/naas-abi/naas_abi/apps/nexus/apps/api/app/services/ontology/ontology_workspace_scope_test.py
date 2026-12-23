@@ -770,3 +770,23 @@ def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
     ):
         assert str(graph.value(URIRef(term), RDFS.label)) == label, term
     clear_catalog_import_caches()
+
+
+def test_only_what_the_platform_ontology_imports_resolves_outside_the_catalog(
+    tmp_path: Path,
+) -> None:
+    """A workspace's own file resolves an import of what the platform ontology imports
+    (EventOntology), never another file of the platform it does not import."""
+    mine = tmp_path / "Mine.ttl"
+    mine.write_text(
+        PREFIXES
+        + "<urn:mine> a owl:Ontology ;\n"
+        + "  owl:imports <http://ontology.naas.ai/abi/EventService> ,\n"
+        + "    <http://ontology.naas.ai/abi/NaasAbiOntology> .\n"
+    )
+    clear_catalog_import_caches()
+    graph = load_catalog_import_graph(str(mine), [str(mine)], {})
+    abi = "http://ontology.naas.ai/abi/"
+    assert str(graph.value(URIRef(f"{abi}LogProcess"), RDFS.label)) == "log process"
+    assert (URIRef(f"{abi}NaasAbiOntology"), None, None) not in graph
+    clear_catalog_import_caches()

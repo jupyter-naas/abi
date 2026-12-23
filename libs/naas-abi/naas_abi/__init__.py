@@ -71,10 +71,11 @@ PLATFORM_ONTOLOGY_FILE = (
 
 
 def platform_ontology_files() -> tuple[str, ...]:
-    """Every file the platform ontology's imports resolve to: the kernel services'
-    ontologies (events, actions), naas_abi's own modules (the Nexus platform model, its
-    catalog, ABI's base ontologies) and Nexus's action types and event types. A workspace
-    lists the platform ontology alone; its imports are read from these."""
+    """Where the platform ontology's imports are found: the kernel services' ontologies
+    (events, actions), naas_abi's own modules (the Nexus platform model, its catalog,
+    ABI's base ontologies) and Nexus's action types and event types. A workspace lists
+    the platform ontology alone; Nexus reads those of these it imports, transitively
+    (``ontology_imports._platform_ontologies``)."""
     from naas_abi_core.engine.engine_loaders.EngineOntologyLoader import core_ontologies
 
     own = sorted(str(p) for p in PLATFORM_ONTOLOGY_FILE.parent.glob("*.ttl"))

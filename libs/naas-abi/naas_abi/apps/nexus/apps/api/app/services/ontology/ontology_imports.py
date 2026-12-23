@@ -1,4 +1,5 @@
-"""Resolve local ontology imports strictly inside an admitted catalog snapshot."""
+"""Resolve local ontology imports strictly inside an admitted catalog snapshot, plus the
+platform ontology's own imports (#2234), which every workspace reads."""
 
 import re
 from functools import lru_cache
@@ -60,31 +61,46 @@ def _bundled_graph(path: str, mtime_ns: int) -> Graph:
 
 _ONTOLOGY_HEADER = re.compile(r"^(\S+)\s+(?:a|rdf:type)\s+owl:Ontology\b", re.M)
 _PREFIX = re.compile(r"^@prefix\s+([\w-]*):\s*<([^>]*)>", re.M)
+_IMPORTS = re.compile(r"owl:imports\s+((?:<[^>]+>\s*,\s*)*<[^>]+>)")
 
 
-def _declared_ontology(path: str) -> str | None:
-    """The IRI a Turtle file declares as its ``owl:Ontology``, read from its text
-    (nothing parsed until an import names it)."""
+def _header(path: str) -> tuple[str | None, tuple[str, ...]]:
+    """The IRI a Turtle file declares as its ``owl:Ontology`` and the IRIs it imports,
+    read from its text (nothing parsed until an import names it)."""
     text = Path(path).read_text(encoding="utf-8")
+    imports = tuple(
+        iri for group in _IMPORTS.findall(text) for iri in re.findall(r"<([^>]+)>", group)
+    )
     match = _ONTOLOGY_HEADER.search(text)
     if match is None:
-        return None
+        return None, imports
     name = match.group(1)
     if name.startswith("<") and name.endswith(">"):
-        return name[1:-1]
+        return name[1:-1], imports
     prefix, _, local = name.partition(":")
     namespace = dict(_PREFIX.findall(text)).get(prefix)
-    return None if namespace is None else namespace + local
+    return (None if namespace is None else namespace + local), imports
 
 
 @lru_cache(maxsize=1)
 def _platform_ontologies() -> tuple[tuple[str, str], ...]:
-    """Each ontology the platform ontology may import (#2234), by IRI: its file. Every
-    workspace reads the platform ontology, so its imports resolve in every one."""
-    from naas_abi import platform_ontology_files
+    """The platform ontology and what it imports, transitively, by IRI: its file (#2234).
+    Every workspace reads the platform ontology, so these resolve in every one; no other
+    file of the platform does."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE, platform_ontology_files
 
-    found = ((_declared_ontology(path), path) for path in platform_ontology_files())
-    return tuple((iri, path) for iri, path in found if iri is not None)
+    headers = {path: _header(path) for path in platform_ontology_files()}
+    by_iri = {iri: path for path, (iri, _) in headers.items() if iri is not None}
+    found: dict[str, str] = {}
+    pending = [str(PLATFORM_ONTOLOGY_FILE)]
+    while pending:
+        path = pending.pop()
+        iri, imports = headers.get(path, (None, ()))
+        if iri is None or iri in found:
+            continue
+        found[iri] = path
+        pending.extend(by_iri[i] for i in imports if i in by_iri)
+    return tuple(found.items())
 
 
 @lru_cache(maxsize=32)
