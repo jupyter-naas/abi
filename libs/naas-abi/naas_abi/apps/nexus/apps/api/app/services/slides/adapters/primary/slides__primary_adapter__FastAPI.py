@@ -11,19 +11,22 @@ workspace is provisioned for a deck.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import mimetypes
 import re
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.core.bounded_work import BoundedWork
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
     ProjectAuthor,
@@ -51,6 +54,13 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     DeckReadOnlyError,
     SlidesDecks,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides.exports import (
+    LONG_DECK_SLIDES,
+    ExportError,
+    SealedOfficeRenderer,
+    StoredExport,
+    WorkspaceDeckExports,
+)
 from naas_abi.apps.nexus.apps.api.app.services.slides.factory import (
     FORGEJO_NOT_CONFIGURED,
     open_decks,
@@ -71,6 +81,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     recorded,
     settings_summary,
 )
+from naas_abi.apps.nexus.slides.export.service import DeckExporter
 from naas_abi.apps.nexus.slides.theme import theme_fingerprint
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -1052,6 +1063,245 @@ async def get_slides_theme(
         raise HTTPException(status_code=404, detail="Workspace not found")
     response.headers["ETag"] = f'"{theme_fingerprint(theme)}"'
     return theme.to_json()
+
+
+# --- exports (#2208) ---------------------------------------------------------------------
+
+# An export renders in Chromium (and checks the PPTX in LibreOffice): a few at once for
+# the process, a bounded number a minute per caller, off the event loop.
+_SLIDES_EXPORT = BoundedWork("slides exports", concurrent=2, per_user=20)
+# Long decks are exported as a job: the POST answers 202 with its id at once. The job
+# runs in this process; its result is also in the deck's exports.json.
+_EXPORT_JOBS: dict[str, dict[str, Any]] = {}
+_EXPORT_JOBS_KEPT = 200
+
+
+class ExportResponse(BaseModel):
+    status: str  # ready, running, failed
+    format: str
+    job_id: str | None = None
+    export: dict[str, Any] | None = None
+    error: str | None = None
+
+
+def _object_storage(request: Request) -> Any:
+    from naas_abi.apps.nexus.apps.api.app.services.files.adapters.primary.files__primary_adapter__dependencies import (  # noqa: E501
+        get_object_storage,
+    )
+
+    return get_object_storage(request)
+
+
+def _deck_exports(request: Request, current_user: User, workspace_id: str) -> WorkspaceDeckExports:
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import slides_browser
+
+    async def bounded(fn: Any) -> Any:
+        return await _SLIDES_EXPORT.run(current_user.id, fn)
+
+    return WorkspaceDeckExports(
+        current_user,
+        workspace_id,
+        files=_get_files_service(request),
+        exporter=DeckExporter(slides_browser(request), SealedOfficeRenderer()),
+        storage=_object_storage(request),
+        run=bounded,
+    )
+
+
+async def _export_source(
+    request: Request, db: AsyncSession | None, workspace_id: str, slug: str
+) -> tuple[dict[str, Any], SlidesTemplate]:
+    """The deck to export: ``deck.json`` and its template on the workspace's theme. A
+    deck made before ``deck.json`` has none: 409 (the editor downloads its HTML as it
+    is)."""
+    decks, deck = await _deck(request, db, workspace_id, slug)
+    template_id = str(deck.meta.get("template_id") or "") or default_template_id()
+    try:
+        template = find_template(template_id)
+    except UnknownTemplateError:
+        template = find_template(default_template_id())
+    if db is not None:
+        template = on_theme(template, await resolve_workspace_theme(db, workspace_id))
+    document = None
+    if not deck.legacy:
+        try:
+            document = await _in_thread(decks.read_document, deck)
+        except DeckError:
+            document = None
+    if document is None:
+        raise HTTPException(status_code=409, detail=_EXPORT_BEFORE_LAYOUTS)
+    return document, template
+
+
+_EXPORT_BEFORE_LAYOUTS = (
+    "This deck was made before layouts: it has no server export. Download its HTML from the editor."
+)
+
+
+async def _run_export(
+    exports: WorkspaceDeckExports,
+    slug: str,
+    fmt: str,
+    document: dict[str, Any],
+    template: SlidesTemplate,
+) -> StoredExport:
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import layout_dirs
+
+    return await exports.export(
+        slug, fmt, deck=document, theme=template.theme, layout_dirs=layout_dirs(template)
+    )
+
+
+def _export_http_error(exc: BaseException) -> HTTPException:
+    from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
+
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, BrowserUnavailable):
+        return HTTPException(
+            status_code=503,
+            detail=f"Slides exports render in headless Chromium, which this server cannot run ({exc}).",
+        )
+    if isinstance(exc, ExportError):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, authz.AuthzDenied):
+        return HTTPException(status_code=403, detail=str(exc))
+    return (
+        _deck_http_error(exc)
+        if isinstance(exc, _DECK_FAILURES)
+        else HTTPException(status_code=500, detail="The export failed.")
+    )
+
+
+@router.post(
+    "/projects/{slug}/export",
+    response_model=ExportResponse,
+    dependencies=[project_guard("ExportProject", _KIND)],
+)
+async def export_project(
+    slug: str,
+    workspace_id: str,
+    request: Request,
+    format: str = Query(..., pattern="^(html|pptx|pdf)$"),
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Export the deck in ``format`` on the server and keep it in the workspace drive
+    under ``operations/slides/<deck>/`` (``exports.py``): the export's path, version
+    and, for a PPTX, its parity report. A deck of more than ``LONG_DECK_SLIDES`` slides
+    runs as a job: 202 with its id (``GET .../export/jobs/{job_id}``). A deck made
+    before ``deck.json`` has no server export (409)."""
+    document, template = await _export_source(request, db, workspace_id, slug)
+    exports = _deck_exports(request, current_user, workspace_id)
+    slides = len(document.get("slides") or [])
+    if slides <= LONG_DECK_SLIDES:
+        try:
+            stored = await _run_export(exports, slug, format, document, template)
+        except Exception as exc:  # noqa: BLE001 - answered by its kind
+            logger.warning("Slides export of %s failed: %s", slug, exc)
+            raise _export_http_error(exc) from exc
+        return ExportResponse(status="ready", format=format, export=stored.to_json())
+
+    job_id = uuid.uuid4().hex
+    _EXPORT_JOBS[job_id] = {
+        "status": "running",
+        "format": format,
+        "slug": slug,
+        "user": current_user.id,
+    }
+    while len(_EXPORT_JOBS) > _EXPORT_JOBS_KEPT:
+        _EXPORT_JOBS.pop(next(iter(_EXPORT_JOBS)))
+
+    async def job() -> None:
+        try:
+            stored = await _run_export(exports, slug, format, document, template)
+        except Exception as exc:  # noqa: BLE001 - the job reports it
+            logger.warning("Slides export job %s of %s failed: %s", job_id, slug, exc)
+            _EXPORT_JOBS[job_id].update(status="failed", error=str(_export_http_error(exc).detail))
+            return
+        _EXPORT_JOBS[job_id].update(status="ready", export=stored.to_json())
+
+    task = asyncio.create_task(job())
+    _EXPORT_TASKS.add(task)
+    task.add_done_callback(_EXPORT_TASKS.discard)
+    return JSONResponse(
+        status_code=202,
+        content=ExportResponse(status="running", format=format, job_id=job_id).model_dump(),
+    )
+
+
+_EXPORT_TASKS: set[asyncio.Task[None]] = set()
+
+
+@router.get(
+    "/projects/{slug}/export/jobs/{job_id}",
+    response_model=ExportResponse,
+    dependencies=[project_guard("GetProject", _KIND)],
+)
+async def get_export_job(
+    slug: str,
+    job_id: str,
+    workspace_id: str,
+    current_user: User = Depends(get_current_user_required),
+) -> ExportResponse:
+    job = _EXPORT_JOBS.get(job_id)
+    if job is None or job["slug"] != slug or job["user"] != current_user.id:
+        raise HTTPException(status_code=404, detail="No such export job")
+    return ExportResponse(
+        status=job["status"],
+        format=job["format"],
+        job_id=job_id,
+        export=job.get("export"),
+        error=job.get("error"),
+    )
+
+
+@router.get(
+    "/projects/{slug}/exports",
+    dependencies=[project_guard("GetProject", _KIND)],
+)
+async def list_exports(
+    slug: str,
+    workspace_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+) -> dict[str, Any]:
+    """The deck's exports in the workspace drive: ``exports.json`` (the latest version's
+    files, the previous versions)."""
+    if not _SLUG_RE.match(slug):
+        raise HTTPException(status_code=422, detail="Invalid slug")
+    manifest = await _deck_exports(request, current_user, workspace_id).manifest(slug)
+    return manifest.to_json(slug)
+
+
+@router.get(
+    "/projects/{slug}/exports/{filename}",
+    dependencies=[project_guard("GetProject", _KIND)],
+)
+async def download_export(
+    slug: str,
+    filename: str,
+    workspace_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+) -> Response:
+    """A stored export of the deck, from the workspace drive (the Files rules)."""
+    if not _SLUG_RE.match(slug) or not _ASSET_FILENAME_RE.match(filename) or ".." in filename:
+        raise HTTPException(status_code=422, detail="Invalid file name")
+    content = await drive_assets.read_drive_file(
+        current_user,
+        workspace_id,
+        drive_assets.deck_drive_path(slug, filename),
+        _get_files_service(request),
+    )
+    if content is None:
+        raise HTTPException(status_code=404, detail=f"No export {filename}")
+    media = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    return Response(
+        content=content,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def _mutation_outline(html: str) -> tuple[list[SlideOutlineItem], list[str | None]]:

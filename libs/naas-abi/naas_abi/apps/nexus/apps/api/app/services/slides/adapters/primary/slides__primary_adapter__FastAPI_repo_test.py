@@ -277,6 +277,86 @@ async def test_legacy_decks_are_listed_and_read_but_never_written(world: World) 
     assert world.create("member", "ws-1", "old-deck").status_code == 409
 
 
+class _Exporter:
+    """The exports without Chromium: bytes per format, a passed parity report."""
+
+    def __init__(self, browser, office) -> None:
+        pass
+
+    def export(self, deck, theme, fmt, *, slug, assets, layout_dirs, **_):
+        from naas_abi.apps.nexus.slides.export.parity import ParityReport
+        from naas_abi.apps.nexus.slides.export.service import DeckExport, ExportFormat
+
+        report = ParityReport() if fmt is ExportFormat.PPTX else None
+        return DeckExport(
+            fmt,
+            f"{fmt.value}:{deck['slides'][0]['slots']['title']}".encode(),
+            f"{slug}.{fmt.value}",
+            1,
+            report,
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_export_is_made_on_the_server_and_kept_in_the_workspace_drive(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
+    from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
+    from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+        ObjectStorageSecondaryAdapterFS,
+    )
+    from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
+
+    files = FilesService(
+        ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "drive")))
+    )
+
+    async def place(workspace_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(drive_assets, "ensure_workspace_drive_placed", place)
+    monkeypatch.setattr(slides_api, "_get_files_service", lambda request: files)
+    monkeypatch.setattr(slides_api, "_object_storage", lambda request: None)
+    monkeypatch.setattr(slides_api, "DeckExporter", _Exporter)
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+
+    made = http.post("/slides/projects/board-review/export", params={**WS1, "format": "pptx"})
+    assert made.status_code == 200, made.text
+    export = made.json()["export"]
+    assert made.json()["status"] == "ready"
+    assert (export["path"], export["version"]) == (
+        "operations/slides/board-review/board-review.pptx",
+        "1.0.0",
+    )
+    assert export["parity"]["passed"] is True
+    root = tmp_path / "drive/naas_abi/workspace-drive/ws-1/operations/slides/board-review"
+    assert (root / "board-review.pptx").read_bytes() == b"pptx:Board review"
+
+    listed = http.get("/slides/projects/board-review/exports", params=WS1).json()
+    assert listed["version"] == "1.0.0" and list(listed["exports"]) == ["pptx"]
+    download = http.get("/slides/projects/board-review/exports/board-review.pptx", params=WS1)
+    assert download.status_code == 200 and download.content == b"pptx:Board review"
+    assert "attachment" in download.headers["content-disposition"]
+
+    assert (
+        http.post(
+            "/slides/projects/board-review/export", params={**WS1, "format": "docx"}
+        ).status_code
+        == 422
+    )
+    # A viewer reads the exports, but makes none.
+    viewer = world.as_("viewer")
+    assert viewer.get("/slides/projects/board-review/exports", params=WS1).status_code == 200
+    assert (
+        viewer.post(
+            "/slides/projects/board-review/export", params={**WS1, "format": "pdf"}
+        ).status_code
+        == 403
+    )
+
+
 def test_slides_routes_never_call_source_control_themselves() -> None:
     """The routes go through the project layer (``decks.py``, ``git_projects``)."""
     source = inspect.getsource(slides_api)

@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 221 actions.
+# nexus: 222 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -377,6 +377,13 @@
     skos:definition "A run of the IAM action nexus:ExportOntology, a read action on ontology."@en ;
     abi:iamAction "nexus:ExportOntology" ;
     abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/ExportProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ExportProject"@en ;
+    skos:definition "A run of the IAM action nexus:ExportProject, a write action on project."@en ;
+    abi:iamAction "nexus:ExportProject" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

@@ -42,11 +42,13 @@ def _asset(slug: str, filename: str) -> str:
     return deck_drive_path(slug, "assets", filename)
 
 
-def _storage(workspace_id: str, path: str) -> str:
+def storage_path(workspace_id: str, path: str) -> str:
+    """The object-storage path of a path of the workspace drive."""
     return f"{workspace_drive_root(workspace_id)}/{path}"
 
 
-async def _authorize(action: str, user: Any, workspace_id: str, path: str) -> None:
+async def authorize(action: str, user: Any, workspace_id: str, path: str) -> None:
+    """``action`` on ``path`` of the workspace drive, as ``user``, by the Files rules."""
     await authz.require(
         action, user=user, workspace=workspace_id, id=("workspace", *path.split("/"))
     )
@@ -60,8 +62,8 @@ async def save_deck_asset(
     """Write ``operations/slides/<deck>/assets/<filename>``, as ``user``; a file of
     that name is replaced."""
     path = _asset(slug, filename)
-    await _authorize("PutFile", user, workspace_id, path)
-    folder, _, name = _storage(workspace_id, path).rpartition("/")
+    await authorize("PutFile", user, workspace_id, path)
+    folder, _, name = storage_path(workspace_id, path).rpartition("/")
     return files.upload_file(
         filename=name,
         path=folder,
@@ -75,9 +77,19 @@ async def read_deck_asset(
 ) -> bytes | None:
     """The bytes of a deck's image, as ``user``; None when there is no such file."""
     path = _asset(slug, filename)
-    await _authorize("GetFile", user, workspace_id, path)
+    await authorize("GetFile", user, workspace_id, path)
     try:
-        return files.read_file_raw(_storage(workspace_id, path)).content
+        return files.read_file_raw(storage_path(workspace_id, path)).content
+    except (NotFoundError, IsDirectoryError):
+        return None
+
+
+async def read_drive_file(user: Any, workspace_id: str, path: str, files: Any) -> bytes | None:
+    """A file of the workspace drive (``path`` from its root), as ``user``; None when
+    there is none."""
+    await authorize("GetFile", user, workspace_id, path)
+    try:
+        return files.read_file_raw(storage_path(workspace_id, path)).content
     except (NotFoundError, IsDirectoryError):
         return None
 
@@ -87,9 +99,9 @@ async def list_deck_assets(
 ) -> list[FileInfoData]:
     """The deck's images, as ``user``; none while the folder does not exist."""
     path = deck_drive_path(slug, "assets")
-    await _authorize("ListFiles", user, workspace_id, path)
+    await authorize("ListFiles", user, workspace_id, path)
     try:
-        listed = files.list_files(path=_storage(workspace_id, path))
+        listed = files.list_files(path=storage_path(workspace_id, path))
     except (NotFoundError, IsDirectoryError):
         return []
     return [f for f in listed.files if f.type == "file" and not f.name.startswith(".")]
@@ -97,8 +109,11 @@ async def list_deck_assets(
 
 __all__ = [
     "ASSET_NAME_RE",
+    "authorize",
     "deck_drive_path",
     "list_deck_assets",
     "read_deck_asset",
+    "read_drive_file",
     "save_deck_asset",
+    "storage_path",
 ]
