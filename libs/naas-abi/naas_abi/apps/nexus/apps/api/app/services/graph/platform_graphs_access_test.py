@@ -39,9 +39,6 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
     PlatformGraphsService,
 )
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
-    platform_ontologies,
-)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityOrganization,
     IdentitySnapshot,
@@ -149,8 +146,6 @@ class World:
                 store=IdentityGraphStoreSecondaryAdapterTripleStore(lambda: _Updates(self.store)),
                 access=PlatformGraphAccessSecondaryAdapterIam(),
                 catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(lambda: self.store),
-                vocabulary=Graph,
-                ontologies=platform_ontologies,
             ).sync(_snapshot())
 
     async def post(self, user: str, path: str, body: dict):

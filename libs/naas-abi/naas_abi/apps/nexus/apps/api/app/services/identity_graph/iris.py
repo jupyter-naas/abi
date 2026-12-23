@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from rdflib import Namespace, URIRef
 
+ABI = Namespace("http://ontology.naas.ai/abi/")
 NEXUS = Namespace("http://ontology.naas.ai/nexus/")
 
 

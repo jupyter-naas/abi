@@ -25,10 +25,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.inputs import inputs_digest
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityGraphStorePort,
     IdentitySnapshot,
@@ -476,7 +477,7 @@ def build_identity_graph(snapshot: IdentitySnapshot) -> Graph:
 class SnapshotSync(Protocol):
     """What else is kept from the same snapshot (``PlatformGraphsService``)."""
 
-    async def sync(self, snapshot: IdentitySnapshot) -> object: ...
+    async def sync(self, snapshot: IdentitySnapshot) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -485,7 +486,8 @@ class IdentityGraphSyncResult:
     workspaces: int
     memberships: int
     organizations: int
-    triples: int
+    # None: the graph says this already, it was not written.
+    triples: int | None
 
 
 class IdentityGraphService:
@@ -501,12 +503,13 @@ class IdentityGraphService:
         self._platform = platform
         self._also = also
 
-    async def sync(self) -> IdentityGraphSyncResult:
+    async def sync(self, *, rebuild: bool = False) -> IdentityGraphSyncResult:
+        """Bring the graphs to what the platform is now. ``rebuild``: write the identity
+        graph even unchanged (a start, whose configuration it says the date of)."""
         snapshot = await self._source.load_snapshot()
         if self._platform is not None:
             snapshot.platform = self._platform.load_platform()
-        graph = build_identity_graph(snapshot)
-        await asyncio.to_thread(self._store.replace_graph, IDENTITY_GRAPH_URI, graph)
+        triples = await asyncio.to_thread(self._write, snapshot, rebuild)
         if self._also is not None:
             await self._also.sync(snapshot)
         return IdentityGraphSyncResult(
@@ -514,5 +517,15 @@ class IdentityGraphService:
             workspaces=len(snapshot.workspaces),
             memberships=len(snapshot.memberships),
             organizations=len(snapshot.organizations),
-            triples=len(graph),
+            triples=triples,
         )
+
+    def _write(self, snapshot: IdentitySnapshot, rebuild: bool) -> int | None:
+        # The offers are the platform's graphs' alone.
+        digest = inputs_digest(replace(snapshot, offers=[]))
+        uri = IDENTITY_GRAPH_URI
+        if not rebuild and self._store.signatures(uri).get(uri) == digest:
+            return None
+        graph = build_identity_graph(snapshot)
+        self._store.replace_graph(uri, graph, digest)
+        return len(graph)

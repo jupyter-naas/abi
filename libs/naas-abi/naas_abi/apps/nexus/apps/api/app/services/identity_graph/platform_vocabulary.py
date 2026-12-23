@@ -20,7 +20,7 @@ x roles x actions (100 x 4 x 300) triples: ``ALLOWED_ACTIONS``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable
 from functools import lru_cache
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
@@ -28,14 +28,12 @@ from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import label_of
 from naas_abi.apps.nexus.apps.api.app.services.iam import iam_ontology
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NEXUS_CATALOG
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import ABI, NEXUS
 from naas_abi.ontologies.modules.NexusPlatformOntology import Feature
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.action_types import action_iri
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
-from rdflib import OWL, RDF, RDFS, Graph, Literal, Namespace, URIRef
-
-ABI = Namespace("http://ontology.naas.ai/abi/")
-NEXUS = Namespace("http://ontology.naas.ai/nexus/")
+from rdflib import OWL, RDF, RDFS, Graph, Literal, URIRef
 
 # The actions each person's role allows in its workspace: the role's, less those gated by
 # a feature the workspace does not offer.
@@ -68,9 +66,10 @@ def actions_of_roles(catalogs: Iterable[ActionCatalog]) -> dict[str, frozenset[s
     }
 
 
-def build_vocabulary(
-    catalogs: Sequence[ActionCatalog], features: Iterable[str], feature_of: Mapping[str, str]
-) -> Graph:
+@lru_cache(maxsize=1)
+def platform_vocabulary() -> Graph:
+    """The running code's. Shared: read it, never change it."""
+    catalogs = platform_catalogs()
     graph = Graph()
 
     def named(iri: str, kind: URIRef, label: str) -> URIRef:
@@ -94,7 +93,7 @@ def build_vocabulary(
         for action in held.get(policy, ()):
             graph.add((role, ABI.hasRealization, URIRef(action_iri(*action.split(":", 1)))))
 
-    for key in features:
+    for key in KNOWN_FEATURE_KEYS:
         graph += Feature(_uri=iam_ontology.feature_iri(key), label=key, feature_key=key).rdf()
 
     for catalog in catalogs:
@@ -109,7 +108,7 @@ def build_vocabulary(
             graph.add((action, RDFS.subClassOf, ABI.ActionType))
             graph.add((action, ABI.actionLevel, Literal(spec.level)))
             graph.add((service, ABI.hasAction, action))
-            feature = feature_of.get(spec.name) if catalog is NEXUS_CATALOG else None
+            feature = FEATURE_OF.get(spec.name) if catalog is NEXUS_CATALOG else None
             if feature is not None:
                 gate = URIRef(iam_ontology.feature_iri(feature))
                 graph.add((gate, NEXUS.gatesAction, action))
@@ -118,9 +117,3 @@ def build_vocabulary(
                 graph.add((event, RDFS.subClassOf, ABI.LogProcess))
                 graph.add((event, ABI.realizesAction, action))
     return graph
-
-
-@lru_cache(maxsize=1)
-def platform_vocabulary() -> Graph:
-    """The running code's. Shared: read it, never change it."""
-    return build_vocabulary(platform_catalogs(), KNOWN_FEATURE_KEYS, FEATURE_OF)

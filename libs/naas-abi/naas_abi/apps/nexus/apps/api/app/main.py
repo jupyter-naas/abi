@@ -35,7 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coordination.leader import (
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import (
     register_service_exception_handlers,
 )
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.schedule import SyncSchedule
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
 from naas_abi.apps.nexus.apps.api.app.services.idp.paths import is_idp_path
 from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     DEFAULT_MODEL,
@@ -107,14 +107,15 @@ def _invalidate_settings_cache() -> None:
 _identity_graph_sync_lock: asyncio.Lock | None = None
 
 
-async def _sync_identity_graph() -> None:
+async def _sync_identity_graph(rebuild: bool = True) -> None:
     """Rebuild graph/nexus-identity from Postgres and the running configuration:
     users and persons, organizations, workspaces, memberships and access roles,
     features and policies, and their setup processes. Event payloads only hold
     ids; this graph resolves them to people. Then the platform's graphs (#2235), from the
     same snapshot, for the administrators to read. One at a time: the boot's and one an
     identity event scheduled would each read everything and rewrite the same graph,
-    in this process or another.
+    in this process or another. ``rebuild``: a start, which writes the identity graph even
+    unchanged.
     """
     global _identity_graph_sync_lock
     from naas_abi.apps.nexus.apps.api.app.core import database
@@ -130,69 +131,19 @@ async def _sync_identity_graph() -> None:
         async with advisory_lock.held(
             database.async_engine, advisory_lock.IDENTITY_GRAPH_LOCK, what="Identity graph sync"
         ):
-            await _sync_identity_graph_now()
+            await _sync_identity_graph_now(rebuild)
 
 
-async def _sync_identity_graph_now() -> None:
+async def _sync_identity_graph_now(rebuild: bool) -> None:
     _log = logging.getLogger(__name__)
     try:
-        from naas_abi import ABIModule
         from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-        from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
-        from naas_abi.apps.nexus.apps.api.app.services.graph.service import _invalidate_graph_cache
-        from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.factory import (
-            get_graph_read_model,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__catalog import (  # noqa: E501
-            PlatformGraphCatalogSecondaryAdapterTripleStore,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__iam import (  # noqa: E501
-            PlatformGraphAccessSecondaryAdapterIam,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__postgres import (  # noqa: E501
-            IdentitySourceSecondaryAdapterPostgres,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__settings import (  # noqa: E501
-            PlatformConfigurationSourceSettings,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
-            IdentityGraphStoreSecondaryAdapterTripleStore,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
-            PlatformGraphsService,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
-            platform_ontologies,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
-            platform_vocabulary,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.service import (
-            IdentityGraphService,
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.factory import (
+            identity_graph_service,
         )
 
-        def triple_store() -> Any:
-            return ABIModule.get_instance().engine.services.triple_store
-
-        store = IdentityGraphStoreSecondaryAdapterTripleStore(triple_store)
         async with AsyncSessionLocal() as session:
-            service = IdentityGraphService(
-                source=IdentitySourceSecondaryAdapterPostgres(session),
-                store=store,
-                platform=PlatformConfigurationSourceSettings(
-                    settings_getter=live_settings,
-                    module_config_getter=lambda: ABIModule.get_instance().configuration,
-                ),
-                also=PlatformGraphsService(
-                    store=store,
-                    access=PlatformGraphAccessSecondaryAdapterIam(),
-                    catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(
-                        triple_store, get_graph_read_model(), _invalidate_graph_cache
-                    ),
-                    vocabulary=platform_vocabulary,
-                    ontologies=platform_ontologies,
-                ),
-            )
+            service = identity_graph_service(session)
             # Boot races Fuseki writes from schema load and seeds. A single
             # CLEAR/DROP can lose the dataset lock; retry rather than skip.
             delays = (0.0, 2.0, 8.0)
@@ -201,7 +152,7 @@ async def _sync_identity_graph_now() -> None:
                 if delay:
                     await asyncio.sleep(delay)
                 try:
-                    result = await service.sync()
+                    result = await service.sync(rebuild=rebuild)
                     break
                 except Exception:
                     if attempt == len(delays) - 1:
@@ -214,32 +165,34 @@ async def _sync_identity_graph_now() -> None:
                     )
         assert result is not None
         _log.info(
-            "✓ Identity graph synced (%d users, %d organizations, %d workspaces, %d memberships, %d triples)",
+            "✓ Identity graph synced (%d users, %d organizations, %d workspaces, %d memberships, %s triples)",
             result.users,
             result.organizations,
             result.workspaces,
             result.memberships,
-            result.triples,
+            "unchanged" if result.triples is None else result.triples,
         )
     except Exception:
         _log.exception("Background identity graph sync failed (non-fatal)")
 
 
-async def _sync_identity_graph_as_api() -> None:
+async def _follow_identity_change(_what: str) -> None:
     from naas_abi_core.engine.call_context import as_service_account
 
     # Housekeeping, whoever's change asked for it: Nexus's own account.
     with as_service_account("api"):
-        await _sync_identity_graph()
+        await _sync_identity_graph(rebuild=False)
 
 
-_identity_graph_schedule = SyncSchedule(_sync_identity_graph_as_api)
+# On a large install a sync takes seconds: under a steady flow of changes, the next one
+# waits as long as the last one took.
+_identity_graph_changes = Debouncer(_follow_identity_change, 2.0, spacing=1.0, max_spacing=60.0)
 
 
 def _schedule_identity_graph_sync(*_changed: Any) -> None:
     """Rebuild the identity graph and the platform's graphs shortly after a change,
     coalescing bursts (a config seed or a bulk invite commits many in a row)."""
-    _identity_graph_schedule.ask()
+    _identity_graph_changes.schedule("identity graph")
 
 
 def _follow_access_changes() -> None:
@@ -248,7 +201,7 @@ def _follow_access_changes() -> None:
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 
-    _identity_graph_schedule.bind(asyncio.get_running_loop())
+    _identity_graph_changes.bind(asyncio.get_running_loop())
     AUTHZ.on_offers_changed(_schedule_identity_graph_sync)
     MEMBERSHIPS.on_roles_changed(_schedule_identity_graph_sync)
 

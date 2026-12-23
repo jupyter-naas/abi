@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import naas_abi
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.inputs import digest_of_files
 from rdflib import OWL, RDF, RDFS, SKOS, Graph, URIRef
 
 _ONTOLOGIES = Path(naas_abi.__file__).parent / "ontologies"
@@ -38,6 +39,12 @@ def platform_ontologies() -> Graph:
             if isinstance(triple[0], URIRef) and triple[1] in (*_SAID, *_ABOVE):
                 kept.add(triple)
     return kept
+
+
+@lru_cache(maxsize=1)
+def ontologies_digest() -> str:
+    """What the definitions are, for the graphs built from them."""
+    return digest_of_files(_ONTOLOGIES / name for name in _FILES)
 
 
 def terms_of(graph: Graph, ontologies: Graph) -> Graph:

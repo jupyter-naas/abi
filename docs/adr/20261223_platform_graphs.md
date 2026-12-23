@@ -33,8 +33,9 @@ showed what one node per agent and per workspace costs.
 4. **One individual per thing offered.** An agent, an app, a model or an ontology is described
    once, and each workspace offering it links to it; a module offered whole is one individual.
    What a workspace offers is its "<W> access" less what its organization refuses
-   (`workspace_offer.within_organization`), as IAM decides it. "Every model" stays one
-   individual, though the organization allows fewer: the models it stands for are not listed.
+   (`container_defaults.effective_offers`, over `workspace_offer.within_organization`), as IAM
+   decides it. "Every model" stays one individual, though the organization allows fewer: the
+   models it stands for are not listed.
 5. **A graph defines the terms it uses** (`platform_terms.py`): label, definition, place in the
    hierarchy. The Explorer names classes and finds their bucket in the schema graph, which holds
    every organization's ontologies; an organization's admin does not read it, and giving it to
@@ -57,14 +58,21 @@ showed what one node per agent and per workspace costs.
    platform's already says all of it, and its counts would double.
 9. **The identity graph sync rebuilds them**: at start, after an identity event, and now after a
    change of role or of offer (`MEMBERSHIPS.on_roles_changed`, `AUTHZ.on_offers_changed`),
-   coalesced by `SyncSchedule`. A change that arrives while a sync runs gets another. Each graph
-   keeps the digest of what it says: a graph that says the same is not written.
+   coalesced by the read model's `Debouncer`. A change that arrives while a sync runs gets
+   another, and a steady flow of them waits as long as the last sync took. Each graph keeps the
+   digest of what it is built from (`identity_graph/inputs.py`: its part of the snapshot, the
+   code, the ontologies): a graph whose inputs are the same is neither built nor written, so a
+   change in one organization writes its graph and the platform's. `graph/nexus-identity` follows
+   the same rule, except at a start, which always writes it.
+10. **Explore draws instances.** The Explorer's network leaves out the classes an instance names:
+    a role linked to 200 action types hid the people behind them. An instance's own page still
+    lists them.
 
 ## Consequences
 
 - Measured at 100 workspaces offering 200 agents each, 1,000 memberships and 20 organizations:
-  the platform's graph is 61,000 triples, built in 4 s; an organization's is about 7,900, in
-  0.3 s. #1494's row per agent per workspace would be 20,000 nodes; here it is 200.
+  the platform's graph is 61,000 triples, built in about 4 s; an organization's is
+  about 7,900, in under a second. Finding that none of the 21 graphs changed takes 20 ms. #1494's row per agent per workspace would be 20,000 nodes; here it is 200.
 - The 7 buckets are complete for what Nexus knows, not beyond: a Create process has no WHY (no
   role is recorded for it), and a membership held through a group has no WHEN (a group does not
   say since when).
@@ -74,6 +82,6 @@ showed what one node per agent and per workspace costs.
   Member holds none of its actions.
 - #2236 builds on `PlatformGraphBuilder`, `terms_of` and the seal, which covers every graph below
   `graph/platform`.
-- Tests: `identity_graph/platform_graphs_test.py`, `schedule_test.py`, the adapters' tests,
-  `graph/platform_graphs_access_test.py` (real IAM kernel), and core's
-  `TripleStoreService_authorization_test.py`.
+- Tests: `identity_graph/platform_graphs_test.py`, `service_test.py`, the adapters' tests,
+  `iam/effective_offer_test.py`, `graph/platform_graphs_access_test.py` (real IAM kernel), and
+  core's `TripleStoreService_authorization_test.py`.

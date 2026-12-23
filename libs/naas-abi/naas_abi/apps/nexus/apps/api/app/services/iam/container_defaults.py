@@ -1787,8 +1787,41 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
     return report
 
 
+def effective_offer(chain: Sequence[Any], container: str) -> Offer | None:
+    """What a workspace (at ``container``) gives its people to use, from the documents of its
+    "<W> access" and of the policies above it, nearest first (``organization_chain``): its
+    offer, less what its organization refuses. None when "<W> access" is no allow-list yet."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+        in_offer_form,
+        within_organization,
+    )
+
+    if not chain or not in_offer_form(chain[0]):
+        return None
+    return within_organization(offer_of(chain[0]), chain[1:], container, name_wildcards=False)
+
+
+async def effective_offers(containers: Mapping[str, str]) -> dict[str, Offer]:
+    """The ``effective_offer`` of each workspace (``containers``: by id, where it is), read as
+    Nexus; none for a workspace with no record, or whose policy says none."""
+    records = {ws: await CONTAINER_DEFAULTS.record_of(at) for ws, at in containers.items()}
+
+    def read(iam: Any) -> dict[str, Offer]:
+        found = {}
+        for workspace_id, record in records.items():
+            chain = organization_chain(iam, record.access_policy_id if record else None)
+            offer = effective_offer(chain, containers[workspace_id])
+            if offer is not None:
+                found[workspace_id] = offer
+        return found
+
+    return await run_in_threadpool(lambda: _as_api(read))
+
+
 __all__ = [
     "OfferSourceNotFoundError",
+    "effective_offer",
+    "effective_offers",
     "ensure_default_org_offer",
     "ADMIN_ROLES",
     "CONTAINER_DEFAULTS",

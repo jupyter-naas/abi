@@ -12,10 +12,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
     PlatformGraphsService,
-    build_organization_graph,
     build_platform_graph,
     platform_graphs,
-    signature,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
     platform_ontologies,
@@ -134,11 +132,11 @@ def snapshot() -> IdentitySnapshot:
 
 
 def _platform(snapshot: IdentitySnapshot) -> Graph:
-    return build_platform_graph(snapshot, platform_vocabulary())
+    return build_platform_graph(snapshot)
 
 
 def _acme(snapshot: IdentitySnapshot) -> Graph:
-    return build_organization_graph(snapshot, "org-acme", platform_vocabulary())
+    return build_platform_graph(snapshot, "org-acme")
 
 
 def _labels(graph: Graph, cls: URIRef) -> set[str]:
@@ -347,17 +345,6 @@ def test_one_graph_for_the_platform_and_one_per_organization(snapshot) -> None:
     ]
 
 
-def test_a_signature_follows_what_the_graph_says(snapshot) -> None:
-    before = signature(_acme(snapshot))
-    assert signature(_acme(snapshot)) == before
-
-    snapshot.users[3] = replace(snapshot.users[3], name="Carole")
-    assert signature(_acme(snapshot)) == before
-
-    snapshot.offers[1] = replace(snapshot.offers[1], features=("files", "chat"))
-    assert signature(_acme(snapshot)) != before
-
-
 def test_a_large_install_stays_small() -> None:
     """100 workspaces, each offering 200 agents by name, 10 people each: one triple per
     thing offered, never a node per agent per workspace (#1494: 100k+ triples)."""
@@ -389,7 +376,7 @@ def test_a_large_install_stays_small() -> None:
 
     assert len(of_agents) == 100 * 200
     assert len(whole) < 70_000
-    assert len(build_organization_graph(snapshot, "org-o0", platform_vocabulary())) < 20_000
+    assert len(build_platform_graph(snapshot, "org-o0")) < 20_000
 
 
 def test_the_vocabulary_is_types_only() -> None:
@@ -452,9 +439,7 @@ class _Catalog(PlatformGraphCatalogPort):
 class _World:
     def __init__(self) -> None:
         self.store, self.access, self.catalog = _Store(), _Access(), _Catalog()
-        self.service = PlatformGraphsService(
-            self.store, self.access, self.catalog, platform_vocabulary, platform_ontologies
-        )
+        self.service = PlatformGraphsService(self.store, self.access, self.catalog)
 
     async def sync(self, snapshot: IdentitySnapshot) -> set[URIRef]:
         """The graphs a sync wrote."""
@@ -474,11 +459,18 @@ async def test_a_sync_writes_the_graphs_then_only_those_that_change(snapshot) ->
     assert {g.uri for g in world.catalog.recorded} == {PLATFORM, ACME, GLOBEX}
     assert await world.sync(snapshot) == set()
 
+    # Nor the same rows in another order, or what the graphs do not say.
+    snapshot.memberships.reverse()
+    platform = replace(snapshot.platform, settings={"a": "b"}, applied_at=T0.replace(year=2027))
+    snapshot.platform = platform
+    assert await world.sync(snapshot) == set()
+
     # An agent taken from one of Globex's workspaces.
     snapshot.offers[2] = replace(snapshot.offers[2], agents=())
     assert await world.sync(snapshot) == {PLATFORM, GLOBEX}
     # A role changed in Acme.
-    snapshot.memberships[1] = replace(snapshot.memberships[1], role="viewer")
+    [i] = [i for i, m in enumerate(snapshot.memberships) if m.id == "m-sales-bob"]
+    snapshot.memberships[i] = replace(snapshot.memberships[i], role="viewer")
     assert await world.sync(snapshot) == {PLATFORM, ACME}
     graph, _ = world.store.graphs[ACME]
     role = iris.workspace_role_iri("ws-sales", "usr-bob")
