@@ -594,6 +594,15 @@ async def create_project(
     return _project(saved.deck)
 
 
+async def _workspace_deck(
+    request: Request, db: AsyncSession | None, user: User, workspace_id: str, slug: str
+) -> tuple[SlidesWorkspace, Deck]:
+    if not _SLUG_RE.match(slug):
+        raise HTTPException(status_code=422, detail="Invalid slug")
+    workspace = await _workspace(request, db, user, workspace_id)
+    return workspace, await _in_thread(workspace.decks().get, slug)
+
+
 async def _deck(
     request: Request, db: AsyncSession | None, workspace_id: str, slug: str
 ) -> tuple[SlidesDecks, Deck]:
@@ -682,8 +691,7 @@ async def get_deck(
 ) -> DeckResponse:
     """The deck's HTML: the render of ``deck.json`` on the workspace's theme, its
     pictures from the drive; a deck without one, its stored HTML (read-only)."""
-    workspace = await _workspace(request, db, current_user, workspace_id)
-    _, deck = await _deck(request, db, workspace_id, slug)
+    workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
 
     def _html() -> tuple[str, bool]:
         decks = workspace.decks()
@@ -763,8 +771,7 @@ async def put_document(
     )
     if not commit_ok(body.base):
         raise HTTPException(status_code=422, detail="base is a commit id")
-    workspace = await _workspace(request, db, current_user, body.workspace_id)
-    _, deck = await _deck(request, db, body.workspace_id, slug)
+    workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
     saved = await _in_thread(
         workspace.save,
         deck,
@@ -903,8 +910,7 @@ async def apply_template(
         _template(body.template_id),
         await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
     )
-    workspace = await _workspace(request, db, current_user, body.workspace_id)
-    _, deck = await _deck(request, db, body.workspace_id, slug)
+    workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
     if deck.read_only:
         raise _deck_http_error(DeckReadOnlyError(slug))
 
@@ -1297,8 +1303,7 @@ async def list_slides(
 ) -> SlidesListResponse:
     """The outline of ``deck.json``: each slide's index, id, layout and title. A deck
     without one has no outline here (it is read-only)."""
-    workspace = await _workspace(request, db, current_user, workspace_id)
-    _, deck = await _deck(request, db, workspace_id, slug)
+    workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
 
     def _rows() -> list[dict[str, Any]] | None:
         document = None if deck.legacy else workspace.decks().read_document(deck)
