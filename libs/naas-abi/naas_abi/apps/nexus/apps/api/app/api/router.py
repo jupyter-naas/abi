@@ -58,6 +58,7 @@ from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites_
     idp_groups_router,
     invitations_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.handlers import router as languages_router
 from naas_abi.apps.nexus.apps.api.app.services.maps.basemaps.handlers import (
     router as maps_basemaps_router,
 )
@@ -183,6 +184,8 @@ api_router.include_router(secrets.router, prefix="/secrets", tags=["secrets"])
 api_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_router.include_router(websocket.router, prefix="/websocket", tags=["websocket"])
 api_router.include_router(tenant_router, prefix="/tenant", tags=["tenant"])
+# Platform Settings > Language: the web app's languages, and the texts changed over its catalogs.
+api_router.include_router(languages_router, prefix="/languages", tags=["languages"])
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
@@ -193,6 +196,8 @@ api_router.include_router(
 )
 api_router.include_router(analytics.workspace_router, prefix="/workspaces", tags=["analytics"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+# Platform Settings > Analytics: the same figures over every organization.
+api_router.include_router(analytics.platform_router, prefix="/admin", tags=["analytics"])
 # Platform Settings > Users: every account and its lifecycle.
 api_router.include_router(accounts_router, prefix="/admin/users", tags=["admin"])
 api_router.include_router(sysadmin_router, prefix="/admin/system", tags=["sysadmin"])

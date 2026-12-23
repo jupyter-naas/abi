@@ -327,9 +327,10 @@ _SOURCES = {
         "providers/adapters/primary/providers__primary_adapter__FastAPI.py",
         "coding_environment/adapters/primary/coding_environment__primary_adapter__FastAPI.py",
         "tenant/adapters/primary/tenant__primary_adapter__FastAPI.py",
+        "languages/adapters/primary/languages__primary_adapter__FastAPI.py",
     ),
 }
-_AT_LEAST = {IAM_PREFIX: 20, SYSADMIN_PREFIX: 8, ORGANIZATION_PREFIX: 4, SETTINGS_PREFIX: 11}
+_AT_LEAST = {IAM_PREFIX: 20, SYSADMIN_PREFIX: 8, ORGANIZATION_PREFIX: 4, SETTINGS_PREFIX: 15}
 
 
 def _strings(node: ast.AST, constants: dict[str, str]) -> list[str]:

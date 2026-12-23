@@ -321,6 +321,26 @@ def test_the_platform_color_routes_declare_what_they_authorize(table) -> None:
     assert _declared(table[("GET", "/api/tenant")]) == []
 
 
+# Platform Settings › Language (#2193): the platform's own action, on the platform-level
+# ``platform_languages``; the reads stay public (every page is rendered with them).
+PLATFORM_LANGUAGE_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("POST", "/api/languages"): ("UpdatePlatformLanguages",),
+    ("PUT", "/api/languages/texts"): ("UpdatePlatformLanguages",),
+    ("PATCH", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
+    ("DELETE", "/api/languages/{code}"): ("UpdatePlatformLanguages",),
+    ("GET", "/api/languages"): (),
+    ("GET", "/api/languages/{code}/texts"): (),
+}
+
+
+def test_the_platform_language_routes_declare_what_they_authorize(table) -> None:
+    found = {
+        key: tuple(d.action for d in _declared(table[key])) for key in PLATFORM_LANGUAGE_ROUTES
+    }
+    assert found == PLATFORM_LANGUAGE_ROUTES
+    assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformLanguages"]].placement == "platform"
+
+
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:
     offenders = []
     for key, calls in table.items():
@@ -412,7 +432,9 @@ def test_the_scoped_analytics_are_guarded_by_their_scope(table) -> None:
     role holds."""
     found: dict[tuple[str, str], set[str]] = {}
     for key, calls in table.items():
-        if "/analytics" in key[1] and key[1].startswith(("/api/organizations", "/api/workspaces")):
+        if "/analytics" in key[1] and key[1].startswith(
+            ("/api/admin/analytics", "/api/organizations", "/api/workspaces")
+        ):
             found[key] = {d.action for d in _declared(calls)}
     org = "/api/organizations/{org_id}/analytics"
     workspace = "/api/workspaces/{workspace_id}/analytics"
@@ -439,6 +461,16 @@ def test_the_scoped_analytics_are_guarded_by_their_scope(table) -> None:
             "ReadWorkspaceAnalytics",
             "ReadAnalyticsConversation",
         }
+    # The platform's (#2192): who reads the system, whatever they filter by.
+    platform = {key: actions for key, actions in found.items() if "/api/admin/" in key[1]}
+    assert len(platform) == 13
+    for key, actions in platform.items():
+        if key[1].endswith("/access"):
+            assert actions == {"ReadSystem"}, key  # asked inline: false flags, never 403
+            continue
+        assert _superadmin_guarded(table[key]), key
+        messages = {"ReadAnalyticsConversation"} if "{conversation_id}" in key[1] else set()
+        assert actions == messages, key
     assert found[("GET", f"{org}/access")] == {"ReadOrganizationAnalytics"}
     assert found[("GET", f"{workspace}/access")] == {"ReadWorkspaceAnalytics"}
     assert TYPES_BY_NAME[TYPE_OF["ReadAnalyticsConversation"]].policy_only

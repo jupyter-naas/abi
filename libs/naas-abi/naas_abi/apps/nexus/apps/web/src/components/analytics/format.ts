@@ -94,3 +94,8 @@ export function formatBucket(format: Formatter, bucket: string, granularity: Ana
       : { month: 'short', day: 'numeric', timeZone: 'UTC' },
   );
 }
+
+/** A row's workspace, with its organization where the scope has several (the platform). */
+export function workspaceLabel(row: { workspace_name?: string | null; organization_name?: string | null }): string {
+  return [row.workspace_name, row.organization_name].filter(Boolean).join(' · ') || '—';
+}

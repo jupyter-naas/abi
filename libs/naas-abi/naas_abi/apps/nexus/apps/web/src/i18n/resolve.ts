@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, isLocale, isRenderLocale, LOCALES, PSEUDO_ENABLED, PSEUDO_LOCALE, type Locale, type RenderLocale } from './config';
+import { DEFAULT_LOCALE, isLocale, LOCALES, PSEUDO_ENABLED, PSEUDO_LOCALE, type Locale, type RenderLocale } from './config';
 
 /** What the language of a page is decided from (D4, as changed by #2186). Any of them may be missing or invalid. */
 export interface LocaleInputs {
@@ -21,6 +21,8 @@ export interface LocaleInputs {
   acceptLanguage?: string | null;
   /** Whether the pseudo-language may be chosen (development). */
   pseudoEnabled?: boolean;
+  /** The languages Nexus has: the catalogs' (the default) and the added ones (#2193). */
+  locales?: readonly Locale[];
 }
 
 /**
@@ -36,16 +38,17 @@ export function resolveLocale({
   isAnonymousSignIn = false,
   acceptLanguage,
   pseudoEnabled = PSEUDO_ENABLED,
+  locales = LOCALES,
 }: LocaleInputs): RenderLocale {
   // The pseudo-language is a development tool: it holds everywhere, the sign-in page included.
   if (pseudoEnabled && person === PSEUDO_LOCALE) return PSEUDO_LOCALE;
   if (isAnonymousSignIn) {
-    if (isLocale(organization)) return organization;
-    return negotiateLocale(acceptLanguage) ?? DEFAULT_LOCALE;
+    if (isLocale(organization, locales)) return organization;
+    return negotiateLocale(acceptLanguage, locales) ?? DEFAULT_LOCALE;
   }
-  if (isRenderLocale(person, pseudoEnabled)) return person;
-  if (isLocale(workspace)) return workspace;
-  if (isLocale(organization)) return organization;
+  if (isLocale(person, locales)) return person;
+  if (isLocale(workspace, locales)) return workspace;
+  if (isLocale(organization, locales)) return organization;
   return DEFAULT_LOCALE;
 }
 
@@ -53,7 +56,10 @@ export function resolveLocale({
  * The first language of an `Accept-Language` header that Nexus has, by the header's weights:
  * `fr-CA,fr;q=0.9,en;q=0.8` → `fr`. A region falls back to its language. Null when none is had.
  */
-export function negotiateLocale(header: string | null | undefined): Locale | null {
+export function negotiateLocale(
+  header: string | null | undefined,
+  locales: readonly Locale[] = LOCALES,
+): Locale | null {
   if (!header) return null;
   const ranked = header
     .split(',')
@@ -66,10 +72,10 @@ export function negotiateLocale(header: string | null | undefined): Locale | nul
     .filter((entry) => entry.tag && entry.tag !== '*' && entry.weight > 0)
     .sort((a, b) => b.weight - a.weight || a.index - b.index);
   for (const { tag } of ranked) {
-    const exact = LOCALES.find((locale) => locale.toLowerCase() === tag);
+    const exact = locales.find((locale) => locale.toLowerCase() === tag);
     if (exact) return exact;
     const language = tag.split('-')[0];
-    const base = LOCALES.find((locale) => locale.toLowerCase() === language);
+    const base = locales.find((locale) => locale.toLowerCase() === language);
     if (base) return base;
   }
   return null;
@@ -77,7 +83,5 @@ export function negotiateLocale(header: string | null | undefined): Locale | nul
 
 /** The language a locale formats like: the pseudo-language formats as English. */
 export function baseLocale(locale: string): Locale {
-  const language = locale.split('-')[0];
-  if (isLocale(locale)) return locale;
-  return isLocale(language) ? language : DEFAULT_LOCALE;
+  return locale === PSEUDO_LOCALE ? DEFAULT_LOCALE : locale;
 }

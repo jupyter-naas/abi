@@ -1,19 +1,25 @@
 import languages from '../../../../languages.json';
 
+export interface Language {
+  code: string;
+  /** Its own name (an endonym): the same whatever the interface's language, so not in the catalog. */
+  name: string;
+}
+
 /**
- * The languages Nexus speaks (#2138). One list, `languages.json` at the root of the Nexus app, read
+ * The languages that have a catalog (#2138). An administrator may add others (Platform settings ›
+ * Language, #2193): the server reads the whole list with `platform-languages.ts`, a component with
+ * `useLanguages` (`languages.tsx`). One list, `languages.json` at the root of the Nexus app, read
  * by this file and by the API (`apps/api/app/core/languages.py`, which validates what an account
  * saves). Adding one: its catalog `messages/<code>.json` and one line in that file.
- *
- * `name` is the language's own name (an endonym): it reads the same whatever the interface's
- * language, so it is not in the catalog.
  */
-export const LANGUAGES: readonly { code: string; name: string }[] = languages;
+export const CATALOG_LANGUAGES: readonly Language[] = languages;
 
-/** A language code of `languages.json`. */
+/** A language code: a catalog's, or one an administrator added. */
 export type Locale = string;
 
-export const LOCALES: readonly Locale[] = LANGUAGES.map((language) => language.code);
+/** The codes that have a catalog. */
+export const LOCALES: readonly Locale[] = CATALOG_LANGUAGES.map((language) => language.code);
 
 /** The source language: its catalog is the reference, and the last fallback. */
 export const DEFAULT_LOCALE: Locale = 'en';
@@ -54,11 +60,25 @@ export const LANGUAGE_SAVED_MAX_AGE = 120;
 /** A year: the choice lasts until the person changes it (their account keeps it too). */
 export const LANGUAGE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
-export function isLocale(value: unknown): value is Locale {
-  return typeof value === 'string' && (LOCALES as readonly string[]).includes(value);
+/** Whether a value is one of the languages given (the catalogs' by default). */
+export function isLocale(value: unknown, locales: readonly Locale[] = LOCALES): value is Locale {
+  return typeof value === 'string' && locales.includes(value);
 }
 
-/** A locale the server may render now (the pseudo-language only in development). */
-export function isRenderLocale(value: unknown, pseudoEnabled: boolean = PSEUDO_ENABLED): value is RenderLocale {
-  return isLocale(value) || (pseudoEnabled && value === PSEUDO_LOCALE);
+/**
+ * Whether a value is written as a language code (`de`, `pt-BR`, `zh-Hant`), the pseudo-language
+ * apart: the API's rule (`core/languages.py`). For the browser's code, which passes on what the API
+ * validated; the server alone decides what a page renders in (`resolve.ts`, with the list).
+ */
+export function isLanguageCode(value: unknown): value is Locale {
+  return (
+    typeof value === 'string' &&
+    value !== PSEUDO_LOCALE &&
+    /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/.test(value)
+  );
+}
+
+/** A person's choice the browser may keep: a language, or the pseudo-language in development. */
+export function isLanguageChoice(value: unknown, pseudoEnabled: boolean = PSEUDO_ENABLED): value is RenderLocale {
+  return isLanguageCode(value) || (pseudoEnabled && value === PSEUDO_LOCALE);
 }

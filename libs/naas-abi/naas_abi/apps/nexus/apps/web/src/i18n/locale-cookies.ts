@@ -1,5 +1,5 @@
 import {
-  isRenderLocale,
+  isLanguageChoice,
   LANGUAGE_COOKIE,
   LANGUAGE_COOKIE_MAX_AGE,
   LANGUAGE_SAVED_COOKIE,
@@ -35,7 +35,7 @@ function writeCookie(name: string, value: string | null, maxAge: number): void {
 /** The person's choice as this browser holds it (the pseudo-language included, in development). */
 export function readLanguageChoice(): RenderLocale | null {
   const value = readCookie(LANGUAGE_COOKIE);
-  return isRenderLocale(value) ? value : null;
+  return isLanguageChoice(value) ? value : null;
 }
 
 /** Keep the person's choice (null: Not set, the workspace's and the organization's apply). Returns whether it changed. */

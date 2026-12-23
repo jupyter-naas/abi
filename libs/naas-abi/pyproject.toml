@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi"
-version = "8.22.0"
+version = "8.23.0"
 description = "Multi-agent orchestrator and knowledge graph management system for AI orchestration, providing comprehensive coordination of specialized AI agents and semantic data management capabilities"
 readme = "README.md"
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
@@ -55,6 +55,9 @@ dependencies = [
     # schema validator passes an empty `referencing.Registry` (schemas come from
     # remote modules).
     "jsonschema>=4.18",
+    # The plural forms and the codes of the world's languages (CLDR, as the browser's
+    # Intl): what a translated text of the web app is checked with (Nexus /api/languages).
+    "babel>=2.12",
 ]
 
 license = { text = "MIT License" }
@@ -81,6 +84,7 @@ naas_abi = [
     "apps/nexus/apps/api/public/**/*",
     "apps/nexus/assets/**/*",
     "apps/nexus/languages.json",
+    "apps/nexus/apps/web/messages/en.json",
     "apps/nexus/ontology/**/*",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",

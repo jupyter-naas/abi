@@ -121,6 +121,55 @@
 
 <!-- version list -->
 
+## v8.23.0 (2026-12-22)
+
+### Bug Fixes
+
+- **nexus**: Analytics is Analytique in French at every level
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`26e9542`](https://github.com/jupyter-naas/abi/commit/26e954226613d89ae71ea2ff6ad4b7069e730e0e))
+
+- **nexus**: The platform's analytics access is cached as the other levels'
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`cbfe9a8`](https://github.com/jupyter-naas/abi/commit/cbfe9a896de6f003f2a4fbd7fc0e914558ae8434))
+
+### Chores
+
+- **deps**: Bump openai in /libs/naas-abi/naas_abi/apps/nexus/apps/api
+  ([`25c5270`](https://github.com/jupyter-naas/abi/commit/25c5270c0b9c3373ef9a9d4eb8cdcc5af59ae5c9))
+
+- **deps**: Bump the npm-minor-and-patch group across 1 directory with 16 updates
+  ([`e629f0a`](https://github.com/jupyter-naas/abi/commit/e629f0a8671c5999809d7ecedb5a20967e7f76e2))
+
+### Features
+
+- **nexus**: A session on the platform names its workspace's organization
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`c48386e`](https://github.com/jupyter-naas/abi/commit/c48386e14005b8a8a4db2fb0345cb272d7123f48))
+
+- **nexus**: Platform scope for the analytics API
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`aa71ce3`](https://github.com/jupyter-naas/abi/commit/aa71ce3834247dc72d4806fb518340499f50cf20))
+
+- **nexus**: Platform settings › Analytics, under Groups
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`cef751f`](https://github.com/jupyter-naas/abi/commit/cef751f241ee49b6c04c0463577bab9cc7c58136))
+
+- **nexus**: The platform's workspaces name their organization; ADR, AGENTS.md and benchmark
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`979f2b9`](https://github.com/jupyter-naas/abi/commit/979f2b9aef62b966e64901bdd9d4c3a87b703075))
+
+### Refactoring
+
+- **nexus**: One lookup of the organizations and one filter rule for the platform analytics
+  ([#2192](https://github.com/jupyter-naas/abi/pull/2192),
+  [`a2ee106`](https://github.com/jupyter-naas/abi/commit/a2ee1067d4b2d755a20b15c16cc3653758790048))
+
+- **nexus**: The Code repositories in their own store, read again when they must be
+  ([#2191](https://github.com/jupyter-naas/abi/pull/2191),
+  [`a24d872`](https://github.com/jupyter-naas/abi/commit/a24d872914f43caafb6686375b010d548d0eeab7))
+
+
 ## v8.22.0 (2026-12-22)
 
 ### Features

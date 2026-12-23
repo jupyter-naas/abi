@@ -16,6 +16,7 @@ import { appleTouchIcon, viewportThemeColor } from '@/lib/web-app-manifest';
 import { fetchTenantBranding } from '@/lib/tenant-branding';
 import { IntlRootProvider } from '@/i18n/client-provider';
 import { LocaleSync } from '@/i18n/locale-sync';
+import { requestLanguages } from '@/i18n/request';
 import { pickMessages, ROOT_NAMESPACES, type CatalogMessages } from '@/i18n/messages';
 import './globals.css';
 
@@ -130,10 +131,11 @@ export default async function RootLayout({
   // A browser with no theme stored yet starts in the platform's (the sign-in landing
   // and the pages outside a workspace); a workspace then applies its organization's.
   // Same cached request as generateMetadata.
-  const [{ defaultTheme }, locale, messages] = await Promise.all([
+  const [{ defaultTheme }, locale, messages, languages] = await Promise.all([
     fetchTenantBranding(),
     getLocale(),
     getMessages(),
+    requestLanguages(),
   ]);
 
   return (
@@ -168,7 +170,11 @@ export default async function RootLayout({
         >
           {/* The page's language (D4, #2186) and the namespaces every page needs; a feature adds its own
               (IntlScope, src/i18n/README.md). */}
-          <IntlRootProvider locale={locale} messages={pickMessages(messages as CatalogMessages, ROOT_NAMESPACES)}>
+          <IntlRootProvider
+            locale={locale}
+            messages={pickMessages(messages as CatalogMessages, ROOT_NAMESPACES)}
+            languages={languages.map(({ code, name }) => ({ code, name }))}
+          >
             <TenantProvider>
               <LocaleSync />
               <AuthSessionManager />
