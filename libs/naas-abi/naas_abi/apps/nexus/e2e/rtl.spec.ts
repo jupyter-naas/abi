@@ -26,6 +26,13 @@ const ROUTES: Route[] = [
     : []),
   { name: 'search', path: (w) => `/workspace/${w}/search` },
   { name: 'files', path: (w) => `/workspace/${w}/files` },
+  // S4 (#2245): Files, Office, Tasks, Apps, Marketplace and Orchestrations.
+  { name: 'documents', path: (w) => `/workspace/${w}/documents` },
+  { name: 'sheets', path: (w) => `/workspace/${w}/sheets` },
+  { name: 'tasks', path: (w) => `/workspace/${w}/tasks` },
+  { name: 'apps', path: (w) => `/workspace/${w}/apps` },
+  { name: 'marketplace', path: (w) => `/workspace/${w}/marketplace` },
+  { name: 'orchestrations', path: (w) => `/workspace/${w}/orchestrations`, desktopOnly: true },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
   { name: 'graph', path: (w) => `/workspace/${w}/graph/explorer` },

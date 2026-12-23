@@ -10,6 +10,46 @@
     "reason": "The popover is placed in screen coordinates from its trigger's rectangle; it lines up with the trigger's end in a right-to-left page (anchor.right)."
   },
   {
+    "file": "src/components/database-view/primitives.tsx",
+    "text": "left",
+    "reason": "The portalled panel is placed in screen coordinates from its trigger's rectangle; which edge it lines up with asks the direction (isRtlElement)."
+  },
+  {
+    "file": "src/components/database-view/views.tsx",
+    "text": "left",
+    "reason": "The column filter's anchor is its header's rectangle in screen coordinates (left, top and right); the popover picks the edge from the direction."
+  },
+  {
+    "file": "src/components/database-view/views.tsx",
+    "text": "right",
+    "reason": "The right edge of the same header rectangle as `left`."
+  },
+  {
+    "file": "src/components/sheets/workbook-grid.tsx",
+    "text": "left",
+    "reason": "The sheet is content (D5): its grid stays left to right (dir=\"ltr\" on the viewport) and places its cells, headers and frozen corner in pixels from the left."
+  },
+  {
+    "file": "src/app/settings/system/orchestrations/jobs-gantt.tsx",
+    "text": "left",
+    "reason": "Bars, marks, days and now are placed in percent of a time axis that reads left to right in every language (D4, dir=\"ltr\" on the scale and the tracks)."
+  },
+  {
+    "file": "src/app/settings/system/orchestrations/jobs-gantt-model.ts",
+    "text": "left",
+    "reason": "The position of a mark, a day or a bar on a time axis that reads left to right (D4): a field of the model, not a style."
+  },
+  {
+    "file": "src/app/settings/system/orchestrations/jobs-model.ts",
+    "text": "left",
+    "reason": "A step's offset on the run's time axis, which reads left to right (D4): a field of the model, not a style."
+  },
+  {
+    "file": "src/app/settings/system/orchestrations/run-steps.tsx",
+    "text": "left",
+    "reason": "A step's bar on the run's time axis, which reads left to right (D4, dir=\"ltr\" on the bar)."
+  },
+  {
     "file": "src/app/workspace/[workspaceId]/graph/create-graph/page.tsx",
     "text": "left",
     "reason": "The picker's popover takes its trigger's box (left and width from getBoundingClientRect): the same in both directions."

@@ -710,7 +710,7 @@ export default function SheetsEditorPage() {
       refreshDisabled={loading || refreshing}
       trailing={
         status || dirty || saving || savingToDrive || refreshing ? (
-          <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
+          <div className="ms-2 flex items-center gap-2 border-s border-border ps-2">
             {status && (
               <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
                 {text(status)}
