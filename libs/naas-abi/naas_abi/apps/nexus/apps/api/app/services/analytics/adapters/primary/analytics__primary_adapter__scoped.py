@@ -1,5 +1,6 @@
-"""Analytics of an organization and of a workspace (epic #1533).
+"""Analytics of the platform, of an organization and of a workspace (epic #1533).
 
+``/api/admin/analytics/...`` (``ReadSystem``, as every platform page, #2192),
 ``/api/organizations/{org_id}/analytics/...`` (``ReadOrganizationAnalytics``: the
 organization's owners and admins) and ``/api/workspaces/{workspace_id}/analytics/...``
 (``ReadWorkspaceAnalytics``: the workspace's admins and owners, and the
@@ -11,6 +12,9 @@ The scope is resolved here, on the server, before the domain service runs:
 * organization: its workspaces (``workspaces.organization_id``) and its people, as
   its directory lists them (who holds a role at the organization's container, below
   it, or in one of its workspaces, from IAM);
+* platform: every organization, each with its own scope, so its figures are the sum
+  of theirs (in the time zone they share, else UTC). ``organization_id`` cuts it to
+  one, which is then read as its own analytics are;
 * workspace: that workspace, and who holds a role there or reaches it through an
   org-wide role (as the workspace's member list shows them).
 
@@ -18,8 +22,8 @@ An organization also counts its own pages (its organization, no workspace) unles
 cut to one workspace. A platform admin may count the platform admins too
 (``?include_admins=true``, marked in the users lists); anyone else gets 403 for it.
 
-A ``workspace_id``, ``user_id`` or ``conversation_id`` the scope does not hold is
-not found (404). A conversation's messages and its export also need
+An ``organization_id``, ``workspace_id``, ``user_id`` or ``conversation_id`` the scope
+does not hold is not found (404). A conversation's messages and its export also need
 ``ReadAnalyticsConversation`` in the conversation's workspace, which no role holds.
 """
 
@@ -29,7 +33,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -78,6 +82,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.scoped_service import (
 from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__primary_adapter__dependencies import (  # noqa: E501
     get_current_user_required,
     is_platform_admin,
+    require_superadmin,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__primary_adapter__export import (  # noqa: E501
     export_conversation_as_response,
@@ -107,7 +112,9 @@ ANY_CONVERSATION = "*"
 
 organization_router = APIRouter(dependencies=[Depends(get_current_user_required)])
 workspace_router = APIRouter(dependencies=[Depends(get_current_user_required)])
+platform_router = APIRouter(dependencies=[Depends(get_current_user_required)])
 
+_PLATFORM_GUARD = [Depends(require_superadmin)]
 _ORG_GUARD = [guard("ReadOrganizationAnalytics", workspace=None, org="org_id")]
 _WORKSPACE_GUARD = [guard("ReadWorkspaceAnalytics")]
 
@@ -185,22 +192,23 @@ def _not_found(what: str) -> HTTPException:
     return HTTPException(status_code=404, detail=f"{what} not found")
 
 
-async def organization_scope(
-    org_id: str = Path(...),
-    queries: AnalyticsQueryPort = Depends(get_analytics_queries),
+def _organization_containers(org_id: str, workspace_ids: Sequence[str]) -> list[str]:
+    """The containers an organization's people hold a role at."""
+    return [
+        org_container(org_id),
+        org_below(org_id),
+        *(workspace_container(org_id, ws) for ws in workspace_ids),
+    ]
+
+
+def _organization_of(
+    org_id: str, workspace_ids: Sequence[str], timezone: str, found: dict[str, set[str]]
 ) -> AnalyticsScope:
-    if (outside := outside_this_organization(org_id)) is not None:
-        raise HTTPException(status_code=403, detail=outside)
-    timezone = await queries.organization_timezone(org_id)
-    if timezone is None:
-        raise _not_found("Organization")
-    workspace_ids = await queries.organization_workspaces(org_id)
-    containers = {ws: workspace_container(org_id, ws) for ws in workspace_ids}
-    found = await _members_of([org_container(org_id), org_below(org_id), *containers.values()])
+    """The organization's scope, ``found`` being who holds a role at its containers."""
     org_wide = found[org_below(org_id)]
     held: dict[str, list[str]] = {}
-    for ws, container in containers.items():
-        for uid in found[container]:
+    for ws in workspace_ids:
+        for uid in found[workspace_container(org_id, ws)]:
             held.setdefault(uid, []).append(ws)
     # The organization's directory (``MEMBERSHIPS.org_directory``, epic #1566): who holds
     # a role at the organization, below it, or only in one of its workspaces. Someone
@@ -218,6 +226,42 @@ async def organization_scope(
         },
         organization_pages=True,
     )
+
+
+async def platform_scope(
+    queries: AnalyticsQueryPort = Depends(get_analytics_queries),
+) -> AnalyticsScope:
+    organizations = await queries.organizations()
+    containers = [
+        container
+        for org in organizations
+        for container in _organization_containers(org.organization_id, org.workspace_ids)
+    ]
+    found = await _members_of(containers) if containers else {}
+    scopes = [
+        replace(
+            _organization_of(org.organization_id, org.workspace_ids, org.timezone, found),
+            organization_name=org.name,
+        )
+        for org in organizations
+    ]
+    # The platform has no time zone of its own: the one its organizations share.
+    zones = {scope.timezone for scope in scopes}
+    return AnalyticsScope.platform(scopes, zones.pop() if len(zones) == 1 else DEFAULT_TIMEZONE)
+
+
+async def organization_scope(
+    org_id: str = Path(...),
+    queries: AnalyticsQueryPort = Depends(get_analytics_queries),
+) -> AnalyticsScope:
+    if (outside := outside_this_organization(org_id)) is not None:
+        raise HTTPException(status_code=403, detail=outside)
+    timezone = await queries.organization_timezone(org_id)
+    if timezone is None:
+        raise _not_found("Organization")
+    workspace_ids = await queries.organization_workspaces(org_id)
+    found = await _members_of(_organization_containers(org_id, workspace_ids))
+    return _organization_of(org_id, workspace_ids, timezone, found)
 
 
 async def workspace_scope(
@@ -246,6 +290,22 @@ async def workspace_scope(
     )
 
 
+def _counting(scope: AnalyticsScope, admins: set[str]) -> AnalyticsScope:
+    """The scope with ``admins`` counted too, marked where they are not its members (in
+    each organization of a platform scope)."""
+    if scope.kind == "platform":
+        return AnalyticsScope.platform(
+            [_counting(org, admins) for org in scope.organizations], scope.timezone
+        )
+    added = sorted(admins - set(scope.member_ids))
+    return replace(
+        scope,
+        member_ids=tuple(sorted({*scope.member_ids, *added})),
+        member_workspaces={**scope.member_workspaces, **dict.fromkeys(added, scope.workspace_ids)},
+        admin_ids=tuple(added),
+    )
+
+
 async def _with_admins(scope: AnalyticsScope, include_admins: bool, user: Any) -> AnalyticsScope:
     """The scope, with the platform admins who are not its members counted too when a
     platform admin asks (``?include_admins=true``, #1659); 403 for anyone else."""
@@ -253,13 +313,15 @@ async def _with_admins(scope: AnalyticsScope, include_admins: bool, user: Any) -
         return scope
     if not await is_platform_admin(authz_module.Authz.user_id(user) or ""):
         raise HTTPException(status_code=403, detail="Only a platform admin may include the admins")
-    added = sorted(set(await MEMBERSHIPS.platform_admins()) - set(scope.member_ids))
-    return replace(
-        scope,
-        member_ids=tuple(sorted({*scope.member_ids, *added})),
-        member_workspaces={**scope.member_workspaces, **dict.fromkeys(added, scope.workspace_ids)},
-        admin_ids=tuple(added),
-    )
+    return _counting(scope, set(await MEMBERSHIPS.platform_admins()))
+
+
+async def platform_scope_read(
+    scope: AnalyticsScope = Depends(platform_scope),
+    include_admins: bool = Query(False),
+    user=Depends(get_current_user_required),
+) -> AnalyticsScope:
+    return await _with_admins(scope, include_admins, user)
 
 
 async def organization_scope_read(
@@ -279,15 +341,41 @@ async def workspace_scope_read(
 
 
 def _narrow(
-    scope: AnalyticsScope, *, workspace_id: str | None = None, user_id: str | None = None
+    scope: AnalyticsScope,
+    *,
+    organization_id: str | None = None,
+    workspace_id: str | None = None,
+    user_id: str | None = None,
 ) -> AnalyticsScope:
     # ``all`` is what the analytics app sends for "no filter".
+    organization_id = None if organization_id in (None, "", "all") else organization_id
     workspace_id = None if workspace_id in (None, "", "all") else workspace_id
     user_id = None if user_id in (None, "", "all") else user_id
     try:
-        return scope.narrowed(workspace_id=workspace_id, user_id=user_id)
+        return scope.narrowed(
+            organization_id=organization_id, workspace_id=workspace_id, user_id=user_id
+        )
     except OutOfScope as exc:
         raise _not_found(exc.what) from exc
+
+
+async def platform_scope_filtered(
+    scope: AnalyticsScope = Depends(platform_scope_read),
+    organization_id: str | None = Query(None),
+    workspace_id: str | None = Query(None),
+    user_id: str | None = Query(None),
+) -> AnalyticsScope:
+    return _narrow(
+        scope, organization_id=organization_id, workspace_id=workspace_id, user_id=user_id
+    )
+
+
+async def platform_scope_by_workspace(
+    scope: AnalyticsScope = Depends(platform_scope_read),
+    organization_id: str | None = Query(None),
+    workspace_id: str | None = Query(None),
+) -> AnalyticsScope:
+    return _narrow(scope, organization_id=organization_id, workspace_id=workspace_id)
 
 
 async def organization_scope_filtered(
@@ -318,7 +406,9 @@ async def _can_read_conversations(user: Any, scope: AnalyticsScope) -> bool:
     return await authz_module.AUTHZ.allowed_in_any(
         READ_CONVERSATION,
         user=user,
-        workspaces=[(scope.organization_id, ws) for ws in scope.workspace_ids],
+        workspaces=[
+            (part.organization_id, ws) for part in scope.parts for ws in part.workspace_ids
+        ],
         id=ANY_CONVERSATION,
     )
 
@@ -410,7 +500,7 @@ async def _chat_export(
 
 
 # ---------------------------------------------------------------------------
-# Routes, the same under both scopes
+# Routes, the same under every scope
 # ---------------------------------------------------------------------------
 
 ScopeDependency = Callable[..., Awaitable[AnalyticsScope]]
@@ -477,9 +567,7 @@ def _register(
             scope: AnalyticsScope = Depends(filtered),
             service: ScopedAnalyticsService = Depends(get_scoped_analytics),
         ) -> WorkspacesResponse:
-            return await service.workspaces(
-                scope, service.window(scope, period), directory=whole.workspace_ids
-            )
+            return await service.workspaces(scope, service.window(scope, period), whole=whole)
 
     @router.get(f"{base}/events", response_model=EventsResponse, dependencies=guards)
     async def events(
@@ -580,6 +668,15 @@ def _register(
 
 
 _register(
+    platform_router,
+    base="/analytics",
+    guards=_PLATFORM_GUARD,
+    scope_of=platform_scope_read,
+    filtered=platform_scope_filtered,
+    by_workspace=platform_scope_by_workspace,
+    with_workspaces=True,
+)
+_register(
     organization_router,
     base="/{org_id}/analytics",
     guards=_ORG_GUARD,
@@ -607,8 +704,32 @@ async def _can_include_admins(user: Any) -> bool:
     return await is_platform_admin(authz_module.Authz.user_id(user) or "")
 
 
+async def _access_to(scope: AnalyticsScope, user: Any) -> AnalyticsAccess:
+    return AnalyticsAccess(
+        can_read=True,
+        can_read_conversations=await _can_read_conversations(user, scope),
+        can_include_admins=await _can_include_admins(user),
+        timezone=scope.timezone,
+    )
+
+
 # What the caller may read: never 403 to a signed-in user (the settings nav asks it).
 # The action is decided inline, hence ``declares``.
+@platform_router.get(
+    "/analytics/access",
+    response_model=AnalyticsAccess,
+    dependencies=[declares("ReadSystem")],
+)
+async def platform_access(
+    user=Depends(get_current_user_required),
+    queries: AnalyticsQueryPort = Depends(get_analytics_queries),
+) -> AnalyticsAccess:
+    if not await authz_module.AUTHZ.allowed("ReadSystem", user=user):
+        return _no_access()
+    scope = await platform_scope(queries)
+    return await _access_to(scope, user)
+
+
 @organization_router.get(
     "/{org_id}/analytics/access",
     response_model=AnalyticsAccess,
@@ -627,12 +748,7 @@ async def organization_access(
         scope = await organization_scope(org_id, queries)
     except HTTPException:
         return _no_access()
-    return AnalyticsAccess(
-        can_read=True,
-        can_read_conversations=await _can_read_conversations(user, scope),
-        can_include_admins=await _can_include_admins(user),
-        timezone=scope.timezone,
-    )
+    return await _access_to(scope, user)
 
 
 @workspace_router.get(
@@ -653,9 +769,4 @@ async def workspace_access(
         scope = await workspace_scope(workspace_id, queries)
     except HTTPException:
         return _no_access()
-    return AnalyticsAccess(
-        can_read=True,
-        can_read_conversations=await _can_read_conversations(user, scope),
-        can_include_admins=await _can_include_admins(user),
-        timezone=scope.timezone,
-    )
+    return await _access_to(scope, user)

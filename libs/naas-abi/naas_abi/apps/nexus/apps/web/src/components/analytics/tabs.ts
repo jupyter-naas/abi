@@ -22,7 +22,7 @@ export const ANALYTICS_TABS: { key: AnalyticsTab }[] = [
 /** What a single user's view keeps: their detail (Overview), their events and their chats. */
 const USER_TABS: ReadonlySet<AnalyticsTab> = new Set(['overview', 'events', 'chats']);
 
-/** The tabs of a scope: Workspaces only in an organization; three tabs once a user is picked. */
+/** The tabs of a scope: Workspaces in an organization and on the platform; three tabs once a user is picked. */
 export function analyticsTabs(
   scope: AnalyticsScope,
   { userSelected = false }: { userSelected?: boolean } = {}

@@ -2,13 +2,13 @@
 
 import { Languages } from 'lucide-react';
 import { Card } from '@/components/ui/card';
-import { LANGUAGES } from '@/i18n/config';
+import { useLanguages } from '@/i18n/languages';
 // The settings field styles, so the card looks the same on Account › Appearance as on the settings pages.
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
 
 /**
  * The Language field of a settings page (#2186): a Card with one select, each language by its own
- * name. Workspace › General passes `notSetLabel` (Not set: its organization's applies);
+ * name, those an administrator added included (#2193). Workspace › General passes `notSetLabel` (Not set: its organization's applies);
  * Organization › General passes none (an organization always has a language); Account › Appearance
  * passes it too, with the pseudo-language in development (`extraOptions`). The page decides what a
  * change does: the field only edits a value ('' for Not set).
@@ -38,6 +38,7 @@ export function LanguageFieldCard({
   extraOptions?: readonly { value: string; name: string }[];
   disabled?: boolean;
 }) {
+  const languages = useLanguages();
   return (
     <Card
       title={
@@ -60,7 +61,7 @@ export function LanguageFieldCard({
           className="org-settings-input"
         >
           {notSetLabel ? <option value="">{notSetLabel}</option> : null}
-          {LANGUAGES.map(({ code, name }) => (
+          {languages.map(({ code, name }) => (
             <option key={code} value={code} lang={code}>
               {name}
             </option>

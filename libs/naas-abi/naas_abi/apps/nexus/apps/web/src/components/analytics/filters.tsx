@@ -2,12 +2,12 @@
 
 import { useTranslations } from 'next-intl';
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, Layers, Search, Users, X, type LucideIcon } from 'lucide-react';
+import { Building2, ChevronDown, Layers, Search, Users, X, type LucideIcon } from 'lucide-react';
 import { useDismiss } from '@/hooks/use-dismiss';
 import { cn } from '@/lib/utils';
 import { Avatar } from './avatar';
 import { ALL } from './scope';
-import type { UsersDirectoryEntry, WorkspacesDirectoryEntry } from './types';
+import type { OrganizationsDirectoryEntry, UsersDirectoryEntry, WorkspacesDirectoryEntry } from './types';
 
 const triggerClass = (active: boolean) =>
   cn(
@@ -27,6 +27,8 @@ export interface FilterOption {
   label: string;
   /** Shown before the label (the user's avatar). */
   leading?: ReactNode;
+  /** Shown after the label, muted, and searched too (a workspace's organization). */
+  detail?: string;
 }
 
 /** A filter with a search box: "All …" or one of `options`, sorted by label. */
@@ -56,7 +58,7 @@ export function SearchableFilter({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const sorted = [...options].sort((a, b) => a.label.localeCompare(b.label));
-    return q ? sorted.filter((o) => o.label.toLowerCase().includes(q)) : sorted;
+    return q ? sorted.filter((o) => `${o.label} ${o.detail ?? ''}`.toLowerCase().includes(q)) : sorted;
   }, [query, options]);
 
   const selected = options.find((o) => o.id === value);
@@ -126,6 +128,9 @@ export function SearchableFilter({
               <button key={o.id} type="button" onClick={() => pick(o.id)} className={optionClass(value === o.id)}>
                 {o.leading}
                 <span className="truncate">{o.label}</span>
+                {o.detail && (
+                  <span className="ml-auto max-w-[45%] flex-shrink-0 truncate text-xs text-muted-foreground">{o.detail}</span>
+                )}
               </button>
             ))}
           </div>
@@ -163,20 +168,58 @@ export function UserFilter({
   );
 }
 
-/** The workspace filter (organization scope only): the organization's workspaces. */
+/** The organization filter (platform scope only): every organization. */
+export function OrganizationFilter({
+  value,
+  onChange,
+  organizations,
+}: {
+  value: string;
+  onChange: (organizationId: string) => void;
+  organizations: OrganizationsDirectoryEntry[];
+}) {
+  const t = useTranslations('analytics.filters');
+  const options = useMemo(
+    () => organizations.map((o) => ({ id: o.organization_id, label: o.organization_name })),
+    [organizations]
+  );
+  return (
+    <SearchableFilter
+      value={value}
+      onChange={onChange}
+      options={options}
+      icon={Building2}
+      allLabel={t('allOrganizations')}
+      searchPlaceholder={t('searchOrganizations')}
+      clearLabel={t('clearOrganization')}
+    />
+  );
+}
+
+/** The workspace filter (organization and platform scopes): the scope's workspaces, each with
+ *  its organization when `organizations` are given (two may have a workspace of one name). */
 export function WorkspaceFilter({
   value,
   onChange,
   workspaces,
+  organizations,
 }: {
   value: string;
   onChange: (workspaceId: string) => void;
   workspaces: WorkspacesDirectoryEntry[];
+  organizations?: OrganizationsDirectoryEntry[];
 }) {
   const t = useTranslations('analytics.filters');
   const options = useMemo(
-    () => workspaces.map((w) => ({ id: w.workspace_id, label: w.workspace_name })),
-    [workspaces]
+    () => {
+      const names = new Map(organizations?.map((o) => [o.organization_id, o.organization_name]));
+      return workspaces.map((w) => ({
+        id: w.workspace_id,
+        label: w.workspace_name,
+        detail: names.get(w.organization_id ?? ''),
+      }));
+    },
+    [workspaces, organizations]
   );
   return (
     <SearchableFilter

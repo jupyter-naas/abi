@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fakeApi, freshFeatureCache } from '@/lib/feature-list-cache.testkit';
+import { codeRepo } from '@/lib/code-repos.testkit';
+import { fakeApi, freshFeatureCache, signIn } from '@/lib/feature-list-cache.testkit';
+import { clearResources } from '@/lib/resource-cache';
 import { stubMatchMedia } from '@/lib/testing/match-media';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
@@ -20,20 +22,8 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
 
-import type { CodeRepo } from '@/lib/code-repos';
-import { useCodeStore } from '@/stores/code';
+import { useCodeReposStore } from '@/stores/code';
 import { CodeSection } from './code-section';
-
-const repo = (repo_id: string, extra: Partial<CodeRepo> = {}): CodeRepo => ({
-  repo_id,
-  name: repo_id.split('/')[1],
-  default_branch: 'main',
-  description: '',
-  private: true,
-  empty: false,
-  updated_at: null,
-  ...extra,
-});
 
 /** What the API answers for each workspace: its repositories, a refusal, or a read held back. */
 let answers: Record<string, () => Response | Promise<Response>>;
@@ -56,19 +46,19 @@ beforeEach(() => {
   answers = {
     'ws-1': () =>
       Response.json([
-        repo('abi/web'),
-        repo('abi/website', { private: false }),
-        repo('abi/pipelines', { description: 'Nightly billing jobs' }),
+        codeRepo('abi/web'),
+        codeRepo('abi/website', { private: false }),
+        codeRepo('abi/pipelines', { description: 'Nightly billing jobs' }),
       ]),
-    'ws-2': () => Response.json([repo('acme/api')]),
+    'ws-2': () => Response.json([codeRepo('acme/api')]),
   };
   api = fakeApi(({ path, url }) =>
     path === '/api/coding-environments/repos'
-      ? (answers[url.searchParams.get('workspace_id') ?? '']() as Response)
+      ? answers[url.searchParams.get('workspace_id') ?? '']()
       : undefined,
   );
   freshFeatureCache();
-  useCodeStore.setState({ repos: [], reposFor: '', reposLoaded: false, reposError: null, searchQuery: '' });
+  useCodeReposStore.setState(useCodeReposStore.getInitialState());
 });
 afterEach(async () => {
   await mounted?.unmount();
@@ -116,7 +106,7 @@ describe('Code in the sidebar', () => {
 
   it('searches the names and the descriptions, and shows them all once cleared', async () => {
     await open();
-    await mounted!.type(query('input'), ' WEB ');
+    await mounted!.type(query('input'), ' WEB abi ');
     expect(rows()).toEqual(['abi/web', 'abi/website']);
     await mounted!.type(query('input'), 'billing');
     expect(rows()).toEqual(['abi/pipelines']);
@@ -156,18 +146,18 @@ describe('the repositories shared by the sidebar and the page', () => {
   it('never shows another workspace’s, nor keeps its search, even when its answer comes late', async () => {
     let late: (response: Response) => void = () => undefined;
     answers['ws-1'] = () => new Promise<Response>((resolve) => (late = resolve));
-    const { fetchRepos } = useCodeStore.getState();
+    const { fetchRepos } = useCodeReposStore.getState();
     const first = fetchRepos('ws-1');
-    useCodeStore.getState().setSearchQuery('web');
+    useCodeReposStore.getState().setSearchQuery('web');
     await fetchRepos('ws-2');
-    expect(useCodeStore.getState()).toMatchObject({ reposFor: 'ws-2', searchQuery: '' });
-    late(Response.json([repo('abi/web')]));
+    expect(useCodeReposStore.getState()).toMatchObject({ workspaceId: 'ws-2', searchQuery: '' });
+    late(Response.json([codeRepo('abi/web')]));
     await first;
-    expect(useCodeStore.getState().repos.map((r) => r.repo_id)).toEqual(['acme/api']);
+    expect(useCodeReposStore.getState().repos?.map((r) => r.repo_id)).toEqual(['acme/api']);
   });
 
   it('keeps the list shown when a later read fails', async () => {
-    const { fetchRepos } = useCodeStore.getState();
+    const { fetchRepos } = useCodeReposStore.getState();
     const clock = freshFeatureCache();
     await fetchRepos('ws-1');
     clock.advance(10 * 60_000);
@@ -177,9 +167,31 @@ describe('the repositories shared by the sidebar and the page', () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it('reads again when the access changes during the read, rather than showing why it was dropped', async () => {
+    let first: (response: Response) => void = () => undefined;
+    const list = answers['ws-1'];
+    answers['ws-1'] = () => new Promise<Response>((resolve) => (first = resolve));
+    await open();
+    answers['ws-1'] = list;
+    await act(async () => {
+      clearResources();
+      first(Response.json([]));
+    });
+    await mounted!.flush();
+    expect(rows()).toHaveLength(3);
+  });
+
+  it('shows the list of whoever signs in from another tab', async () => {
+    await open();
+    answers['ws-1'] = () => Response.json([codeRepo('abi/theirs')]);
+    await act(async () => signIn('two'));
+    await mounted!.flush();
+    expect(rows()).toEqual(['abi/theirs']);
+  });
+
   it('asks the API once while the list is fresh', async () => {
     await open();
-    await useCodeStore.getState().fetchRepos('ws-1');
+    await useCodeReposStore.getState().fetchRepos('ws-1');
     expect(api.calls).toEqual(['GET /api/coding-environments/repos?workspace_id=ws-1']);
   });
 });

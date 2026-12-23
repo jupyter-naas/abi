@@ -7,7 +7,7 @@ p95 under 300 ms on 1M events across 100 workspaces).
 The database (its name must contain ``bench``: every Nexus table is dropped)
 is emptied and seeded (``events`` 0 measures what is there): 10 organizations of 10 workspaces, 20 members
 per workspace, ``events`` (1,000,000 by default) over the current month, in sessions
-of about 20 events. Each figure of the organization and the workspace scope is then
+of about 20 events. Each figure of the platform, organization and workspace scopes is then
 read ``runs`` times per period; p50 and p95 are printed per figure.
 """
 
@@ -135,6 +135,9 @@ async def seed(engine, events: int, now: datetime) -> None:
 
 
 def _scope(kind: str, org: int) -> AnalyticsScope:
+    if kind == "platform":
+        organizations = [_scope("organization", index) for index in range(ORGS)]
+        return AnalyticsScope.platform(organizations, "Europe/Paris")
     org_id = f"org-{org:02d}"
     if kind == "organization":
         workspaces = tuple(_workspace(org, ws) for ws in range(WORKSPACES_PER_ORG))
@@ -150,7 +153,7 @@ def _scope(kind: str, org: int) -> AnalyticsScope:
 
 async def measure(engine, runs: int, now: datetime) -> None:
     rows = []
-    for kind in ("organization", "workspace"):
+    for kind in ("platform", "organization", "workspace"):
         for period in ("today", "this_week", "this_month"):
             timings: dict[str, list[float]] = {}
             for run in range(runs):

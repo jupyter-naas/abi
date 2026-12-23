@@ -1331,7 +1331,7 @@
         "general": "Général",
         "users": "Utilisateurs",
         "groups": "Groupes",
-        "analytics": "Analyses",
+        "analytics": "Analytique",
         "policies": "Permissions",
         "features": "Fonctionnalités",
         "coreServices": "Services principaux",
@@ -9933,9 +9933,11 @@
         "items": {
           "general": "Général",
           "theme": "Thème",
+          "language": "Langue",
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
+          "analytics": "Analytique",
           "policies": "Permissions",
           "features": "Fonctionnalités",
           "coreServices": "Services principaux",
@@ -10347,6 +10349,10 @@
           "theirPage": "Sa page là-bas"
         }
       },
+      "analytics": {
+        "title": "Analytique",
+        "subtitle": "Comment Nexus est utilisé, dans toutes les organisations"
+      },
       "general": {
         "title": "Général",
         "subtitle": "L’identité que partagent toutes les organisations de cette plateforme : couleurs, nom, logo, page de connexion et adresses",
@@ -10638,6 +10644,88 @@
           "toastArchiveDetail": "Disponible jusqu’à 14:30 (24 h).",
           "toastDownloading": "Téléchargement de reports.zip",
           "withAction": "Avec une action"
+        }
+      },
+      "language": {
+        "title": "Langue",
+        "subtitle": "Tous les textes de Nexus, dans chaque langue. Videz un texte pour revenir à l’original.",
+        "count": "{count, plural, one {# texte} many {# de textes} other {# textes}}",
+        "add": "Ajouter une langue",
+        "searchPlaceholder": "Rechercher un texte ou sa clé",
+        "status": {
+          "original": "Original",
+          "edited": "Modifié",
+          "missing": "Non traduit"
+        },
+        "text": "Texte",
+        "cell": "{language} : {key}",
+        "unsaved": "{count, plural, one {# modification non enregistrée.} many {# de modifications non enregistrées.} other {# modifications non enregistrées.}}",
+        "invalid": "{count, plural, one {# texte à corriger.} many {# de textes à corriger.} other {# textes à corriger.}}",
+        "showChanges": "Les afficher",
+        "showAll": "Tout afficher",
+        "loadFailed": "Impossible de lire les textes.",
+        "saveFailed": "Les textes n’ont pas été enregistrés.",
+        "manage": "Actions sur {name}",
+        "renameTitle": "Renommer {name}",
+        "renameFailed": "La langue n’a pas été renommée.",
+        "removeTitle": "Supprimer {name} ?",
+        "removeDescription": "{count, plural, =0 {Elle n’a pas encore de traduction.} one {Sa traduction est supprimée.} many {Ses # de traductions sont supprimées.} other {Ses # traductions sont supprimées.}} Les personnes qui l’ont choisie verront la langue de leur espace de travail ou de leur organisation, sinon l’anglais.",
+        "removeFailed": "La langue n’a pas été supprimée.",
+        "problems": {
+          "syntax": "Une accolade ou une balise n’est pas fermée, ou une forme manque.",
+          "variable-missing": "Conservez {name}.",
+          "variable-extra": "L’anglais n’a pas de {name}.",
+          "variable-type": "Conservez {name} écrit comme en anglais.",
+          "tag-missing": "Conservez la balise {name}.",
+          "tag-extra": "L’anglais n’a pas de balise {name}.",
+          "options": "{name} doit avoir les formes {forms}."
+        },
+        "dialog": {
+          "title": "Ajouter une langue",
+          "description": "Chacun peut la choisir aussitôt. Ses textes sont d’abord en anglais.",
+          "code": "Code",
+          "codeHint": "Par exemple de, es ou pt-BR",
+          "nameHint": "Dans la langue elle-même : Deutsch, Español",
+          "invalidCode": "Ce n’est pas un code de langue.",
+          "exists": "Nexus a déjà cette langue.",
+          "failed": "La langue n’a pas été ajoutée."
+        },
+        "sections": {
+          "common": "Mots communs",
+          "ui": "Kit de design",
+          "shell": "Navigation",
+          "auth": "Connexion",
+          "account": "Compte",
+          "chat": "Chat",
+          "home": "Accueil",
+          "search": "Recherche",
+          "files": "Fichiers",
+          "documents": "Documents",
+          "sheets": "Feuilles de calcul",
+          "slides": "Présentations",
+          "tasks": "Tâches",
+          "apps": "Applications",
+          "marketplace": "Marketplace",
+          "orchestrations": "Automatisations",
+          "verticals": "Verticales",
+          "help": "Aide",
+          "graph": "Graphe",
+          "ontology": "Ontologie",
+          "maps": "Cartes",
+          "datasets": "Jeux de données",
+          "vectors": "Bases de données vectorielles",
+          "code": "Code",
+          "settings": {
+            "workspace": "Paramètres de l’espace de travail",
+            "organization": "Paramètres de l’organisation",
+            "platform": "Paramètres de la plateforme"
+          },
+          "access": "Accès",
+          "people": "Personnes",
+          "invitations": "Invitations",
+          "activity": "Activité",
+          "analytics": "Analytics",
+          "requests": "Requêtes"
         }
       }
     }
@@ -11198,10 +11286,12 @@
         "platform": {
           "general": "Nom et identité que toutes les organisations partagent",
           "theme": "Chaque composant du kit de design, dans ses états",
+          "language": "Tous les textes de Nexus, dans chaque langue",
           "organizations": "Toutes les organisations de la plateforme",
           "users": "Chaque compte, et ce qu’il détient à chaque niveau",
           "workflows": "Chaque workflow et pipeline des modules, en lecture seule",
           "access-groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
+          "analytics": "Comment la plateforme est utilisée, dans toutes les organisations",
           "access-policies": "Les permissions qui décident qui peut faire quoi, à chaque niveau",
           "access-features": "Les fonctionnalités de Nexus qu’une organisation propose à ses espaces de travail",
           "access-core-services": "Jusqu’où vont les membres d’une organisation avec chaque service du moteur",
@@ -12106,7 +12196,7 @@
     "section": {
       "accessFailed": "L’accès aux statistiques n’a pas pu être lu.",
       "refusedTitle": "Vous ne pouvez pas lire ces statistiques",
-      "refusedDescription": "Votre rôle et vos permissions ne vous permettent pas de lire les statistiques {scope, select, organization {de cette organisation} other {de cet espace de travail}}. Ses propriétaires et administrateurs le peuvent.",
+      "refusedDescription": "{scope, select, platform {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de la plateforme. Les administrateurs de la plateforme le peuvent.} organization {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de cette organisation. Ses propriétaires et administrateurs le peuvent.} other {Votre rôle et vos permissions ne vous permettent pas de lire les statistiques de cet espace de travail. Ses propriétaires et administrateurs le peuvent.}}",
       "includeAdmins": "Inclure les administrateurs",
       "includeAdminsTitle": "Compter aussi les visites des administrateurs de la plateforme (réservé aux administrateurs de la plateforme)",
       "views": "Vues des statistiques"
@@ -12140,6 +12230,9 @@
     "filters": {
       "dialog": "Filtre : {label}",
       "noMatches": "Aucune correspondance.",
+      "allOrganizations": "Toutes les organisations",
+      "searchOrganizations": "Rechercher des organisations…",
+      "clearOrganization": "Effacer le filtre d’organisation",
       "allUsers": "Tous les utilisateurs",
       "searchUsers": "Rechercher par e-mail…",
       "clearUser": "Effacer le filtre d’utilisateur",

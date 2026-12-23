@@ -6,6 +6,7 @@ import {
   firstPlatformSettingsPath,
   holds,
   GENERAL_ITEM,
+  ANALYTICS_ITEM,
   laysOutOwnPanes,
   NEXUS_TABLES_ITEM,
   ORGANIZATIONS_ITEM,
@@ -35,7 +36,7 @@ const IAM_ACTIONS = [
   'iam:ListManifests',
   'iam:Explain',
 ];
-const NEXUS_ACTIONS = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives'];
+const NEXUS_ACTIONS = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives', 'nexus:UpdatePlatformLanguages'];
 const none = (): PlatformActions =>
   Object.fromEntries([...IAM_ACTIONS, ...NEXUS_ACTIONS].map((action) => [action, false]));
 
@@ -67,9 +68,11 @@ describe('platformSettingsGroups', () => {
     expect(items(null)).toEqual([
       ['General', '/settings/general'],
       ['Theme', '/settings/theme'],
+      ['Language', '/settings/language'],
       ['Organizations', '/settings/organizations'],
       ['Users', '/settings/users'],
       ['Groups', '/settings/access/groups'],
+      ['Analytics', '/settings/analytics'],
     ]);
     // Features, Services and Modules open an organization's, picked atop each page.
     expect(items('Access')).toEqual([
@@ -159,7 +162,7 @@ describe('platformSettingsGroups', () => {
     ]);
   });
 
-  it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
+  it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, nexus:UpdatePlatformLanguages for Language, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
     const access: Record<string, string[]> = {
       'access-policies': ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'],
       'access-groups': ['iam:ListGroups'],
@@ -167,7 +170,11 @@ describe('platformSettingsGroups', () => {
       'access-approvals': ['iam:ListManifests'],
       'access-simulator': ['iam:Explain'],
     };
-    const single: Record<string, string> = { drives: 'nexus:ListDrives', models: 'iam:ListPolicies' };
+    const single: Record<string, string> = {
+      drives: 'nexus:ListDrives',
+      language: 'nexus:UpdatePlatformLanguages',
+      models: 'iam:ListPolicies',
+    };
     for (const item of platformSettingsGroups.flatMap((group) => group.items)) {
       const expected =
         item.id === 'users'
@@ -186,8 +193,9 @@ describe('what the caller sees', () => {
   it('shows a platform admin everything, General first', () => {
     // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
     // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
-    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862).
-    expect(ids(platformAdmin)).toHaveLength(50);
+    // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862); 51: Analytics (#2192);
+    // 52: Language (#2193).
+    expect(ids(platformAdmin)).toHaveLength(52);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);
@@ -231,7 +239,7 @@ describe('what the caller sees', () => {
     expect(ids(systemReader)).toEqual(expect.arrayContaining(['system-layers', 'system-diagrams']));
     const groups = visiblePlatformSettingsGroups(systemReader);
     expect(groups.map((group) => group.label)).toEqual(GROUPS);
-    expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations']);
+    expect(groups[0].items.map((item) => item.label)).toEqual(['General', 'Theme', 'Organizations', 'Analytics']);
     expect(groups[1].items.map((item) => item.label)).toEqual(['Features', 'Core Services', 'Modules']);
     expect(groups[2].items.map((item) => item.label)).toEqual([
       'Agents',
@@ -362,6 +370,7 @@ describe('laysOutOwnPanes', () => {
     expect(laysOutOwnPanes(GENERAL_ITEM)).toBe(false);
     expect(laysOutOwnPanes(ORGANIZATIONS_ITEM)).toBe(false);
     expect(laysOutOwnPanes(USERS_ITEM)).toBe(false);
+    expect(laysOutOwnPanes(ANALYTICS_ITEM)).toBe(false);
     for (const item of ACCESS_ITEMS) expect(laysOutOwnPanes(item)).toBe(false);
     expect(laysOutOwnPanes(DRIVES_ITEM)).toBe(false);
   });

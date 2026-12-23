@@ -67,10 +67,12 @@ export const OTHER_ORGANIZATION_DESCRIPTION = dm('other.organization');
 export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, Message> = {
   general: dm('platform.general'),
   theme: dm('platform.theme'),
+  language: dm('platform.language'),
   organizations: dm('platform.organizations'),
   users: dm('platform.users'),
   workflows: dm('platform.workflows'),
   'access-groups': dm('platform.access-groups'),
+  analytics: dm('platform.analytics'),
   'access-policies': dm('platform.access-policies'),
   'access-features': dm('platform.access-features'),
   'access-core-services': dm('platform.access-core-services'),

@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { BarList } from '../bar-list';
 import { Card } from '../card';
 import { EventIcon, formatEventName } from '../event-icon';
-import { formatDateTime, formatDuration, formatRelative, formatTime } from '../format';
+import { formatDateTime, formatDuration, formatRelative, formatTime, workspaceLabel } from '../format';
 import { KpiCard } from '../kpi-card';
 import { scopeHasWorkspaces } from '../scope';
 import { EmptyBlock, LoadingBlock } from '../states';
@@ -151,7 +151,7 @@ export function UserDetailTab({
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-foreground">{formatDateTime(format, s.started_at, timeZone)}</div>
                           <div className="text-xs text-muted-foreground">
-                            {workspaces && `${s.workspace_name ?? '—'} · `}
+                            {workspaces && `${workspaceLabel(s)} · `}
                             {formatDuration(format, s.duration_seconds)} · {t('pageViewsCount', { count: s.page_views })}
                           </div>
                         </div>
