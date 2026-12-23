@@ -127,12 +127,11 @@ export interface SlidesMenuBarProps {
   /** File → Save (git commit under the hood). Omit on index/new pages. */
   onCommit?: () => void;
   commitDisabled?: boolean;
-  /** File → Save to My Files (MinIO copy). Omit when not on an open deck. */
-  onSaveToMyDrive?: () => void;
-  saveToMyDriveDisabled?: boolean;
-  /** File → Export to PDF. Omit when not on an open deck. */
+  /** File → Show exports in Files: the deck's server exports in the workspace drive. */
+  onShowExports?: () => void;
+  /** File → Export to PDF (made on the server). Omit when not on an open deck. */
   onExportPdf?: () => void;
-  /** File → Export to PPTX. Omit when not on an open deck. */
+  /** File → Export to PPTX (native, made on the server). Omit when not on an open deck. */
   onExportPptx?: () => void;
   /** File → Export HTML. Omit when not on an open deck. */
   onExportHtml?: () => void;
@@ -170,8 +169,7 @@ export function SlidesMenuBar({
   newDisabled,
   onCommit,
   commitDisabled,
-  onSaveToMyDrive,
-  saveToMyDriveDisabled,
+  onShowExports,
   onExportPdf,
   onExportPptx,
   onExportHtml,
@@ -215,19 +213,11 @@ export function SlidesMenuBar({
       onSelect: onCommit,
     });
   }
-  if (onSaveToMyDrive) {
-    saveItems.push({
-      id: 'save-to-my-drive',
-      label: tm('saveToMyFiles'),
-      disabled: saveToMyDriveDisabled,
-      onSelect: onSaveToMyDrive,
-    });
-  }
   const exportItems: MenuEntry[] = [];
   if (onExportPdf) {
     exportItems.push({
       id: 'export-pdf',
-      label: tm('printPdf'),
+      label: t('exportPdf'),
       disabled: exportDisabled,
       onSelect: onExportPdf,
     });
@@ -247,6 +237,9 @@ export function SlidesMenuBar({
       disabled: exportDisabled,
       onSelect: onExportHtml,
     });
+  }
+  if (onShowExports) {
+    exportItems.push({ id: 'show-exports', label: t('showExports'), onSelect: onShowExports });
   }
   if (saveItems.length) {
     fileItems.push({ id: 'sep-save', kind: 'separator' }, ...saveItems);

@@ -15,10 +15,7 @@ import {
   SlidesMenuBar,
   type SlidesEditorMode,
 } from '@/components/slides/slides-menu-bar';
-import {
-  SlidesPreviewFrame,
-  type SlidesPreviewFrameHandle,
-} from '@/components/slides/slides-preview-frame';
+import { SlidesPreviewFrame } from '@/components/slides/slides-preview-frame';
 import { downloadOfficeHtml as downloadSlidesHtml, resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import {
   applySlidesTextEdits,
@@ -47,7 +44,13 @@ import {
   useOfficeCreateStore,
 } from '@/components/office/office-create-state';
 import { openSlidesAgentPane, slidesApiErrorMessage } from '@/lib/create-slides-project';
-import { copyDeckToMyDrive } from '@/lib/slides-my-drive';
+import {
+  downloadSlidesExport,
+  exportSlidesDeck,
+  SlidesExportError,
+  slidesExportsFilesHref,
+  type SlidesExportFormat,
+} from '@/lib/slides-exports';
 import { createOfficeSaveQueue, type OfficeSaveQueue } from '@/lib/office-save-queue';
 import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
@@ -125,7 +128,6 @@ export default function SlidesEditorPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [savingToDrive, setSavingToDrive] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<Text | null>(null);
   const [status, setStatus] = useState<Text | null>(null);
@@ -134,7 +136,6 @@ export default function SlidesEditorPage() {
   const [holdPreview, setHoldPreview] = useState(false);
   const [mutating, setMutating] = useState(false);
   const creating = useOfficeCreateStore((s) => s.kind === 'deck');
-  const previewRef = useRef<SlidesPreviewFrameHandle>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [previewHtml, setPreviewHtml] = useState('');
   const dirtyRef = useRef(false);
@@ -393,25 +394,12 @@ export default function SlidesEditorPage() {
     }
   }, []);
 
-  const saveToMyDrive = useCallback(async () => {
-    if (!slug || !html) return;
-    setSavingToDrive(true);
-    setError(null);
-    setStatus(null);
-    try {
-      const { relativePath } = await copyDeckToMyDrive({
-        slug,
-        html,
-        title,
-        workspaceId,
-      });
-      setStatus(msg('documents.office.page.copiedToMyFiles', { path: relativePath }));
-    } catch (e) {
-      setError(officeErrorText(e));
-    } finally {
-      setSavingToDrive(false);
-    }
-  }, [slug, html, title, workspaceId]);
+  // File → Show exports in Files: the deck's exports, kept by the server in the
+  // workspace drive (operations/slides/<deck>/).
+  const showExports = useCallback(() => {
+    if (!workspaceId || !slug) return;
+    router.push(slidesExportsFilesHref(workspaceId, slug));
+  }, [router, workspaceId, slug]);
 
   useEffect(() => {
     saveRef.current = save;
@@ -454,38 +442,31 @@ export default function SlidesEditorPage() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
-  const exportPptx = async () => {
-    // Preview iframe stays mounted (hidden in Code mode) so export stays available.
-    // Export goes through postMessage; sandbox omits allow-same-origin.
-    if (!previewRef.current) {
-      setError(msg('documents.office.export.notReady', { format: 'PPTX' }));
-      return;
-    }
+  // Exports are made on the server from deck.json and kept in the workspace Files
+  // (#2208); the browser downloads what was kept.
+  const exportDeck = async (format: SlidesExportFormat) => {
+    const label = format === 'pptx' ? 'PPTX' : format === 'pdf' ? 'PDF' : 'HTML';
     setExporting(true);
     setError(null);
-    setStatus(null);
+    setStatus(msg('slides.page.exporting', { format: label }));
     try {
-      await previewRef.current.exportPptx();
-      setStatus(msg('documents.office.page.startedFromLive', { format: 'PPTX' }));
+      const stored = await exportSlidesDeck(workspaceId, slug, format);
+      await downloadSlidesExport(workspaceId, slug, stored);
+      const differences = stored.parity && stored.parity.passed === false;
+      setStatus(
+        msg(differences ? 'slides.page.exportedWithDifferences' : 'slides.page.exported', {
+          format: label,
+          version: stored.version,
+        }),
+      );
     } catch (e) {
-      setError(officeExportError(e, 'PPTX'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const exportPdf = async () => {
-    if (!previewRef.current) {
-      setError(msg('documents.office.export.notReady', { format: 'PDF' }));
-      return;
-    }
-    setExporting(true);
-    setError(null);
-    setStatus(null);
-    try {
-      await previewRef.current.exportPdf();
-    } catch (e) {
-      setError(officeExportError(e, 'PDF'));
+      if (format === 'html' && e instanceof SlidesExportError && e.status === 409) {
+        // A deck made before layouts: its HTML as it is, from the browser.
+        await exportLegacyHtml();
+        return;
+      }
+      setStatus(null);
+      setError(officeExportError(e, label));
     } finally {
       setExporting(false);
     }
@@ -564,23 +545,18 @@ export default function SlidesEditorPage() {
     };
   }, [setFilmstrip, setReorderOpenDeck, setSlideCount]);
 
-  const exportHtml = async () => {
+  const exportLegacyHtml = async () => {
     const live = previewHtml || html;
     if (!live) {
       setError(msg('documents.office.page.emptyExport', { noun: 'deck' }));
       return;
     }
-    setExporting(true);
-    setError(null);
-    setStatus(null);
     try {
       const inlined = await resolveSlidesPreviewAssets(live, workspaceId, slug);
       downloadSlidesHtml(`${slug || 'deck'}.html`, inlined);
       setStatus(msg('documents.office.page.downloadedHtml'));
     } catch (e) {
       setError(officeExportError(e, 'HTML'));
-    } finally {
-      setExporting(false);
     }
   };
 
@@ -656,11 +632,10 @@ export default function SlidesEditorPage() {
       newDisabled={creating}
       onCommit={() => void save()}
       commitDisabled={saving || !dirty || loading}
-      onSaveToMyDrive={() => void saveToMyDrive()}
-      saveToMyDriveDisabled={savingToDrive || loading || !html}
-      onExportPdf={() => void exportPdf()}
-      onExportPptx={() => void exportPptx()}
-      onExportHtml={() => void exportHtml()}
+      onShowExports={showExports}
+      onExportPdf={() => void exportDeck('pdf')}
+      onExportPptx={() => void exportDeck('pptx')}
+      onExportHtml={() => void exportDeck('html')}
       exportDisabled={exporting || loading}
       onInsertSlide={insertSelectedSlide}
       insertSlideDisabled={slideActionsDisabled}
@@ -679,7 +654,7 @@ export default function SlidesEditorPage() {
       onRefresh={() => void refresh()}
       refreshDisabled={loading || refreshing}
       trailing={
-        status || dirty || saving || savingToDrive || refreshing ? (
+        status || dirty || saving || exporting || refreshing ? (
           <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
             {status && (
               <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
@@ -687,7 +662,7 @@ export default function SlidesEditorPage() {
               </span>
             )}
             {dirty && <span className="text-xs text-amber-600">{t('unsaved')}</span>}
-            {(saving || savingToDrive || refreshing) && (
+            {(saving || exporting || refreshing) && (
               <Loader2 size={14} className="animate-spin text-muted-foreground" />
             )}
           </div>
@@ -782,7 +757,7 @@ export default function SlidesEditorPage() {
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1">
-        {/* Keep iframe mounted so PPTX export and live preview stay warm. */}
+        {/* Keep the iframe mounted so the live preview stays warm. */}
         <div
           className={cn(
             'absolute inset-0',
@@ -791,7 +766,6 @@ export default function SlidesEditorPage() {
           aria-hidden={mode !== 'preview'}
         >
           <SlidesPreviewFrame
-            ref={previewRef}
             html={previewHtml}
             workspaceId={workspaceId}
             slug={slug}
