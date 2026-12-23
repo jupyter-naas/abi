@@ -38,7 +38,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -175,12 +175,7 @@ export default function OrgUsersPage() {
   >({});
   const [sortKey, setSortKey] = useState<SortKey>('user');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [openFilter, setOpenFilter] = useState<{
-    id: ColumnId;
-    left: number;
-    top: number;
-    right: number;
-  } | null>(null);
+  const [openFilter, setOpenFilter] = useState<({ id: ColumnId } & FilterAnchor) | null>(null);
   const isMobile = useIsMobile();
   const [paneHost, setPaneHost] = useState<HTMLElement | null>(null);
   const [paneWidth, setPaneWidth] = useState(PANE_WIDTH_DEFAULT);
@@ -661,13 +656,7 @@ export default function OrgUsersPage() {
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({
-                                id: column.id,
-                                left: rect.left,
-                                top: rect.bottom + 4,
-                                right: rect.right,
-                              });
+                              setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />

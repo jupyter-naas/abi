@@ -9,7 +9,7 @@
 import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { matchesSearch } from '@/app/settings/lib/search';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
@@ -181,7 +181,7 @@ export function SettingsTableHead<T, C extends string>({
   trailing?: ReactNode;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ id: C; left: number; top: number; right: number } | null>(null);
+  const [open, setOpen] = useState<({ id: C } & FilterAnchor) | null>(null);
   return (
     <thead>
       <tr>
@@ -220,8 +220,7 @@ export function SettingsTableHead<T, C extends string>({
                       setOpen(null);
                       return;
                     }
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
+                    setOpen({ id: column.id, ...filterAnchor(event.currentTarget) });
                   }}
                 >
                   <Filter size={11} />

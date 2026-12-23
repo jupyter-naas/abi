@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -295,7 +295,7 @@ export function PlatformOrganizations({
   const [sortKey, setSortKey] = useState<OrganizationColumnId>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filters, setFilters] = useState<Partial<Record<OrganizationColumnId, ColumnFilterState>>>({});
-  const [openFilter, setOpenFilter] = useState<{ id: OrganizationColumnId; left: number; top: number; right: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: OrganizationColumnId } & FilterAnchor) | null>(
     null
   );
 
@@ -494,8 +494,7 @@ export function PlatformOrganizations({
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
+                              setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />

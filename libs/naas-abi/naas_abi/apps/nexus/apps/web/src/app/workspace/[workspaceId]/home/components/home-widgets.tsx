@@ -78,7 +78,7 @@ interface Press {
 interface Drag {
   id: string;
   /** From the start of the desk's line, in px (see fromLineStart). */
-  left: number;
+  start: number;
   top: number;
   /** Rows the card may move over, and the cells it may not land on (see Press). */
   rows: number;
@@ -317,7 +317,7 @@ export function HomeWidgets({
     setDrag({ id: started.id, ...spot, rows: started.rows, blocked: started.blocked });
   };
 
-  const target = drag ? nearestCell(drag.left, drag.top, pitch) : null;
+  const target = drag ? nearestCell(drag.start, drag.top, pitch) : null;
   const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns, drag.blocked) : false;
 
   const onPointerUp = () => {
@@ -551,7 +551,7 @@ export function HomeWidgets({
                     !dragging && 'transition-[inset-inline-start,top,width,height] duration-150',
                   )}
                   style={{
-                    insetInlineStart: dragging ? drag.left : widget.x * pitch,
+                    insetInlineStart: dragging ? drag.start : widget.x * pitch,
                     top: dragging ? drag.top : widget.y * pitch,
                     width: w * pitch - DESK_GAP,
                     height: h * pitch - DESK_GAP,

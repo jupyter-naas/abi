@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters'
 import type { ExploreAction, ExploreState } from '@/lib/graph-query/explore-state'
 import type { Datatype, FacetBucket, GraphQueryResponse } from '@/lib/graph-query/types'
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover'
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover'
 import { isRtlElement } from '@/i18n/bidi'
 import { dropsAfter } from '../drop-after'
 import { formatCell } from './format'
@@ -45,7 +45,7 @@ export function ResultsTable({
 }: ResultsTableProps) {
   const t = useTranslations('graph.explore.resultsTable')
   const tc = useTranslations('common')
-  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; right: number; top: number } | null>(null)
+  const [openFilter, setOpenFilter] = useState<({ id: string } & FilterAnchor) | null>(null)
   // Right-click context menu. `cell` (when set) offers "filter by this value"; `uri` (the row
   // grain IRI, when set) offers the row actions. Either may be present independently.
   const [menu, setMenu] = useState<{
@@ -199,8 +199,7 @@ export function ResultsTable({
                             setOpenFilter(null)
                             return
                           }
-                          const r = e.currentTarget.getBoundingClientRect()
-                          setOpenFilter({ id: col.id, left: r.left, right: r.right, top: r.bottom + 4 })
+                          setOpenFilter({ id: col.id, ...filterAnchor(e.currentTarget) })
                         }}
                         className={cn(
                           'flex shrink-0 items-center border-s border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
@@ -219,7 +218,7 @@ export function ResultsTable({
                         label={col.label || col.id}
                         datatype={(col.datatype as Datatype) ?? 'string'}
                         facetable={facetableById[col.id] ?? false}
-                        anchor={{ left: openFilter.left, top: openFilter.top, right: openFilter.right }}
+                        anchor={openFilter}
                         state={filterState}
                         onChange={(next) => setFilter(col.id, next)}
                         onClear={() => dispatch({ type: 'clearFilter', columnId: col.id })}

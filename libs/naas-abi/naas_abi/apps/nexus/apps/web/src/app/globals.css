@@ -629,17 +629,16 @@ aside.glass :focus-visible {
   );
 }
 
+/* Text in its own direction (dir="auto" or "ltr") lined up with its container, not with its own start:
+   clipped, it shows its beginning (#2241). Chrome and Safari know only the prefixed value. */
+.own-direction {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 /* Border with workspace accent color */
 .border-workspace-accent {
   border-color: var(--workspace-accent, hsl(var(--primary)));
-}
-
-/* Side borders with workspace accent (e.g. the drag-drop column insert indicator). */
-.border-l-workspace-accent {
-  border-left-color: var(--workspace-accent, hsl(var(--primary)));
-}
-.border-r-workspace-accent {
-  border-right-color: var(--workspace-accent, hsl(var(--primary)));
 }
 
 /* Hover variants */
@@ -810,7 +809,7 @@ aside.glass :focus-visible {
 
 .chat-message-body .chat-table-scroll th,
 .chat-message-body .chat-table-scroll td {
-  @apply px-3 py-2 text-left align-top;
+  @apply px-3 py-2 text-start align-top;
   overflow-wrap: break-word;
   word-break: normal;
 }
@@ -947,8 +946,7 @@ aside.glass :focus-visible {
 }
 /* Search and Maps lists share the home row's side edges (8px margin + 8px padding). */
 .shell-sidebar-home-gutter {
-  margin-left: var(--space-2);
-  margin-right: var(--space-2);
+  margin-inline: var(--space-2);
 }
 
 .shell-sidebar-section-label {

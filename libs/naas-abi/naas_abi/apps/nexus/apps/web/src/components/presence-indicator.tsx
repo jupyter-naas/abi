@@ -40,11 +40,11 @@ export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicator
         {t('online', { count: onlineUsers.length })}
       </span>
       
-      <div className="flex -space-x-2 ml-2">
+      <div className="flex ms-2">
         {onlineUsers.slice(0, 5).map((user) => (
           <div
             key={user.id}
-            className="flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-xs font-medium border-2 border-background"
+            className="-ms-2 first:ms-0 flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-xs font-medium border-2 border-background"
             title={user.name}
           >
             {user.name.split(' ').map(n => n[0]).join('').toUpperCase()}

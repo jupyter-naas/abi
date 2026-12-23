@@ -24,7 +24,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { Ltr } from '@/components/ui/ltr';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { matchesSearch } from '@/app/settings/lib/search';
@@ -162,7 +162,7 @@ export default function OrganizationWorkspacesPage() {
   const [columnFilters, setColumnFilters] = useState<Partial<Record<ColumnId, ColumnFilterState>>>(
     {}
   );
-  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number; right: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: ColumnId } & FilterAnchor) | null>(
     null
   );
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -542,13 +542,7 @@ export default function OrganizationWorkspacesPage() {
                                   setOpenFilter(null);
                                   return;
                                 }
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                setOpenFilter({
-                                  id: column.id,
-                                  left: rect.left,
-                                  top: rect.bottom + 4,
-                                  right: rect.right,
-                                });
+                                setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                               }}
                             >
                               <Filter size={11} />

@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import { PendingInvitations } from '@/components/invitations/pending-invitations';
 import { AddPeopleDialog } from '@/components/people/add-people-dialog';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { TablePager, usePagedRows } from '@/components/settings/users-table/table-pager';
@@ -109,7 +109,7 @@ function Members() {
   const [filters, setFilters] = useState<Partial<Record<MemberColumnId, ColumnFilterState>>>({});
   const [sortKey, setSortKey] = useState<MemberColumnId>('member');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [openFilter, setOpenFilter] = useState<{ id: MemberColumnId; left: number; top: number; right: number } | null>(null);
+  const [openFilter, setOpenFilter] = useState<({ id: MemberColumnId } & FilterAnchor) | null>(null);
   const { confirm: confirmRemove, dialog: confirmDialog } = useConfirm();
 
   const self = members.find((m) => m.user_id === authUser?.id);
@@ -364,8 +364,7 @@ function Members() {
                               setOpenFilter(null);
                               return;
                             }
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4, right: rect.right });
+                            setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                           }}
                         >
                           <Filter size={11} />

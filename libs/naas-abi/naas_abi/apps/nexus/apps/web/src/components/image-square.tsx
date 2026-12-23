@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import * as Dialog from '@radix-ui/react-dialog';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Check, Link2, Loader2, Search, Upload, X } from 'lucide-react';
+import { isRtlElement } from '@/i18n/bidi';
 import { browserInstanceImageSrc } from '@/lib/instance-image';
 import { isImageHref, isMaterialIconValue, materialIconName, normalizeImageHref } from '@/lib/image-square';
 import { cachedIconPaths, iconLabel, ICON_PREFIX, loadIconCatalog, loadIconPaths, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
@@ -141,7 +142,7 @@ function ImageSquarePicker({
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [query, catalog, tab]);
   useLayoutEffect(() => {
     if (!open) return;
-    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight })); };
+    const update = () => { if (trigger.current) setPosition(pickerPosition(trigger.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, isRtlElement(trigger.current))); };
     update(); window.addEventListener('resize', update); window.addEventListener('scroll', update, true);
     return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
   }, [open]);

@@ -4,7 +4,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, ChevronUp, Filter as FilterIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -178,7 +178,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
 }) {
   const tc = useTranslations('common');
-  const [open, setOpen] = useState<{ left: number; top: number; right: number } | null>(null);
+  const [open, setOpen] = useState<FilterAnchor | null>(null);
   const loadFacets = useCallback(
     async (_column: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
@@ -231,8 +231,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
               setOpen(null);
               return;
             }
-            const rect = event.currentTarget.getBoundingClientRect();
-            setOpen({ left: rect.left, top: rect.bottom + 4, right: rect.right });
+            setOpen(filterAnchor(event.currentTarget));
           }}
         >
           <FilterIcon size={11} />
