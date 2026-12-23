@@ -14,7 +14,15 @@ import { firstWorkspace } from './sign-in';
  *   pnpm test:rtl                      # after the change: fails on a screen that moved, with its diff
  */
 
-type Route = { name: string; path: (workspace: string) => string; desktopOnly?: boolean };
+type Route = {
+  name: string;
+  path: (workspace: string, organization: string) => string;
+  desktopOnly?: boolean;
+  /** What to do on the page before the capture (open a menu, a popover). */
+  act?: (page: Page) => Promise<void>;
+};
+
+const openFirstColumnFilter = (page: Page) => page.locator('[data-filter-trigger]').first().click();
 
 const ROUTES: Route[] = [
   { name: 'theme', path: () => '/settings/theme', desktopOnly: true },
@@ -23,15 +31,25 @@ const ROUTES: Route[] = [
   { name: 'files', path: (w) => `/workspace/${w}/files` },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+  // S7: Settings, Access and People (#2248).
+  { name: 'platform-general', path: () => '/settings/general', desktopOnly: true },
+  { name: 'platform-users', path: () => '/settings/users' },
+  { name: 'platform-users-filter', path: () => '/settings/users', desktopOnly: true, act: openFirstColumnFilter },
+  { name: 'platform-language', path: () => '/settings/language', desktopOnly: true },
+  { name: 'org-users', path: (_w, o) => `/organizations/${o}/settings/users`, desktopOnly: true },
+  { name: 'policy-editor', path: () => '/settings/access/policies/builtin.admin', desktopOnly: true },
 ];
 
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
 
 let workspace: string | undefined;
+let organization: string | undefined;
 
 test.beforeAll(async ({ playwright }, testInfo) => {
   const { id, api } = await firstWorkspace(playwright.request, testInfo);
   workspace = id;
+  const organizations = await api.get('/api/organizations');
+  organization = organizations.ok() ? ((await organizations.json()) as { id: string }[])[0]?.id : undefined;
   await api.dispose();
 });
 
@@ -68,10 +86,15 @@ for (const route of ROUTES) {
   test(route.name, async ({ page }, testInfo) => {
     test.skip(!!route.desktopOnly && testInfo.project.name.endsWith('phone'), 'a desktop-only screen');
     const language = testInfo.project.metadata.language as string;
-    await page.goto(route.path(workspace!), { waitUntil: 'domcontentloaded' });
+    test.skip(route.path.length > 1 && !organization, 'no organization');
+    await page.goto(route.path(workspace!, organization ?? ''), { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
     await expect(page.locator('main, header').first()).toBeVisible();
     await settle(page);
+    if (route.act) {
+      await route.act(page);
+      await settle(page);
+    }
     expect(await page.evaluate(() => document.documentElement.dir), '<html dir>').toBe(localeDirection(language));
     await expect(page).toHaveScreenshot(`${route.name}.png`);
   });
