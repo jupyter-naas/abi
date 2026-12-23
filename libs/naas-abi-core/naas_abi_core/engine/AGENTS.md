@@ -150,8 +150,8 @@ audiences, lifetimes, rotation and revocation are in
 [`services/iam/AGENTS.md`](../services/iam/AGENTS.md), "Tokens".
 
 - **Verification.** `TokenVerifier.verify(token, at=)` checks the ES256 signature
-  against the JWKS (`JWKSVerifier` caches it five minutes, refetches on an unknown `kid`
-  at most every 30 seconds, keeps known keys 15 minutes past their cache when the JWKS
+  against the JWKS (`JWKSVerifier` caches it five minutes, refetches it at once on an
+  unknown `kid` unless a fetch of the last 30 seconds already missed one, keeps known keys 15 minutes past their cache when the JWKS
   cannot be read, backs off five seconds between attempts and fetches outside its lock),
   `iss`, `aud`, `exp`/`nbf` with 30 seconds of skew, and `exp - iat <= 600`. A retired
   key verifies a token stored before its retirement (`at=`), never one presented later.
@@ -251,8 +251,9 @@ login, and `auth`, the callout responder's. There is no shared `abi` or `module`
   module's host runs the handler and its steps' functions under it once discovery allowed the
   trigger and named that user, and renews it through its key, up to 8 hours after the trigger; the
   run's journal, results and child runs stay the module's own. An engine module's job has no module
-  account: its authorizer runs it as `job/<module_id>` for the user from the host token, in
-  process (its calls over NATS carry the engine's delegation for the user, so there they are
+  account: its authorizer runs it as `job/<module_id>` (holding `builtin.job`; the serving
+  engine retires the account of a module it no longer loads, `retire_job_accounts`) for the
+  user from the host token, in process (its calls over NATS carry the engine's delegation for the user, so there they are
   bounded by the engine and the user). A
   module's own trigger, a schedule or an event runs as the module alone: a module never hands a user
   to another, as with agents. An engine module's job is triggered by the engine, or by `api` (for

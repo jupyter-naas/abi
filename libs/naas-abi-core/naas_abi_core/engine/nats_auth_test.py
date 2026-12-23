@@ -599,3 +599,93 @@ def test_a_delegation_keeps_the_scope_of_the_credential_the_call_runs_under():
     assert source.token_for(_user()) == "t2"
     assert source.token_for(_user(), None, other) == "t3"
     assert seen == [read, None, other]
+
+
+def test_a_new_kid_refetches_at_once_when_no_fetch_missed_lately(key):
+    """A key that signs at once (first boot, a lost private half) is read at
+    its first token, not after the 30 s that follow the last fetch (#2058).
+    Only a fetch that missed a kid holds the next one back."""
+    later = SigningKey.generate()
+    published = [key]
+    fetches = []
+    now = [1000.0]
+
+    def fetch():
+        fetches.append(now[0])
+        return {"issuer": ISSUER, "keys": [k.public_jwk() for k in published]}
+
+    verifier = JWKSVerifier(fetch, clock=lambda: now[0])
+    stamp = int(time.time())
+    assert verifier.verify(sign_token(key, claims())).subject
+    published.append(later)
+    now[0] += 5
+    token = sign_token(later, claims(issued_at=stamp, expires_at=stamp + 600))
+    assert verifier.verify(token).subject
+    # Unknown kids (forged, another install's) refetch once, then wait 30 s.
+    stranger = SigningKey.generate()
+    forged = sign_token(stranger, claims(issued_at=stamp, expires_at=stamp + 600))
+    now[0] += 1
+    with pytest.raises(InvalidServiceTokenError, match="unknown signing key"):
+        verifier.verify(forged)
+    now[0] += 10
+    with pytest.raises(InvalidServiceTokenError, match="unknown signing key"):
+        verifier.verify(sign_token(SigningKey.generate(), claims()))
+    assert fetches == [1000.0, 1005.0, 1006.0]
+
+
+def test_a_verifier_meeting_a_new_kid_waits_for_the_fetch_under_way(key):
+    """Tokens of a new key arriving together all verify: the ones that come
+    while the fetch is under way wait for it instead of being refused."""
+    later = SigningKey.generate()
+    published = [key]
+    fetching, release = threading.Event(), threading.Event()
+    calls = []
+
+    def fetch():
+        calls.append(len(published))
+        if len(calls) > 1:
+            fetching.set()
+            release.wait(5)
+        return {"issuer": ISSUER, "keys": [k.public_jwk() for k in published]}
+
+    class Watched:
+        """The fetch lock, telling when a second verifier asks for it."""
+
+        def __init__(self) -> None:
+            self.lock, self.asks, self.second = threading.Lock(), 0, threading.Event()
+
+        def acquire(self, blocking: bool = True) -> bool:
+            self.asks += 1
+            if self.asks == 3:  # the initial load, the first new kid, then this
+                self.second.set()
+            return self.lock.acquire(blocking)
+
+        def release(self) -> None:
+            self.lock.release()
+
+    verifier = JWKSVerifier(fetch, clock=lambda: 1000.0)
+    verifier.verify(sign_token(key, claims()))
+    watched = Watched()
+    watched.asks = 1
+    verifier._fetching = watched  # type: ignore[assignment]
+    published.append(later)
+    token = sign_token(later, claims())
+    results: list[object] = []
+
+    def check() -> None:
+        try:
+            results.append(verifier.verify(token).subject)
+        except InvalidServiceTokenError as exc:
+            results.append(exc)
+
+    first = threading.Thread(target=check)
+    first.start()
+    assert fetching.wait(5)
+    second = threading.Thread(target=check)
+    second.start()
+    assert watched.second.wait(5)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert results == [claims().subject] * 2
+    assert len(calls) == 2

@@ -31,7 +31,9 @@ from rdflib.query import ResultRow
 
 # Bump when the schema of what the pipeline writes changes (so old signatures
 # from older code versions trigger a rebuild even if inputs look identical).
-_SIGNATURE_VERSION = "1"
+# 2: workspace ontologies are not knowledge graphs (#2199): one rebuild takes back
+#    what earlier ones registered for them.
+_SIGNATURE_VERSION = "2"
 
 _CCO = Namespace("https://www.commoncoreontologies.org/")
 _CCO_ORGANIZATION = _CCO["ont00001180"]
@@ -282,6 +284,58 @@ class NexusPlatformPipeline(Pipeline):
     def list_nexus_graphs(self) -> list[dict]:
         return self._query_nexus_instances(URIRef(KnowledgeGraph._class_uri))
 
+    @staticmethod
+    def _graph_label(uri: URIRef) -> str:
+        """The label a named graph gets in the catalog, from its IRI."""
+        return " ".join(
+            word.capitalize()
+            for word in uri.split("/")[-1].split("#")[-1].replace("_", " ").split()
+        )
+
+    def _workspace_ontologies(self) -> set[URIRef]:
+        """The ontologies of workspaces (``nexus:Ontology``, #1718, #2199): each is a
+        named graph at its IRI, an ontology and not a knowledge graph."""
+        query = f"""SELECT ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
+            ?o a <{self.__nexus_namespace}Ontology> }} }}"""
+        return {
+            row[0]
+            for row in self.__triple_store.query(query)
+            if isinstance(row[0], URIRef)  # type: ignore[index]
+        }
+
+    def _untangle_workspace_ontologies(self) -> None:
+        """Take back what an earlier rebuild wrote when it took a workspace ontology's
+        graph for a knowledge graph: its types, its role and the label made from its IRI
+        (kept when it is the ontology's only label). A graph a workspace owns
+        (``graphWorkspaceId``) is a durable record, left as it is. A one-time repair of
+        the data written before #2199 (signature version 2): in one query, and a no-op
+        once nothing is left to repair."""
+        knowledge_graph = URIRef(KnowledgeGraph._class_uri)
+        role = URIRef(f"{self.__nexus_namespace}hasKnowledgeGraphRole")
+        owner = URIRef(f"{self.__nexus_namespace}graphWorkspaceId")
+        rows = self.__triple_store.query(
+            f"""SELECT ?o ?p ?v WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
+                ?o a <{self.__nexus_namespace}Ontology>, <{knowledge_graph}> ; ?p ?v }} }}"""
+        )
+        records: dict[URIRef, set[tuple]] = {}
+        for row in rows:
+            records.setdefault(row[0], set()).add((row[1], row[2]))  # type: ignore[index]
+        stale = Graph()
+        for ontology, pairs in records.items():
+            if any(predicate == owner for predicate, _ in pairs):
+                continue
+            stale.add((ontology, RDF.type, knowledge_graph))
+            stale.add((ontology, RDF.type, OWL.NamedIndividual))
+            for predicate, value in pairs:
+                if predicate == role:
+                    stale.add((ontology, predicate, value))
+            labels = [value for predicate, value in pairs if predicate == RDFS.label]
+            made = Literal(self._graph_label(ontology))
+            if made in labels and len(labels) > 1:
+                stale.add((ontology, RDFS.label, made))
+        if len(stale):
+            self.__triple_store.remove(stale, graph_name=self.__nexus_graph_uri)
+
     def create_graph_to_nexus_graph(
         self,
         uri: URIRef,
@@ -294,14 +348,9 @@ class NexusPlatformPipeline(Pipeline):
         else:
             knowledge_graph_role = unknown_role or KnowledgeGraphRole(label="unknown")
 
-        label = " ".join(
-            word.capitalize()
-            for word in uri.split("/")[-1].split("#")[-1].replace("_", " ").split()
-        )
-
         knowledge_graph = KnowledgeGraph(
             _uri=uri,
-            label=label,
+            label=self._graph_label(uri),
             has_knowledge_graph_role=[knowledge_graph_role],
         )
         return knowledge_graph, knowledge_graph_role
@@ -324,7 +373,11 @@ class NexusPlatformPipeline(Pipeline):
         # Ensure the Nexus graph itself is always considered for registration.
         graph_uris = {URIRef(uri) for uri in self.__triple_store.list_graphs()}
         graph_uris.add(self.__nexus_graph_uri)
-        for graph_uri in graph_uris:
+        # A workspace's ontology is a named graph too, but not a knowledge graph: its
+        # entry is the ontology registry's (#1718, #2199).
+        ontologies = self._workspace_ontologies()
+        self._untangle_workspace_ontologies()
+        for graph_uri in graph_uris - ontologies:
             if str(graph_uri) not in nexus_graph_uris:
                 logger.debug(f"🟢 Graph {graph_uri!s} added to nexus graph")
                 knowledge_graph, _ = self.create_graph_to_nexus_graph(
@@ -726,15 +779,19 @@ class NexusPlatformPipeline(Pipeline):
     def _remove_generated_catalog(self) -> None:
         """Rebuild agents without deleting server-owned graph metadata.
 
-        Workspace graph ownership, labels and roles are durable records. A
-        module/agent signature change must not revoke graph access on restart.
-        Remove only the other catalog triples, leaving durable records in place
-        throughout the rebuild, including if a later initialization fails.
+        Workspace graph ownership, labels and roles are durable records, and so
+        are the ontologies of workspaces (``nexus:Ontology``, the registry of the
+        ontologies made or imported in them: #1718, #2199). A module/agent
+        signature change, or a new named graph, must not revoke graph access nor
+        drop an ontology from its catalog on restart. Remove only the other
+        catalog triples, leaving durable records in place throughout the
+        rebuild, including if a later initialization fails.
         """
         obsolete = Graph()
         query = f"""SELECT ?s ?p ?o WHERE {{ GRAPH <{self.__nexus_graph_uri}> {{
             ?s ?p ?o.
             FILTER NOT EXISTS {{ ?s a <{KnowledgeGraph._class_uri}> }}
+            FILTER NOT EXISTS {{ ?s a <{self.__nexus_namespace}Ontology> }}
             FILTER NOT EXISTS {{ ?s <{self.__nexus_namespace}graphWorkspaceId> ?workspace }}
             FILTER NOT EXISTS {{
                 ?graph a <{KnowledgeGraph._class_uri}>;

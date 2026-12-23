@@ -9,6 +9,7 @@ import pytest
 from naas_abi_core.services.triple_store.adaptors.secondary.Oxigraph import Oxigraph
 from naas_abi_core.services.triple_store.tests.triple_store__secondary_adapter__generic_test import (
     ConfinedQueryContract,
+    FaithfulWriteContract,
     GenericTripleStoreSecondaryAdapterTest,
 )
 
@@ -46,7 +47,9 @@ def endpoint(tmp_path_factory):
     thread.join(timeout=5)
 
 
-class TestOxigraphHTTP(GenericTripleStoreSecondaryAdapterTest, ConfinedQueryContract):
+class TestOxigraphHTTP(
+    GenericTripleStoreSecondaryAdapterTest, ConfinedQueryContract, FaithfulWriteContract
+):
     @pytest.fixture
     def adapter(self, endpoint):
         return Oxigraph(endpoint, token=TOKEN)
@@ -131,7 +134,9 @@ def test_the_dev_server_streams_results_instead_of_buffering_them(endpoint):
     assert bad.status_code == 400  # still a status, not a broken stream
 
 
-def test_the_factory_reaches_the_dev_server_with_its_token(endpoint, tmp_path, monkeypatch):
+def test_the_factory_reaches_the_dev_server_with_its_token(
+    endpoint, tmp_path, monkeypatch
+):
     """A script in an ``abi dev`` project: the factory resolves the server from the
     project's instance file, and the adapter presents that server's token."""
     import json

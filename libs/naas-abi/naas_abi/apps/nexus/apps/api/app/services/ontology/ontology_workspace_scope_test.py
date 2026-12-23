@@ -82,8 +82,11 @@ READS = [
 WRITES = [
     ("POST", "/entity", {"name": "E"}),
     ("POST", "/relationship", {"name": "R"}),
-    ("DELETE", "/entity-1", None),
-    ("POST", "/import", {"content": "x", "filename": "x.ttl"}),
+    ("PATCH", "/terms", {"ontology": "x", "iri": "urn:c", "label": "L"}),
+    ("DELETE", "/terms?ontology=x&iri=urn:c", None),
+    ("PATCH", "/ontologies?ontology=x", {"label": "L"}),
+    ("DELETE", "/ontologies?ontology=x", None),
+    ("POST", "/import", None),
     (
         "PUT",
         "/icons",
@@ -723,7 +726,10 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
     service = SimpleNamespace(
         editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
         add_class=AsyncMock(return_value=item),
-        delete_item=AsyncMock(return_value=None),
+        delete_term=AsyncMock(return_value=[]),
+        list_ontology_files=AsyncMock(
+            return_value=[SimpleNamespace(path="https://example.org/Sales")]
+        ),
     )
 
     async def run() -> None:
@@ -733,7 +739,13 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
             ontology_service=service,
             catalog_refs=[],
         )
-        await http.delete_item("abi:Invoice", workspace_id="ws-1", ontology_service=service)
+        await http.delete_term(
+            ontology="https://example.org/Sales",
+            iri="abi:Invoice",
+            workspace_id="ws-1",
+            ontology_service=service,
+            catalog_refs=[],
+        )
 
     asyncio.run(run())
     assert [
