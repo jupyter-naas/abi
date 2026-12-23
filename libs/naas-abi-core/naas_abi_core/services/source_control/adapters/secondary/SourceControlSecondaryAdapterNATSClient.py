@@ -45,6 +45,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -451,6 +452,7 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         request = source_control_pb2.UpsertFilesRequest(
             context=self._context(),
@@ -463,12 +465,20 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
             request.author_name = author_name
         if author_email is not None:
             request.author_email = author_email
+        if expected_head is not None:
+            request.expected_head = expected_head
         response = self._call(
             f"{SUBJECT_PREFIX}.upsert_files",
             request,
             source_control_pb2.UpsertFilesResponse,
         )
         if response.HasField("error"):
+            if response.error.code == "HEAD_MOVED":
+                detail = response.error_detail
+                raise HeadMovedError(
+                    response.error.message,
+                    head=detail.head if detail.HasField("head") else None,
+                )
             _raise_for_error(response.error)
         return _pb_to_commit(response.commit)
 

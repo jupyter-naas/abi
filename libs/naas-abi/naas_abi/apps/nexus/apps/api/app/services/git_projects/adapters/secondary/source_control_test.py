@@ -10,6 +10,7 @@ from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.s
 )
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
     ProjectAuthor,
+    ProjectConflictError,
     ProjectExistsError,
     ProjectNotFoundError,
 )
@@ -145,3 +146,28 @@ def test_what_was_published_is_read_from_the_default_branch_only(repo) -> None:
         "things/one/parts/one.md": b"one\n"
     }
     assert repo.read_published([]) == {}
+
+
+def test_a_commit_on_a_base_lands_only_while_the_branch_is_there(repo) -> None:
+    key = Key("one")
+    base = _seed(repo, key)
+
+    def write(text: bytes, on: str) -> str:
+        return repo.commit(
+            key,
+            writes={"doc.json": text},
+            deletes=[],
+            meta=None,
+            message="feat: edit",
+            author=ALICE,
+            base=on,
+        )
+
+    first = write(b"first\n", base)
+    with pytest.raises(ProjectConflictError) as refused:
+        write(b"second\n", base)
+
+    assert (refused.value.base, refused.value.current) == (base, first)
+    assert repo.head(key) == first
+    assert repo.read_file(key, "doc.json") == b"first\n"
+    assert write(b"third\n", first) == repo.head(key)

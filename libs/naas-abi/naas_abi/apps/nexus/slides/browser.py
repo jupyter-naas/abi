@@ -8,10 +8,16 @@ either, ``BrowserUnavailable`` is raised: the tests skip, unless
 
 Every page is **sealed**, since a deck is written by people and agents:
 
-- the browser runs with Chromium's sandbox (``SLIDES_CHROMIUM_SANDBOX``; on by default,
-  off only when the process runs as root, where Chromium cannot sandbox), none of the
-  process's environment but what it needs to run (``browser_env``), and a proxy that
-  answers nothing, so no request reaches a network even past the routing;
+- the browser runs with Chromium's sandbox, none of the process's environment but what
+  it needs to run (``browser_env``), and a proxy that answers nothing, so no request
+  reaches a network even past the routing. Chromium cannot sandbox as root: a process
+  running as root (the Nexus API's image) starts it as the unprivileged user
+  ``chromium`` instead, through the image's ``slides-chromium`` (``browser_user``,
+  ``launch_options``), or not at all; in its sandbox when the container allows user
+  namespaces, else without, logged. A root process without that user (a developer's
+  container) runs it as root without the sandbox, logged; any other that cannot
+  sandbox refuses to launch. ``SLIDES_CHROMIUM_SANDBOX=0`` turns the sandbox off,
+  for development only;
 - its context runs no script of the page (``java_script_enabled=False``: Playwright's
   own evaluation still works), no service worker, no download;
 - every request is aborted but the document itself (``DECK_URL``, a name that never
@@ -28,14 +34,23 @@ whether its text grows down, up (a box anchored at the bottom) or sideways.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import shutil
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 CHROMIUM_ENV = "SLIDES_CHROMIUM"
 REQUIRE_ENV = "SLIDES_REQUIRE_CHROMIUM"
 SANDBOX_ENV = "SLIDES_CHROMIUM_SANDBOX"
+# A process running as root starts Chromium as this user, through this script
+# (docker/images/slides-chromium), which runs the browser named by TARGET_ENV, else
+# the image's headless shell.
+BROWSER_USER = "chromium"
+AS_USER = "/usr/local/bin/slides-chromium"
+TARGET_ENV = "SLIDES_CHROMIUM_TARGET"
 _CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 
 # The document's own address: ``.invalid`` never resolves (RFC 6761), and the route
@@ -103,23 +118,66 @@ def browser_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return {key: env[key] for key in ENV_KEYS if env.get(key)}
 
 
+def _euid() -> int | None:
+    geteuid = getattr(os, "geteuid", None)
+    return None if geteuid is None else geteuid()
+
+
+def _user_exists(name: str) -> bool:
+    try:
+        import pwd
+    except ImportError:  # not a POSIX system
+        return False
+    try:
+        pwd.getpwnam(name)
+    except KeyError:
+        return False
+    return True
+
+
+def browser_user() -> str | None:
+    """The user Chromium runs as instead of the process: ``BROWSER_USER`` when the
+    process is root and that user exists (the Nexus API's image), else None."""
+    if _euid() == 0 and _user_exists(BROWSER_USER):
+        return BROWSER_USER
+    return None
+
+
 def sandboxed(env: Mapping[str, str] | None = None) -> bool:
     """Whether Chromium runs in its sandbox: ``SLIDES_CHROMIUM_SANDBOX`` (0 or 1) when
-    set, else unless the process is root, where Chromium refuses to sandbox."""
+    set, else unless the process is root with no ``BROWSER_USER`` to run it as
+    (Chromium refuses to sandbox as root)."""
     env = os.environ if env is None else env
     value = env.get(SANDBOX_ENV, "").strip().lower()
     if value:
         return value not in ("0", "false", "no", "off")
-    geteuid = getattr(os, "geteuid", None)
-    return geteuid is None or geteuid() != 0
+    return _euid() != 0 or browser_user() is not None
+
+
+NO_AS_USER = (
+    "Chromium would run as the user {user} (this process is root, where it cannot"
+    " sandbox), but {script} is missing or not executable: it is never started as"
+    " root instead. Build the image from docker/images/Dockerfile, which installs it."
+)
 
 
 def launch_options() -> dict[str, Any]:
-    """``playwright.chromium.launch`` keyword arguments of a sealed browser."""
+    """``playwright.chromium.launch`` keyword arguments of a sealed browser. As root,
+    the executable is ``AS_USER``, which starts the browser as ``browser_user()``
+    (``BrowserUnavailable`` when it is missing)."""
+    executable = chromium_executable()
+    env = browser_env()
+    user = browser_user()
+    if user is not None:
+        if not os.access(AS_USER, os.X_OK):
+            raise BrowserUnavailable(NO_AS_USER.format(user=user, script=AS_USER))
+        if executable:
+            env[TARGET_ENV] = executable
+        executable = AS_USER
     return {
-        "executable_path": chromium_executable(),
+        "executable_path": executable,
         "chromium_sandbox": sandboxed(),
-        "env": browser_env(),
+        "env": env,
         "proxy": dict(DEAD_PROXY),
         "args": list(_ARGS),
     }
@@ -131,25 +189,69 @@ NO_SANDBOX = (
     " allow unprivileged user namespaces, or run it without the sandbox"
     f" ({SANDBOX_ENV}=0)"
 )
+AS_USER_FAILED = (
+    "Chromium did not start as the user {user} ({reason}). It is never started as"
+    " root instead: check that the image has the user and its slides-chromium"
+    " (docker/images/Dockerfile)."
+)
+AS_USER_UNSANDBOXED = (
+    "Slides render check: Chromium runs as the user %s, but without its sandbox (%s):"
+    " this container forbids the user namespaces it needs, as Docker's default"
+    " seccomp profile does. Allow them for the API's container to sandbox it; pages"
+    " stay sealed."
+)
+# What a failed launch's log says that matters: slides-chromium's refusal, setpriv's,
+# Chromium's own fatal error.
+_SAID = ("slides-chromium:", "setpriv:", "FATAL:", "Failed to move to new namespace")
+
+
+def _reason(error: Exception) -> str:
+    """The first line of a launch error, and what the browser's log said that
+    matters (``_SAID``)."""
+    lines = str(error).splitlines()
+    said: list[str] = []
+    for line in lines:
+        for marker in _SAID:
+            if marker in line:
+                text = line[line.index(marker) :].strip()
+                if text not in said:
+                    said.append(text)
+                break
+    return "; ".join([lines[0] if lines else type(error).__name__, *said])
 
 
 def launch(playwright: Any) -> Any:
-    """A sealed headless Chromium, or ``BrowserUnavailable``. When it cannot start in
-    its sandbox, it is never started without: the error says so."""
+    """A sealed headless Chromium, or ``BrowserUnavailable``.
+
+    - As root (``browser_user()``), it starts as that user, or not at all. In its
+      sandbox when the container allows it, else without, logged (``AS_USER_UNSANDBOXED``):
+      the container's rules are the deployment's, and a browser without the sandbox
+      as an unprivileged user is still never root.
+    - Otherwise, when it cannot start in its sandbox, it is never started without:
+      the error says so (``NO_SANDBOX``)."""
     options = launch_options()
     try:
         return playwright.chromium.launch(**options)
     except Exception as error:  # no browser installed, no sandbox…
-        reason = str(error).splitlines()[0]
+        reason = _reason(error)
+        user = browser_user()
         if options["chromium_sandbox"]:
             try:
-                playwright.chromium.launch(
+                unsandboxed = playwright.chromium.launch(
                     **{**options, "chromium_sandbox": False}
-                ).close()
+                )
             except Exception:  # noqa: BLE001,S110 - it does not start at all
                 pass
             else:
+                if user is not None:
+                    logger.warning(AS_USER_UNSANDBOXED, user, reason)
+                    return unsandboxed
+                unsandboxed.close()
                 raise BrowserUnavailable(NO_SANDBOX) from error
+        if user is not None:
+            raise BrowserUnavailable(
+                AS_USER_FAILED.format(user=user, reason=reason)
+            ) from error
         raise BrowserUnavailable(reason) from error
 
 

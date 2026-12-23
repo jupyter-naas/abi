@@ -27,7 +27,9 @@ from concurrent.futures import Future
 from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.slides.browser import (
+    BROWSER_USER,
     BrowserUnavailable,
+    browser_user,
     launch,
     open_document,
     sandboxed,
@@ -94,11 +96,17 @@ class ChromiumPool(SealedBrowserPort):
         if len(errors) == len(ready):
             self._unavailable = errors[0]
             raise errors[0]
+        user = browser_user()
         if not sandboxed():
             logger.warning(
                 "Slides render check: Chromium runs without its sandbox (the process "
-                "is root, or SLIDES_CHROMIUM_SANDBOX=0); pages stay sealed"
+                "is root with no user %s to run it as, or SLIDES_CHROMIUM_SANDBOX=0); "
+                "pages stay sealed",
+                BROWSER_USER,
             )
+        elif user is not None:
+            # In its sandbox unless the launch logged otherwise (browser.launch).
+            logger.info("Slides render check: Chromium runs as the user %s", user)
 
     def close(self) -> None:
         with self._lock:

@@ -30,6 +30,19 @@ RUN pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSION}" \
     && pip uninstall -y playwright \
     && rm -rf /var/lib/apt/lists/*
 
+# Chromium never runs as root (#2201): the API does, so Playwright starts the browser
+# through slides-chromium, which drops to the system user chromium (no home, no
+# login) and runs the headless shell, linked as /usr/local/bin/chrome-headless-shell.
+# Chromium sandboxes itself with user namespaces, which the container must allow
+# (Docker's default seccomp profile does not; docs/adr/20261223_nexus_slides_render_check.md, D3).
+COPY docker/images/slides-chromium /usr/local/bin/slides-chromium
+RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin chromium \
+    && shell="$(find /ms-playwright -type f -name chrome-headless-shell -perm -u+x)" \
+    && test "$(echo "$shell" | wc -l)" = 1 && test -x "$shell" \
+    && ln -s "$shell" /usr/local/bin/chrome-headless-shell \
+    && chmod 0755 /usr/local/bin/slides-chromium
+
 # Add build argument for architecture
 ARG TARGETARCH
 
