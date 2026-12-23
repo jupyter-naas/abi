@@ -21,7 +21,6 @@
  */
 
 export const SLIDES_SLOT_BRIDGE_SCRIPT_ID = 'nexus-slides-slot-bridge';
-export const SLIDES_SLOT_EDIT_STYLE_ID = 'nexus-slides-slot-edit';
 
 /** Idle commit while typing in a box (blur, Enter on one line and Escape commit at once). */
 export const SLIDES_SLOT_IDLE_MS = 600;

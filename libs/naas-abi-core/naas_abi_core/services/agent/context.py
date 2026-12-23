@@ -184,12 +184,13 @@ slides_writes_completed: ContextVar[list[str] | None] = ContextVar(
     "slides_writes_completed", default=None
 )
 
-# Per-turn read budget. Qwen ignores "list once, do not read every section"
-# and dumps every slide HTML into the checkpointer. The tools refuse the
-# second list and the fourth unique section read.
-slides_list_calls: ContextVar[int] = ContextVar("slides_list_calls", default=0)
-slides_section_read_indexes: ContextVar[list[int | str] | None] = ContextVar(
-    "slides_section_read_indexes", default=None
+# Per-turn read budget of the Slides tools: a small model reads the whole deck
+# again and every slide one by one, filling the checkpointer. What the tools
+# read this turn: the slides read_slide read (at most three, each once) and a
+# mark for read_deck's outline (once a turn). A list the turn owns, appended to
+# in place, since a tool runs in a copy of the turn's context.
+slides_reads: ContextVar[list[int | str] | None] = ContextVar(
+    "slides_reads", default=None
 )
 
 # LangGraph counts every node visit (IntentAgent setup plus call_model +

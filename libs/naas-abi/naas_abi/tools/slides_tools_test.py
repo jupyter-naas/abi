@@ -16,10 +16,9 @@ from naas_abi_core.services.agent.context import (
     agent_user_id,
     slides_active_slug,
     slides_brief,
-    slides_list_calls,
+    slides_reads,
     slides_research_queries,
     slides_research_required,
-    slides_section_read_indexes,
     slides_writes_completed,
 )
 
@@ -64,8 +63,7 @@ def session(tmp_path):
         (slides_research_required, slides_research_required.set(False)),
         (slides_research_queries, slides_research_queries.set(None)),
         (slides_writes_completed, slides_writes_completed.set([])),
-        (slides_list_calls, slides_list_calls.set(0)),
-        (slides_section_read_indexes, slides_section_read_indexes.set([])),
+        (slides_reads, slides_reads.set([])),
     ]
     yield local
     for var, token in reversed(tokens):

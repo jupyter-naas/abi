@@ -190,11 +190,6 @@ class RenderFacts:
         return cls(slides)
 
 
-def measure_page(page: Any) -> RenderFacts:
-    """The facts of the deck loaded in ``page``."""
-    return RenderFacts.from_js(page.evaluate(FACTS_JS))
-
-
 def render_facts(browser: SealedBrowserPort, html: str) -> RenderFacts:
     """The facts of ``html`` (a whole deck), measured in the sealed browser."""
     return RenderFacts.from_js(browser.evaluate(html, FACTS_JS))
@@ -206,6 +201,5 @@ __all__ = [
     "RenderFacts",
     "SlideFacts",
     "TextFact",
-    "measure_page",
     "render_facts",
 ]

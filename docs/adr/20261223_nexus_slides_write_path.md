@@ -42,6 +42,10 @@ atomic step; a different head raises `DeckConflictError` with the current head (
 `{message, base, conflict}`). Two writes from the same base: the first lands, the second is
 refused, never merged, also from two API replicas. The agent's tools read and write inside one
 operation, so they start from the latest version; a save in between is the conflict they report.
+A write of metadata alone (`PATCH /projects/{slug}`: rename, archive; the agent's `rename_deck`)
+commits `project.json` on the head it read in the same way, so it never overwrites a `theme` or
+`template_id` that `apply-template` saved meanwhile. It answers 409 like a save, and is not
+retried: the client reads again, as for every other write.
 
 The conditional commit is the source control port's (follow-up of #2275, done):
 

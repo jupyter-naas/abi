@@ -21,6 +21,12 @@
   **patch** when only values changed (text, pictures, notes). On a new version, the
   root's exports move to ``versions/<previous>/`` first, so the root only holds the
   latest version.
+- **Trusted only as its own**: ``exports.json`` sits in the drive, where any member
+  who writes the deck's folder can edit it. A manifest is used only when its version
+  is semver and each entry names the deck's own export at the root
+  (``operations/slides/<deck>/<deck>.<format>``, the PPTX's report beside it);
+  otherwise it is set aside, logged, and the versions start afresh, so an export
+  never reads, moves or deletes a file the manifest points at elsewhere.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import mimetypes
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -48,6 +55,8 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.theme import theme_logo_pi
 from naas_abi.apps.nexus.slides.export.office import OfficeRendererPort, OfficeUnavailable
 from naas_abi.apps.nexus.slides.export.service import DeckExport, DeckExporter, ExportFormat
 from naas_abi.apps.nexus.slides.theme import Theme, theme_fingerprint
+
+logger = logging.getLogger(__name__)
 
 MANIFEST = "exports.json"
 VERSIONS = "versions"
@@ -146,6 +155,21 @@ class Manifest:
             versions=list(data.get("versions") or []),
         )
 
+    def is_own(self, slug: str) -> bool:
+        """Whether this manifest only names the deck's own exports: a semver version,
+        and each entry at its format's path under the deck's folder."""
+        if self.version is not None and not SEMVER_RE.match(str(self.version)):
+            return False
+        for fmt, entry in self.exports.items():
+            if fmt not in EXPORT_FORMATS or not isinstance(entry, Mapping):
+                return False
+            if entry.get("path") != export_path(slug, fmt):
+                return False
+            report = entry.get("report_path")
+            if report is not None and (fmt != "pptx" or report != report_path(slug)):
+                return False
+        return True
+
     def to_json(self, slug: str) -> dict[str, Any]:
         return {
             "deck": slug,
@@ -154,6 +178,20 @@ class Manifest:
             "exports": self.exports,
             "versions": self.versions,
         }
+
+
+EXPORT_FORMATS = frozenset(f.value for f in ExportFormat)
+
+
+def export_path(slug: str, fmt: str) -> str:
+    """The latest export of the deck in ``fmt``: ``operations/slides/<deck>/<deck>.<fmt>``
+    (the name ``DeckExporter`` gives it)."""
+    return deck_drive_path(slug, f"{slug}.{fmt}")
+
+
+def report_path(slug: str) -> str:
+    """The parity report of the deck's latest PPTX, beside it."""
+    return f"{export_path(slug, 'pptx')}.parity.json"
 
 
 def _now() -> str:
@@ -249,11 +287,7 @@ class WorkspaceDeckExports:
         self.files.upload_file(filename=name, path=folder, content=content, content_type=media)
 
     async def _read(self, path: str) -> bytes | None:
-        await drive_assets.authorize("GetFile", self.user, self.workspace_id, path)
-        try:
-            return self.files.read_file_raw(self._storage(path)).content
-        except (NotFoundError, IsDirectoryError):
-            return None
+        return await drive_assets.read_drive_file(self.user, self.workspace_id, path, self.files)
 
     async def _delete(self, path: str) -> None:
         await drive_assets.authorize("DeleteFile", self.user, self.workspace_id, path)
@@ -267,9 +301,19 @@ class WorkspaceDeckExports:
         if not raw:
             return Manifest()
         try:
-            return Manifest.from_json(json.loads(raw))
+            manifest = Manifest.from_json(json.loads(raw))
         except ValueError:
             return Manifest()
+        if not manifest.is_own(slug):
+            logger.warning(
+                "Slides: %s of deck %s in workspace %s names files outside the deck's "
+                "exports or a version that is not semver; its versions start afresh",
+                MANIFEST,
+                slug,
+                self.workspace_id,
+            )
+            return Manifest()
+        return manifest
 
     async def _archive(self, slug: str, manifest: Manifest) -> None:
         """Move the root's exports, the previous version's, to ``versions/<semver>/``."""
@@ -304,16 +348,16 @@ class WorkspaceDeckExports:
         if version != manifest.version:
             await self._archive(slug, manifest)
         fmt = export.format.value
-        path = deck_drive_path(slug, export.filename)
+        path = export_path(slug, fmt)
         await self._write(path, export.content, export.media_type)
-        report_path = None
+        report = None
         parity = None
         if export.format is ExportFormat.PPTX:
             if export.parity is not None:
                 parity = {"passed": export.parity.passed, **export.parity.summary()}
-                report_path = deck_drive_path(slug, f"{export.filename}.parity.json")
-                report = json.dumps(export.parity.to_dict(), indent=2).encode("utf-8")
-                await self._write(report_path, report, "application/json")
+                report = report_path(slug)
+                body = json.dumps(export.parity.to_dict(), indent=2).encode("utf-8")
+                await self._write(report, body, "application/json")
             else:
                 parity = {"passed": None, "error": export.parity_error}
         stored = StoredExport(
@@ -323,7 +367,7 @@ class WorkspaceDeckExports:
             size=len(export.content),
             sha256=export.sha256,
             created_at=_now(),
-            report_path=report_path,
+            report_path=report,
             parity=parity,
         )
         manifest.version = version

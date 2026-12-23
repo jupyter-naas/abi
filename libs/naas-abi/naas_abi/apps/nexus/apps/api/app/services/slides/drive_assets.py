@@ -88,12 +88,7 @@ async def read_deck_asset(
     user: Any, workspace_id: str, slug: str, filename: str, files: Any
 ) -> bytes | None:
     """The bytes of a deck's image, as ``user``; None when there is no such file."""
-    path = _asset(slug, filename)
-    await authorize("GetFile", user, workspace_id, path)
-    try:
-        return files.read_file_raw(storage_path(workspace_id, path)).content
-    except (NotFoundError, IsDirectoryError):
-        return None
+    return await read_drive_file(user, workspace_id, _asset(slug, filename), files)
 
 
 async def read_drive_file(user: Any, workspace_id: str, path: str, files: Any) -> bytes | None:

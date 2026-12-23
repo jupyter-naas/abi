@@ -5,7 +5,9 @@ Every write of a ``deck.json`` goes through ``SlidesWorkspace.save``:
 1. the agenda is set to the sections (``render.sync_agenda``);
 2. schema, then structure, then render (``deck_check.check_deck``, the deck's
    template and theme, its pictures resolved from the drive), only the slides that
-   changed since ``base`` measured again;
+   changed since ``base`` measured again, and only when ``base`` was itself saved
+   here on the same theme measurements and layouts (its ``render_check`` stamp in
+   ``project.json``); otherwise the whole deck;
 3. one commit, only if the deck's head is still ``base`` (the version the writer
    read). Otherwise ``DeckConflictError``: two writes from the same base never both
    land, the second is refused, never merged.
@@ -41,6 +43,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import (
     check_deck,
     deck_contract,
     layout_dirs,
+    render_stamp,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     DECK_HTML,
@@ -79,6 +82,8 @@ from naas_abi.apps.nexus.slides.theme import Theme
 logger = logging.getLogger(__name__)
 
 _KIND = "slides"
+# ``project.json``: what the last checked save was measured on (``render_stamp``).
+RENDER_STAMP = "render_check"
 NOT_LAYOUTS = (
     "This deck was made before layouts (deck.html): it is read-only. "
     "Create a new deck to edit it on layouts."
@@ -296,10 +301,13 @@ class SlidesWorkspace:
         template = template or self.template_of(deck)
         catalog = deck_contract(template.theme, layout_dirs(template), self.browser).catalog
         document = sync_agenda(dict(document), catalog)
-        report = self.check(deck, document, base=saved, template=template)
+        report = self.check(
+            deck, document, base=self._measured(deck, base, saved, template), template=template
+        )
         if not report.ok:
             raise DeckRejected(report)
         stale = [DECK_HTML] if decks.read(deck, DECK_HTML) is not None else []
+        meta_changes[RENDER_STAMP] = render_stamp(document, template)
         sha = decks.write_document(
             deck,
             document,
@@ -310,6 +318,19 @@ class SlidesWorkspace:
             deletes=stale,
         )
         return Saved(deck=deck, document=document, commit_sha=sha)
+
+    @staticmethod
+    def _measured(
+        deck: Deck, base: str, saved: Mapping[str, Any] | None, template: SlidesTemplate
+    ) -> Mapping[str, Any] | None:
+        """``saved`` (``deck.json`` at ``base``) when the render check may skip its
+        unchanged slides: it was saved through here, on the head whose ``project.json``
+        this is, with the stamp it would have now. Else None: the whole deck is
+        measured."""
+        if saved is None or base != deck.head:
+            return None
+        stamp = deck.meta.get(RENDER_STAMP)
+        return saved if stamp and stamp == render_stamp(saved, template) else None
 
     def apply(
         self,
@@ -368,6 +389,7 @@ class SlidesWorkspace:
             "archived": False,
             "updated_at": _now(),
             "created_by": self.author.user_id,
+            RENDER_STAMP: render_stamp(document, template),
         }
         deck = decks.create(
             slug,
@@ -390,7 +412,9 @@ class SlidesWorkspace:
         raise DeckExistsError("No free slug for this title")
 
     def rename(self, slug: str, title: str) -> Deck:
-        """The deck's title (metadata; the cover's title is a slot)."""
+        """The deck's title (metadata; the cover's title is a slot), on the head read:
+        ``DeckConflictError`` when the deck moved on, so another write of its metadata
+        is never overwritten."""
         deck = self.get(slug, action="UpdateProject")
         self.decks().commit(
             deck,
@@ -398,6 +422,7 @@ class SlidesWorkspace:
             meta=self._meta(deck, title=title.strip()),
             message=f"chore(slides): rename {slug}",
             author=self.author,
+            base=deck.head,
         )
         return deck
 
@@ -410,6 +435,7 @@ class SlidesWorkspace:
 
 __all__ = [
     "NOT_LAYOUTS",
+    "RENDER_STAMP",
     "DeckRejected",
     "Saved",
     "SlidesWorkspace",
