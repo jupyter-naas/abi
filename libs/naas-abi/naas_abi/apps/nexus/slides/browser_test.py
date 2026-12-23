@@ -24,7 +24,7 @@ from naas_abi.apps.nexus.slides.browser import (
     sandboxed,
 )
 
-SCRIPT = Path(__file__).resolve().parents[6] / "docker/images/slides-chromium"
+SCRIPT = browser.AS_USER_SOURCE
 
 
 @pytest.fixture
@@ -211,7 +211,79 @@ def test_the_script_never_starts_the_browser_unless_it_can_drop_from_root(
     target = tmp_path / "chrome"
     target.write_text(f"#!/bin/sh\ntouch {ran}\n")
     target.chmod(0o755)
-    result = _run({TARGET_ENV: str(target)}, f"--user-data-dir={tmp_path}/profile")
+    (tmp_path / "profile").mkdir()
+    result = _run(
+        {TARGET_ENV: str(target), "TMPDIR": str(tmp_path)},
+        f"--user-data-dir={tmp_path}/profile",
+    )
     assert result.returncode != 0
     assert "slides-chromium: runs as root only" in result.stderr
     assert not ran.exists()
+
+
+@pytest.fixture
+def temporary(tmp_path: Path) -> Path:
+    """A temporary folder holding Playwright's profile, ``profile``, and a symlink
+    to a directory outside it, ``link``."""
+    folder = tmp_path / "tmp"
+    (folder / "profile" / "nested").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (folder / "link").symlink_to(tmp_path / "elsewhere")
+    return folder
+
+
+@needs_sh
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="checks a non-root run"
+)
+@pytest.mark.parametrize(
+    ("profiles", "refusal"),
+    [
+        (["{tmp}/.."], "has a . or .. in its path"),
+        (["{tmp}/profile/.."], "has a . or .. in its path"),
+        (["{tmp}/./profile"], "has a . or .. in its path"),
+        (["."], "has a . or .. in its path"),
+        ([".."], "has a . or .. in its path"),
+        (["{tmp}"], "is not in"),
+        (["{tmp}/"], "is not in"),
+        (["{tmp}/profile/nested"], "is not in"),
+        (["{root}/elsewhere"], "is not in"),
+        (["{tmp}/link"], "no profile directory"),
+        (["{tmp}/missing"], "no profile directory"),
+        ([""], "an empty --user-data-dir"),
+        (["{tmp}/profile", "{tmp}/profile"], "more than one --user-data-dir"),
+        ([], "no --user-data-dir to run in"),
+    ],
+)
+def test_the_script_gives_away_playwrights_profile_and_nothing_else(
+    temporary: Path, profiles: list[str], refusal: str
+) -> None:
+    """The profile is checked before anything else, so these run as any user: the
+    one directory Playwright made right in the temporary folder, never the folder
+    itself, its parent, a path through ``.`` or ``..``, or a symlink."""
+    arguments = [
+        "--user-data-dir=" + profile.format(tmp=temporary, root=temporary.parent)
+        for profile in profiles
+    ]
+    result = _run({"TMPDIR": str(temporary)}, "--headless", *arguments)
+    assert result.returncode != 0
+    assert result.stderr.startswith("slides-chromium: ")
+    assert refusal in result.stderr
+    assert "runs as root only" not in result.stderr
+
+
+@needs_sh
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="checks a non-root run"
+)
+def test_the_script_takes_the_profile_through_a_linked_temporary_folder(
+    temporary: Path,
+) -> None:
+    """A temporary folder reached through a symlink is the folder it resolves to:
+    the profile passes the check, and only the drop from root stops a non-root run."""
+    linked = temporary.parent / "linked-tmp"
+    linked.symlink_to(temporary)
+    for folder in (temporary, linked):
+        result = _run({"TMPDIR": f"{folder}/"}, f"--user-data-dir={folder}/profile")
+        assert result.returncode != 0
+        assert "slides-chromium: runs as root only" in result.stderr, result.stderr

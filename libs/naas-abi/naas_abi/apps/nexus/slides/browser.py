@@ -38,6 +38,7 @@ import logging
 import os
 import shutil
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,13 @@ logger = logging.getLogger(__name__)
 CHROMIUM_ENV = "SLIDES_CHROMIUM"
 REQUIRE_ENV = "SLIDES_REQUIRE_CHROMIUM"
 SANDBOX_ENV = "SLIDES_CHROMIUM_SANDBOX"
-# A process running as root starts Chromium as this user, through this script
-# (docker/images/slides-chromium), which runs the browser named by TARGET_ENV, else
-# the image's headless shell.
+# A process running as root starts Chromium as this user, through this script, which
+# runs the browser named by TARGET_ENV, else the image's headless shell. The script
+# ships with this package (AS_USER_SOURCE, the one copy): the repository's image and
+# the CLI's project and deploy templates install it at AS_USER.
 BROWSER_USER = "chromium"
 AS_USER = "/usr/local/bin/slides-chromium"
+AS_USER_SOURCE = Path(__file__).resolve().with_name("slides-chromium")
 TARGET_ENV = "SLIDES_CHROMIUM_TARGET"
 _CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 
@@ -157,7 +160,8 @@ def sandboxed(env: Mapping[str, str] | None = None) -> bool:
 NO_AS_USER = (
     "Chromium would run as the user {user} (this process is root, where it cannot"
     " sandbox), but {script} is missing or not executable: it is never started as"
-    " root instead. Build the image from docker/images/Dockerfile, which installs it."
+    " root instead. Build the image from docker/images/Dockerfile or a project's"
+    " Dockerfile made by `abi new project` or `abi deploy local`, which install it."
 )
 
 
@@ -192,7 +196,7 @@ NO_SANDBOX = (
 AS_USER_FAILED = (
     "Chromium did not start as the user {user} ({reason}). It is never started as"
     " root instead: check that the image has the user and its slides-chromium"
-    " (docker/images/Dockerfile)."
+    " (docker/images/Dockerfile, or the project's Dockerfile from the abi CLI)."
 )
 AS_USER_UNSANDBOXED = (
     "Slides render check: Chromium runs as the user %s, but without its sandbox (%s):"
