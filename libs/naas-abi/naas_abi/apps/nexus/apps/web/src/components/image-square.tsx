@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import * as Dialog from '@radix-ui/react-dialog';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Check, Link2, Loader2, Search, Upload, X } from 'lucide-react';
-import { isRtlElement } from '@/i18n/bidi';
+import { inlineStep, isRtlElement } from '@/i18n/bidi';
 import { browserInstanceImageSrc } from '@/lib/instance-image';
 import { isImageHref, isMaterialIconValue, materialIconName, normalizeImageHref } from '@/lib/image-square';
 import { cachedIconPaths, iconLabel, ICON_PREFIX, loadIconCatalog, loadIconPaths, pickerPosition, searchIconNames, SUGGESTED_ICONS } from '@/lib/ontology-icon-library';
@@ -204,7 +204,8 @@ function ImageSquarePicker({
     const buttons = Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []);
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (index < 0) return;
-    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
+    const step = inlineStep(event.key, event.currentTarget);
+    const next = step ? index + step : { ArrowDown: index + 8, ArrowUp: index - 8, Home: 0, End: buttons.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault(); event.stopPropagation(); buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
   }

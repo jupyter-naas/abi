@@ -51,7 +51,7 @@ export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicator
           </div>
         ))}
         {onlineUsers.length > 5 && (
-          <div className="flex items-center justify-center h-6 w-6 rounded-full bg-muted border-2 border-background">
+          <div className="-ms-2 flex items-center justify-center h-6 w-6 rounded-full bg-muted border-2 border-background">
             <span className="text-[10px] text-muted-foreground">
               +{onlineUsers.length - 5}
             </span>

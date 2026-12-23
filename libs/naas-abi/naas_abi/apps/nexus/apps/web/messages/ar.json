@@ -2731,7 +2731,7 @@
       "submit": "إنشاء المهمة"
     },
     "iterationBar": {
-      "range": "{range} · {week}",
+      "range": "{range} · ⁦{week}⁩",
       "notPlanned": "لم يُخطَّط بعد: {when, select, ended {انتهى} other {يبدأ}} نحو {day}",
       "descriptions": {
         "inbox": "طلبات جديدة في انتظار الفرز. يمكن سحب أي منها إلى تكرار أو إلى الأعمال المتراكمة.",
