@@ -179,7 +179,7 @@ export default function RepoPullsPage() {
               id: 'refresh',
               end: true,
               node: (
-                <button onClick={() => void refresh()} className={cn(btnOutline, 'mr-1 px-2.5 py-1 text-xs')}>
+                <button onClick={() => void refresh()} className={cn(btnOutline, 'me-1 px-2.5 py-1 text-xs')}>
                   <RefreshCw size={14} />
                   {tc('refresh')}
                 </button>
@@ -286,6 +286,7 @@ export default function RepoPullsPage() {
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`${repoBase}/pulls/${p.number}`}
+                    dir="auto"
                     className="text-sm font-semibold hover:text-workspace-accent hover:underline"
                   >
                     {p.title}
@@ -296,7 +297,7 @@ export default function RepoPullsPage() {
                       <Avatar name={p.author} size={14} /> {p.author}
                     </span>
                     <span className="flex items-center gap-1">
-                      <BranchChip name={p.source_branch} /> →{' '}
+                      <BranchChip name={p.source_branch} /> <span className="rtl-mirror">→</span>
                       <BranchChip name={p.target_branch} />
                     </span>
                   </div>

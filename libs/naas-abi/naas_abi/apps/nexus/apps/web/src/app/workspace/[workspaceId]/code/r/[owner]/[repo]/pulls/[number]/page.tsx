@@ -294,7 +294,7 @@ export default function PrDetailPage() {
         </Link>
         <div className="flex items-start gap-2">
           <h1 className="text-lg font-semibold leading-tight">
-            {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
+            <span dir="auto">{pr.title}</span> <span className="font-normal text-muted-foreground">#{pr.number}</span>
           </h1>
           {pr.html_url && (
             <a
@@ -428,7 +428,7 @@ export default function PrDetailPage() {
                   <li key={c.sha} className="flex items-center gap-3 px-3 py-2.5">
                     <GitCommitVertical size={16} className="flex-shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{c.message}</p>
+                      <p dir="auto" className="truncate text-sm font-medium">{c.message}</p>
                       <p className="text-xs text-muted-foreground">
                         {c.author} · {timeAgo(c.date)}
                       </p>
@@ -462,7 +462,7 @@ export default function PrDetailPage() {
                 {pr.state === 'open' && (
                   <button
                     onClick={() => setShowReview((v) => !v)}
-                    className={cn(btnPrimary, 'ml-auto px-2.5 py-1 text-xs')}
+                    className={cn(btnPrimary, 'ms-auto px-2.5 py-1 text-xs')}
                   >
                     <Check size={14} /> {t('review.open')}
                   </button>
@@ -531,7 +531,7 @@ function CommentCard({ comment }: { comment: Comment }) {
         <span className="font-medium text-foreground">{comment.author}</span>
         <span>{t('commented', { when: timeAgo(comment.created_at) })}</span>
         {comment.path && (
-          <code className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+          <code dir="ltr" className="ms-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
             {comment.path}
             {comment.line ? `:${comment.line}` : ''}
           </code>

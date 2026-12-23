@@ -122,7 +122,7 @@ export default function RepoActionsPage() {
         <span className="text-xs text-muted-foreground">{format.number(runs.length)}</span>
         <button
           onClick={() => void refresh()}
-          className={cn(btnOutline, 'ml-auto px-2.5 py-1 text-xs')}
+          className={cn(btnOutline, 'ms-auto px-2.5 py-1 text-xs')}
         >
           <RefreshCw size={14} />
           {tc('refresh')}
@@ -167,7 +167,7 @@ export default function RepoActionsPage() {
                   >
                     <Icon size={16} className={cn('mt-0.5 flex-shrink-0', cls, spin && 'animate-spin')} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold">
+                      <p dir="auto" className="truncate text-sm font-semibold">
                         {r.display_title || r.name}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">

@@ -180,7 +180,7 @@ export default function BranchesPage() {
       <div className="flex flex-shrink-0 items-center gap-3 border-b border-border/50 px-4 py-2">
         <button
           onClick={() => void refresh()}
-          className="ml-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
+          className="ms-auto flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-workspace-accent-10"
         >
           <RefreshCw size={14} />
           {tc('refresh')}
@@ -241,7 +241,7 @@ export default function BranchesPage() {
                           {copied ? tc('copied') : tc('copy')}
                         </button>
                       </div>
-                      <code className="block break-all rounded bg-background/60 px-2 py-1 font-mono">
+                      <code dir="ltr" className="block break-all rounded bg-background/60 px-2 py-1 font-mono">
                         {remoteCommand}
                       </code>
                     </div>
@@ -249,14 +249,14 @@ export default function BranchesPage() {
 
                   <div className="space-y-1">
                     <span className="block text-xs font-medium text-muted-foreground">{t('setup.pushExisting')}</span>
-                    <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
+                    <pre dir="ltr" className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`git remote add origin ${pushUrl}\n${sslLine}git branch -M main\ngit push -u origin main`}
                     </pre>
                   </div>
 
                   <div className="space-y-1">
                     <span className="block text-xs font-medium text-muted-foreground">{t('setup.createNew')}</span>
-                    <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
+                    <pre dir="ltr" className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-[11px] leading-relaxed">
                       {`echo "# ${repoName}" >> README.md\ngit init\ngit add README.md\ngit commit -m "first commit"\ngit branch -M main\ngit remote add origin ${pushUrl}\n${sslLine}git push -u origin main`}
                     </pre>
                   </div>

@@ -311,7 +311,7 @@ export default function RepoCodePage() {
             ))}
           </select>
         </div>
-        <div className="ml-auto">
+        <div className="ms-auto">
           <button
             onClick={() => setCloneOpen((v) => !v)}
             className="flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90"
@@ -340,7 +340,7 @@ export default function RepoCodePage() {
                   {t('clone.command')}
                 </div>
                 <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2">
-                  <code className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
+                  <code dir="ltr" className="min-w-0 flex-1 break-all font-mono">{gitClone(cloneUrl)}</code>
                   <CopyButton value={gitClone(cloneUrl)} label={t('clone.copyCommand')} className="-my-1 shrink-0" />
                 </div>
               </div>
@@ -370,7 +370,7 @@ export default function RepoCodePage() {
                       {t('clone.ready')}
                     </div>
                     <div className="flex items-start gap-2 rounded-md border border-workspace-accent/40 bg-workspace-accent-5 p-2">
-                      <code className="min-w-0 flex-1 break-all font-mono">
+                      <code dir="ltr" className="min-w-0 flex-1 break-all font-mono">
                         {gitClone(authedUrl)}
                       </code>
                       <CopyButton
@@ -435,6 +435,7 @@ export default function RepoCodePage() {
                     setPath(crumbs.slice(0, i + 1).join('/'));
                     setFile(null);
                   }}
+                  dir="ltr"
                   className="hover:underline"
                 >
                   {c}
@@ -444,7 +445,7 @@ export default function RepoCodePage() {
             {file && (
               <span className="flex items-center gap-1">
                 <ChevronRight size={13} className="text-muted-foreground" />
-                <span className="font-medium">{file.name}</span>
+                <span dir="ltr" className="font-medium">{file.name}</span>
               </span>
             )}
           </div>
@@ -457,19 +458,19 @@ export default function RepoCodePage() {
           ) : file ? (
             <div className="overflow-hidden rounded-lg border border-border/60">
               <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                {file.name} · {fileSize(format, file.size)}
+                <span dir="ltr">{file.name}</span> · {fileSize(format, file.size)}
               </div>
               {file.is_binary || file.text === null ? (
                 <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
-                <div className="markdown-body p-4 text-sm">
+                <div dir="auto" className="markdown-body p-4 text-sm">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
                 </div>
               ) : (
-                <div className="overflow-auto bg-muted/10 font-mono text-[12px] leading-[1.5]">
+                <div dir="ltr" className="overflow-auto bg-muted/10 font-mono text-[12px] leading-[1.5]">
                   {file.text.split('\n').map((line, i) => (
                     <div key={i} className="flex hover:bg-workspace-accent-5">
-                      <span className="w-12 flex-shrink-0 select-none border-r border-border/40 px-2 text-right text-muted-foreground/50">
+                      <span className="w-12 flex-shrink-0 select-none border-e border-border/40 px-2 text-end text-muted-foreground/50">
                         {i + 1}
                       </span>
                       <code className="whitespace-pre px-3">{line || ' '}</code>
@@ -484,10 +485,10 @@ export default function RepoCodePage() {
                 {latest && (
                   <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs">
                     <span className="font-medium text-foreground">{latest.author}</span>
-                    <span className="truncate text-muted-foreground">{latest.message}</span>
+                    <span dir="auto" className="truncate text-muted-foreground">{latest.message}</span>
                     <Link
                       href={`${codeBase}/r/${repoId}/commits?ref=${encodeURIComponent(ref)}`}
-                      className="ml-auto flex flex-shrink-0 items-center gap-1 text-muted-foreground hover:text-workspace-accent"
+                      className="ms-auto flex flex-shrink-0 items-center gap-1 text-muted-foreground hover:text-workspace-accent"
                     >
                       <History size={12} />
                       <span className="font-mono">{latest.sha.slice(0, 7)}</span>
@@ -510,14 +511,14 @@ export default function RepoCodePage() {
                           void openFile(e);
                         }
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-workspace-accent-5"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-start text-sm hover:bg-workspace-accent-5"
                     >
                       {e.type === 'dir' ? (
                         <Folder size={14} className="text-workspace-accent" />
                       ) : (
                         <FileIcon size={14} className="text-muted-foreground" />
                       )}
-                      <span className="truncate">{e.name}</span>
+                      <span dir="ltr" className="truncate">{e.name}</span>
                     </button>
                   </li>
                 ))}
@@ -529,7 +530,7 @@ export default function RepoCodePage() {
                   <div className="border-b border-border/50 bg-muted/30 px-3 py-1.5 text-xs font-medium text-muted-foreground">
                     README.md
                   </div>
-                  <div className="markdown-body p-4 text-sm">
+                  <div dir="auto" className="markdown-body p-4 text-sm">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{readme}</ReactMarkdown>
                   </div>
                 </div>

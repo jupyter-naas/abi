@@ -140,7 +140,7 @@ export default function RepoCommitsPage() {
                 >
                   <GitCommit size={15} className="flex-shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{c.message}</p>
+                    <p dir="auto" className="truncate text-sm font-medium">{c.message}</p>
                     <p className="text-xs text-muted-foreground">
                       {c.author} · {timeAgo(c.date)}
                     </p>
