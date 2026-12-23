@@ -104,7 +104,7 @@ describe('the slot bridge', () => {
     });
   });
 
-  it('shows a discreet counter against the capacity while typing, red over it', () => {
+  it('shows a discreet counter against the capacity while typing, in the box over it', () => {
     const { window, document, send } = frame();
     send({ type: 'set-slot-edit', ...STATE });
     const title = document.querySelector('[data-slot="title"] [data-fill]')! as HTMLElement;
@@ -114,16 +114,42 @@ describe('the slot bridge', () => {
     expect(counter()?.textContent).toBe('9 / 41');
     title.innerHTML = '**' + 'x'.repeat(50);
     title.dispatchEvent(new window.Event('input', { bubbles: true }));
-    expect(counter()?.textContent).toBe('52 / 41');
-    expect(counter()?.hasAttribute('data-over')).toBe(true);
-    // Over its capacity, the box is drawn so as to cover nothing around it.
-    const box = document.querySelector('[data-slot="title"]');
-    expect(box?.hasAttribute('data-nexus-over')).toBe(true);
+    // Over its capacity, the box keeps to its bounds: its count in its corner, its end faded,
+    // and nothing drawn below it.
+    const box = document.querySelector('[data-slot="title"]')!;
+    expect(box.hasAttribute('data-nexus-over')).toBe(true);
+    expect(box.getAttribute('data-nexus-count')).toBe('52 / 41');
+    expect(box.hasAttribute('data-nexus-below')).toBe(true);
+    expect(counter()).toBeNull();
+    title.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
+    expect(box.getAttribute('data-nexus-count')).toBe('52 / 41');
+    title.focus();
+    title.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
     title.innerHTML = 'Fits';
     title.dispatchEvent(new window.Event('input', { bubbles: true }));
-    expect(box?.hasAttribute('data-nexus-over')).toBe(false);
+    expect(box.hasAttribute('data-nexus-over')).toBe(false);
+    expect(box.hasAttribute('data-nexus-count')).toBe(false);
+    expect(counter()?.textContent).toBe('4 / 41');
     title.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
     expect(counter()).toBeNull();
+  });
+
+  it('draws no note over the slide for a box over its capacity: its count says it', () => {
+    const { window, document, send } = frame();
+    send({ type: 'set-slot-edit', ...STATE });
+    const title = document.querySelector('[data-slot="title"] [data-fill]')! as HTMLElement;
+    edit(window, title, 'x'.repeat(52));
+    send({
+      type: 'set-report',
+      violations: [{ slide: 's1', slot: 'title', item: null, message: 'slide s1, slot title: 52 characters, capacity 41' }],
+    });
+    const box = document.querySelector('[data-slot="title"]')!;
+    expect(box.hasAttribute('data-nexus-violation')).toBe(true);
+    expect(document.querySelector('.nexus-violation-note')).toBeNull();
+    expect(box.getAttribute('title')).toBe('slide s1, slot title: 52 characters, capacity 41');
+    edit(window, title, 'Fits');
+    send({ type: 'set-report', violations: [] });
+    expect(box.hasAttribute('title')).toBe(false);
   });
 
   it('places the report at the box of each violation, else on the slide', () => {
