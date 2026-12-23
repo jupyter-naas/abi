@@ -437,7 +437,7 @@ export function GroupPage({
                     <tr key={p.id} data-policy={p.id}>
                       <td>{p.name}</td>
                       <td>{scope.label}</td>
-                      <td className="text-right">
+                      <td className="text-end">
                         <button
                           type="button"
                           className="access-button"
@@ -509,7 +509,7 @@ export function GroupPage({
                         {joinedDay(m.joinedAt)}
                       </td>
                     )}
-                    <td className="text-right">
+                    <td className="text-end">
                       {changesMembers && (isNew || can('iam:RemoveGroupMember')) &&
                         (isNew ? (
                           <button type="button" className="access-button" aria-label={t('members.removeNamed', { name: m.label })} disabled={creating} onClick={() => void removeMember(m)}>

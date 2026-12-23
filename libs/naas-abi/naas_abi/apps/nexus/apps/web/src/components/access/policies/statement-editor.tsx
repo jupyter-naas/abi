@@ -83,7 +83,7 @@ function PatternList({
       <ul className="access-policy-values" aria-label={label}>
         {values.map((value, index) => (
           <li key={value} className="access-policy-value">
-            <code>{value}</code>
+            <code dir="ltr">{value}</code>
             {note?.(value) && <span className="access-policy-value-note">{note(value)}</span>}
             {!disabled && (
               <button

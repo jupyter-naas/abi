@@ -81,7 +81,7 @@
 .access-att-table td {
   padding: var(--space-2);
   border-bottom: 1px solid var(--border-hex);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
 }
 
@@ -91,12 +91,12 @@
 }
 
 .access-att-actions {
-  text-align: right;
+  text-align: end;
 }
 
 .access-att-id,
 .access-att-kind {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
 }

@@ -5,6 +5,7 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { useText } from '@/i18n/message';
 import { dateTime } from '@/i18n/format';
 import { IamAdminError } from '@/lib/iam-admin/api';
+import { Ltr } from '@/components/ui/ltr';
 import { useConfirm } from '@/components/ui/dialogs';
 import type { DeclaredCatalog, ManifestStatus, ManifestView, PolicyDocument } from '@/lib/iam-admin/types';
 import type { AccessViewProps, PlatformViewProps } from '../access-props';
@@ -126,7 +127,7 @@ function ManifestCard({
           <span className="access-approval-status" data-status={manifest.status}>{t('statusName', { status: manifest.status })}</span>
         </div>
         <div className="access-approval-meta">
-          {manifest.project}/{manifest.module_id} · <span className="access-mono">{manifest.sha256.slice(0, 12)}</span> · {t('submitted', { when: when(manifest.submitted_at) })}
+          <Ltr>{manifest.project}/{manifest.module_id}</Ltr> · <span className="access-mono">{manifest.sha256.slice(0, 12)}</span> · {t('submitted', { when: when(manifest.submitted_at) })}
           {manifest.decided_at && ` · ${t('decided', { when: when(manifest.decided_at) })}`}
           {manifest.reason && ` · ${manifest.reason}`}
         </div>

@@ -39,7 +39,7 @@ export function OneTimeSecretPanel({
       <p className="access-sa-secret-warning">
         {t('warning')}
       </p>
-      <code className="access-sa-secret-value access-mono">{secret.value}</code>
+      <code dir="ltr" className="access-sa-secret-value access-mono">{secret.value}</code>
       <div className="access-sa-actions">
         <button type="button" className="access-button" onClick={copy}>
           {copied ? tc('copied') : tc('copy')}
