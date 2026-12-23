@@ -126,7 +126,7 @@ export function EventInspector({
             <Activity size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className={cn('data-inspector-title own-direction', (isErrorType(event._class_uri) || isDenialType(event._class_uri)) && 'text-destructive')}>
+            <h3 className={cn('data-inspector-title', (isErrorType(event._class_uri) || isDenialType(event._class_uri)) && 'text-destructive')}>
               {typeLabel(event._class_uri)}
             </h3>
             <div className="data-inspector-id">
@@ -199,7 +199,7 @@ export function EventInspector({
                 {fields.map((field) => (
                   <div key={field.key} className="contents">
                     <dt>{field.key}</dt>
-                    <dd dir="auto">{field.value}</dd>
+                    <dd dir="auto" className="own-direction">{field.value}</dd>
                   </div>
                 ))}
               </dl>

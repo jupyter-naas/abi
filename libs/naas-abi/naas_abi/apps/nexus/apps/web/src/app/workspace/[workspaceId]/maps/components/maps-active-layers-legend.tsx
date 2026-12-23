@@ -83,7 +83,7 @@ function LayerRow({
         {expandable ? (
           <button
             type="button"
-            className="maps-legend__layer-title maps-legend__layer-title--expandable text-start"
+            className="maps-legend__layer-title maps-legend__layer-title--expandable"
             aria-expanded={!collapsed}
             onClick={onToggle}
           >
@@ -181,7 +181,7 @@ function FeedRow({
         )}
         <button
           type="button"
-          className="maps-legend__layer-title maps-legend__layer-title--expandable text-start"
+          className="maps-legend__layer-title maps-legend__layer-title--expandable"
           aria-expanded={!collapsed}
           onClick={onToggle}
           title={t('feedLayersOn', { title, count: layers.length })}

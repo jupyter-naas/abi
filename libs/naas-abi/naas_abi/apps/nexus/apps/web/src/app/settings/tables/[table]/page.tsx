@@ -40,6 +40,7 @@ import { fetchTableSchema, SchemaTable, type SchemaState } from '../../component
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { countFacets, readApiError, safeDecode } from '../../lib/page-helpers';
 import { SearchBox } from '@/components/ui/search-box';
+import { cn } from '@/lib/utils';
 
 /** One table, as `GET /api/admin/tables/{name}` returns it. */
 interface PlatformTable {
@@ -413,7 +414,7 @@ export default function PlatformTablePage() {
                             ? 'platform-table-cell-redacted'
                             : undefined;
                       return (
-                        <td key={column} dir="ltr" className={className} title={cell}>
+                        <td key={column} dir="ltr" className={cn('own-direction', className)} title={cell}>
                           {cell}
                         </td>
                       );

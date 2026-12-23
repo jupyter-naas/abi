@@ -87,7 +87,7 @@ export function LastRequests({
             <li key={row.id}>
               <button type="button" className="activity-list-name activity-list-request" title={row.path ?? undefined} onClick={() => onOpen(row)}>
                 <MethodPill method={row.method ?? undefined} />
-                <span className="activity-path">{row.path ?? '—'}</span>
+                <span className="activity-path own-direction">{row.path ?? '—'}</span>
               </button>
               <span className="activity-list-meta">
                 <StatusCode status={row.status ?? undefined} /> {actorLabel(row)}

@@ -205,7 +205,7 @@ export function RequestsTable({
                     <td className={settingsTable.td}>
                       <MethodPill method={row.method ?? undefined} />
                     </td>
-                    <td className={cn(settingsTable.td, 'activity-path max-w-[28rem] truncate font-mono text-xs')} title={row.path ?? undefined}>
+                    <td className={cn(settingsTable.td, 'activity-path own-direction max-w-[28rem] truncate font-mono text-xs')} title={row.path ?? undefined}>
                       {row.path ?? '—'}
                     </td>
                     <td className={settingsTable.td}>

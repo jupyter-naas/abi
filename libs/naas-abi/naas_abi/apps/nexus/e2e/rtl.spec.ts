@@ -109,13 +109,17 @@ test.afterEach(({ context }) => context.unrouteAll({ behavior: 'ignoreErrors' })
 /**
  * Wait until the page is done: no loading indicator, and its text the same for two seconds (a
  * "Loading…" line has no marker, and reads backwards in the pseudo-language). A page that never
- * settles is captured as it is after 30 s.
+ * settles is captured as it is after 45 s.
  */
 async function settle(page: Page): Promise<void> {
   // The answers first: a busy machine can hold a page still for two seconds before its data. A page
   // that polls or streams is never idle.
-  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-  const deadline = Date.now() + 30_000;
+  let answered = false;
+  void page
+    .waitForLoadState('networkidle', { timeout: 15_000 })
+    .catch(() => undefined)
+    .then(() => (answered = true));
+  const deadline = Date.now() + 45_000;
   let previous = '';
   let stableSince = Date.now();
   while (Date.now() < deadline) {
@@ -126,7 +130,7 @@ async function settle(page: Page): Promise<void> {
     if (text !== previous || loading) {
       previous = text;
       stableSince = Date.now();
-    } else if (Date.now() - stableSince >= 2000) {
+    } else if (answered && Date.now() - stableSince >= 2000) {
       return;
     }
     await page.waitForTimeout(250);

@@ -49,7 +49,7 @@ export const ProjectGroup = React.memo(function ProjectGroup({
           className={`chat-project-chevron${expanded ? ' is-expanded' : ''}`}
         />
         <Folder size={iconSize} />
-        <span className="chat-list-row-title own-direction">{name}</span>
+        <span dir="auto" className="chat-list-row-title own-direction">{name}</span>
         <span className="chat-project-count">{conversations.length}</span>
       </button>
       {expanded && (

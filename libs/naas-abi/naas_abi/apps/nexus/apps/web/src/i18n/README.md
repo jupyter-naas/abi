@@ -424,7 +424,10 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
    A range or a ratio written inside a message (`Rows {start}–{end} of {total}`) is isolated by the
    right-to-left translation itself, with `⁦…⁩` around it.
 6. **Content keeps its own direction (D5):** a message, a document, a sheet, a name typed by someone
-   follow their text (`dir="auto"` on their element); only the tool around them mirrors.
+   follow their text (`dir="auto"` on their element); only the tool around them mirrors. A name or a
+   line cut short or in a list also takes the class `own-direction`, which lines it up with its
+   container (it does nothing on an element with no direction of its own). A field needs neither:
+   `globals.css` handles inputs without a `dir`.
 7. **Check:** `pnpm test` (the guard below) and the page in the mirrored pseudo-language.
 
 **The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) fails on anything tied to a side:
@@ -446,7 +449,7 @@ the former run's capture, kept in `test-results/rtl-before/` (git-ignored). From
 export WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api>
 pnpm test:rtl --update-snapshots   # on the branch the work starts from: before
 pnpm test:rtl                      # after: a screen that moved fails, with expected, actual and diff
-pnpm test:rtl --project 'ar-*'     # one language (setup runs with it)
+pnpm test:rtl --project 'fr-*'     # one language (setup runs with it)
 ```
 
 English must not move; a mirrored screen that moved is what the change fixed, to look at. A screen

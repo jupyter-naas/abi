@@ -131,9 +131,9 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     const selected = searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type;
     return <button type="button" data-ontology-tree-item={itemKey} data-ontology-tree-select onClick={() => selectTerm(term)} aria-current={selected ? 'page' : undefined}
       title={`${term.name}\n${term.id}`}
-      className={cn('ontology-dictionary-tree-term text-start rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
+      className={cn('ontology-dictionary-tree-term rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
-      <span dir="auto" className="ontology-dictionary-term-name min-w-0 flex-1 truncate own-direction">{term.name}</span>
+      <span dir="auto" className="min-w-0 flex-1 truncate own-direction">{term.name}</span>
       {term.referenced && <span className="ms-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
       <span className="sr-only">{text(dictionaryKindLabel(term.type))}</span>
     </button>;

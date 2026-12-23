@@ -509,7 +509,7 @@ export function VectorCollectionPage({
       <div className="vector-collection-panel" data-info="">
         <dl className="vector-info">
           <dt>{tc('name')}</dt>
-          <dd className="vector-id own-direction">{name}</dd>
+          <dd dir="auto" className="vector-id own-direction">{name}</dd>
           <dt>{t('info.placement')}</dt>
           <dd>{placement ?? '—'}</dd>
           <dt>{t('info.model')}</dt>

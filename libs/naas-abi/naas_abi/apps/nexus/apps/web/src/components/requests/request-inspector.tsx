@@ -52,7 +52,7 @@ export function RequestInspector({
             <ArrowLeftRight size={17} aria-hidden="true" />
           </span>
           <div className="data-inspector-heading">
-            <h3 className="data-inspector-title own-direction">
+            <h3 className="data-inspector-title">
               <MethodPill method={row.method ?? undefined} /> <Ltr className="font-mono text-sm">{row.path ?? '—'}</Ltr>
             </h3>
             <div className="data-inspector-id">
@@ -99,7 +99,7 @@ export function RequestInspector({
               {fields.map((field) => (
                 <div key={field.key} className="contents">
                   <dt>{field.key}</dt>
-                  <dd dir="auto">{field.value}</dd>
+                  <dd dir="auto" className="own-direction">{field.value}</dd>
                 </div>
               ))}
             </dl>
