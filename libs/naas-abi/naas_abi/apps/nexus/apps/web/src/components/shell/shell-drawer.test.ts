@@ -13,7 +13,7 @@ afterEach(async () => {
 
 async function open(onClose: () => void) {
   mounted = await mount(ShellDrawer, {
-    side: 'left',
+    side: 'start',
     label: 'Chat',
     onClose,
     children: createElement('a', { href: '/x' }, 'Item'),
@@ -26,7 +26,7 @@ const escape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'E
 describe('ShellDrawer', () => {
   it('shows its pane, named, on its side', async () => {
     const { host } = await open(vi.fn());
-    const drawer = host.querySelector('[data-shell-drawer="left"]');
+    const drawer = host.querySelector('[data-shell-drawer="start"]');
     expect(drawer?.getAttribute('aria-label')).toBe('Chat');
     expect(drawer?.textContent).toBe('Item');
   });

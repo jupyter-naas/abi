@@ -18,6 +18,8 @@ type Route = {
   name: string;
   path: (workspace: string, organization: string) => string;
   desktopOnly?: boolean;
+  /** Captured without a session, as a visitor sees it. */
+  signedOut?: boolean;
   /** What to do on the page before the capture (open a menu, a popover). */
   act?: (page: Page) => Promise<void>;
 };
@@ -42,6 +44,9 @@ const ROUTES: Route[] = [
   { name: 'marketplace', path: (w) => `/workspace/${w}/marketplace` },
   { name: 'orchestrations', path: (w) => `/workspace/${w}/orchestrations`, desktopOnly: true },
   { name: 'account', path: () => '/account/profile' },
+  { name: 'account-api-keys', path: () => '/account/api-keys', desktopOnly: true },
+  { name: 'account-appearance', path: () => '/account/appearance', desktopOnly: true },
+  { name: 'login', path: () => '/auth/login', signedOut: true },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
   { name: 'graph', path: (w) => `/workspace/${w}/graph/explorer` },
   { name: 'graph-instances', path: (w) => `/workspace/${w}/graph/explorer?tab=instances` },
@@ -103,9 +108,14 @@ for (const route of ROUTES) {
     test.skip(!!route.desktopOnly && testInfo.project.name.endsWith('phone'), 'a desktop-only screen');
     const language = testInfo.project.metadata.language as string;
     test.skip(route.path.length > 1 && !organization, 'no organization');
+    if (route.signedOut) {
+      // The sign-in page as a visitor sees it: no session, only the language cookie.
+      await page.context().clearCookies();
+      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
+    }
     await page.goto(route.path(workspace!, organization ?? ''), { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
-    await expect(page.locator('main, header').first()).toBeVisible();
+    if (!route.signedOut) await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
+    await expect(page.locator('main, header, form').first()).toBeVisible();
     await settle(page);
     if (route.act) {
       await route.act(page);

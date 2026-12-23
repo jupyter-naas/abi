@@ -43,7 +43,7 @@ describe('rail badges', () => {
     await mounted.unmount();
 
     mounted = await mount(RailBadgeMark, { badge, labeled: true });
-    expect(mounted.host.querySelector('[data-rail-badge]')?.className).toContain('ml-auto');
+    expect(mounted.host.querySelector('[data-rail-badge]')?.className).toContain('ms-auto');
     await mounted.unmount();
 
     mounted = await mount(RailBadgeMark, { badge: null, labeled: true });
