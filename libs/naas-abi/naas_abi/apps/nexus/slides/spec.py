@@ -346,6 +346,9 @@ class LayoutSpec(BaseModel):
     pptx_layout: str = Field(min_length=1)
     # Whether the master's tab bar (the deck's sections) tops its slides.
     tabs: bool = False
+    # Whether its picture covers the whole slide under the ink scrim of the chrome
+    # (``chrome.SCRIM``): its text is set in the background colour.
+    backdrop: bool = False
     # In reading order: the order of the HTML render and of the PPTX placeholders.
     slots: dict[str, SlotSpec]
 

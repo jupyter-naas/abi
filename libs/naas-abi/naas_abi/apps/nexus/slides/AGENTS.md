@@ -18,7 +18,7 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 
 | File | What it holds |
 |---|---|
-| `layouts/<id>/layout.yaml` | One authored spec per layout: the eighteen base layouts (cover, agenda, section, title-subtitle, frame, one-column, two-columns, comparison, three-columns, four-cells, text-picture, key-figures, workflow, graph, org-chart, profile, closing, blank). |
+| `layouts/<id>/layout.yaml` | One authored spec per layout: the nineteen base layouts (cover, cover-image, agenda, section, title-subtitle, frame, one-column, two-columns, comparison, three-columns, four-cells, text-picture, key-figures, workflow, graph, org-chart, profile, closing, blank). |
 | `layouts/<id>/slide.html` | The layout's locked template: it only places elements (`{{ slot("<slot>", "<element>") }}`) in the boxes of its spec. |
 | `layouts/<id>/capacities/<theme>.json` | Capacities measured for a theme (`measure.py --write`). |
 | `chrome.py` | The grid (12 columns, 48 px margins, 24 px gutter) and the master chrome: footer row, logo, tab bar (`TAB_BAR`, `tab_box`, `MAX_TABS`), the section number's box, which role shows what, the footer placeholders' idx, the padding of an item's box. |
@@ -71,6 +71,10 @@ A layout's `role` (cover, agenda, section, content, closing) is what the deck ru
 
 A workflow's steps, a graph's boxes, experiences (`items`) and an organization chart (`tree`) are placed by **presets** of the layout, never freely: a preset serves a count of items (`count`), or a tree's shape (`children` under the root, at most `grandchildren` under each), and, when the slot has `arranged_by`, one value of the layout's choice slot (a graph: `hub`, `chain`, `grid`). It declares each item's box (`"1"`, `"2"`… or `"root"`, `"1"`, `"1.2"`…) and the links it draws (`links` for items; a tree links each person to its parent). `SlotSpec.preset_for(value, choice)` picks it; a value no preset places is refused (rule `arrangement`, with the shapes the layout has). Each field has a capacity per preset (`capacities/<theme>.json`: `"steps": {"row-3": {"label": 26, "text": 87}, …}`), checked at both levels: the schema check, and SHACL shapes whose SPARQL targets select the fields of the slides that preset places (`pres:arrangement "steps@row-3"`, added by `annotate_arrangements`). The PPTX draws them as native shapes and connectors from `preset_geometry` (#2208); an item's fields are its element's boxes, `[data-item] [data-field]` in the render. Editing (#2207) changes text and item counts (add, remove, reorder); the placement follows.
 
+## A cover on a picture
+
+`cover-image` (`backdrop: true` in its spec) covers the slide with its picture, then the chrome's ink scrim (`chrome.SCRIM`: opaque from y = 360 down, fading toward the top; its opacity `scrim_alpha(theme)` is the least that keeps the text at 4.5:1 on a white or a black picture), then its text in the background colour (`tone="inverse"`) and the logo for the ink's darkness. `pictures.py` draws the gallery's own pictures (a landscape, a light and busy one).
+
 ## Tab bar and section numbers
 
 Derived from the section dividers, never written: the agenda's entries, a section's number (01, 02…, drawn by the master, `SECTION_NUMBER`) and the tab bar on top of the layouts whose spec says `tabs: true` (the content slides). The bar lists the sections (`tab_entries`, seven at most) with each one's `tab_label`, else its title; the current section's tab is drawn like an active browser tab, joined to the slide. Before the first section no tab is active (the bar stays, so the title band never moves); a deck without a section has no bar. A section whose title does not fit a tab and has no tab label is refused (rule `tab-label`): give it a shorter tab label. The tabs are native shapes per slide in the PPTX (`chrome.tab_box`).
@@ -90,7 +94,7 @@ html = render_deck_html(
 
 The document holds no script and fetches nothing. `<main class="deck">` holds one `<section class="slide" data-slide-id data-layout data-role>` of 1280×720 px per slide; each filled slot is a box `data-slot="<slot>" data-kind="<kind>" data-fit` at its spec's position, its text in the element's `[data-fill]` node; an agenda row is a `data-fit` box of its own; the chrome carries `data-chrome` (`logo`, `footer`, `footer-logo`, `confidentiality`, `slide-number`). Empty optional slots are not drawn. Section dividers are numbered by rank when their number is empty; an agenda lists the section dividers (`sync_agenda` writes them into its entries).
 
-Rules for elements and layouts: an element's stylesheet reads colours, fonts and type sizes from `--slide-*` roles only (`render_test.py` checks it), selectors start from its block (`.el-<name>`), and a rule on a reset tag is qualified with `.slide` so the reset does not win. A layout template places elements and sets nothing else.
+Rules for elements and layouts: every shape is square (no `border-radius`; `render_test.py` checks it); an element's stylesheet reads colours, fonts and type sizes from `--slide-*` roles only (`render_test.py` checks it), selectors start from its block (`.el-<name>`), and a rule on a reset tag is qualified with `.slide` so the reset does not win. A layout template places elements and sets nothing else.
 
 ## Capacities and the stress gallery
 

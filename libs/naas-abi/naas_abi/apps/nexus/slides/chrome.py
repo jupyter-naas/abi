@@ -23,6 +23,7 @@ the tabs and the section number native shapes drawn per slide.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from naas_abi.apps.nexus.slides.spec import CANVAS_WIDTH, Box, LayoutRole
 
@@ -54,6 +55,8 @@ SECTION_NUMBER = Box(x=MARGIN, y=184, w=177, h=64)
 # TAB_PADDING from each side, on one line. The active tab is filled with the slide's
 # background (it joins the slide), with an accent rule TAB_RULE high along its top; the
 # others are its label only, quieter.
+# Every shape of the slides is square: rectangles in the PPTX, no border radius in
+# the CSS (render_test checks it).
 TAB_BAR = Box(x=0, y=0, w=CANVAS_WIDTH, h=40)
 MAX_TABS = 7
 TAB_WIDTH = 160
@@ -61,7 +64,6 @@ TAB_GAP = 8
 TAB_TOP = 8
 TAB_PADDING = 16
 TAB_RULE = 2
-TAB_RADIUS = 8
 
 
 def tab_box(index: int) -> Box:
@@ -108,3 +110,57 @@ def chrome_for(role: LayoutRole) -> Chrome:
 
 def box_style(box: Box) -> str:
     return f"left:{box.x}px;top:{box.y}px;width:{box.w}px;height:{box.h}px"
+
+
+# --- the scrim of a full-bleed picture (cover-image) -------------------------------------
+#
+# A picture covering the slide carries its text in the theme's background colour, on a
+# scrim of the theme's ink: a vertical gradient, opaque at SCRIM_TEXT_TOP and below (the
+# text zone, from the bottom of the slide), fading to SCRIM_TOP_RATIO of that opacity at
+# the top, where the logo sits. Its opacity is the least that keeps the text readable on
+# the worst picture, pure white or pure black: TEXT_CONTRAST (4.5:1) for the subtitle,
+# the date and the footer, LARGE_TEXT_CONTRAST (3:1) for the display title. The PPTX
+# (#2208) draws the same rectangle with a gradient fill of the ink, at the same stops.
+
+SCRIM = Box(x=0, y=0, w=CANVAS_WIDTH, h=720)
+# Where the full opacity starts, from the top of the slide: above the title's box.
+SCRIM_TEXT_TOP = 360
+SCRIM_TOP_RATIO = 0.35
+SCRIM_STEP = 0.01
+SCRIM_FLOOR = 0.5
+
+
+def _composite(ink: str, picture: str, alpha: float) -> str:
+    from naas_abi.apps.nexus.slides.theme.color import mix
+
+    return mix(picture, ink, alpha)
+
+
+def scrim_contrast(theme: Any, alpha: float) -> float:
+    """The text's worst contrast on the scrim at ``alpha``, over a white or a black
+    picture."""
+    from naas_abi.apps.nexus.slides.theme import css_variables
+    from naas_abi.apps.nexus.slides.theme.color import contrast_ratio
+
+    roles = css_variables(theme)
+    ink, text = roles["--slide-ink"], roles["--slide-background"]
+    return min(
+        contrast_ratio(text, _composite(ink, picture, alpha))
+        for picture in ("#ffffff", "#000000")
+    )
+
+
+def scrim_alpha(theme: Any, minimum: float = 4.5) -> float:
+    """The scrim's opacity in the text zone: the least, by steps of SCRIM_STEP and at
+    least SCRIM_FLOOR, at which the text reads at ``minimum`` on any picture."""
+    alpha = SCRIM_FLOOR
+    while alpha < 1 and scrim_contrast(theme, alpha) < minimum:
+        alpha = round(alpha + SCRIM_STEP, 2)
+    return min(alpha, 1.0)
+
+
+def scrim_stops(theme: Any) -> list[tuple[float, float]]:
+    """The gradient's stops, (position from the top of the slide, 0 to 1; opacity)."""
+    alpha = scrim_alpha(theme)
+    top = SCRIM_TEXT_TOP / SCRIM.h
+    return [(0.0, round(alpha * SCRIM_TOP_RATIO, 3)), (top, alpha), (1.0, alpha)]

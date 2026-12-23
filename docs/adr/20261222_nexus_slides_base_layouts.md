@@ -55,10 +55,27 @@ layouts are drawn, rendered and measured, and what a new deck starts from.
 - A layout's template (`layouts/<id>/slide.html`) only places elements in the boxes of its spec;
   the boxes' positions are inline styles from the spec, so one spec drives the HTML, the
   measurement and the PPTX placeholders.
+- Every shape is square (review of 2026-12-23): no border radius anywhere in the slides' CSS,
+  rectangles in the PPTX; `render_test.py` fails on one.
 - Design: typography and whitespace only. No rules, cards, shadows or gradients in the base
   layouts; the accent is used for key figures, section numbers and agenda numbers.
 - A box heading is its own slot kind, `heading` (`pres:HeadingSlot`): one line, measured in its
   own font and weight.
+
+### D2a: a second cover, on a picture
+
+- `cover-image` (role `cover`, PowerPoint "Title Slide Picture") lays a picture over the whole
+  slide, the master's ink scrim over it, then the title (display size, two lines), the subtitle and
+  the date in the background colour. Its spec says `backdrop: true`; the cover rule ("exactly one
+  cover, first") reads the role and accepts either cover, with no new rule.
+- The scrim (`chrome.SCRIM`, `scrim_alpha`, `scrim_stops`) is a vertical gradient of the theme's
+  ink, opaque from y = 360 down (the text zone and the footer), fading to 35 % of that toward the
+  top where the logo sits. Its opacity is the least, by steps of 0.01 and at least 0.5, at which
+  the text reads at 4.5:1 on a pure white and on a pure black picture (the display title needs
+  3:1). Built-in themes: `default` 0.61 (4.60:1 at worst), `contrast` 0.54 (4.58:1). The logo is
+  the theme's for the ink's darkness (`logos.dark` on a dark ink, falling back to the light one).
+- PPTX (#2208): a picture placeholder over the slide, the scrim as a native rectangle with a
+  gradient fill of the ink at `scrim_stops`, then the text placeholders.
 
 ### D2b: structured layouts, placed by presets
 

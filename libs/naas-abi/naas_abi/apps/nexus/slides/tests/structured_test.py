@@ -230,3 +230,24 @@ def test_a_deck_without_sections_has_no_tab_bar() -> None:
     deck = {"version": 1, "theme": "default", "slides": [_slide(_deck(), "s4")]}
     assert tab_entries(deck["slides"], CATALOG) == []
     assert 'data-chrome="tabs"' not in render_deck_html(deck, "default")
+
+
+def test_either_cover_layout_is_the_cover() -> None:
+    """Exactly one cover, first: the picture cover counts as the cover, with no new
+    rule."""
+    deck = _deck()
+    deck["slides"][0] = {
+        "id": "s1",
+        "layout": "cover-image",
+        "slots": {
+            "title": "Platform review",
+            "picture": {"src": "operations/slides/x/assets/hills.png", "alt": "Hills"},
+        },
+    }
+    assert _messages("schema", deck) == []
+    assert _messages("structure", deck) == []
+    deck["slides"].insert(
+        1, {"id": "s1b", "layout": "cover", "slots": {"title": "Again"}}
+    )
+    rules = [rule for rule, _ in _messages("structure", deck)]
+    assert rules == ["cover"]

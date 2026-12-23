@@ -22,7 +22,7 @@
 }
 /* Workflow steps and graph boxes: cards on the surface, the last field takes the rest. */
 .el-flow, .el-nodes {
-  padding: var(--el-item-padding); background: var(--slide-surface); border-radius: 12px;
+  padding: var(--el-item-padding); background: var(--slide-surface);
 }
 .el-flow > .el-field:last-child, .el-nodes > .el-field:last-child { flex: 1 1 auto; min-height: 0; }
 .el-flow .el-field--text { font-size: var(--slide-size-body); }
@@ -36,7 +36,7 @@
 .slot--nodes[data-preset^="hub"] [data-item="1"] .el-field { color: var(--slide-on-accent-1); }
 /* People of an organization chart: centred, the root in the accent. */
 .el-org {
-  padding: var(--el-item-padding); background: var(--slide-surface); border-radius: 12px;
+  padding: var(--el-item-padding); background: var(--slide-surface);
   justify-content: center; text-align: center;
 }
 .el-org .el-field--caption { height: calc(1em * var(--slide-line-body)); }

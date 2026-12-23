@@ -163,3 +163,41 @@ def test_elements_read_only_theme_roles() -> None:
         assert size.strip().startswith(("var(--slide-size-", "var(--el-size-")), size
     for colour in re.findall(r"(?<![-\w])(?:color|background):\s*([^;]+);", css):
         assert colour.strip().startswith(("var(--slide-", "none")), colour
+
+
+def test_every_shape_is_square() -> None:
+    """No border radius in the element bank, nor in a rendered deck: the PPTX shapes
+    are rectangles."""
+    css = re.sub(r"/\*.*?\*/", "", stylesheet(), flags=re.DOTALL)
+    assert "radius" not in css
+    html = render_deck_html(VALID, "default")
+    assert not re.search(r"radius\s*:", html)
+    assert " rx=" not in html
+
+
+def test_a_picture_cover_sets_its_text_on_the_scrim() -> None:
+    deck = {
+        "version": 1,
+        "theme": "default",
+        "slides": [
+            {
+                "id": "s1",
+                "layout": "cover-image",
+                "slots": {
+                    "title": "Platform review",
+                    "subtitle": "What we build next",
+                    "picture": {"src": "data:image/png;base64,AAAA", "alt": "Hills"},
+                },
+            }
+        ],
+    }
+    html = render_deck_html(
+        deck, "default", options=RenderOptions(confidentiality="Confidential")
+    )
+    (section,) = _sections(html)
+    assert 'data-chrome="scrim"' in section
+    assert "--el-scrim:0.61;" in section
+    assert section.index('data-slot="picture"') < section.index('data-chrome="scrim"')
+    assert section.index('data-chrome="scrim"') < section.index('data-slot="title"')
+    assert section.count("slot--inverse") == 2
+    assert "chrome-footer--inverse" in section

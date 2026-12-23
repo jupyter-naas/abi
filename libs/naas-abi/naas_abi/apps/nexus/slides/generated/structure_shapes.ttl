@@ -227,6 +227,48 @@ shape:layout-cover-picture a sh:PropertyShape ;
   sh:path slot:picture ;
   sh:maxCount 1 .
 
+shape:layout-cover-image a sh:NodeShape ;
+  rdfs:label "Cover on a picture slides"@en ;
+  sh:target [
+    a sh:SPARQLTarget ;
+    sh:prefixes <http://ontology.naas.ai/presentation/shape/> ;
+    sh:select """SELECT ?this WHERE { ?this pres:usesLayout layout:cover-image . }
+"""
+  ] ;
+  sh:closed true ;
+  sh:ignoredProperties ( rdf:type pres:slideId pres:position pres:usesLayout pres:isSlideOf pres:notes pres:arrangement ) ;
+  sh:property shape:layout-cover-image-picture , shape:layout-cover-image-title , shape:layout-cover-image-subtitle , shape:layout-cover-image-date .
+
+shape:layout-cover-image-picture a sh:PropertyShape ;
+  sh:path slot:picture ;
+  sh:minCount 1 ;
+  sh:maxCount 1 .
+
+shape:layout-cover-image-title a sh:PropertyShape ;
+  sh:path slot:title ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-image-title-value .
+
+shape:layout-cover-image-title-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 47 ] .
+
+shape:layout-cover-image-subtitle a sh:PropertyShape ;
+  sh:path slot:subtitle ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-image-subtitle-value .
+
+shape:layout-cover-image-subtitle-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 133 ] .
+
+shape:layout-cover-image-date a sh:PropertyShape ;
+  sh:path slot:date ;
+  sh:maxCount 1 ;
+  sh:node shape:layout-cover-image-date-value .
+
+shape:layout-cover-image-date-value a sh:NodeShape ;
+  sh:property [ sh:path pres:text ; sh:maxLength 108 ] .
+
 shape:layout-four-cells a sh:NodeShape ;
   rdfs:label "Four cells slides"@en ;
   sh:target [

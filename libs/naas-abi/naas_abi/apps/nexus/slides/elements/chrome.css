@@ -14,7 +14,7 @@
 .slide .chrome-tabs ol { list-style: none; margin: 0; padding: 0; }
 .chrome-tab {
   position: absolute; display: flex; align-items: center; overflow: hidden;
-  padding: 0 16px; border-radius: 8px 8px 0 0;
+  padding: 0 16px;
   font-size: var(--slide-size-caption); line-height: var(--slide-line-body);
   color: var(--slide-ink-muted); white-space: nowrap;
 }
@@ -26,3 +26,13 @@
 .chrome-number { position: absolute; }
 .el-logo { width: 100%; height: 100%; }
 .el-logo img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; object-position: left center; }
+/* The ink scrim over a full-bleed picture: opaque from the text zone down, fading
+   toward the top. Its opacity (--el-scrim) is computed from the theme (chrome.py). */
+.chrome-scrim {
+  position: absolute; pointer-events: none;
+  background-image: linear-gradient(to bottom,
+    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * var(--el-scrim-top) * 100%), transparent) 0%,
+    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * 100%), transparent) var(--el-scrim-from),
+    color-mix(in srgb, var(--slide-ink) calc(var(--el-scrim) * 100%), transparent) 100%);
+}
+.chrome-footer--inverse { color: var(--slide-background); }

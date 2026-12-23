@@ -277,6 +277,68 @@ layout:cover a owl:NamedIndividual , pres:Layout ;
   pres:pptxPlaceholderType "pic" ;
   pres:pptxPlaceholderIdx 14 .
 
+layout:cover-image a owl:NamedIndividual , pres:Layout ;
+  rdfs:label "Cover on a picture"@en ;
+  skos:definition "Opens the deck on a picture covering the slide: the title, a subtitle and a date or recipient set on it."@en ;
+  pres:layoutId "cover-image" ;
+  pres:layoutRole "cover" ;
+  pres:pptxLayoutName "Title Slide Picture" ;
+  pres:hasTabBar false ;
+  pres:hasSlot <http://ontology.naas.ai/presentation/layout/cover-image/picture> , <http://ontology.naas.ai/presentation/layout/cover-image/title> , <http://ontology.naas.ai/presentation/layout/cover-image/subtitle> , <http://ontology.naas.ai/presentation/layout/cover-image/date> .
+
+<http://ontology.naas.ai/presentation/layout/cover-image/picture> a owl:NamedIndividual , pres:ImageSlot ;
+  rdfs:comment "The picture, covering the slide"@en ;
+  pres:slotName "picture" ;
+  pres:slotPredicate slot:picture ;
+  pres:readingOrder 0 ;
+  pres:required true ;
+  pres:boxX 0 ;
+  pres:boxY 0 ;
+  pres:boxWidth 1280 ;
+  pres:boxHeight 720 ;
+  pres:pptxPlaceholderType "pic" ;
+  pres:pptxPlaceholderIdx 14 .
+
+<http://ontology.naas.ai/presentation/layout/cover-image/title> a owl:NamedIndividual , pres:TitleSlot ;
+  pres:slotName "title" ;
+  pres:slotPredicate slot:title ;
+  pres:readingOrder 1 ;
+  pres:required true ;
+  pres:capacity 47 ;
+  pres:boxX 48 ;
+  pres:boxY 384 ;
+  pres:boxWidth 781 ;
+  pres:boxHeight 136 ;
+  pres:pptxPlaceholderType "ctrTitle" ;
+  pres:pptxPlaceholderIdx 0 .
+
+<http://ontology.naas.ai/presentation/layout/cover-image/subtitle> a owl:NamedIndividual , pres:SubtitleSlot ;
+  pres:slotName "subtitle" ;
+  pres:slotPredicate slot:subtitle ;
+  pres:readingOrder 2 ;
+  pres:required false ;
+  pres:capacity 133 ;
+  pres:boxX 48 ;
+  pres:boxY 536 ;
+  pres:boxWidth 781 ;
+  pres:boxHeight 64 ;
+  pres:pptxPlaceholderType "subTitle" ;
+  pres:pptxPlaceholderIdx 1 .
+
+<http://ontology.naas.ai/presentation/layout/cover-image/date> a owl:NamedIndividual , pres:CaptionSlot ;
+  rdfs:comment "Date or recipient"@en ;
+  pres:slotName "date" ;
+  pres:slotPredicate slot:date ;
+  pres:readingOrder 3 ;
+  pres:required false ;
+  pres:capacity 108 ;
+  pres:boxX 48 ;
+  pres:boxY 616 ;
+  pres:boxWidth 781 ;
+  pres:boxHeight 24 ;
+  pres:pptxPlaceholderType "body" ;
+  pres:pptxPlaceholderIdx 13 .
+
 layout:four-cells a owl:NamedIndividual , pres:Layout ;
   rdfs:label "Four cells"@en ;
   skos:definition "A title, a lead and four cells in a 2 × 2 grid, each a heading over its text."@en ;

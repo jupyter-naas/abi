@@ -40,10 +40,14 @@ from naas_abi.apps.nexus.slides.chrome import (
     ITEM_PADDING,
     LOGO,
     MAX_TABS,
+    SCRIM,
+    SCRIM_TEXT_TOP,
+    SCRIM_TOP_RATIO,
     SECTION_NUMBER,
     TAB_BAR,
     box_style,
     chrome_for,
+    scrim_alpha,
     tab_box,
 )
 from naas_abi.apps.nexus.slides.connectors import preset_links
@@ -60,6 +64,7 @@ from naas_abi.apps.nexus.slides.spec import (
     load_catalog,
 )
 from naas_abi.apps.nexus.slides.theme import Theme, to_css_variables
+from naas_abi.apps.nexus.slides.theme.color import is_light
 from naas_abi.apps.nexus.slides.themes import ThemeInput, as_theme, theme_logo
 
 ELEMENTS_DIR = Path(__file__).resolve().parent / "elements"
@@ -154,6 +159,8 @@ def render_slides(
     agenda = agenda_entries(slides, catalog)
     tabs = tab_entries(slides, catalog)
     logo = _logo_src(theme, assets)
+    logo_on_ink = _logo_src(theme, assets, on_ink=True)
+    scrim = _scrim(theme)
     out = []
     current: int | None = None
     for index, slide in enumerate(slides, start=start):
@@ -168,6 +175,7 @@ def render_slides(
             slot=_slot_placer(slide, spec, values, elements, assets, logo),
             spec=spec,
             agenda=agenda,
+            scrim=lambda: scrim,
         )
         out.append(
             _section(
@@ -175,7 +183,7 @@ def render_slides(
                 spec,
                 index,
                 body.strip(),
-                logo,
+                logo_on_ink if spec.backdrop else logo,
                 options,
                 tabs=tabs if spec.tabs else [],
                 active=current,
@@ -384,6 +392,7 @@ def _slot_placer(
         value: Any = missing,
         anchor: str = "top",
         align: str = "start",
+        tone: str = "ink",
         **options: Any,
     ) -> Markup:
         slot_spec = spec.slots[name]
@@ -421,6 +430,8 @@ def _slot_placer(
             classes.append(f"slot--{anchor}")
         if align != "start":
             classes.append(f"slot--{align}")
+        if tone != "ink":
+            classes.append(f"slot--{tone}")
         structured = slot_spec.kind in STRUCTURED_KINDS
         if structured:
             classes.append("slot--structured")
@@ -491,7 +502,7 @@ def _section(
             f'<div class="chrome-logo" data-chrome="logo" style="{box_style(LOGO)}">'
             f'<img src="{html.escape(logo)}" alt=""></div>'
         )
-    footer = _footer(chrome, index, logo, options)
+    footer = _footer(chrome, index, logo, options, inverse=spec.backdrop)
     if footer:
         parts.append(footer)
     variables = f"--el-item-padding:{ITEM_PADDING}px;--el-field-gap:{FIELD_GAP}px"
@@ -503,7 +514,14 @@ def _section(
     )
 
 
-def _footer(chrome: Any, index: int, logo: str | None, options: RenderOptions) -> str:
+def _footer(
+    chrome: Any,
+    index: int,
+    logo: str | None,
+    options: RenderOptions,
+    *,
+    inverse: bool = False,
+) -> str:
     start = (
         f'<span class="chrome-footer__logo" data-chrome="footer-logo">'
         f'<img src="{html.escape(logo)}" alt=""></span>'
@@ -522,7 +540,8 @@ def _footer(chrome: Any, index: int, logo: str | None, options: RenderOptions) -
     if not (chrome.footer and (start or end)):
         return ""
     return (
-        f'<footer class="chrome-footer" data-chrome="footer" style="{box_style(FOOTER)}">'
+        f'<footer class="chrome-footer{" chrome-footer--inverse" if inverse else ""}"'
+        f' data-chrome="footer" style="{box_style(FOOTER)}">'
         f'{start}<span class="chrome-footer__end">{"".join(end)}</span></footer>'
     )
 
@@ -538,15 +557,39 @@ def _unknown_slide(slide: Mapping[str, Any], index: int) -> str:
 
 def _deck_title(deck: Mapping[str, Any]) -> str | None:
     for slide in deck.get("slides") or []:
-        if isinstance(slide, Mapping) and slide.get("layout") == "cover":
+        if isinstance(slide, Mapping) and str(slide.get("layout", "")).startswith(
+            "cover"
+        ):
             title = (slide.get("slots") or {}).get("title")
             if isinstance(title, str) and title.strip():
                 return plain_text(title)
     return None
 
 
-def _logo_src(theme: Theme, assets: AssetResolver) -> str | None:
-    logo = theme_logo(theme)
+def _scrim(theme: Theme) -> Markup:
+    """The ink scrim over a full-bleed picture, its opacity from the theme
+    (``chrome.scrim_alpha``)."""
+    variables = (
+        f"--el-scrim:{scrim_alpha(theme):g};--el-scrim-top:{SCRIM_TOP_RATIO:g};"
+        f"--el-scrim-from:{SCRIM_TEXT_TOP / SCRIM.h * 100:g}%"
+    )
+    return Markup(  # nosec B704 - numbers and the chrome's box only
+        f'<div class="chrome-scrim" data-chrome="scrim" aria-hidden="true"'
+        f' style="{box_style(SCRIM)};{variables}"></div>'
+    )
+
+
+def _logo_src(
+    theme: Theme, assets: AssetResolver, *, on_ink: bool = False
+) -> str | None:
+    """The theme's logo for its background, or, ``on_ink``, for the ink scrim of a
+    full-bleed picture (the dark logo on a dark ink, falling back to the light one)."""
+    if on_ink:
+        dark_ink = not is_light(theme.palette.ink)
+        logos = theme.logos
+        logo = (logos.dark or logos.light) if dark_ink else (logos.light or logos.dark)
+    else:
+        logo = theme_logo(theme)
     if not logo:
         return None
     return logo if logo.startswith("data:") else assets(logo)

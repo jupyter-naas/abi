@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from naas_abi.apps.nexus.slides import pictures
 from naas_abi.apps.nexus.slides.browser import chromium_page, load, overflows
 from naas_abi.apps.nexus.slides.capacities import (
     Capacities,
@@ -61,6 +62,8 @@ CONFIDENTIALITY = "Confidential"
 # The contact sheet's order: a deck's, from its cover to its end.
 SHEET_ORDER = (
     "cover",
+    "cover-image",
+    "cover-image--light",
     "agenda",
     "section",
     "title-subtitle",
@@ -102,7 +105,16 @@ PICTURE = _data_uri(_PICTURE_SVG)
 PICTURE_PATH = "operations/slides/gallery/assets/picture.svg"
 
 
+# Full-bleed pictures: a calm landscape, and a light, busy one (the scrim's hard case).
+LANDSCAPE_PATH = "operations/slides/gallery/assets/landscape.png"
+LIGHT_PATH = "operations/slides/gallery/assets/light.png"
+
+
 def gallery_assets(src: str) -> str | None:
+    if src == LANDSCAPE_PATH:
+        return pictures.landscape()
+    if src == LIGHT_PATH:
+        return pictures.light_busy()
     return PICTURE if src == PICTURE_PATH else None
 
 
@@ -153,7 +165,9 @@ def _stress_slots(
     for name, slot in spec.slots.items():
         if slot.kind is SlotKind.IMAGE and name == "logo":
             continue  # the theme's logo stands in
-        if slot.kind is SlotKind.IMAGE:
+        if slot.kind is SlotKind.IMAGE and spec.backdrop:
+            slots[name] = {"src": LANDSCAPE_PATH, "alt": "Ridges under a pale sky"}
+        elif slot.kind is SlotKind.IMAGE:
             slots[name] = {"src": PICTURE_PATH, "alt": "A landscape in grey"}
         elif slot.kind is SlotKind.CHOICE:
             continue
@@ -207,6 +221,15 @@ def stress_deck(
                 "slots": _stress_slots(spec, capacities, shape, base),
             }
         )
+        if spec.backdrop:
+            # The same cover on a light, busy picture: the scrim must hold.
+            light = _stress_slots(spec, capacities, shape, base)
+            for name, slot in spec.slots.items():
+                if slot.kind is SlotKind.IMAGE:
+                    light[name] = {"src": LIGHT_PATH, "alt": "Pale stripes and dots"}
+            slides.append(
+                {"id": f"{layout_id}--light", "layout": layout_id, "slots": light}
+            )
         if not every_preset:
             continue
         for name, slot in structured.items():
@@ -378,8 +401,22 @@ SEQUENCE: list[dict[str, Any]] = [
 ]
 
 
+# The theme whose sequence opens on the cover on a picture.
+IMAGE_COVER_THEME = "contrast"
+
+
+def sequence_slides(theme_id: str) -> list[dict[str, Any]]:
+    slides = [dict(s) for s in SEQUENCE]
+    if theme_id == IMAGE_COVER_THEME:
+        cover = slides[0]
+        slots = {k: v for k, v in cover["slots"].items() if k != "picture"}
+        slots["picture"] = {"src": LANDSCAPE_PATH, "alt": "Ridges under a pale sky"}
+        slides[0] = {**cover, "layout": "cover-image", "slots": slots}
+    return slides
+
+
 def sequence_html(theme_id: str) -> str:
-    deck = {"version": 1, "theme": theme_id, "slides": SEQUENCE}
+    deck = {"version": 1, "theme": theme_id, "slides": sequence_slides(theme_id)}
     theme = gallery_theme(theme_id)
     slides = render_slides(
         deck,
@@ -438,6 +475,14 @@ def capture(
             print(f"{theme_id}: boxes overflow: {problems}", file=sys.stderr)
         order = _sheet_order(catalog)
         shots = _shoot_slides(page, html_text, order, folder)
+        labels = {lid: catalog[lid.split("--")[0]].name for lid in order}
+        labels.update(
+            {
+                lid: f"{labels[lid]}, light picture"
+                for lid in order
+                if lid.endswith("--light")
+            }
+        )
         written += shots.values()
         parts = folder / "_sequence"
         parts.mkdir(exist_ok=True)
@@ -447,16 +492,14 @@ def capture(
         page.set_viewport_size({"width": CAPTURE_WIDTH, "height": 400})
         sheets = {
             "_sheet.png": (
-                _grid_html(
-                    theme_id, [(catalog[lid].name, shots[lid]) for lid in order], 4
-                )
+                _grid_html(theme_id, [(labels[lid], shots[lid]) for lid in order], 4)
             ),
             "_sequence.png": (
                 _grid_html(
                     theme_id,
                     [
                         (f"{i}. {catalog[s['layout']].name}", sequence[s["id"]])
-                        for i, s in enumerate(SEQUENCE, start=1)
+                        for i, s in enumerate(sequence_slides(theme_id), start=1)
                     ],
                     4,
                 )
@@ -471,8 +514,13 @@ def capture(
 
 
 def _sheet_order(catalog: LayoutCatalog) -> list[str]:
+    """The layouts in a deck's order, each backdrop layout followed by its light
+    picture variant."""
     rank = {lid: i for i, lid in enumerate(SHEET_ORDER)}
-    return sorted(catalog, key=lambda lid: (rank.get(lid, len(rank)), lid))
+    ids = list(catalog) + [
+        f"{lid}--light" for lid, spec in catalog.items() if spec.backdrop
+    ]
+    return sorted(ids, key=lambda lid: (rank.get(lid, len(rank)), lid))
 
 
 def _grid_html(theme_id: str, shots: list[tuple[str, Path]], columns: int) -> str:

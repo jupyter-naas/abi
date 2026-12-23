@@ -1,6 +1,7 @@
 /* The canvas, the slot boxes and the type steps derived from the theme's scale.
    Every value below is a theme role (--slide-*) or derived from one; the boxes'
-   positions come from the layout spec, as inline styles. */
+   positions come from the layout spec, as inline styles. Every shape is square:
+   no border radius anywhere (render_test checks it). */
 html, body { margin: 0; padding: 0; background: var(--slide-surface); }
 .deck {
   display: flex; flex-direction: column; align-items: center; gap: 24px;
@@ -39,3 +40,5 @@ html, body { margin: 0; padding: 0; background: var(--slide-surface); }
   .slide { break-after: page; }
   .slide:last-child { break-after: auto; }
 }
+/* Text set on a picture, over the ink scrim: in the background colour. */
+.slide .slot--inverse, .slide .slot--inverse * { color: var(--slide-background); }

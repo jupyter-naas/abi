@@ -317,6 +317,98 @@
       "title": "ComparisonSlots",
       "type": "object"
     },
+    "CoverImageSlide": {
+      "additionalProperties": false,
+      "description": "A slide on the cover-image layout.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "layout": {
+          "const": "cover-image",
+          "title": "Layout",
+          "type": "string"
+        },
+        "slots": {
+          "$ref": "#/$defs/CoverImageSlots"
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "slots"
+      ],
+      "title": "CoverImageSlide",
+      "type": "object"
+    },
+    "CoverImageSlots": {
+      "additionalProperties": false,
+      "description": "Opens the deck on a picture covering the slide: the title, a subtitle and a date or recipient set on it.",
+      "properties": {
+        "picture": {
+          "$ref": "#/$defs/ImageValue",
+          "description": "The picture, covering the slide",
+          "x-kind": "image"
+        },
+        "title": {
+          "description": "title (at most 47 characters, Markdown markup not counted)",
+          "title": "Title",
+          "type": "string",
+          "x-capacity": 47,
+          "x-kind": "title"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "subtitle (at most 133 characters, Markdown markup not counted)",
+          "title": "Subtitle",
+          "x-capacity": 133,
+          "x-kind": "subtitle"
+        },
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Date or recipient (at most 108 characters, Markdown markup not counted)",
+          "title": "Date",
+          "x-capacity": 108,
+          "x-kind": "caption"
+        }
+      },
+      "required": [
+        "picture",
+        "title"
+      ],
+      "title": "CoverImageSlots",
+      "type": "object"
+    },
     "CoverSlide": {
       "additionalProperties": false,
       "description": "A slide on the cover layout.",
@@ -2141,6 +2233,7 @@
             "closing": "#/$defs/ClosingSlide",
             "comparison": "#/$defs/ComparisonSlide",
             "cover": "#/$defs/CoverSlide",
+            "cover-image": "#/$defs/CoverImageSlide",
             "four-cells": "#/$defs/FourCellsSlide",
             "frame": "#/$defs/FrameSlide",
             "graph": "#/$defs/GraphSlide",
@@ -2172,6 +2265,9 @@
           },
           {
             "$ref": "#/$defs/CoverSlide"
+          },
+          {
+            "$ref": "#/$defs/CoverImageSlide"
           },
           {
             "$ref": "#/$defs/FourCellsSlide"

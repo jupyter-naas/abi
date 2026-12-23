@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.slides.spec import (
     COUNTED_KINDS,
     LAYOUTS_DIR,
     STRUCTURED_KINDS,
+    Box,
     LayoutRole,
     load_catalog,
 )
@@ -30,6 +31,7 @@ from naas_abi.apps.nexus.slides.themes import BUILTIN_THEMES
 
 BASE_LAYOUTS = {
     "cover": LayoutRole.COVER,
+    "cover-image": LayoutRole.COVER,
     "agenda": LayoutRole.AGENDA,
     "section": LayoutRole.SECTION,
     "title-subtitle": LayoutRole.CONTENT,
@@ -51,7 +53,7 @@ BASE_LAYOUTS = {
 CATALOG = load_catalog()
 # Left edges and right edges of the grid's columns; a picture may also run to the
 # slide's edge, which none does today.
-LEFT_EDGES = {column_x(i) for i in range(COLUMNS)}
+LEFT_EDGES = {column_x(i) for i in range(COLUMNS)} | {0}
 RIGHT_EDGES = {column_x(i) + span_width(1) for i in range(COLUMNS)} | {CANVAS_WIDTH}
 
 
@@ -120,7 +122,10 @@ def test_boxes_do_not_overlap(layout_id: str) -> None:
     boxes = [
         (n, s.box)
         for n, s in CATALOG[layout_id].slots.items()
-        if s.box is not None and s.shown == "slide"
+        if s.box is not None
+        and s.shown == "slide"
+        # A backdrop picture lies under everything.
+        and not (CATALOG[layout_id].backdrop and s.kind.value == "image")
     ]
     for i, (a, ba) in enumerate(boxes):
         for b, bb in boxes[i + 1 :]:
@@ -248,5 +253,30 @@ def test_presets_place_every_item_inside_the_area(layout_id: str) -> None:
 def test_display_titles_hold_two_lines() -> None:
     """The cover's, a section's and the closing slide's titles are set large on two
     lines at most."""
-    for layout_id in ("cover", "section", "closing"):
+    for layout_id in ("cover", "cover-image", "section", "closing"):
         assert CATALOG[layout_id].slots["title"].box.h <= 136, layout_id  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("theme_id", BUILTIN_THEMES)
+def test_text_on_a_picture_reads_on_any_picture(theme_id: str) -> None:
+    """cover-image: the text sits where the scrim is opaque, and there it reads at
+    4.5:1 (3:1 for the display title) on a white and on a black picture."""
+    from naas_abi.apps.nexus.slides.chrome import (
+        FOOTER,
+        SCRIM_TEXT_TOP,
+        scrim_alpha,
+        scrim_contrast,
+        scrim_stops,
+    )
+    from naas_abi.apps.nexus.slides.themes import as_theme
+
+    theme = as_theme(theme_id)
+    spec = CATALOG["cover-image"]
+    assert spec.backdrop and spec.slots["picture"].box == Box(x=0, y=0, w=1280, h=720)
+    for name in ("title", "subtitle", "date"):
+        assert spec.slots[name].box.y >= SCRIM_TEXT_TOP, name  # type: ignore[union-attr]
+    assert FOOTER.y >= SCRIM_TEXT_TOP
+    alpha = scrim_alpha(theme)
+    assert scrim_contrast(theme, alpha) >= 4.5
+    assert scrim_alpha(theme, 3.0) <= alpha
+    assert scrim_stops(theme)[1:] == [(SCRIM_TEXT_TOP / 720, alpha), (1.0, alpha)]

@@ -44,7 +44,10 @@ def test_the_packaged_layouts_load() -> None:
     assert {"cover", "agenda", "section", "one-column"} <= set(catalog)
     assert catalog["agenda"].entries_slot == "items"
     assert catalog["one-column"].title_slot == "title"
-    assert [spec.id for spec in catalog.with_role(LayoutRole.COVER)] == ["cover"]
+    assert [spec.id for spec in catalog.with_role(LayoutRole.COVER)] == [
+        "cover",
+        "cover-image",
+    ]
 
 
 def test_a_spec_reads_in_reading_order() -> None:
