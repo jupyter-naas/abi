@@ -15,6 +15,7 @@ import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
 import { appleTouchIcon, viewportThemeColor } from '@/lib/web-app-manifest';
 import { fetchTenantBranding } from '@/lib/tenant-branding';
 import { IntlRootProvider } from '@/i18n/client-provider';
+import { localeDirection } from '@/i18n/direction';
 import { LocaleSync } from '@/i18n/locale-sync';
 import { requestLanguages } from '@/i18n/request';
 import { pickMessages, ROOT_NAMESPACES, type CatalogMessages } from '@/i18n/messages';
@@ -28,6 +29,25 @@ const inter = localFont({
   // The file holds Latin alone: Cyrillic, Han, kana, Hangul and Devanagari take the system's
   // sans-serif (picked by `<html lang>`), never the browser's serif.
   fallback: ['system-ui', 'sans-serif'],
+});
+
+// Arabic letters (#2241, D6): IBM Plex Sans Arabic (OFL, public/fonts/IBMPlexSansArabic-OFL.txt),
+// the Arabic glyphs alone. First in the stack (tailwind.config.ts, `fontFamily.sans`) but limited to
+// the Arabic blocks by its unicode-range, so Latin letters stay in Inter and the browser fetches it
+// only for a page that shows Arabic: never preloaded, and no fallback face of its own, which would
+// otherwise take the Latin letters from Inter.
+const plexArabic = localFont({
+  src: [
+    { path: '../../public/fonts/IBMPlexSansArabic-Regular.woff2', weight: '400' },
+    { path: '../../public/fonts/IBMPlexSansArabic-Medium.woff2', weight: '500' },
+    { path: '../../public/fonts/IBMPlexSansArabic-SemiBold.woff2', weight: '600' },
+    { path: '../../public/fonts/IBMPlexSansArabic-Bold.woff2', weight: '700' },
+  ],
+  variable: '--font-arabic',
+  display: 'swap',
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: 'unicode-range', value: 'U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFC' }],
 });
 
 const jetbrainsMono = localFont({
@@ -143,7 +163,13 @@ export default async function RootLayout({
   ]);
 
   return (
-    <html lang={locale} className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+    // The page's direction comes from its language (#2241, D1), on the server: no flash.
+    <html
+      lang={locale}
+      dir={localeDirection(locale)}
+      className={`${inter.variable} ${plexArabic.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         {/* The workspace's or organization's colors this page last showed, before it paints: no
             flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
@@ -151,7 +177,7 @@ export default async function RootLayout({
             Next's runtime, after the first paint. */}
         <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
       </head>
-      <body className={`${inter.className} antialiased`}>
+      <body className="font-sans antialiased">
         {/* During a view ("View as") the browser keeps nothing: before any store exists. */}
         <Script
           id="nexus-view-storage-guard"

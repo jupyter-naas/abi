@@ -50,7 +50,7 @@ function RootCard({ entry }: { entry: ResourceEntry }) {
   return (
     <div className="data-codenv-root">
       {count !== undefined && <p className="data-codenv-count">{count}</p>}
-      <p className="data-card-summary">{entry.attributes.summary}</p>
+      <p dir="auto" className="data-card-summary own-direction">{entry.attributes.summary}</p>
     </div>
   );
 }

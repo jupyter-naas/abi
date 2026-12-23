@@ -28,13 +28,13 @@ export default function VerticalsPage() {
       </header>
 
       <div className="flex flex-1 overflow-hidden">
-        <aside className="w-72 flex-shrink-0 overflow-y-auto border-r border-border/50">
+        <aside className="w-72 flex-shrink-0 overflow-y-auto border-e border-border/50">
           {VERTICALS.map((v) => (
             <button
               key={v.id}
               onClick={() => setActiveId(v.id)}
               className={cn(
-                'flex w-full flex-col gap-1 border-b border-border/30 px-3 py-3 text-left transition-colors hover:bg-workspace-accent-5',
+                'flex w-full flex-col gap-1 border-b border-border/30 px-3 py-3 text-start transition-colors hover:bg-workspace-accent-5',
                 activeId === v.id && 'bg-workspace-accent-10',
               )}
             >
@@ -80,7 +80,7 @@ export default function VerticalsPage() {
                 </div>
                 <p className="text-xs text-muted-foreground">{t('about')}</p>
               </div>
-              <div className="w-96 flex-shrink-0 border-l border-border/50">
+              <div className="w-96 flex-shrink-0 border-s border-border/50">
                 <AgentPanel agent={active.agent} />
               </div>
             </div>

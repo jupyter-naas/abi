@@ -33,7 +33,7 @@ export function Toolbar({
       className={cn('flex min-h-10 min-w-0 items-center gap-2 border-b border-border px-3 py-1.5', className)}
     >
       {children}
-      {end ? <div className="ml-auto flex shrink-0 items-center gap-1">{end}</div> : null}
+      {end ? <div className="ms-auto flex shrink-0 items-center gap-1">{end}</div> : null}
     </div>
   );
 }
@@ -180,7 +180,7 @@ export function ToolbarItems({
           className={cn(
             isFolded(item) ? 'hidden' : item.grow ? 'flex min-w-40 flex-1 items-center' : 'flex shrink-0 items-center',
             collapseOnPhone && item.menu && 'phone:hidden',
-            index === firstEnd && 'ml-auto',
+            index === firstEnd && 'ms-auto',
           )}
         >
           {item.node}
@@ -192,7 +192,7 @@ export function ToolbarItems({
           className={cn(
             items.some(isFolded) ? 'flex' : 'hidden phone:flex',
             'shrink-0 items-center',
-            firstEnd < 0 && items.some((item) => item.end) && 'ml-auto',
+            firstEnd < 0 && items.some((item) => item.end) && 'ms-auto',
           )}
         >
           <Menu

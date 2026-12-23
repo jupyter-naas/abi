@@ -8,5 +8,6 @@
   { "code": "ru", "name": "Русский" },
   { "code": "ja", "name": "日本語" },
   { "code": "ko", "name": "한국어" },
-  { "code": "hi", "name": "हिन्दी" }
+  { "code": "hi", "name": "हिन्दी" },
+  { "code": "ar", "name": "العربية" }
 ]

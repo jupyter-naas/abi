@@ -2,7 +2,7 @@
 .ontology-icon-trigger { position:relative; display:flex; align-items:center; justify-content:center; padding:4px; margin:-4px; border:1px solid transparent; border-radius:0; color:inherit; cursor:pointer; }
 .ontology-icon-trigger:hover,.ontology-icon-trigger:focus-visible { background:var(--muted-bg-hex); border-color:var(--border-hex); }
 .ontology-icon-trigger:disabled { cursor:default; }
-.ontology-icon-trigger-hint { position:absolute; left:calc(100% + 8px); top:50%; transform:translateY(-50%); white-space:nowrap; font-size:var(--font-size-caption); color:var(--muted-foreground-hex); opacity:0; pointer-events:none; }
+.ontology-icon-trigger-hint { position:absolute; inset-inline-start:calc(100% + 8px); top:50%; transform:translateY(-50%); white-space:nowrap; font-size:var(--font-size-caption); color:var(--muted-foreground-hex); opacity:0; pointer-events:none; }
 .ontology-icon-trigger:hover .ontology-icon-trigger-hint,.ontology-icon-trigger:focus-visible .ontology-icon-trigger-hint { opacity:1; }
 .ontology-icon-picker-overlay { position:fixed; inset:0; z-index:500; background:transparent; }
 .ontology-icon-picker { position:fixed; z-index:501; display:flex; flex-direction:column; min-height:0; border:1px solid var(--border-hex); border-radius:0; background:var(--background-hex); color:var(--foreground-hex); box-shadow:0 8px 28px #00000024; font-size:12px; line-height:1.5; }
@@ -21,7 +21,7 @@
 .ontology-icon-picker-grid button > svg { width:26px; height:26px; }
 .ontology-icon-picker-grid button:hover { background:var(--muted-bg-hex); }
 .ontology-icon-picker-grid button[aria-pressed="true"] { color:var(--workspace-accent,var(--color-primary)); border-color:currentColor; }
-.ontology-icon-picker-grid button > .ontology-icon-picker-check { position:absolute; right:0; bottom:0; width:10px; height:10px; background:var(--background-hex); }
+.ontology-icon-picker-grid button > .ontology-icon-picker-check { position:absolute; inset-inline-end:0; bottom:0; width:10px; height:10px; background:var(--background-hex); }
 .ontology-icon-picker-placeholder { width:22px; height:22px; background:var(--muted-bg-hex); }
 .ontology-icon-picker-more { display:block; width:100%; padding:9px; margin-top:10px; border:1px solid var(--border-hex); color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-icon-picker > footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; border-top:1px solid var(--border-hex); flex-shrink:0; }

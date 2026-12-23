@@ -74,7 +74,7 @@ export function CapabilityGroupPicker({
             key={group.id}
             className="flex"
             label={
-              <span className="truncate" title={group.description || group.name}>
+              <span dir="auto" className="truncate own-direction" title={group.description || group.name}>
                 {group.name}
               </span>
             }

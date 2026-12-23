@@ -262,7 +262,7 @@ export default function GraphKnowledgeUniverse({
         {empty ? (
           <p className="ontology-dashboard-empty graph-universe-stage graph-universe-empty">{empty}</p>
         ) : webgl ? (
-          <div ref={host} className="graph-universe-stage" role="img" aria-label={t('stage3d')} />
+          <div ref={host} dir="ltr" className="graph-universe-stage" role="img" aria-label={t('stage3d')} />
         ) : (
           <UniverseFlat nodes={model.nodes} links={model.links} positions={positions} onSelect={setSelected} />
         )}
@@ -314,7 +314,7 @@ function UniverseFlat({
   const w = Math.max(...xs) - minX + pad;
   const h = Math.max(...ys) - minY + pad;
   return (
-    <svg className="graph-universe-stage" viewBox={`${minX} ${minY} ${w} ${h}`} role="img" aria-label={t('stage2d')}>
+    <svg style={{ direction: 'ltr' }} className="graph-universe-stage" viewBox={`${minX} ${minY} ${w} ${h}`} role="img" aria-label={t('stage2d')}>
       {links.map((link) => (
         <line
           key={`${link.source}|${link.target}`}

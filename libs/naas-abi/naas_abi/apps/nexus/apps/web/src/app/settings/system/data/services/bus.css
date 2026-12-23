@@ -35,6 +35,8 @@
 }
 
 .data-bus-summary {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-caption);
 }

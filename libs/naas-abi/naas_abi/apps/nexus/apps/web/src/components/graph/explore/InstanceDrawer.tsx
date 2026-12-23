@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, ExternalLink, Loader2, X } from 'lucide-reac
 import { useTranslations } from 'next-intl'
 import { fetchInstanceDetail, type InstanceDetail, type InstanceRelation } from '@/lib/graph-query/client'
 import { sortInstanceProperties } from '@/lib/instance-property-order'
+import { startPanelDelta } from '@/i18n/bidi'
 import { compactUri } from './format'
 
 export interface InstanceDrawerProps {
@@ -68,9 +69,11 @@ export function InstanceDrawer({
     e.preventDefault()
     const startX = e.clientX
     const startWidth = width
+    const handle = e.currentTarget
     const max = Math.max(MIN_WIDTH, window.innerWidth - 420)
     const onMove = (ev: MouseEvent) => {
-      setWidth(Math.min(Math.max(startWidth + (startX - ev.clientX), MIN_WIDTH), max))
+      // At the end of the line, the drawer grows as the pointer moves toward the start.
+      setWidth(Math.min(Math.max(startWidth - startPanelDelta(ev.clientX - startX, handle), MIN_WIDTH), max))
     }
     const onUp = () => {
       document.removeEventListener('mousemove', onMove)
@@ -145,14 +148,14 @@ export function InstanceDrawer({
 
   return (
     <aside
-      className="relative flex h-full shrink-0 flex-col border-l bg-background"
+      className="relative flex h-full shrink-0 flex-col border-s bg-background"
       style={{ width }}
       data-testid="explore-instance-drawer"
     >
-      {/* Drag-to-resize handle on the left edge. */}
+      {/* Drag-to-resize handle on the start edge. */}
       <div
         onMouseDown={startResize}
-        className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-workspace-accent/30"
+        className="absolute -start-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-workspace-accent/30"
         title={t('resize')}
         data-testid="instance-drawer-resize"
       />
@@ -170,7 +173,7 @@ export function InstanceDrawer({
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold" title={detail?.label || uri}>
+            <div dir="auto" className="truncate text-sm font-semibold own-direction" title={detail?.label || uri}>
               {detail?.label || compactUri(uri)}
             </div>
             <div className="truncate text-[11px] text-muted-foreground" title={detail?.class_uri || ''}>
@@ -280,11 +283,11 @@ function RelationSections({
     <button
       key={i}
       onClick={() => onNavigate(r.other_uri)}
-      className="flex w-full items-center gap-1.5 border-b py-1 text-left last:border-0 hover:bg-muted"
+      className="flex w-full items-center gap-1.5 border-b py-1 text-start last:border-0 hover:bg-muted"
       title={t('inspect', { uri: r.other_uri })}
     >
       <span className="truncate text-muted-foreground">{r.predicate_label || compactUri(r.predicate_uri)}</span>
-      <span className="ml-auto max-w-[150px] truncate font-medium" title={r.other_uri}>
+      <span className="ms-auto max-w-[150px] truncate font-medium" title={r.other_uri}>
         {r.other_label || compactUri(r.other_uri)}
       </span>
     </button>

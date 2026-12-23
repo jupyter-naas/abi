@@ -18,6 +18,7 @@ import { dashboardRoute } from '@/lib/ontology-dashboard';
 import { fetchOntologyList } from '@/components/ontology/use-ontology-inventory';
 import './search-picker.css';
 import { CollapsibleSection } from './collapsible-section';
+import { pastInlineEnd } from '../beside';
 import { getWorkspacePath } from './utils';
 import { useOntologyTreeKeyboard } from '@/hooks/use-ontology-tree-keyboard';
 
@@ -73,7 +74,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
   const [ontologyTooltip, setOntologyTooltip] = useState<{
     name: string;
     description: string;
-    position: { top: number; left: number };
+    position: { top: number; start: number };
   } | null>(null);
 
   const showOntologyTooltip = (
@@ -87,7 +88,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       description,
       position: {
         top: rect.top,
-        left: rect.right + 8,
+        start: pastInlineEnd(event.currentTarget, 8, rect),
       },
     });
   };
@@ -223,11 +224,11 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
           className="fixed z-[100] whitespace-nowrap rounded-md border border-border bg-popover px-3 py-2 text-sm shadow-lg animate-in fade-in-0 zoom-in-95 duration-100"
           style={{
             top: ontologyTooltip.position.top,
-            left: ontologyTooltip.position.left,
+            insetInlineStart: ontologyTooltip.position.start,
           }}
         >
           <p className="font-medium">{ontologyTooltip.name}</p>
-          <p className="text-xs text-muted-foreground">{ontologyTooltip.description}</p>
+          <p dir="auto" className="text-xs text-muted-foreground own-direction">{ontologyTooltip.description}</p>
         </div>,
         document.body
       )}
@@ -246,7 +247,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                     ? prev.filter((value: string) => value !== moduleName)
                     : [...prev, moduleName]
                 ))}
-                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-foreground"
+                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-start text-xs font-medium text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-foreground"
               >
                 <ChevronRight
                   size={10}
@@ -261,7 +262,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                 </span>
               </button>
               {moduleExpanded && (
-                <div className="ml-4 space-y-0.5">
+                <div className="ms-4 space-y-0.5">
                   {filesWithoutSubmodule.map((ontologyFile: OntologyFile) => (
                     (() => {
                       const isSelected = selectedOntologyPath === ontologyFile.path;
@@ -273,7 +274,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                           data-ontology-tree-row data-ontology-tree-item={ontologyFile.path} data-ontology-tree-select
                           onClick={() => openFile(ontologyFile.path)}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs leading-[18px] transition-colors hover:bg-workspace-accent-10",
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs leading-[18px] transition-colors hover:bg-workspace-accent-10",
                             isSelected && "bg-workspace-accent-10 text-workspace-accent"
                           )}
                           onMouseEnter={(event) => showOntologyTooltip(
@@ -285,7 +286,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                           aria-current={isSelected ? 'page' : undefined}
                         >
                           <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
-                          <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span className="block truncate text-xs text-muted-foreground">{ontologyFile.name}</span></span>
+                          <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                         </button>
                       );
                     })()
@@ -302,7 +303,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                               ? prev.filter((value: string) => value !== submoduleKey)
                               : [...prev, submoduleKey]
                           ))}
-                          className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-foreground"
+                          className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-start text-xs text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-foreground"
                         >
                           <ChevronRight
                             size={10}
@@ -312,7 +313,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                           <span className="text-xs text-muted-foreground">{submoduleFiles.length}</span>
                         </button>
                         {submoduleExpanded && (
-                          <div className="ml-4 space-y-0.5">
+                          <div className="ms-4 space-y-0.5">
                             {submoduleFiles.map((ontologyFile: OntologyFile) => (
                               (() => {
                                 const isSelected = selectedOntologyPath === ontologyFile.path;
@@ -324,7 +325,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                                     data-ontology-tree-row data-ontology-tree-item={ontologyFile.path} data-ontology-tree-select
                                     onClick={() => openFile(ontologyFile.path)}
                                     className={cn(
-                                      "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs leading-[18px] transition-colors hover:bg-workspace-accent-10",
+                                      "flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs leading-[18px] transition-colors hover:bg-workspace-accent-10",
                                       isSelected && "bg-workspace-accent-10 text-workspace-accent"
                                     )}
                                     onMouseEnter={(event) => showOntologyTooltip(
@@ -336,7 +337,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                                     aria-current={isSelected ? 'page' : undefined}
                                   >
                                     <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
-                                    <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span className="block truncate text-xs text-muted-foreground">{ontologyFile.name}</span></span>
+                                    <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                                   </button>
                                 );
                               })()

@@ -225,27 +225,27 @@ export function deskRows(px: number, pitch = DESK_PITCH): number {
 }
 
 /**
- * Where a widget being dragged shows (top-left corner, px from the grid's origin): the
+ * Where a widget being dragged shows (its top corner at the start of the line, px from the grid's origin): the
  * pointer's spot, held inside a desk `columns` wide and `rows` high (cells `pitch` px
  * apart), so the card stops at every edge of the page instead of leaving it.
  */
 export function clampToDesk(
-  left: number,
+  start: number,
   top: number,
   size: HomeWidgetSize,
   columns: number,
   rows: number,
   pitch = DESK_PITCH,
-): { left: number; top: number } {
+): { start: number; top: number } {
   const { w, h } = widgetSpan(size);
-  const maxLeft = Math.max(0, columns - w) * pitch;
+  const maxStart = Math.max(0, columns - w) * pitch;
   const maxTop = Math.max(0, Math.min(rows - h, MAX_DESK_CELL)) * pitch;
-  return { left: Math.min(Math.max(0, left), maxLeft), top: Math.min(Math.max(0, top), maxTop) };
+  return { start: Math.min(Math.max(0, start), maxStart), top: Math.min(Math.max(0, top), maxTop) };
 }
 
-/** The cell a widget shown at (left, top) px lands on: the nearest one. */
-export function nearestCell(left: number, top: number, pitch = DESK_PITCH): { x: number; y: number } {
-  return { x: Math.round(left / pitch), y: Math.round(top / pitch) };
+/** The cell a widget shown at (start, top) px lands on: the nearest one. */
+export function nearestCell(start: number, top: number, pitch = DESK_PITCH): { x: number; y: number } {
+  return { x: Math.round(start / pitch), y: Math.round(top / pitch) };
 }
 
 /** Whether the widget `id` may be dropped on (x, y): on the grid, over no other widget and no blocked cell. */
@@ -262,21 +262,21 @@ export function canDropWidget(
 
 /**
  * The cells a rectangle covers, even partly (px from the grid's origin; the gaps between
- * cells do not count), or null when it lies in a gap or above or left of the grid.
+ * cells do not count), or null when it lies in a gap or above or before the grid.
  */
 export function cellsUnder(
-  left: number,
+  start: number,
   top: number,
   width: number,
   height: number,
   pitch = DESK_PITCH,
 ): DeskBox | null {
-  const span = (start: number, length: number) => {
-    const first = Math.max(0, Math.floor((start - (pitch - DESK_GAP)) / pitch) + 1);
-    const last = Math.ceil((start + length) / pitch) - 1;
+  const span = (from: number, length: number) => {
+    const first = Math.max(0, Math.floor((from - (pitch - DESK_GAP)) / pitch) + 1);
+    const last = Math.ceil((from + length) / pitch) - 1;
     return last >= first ? { first, count: last - first + 1 } : null;
   };
-  const columns = span(left, width);
+  const columns = span(start, width);
   const rows = span(top, height);
   return columns && rows ? { x: columns.first, y: rows.first, w: columns.count, h: rows.count } : null;
 }

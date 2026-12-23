@@ -43,7 +43,7 @@ export function KpiCard({ label, value, hint, icon: Icon, trend, className }: Kp
               )}
             >
               {trendPositive ? '▲' : '▼'} {Math.abs(trend.value).toFixed(1)}%
-              {trend.label && <span className="text-muted-foreground ml-1">{trend.label}</span>}
+              {trend.label && <span className="text-muted-foreground ms-1">{trend.label}</span>}
             </p>
           )}
         </div>

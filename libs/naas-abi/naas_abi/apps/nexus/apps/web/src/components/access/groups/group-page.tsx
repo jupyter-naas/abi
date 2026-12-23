@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
 import { RolePickerDialog } from '@/components/people/role-picker-dialog';
@@ -437,7 +438,7 @@ export function GroupPage({
                     <tr key={p.id} data-policy={p.id}>
                       <td>{p.name}</td>
                       <td>{scope.label}</td>
-                      <td className="text-right">
+                      <td className="text-end">
                         <button
                           type="button"
                           className="access-button"
@@ -509,7 +510,7 @@ export function GroupPage({
                         {joinedDay(m.joinedAt)}
                       </td>
                     )}
-                    <td className="text-right">
+                    <td className="text-end">
                       {changesMembers && (isNew || can('iam:RemoveGroupMember')) &&
                         (isNew ? (
                           <button type="button" className="access-button" aria-label={t('members.removeNamed', { name: m.label })} disabled={creating} onClick={() => void removeMember(m)}>
@@ -545,7 +546,7 @@ export function GroupPage({
                     {t.rich('idp.from', {
                       claim: m.claim_value,
                       provider: m.provider,
-                      mono: (chunks) => <span className="access-mono">{chunks}</span>,
+                      mono: (chunks) => <span className="access-mono"><Ltr>{chunks}</Ltr></span>,
                     })}
                   </span>
                   {can('iam:UnmapIdpGroup') && (

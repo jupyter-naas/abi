@@ -138,20 +138,20 @@ describe('clampToDesk', () => {
   const P = DESK_PITCH;
 
   it('leaves a card inside the desk where the pointer puts it', () => {
-    expect(clampToDesk(1.4 * P, 2.6 * P, 'small', 10, 8)).toEqual({ left: 1.4 * P, top: 2.6 * P });
+    expect(clampToDesk(1.4 * P, 2.6 * P, 'small', 10, 8)).toEqual({ start: 1.4 * P, top: 2.6 * P });
   });
 
   it('stops a card at the top and left edges', () => {
-    expect(clampToDesk(-300, -50, 'medium', 10, 8)).toEqual({ left: 0, top: 0 });
+    expect(clampToDesk(-300, -50, 'medium', 10, 8)).toEqual({ start: 0, top: 0 });
   });
 
   it('stops a card at the right and bottom edges, by its size', () => {
-    expect(clampToDesk(99 * P, 99 * P, 'small', 10, 8)).toEqual({ left: 8 * P, top: 6 * P });
-    expect(clampToDesk(99 * P, 99 * P, 'large', 10, 8)).toEqual({ left: 6 * P, top: 4 * P });
+    expect(clampToDesk(99 * P, 99 * P, 'small', 10, 8)).toEqual({ start: 8 * P, top: 6 * P });
+    expect(clampToDesk(99 * P, 99 * P, 'large', 10, 8)).toEqual({ start: 6 * P, top: 4 * P });
   });
 
   it('keeps a card in the first row and column of a desk smaller than it', () => {
-    expect(clampToDesk(3 * P, 3 * P, 'large', 2, 1)).toEqual({ left: 0, top: 0 });
+    expect(clampToDesk(3 * P, 3 * P, 'large', 2, 1)).toEqual({ start: 0, top: 0 });
   });
 
   it('never goes below the last row a widget may start on', () => {
@@ -159,8 +159,8 @@ describe('clampToDesk', () => {
   });
 
   it('lands on the nearest cell, which is always a valid drop on an empty desk', () => {
-    const { left, top } = clampToDesk(42 * P, -3 * P, 'medium', 10, 8);
-    const cell = nearestCell(left, top);
+    const { start, top } = clampToDesk(42 * P, -3 * P, 'medium', 10, 8);
+    const cell = nearestCell(start, top);
     expect(cell).toEqual({ x: 6, y: 0 });
     const widget: HomeWidget = { id: 'a', type: 'note', size: 'medium', config: {} };
     expect(canDropWidget([widget], 'a', cell.x, cell.y, 10)).toBe(true);
@@ -241,9 +241,9 @@ describe('a stretched grid', () => {
   const P = deskPitch(1317);
 
   it('stops a card on the last column and lands it there', () => {
-    const { left, top } = clampToDesk(99 * P, 0, 'small', 11, 7, P);
-    expect(left).toBe(9 * P);
-    expect(nearestCell(left, top, P)).toEqual({ x: 9, y: 0 });
+    const { start, top } = clampToDesk(99 * P, 0, 'small', 11, 7, P);
+    expect(start).toBe(9 * P);
+    expect(nearestCell(start, top, P)).toEqual({ x: 9, y: 0 });
   });
 
   it('counts the rows and the cells under a rectangle with the same pitch', () => {

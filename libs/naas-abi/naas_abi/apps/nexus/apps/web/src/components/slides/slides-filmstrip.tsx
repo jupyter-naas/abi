@@ -99,7 +99,7 @@ export function SlidesFilmstrip({
                   setDragging(null);
                 }}
                 className={cn(
-                  'flex w-full flex-col items-center gap-1 rounded-sm text-left',
+                  'flex w-full flex-col items-center gap-1 rounded-sm text-start',
                   dragging === slide.index && 'opacity-50',
                 )}
               >

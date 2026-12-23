@@ -235,7 +235,7 @@ export function ModelsPanel() {
         return <code className="font-mono text-xs text-muted-foreground">{model.module_path}</code>;
       case 'description':
         return model.description ? (
-          <p className="max-w-xs text-xs text-muted-foreground line-clamp-2">{model.description}</p>
+          <p dir="auto" className="max-w-xs text-xs text-muted-foreground line-clamp-2 own-direction">{model.description}</p>
         ) : (
           <span className="text-muted-foreground">—</span>
         );
@@ -302,7 +302,7 @@ export function ModelsPanel() {
                   <Badge>{orderedVisibleColumns.length}</Badge>
                 </Button>
                 {columnsMenuOpen && (
-                  <div className="absolute right-0 z-20 mt-2 w-56 border border-border bg-popover p-1 shadow-lg">
+                  <div className="absolute end-0 z-20 mt-2 w-56 border border-border bg-popover p-1 shadow-lg">
                     <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
                       {t('toggleColumns')}
                     </div>

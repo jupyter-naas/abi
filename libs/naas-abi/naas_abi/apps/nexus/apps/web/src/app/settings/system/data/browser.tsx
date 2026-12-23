@@ -155,11 +155,11 @@ export function Toolbar({
             <span key={c.id || 'root'} className="data-crumb">
               {i > 0 && <ChevronRight size={12} aria-hidden="true" className="data-crumb-sep" />}
               {i === path.length - 1 ? (
-                <span className="data-crumb-current" aria-current="location" title={c.id || undefined}>
+                <span dir="auto" className="data-crumb-current" aria-current="location" title={c.id || undefined}>
                   {label}
                 </span>
               ) : (
-                <button type="button" className="data-crumb-link" onClick={() => onCrumb(c)} title={c.id || undefined}>
+                <button type="button" dir="auto" className="data-crumb-link" onClick={() => onCrumb(c)} title={c.id || undefined}>
                   {label}
                 </button>
               )}
@@ -194,12 +194,12 @@ function NameCell({ view, entry }: { view: ServiceView; entry: ResourceEntry }) 
       </span>
       <span className="data-row-text">
         <span className="data-row-title">
-          <span className="data-row-label" title={entry.id}>
+          <span dir="auto" className="data-row-label" title={entry.id}>
             {text(view.title?.(entry)) || entry.name}
           </span>
           {view.badges && <span className="data-row-badges">{view.badges(entry)}</span>}
         </span>
-        {summary && <span className="data-row-summary">{summary}</span>}
+        {summary && <span dir="auto" className="data-row-summary own-direction">{summary}</span>}
       </span>
     </span>
   );

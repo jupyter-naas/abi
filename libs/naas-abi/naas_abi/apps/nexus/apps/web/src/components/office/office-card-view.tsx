@@ -40,7 +40,7 @@ export function OfficeCardView({
         <Icon className="h-5 w-5 text-muted-foreground" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-foreground">{card.title}</span>
+        <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{card.title}</span>
         <span className="block text-xs text-muted-foreground">{tk(`${kind.id}.cardBlurb`)}</span>
       </span>
     </Link>

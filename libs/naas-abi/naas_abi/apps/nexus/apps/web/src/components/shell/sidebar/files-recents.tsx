@@ -103,10 +103,10 @@ export function FilesRecents({
       >
         <ChevronRight size={12} className={cn('transition-transform', expanded && 'rotate-90')} />
         <Clock size={11} className="text-muted-foreground" />
-        <span className="flex-1 truncate text-left">{t('title')}</span>
+        <span className="flex-1 truncate text-start">{t('title')}</span>
       </button>
       {expanded && (
-        <div className="ml-3 space-y-0.5">
+        <div className="ms-3 space-y-0.5">
           {status === 'error' ? (
             <p className="flex items-center gap-1 px-2 py-1 text-caption text-muted-foreground" role="alert">
               <span className="flex-1">{t('loadFailed')}</span>
@@ -139,14 +139,14 @@ export function FilesRecents({
                   data-testid="files-explorer-recent"
                   onClick={() => onOpen(file)}
                   className={cn(
-                    'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                    'flex flex-1 items-center gap-1 rounded-md text-start transition-colors',
                     rowClassName,
                     'hover:bg-workspace-accent-10',
                   )}
                   title={file.path.split('/').slice(3).join('/') || file.name}
                 >
                   <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate text-left">{file.name}</span>
+                  <span dir="auto" className="flex-1 truncate own-direction">{file.name}</span>
                 </button>
               </div>
             ))
@@ -158,7 +158,7 @@ export function FilesRecents({
                   type="button"
                   data-testid="files-explorer-recents-more"
                   onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
-                  className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                  className="rounded-md px-2 py-1 text-start text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
                   {t('seeMore')}
                 </button>
@@ -168,7 +168,7 @@ export function FilesRecents({
                   type="button"
                   data-testid="files-explorer-recents-less"
                   onClick={() => setShown(RECENTS_FIRST)}
-                  className="rounded-md px-2 py-1 text-left text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                  className="rounded-md px-2 py-1 text-start text-caption text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
                 >
                   {t('seeLess')}
                 </button>

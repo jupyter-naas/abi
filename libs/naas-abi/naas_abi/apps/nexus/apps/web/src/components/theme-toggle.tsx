@@ -106,7 +106,7 @@ export function ThemeToggleDropdown() {
       </button>
 
       {open && (
-        <div className="glass-card absolute right-0 top-full z-50 mt-1 w-36 p-1">
+        <div className="glass-card absolute end-0 top-full z-50 mt-1 w-36 p-1">
           {themes.map((option) => (
             <button
               key={option.value}

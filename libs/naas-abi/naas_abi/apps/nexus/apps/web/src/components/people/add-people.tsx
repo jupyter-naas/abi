@@ -216,7 +216,7 @@ export function AddPeople({
         <Search
           size={14}
           aria-hidden
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground"
         />
         <Input
           ref={inputRef}
@@ -240,7 +240,7 @@ export function AddPeople({
           onBlur={() => setOpen(false)}
           onKeyDown={onKeyDown}
           placeholder={t('placeholder', { min: CANDIDATE_MIN_CHARS })}
-          className="pl-9"
+          className="ps-9"
         />
         {expanded && (
           <ul

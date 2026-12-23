@@ -29,13 +29,13 @@ export function UsersTab({ scope, filters, onUserPick }: AnalyticsTabProps) {
       <div className="-mx-5 -my-5 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-border/60 text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <th className="px-5 py-3 font-medium">{tc('user')}</th>
-              <th className="px-5 py-3 text-right font-medium">{t('columns.sessions')}</th>
-              <th className="px-5 py-3 text-right font-medium">{t('columns.pageViews')}</th>
-              <th className="px-5 py-3 text-right font-medium">{tc('workspaces')}</th>
-              <th className="px-5 py-3 text-right font-medium">{tc('events')}</th>
-              <th className="px-5 py-3 text-right font-medium">{tc('lastSeen')}</th>
+            <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
+              <th className="px-5 py-3 text-start font-medium">{tc('user')}</th>
+              <th className="px-5 py-3 text-end font-medium">{t('columns.sessions')}</th>
+              <th className="px-5 py-3 text-end font-medium">{t('columns.pageViews')}</th>
+              <th className="px-5 py-3 text-end font-medium">{tc('workspaces')}</th>
+              <th className="px-5 py-3 text-end font-medium">{tc('events')}</th>
+              <th className="px-5 py-3 text-end font-medium">{tc('lastSeen')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
@@ -52,11 +52,11 @@ export function UsersTab({ scope, filters, onUserPick }: AnalyticsTabProps) {
                     {u.platform_admin && <Badge title={t('adminTitle')}>{t('admin')}</Badge>}
                   </div>
                 </td>
-                <td className="px-5 py-3 text-right tabular-nums">{u.sessions}</td>
-                <td className="px-5 py-3 text-right tabular-nums">{u.page_views}</td>
-                <td className="px-5 py-3 text-right tabular-nums">{u.workspaces}</td>
-                <td className="px-5 py-3 text-right tabular-nums">{u.total_events}</td>
-                <td className="px-5 py-3 text-right text-muted-foreground">{formatRelative(format, u.last_seen)}</td>
+                <td className="px-5 py-3 text-end tabular-nums">{u.sessions}</td>
+                <td className="px-5 py-3 text-end tabular-nums">{u.page_views}</td>
+                <td className="px-5 py-3 text-end tabular-nums">{u.workspaces}</td>
+                <td className="px-5 py-3 text-end tabular-nums">{u.total_events}</td>
+                <td className="px-5 py-3 text-end text-muted-foreground">{formatRelative(format, u.last_seen)}</td>
               </tr>
             ))}
           </tbody>

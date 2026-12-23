@@ -8,6 +8,7 @@ import { authFetch } from '@/stores/auth';
 import { invalidateModelCatalog } from '@/stores/models';
 import { getApiUrl } from '@/lib/config';
 import { ArrowLeft } from 'lucide-react';
+import { Ltr } from '@/components/ui/ltr';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
@@ -203,7 +204,7 @@ export default function ModelDetailPage() {
               </div>
             }
             title={model.name ?? model.canonical_id}
-            description={<span className="font-mono text-xs">{model.canonical_id}</span>}
+            description={<Ltr className="font-mono text-xs">{model.canonical_id}</Ltr>}
             actions={
               <Badge variant={model.configured ? 'primary' : 'neutral'}>
                 {model.configured ? t('configured') : t('notConfigured')}
@@ -295,7 +296,7 @@ function ReadOnly({
     <div className={wide ? 'sm:col-span-2' : undefined}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={`mt-0.5 break-all text-sm ${mono ? 'font-mono' : ''}`}>
-        {value}
+        {mono ? <Ltr>{value}</Ltr> : value}
       </dd>
     </div>
   );

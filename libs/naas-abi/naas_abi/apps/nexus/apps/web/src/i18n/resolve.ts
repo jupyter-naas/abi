@@ -1,4 +1,14 @@
-import { DEFAULT_LOCALE, isLocale, LOCALES, PSEUDO_ENABLED, PSEUDO_LOCALE, type Locale, type RenderLocale } from './config';
+import {
+  DEFAULT_LOCALE,
+  isLocale,
+  isPseudoLocale,
+  LOCALES,
+  PSEUDO_ENABLED,
+  PSEUDO_LOCALE,
+  PSEUDO_RTL_LOCALE,
+  type Locale,
+  type RenderLocale,
+} from './config';
 
 /** What the language of a page is decided from (D4, as changed by #2186). Any of them may be missing or invalid. */
 export interface LocaleInputs {
@@ -40,8 +50,8 @@ export function resolveLocale({
   pseudoEnabled = PSEUDO_ENABLED,
   locales = LOCALES,
 }: LocaleInputs): RenderLocale {
-  // The pseudo-language is a development tool: it holds everywhere, the sign-in page included.
-  if (pseudoEnabled && person === PSEUDO_LOCALE) return PSEUDO_LOCALE;
+  // The pseudo-languages are development tools: they hold everywhere, the sign-in page included.
+  if (pseudoEnabled && isPseudoLocale(person)) return person;
   if (isAnonymousSignIn) {
     if (isLocale(organization, locales)) return organization;
     return negotiateLocale(acceptLanguage, locales) ?? DEFAULT_LOCALE;
@@ -81,7 +91,9 @@ export function negotiateLocale(
   return null;
 }
 
-/** The language a locale formats like: the pseudo-language formats as English. */
+/** The language a locale formats like: the pseudo-language as English, the mirrored one as Arabic. */
 export function baseLocale(locale: string): Locale {
-  return locale === PSEUDO_LOCALE ? DEFAULT_LOCALE : locale;
+  if (locale === PSEUDO_LOCALE) return DEFAULT_LOCALE;
+  if (locale === PSEUDO_RTL_LOCALE) return 'ar';
+  return locale;
 }

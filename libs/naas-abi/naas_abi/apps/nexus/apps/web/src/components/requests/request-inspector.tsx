@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { Button } from '@/components/ui/button';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '@/app/settings/system/data/data-model';
@@ -52,7 +53,7 @@ export function RequestInspector({
           </span>
           <div className="data-inspector-heading">
             <h3 className="data-inspector-title">
-              <MethodPill method={row.method ?? undefined} /> <span className="font-mono text-sm">{row.path ?? '—'}</span>
+              <MethodPill method={row.method ?? undefined} /> <Ltr className="font-mono text-sm">{row.path ?? '—'}</Ltr>
             </h3>
             <div className="data-inspector-id">
               <code className="data-mono" title={row.id}>
@@ -98,7 +99,7 @@ export function RequestInspector({
               {fields.map((field) => (
                 <div key={field.key} className="contents">
                   <dt>{field.key}</dt>
-                  <dd>{field.value}</dd>
+                  <dd dir="auto" className="own-direction">{field.value}</dd>
                 </div>
               ))}
             </dl>

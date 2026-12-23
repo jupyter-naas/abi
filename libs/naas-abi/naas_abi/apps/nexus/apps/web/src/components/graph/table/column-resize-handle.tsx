@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { inlineStep } from '@/i18n/bidi';
 import type { GraphTableSizing } from './use-graph-table-sizing';
 import './graph-table.css';
 
@@ -32,7 +33,8 @@ export function ColumnResizeHandle({ id, label, sizing }: {
         event.stopPropagation();
         if (event.key === 'Enter') sizing.autoFit(id);
         else sizing.setWidth(id, (sizing.colWidths[id] ?? 160) +
-          (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 40 : 10));
+          // The arrow toward the end of the line widens the column.
+          (inlineStep(event.key, event.currentTarget) ?? 0) * (event.shiftKey ? 40 : 10));
       }}
     />
   );

@@ -21,7 +21,7 @@ export function ContextPanel() {
   if (!mounted || !contextPanelOpen) return null;
 
   return (
-    <aside className="glass flex h-full w-80 flex-col border-l border-border/50">
+    <aside className="glass flex h-full w-80 flex-col border-s border-border/50">
       {/* Header */}
       <div className="flex h-14 items-center justify-between border-b px-4">
         <h2 className="font-semibold">{t('title')}</h2>

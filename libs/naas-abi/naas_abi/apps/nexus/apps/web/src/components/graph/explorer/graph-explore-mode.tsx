@@ -635,7 +635,7 @@ export function GraphExploreMode({
       {selected && right ? (
         <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
           <div className="graph-workspace-panel-head">
-            <strong className="truncate" title={selected.label}>{selected.label}</strong>
+            <strong dir="auto" className="truncate own-direction" title={selected.label}>{selected.label}</strong>
             {onOpenIndividual ? (
               <button type="button" className="graph-icon-button" aria-label={t('openPageOf', { name: selected.label })} title={t('openPage')} onClick={() => onOpenIndividual(selected.id)}>
                 <ArrowUpRight size={14} aria-hidden />

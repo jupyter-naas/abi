@@ -38,6 +38,7 @@ import {
 import { getApiUrl } from '@/lib/config';
 import { useDocumentTitleDetail } from '@/contexts/tenant-context';
 import { openFeatureAgentPane } from '@/lib/feature-agent-pane';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { APP_PROJECT_UPDATED_EVENT, useAppProjectsStore } from '@/stores/app-projects';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
@@ -432,8 +433,11 @@ export default function AppEditorPage() {
     const container = splitRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    // The code panel is at the start of the line: its right edge right to left.
+    const rtl = isRtlElement(container);
     const move = (e: PointerEvent) => {
-      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      const fromStart = rtl ? rect.right - e.clientX : e.clientX - rect.left;
+      const pct = (fromStart / rect.width) * 100;
       setCodeWidth(Math.min(75, Math.max(25, pct)));
     };
     const up = () => {
@@ -538,7 +542,7 @@ export default function AppEditorPage() {
             disabled: !project || !submitConfig?.configured || busy !== null,
             title: submitTitle,
           })}
-          <div className="ml-2 flex min-w-0 items-center gap-2 border-l border-border pl-2 text-xs">
+          <div className="ms-2 flex min-w-0 items-center gap-2 border-s border-border ps-2 text-xs">
             {project?.branch && (
               <span className="flex items-center gap-1 truncate text-muted-foreground" title={`${project.repo_id} · ${project.branch}`}>
                 <GitBranch size={12} /> {project.branch}
@@ -662,7 +666,7 @@ export default function AppEditorPage() {
                           issue.level === 'info' && 'text-muted-foreground',
                         )}
                       >
-                        {issue.path ? <code className="mr-1">{issue.path}</code> : null}
+                        {issue.path ? <code className="me-1">{issue.path}</code> : null}
                         {issue.message}
                       </p>
                     ))

@@ -139,8 +139,8 @@ export function ResourceAccessPicker({
           aria-label={t('giveAccess', { label })}
           label={
             <span className="flex min-w-0 flex-col">
-              <span className="truncate">{label}</span>
-              {option.detail && <span className="truncate text-xs text-muted-foreground">{option.detail}</span>}
+              <span dir="auto" className="truncate own-direction">{label}</span>
+              {option.detail && <span dir="auto" className="truncate text-xs text-muted-foreground own-direction">{option.detail}</span>}
             </span>
           }
         />

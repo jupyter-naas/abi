@@ -123,14 +123,14 @@ function ResultCard({ result, source, rank }: { result: SearchResult; source?: S
               #{rank}
             </span>
             {result.relevance !== undefined && (
-              <span className="ml-auto text-xs font-medium text-workspace-accent">
+              <span className="ms-auto text-xs font-medium text-workspace-accent">
                 {format.number(result.relevance, { style: 'percent', maximumFractionDigits: 0 })}
               </span>
             )}
           </div>
 
           {/* Title */}
-          <h3 className="mb-1 truncate text-base font-semibold group-hover:text-workspace-accent">
+          <h3 dir="auto" className="mb-1 truncate text-base font-semibold group-hover:text-workspace-accent own-direction">
             {result.title}
           </h3>
 

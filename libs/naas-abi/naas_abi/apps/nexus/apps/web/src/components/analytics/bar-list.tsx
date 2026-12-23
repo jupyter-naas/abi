@@ -54,7 +54,7 @@ export function BarList({
             <div
               aria-hidden
               className={cn(
-                'absolute inset-y-1 left-1 -z-10 transition-all',
+                'absolute inset-y-1 start-1 -z-10 transition-all',
                 isActive ? 'bg-primary/20' : 'bg-primary/10',
               )}
               style={{ width: `calc(${pct}% - 0.5rem)` }}
@@ -64,7 +64,7 @@ export function BarList({
                 {item.label}
               </p>
               {item.sublabel && (
-                <p className="truncate text-xs text-muted-foreground">{item.sublabel}</p>
+                <p dir="auto" className="truncate text-xs text-muted-foreground own-direction">{item.sublabel}</p>
               )}
             </div>
             <span className={cn('text-sm tabular-nums', isActive ? 'text-primary font-semibold' : 'text-muted-foreground')}>

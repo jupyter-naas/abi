@@ -34,6 +34,7 @@ export function PolicyText({
         </select>
       </label>
       <textarea
+        dir="ltr"
         className="access-policy-textarea"
         aria-label={t('document')}
         spellCheck={false}

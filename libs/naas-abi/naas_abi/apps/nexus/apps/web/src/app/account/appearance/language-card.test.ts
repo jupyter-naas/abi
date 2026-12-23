@@ -151,9 +151,12 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('offers the pseudo-language in development only, and never saves it to the account', async () => {
+  it('offers the pseudo-languages in development only, and never saves them to the account', async () => {
     mounted = await mount(LanguageCard, { pseudoEnabled: true });
-    expect(options().at(-1)).toEqual(['en-XA', 'Pseudo-language (development)']);
+    expect(options().slice(-2)).toEqual([
+      ['en-XA', 'Pseudo-language (development)'],
+      ['ar-XB', 'Mirrored pseudo-language, right to left (development)'],
+    ]);
     await choose('en-XA');
     await settle();
     expect(document.cookie).toContain('nexus-language=en-XA');
