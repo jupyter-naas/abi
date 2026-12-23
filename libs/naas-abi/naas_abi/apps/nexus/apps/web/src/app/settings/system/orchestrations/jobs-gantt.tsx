@@ -58,7 +58,8 @@ export function RunsFrameBar({
         onChange={onKind}
         items={TYPE_FILTERS.map((f) => ({ id: f.value, label: text(f.label) }))}
       />
-      <span className="orch-frame-controls">
+      {/* The frame moves along the timeline, which keeps time left to right (#2241, D4): so do its controls. */}
+      <span className="orch-frame-controls" dir="ltr">
         <Tabs
           variant="segmented"
           label={t('window')}
@@ -125,7 +126,8 @@ export function JobsGantt({
       <div className="orch-gantt-grid">
         <div className={`orch-gantt-axis${days ? ' orch-gantt-axis-days' : ''}`}>
           <span className="orch-gantt-label orch-gantt-col-title">{t('gantt.runs')}</span>
-          <span className="orch-gantt-scale" aria-hidden="true">
+          {/* Time reads left to right in every language (#2241, D4); the names column mirrors. */}
+          <span className="orch-gantt-scale" dir="ltr" aria-hidden="true">
             {days && (
               <span className="orch-gantt-days">
                 {days.map((day) => (
@@ -162,7 +164,7 @@ export function JobsGantt({
               <span className="orch-gantt-name">{job.name}</span>
               {job.paused && <span className="orch-gantt-paused">{t('gantt.paused')}</span>}
             </button>
-            <span className="orch-gantt-track">
+            <span className="orch-gantt-track" dir="ltr">
               {axis.marks.map((mark) => (
                 <span key={mark.at} className="orch-gantt-rule" style={{ left: `${mark.left}%` }} aria-hidden="true" />
               ))}
