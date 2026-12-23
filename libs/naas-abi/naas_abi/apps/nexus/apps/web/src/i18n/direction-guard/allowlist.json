@@ -10,6 +10,61 @@
     "reason": "The popover is placed in screen coordinates from its trigger's rectangle; it lines up with the trigger's end in a right-to-left page (anchor.right)."
   },
   {
+    "file": "src/components/shell/account-menu.tsx",
+    "text": "left",
+    "reason": "The menu is placed in screen coordinates from the dock's box; placeAccountMenu lines it up with the rail's right edge in a right-to-left page."
+  },
+  {
+    "file": "src/components/shell/mobile/safe-area.ts",
+    "text": "paddingLeft",
+    "reason": "A phone's notch and rounded corners are on a physical side: env(safe-area-inset-left / right) pads that side in both directions."
+  },
+  {
+    "file": "src/components/shell/mobile/safe-area.ts",
+    "text": "paddingRight",
+    "reason": "A phone's notch and rounded corners are on a physical side: env(safe-area-inset-left / right) pads that side in both directions."
+  },
+  {
+    "file": "src/components/shell/quick-open.tsx",
+    "text": "left",
+    "reason": "The list covers its trigger's box from getBoundingClientRect (its left edge and its width), or is centred: the same in both directions."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer-menu.css",
+    "text": "right: auto",
+    "reason": "Cancels the anchored context menu's right: the ⋯ menu is fixed in screen coordinates (placeExplorerMenu, which asks the direction)."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer-menu.css",
+    "text": "left: 0",
+    "reason": "The ⋯ menu is measured at the screen origin before placeExplorerMenu places it."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer-tree.tsx",
+    "text": "left",
+    "reason": "The ⋯ menu is fixed in screen coordinates; placeExplorerMenu lines it up with the trigger's end in both directions."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer-tree.tsx",
+    "text": "right",
+    "reason": "Cancels the anchored context menu's right while the ⋯ menu is fixed in screen coordinates."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer.ts",
+    "text": "left",
+    "reason": "placeExplorerMenu returns screen coordinates from the trigger's rectangle, lined up with its end in both directions."
+  },
+  {
+    "file": "src/components/shell/sidebar/index.tsx",
+    "text": "left-0",
+    "reason": "The dragged dock item is moved from the pointer's screen coordinates (transform from the viewport's top-left corner)."
+  },
+  {
+    "file": "src/components/shell/sidebar/search-picker.tsx",
+    "text": "left",
+    "reason": "The list covers its trigger's box from getBoundingClientRect (its left edge and its width), kept on screen: the same in both directions."
+  },
+  {
     "file": "src/components/database-view/primitives.tsx",
     "text": "left",
     "reason": "The portalled panel is placed in screen coordinates from its trigger's rectangle; which edge it lines up with asks the direction (isRtlElement)."

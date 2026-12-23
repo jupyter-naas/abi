@@ -279,8 +279,9 @@ export function explorerDriveMatchesQuery(
 
 /**
  * Where a row's ⋯ menu opens: below the trigger, or above when the status footer
- * (`h-7`, 28px) leaves no room, kept inside the viewport. The panel is portaled
- * and fixed so the sidebar's overflow never clips it.
+ * (`h-7`, 28px) leaves no room, kept inside the viewport. It lines up with the
+ * trigger's end: their right edges left to right, their left edges right to left. The
+ * panel is portaled and fixed so the sidebar's overflow never clips it.
  */
 export const EXPLORER_MENU_SIZE = { width: 160, height: 68 };
 const EXPLORER_MENU_GAP_PX = 4;
@@ -293,9 +294,10 @@ export type ExplorerMenuPlacement = {
 };
 
 export function placeExplorerMenu(
-  trigger: { top: number; right: number; bottom: number },
+  trigger: { top: number; left: number; right: number; bottom: number },
   viewport: { width: number; height: number },
   menu: { width: number; height: number } = EXPLORER_MENU_SIZE,
+  rtl = false,
 ): ExplorerMenuPlacement {
   const gap = EXPLORER_MENU_GAP_PX;
   const usableBottom = viewport.height - EXPLORER_MENU_FOOTER_PX;
@@ -311,7 +313,7 @@ export function placeExplorerMenu(
   const maxTop = usableBottom - menu.height;
   top = Math.min(Math.max(0, top), Math.max(0, maxTop));
 
-  let left = trigger.right - menu.width;
+  let left = rtl ? trigger.left : trigger.right - menu.width;
   left = Math.min(
     Math.max(8, left),
     Math.max(8, viewport.width - menu.width - 8),
