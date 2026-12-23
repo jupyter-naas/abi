@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Layers } from 'lucide-react';
 
 import { useAuthedImageUrl } from '@/hooks/use-authed-image-url';
+import { isRtlElement } from '@/i18n/bidi';
 import { basemapsApi } from '../lib/basemaps-api';
 import {
   basemapLabel,
@@ -87,7 +88,7 @@ export function MapsBasemapControl({
   const popoverRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  const [anchor, setAnchor] = useState<{ start: number; bottom: number } | null>(null);
   const active = normalizeBasemapId(basemapId, basemapDefs);
 
   useLayoutEffect(() => {
@@ -98,10 +99,11 @@ export function MapsBasemapControl({
     const toggle = toggleRef.current;
     if (!toggle) return;
 
+    // Beside the button, towards the end of the line: its right left to right, its left right to left.
     const syncAnchor = () => {
       const rect = toggle.getBoundingClientRect();
       setAnchor({
-        left: Math.round(rect.right + 6),
+        start: Math.round(isRtlElement(toggle) ? document.documentElement.clientWidth - rect.left + 6 : rect.right + 6),
         bottom: Math.round(window.innerHeight - rect.bottom),
       });
     };
@@ -172,7 +174,7 @@ export function MapsBasemapControl({
         className="maps-basemap-popover maps-basemap-popover--portal"
         role="dialog"
         aria-label={t('mapType')}
-        style={{ left: anchor.left, bottom: anchor.bottom }}
+        style={{ insetInlineStart: anchor.start, bottom: anchor.bottom }}
       >
         <div className="maps-basemap-popover__options" role="listbox" aria-label={t('basemap')}>
           {renderColumn(standard, 'maps-basemap-popover__column--standard')}

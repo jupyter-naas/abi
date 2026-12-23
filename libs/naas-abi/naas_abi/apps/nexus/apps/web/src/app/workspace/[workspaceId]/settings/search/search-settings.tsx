@@ -9,6 +9,8 @@
  * query is checked against its role's contract on save, and can be run on the
  * workspace graphs from here before it is.
  */
+import { ltrText } from '@/i18n/bidi';
+import { Ltr } from '@/components/ui/ltr';
 import { StatusLine } from '@/components/ui/status-line';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -368,7 +370,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted"><TopicIcon name={t.icon} /></div>
                         <div className="min-w-0">
                           <div className={cn('font-medium', !t.enabled && 'text-muted-foreground')}>{t.plural_label}</div>
-                          <div className="font-mono text-xs text-muted-foreground">{t.id}</div>
+                          <div className="font-mono text-xs text-muted-foreground"><Ltr>{t.id}</Ltr></div>
                         </div>
                       </div>
                     </td>
@@ -533,7 +535,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
         {rows.map((row, index) => (
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-              <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={row.id} onChange={e => setRow(key, index, { id: e.target.value })} /></Field>
+              <Field label={t('fields.id')}><input dir="ltr" className={cn(input, 'font-mono text-xs')} value={row.id} onChange={e => setRow(key, index, { id: e.target.value })} /></Field>
               <Field label={tc('label')}><input className={input} value={row.label} onChange={e => setRow(key, index, { label: e.target.value })} /></Field>
               <div className="flex items-end gap-1 pb-0.5">
                 <IconButton label={t('moveUp')} onClick={() => moveRow(key, index, -1)} disabled={index === 0}><ChevronUp size={14} /></IconButton>
@@ -618,7 +620,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
       <UnsavedBar show={canEdit && dirty} onDiscard={page.discard} disabled={saving} />
       {errors.length > 0 && (
         <Notice tone="error">
-          <ul role="alert" className="list-disc space-y-0.5 pl-4">
+          <ul role="alert" className="list-disc space-y-0.5 ps-4">
             {errors.map((e, i) => <li key={i}>{e}</li>)}
           </ul>
         </Notice>
@@ -632,7 +634,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
         </Field>
         <Field label={tc('description')} wide><input className={input} value={draft.description} onChange={e => set('description', e.target.value)} /></Field>
         <Field label={t('fields.classIri')} hint={t('fields.classIriHint')} wide>
-          <input className={cn(input, 'font-mono text-xs')} value={draft.class_iri} onChange={e => set('class_iri', e.target.value)} placeholder="http://ontology.naas.ai/abi/Person" />
+          <input dir="ltr" className={cn(input, 'font-mono text-xs')} value={draft.class_iri} onChange={e => set('class_iri', e.target.value)} placeholder="http://ontology.naas.ai/abi/Person" />
         </Field>
         <Field label={t('fields.icon')}>
           <select className={input} value={draft.icon} onChange={e => set('icon', e.target.value)}>
@@ -658,7 +660,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
           {t('graphs.only')}
         </label>
         {draft.graphs.length > 0 && (
-          <div className="ml-6 max-h-56 space-y-1 overflow-auto border border-border p-2">
+          <div className="ms-6 max-h-56 space-y-1 overflow-auto border border-border p-2">
             {(graphs || []).map(g => (
               <label key={g.uri} className="flex cursor-pointer items-center gap-2 text-sm" title={g.uri}>
                 <Checkbox
@@ -669,7 +671,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
                   }}
                 />
                 <span className="truncate">{g.label}</span>
-                <span className="truncate font-mono text-micro text-muted-foreground">{g.uri}</span>
+                <span dir="ltr" className="truncate font-mono text-micro text-muted-foreground">{g.uri}</span>
               </label>
             ))}
             {draft.graphs.filter(u => !graphs?.some(g => g.uri === u)).map(u => (
@@ -690,7 +692,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
         </p>
         <label className="mt-2 flex items-center gap-2">
           <span className="shrink-0">{t('testIndividual')}</span>
-          <input className={cn(input, 'font-mono text-xs')} value={testUri} onChange={e => setTestUri(e.target.value)} placeholder={t('testIndividualPlaceholder')} />
+          <input dir="ltr" className={cn(input, 'font-mono text-xs')} value={testUri} onChange={e => setTestUri(e.target.value)} placeholder={t('testIndividualPlaceholder')} />
         </label>
       </div>
 
@@ -738,7 +740,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
         {draft.sections.map((section, index) => (
           <div key={index} className="space-y-3 border border-border bg-card p-3">
             <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
-              <Field label={t('fields.id')}><input className={cn(input, 'font-mono text-xs')} value={section.id} onChange={e => setSection(index, { id: e.target.value })} /></Field>
+              <Field label={t('fields.id')}><input dir="ltr" className={cn(input, 'font-mono text-xs')} value={section.id} onChange={e => setSection(index, { id: e.target.value })} /></Field>
               <Field label={tc('label')}><input className={input} value={section.label} onChange={e => setSection(index, { label: e.target.value })} /></Field>
               <Field label={t('sections.linkTopic')}>
                 <select className={input} value={section.link_topic || ''} onChange={e => setSection(index, { link_topic: e.target.value || null })}>
@@ -820,14 +822,15 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
         <span className="text-sm font-medium">{label}</span>
         {contract && (
           <span className="text-caption text-muted-foreground">
-            {t('needs', { variables: contract.required.map(v => `?${v}`).join(' ') })}
-            {contract.optional.length > 0 && <> · {t('mayUse', { variables: contract.optional.map(v => `?${v}`).join(' ') })}</>}
+            {t('needs', { variables: ltrText(contract.required.map(v => `?${v}`).join(' ')) })}
+            {contract.optional.length > 0 && <> · {t('mayUse', { variables: ltrText(contract.optional.map(v => `?${v}`).join(' ')) })}</>}
             {contract.extra_as_facts && <> · {t('extraAsFacts')}</>}
           </span>
         )}
       </div>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       <textarea
+        dir="ltr"
         value={value}
         onChange={e => onChange(e.target.value)}
         disabled={disabled}
@@ -851,10 +854,10 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
       )}
       {error && <pre role="alert" className="whitespace-pre-wrap border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">{error}</pre>}
       {preview && (
-        <div className="overflow-auto border border-border">
+        <div dir="ltr" className="overflow-auto border border-border">
           <table className="w-full text-xs">
             <thead className="bg-muted/50">
-              <tr>{columns.map(c => <th key={c} className={cn('px-2 py-1 text-left font-mono font-medium', slots.has(c) ? 'text-primary' : 'text-muted-foreground')}>?{c}</th>)}</tr>
+              <tr>{columns.map(c => <th key={c} className={cn('px-2 py-1 text-start font-mono font-medium', slots.has(c) ? 'text-primary' : 'text-muted-foreground')}>?{c}</th>)}</tr>
             </thead>
             <tbody>
               {preview.rows.length === 0 && <tr><td className="px-2 py-2 text-muted-foreground">{t('noRows')}</td></tr>}

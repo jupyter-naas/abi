@@ -22,6 +22,7 @@ import {
   getPaneSurfaceForPath,
 } from '@/lib/feature-office-agents';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
+import { isRtlElement } from '@/i18n/bidi';
 import { CONTENT_MIN_WIDTH } from '@/lib/shell-columns';
 import { useInShellDrawer } from './shell-panes';
 import dynamic from 'next/dynamic';
@@ -46,6 +47,7 @@ export function AIPane() {
   const [showHistory, setShowHistory] = useState(false);
   const [showOverflow, setShowOverflow] = useState(false);
   const dragStartX = useRef(0);
+  const dragRtl = useRef(false);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -88,7 +90,8 @@ export function AIPane() {
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      const delta = dragStartX.current - e.clientX;
+      // The pane is at the end of the line: it grows as the pointer moves toward the start.
+      const delta = dragRtl.current ? e.clientX - dragStartX.current : dragStartX.current - e.clientX;
       setAiPaneWidth(dragStartWidth.current + delta);
     };
     const onUp = () => {
@@ -126,6 +129,7 @@ export function AIPane() {
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = e.clientX;
+      dragRtl.current = isRtlElement(e.currentTarget as Element);
       dragStartWidth.current = aiPaneWidth;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
@@ -205,7 +209,7 @@ export function AIPane() {
         <ColumnResizeHandle onMouseDown={handleDragStart} label={t('resize')} isActive={isDragging} />
       )}
       <aside
-        className="flex h-full shrink-0 flex-col border-l border-border/50 bg-background"
+        className="flex h-full shrink-0 flex-col border-s border-border/50 bg-background"
         // Beside the content, it leaves the content its narrowest width.
         style={{ width: aiPaneWidth, maxWidth: drawer ? '100%' : `calc(100% - ${CONTENT_MIN_WIDTH}px)` }}
         data-ai-pane="true"
@@ -221,7 +225,7 @@ export function AIPane() {
                 role="tab"
                 aria-selected
                 className={cn(
-                  'group/tab relative flex max-w-[160px] shrink-0 items-center gap-1 border-r border-border/50 pl-3 pr-1 text-xs',
+                  'group/tab relative flex max-w-[160px] shrink-0 items-center gap-1 border-e border-border/50 ps-3 pe-1 text-xs',
                   'bg-background text-foreground'
                 )}
               >
@@ -252,7 +256,7 @@ export function AIPane() {
                   role="tab"
                   aria-selected={active}
                   className={cn(
-                    'group/tab relative flex max-w-[160px] shrink-0 items-center gap-1 border-r border-border/50 pl-3 pr-1 text-xs',
+                    'group/tab relative flex max-w-[160px] shrink-0 items-center gap-1 border-e border-border/50 ps-3 pe-1 text-xs',
                     active
                       ? 'bg-background text-foreground'
                       : 'bg-muted/30 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -261,7 +265,7 @@ export function AIPane() {
                   <button
                     type="button"
                     onClick={() => openPaneTab(tab.id)}
-                    className="min-w-0 flex-1 truncate py-2 text-left font-medium"
+                    className="min-w-0 flex-1 truncate py-2 text-start font-medium"
                     title={tab.title}
                   >
                     {tab.title || t('untitled')}
@@ -346,7 +350,7 @@ export function AIPane() {
             </button>
 
             {showHistory && (
-              <div className="absolute right-1 top-full z-40 mt-1 w-72 max-h-80 overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
+              <div className="absolute end-1 top-full z-40 mt-1 w-72 max-h-80 overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
                 <div className="px-3 py-1.5 text-caption font-medium uppercase tracking-wide text-muted-foreground">
                   {t('recent')}
                 </div>
@@ -365,7 +369,7 @@ export function AIPane() {
                           setShowHistory(false);
                         }}
                         className={cn(
-                          'flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors',
+                          'flex w-full items-center gap-2 px-3 py-2 text-start text-xs transition-colors',
                           'hover:bg-muted',
                           isActive && 'bg-muted'
                         )}
@@ -389,7 +393,7 @@ export function AIPane() {
               <div
                 role="menu"
                 aria-label={t('actions')}
-                className="absolute right-1 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
+                className="absolute end-1 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
               >
                 <button
                   type="button"
@@ -397,7 +401,7 @@ export function AIPane() {
                   disabled={!canExportTranscript}
                   onClick={() => handleExportTranscript('md')}
                   className={cn(
-                    'flex w-full px-3 py-2 text-left text-xs transition-colors',
+                    'flex w-full px-3 py-2 text-start text-xs transition-colors',
                     canExportTranscript
                       ? 'text-foreground hover:bg-muted'
                       : 'cursor-not-allowed text-muted-foreground'
@@ -411,7 +415,7 @@ export function AIPane() {
                   disabled={!canExportTranscript}
                   onClick={() => handleExportTranscript('txt')}
                   className={cn(
-                    'flex w-full px-3 py-2 text-left text-xs transition-colors',
+                    'flex w-full px-3 py-2 text-start text-xs transition-colors',
                     canExportTranscript
                       ? 'text-foreground hover:bg-muted'
                       : 'cursor-not-allowed text-muted-foreground'

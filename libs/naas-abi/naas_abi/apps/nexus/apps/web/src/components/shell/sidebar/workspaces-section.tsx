@@ -145,7 +145,7 @@ function OrganizationBlock({
           aria-expanded={view.open}
           aria-controls={workspacesId}
           title={view.open ? t('foldOrganization', { name }) : t('openOrganization', { name })}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-workspace-accent-5"
+          className="flex w-full items-center gap-2 rounded-md px-2 py-0.5 text-start transition-colors hover:bg-workspace-accent-5"
         >
           {section.organizationId ? (
             <WorkspaceMarkFrame
@@ -174,7 +174,7 @@ function OrganizationBlock({
         aria-label={t('workspacesOf', { name })}
         hidden={view.groups.length === 0}
         className={cn(
-          'ml-5 flex flex-col gap-1 border-l border-border/70 pl-1',
+          'ms-5 flex flex-col gap-1 border-s border-border/70 ps-1',
           view.groups.length === 0 && 'hidden',
         )}
       >
@@ -240,7 +240,7 @@ function GroupBlock({
     <section aria-label={name} className="flex flex-col gap-1">
       <h3 className="px-2 pt-2 text-caption font-medium uppercase tracking-wide text-muted-foreground">
         {name}
-        <span className="ml-1.5 tabular-nums opacity-70">{group.workspaces.length}</span>
+        <span className="ms-1.5 tabular-nums opacity-70">{group.workspaces.length}</span>
       </h3>
       {group.workspaces.map((workspace) => (
         <WorkspaceRow
@@ -269,7 +269,7 @@ function WorkspaceRow({
       onClick={() => onPick(workspace)}
       aria-current={current ? 'true' : undefined}
       className={cn(
-        'flex w-full items-center gap-3 py-1.5 pl-2 pr-4 text-left text-sm transition-colors',
+        'flex w-full items-center gap-3 py-1.5 ps-2 pe-4 text-start text-sm transition-colors',
         shellTokens.sidebar.listRow,
         'hover:bg-workspace-accent-10',
         current && 'bg-workspace-accent-5',

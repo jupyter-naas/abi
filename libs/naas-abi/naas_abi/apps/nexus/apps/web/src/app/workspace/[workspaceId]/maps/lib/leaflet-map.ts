@@ -1,3 +1,4 @@
+import { isRtlElement } from '@/i18n/bidi';
 import { registeredTranslator } from '@/i18n/registry';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import {
@@ -81,7 +82,7 @@ export function mapsPinPopupHtml(pin: MapsPinMarker): string {
     : '';
   const previewSrc = media.photoUrl ?? media.previewUrl;
   const previewHtml = `<a class="maps-pin-popup__photo" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer"><img src="${escapeMapsHtml(previewSrc)}" alt="" referrerpolicy="no-referrer"/></a>`;
-  return `<div class="maps-pin-popup"><strong>${escapeMapsHtml(pin.label)}</strong>${addressHtml}${detailHtml}${previewHtml}<div class="maps-pin-popup__actions"><a class="maps-pin-popup__streetview-btn" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer">Open Street View</a></div></div>`;
+  return `<div class="maps-pin-popup" dir="auto"><strong>${escapeMapsHtml(pin.label)}</strong>${addressHtml}${detailHtml}${previewHtml}<div class="maps-pin-popup__actions"><a class="maps-pin-popup__streetview-btn" href="${escapeMapsHtml(media.streetViewUrl)}" target="_blank" rel="noreferrer">Open Street View</a></div></div>`;
 }
 
 export const MAPS_USER_LOCATION_COLOR = '#4285F4';
@@ -185,13 +186,21 @@ export function createUserLocationMarker(
   return L.marker([lat, lng], { icon, title, zIndexOffset: 1000 }).addTo(map);
 }
 
-/** Zoom +/- control: bottom-right, squared (see maps-components.css). */
-export function attachMapsZoomControl(L: typeof import('leaflet'), map: LeafletMap): void {
+/**
+ * The map's own controls and direction: zoom +/- control, squared (see maps-components.css), with the
+ * attribution under it, in the bottom corner at the end of the line: bottom-right left to right,
+ * bottom-left right to left. The controls mirror, the map does not (#2241, D3): its pane and the
+ * attribution read left to right.
+ */
+export function attachMapsControls(L: typeof import('leaflet'), map: LeafletMap): void {
   // Leaflet's own titles are English: the control reads the catalog the browser holds.
   const t = registeredTranslator();
-  L.control
-    .zoom({ position: 'bottomright', zoomInTitle: t('common.zoomIn'), zoomOutTitle: t('common.zoomOut') })
-    .addTo(map);
+  const position = isRtlElement(map.getContainer()) ? 'bottomleft' : 'bottomright';
+  map.getPane('mapPane')?.setAttribute('dir', 'ltr');
+  // Before the zoom: a bottom corner stacks the control added last on top.
+  map.attributionControl?.setPosition(position);
+  map.attributionControl?.getContainer()?.setAttribute('dir', 'ltr');
+  L.control.zoom({ position, zoomInTitle: t('common.zoomIn'), zoomOutTitle: t('common.zoomOut') }).addTo(map);
 }
 
 type LeafletMapInternal = LeafletMap & {
@@ -332,7 +341,7 @@ export async function createMapsLeaflet(
     attributionControl: true,
   });
   guardMapsLeafletZoomTeardown(map);
-  attachMapsZoomControl(L, map);
+  attachMapsControls(L, map);
   map.setView(
     [view.center?.lat ?? MAPS_DEFAULT_CAMERA.lat, view.center?.lng ?? MAPS_DEFAULT_CAMERA.lng],
     view.zoom ?? MAPS_DEFAULT_CAMERA.zoom,

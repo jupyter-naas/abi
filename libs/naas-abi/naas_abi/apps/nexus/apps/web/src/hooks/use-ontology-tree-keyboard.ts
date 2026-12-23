@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { inlineStep } from '@/i18n/bidi';
 import './ontology-tree-keyboard.css';
 
 const ROW = '[data-ontology-tree-row]';
@@ -52,7 +53,8 @@ export function ontologyTreeKeyDown(event: KeyboardEvent<HTMLElement>) {
   if (event.key === 'Home') { select(items[0]); return; }
   if (event.key === 'End') { select(items[items.length - 1]); return; }
   const toggle = ownedButton(row, TOGGLE);
-  if (event.key === 'ArrowRight') {
+  // Into the tree's depth is the line's end: ArrowRight left to right, ArrowLeft right to left.
+  if (inlineStep(event.key, row) === 1) {
     if (toggle?.getAttribute('aria-expanded') === 'false') { current.focus({ preventScroll: true }); toggle.click(); }
     else if (items[index + 1] && row.contains(items[index + 1])) select(items[index + 1]);
   } else if (toggle?.getAttribute('aria-expanded') === 'true') {

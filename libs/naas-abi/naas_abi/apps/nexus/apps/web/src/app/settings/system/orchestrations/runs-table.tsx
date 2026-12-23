@@ -24,7 +24,7 @@ import { TablePager } from '@/components/settings/users-table/table-pager';
 import { useScrollEdges } from '@/hooks/use-scroll-edges';
 import '@/app/organizations/[orgId]/settings/users/users.css';
 import { absoluteTime } from '../data/data-model';
-import { formatMs, moduleLabel, runDuration, startDelay, statusLabel, triggerLabel } from './jobs-model';
+import { durationText, formatMs, moduleLabel, runDuration, startDelay, statusLabel, triggerLabel } from './jobs-model';
 import { JobIcon, shortTime } from './jobs-table';
 import type { JobView, RunSummary } from './jobs-types';
 import { RunDuration, RunStatus } from './jobs-ui';
@@ -70,7 +70,7 @@ export function runCellValues(run: RunSummary, column: RunColumn, text: (value: 
     case 'started':
       return [absoluteTime(run.started_at ?? run.fired_at, tz)];
     case 'duration':
-      return [formatMs(runDuration(run))];
+      return [durationText(runDuration(run))];
     case 'attempt':
       return [`${run.attempt}/${run.max_attempts}`];
     case 'status':

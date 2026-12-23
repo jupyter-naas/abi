@@ -92,7 +92,7 @@ export function MapsAccessCell({
     <>
       <button
         type="button"
-        className="inline-flex min-w-0 max-w-full items-center gap-1 text-left underline-offset-2 hover:underline"
+        className="inline-flex min-w-0 max-w-full items-center gap-1 text-start underline-offset-2 hover:underline"
         onClick={() => setOpen(true)}
         title={t('chooseHint')}
       >

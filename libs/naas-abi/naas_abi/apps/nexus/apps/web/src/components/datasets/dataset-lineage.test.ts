@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
 import { DatasetTablePage } from './dataset-table-page';
@@ -175,7 +176,7 @@ describe('the Lineage tab', () => {
     expect(backfill.querySelector('[data-last-run]')?.textContent).toBe('Never ran');
     expect(sync.querySelector('[aria-label="Scheduled job"]')).not.toBeNull();
     expect(sync.querySelector('[data-triggers]')?.textContent).toBe('Every 1 hour');
-    expect(sync.querySelector('[data-last-run]')?.textContent).toMatch(/^Succeeded.*hr\. ago1\.5 s$/);
+    expect(sync.querySelector('[data-last-run]')?.textContent).toMatch(new RegExp(`^Succeeded.*hr\\. ago${ltrText('1.5 s')}$`));
     expect(sync.querySelector('[data-next-run]')?.textContent).toMatch(/^Next /);
     const name = sync.querySelector('a.dataset-lineage-job-name');
     expect(name?.getAttribute('href')).toBe('/workspace/ws-1/orchestrations?view=jobs&job=acme.crm%2Fsync');

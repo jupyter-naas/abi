@@ -679,13 +679,13 @@ export const OrgBrandingSettings = forwardRef<
                   window.dispatchEvent(new CustomEvent('org-branding-updated'));
                 }}
                 className={cn(
-                  'relative flex flex-col items-start gap-3 border p-4 text-left transition-all',
+                  'relative flex flex-col items-start gap-3 border p-4 text-start transition-all',
                   'hover:border-primary/50 hover:bg-muted/50',
                   isSelected ? 'border-primary bg-primary/5' : 'border-border bg-card'
                 )}
               >
                 {isSelected && (
-                  <div className="absolute right-3 top-3">
+                  <div className="absolute end-3 top-3">
                     <Check size={16} className="text-primary" />
                   </div>
                 )}

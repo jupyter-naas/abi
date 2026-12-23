@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/card';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Loading } from '@/components/ui/spinner';
 import type { Loaded } from './system-api';
-import { formatBytes, formatCount, sourceLabel } from './system-format';
+import { formatBytes, formatCount, formatPair, sourceLabel } from './system-format';
 import type { JetStreamSummary, NatsConnection, NatsServer } from './system-types';
 import { RowToggle, SourceNote, toggled } from './system-ui';
 
@@ -25,9 +25,9 @@ function ServerSummary({ server }: { server: NatsServer }) {
       <KpiCard label={t('uptime')} value={server.uptime} />
       <KpiCard label={t('connections')} value={formatCount(server.connections)} hint={t('sinceStart', { count: formatCount(server.total_connections) })} />
       <KpiCard label={t('subscriptions')} value={formatCount(server.subscriptions)} />
-      <KpiCard label={t('messagesInOut')} value={`${formatCount(server.in_msgs)} / ${formatCount(server.out_msgs)}`} />
-      <KpiCard label={t('bytesInOut')} value={`${formatBytes(server.in_bytes)} / ${formatBytes(server.out_bytes)}`} />
-      <KpiCard label={t('memoryCpu')} value={`${formatBytes(server.mem_bytes)} / ${server.cpu_percent}%`} />
+      <KpiCard label={t('messagesInOut')} value={formatPair(formatCount(server.in_msgs), formatCount(server.out_msgs))} />
+      <KpiCard label={t('bytesInOut')} value={formatPair(formatBytes(server.in_bytes), formatBytes(server.out_bytes))} />
+      <KpiCard label={t('memoryCpu')} value={formatPair(formatBytes(server.mem_bytes), `${server.cpu_percent}%`)} />
       <KpiCard label={t('slowConsumers')} value={formatCount(server.slow_consumers)} />
       <KpiCard label={t('maxPayload')} value={formatBytes(server.max_payload)} hint={server.jetstream ? t('jetstreamOn') : t('jetstreamOff')} />
     </div>
@@ -64,8 +64,8 @@ function Connections({ connections }: { connections: NatsConnection[] }) {
               <td>{c.uptime}</td>
               <td>{c.rtt || '–'}</td>
               <td className="system-num">{formatCount(c.subscriptions)}</td>
-              <td className="system-num">{formatCount(c.in_msgs)} / {formatCount(c.out_msgs)}</td>
-              <td className="system-num">{formatBytes(c.in_bytes)} / {formatBytes(c.out_bytes)}</td>
+              <td className="system-num">{formatPair(formatCount(c.in_msgs), formatCount(c.out_msgs))}</td>
+              <td className="system-num">{formatPair(formatBytes(c.in_bytes), formatBytes(c.out_bytes))}</td>
               <td className="system-num">{formatBytes(c.pending_bytes)}</td>
             </tr>
           ))}

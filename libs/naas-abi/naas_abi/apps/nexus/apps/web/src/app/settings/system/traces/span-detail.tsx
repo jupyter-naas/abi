@@ -3,6 +3,7 @@
 /** One span: timing, ids, attributes by namespace, events, resource and links. */
 import { AlertTriangle, ArrowUpRight, X } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -103,7 +104,7 @@ export function SpanDetail({
         </div>
         <div>
           <dt>{t('startsAt')}</dt>
-          <dd>+{formatSpanMs(span.start_ms)}</dd>
+          <dd><Ltr>+{formatSpanMs(span.start_ms)}</Ltr></dd>
         </div>
         <div>
           <dt>{t('ofTrace')}</dt>
@@ -156,7 +157,7 @@ export function SpanDetail({
           <ol className="span-events">
             {span.events.map((event, i) => (
               <li key={i} className="span-event">
-                <span className="span-event-time">+{formatSpanMs(event.offset_ms)}</span>
+                <span className="span-event-time"><Ltr>+{formatSpanMs(event.offset_ms)}</Ltr></span>
                 <div className="span-event-body">
                   <p className="span-event-name">{event.name}</p>
                   {Object.keys(event.attributes).length > 0 && <Table entries={Object.entries(event.attributes)} />}

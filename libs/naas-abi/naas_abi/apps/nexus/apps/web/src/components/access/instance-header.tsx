@@ -2,6 +2,7 @@
 
 import type { ReactNode, Ref } from 'react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { CopyButton } from '@/components/ui/copy-button';
 import '@/app/account/profile/profile.css';
 import './instance-header.css';
@@ -68,7 +69,7 @@ export function InstanceHeader({
           </div>
           {ids && (
             <p className="account-profile-avatar-info-email access-instance-ids" data-instance-ids="">
-              {ids}
+              <Ltr>{ids}</Ltr>
             </p>
           )}
           {meta && (

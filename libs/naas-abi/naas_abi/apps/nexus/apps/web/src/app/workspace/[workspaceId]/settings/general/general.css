@@ -44,7 +44,7 @@
 }
 
 .workspace-features-choice + .workspace-features-choice {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .workspace-features-choice[aria-checked='true'] {

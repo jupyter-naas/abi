@@ -1,5 +1,6 @@
 /** Human-readable map camera lines for the canvas toolbar, in the page's language. */
 
+import { ltrText } from '@/i18n/bidi';
 import { msg, type Message } from '@/i18n/message';
 
 /** Shows a message of the catalog (`useText()` in a component). */
@@ -10,12 +11,15 @@ export function formatMapsToolbarCoord(value: number, axis: 'lat' | 'lng', text:
   return text(msg('maps.toolbar.coord', { value: Math.abs(value), hemisphere }));
 }
 
+/** The centre's latitude and longitude, in that order in both directions (#2241). */
 export function formatMapsToolbarCenter(lat: number, lng: number, text: ToolbarText): string {
-  return text(
-    msg('maps.toolbar.center', {
-      lat: formatMapsToolbarCoord(lat, 'lat', text),
-      lng: formatMapsToolbarCoord(lng, 'lng', text),
-    }),
+  return ltrText(
+    text(
+      msg('maps.toolbar.center', {
+        lat: formatMapsToolbarCoord(lat, 'lat', text),
+        lng: formatMapsToolbarCoord(lng, 'lng', text),
+      }),
+    ),
   );
 }
 
