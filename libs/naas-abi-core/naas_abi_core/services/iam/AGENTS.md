@@ -257,7 +257,7 @@ created it, for scripts and CI).
 | `idp` | | Built-in, the built-in IdP (when it does not run as a module) |
 | `module/<project>/<module_id>` | `module/acme/people` | One per remote module |
 | `ci/<name>` | `ci/nightly-export` | Scripts and CI |
-| `job/<module_id>` | | The jobs of an engine module (`builtin.job`) |
+| `job/<module_id>` | | The jobs of an engine module (`builtin.job`, dropped by the serving engine when the module leaves its configuration) |
 
 Keys and manifests: "Service accounts, keys, tokens and manifests".
 
@@ -2364,9 +2364,15 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   and approval refuse (`IAMConflictError`), and the account holds nothing (its subject
   has no statements, its bootstrap included), when the id is reserved by the core
   (`modules.RESERVED_MODULE_IDS`: `default`, `naas_abi_core` and `naas_abi_core.*`, the
-  engine's agent memory and activity log), when an engine module has it (an account
-  `job/<module_id>` exists), or when an older account `module/<other project>/<id>`
-  holds it. Deleting that account frees the id. The core's own document namespaces
+  engine's agent memory and activity log), when an engine module has it (its account
+  `job/<module_id>` holds `builtin.job`), or when an older account
+  `module/<other project>/<id>` holds it. Deleting that account frees the id. A module
+  moved out of the engine frees it with no manual step: at each start the serving engine
+  retires the jobs account of every module it no longer loads
+  (`EngineJobLoader.retire_job_accounts`, #1676, ADR `20261223_engine_job_accounts_retired`):
+  the account drops `builtin.job` and keeps its id, status and other attachments, and a
+  module that comes back gets `builtin.job` again (`job_identity`), with its id the
+  engine's again. The core's own document namespaces
   (`naas_abi_core.*`) are also sealed to the engine.
 - **The manifest flow.** A module declares its permissions either in `permissions.yaml`
   beside its `BaseModule` (a policy document) or by defaulting them from
