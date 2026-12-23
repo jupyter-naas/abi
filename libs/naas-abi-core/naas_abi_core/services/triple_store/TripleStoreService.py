@@ -25,6 +25,7 @@ from naas_abi_core.services.triple_store import sparql_access as sparql
 from naas_abi_core.services.triple_store.iam_catalog import (
     CATALOG,
     GRAPH,
+    GRAPH_WRITES,
     SCHEMA,
     VIEW,
 )
@@ -129,7 +130,7 @@ _UPDATE_ACTIONS = (
 )
 # What writes a graph: the schema graph takes these only from a caller who may load
 # every schema (LoadSchema on schema/*): a module loads its own through LoadSchema.
-_GRAPH_WRITES = frozenset({"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"})
+_GRAPH_WRITES = frozenset(GRAPH_WRITES)
 # Every triple of a query's default graph: a confined dump or export.
 _EVERYTHING = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
 

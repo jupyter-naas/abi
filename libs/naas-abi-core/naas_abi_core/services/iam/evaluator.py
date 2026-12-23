@@ -130,8 +130,8 @@ class Evaluator:
         """Whether ``action`` is allowed on every resource of the type.
 
         Conservative: True only when nothing could deny any of them, that is
-        no seal on the type, no narrowing token, no Deny naming the action on
-        either side, and on each side an Allow whose pattern spans every org,
+        no seal closing the action on the type to the caller, no narrowing token,
+        no Deny naming the action on either side, and on each side an Allow whose pattern spans every org,
         workspace and id of the type.
         """
         actor = self._source.subject(ctx, "actor")
@@ -141,7 +141,9 @@ class Evaluator:
         if ctx.on_behalf_of is not None and (user is None or user.status != "active"):
             return False
         if any(
-            _may_name_type(seal.pattern, service, resource_type)
+            seal.closes(action)
+            and not _opens(seal, ctx)
+            and _may_name_type(seal.pattern, service, resource_type)
             for seal in self._source.seals()
         ):
             return False
@@ -175,8 +177,7 @@ class Evaluator:
         # 2. Sealed resources open to their owner only, whatever the policies say.
         # Acting for a user never opens one, whoever the actor is: a call made for
         # a user (Nexus's, over the engine's facade) is the user's, not the owner's.
-        seal = self._seal(resource)
-        if seal is not None and (not _owns(seal, ctx) or ctx.on_behalf_of is not None):
+        if any(not _opens(seal, ctx) for seal in self._seals(action, resource)):
             return denied("sealed")
         # 3. Each side on its own.
         user_id = _user_id(ctx)
@@ -226,9 +227,12 @@ class Evaluator:
             for action in self._source.catalogs.actions_on(name.service, name.type)
         )
 
-    def _seal(self, resource: str) -> Seal | None:
-        return next(
-            (s for s in self._source.seals() if matches(s.pattern, resource)), None
+    def _seals(self, action: str, resource: str) -> Iterable[Seal]:
+        """The seals that close ``action`` on ``resource``."""
+        return (
+            s
+            for s in self._source.seals()
+            if s.closes(action) and matches(s.pattern, resource)
         )
 
     def _prefix_hints(
@@ -295,10 +299,15 @@ def _narrowed(subject: Subject | None, action: str) -> Subject | None:
     return replace(subject, statements=kept)
 
 
+def _opens(seal: Seal, ctx: CallContext) -> bool:
+    """Whether ``seal`` opens to the call: its owner's own, never for a user."""
+    return ctx.on_behalf_of is None and _owns(seal, ctx)
+
+
 def _owns(seal: Seal, ctx: CallContext) -> bool:
-    """Whether the actor is the owner of ``seal``: the service account it names,
+    """Whether the actor is an owner of ``seal``: a service account it names,
     or the module account of the module it names."""
-    if seal.owner in _names(ctx):
+    if not _names(ctx).isdisjoint((seal.owner, *seal.co_owners)):
         return True
     principal = ctx.principal
     if seal.module_id is None or principal.kind != "service_account":

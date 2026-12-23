@@ -1244,11 +1244,20 @@ class Seal:
     it too. The built-in IdP runs as a module, so its seals name module ``idp``
     beside the built-in account of that name. Module ids are the admin's to hand
     out: nothing else makes an account of that name.
+
+    ``co_owners``: other service accounts that own it too. ``actions``: the
+    qualified actions it closes; none named, every action. A resource sealed for
+    its writes alone stays readable to whoever a policy lets read it.
     """
 
     pattern: str
     owner: str
     module_id: str | None = None
+    co_owners: tuple[str, ...] = ()
+    actions: tuple[str, ...] = ()
+
+    def closes(self, action: str) -> bool:
+        return not self.actions or action in self.actions
 
 
 # ---------------------------------------------------------------------------

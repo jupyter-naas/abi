@@ -236,6 +236,12 @@ principals, in process and over NATS.
   thus leaves other modules' ontologies and the `internal:Schema` bookkeeping
   alone. A caller allowed every graph still has its updates parsed for this,
   unless it may load every schema.
+* The platform's own graphs (`http://ontology.naas.ai/graph/platform` and
+  `graph/platform/...`, #2235) are sealed for their writes (`iam_catalog.SEALS`):
+  only `api` (Nexus, which rebuilds them) and the engine (which restores snapshots),
+  for no user, insert into, remove from, create, clear or drop one. The platform admin
+  is refused too, and so is their update that reaches every graph. Reading one is
+  IAM's to give. A platform admin's requests are parsed for this, like a member's.
 * Actions (subject is the operation under `abi.svc.triple_store.v1.`):
 
 | Action | Level | Resource | Subject |
