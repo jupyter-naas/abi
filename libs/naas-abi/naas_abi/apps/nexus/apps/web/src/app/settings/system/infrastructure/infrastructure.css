@@ -44,7 +44,7 @@
 .infrastructure-about p { margin-top:8px; font-size:var(--font-size-micro); line-height:1.7; }
 /* The architecture's own texts (English): their direction, lined up with the panel. */
 .infrastructure-own-direction { text-align:match-parent; text-align:-webkit-match-parent; }
-.infrastructure-files code { display:block; direction:ltr; text-align:match-parent; text-align:-webkit-match-parent; font-size:var(--font-size-micro); overflow-wrap:anywhere; padding:8px 0; }
+.infrastructure-files code { display:block; text-align:match-parent; text-align:-webkit-match-parent; font-size:var(--font-size-micro); overflow-wrap:anywhere; padding:8px 0; }
 .infrastructure-menu { display:flex; align-items:center; gap:4px; color:var(--foreground-hex); font-size:12px; }
 .infrastructure-menu details { position:relative; }
 .infrastructure-menu summary { list-style:none; padding:6px 8px; cursor:pointer; border-radius:0; }

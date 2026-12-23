@@ -239,47 +239,47 @@ export function TemporalSlicer({
       </span>
       {/* A time range: earliest on the left in every language (#2241, D4). */}
       <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-3">
-      <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(startValue).toISOString())}
-      </span>
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(startValue).toISOString())}
+        </span>
 
-      <div className="relative h-4 min-w-0 flex-1">
-        <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
-        <span
-          className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
-          style={{ insetInlineStart: `${pct(startValue)}%`, insetInlineEnd: `${100 - pct(endValue)}%` }}
-        />
-        <input
-          type="range"
-          aria-label={t('rangeStart')}
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={startValue}
-          onChange={(e) => {
-            const next = Math.min(Number(e.target.value), endValue);
-            onChange(new Date(next).toISOString(), end);
-          }}
-          className="range-dual"
-        />
-        <input
-          type="range"
-          aria-label={t('rangeEnd')}
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={endValue}
-          onChange={(e) => {
-            const next = Math.max(Number(e.target.value), startValue);
-            onChange(start, new Date(next).toISOString());
-          }}
-          className="range-dual"
-        />
-      </div>
+        <div className="relative h-4 min-w-0 flex-1">
+          <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
+          <span
+            className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
+            style={{ insetInlineStart: `${pct(startValue)}%`, insetInlineEnd: `${100 - pct(endValue)}%` }}
+          />
+          <input
+            type="range"
+            aria-label={t('rangeStart')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={startValue}
+            onChange={(e) => {
+              const next = Math.min(Number(e.target.value), endValue);
+              onChange(new Date(next).toISOString(), end);
+            }}
+            className="range-dual"
+          />
+          <input
+            type="range"
+            aria-label={t('rangeEnd')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={endValue}
+            onChange={(e) => {
+              const next = Math.max(Number(e.target.value), startValue);
+              onChange(start, new Date(next).toISOString());
+            }}
+            className="range-dual"
+          />
+        </div>
 
-      <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(endValue).toISOString())}
-      </span>
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(endValue).toISOString())}
+        </span>
       </div>
       <button
         type="button"

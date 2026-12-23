@@ -141,15 +141,15 @@ describe('formatting and layout', () => {
   });
 
   it('places bars in the window and clamps what falls outside', () => {
-    expect(placement(25, 50, [0, 100])).toEqual({ left: 25, width: 50 });
-    expect(placement(0, 100, [50, 100])).toEqual({ left: 0, width: 100 });
-    expect(placement(10, 5, [50, 100])).toEqual({ left: 0, width: 0 });
+    expect(placement(25, 50, [0, 100])).toEqual({ start: 25, width: 50 });
+    expect(placement(0, 100, [50, 100])).toEqual({ start: 0, width: 100 });
+    expect(placement(10, 5, [50, 100])).toEqual({ start: 0, width: 0 });
   });
 
   it('puts duration labels where they fit', () => {
-    expect(labelSide({ left: 10, width: 30 })).toBe('right');
-    expect(labelSide({ left: 40, width: 50 })).toBe('left');
-    expect(labelSide({ left: 2, width: 95 })).toBe('inside');
+    expect(labelSide({ start: 10, width: 30 })).toBe('right');
+    expect(labelSide({ start: 40, width: 50 })).toBe('left');
+    expect(labelSide({ start: 2, width: 95 })).toBe('inside');
   });
 
   it('shortens module ids to their last segment', () => {

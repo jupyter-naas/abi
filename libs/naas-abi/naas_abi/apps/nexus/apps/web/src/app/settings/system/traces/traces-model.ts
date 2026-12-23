@@ -230,9 +230,9 @@ export function shortService(service: string): string {
 }
 
 /** Where a bar's duration label fits: after the bar, before it, or inside a bar that fills the lane. */
-export function labelSide(p: { left: number; width: number }): 'right' | 'left' | 'inside' {
-  if (p.left + p.width < 78) return 'right';
-  if (p.left > 12) return 'left';
+export function labelSide(p: { start: number; width: number }): 'right' | 'left' | 'inside' {
+  if (p.start + p.width < 78) return 'right';
+  if (p.start > 12) return 'left';
   return 'inside';
 }
 
@@ -248,13 +248,13 @@ export function ticks(from: number, to: number, count = 5): number[] {
 }
 
 /** Position of [start, start+duration] in a window, as percentages (clamped). */
-export function placement(startMs: number, durationMs: number, window: [number, number]): { left: number; width: number } {
+export function placement(startMs: number, durationMs: number, window: [number, number]): { start: number; width: number } {
   const [from, to] = window;
   const total = Math.max(to - from, 1e-6);
   const a = Math.max(startMs, from);
   const b = Math.min(startMs + durationMs, to);
-  if (b < a) return { left: Math.min(100, Math.max(0, ((startMs - from) / total) * 100)), width: 0 };
-  return { left: ((a - from) / total) * 100, width: ((b - a) / total) * 100 };
+  if (b < a) return { start: Math.min(100, Math.max(0, ((startMs - from) / total) * 100)), width: 0 };
+  return { start: ((a - from) / total) * 100, width: ((b - a) / total) * 100 };
 }
 
 /** An attribute namespace's group, named by `settings.platform.system.traces.attributeGroups.<id>`. */

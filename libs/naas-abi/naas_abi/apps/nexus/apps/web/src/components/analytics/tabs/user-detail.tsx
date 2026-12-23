@@ -197,7 +197,7 @@ export function UserDetailTab({
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-foreground">{formatEventName(e.event_name)}</div>
                 <div className="text-xs text-muted-foreground">
-                  <Ltr>{e.page_path ?? ''}</Ltr> {workspaces && e.workspace_name ? `· ${e.workspace_name}` : ''}
+                  {e.page_path && <Ltr>{e.page_path}</Ltr>} {workspaces && e.workspace_name ? `· ${e.workspace_name}` : ''}
                 </div>
               </div>
               <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(format, e.timestamp, timeZone)}</span>

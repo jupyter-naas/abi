@@ -486,6 +486,16 @@
   cursor: pointer;
 }
 
+/* Service and span names, counts: left to right in every language (#2241, D3). */
+.trace-service,
+.trace-name,
+.trace-hidden-count,
+.trace-group-count,
+.trace-result-name {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 .trace-service {
   flex: none;
   max-width: 40%;

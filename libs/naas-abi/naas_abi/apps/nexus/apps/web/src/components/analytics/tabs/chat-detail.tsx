@@ -247,14 +247,14 @@ function ChatStepsList({ steps, alignEnd }: { steps: ChatMessageStep[]; alignEnd
               </span>
             </div>
             {s.input && (
-              <pre dir="ltr" className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+              <pre className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
                 <span className="font-semibold uppercase tracking-wide">input</span>
                 {'\n'}
                 {s.input}
               </pre>
             )}
             {s.output && (
-              <pre dir="ltr" className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+              <pre className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
                 <span className="font-semibold uppercase tracking-wide">output</span>
                 {'\n'}
                 {s.output}

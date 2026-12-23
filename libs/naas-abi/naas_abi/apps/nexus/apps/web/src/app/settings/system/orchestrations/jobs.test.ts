@@ -678,7 +678,7 @@ describe('JobsTab workflows', () => {
     ]);
     expect(button('Steps3', panel())).not.toBeNull();
     expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain('attempt 2');
-    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain(`${ltrText('+0 ms')} · ${ltrText('1.0 s')}`);
+    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain(`+${ltrText('0 ms')} · ${ltrText('1.0 s')}`);
     expect(panel().querySelector('[data-step="map[0]"]')?.textContent).toContain('call');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('ChildRunFailed: map_item:2 FAILED');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('Failed');

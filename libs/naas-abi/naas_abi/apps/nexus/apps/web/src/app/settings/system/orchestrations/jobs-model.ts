@@ -95,8 +95,7 @@ export function formatMs(ms: number | null | undefined): string {
   return ltrText(durationText(ms));
 }
 
-/** `formatMs` without its isolate, for a text cut or completed before it is shown. */
-export function durationText(ms: number): string {
+function durationText(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;
   if (s < 60) return `${s < 10 ? formatter().number(s, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(s)} s`;

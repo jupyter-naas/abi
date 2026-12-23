@@ -92,7 +92,7 @@ function Minimap({
           return (
             <rect
               key={row.span.span_id}
-              x={p.left}
+              x={p.start}
               width={Math.max(p.width, 0.15)}
               y={(i % lanes) + 0.15}
               height={0.7}
@@ -184,19 +184,19 @@ function SpanRow({
           <span className="trace-caret-space" />
         )}
         <span className="trace-service-dot" style={{ backgroundColor: color }} aria-hidden="true" />
-        <span className="trace-service" dir="ltr" title={span.service}>
+        <span className="trace-service" title={span.service}>
           {shortService(span.service)}
         </span>
-        <span className="trace-name" dir="ltr" title={span.name}>
+        <span className="trace-name" title={span.name}>
           {span.name}
         </span>
         {error && <AlertCircle size={12} className="trace-error-icon" aria-label={tc('error')} />}
-        {collapsed && row.children > 0 && <span className="trace-hidden-count" dir="ltr">+{row.children}</span>}
+        {collapsed && row.children > 0 && <span className="trace-hidden-count">+{row.children}</span>}
       </span>
       <span className="trace-lane" dir="ltr">
         <span
           className="trace-bar"
-          style={{ insetInlineStart: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
+          style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
         >
           {span.duration_ms > 0 && row.selfMs < span.duration_ms && (
             <span className="trace-bar-children" style={{ width: `${100 - (row.selfMs / span.duration_ms) * 100}%` }} />
@@ -214,10 +214,10 @@ function SpanRow({
           className={`trace-bar-label trace-bar-label-${side}`}
           style={
             side === 'right'
-              ? { insetInlineStart: `calc(${p.left + p.width}% + 6px)` }
+              ? { insetInlineStart: `calc(${p.start + p.width}% + 6px)` }
               : side === 'left'
-                ? { insetInlineEnd: `calc(${100 - p.left}% + 6px)` }
-                : { insetInlineEnd: `calc(${100 - p.left - p.width}% + 6px)` }
+                ? { insetInlineEnd: `calc(${100 - p.start}% + 6px)` }
+                : { insetInlineEnd: `calc(${100 - p.start - p.width}% + 6px)` }
           }
         >
           {formatSpanMs(span.duration_ms)}
@@ -291,11 +291,11 @@ function GroupRow({
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>
         <span className="trace-service-dot" style={{ backgroundColor: color }} aria-hidden="true" />
-        <span className="trace-service" dir="ltr" title={group.service}>
+        <span className="trace-service" title={group.service}>
           {shortService(group.service)}
         </span>
-        <span className="trace-name" dir="ltr">{group.name}</span>
-        <span className="trace-group-count" dir="ltr">{group.spans.length}×</span>
+        <span className="trace-name">{group.name}</span>
+        <span className="trace-group-count">{group.spans.length}×</span>
         {group.errors > 0 && (
           <span className="trace-group-errors">
             <AlertCircle size={11} aria-hidden="true" /> {group.errors}
@@ -309,7 +309,7 @@ function GroupRow({
       <span className="trace-lane" dir="ltr">
         <span
           className="trace-group-range"
-          style={{ insetInlineStart: `${range.left}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
+          style={{ insetInlineStart: `${range.start}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
         />
         {group.spans.slice(0, GROUP_TICKS).map((span) => {
           const p = placement(span.start_ms, span.duration_ms, window);
@@ -317,7 +317,7 @@ function GroupRow({
             <span
               key={span.span_id}
               className="trace-group-tick"
-              style={{ insetInlineStart: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
+              style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
             />
           );
         })}

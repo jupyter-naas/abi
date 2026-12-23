@@ -3,13 +3,13 @@
 /** A workflow run's steps on one time axis: status, attempts, timing, errors, child runs. */
 import { ArrowUpRight, ListOrdered, Waypoints } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { ltrText } from '@/i18n/bidi';
+import { Ltr } from '@/components/ui/ltr';
 import { absoluteTime } from '../data/data-model';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { useNow } from '../data/data-ui';
-import { durationText, formatMs, isActive, stepBars } from './jobs-model';
+import { formatMs, isActive, stepBars } from './jobs-model';
 import type { RunSummary, WorkflowDetail } from './jobs-types';
 import { RunStatus } from './jobs-ui';
 import { useTimeZone } from './time-zone';
@@ -57,7 +57,7 @@ export function StepTimeline({
               )}
               {step.attempt > 1 && <Badge variant="warning">{t('attempt', { attempt: step.attempt })}</Badge>}
               <span className="step-time data-num" title={step.started_at ? absoluteTime(step.started_at, tz) : undefined}>
-                {offsetMs === null ? '—' : ltrText(`+${durationText(offsetMs)}`)} · {formatMs(durationMs)}
+                {offsetMs === null ? '—' : <Ltr>+{formatMs(offsetMs)}</Ltr>} · {formatMs(durationMs)}
               </span>
             </div>
             {/* A waterfall on a time axis: left to right in every language (#2241, D4). */}

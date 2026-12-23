@@ -129,9 +129,6 @@
 }
 
 .data-activity-log-path {
-  direction: ltr;
-  text-align: match-parent;
-  text-align: -webkit-match-parent;
   flex: 1;
   min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

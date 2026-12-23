@@ -215,6 +215,8 @@
 
 /* A path reads left to right in every language (#2241, D3) and shows its beginning when cut. */
 .activity-path {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   text-align: match-parent;

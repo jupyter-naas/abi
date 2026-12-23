@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { formatCount, sourceLabel } from './system-format';
+import { formatCount, formatPair, sourceLabel } from './system-format';
 import type { Overview } from './system-types';
 import { StatusDot } from './system-ui';
 import { useText } from '@/i18n/message';
@@ -23,7 +23,7 @@ export function SystemOverview({ overview }: { overview: Overview }) {
         <div className="system-kpis">
           <KpiCard
             label={t('kernelServing')}
-            value={ltrText(`${overview.serving_services} / ${overview.kernel_services}`)}
+            value={formatPair(overview.serving_services, overview.kernel_services)}
             hint={t('natsInstances', { count: overview.service_instances })}
           />
           <KpiCard label={t('requestsServed')} value={formatCount(overview.requests)} hint={t('sinceStarted')} />

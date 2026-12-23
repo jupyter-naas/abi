@@ -231,7 +231,7 @@ function RunPanel({
                   <span className="data-num data-muted">{event.sequence}</span>
                   <Badge>{event.event}</Badge>
                 </span>
-                <pre className="agents-event-text" dir="auto">
+                <pre className="agents-event-text">
                   {event.preview}
                   {event.truncated ? '…' : ''}
                 </pre>

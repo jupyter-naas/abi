@@ -178,10 +178,5 @@
     "file": "src/components/analytics/conversations-table.tsx",
     "text": "left",
     "reason": "The column filter is placed in page coordinates from its anchor's rectangle; it lines up with the anchor's end, its left edge in a right-to-left page (isRtlElement)."
-  },
-  {
-    "file": "src/app/settings/system/traces/traces-model.ts",
-    "text": "left",
-    "reason": "A data field, not a style: where a span starts in the trace's window, in percent. Time keeps left to right (D4); the waterfall draws it in dir=\"ltr\" lanes."
   }
 ]

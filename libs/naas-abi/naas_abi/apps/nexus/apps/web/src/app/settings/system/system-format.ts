@@ -52,3 +52,6 @@ const SOURCE_LABELS: Record<string, Message> = {
 export function sourceLabel(source: string): Text {
   return SOURCE_LABELS[source] ?? source;
 }
+
+/** "in / out", "13 / 16": a pair that keeps its order in every language (#2241, D3). */
+export const formatPair = (a: string | number, b: string | number): string => ltrText(`${a} / ${b}`);

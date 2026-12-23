@@ -68,22 +68,22 @@ export function FrameControls({
       />
       {/* Back and forward move along the timeline, which keeps time left to right (#2241, D4). */}
       <span className="activity-frame-step" dir="ltr">
-      <Button variant="secondary" size="icon" aria-label={t('back')} title={t('back')} onClick={() => onOffset(offset + 1)}>
-        <ChevronLeft size={15} aria-hidden="true" />
-      </Button>
-      <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
-        {t('now')}
-      </Button>
-      <Button
-        variant="secondary"
-        size="icon"
-        aria-label={t('forward')}
-        title={t('forward')}
-        disabled={offset === 0}
-        onClick={() => onOffset(Math.max(0, offset - 1))}
-      >
-        <ChevronRight size={15} aria-hidden="true" />
-      </Button>
+        <Button variant="secondary" size="icon" aria-label={t('back')} title={t('back')} onClick={() => onOffset(offset + 1)}>
+          <ChevronLeft size={15} aria-hidden="true" />
+        </Button>
+        <Button variant="secondary" size="sm" aria-pressed={offset === 0} disabled={offset === 0} onClick={() => onOffset(0)}>
+          {t('now')}
+        </Button>
+        <Button
+          variant="secondary"
+          size="icon"
+          aria-label={t('forward')}
+          title={t('forward')}
+          disabled={offset === 0}
+          onClick={() => onOffset(Math.max(0, offset - 1))}
+        >
+          <ChevronRight size={15} aria-hidden="true" />
+        </Button>
       </span>
     </span>
   );

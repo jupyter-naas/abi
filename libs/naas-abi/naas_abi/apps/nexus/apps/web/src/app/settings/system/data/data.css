@@ -50,7 +50,10 @@
 
 /* Identifiers, paths and code read left to right in every language (#2241, D3), lined up with their
    container. `data-num` follows the page: its units are in the page's language. */
-.data-mono {
+.data-mono,
+.data-activity-log-path,
+.data-document-ns-lead,
+.data-document-ns-context {
   direction: ltr;
   unicode-bidi: isolate;
   text-align: match-parent;
@@ -866,7 +869,6 @@
 }
 
 .data-text {
-  direction: ltr;
   margin: 0;
   padding: 12px 14px;
   overflow: auto;
@@ -1199,7 +1201,9 @@
   background-color: #FFFFFF;
 }
 
+/* The mail's own direction, line by line (#2241, D5). */
 .mail-text {
+  unicode-bidi: plaintext;
   margin: 0;
   font-family: inherit;
   font-size: var(--font-size-sm);
@@ -1257,7 +1261,6 @@
 }
 
 .binary-hex {
-  direction: ltr;
   margin: 0;
   padding: 12px;
   overflow: auto;
