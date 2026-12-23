@@ -385,3 +385,177 @@ def test_slides_routes_never_call_source_control_themselves() -> None:
     assert called & port == set()
     assert "SourceControlService" not in source
     assert "CodingEnvironment" not in source
+
+
+# --- the editor (#2207) ---------------------------------------------------------------------
+
+STARTER = [
+    {"layout": "agenda", "slots": {"title": "Agenda"}},
+    {"layout": "section", "slots": {"title": "Introduction"}},
+    {"layout": "one-column", "slots": {"title": "First slide", "body": "Text"}},
+    {"layout": "closing", "slots": {"title": "Thank you"}},
+]
+
+
+@pytest.mark.asyncio
+async def test_a_new_deck_starts_from_the_editors_starter_sequence(world: World) -> None:
+    """The editor's New: the cover holding the title, then the starter sequence, its
+    agenda in step with the section, checked and written in one commit."""
+    http = world.as_("member")
+    created = http.post(
+        "/slides/projects",
+        json={**WS1, "title": "Board review", "slug": "board-review", "slides": STARTER},
+    )
+    assert created.status_code == 200, created.text
+    document = http.get("/slides/projects/board-review/document", params=WS1).json()["document"]
+    assert [(s["id"], s["layout"]) for s in document["slides"]] == [
+        ("s1", "cover"),
+        ("s2", "agenda"),
+        ("s3", "section"),
+        ("s4", "one-column"),
+        ("s5", "closing"),
+    ]
+    assert document["slides"][1]["slots"]["items"] == ["Introduction"]
+    # A starter the checks refuse is not made: the report says why.
+    refused = http.post(
+        "/slides/projects",
+        json={
+            **WS1,
+            "title": "Other",
+            "slug": "other",
+            "slides": [{"layout": "one-column", "slots": {"title": "No body"}}],
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["report"]["violations"][0]["rule"] == "required"
+
+
+@pytest.mark.asyncio
+async def test_the_editor_reads_its_layouts_and_previews_a_draft(world: World) -> None:
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    gallery = http.get("/slides/projects/board-review/layouts", params=WS1)
+    assert gallery.status_code == 200, gallery.text
+    layouts = {row["id"]: row for row in gallery.json()["layouts"]}
+    assert {"cover", "graph", "org-chart", "workflow", "profile"} <= set(layouts)
+    assert layouts["graph"]["slots"]["arrangement"]["choices"] == ["hub", "chain", "grid"]
+    assert layouts["cover"]["slots"]["title"]["capacity"] > 0
+    # One sample slide per layout, its id the layout's: the gallery's thumbnails.
+    for layout in layouts:
+        assert f'data-slide-id="{layout}"' in gallery.json()["html"]
+
+    # The editor's preview draws the empty slots, a draft is rendered unsaved.
+    editing = http.get("/slides/projects/board-review/deck", params={**WS1, "editing": True})
+    assert 'data-slot="subtitle"' in editing.json()["html"]
+    assert "data-empty" in editing.json()["html"]
+    read = http.get("/slides/projects/board-review/document", params=WS1).json()
+    draft = read["document"]
+    draft["slides"][0]["slots"]["subtitle"] = "Unsaved subtitle"
+    preview = http.post(
+        "/slides/projects/board-review/preview", json={**WS1, "document": draft}
+    )
+    assert preview.status_code == 200, preview.text
+    assert "Unsaved subtitle" in preview.json()["html"]
+    after = http.get("/slides/projects/board-review/document", params=WS1).json()
+    assert after["commit_sha"] == read["commit_sha"]
+    # Only someone who may edit the deck renders drafts.
+    assert (
+        world.as_("viewer")
+        .post("/slides/projects/board-review/preview", json={**WS1, "document": draft})
+        .status_code
+        == 403
+    )
+
+
+@pytest.mark.asyncio
+async def test_changing_a_slides_layout_previews_then_applies_the_mapping(world: World) -> None:
+    http = world.as_("member")
+    assert (
+        http.post(
+            "/slides/projects",
+            json={**WS1, "title": "Board review", "slug": "board-review", "slides": STARTER},
+        ).status_code
+        == 200
+    )
+    ask = {**WS1, "index": 3, "layout": "two-columns"}
+    preview = http.post(
+        "/slides/projects/board-review/slides/change-layout", json={**ask, "preview": True}
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["change"] == {"moved": {"body": "left"}, "dropped": []}
+    before = http.get("/slides/projects/board-review/document", params=WS1).json()
+    assert before["document"]["slides"][3]["layout"] == "one-column"
+
+    applied = http.post("/slides/projects/board-review/slides/change-layout", json=ask)
+    assert applied.status_code == 422, applied.text  # a two-columns slide needs its right
+    assert applied.json()["detail"]["report"]["violations"][0]["slot"] == "right"
+
+    title = http.post(
+        "/slides/projects/board-review/slides/change-layout",
+        json={**WS1, "index": 3, "layout": "title-subtitle"},
+    )
+    assert title.status_code == 200, title.text
+    body = title.json()
+    assert body["change"] == {"moved": {}, "dropped": ["body"]}
+    assert body["document"]["slides"][3] == {
+        "id": "s4",
+        "layout": "title-subtitle",
+        "slots": {"title": "First slide"},
+    }
+    assert body["commit_sha"] != before["commit_sha"]
+    assert body["section_index"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_structure_action_answers_the_saved_document(world: World) -> None:
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    inserted = http.post(
+        "/slides/projects/board-review/slides/insert",
+        json={**WS1, "after_index": 0, "layout": "section", "title": "Results"},
+    )
+    assert inserted.status_code == 200, inserted.text
+    body = inserted.json()
+    assert [s["layout"] for s in body["document"]["slides"]] == ["cover", "section"]
+    read = http.get("/slides/projects/board-review/document", params=WS1).json()
+    assert read["commit_sha"] == body["commit_sha"]
+
+
+@pytest.mark.asyncio
+async def test_a_picture_is_uploaded_into_the_decks_drive_folder(
+    world: World, tmp_path, monkeypatch
+) -> None:
+    from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
+    from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
+    from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
+        ObjectStorageSecondaryAdapterFS,
+    )
+    from naas_abi_core.services.object_storage.ObjectStorageService import (
+        ObjectStorageService,
+    )
+
+    files = FilesService(ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "s3"))))
+
+    async def place(workspace_id: str) -> None:
+        del workspace_id
+
+    monkeypatch.setattr(drive_assets, "ensure_workspace_drive_placed", place)
+    monkeypatch.setattr(slides_api, "_get_files_service", lambda request: files)
+    assert world.create("member", "ws-1", "board-review").status_code == 200
+    http = world.as_("member")
+    uploaded = http.post(
+        "/slides/projects/board-review/assets",
+        data=WS1,
+        files={"file": ("Team photo (1).PNG", b"\x89PNG\r\n\x1a\n-image-", "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["path"] == "operations/slides/board-review/assets/Team-photo-1.png"
+    tree = http.get("/slides/projects/board-review/tree", params=WS1).json()
+    assert [a["name"] for a in tree["assets"]] == ["Team-photo-1.png"]
+    # Not a picture: refused.
+    text = http.post(
+        "/slides/projects/board-review/assets",
+        data=WS1,
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert text.status_code == 422, text.text

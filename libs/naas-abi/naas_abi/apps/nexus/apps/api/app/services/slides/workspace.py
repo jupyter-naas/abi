@@ -63,10 +63,12 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.templates import (
     starter_deck,
 )
 from naas_abi.apps.nexus.slides.contract import DeckContract
+from naas_abi.apps.nexus.slides.gallery import gallery_assets, layout_samples
 from naas_abi.apps.nexus.slides.operations import layout_brief, layout_catalogue, outline
 from naas_abi.apps.nexus.slides.port import SealedBrowserPort
 from naas_abi.apps.nexus.slides.render import (
     AssetResolver,
+    RenderOptions,
     render_deck_html,
     sealed_assets,
     sync_agenda,
@@ -208,15 +210,36 @@ class SlidesWorkspace:
     def outline(self, deck: Deck, document: Mapping[str, Any]) -> list[dict[str, Any]]:
         return outline(document, self.contract(deck).catalog)
 
-    def render_html(self, deck: Deck, document: Mapping[str, Any]) -> str:
-        """``deck.html``: the render of ``deck.json`` on the deck's template and theme."""
+    def render_html(self, deck: Deck, document: Mapping[str, Any], *, editing: bool = False) -> str:
+        """``deck.html``: the render of ``deck.json`` on the deck's template and theme.
+        ``editing``: the editor's preview, every slot drawn, empty ones as empty boxes
+        (a draft is rendered as it is: its checks are the save's)."""
         template = self.template_of(deck)
         return render_deck_html(
             document,
             template.theme,
             layout_dirs=layout_dirs(template),
             assets=self.assets([document]),
+            options=RenderOptions(editing=editing),
         )
+
+    def layout_gallery(self, deck: Deck | None = None) -> dict[str, Any]:
+        """The editor's Insert gallery: the catalogue, and one sample slide per layout
+        rendered on the deck's theme (``html``; its slides' ids are the layouts')."""
+        template = self.template_of(deck) if deck is not None else self.template()
+        contract = deck_contract(template.theme, layout_dirs(template), self.browser)
+        samples = layout_samples(contract.catalog, contract.capacities)
+        html = render_deck_html(
+            {**samples, "theme": template.theme_id},
+            template.theme,
+            catalog=contract.catalog,
+            layout_dirs=layout_dirs(template),
+            assets=gallery_assets,
+        )
+        return {
+            "layouts": layout_catalogue(contract.catalog, contract.capacities),
+            "html": html,
+        }
 
     # -- the checks -------------------------------------------------------------------
 
@@ -311,14 +334,18 @@ class SlidesWorkspace:
         *,
         slug: str | None = None,
         template_id: str | None = None,
+        slides: Sequence[Mapping[str, Any]] = (),
     ) -> Saved:
-        """A new deck: its cover holding ``title`` on the template, checked first (the
-        cover's title must fit), then one commit. ``slug`` must be free; without one it
-        comes from the title (``-2``, ``-3``… when taken)."""
+        """A new deck: its cover holding ``title`` on the template, then ``slides`` (the
+        editor's starter sequence: agenda, section, content, closing), checked first
+        (the cover's title must fit), then one commit. ``slug`` must be free; without
+        one it comes from the title (``-2``, ``-3``… when taken)."""
         self.authorize("CreateProject", "-")
         title = (title or "").strip()
         template = self.template(template_id)
-        document = starter_deck(title, template)
+        document = starter_deck(title, template, slides)
+        catalog = deck_contract(template.theme, layout_dirs(template), self.browser).catalog
+        document = sync_agenda(document, catalog)
         report = self.check(None, document, template=template)
         if not report.ok:
             raise DeckRejected(report)

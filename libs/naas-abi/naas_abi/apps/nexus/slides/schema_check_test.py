@@ -85,12 +85,6 @@ def test_an_unknown_slot() -> None:
     ("items", "rule", "message", "limit"),
     [
         (
-            ["Results", "Customers"],
-            "min-items",
-            "slide s2, slot items: 2 items, at least 3",
-            3,
-        ),
-        (
             [f"Part {n}" for n in range(8)],
             "max-items",
             "slide s2, slot items: 8 items, at most 7",
@@ -103,6 +97,29 @@ def test_item_counts(items: list[str], rule: str, message: str, limit: int) -> N
     _slide(deck, "s2")["slots"]["items"] = items
     assert _report(deck) == _one(
         rule, message, slide="s2", slot="items", limit=limit, actual=len(items)
+    )
+
+
+def test_fewer_items_than_the_layout_takes() -> None:
+    # An agenda takes one entry per section, from one (#2207); a workflow three steps.
+    deck = _deck()
+    deck["slides"].append(
+        {
+            "id": "s9",
+            "layout": "workflow",
+            "slots": {
+                "title": "How we ship",
+                "steps": [{"label": "Plan"}, {"label": "Ship"}],
+            },
+        }
+    )
+    assert _report(deck) == _one(
+        "min-items",
+        "slide s9, slot steps: 2 items, at least 3",
+        slide="s9",
+        slot="steps",
+        limit=3,
+        actual=2,
     )
 
 

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
@@ -381,6 +381,9 @@ class ProjectCreateRequest(BaseModel):
     slug: str | None = Field(default=None, max_length=64)
     # Empty: the configured default (slides_default_template_id, else abi/default).
     template_id: str | None = Field(default=None, max_length=_TEMPLATE_ID_MAX_LEN)
+    # The slides after the cover, each {"layout", "slots"}: the editor's starter
+    # sequence (agenda, section, content, closing), checked with the cover (#2207).
+    slides: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
 
 
 class ProjectResponse(BaseModel):
@@ -589,7 +592,9 @@ async def create_project(
     template_id = body.template_id or default_template_id()
     _template(template_id)
     workspace = await _workspace(request, db, current_user, body.workspace_id)
-    saved = await _in_thread(workspace.create, body.title, slug=slug, template_id=template_id)
+    saved = await _in_thread(
+        workspace.create, body.title, slug=slug, template_id=template_id, slides=body.slides
+    )
     await record_activity(body.workspace_id, "created", _KIND, slug, body.title, label=body.title)
     return _project(saved.deck)
 
@@ -686,11 +691,13 @@ async def get_deck(
     slug: str,
     workspace_id: str,
     request: Request,
+    editing: bool = False,
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> DeckResponse:
     """The deck's HTML: the render of ``deck.json`` on the workspace's theme, its
-    pictures from the drive; a deck without one, its stored HTML (read-only)."""
+    pictures from the drive; a deck without one, its stored HTML (read-only).
+    ``editing``: the editor's preview, with its empty slots drawn as empty boxes."""
     workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
 
     def _html() -> tuple[str, bool]:
@@ -698,7 +705,7 @@ async def get_deck(
         document = None if deck.legacy else decks.read_document(deck)
         if document is None:
             return _read_deck_html(decks, deck), True
-        return workspace.render_html(deck, document), False
+        return workspace.render_html(deck, document, editing=editing), False
 
     html, read_only = await _in_thread(_html)
     return DeckResponse(
@@ -825,6 +832,140 @@ async def publish_project(
         slug,
         "Published",
     )
+
+
+class DeckPreviewRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    document: dict[str, Any]
+
+
+class DeckPreviewResponse(BaseModel):
+    slug: str
+    html: str
+
+
+@router.post(
+    "/projects/{slug}/preview",
+    response_model=DeckPreviewResponse,
+    dependencies=[declares("EditProject")],
+)
+async def preview_document(
+    slug: str,
+    body: DeckPreviewRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> DeckPreviewResponse:
+    """The editor's draft, rendered as it is (its checks are the save's): what an
+    added item, a new arrangement or a new picture looks like before it is saved.
+    Nothing is checked or committed (#2207)."""
+    await authz.require(
+        "EditProject",
+        user=current_user,
+        workspace=body.workspace_id,
+        id=(_KIND, slug),
+        feature=_KIND,
+    )
+    workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
+    if deck.read_only:
+        raise HTTPException(status_code=409, detail=_READ_ONLY)
+    html = await _in_thread(workspace.render_html, deck, body.document, editing=True)
+    return DeckPreviewResponse(slug=slug, html=html)
+
+
+class LayoutGalleryResponse(BaseModel):
+    # The deck's layouts with their slots, fields, presets and the theme's capacities.
+    layouts: list[dict[str, Any]]
+    # One sample slide per layout on the deck's theme; each slide's id is its layout's.
+    html: str
+
+
+@router.get(
+    "/projects/{slug}/layouts",
+    response_model=LayoutGalleryResponse,
+    dependencies=[project_guard("GetProject", _KIND)],
+)
+async def get_layouts(
+    slug: str,
+    workspace_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> LayoutGalleryResponse:
+    """The layouts the deck may use (its template's), and their samples: the editor's
+    Insert gallery and the slot capacities it counts against (#2207)."""
+    workspace, deck = await _workspace_deck(request, db, current_user, workspace_id, slug)
+    gallery = await _in_thread(workspace.layout_gallery, deck)
+    return LayoutGalleryResponse(**gallery)
+
+
+class AssetUploadResponse(BaseModel):
+    name: str
+    # The picture's path in the workspace drive: an image slot's ``src``.
+    path: str
+    size: int = 0
+
+
+@router.post(
+    "/projects/{slug}/assets",
+    response_model=AssetUploadResponse,
+    dependencies=[declares("EditProject")],
+)
+async def upload_project_asset(
+    slug: str,
+    request: Request,
+    workspace_id: str = Form(..., min_length=1, max_length=100),
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> AssetUploadResponse:
+    """A picture for the deck, into ``operations/slides/<deck>/assets/`` in the
+    workspace drive (the Files rules: ``PutFile``); an image slot names its path."""
+    await authz.require(
+        "EditProject",
+        user=current_user,
+        workspace=workspace_id,
+        id=(_KIND, slug),
+        feature=_KIND,
+    )
+    _, deck = await _deck(request, db, workspace_id, slug)
+    if deck.read_only:
+        raise HTTPException(status_code=409, detail=_READ_ONLY)
+    name = _asset_name(file.filename or "")
+    media = (mimetypes.guess_type(name)[0] or "").lower()
+    if media not in drive_assets.PICTURE_TYPES:
+        raise HTTPException(
+            status_code=422, detail="A deck's picture is a PNG, JPEG, GIF, WebP, SVG or AVIF file."
+        )
+    content = await file.read(drive_assets.MAX_PICTURE_BYTES + 1)
+    if len(content) > drive_assets.MAX_PICTURE_BYTES:
+        raise HTTPException(status_code=413, detail="A deck's picture is 8 MB at most.")
+    await drive_assets.save_deck_asset(
+        current_user, workspace_id, slug, name, content, _get_files_service(request)
+    )
+    return await recorded(
+        AssetUploadResponse(
+            name=name,
+            path=drive_assets.deck_drive_path(slug, ASSETS, name),
+            size=len(content),
+        ),
+        workspace_id,
+        "updated",
+        _KIND,
+        slug,
+        "Added a picture",
+    )
+
+
+def _asset_name(filename: str) -> str:
+    """A file name the drive folder takes: its base name, other characters as ``-``."""
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._")[:100] or "picture"
+    ext = re.sub(r"[^A-Za-z0-9]+", "", ext)[:10].lower()
+    return f"{stem}.{ext}" if ext else stem
 
 
 @router.get(
@@ -1164,6 +1305,10 @@ class SlideMutationResponse(BaseModel):
     html: str | None = None
     commit_sha: str | None = None
     source: str | None = None
+    # deck.json as saved: the editor's next base is ``commit_sha``.
+    document: dict[str, Any] | None = None
+    # A layout change: {"moved": {old slot: new slot}, "dropped": [slots]}.
+    change: dict[str, Any] | None = None
 
 
 class SlidesListResponse(BaseModel):
@@ -1256,7 +1401,8 @@ async def _run_slide_mutation(
     request: Request,
     current_user: User,
     db: AsyncSession,
-    mutate: Callable[[dict[str, Any], Any], tuple[dict[str, Any], str]],
+    # (deck, contract) -> (new deck, the slide left selected[, what a layout change did])
+    mutate: Callable[[dict[str, Any], Any], tuple[Any, ...]],
     message: str,
 ) -> SlideMutationResponse:
     """A structure action through the write path: ``mutate`` (deck, contract -> new
@@ -1265,8 +1411,8 @@ async def _run_slide_mutation(
 
     def _run() -> SlideMutationResponse:
         def operation(document: dict[str, Any], contract: Any) -> Any:
-            updated, selected = mutate(document, contract)
-            return updated, {"selected": selected}
+            updated, selected, *change = mutate(document, contract)
+            return updated, {"selected": selected, "change": change[0] if change else None}
 
         saved = workspace.apply(slug, operation, message=message)
         rows = workspace.outline(saved.deck, saved.document)
@@ -1279,9 +1425,11 @@ async def _run_slide_mutation(
             section_count=len(rows),
             ids=list(ids),
             slides=_outline_items(rows),
-            html=workspace.render_html(saved.deck, saved.document),
+            html=workspace.render_html(saved.deck, saved.document, editing=True),
             commit_sha=saved.commit_sha,
             source="forgejo",
+            document=saved.document,
+            change=saved.extra.get("change"),
         )
 
     return await recorded(
@@ -1491,4 +1639,77 @@ async def reorder_slides(
         db=db,
         mutate=mutate,
         message=f"style(slides): reorder slides in {slug}",
+    )
+
+
+class SlideLayoutRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    index: int
+    # A layout id of the deck's catalogue.
+    layout: str = Field(..., min_length=1, max_length=64)
+    # True: say what would move and what would be dropped, change nothing.
+    preview: bool = False
+
+
+class SlideLayoutPreviewResponse(BaseModel):
+    slug: str
+    index: int
+    layout: str
+    # {"moved": {old slot: new slot}, "dropped": [slots]} (operations.change_layout).
+    change: dict[str, Any]
+
+
+@router.post(
+    "/projects/{slug}/slides/change-layout",
+    response_model=SlideMutationResponse | SlideLayoutPreviewResponse,
+    dependencies=[declares("EditProject")],
+)
+async def change_slide_layout(
+    slug: str,
+    body: SlideLayoutRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> SlideMutationResponse | SlideLayoutPreviewResponse:
+    """Put the slide at index on another layout: each value goes to the slot that takes
+    it, the rest is dropped (``operations.change_layout``), through the write path.
+    With ``preview``, only what would move and what would be dropped (#2207)."""
+    await authz.require(
+        "EditProject",
+        user=current_user,
+        workspace=body.workspace_id,
+        id=(_KIND, slug),
+        feature=_KIND,
+    )
+    if body.preview:
+        workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
+
+        def _preview() -> dict[str, Any]:
+            document = workspace.document(deck)
+            catalog = workspace.contract(deck).catalog
+            _, change = operations.change_layout(
+                document, catalog, _slide_at(document, body.index), body.layout
+            )
+            return change.to_dict()
+
+        change = await _in_thread(_preview)
+        return SlideLayoutPreviewResponse(
+            slug=slug, index=body.index, layout=body.layout, change=change
+        )
+
+    def mutate(document: dict[str, Any], contract: Any) -> tuple[dict[str, Any], str, Any]:
+        slide_id = _slide_at(document, body.index)
+        updated, change = operations.change_layout(
+            document, contract.catalog, slide_id, body.layout
+        )
+        return updated, slide_id, change.to_dict()
+
+    return await _run_slide_mutation(
+        slug=slug,
+        workspace_id=body.workspace_id,
+        request=request,
+        current_user=current_user,
+        db=db,
+        mutate=mutate,
+        message=f"refactor(slides): change a slide's layout in {slug}",
     )

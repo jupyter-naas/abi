@@ -84,6 +84,10 @@ class RenderOptions:
     # The document's language, and its <title> (the cover's title by default).
     lang: str = "en"
     title: str | None = None
+    # The editor's preview (#2207): every slot the layout places is drawn, an empty one
+    # as an empty box marked ``data-empty`` (and an item's empty field too), so that it
+    # can be filled where it sits. Never for a check or an export.
+    editing: bool = False
 
 
 def sealed_assets(src: str) -> str | None:
@@ -172,7 +176,9 @@ def render_slides(
             current = 0 if current is None else current + 1
         values = slide.get("slots") if isinstance(slide.get("slots"), Mapping) else {}
         body = env.get_template(f"{spec.id}/{SLIDE_TEMPLATE}").render(
-            slot=_slot_placer(slide, spec, values, elements, assets, logo),
+            slot=_slot_placer(
+                slide, spec, values, elements, assets, logo, editing=options.editing
+            ),
             spec=spec,
             agenda=agenda,
             scrim=lambda: scrim,
@@ -313,10 +319,16 @@ def _relative(box: Box, area: Box) -> str:
 
 
 def _structured(
-    slide: Mapping[str, Any], spec: LayoutSpec, name: str, value: Any
+    slide: Mapping[str, Any],
+    spec: LayoutSpec,
+    name: str,
+    value: Any,
+    *,
+    editing: bool = False,
 ) -> dict[str, Any] | None:
     """What a structured element draws: its preset, each item's box (relative to the
-    slot's area), its number and fields, and its links as SVG paths."""
+    slot's area), its number and fields, and its links as SVG paths. ``editing`` draws
+    an item's empty fields too, marked ``empty``."""
     slot = spec.slots[name]
     preset = slot.preset_for(value, chosen(slide, spec, name))
     if preset is None or slot.box is None:
@@ -324,11 +336,19 @@ def _structured(
     area = slot.box
     items = []
     for number, (key, item) in enumerate(placed_items(value), start=1):
-        fields = [
-            {"name": f, "kind": fs.kind.value, "value": item.get(f)}
-            for f, fs in (slot.fields or {}).items()
-            if isinstance(item.get(f), str) and item.get(f, "").strip()
-        ]
+        fields = []
+        for f, fs in (slot.fields or {}).items():
+            text = item.get(f)
+            filled = isinstance(text, str) and bool(text.strip())
+            if filled or editing:
+                fields.append(
+                    {
+                        "name": f,
+                        "kind": fs.kind.value,
+                        "value": text if filled else "",
+                        "empty": not filled,
+                    }
+                )
         items.append(
             {
                 "key": key,
@@ -383,6 +403,8 @@ def _slot_placer(
     elements: Any,
     assets: AssetResolver,
     logo: str | None,
+    *,
+    editing: bool = False,
 ) -> Callable[..., Markup]:
     missing = object()
 
@@ -400,7 +422,19 @@ def _slot_placer(
         if value is missing:
             value = values.get(name)
         extra = ""
-        if element == "logo":
+        empty = _empty(value) and element not in ("logo", "entries")
+        if empty and editing:
+            # The editor's empty box: the element with nothing in it, where it sits.
+            extra = " data-empty"
+            if slot_spec.kind in STRUCTURED_KINDS:
+                inner = Markup("")
+            elif element == "picture":
+                inner = macro_call(elements, element, {}, src=None)
+            elif element == "bullets":
+                inner = macro_call(elements, element, [""], **options)
+            else:
+                inner = macro_call(elements, element, "", **options)
+        elif element == "logo":
             src = (
                 assets(str(value.get("src")))
                 if isinstance(value, Mapping) and value.get("src")
@@ -412,7 +446,7 @@ def _slot_placer(
         elif _empty(value):
             return Markup("")
         elif slot_spec.kind in STRUCTURED_KINDS:
-            drawn = _structured(slide, spec, name, value)
+            drawn = _structured(slide, spec, name, value, editing=editing)
             if drawn is None:
                 return Markup("")
             inner = macro_call(elements, element, drawn)

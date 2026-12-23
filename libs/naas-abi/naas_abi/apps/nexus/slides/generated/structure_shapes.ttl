@@ -62,7 +62,7 @@ shape:layout-agenda-title-value a sh:NodeShape ;
 
 shape:layout-agenda-items a sh:PropertyShape ;
   sh:path slot:items ;
-  sh:minCount 3 ;
+  sh:minCount 1 ;
   sh:maxCount 7 ;
   sh:node shape:layout-agenda-items-value .
 

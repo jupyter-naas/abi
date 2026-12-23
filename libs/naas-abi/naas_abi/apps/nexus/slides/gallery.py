@@ -138,9 +138,14 @@ def _structured_value(
     slot: SlotSpec,
     preset: PresetSpec,
     capacities: Capacities,
+    fill: float = 1.0,
 ) -> Any:
     fields = {
-        f: _text(fs.kind, None, capacities.field(layout_id, name, preset.id, f) or 1)
+        f: _text(
+            fs.kind,
+            None,
+            _filled(capacities.field(layout_id, name, preset.id, f) or 1, fill),
+        )
         for f, fs in (slot.fields or {}).items()
     }
     if preset.count is not None:
@@ -154,12 +159,19 @@ def _structured_value(
     return {**fields, "children": children}
 
 
+def _filled(capacity: int, fill: float) -> int:
+    return max(1, int(capacity * fill))
+
+
 def _stress_slots(
     spec: LayoutSpec,
     capacities: Capacities,
     shape: str,
     preset_of: dict[str, PresetSpec],
+    fill: float = 1.0,
 ) -> dict[str, Any]:
+    """Every slot filled with the sample text at ``fill`` of its capacity (1: the
+    stress gallery's 100 %); a list with all its items, or with three when not full."""
     slots: dict[str, Any] = {}
     texts = 0
     for name, slot in spec.slots.items():
@@ -173,19 +185,22 @@ def _stress_slots(
             continue
         elif slot.kind in STRUCTURED_KINDS:
             preset = preset_of[name]
-            slots[name] = _structured_value(spec.id, name, slot, preset, capacities)
+            slots[name] = _structured_value(
+                spec.id, name, slot, preset, capacities, fill
+            )
             if slot.arranged_by and preset.arrangement:
                 slots[slot.arranged_by] = preset.arrangement
         else:
-            capacity = capacities.of(spec.id, name) or 1
+            capacity = _filled(capacities.of(spec.id, name) or 1, fill)
             form = None
             if slot.kind is SlotKind.TEXT:
                 form = shape if shape != "mixed" else TEXT_SHAPES[texts % 2]
                 texts += 1
             value = _text(slot.kind, form, capacity)
-            slots[name] = (
-                [value] * (slot.max_items or 1) if slot.kind in LIST_KINDS else value
-            )
+            count = slot.max_items or 1
+            if fill < 1:
+                count = min(count, max(slot.min_items or 1, 3))
+            slots[name] = [value] * count if slot.kind in LIST_KINDS else value
     return slots
 
 
@@ -245,6 +260,36 @@ def stress_deck(
                     }
                 )
     return {"version": 1, "theme": theme_id, "slides": slides}
+
+
+def _sample_preset(spec: LayoutSpec, slot: SlotSpec) -> PresetSpec:
+    """A structured slot's middle preset, of its default arrangement."""
+    presets = slot.presets
+    if slot.arranged_by:
+        default = spec.slots[slot.arranged_by].choices[0]
+        presets = [p for p in presets if p.arrangement == default]
+    return presets[len(presets) // 2]
+
+
+SAMPLE_FILL = 0.4
+
+
+def layout_samples(
+    catalog: LayoutCatalog, capacities: Capacities, *, fill: float = SAMPLE_FILL
+) -> dict[str, Any]:
+    """One slide per layout, its id the layout's, every slot holding short sample
+    text (``fill`` of its capacity) and the stand-in pictures (``gallery_assets``):
+    the editor's layout gallery shows them rendered on the deck's theme (#2207)."""
+    slides = []
+    for layout_id, spec in catalog.items():
+        presets = {
+            n: _sample_preset(spec, s)
+            for n, s in spec.slots.items()
+            if s.kind in STRUCTURED_KINDS and s.presets
+        }
+        slots = _stress_slots(spec, capacities, "mixed", presets, fill)
+        slides.append({"id": layout_id, "layout": layout_id, "slots": slots})
+    return {"version": 1, "slides": slides}
 
 
 def _stress_sections(catalog: LayoutCatalog, theme_id: str) -> list[dict[str, Any]]:
