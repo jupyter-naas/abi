@@ -23,6 +23,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { getApiUrl } from '@/lib/config';
+import { useFlowCorners } from './flow-corners';
 import type { Point } from '@/lib/graph-exploration';
 
 export type CanvasNode = {
@@ -139,6 +140,7 @@ export function GraphFlowCanvas({
   onOpen?: (id: string) => void;
   ariaLabel: string;
 }) {
+  const corners = useFlowCorners();
   const flow = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const linked = useMemo(() => {
     if (!selectedId) return null;
@@ -211,7 +213,7 @@ export function GraphFlowCanvas({
   }, [frameSelection, linkedKey]);
 
   return (
-    <div className="graph-flow-canvas" aria-label={ariaLabel}>
+    <div className="graph-flow-canvas" dir="ltr" aria-label={ariaLabel}>
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
@@ -233,8 +235,8 @@ export function GraphFlowCanvas({
         preventScrolling={!ctrlWheelZoom}
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        <Controls showInteractive={false} position={corners.controls} />
+        <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
       </ReactFlow>
     </div>
   );

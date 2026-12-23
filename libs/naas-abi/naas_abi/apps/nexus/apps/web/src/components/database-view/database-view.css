@@ -65,6 +65,6 @@
 
   .database-view-table td.database-view-value:not([data-empty]) ~ td.database-view-value:not([data-empty])::before {
     content: '·';
-    margin-right: 6px;
+    margin-inline-end: 6px;
   }
 }

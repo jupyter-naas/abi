@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useEffect } from 'react'
 import { Check, ChevronDown, ChevronRight, CornerDownRight, GripVertical, Loader2, Plus, X } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
+import { dropsAfter } from '../drop-after'
 import type { Text } from '@/i18n/message'
 import { columnThroughPath, discoveredToColumn, expandedColumn } from '@/lib/graph-query/columns'
 import { MAX_DRILL_DEPTH, type ExploreAction, type ExploreState } from '@/lib/graph-query/explore-state'
@@ -188,17 +189,15 @@ export function BuilderPanel({
                 e.preventDefault()
                 e.dataTransfer.dropEffect = 'move'
                 if (col.id === dragColId) return
-                const r = e.currentTarget.getBoundingClientRect()
                 setDragOverColId(col.id)
-                setDragAfter(e.clientX > r.left + r.width / 2)
+                setDragAfter(dropsAfter(e))
               }}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverColId(null)
               }}
               onDrop={(e) => {
                 e.preventDefault()
-                const r = e.currentTarget.getBoundingClientRect()
-                onChipDrop(col.id, e.clientX > r.left + r.width / 2)
+                onChipDrop(col.id, dropsAfter(e))
               }}
               onDragEnd={() => {
                 setDragColId(null)
@@ -208,8 +207,8 @@ export function BuilderPanel({
               className={cn(
                 'group flex cursor-grab items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-xs',
                 dragColId === col.id && 'opacity-40',
-                dragOverColId === col.id && dragColId !== col.id && !dragAfter && 'border-l-2 border-l-workspace-accent',
-                dragOverColId === col.id && dragColId !== col.id && dragAfter && 'border-r-2 border-r-workspace-accent',
+                dragOverColId === col.id && dragColId !== col.id && !dragAfter && 'border-s-2 border-s-workspace-accent',
+                dragOverColId === col.id && dragColId !== col.id && dragAfter && 'border-e-2 border-e-workspace-accent',
               )}
             >
               <GripVertical size={10} className="text-muted-foreground/40" />
@@ -359,7 +358,7 @@ function GraphMultiSelect({
         <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 max-h-72 w-72 overflow-y-auto rounded-md border bg-background py-1 shadow-lg">
+        <div className="absolute start-0 top-full z-30 mt-1 max-h-72 w-72 overflow-y-auto rounded-md border bg-background py-1 shadow-lg">
           {allGraphs.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">{t('noGraphs')}</p>
           ) : (
@@ -375,7 +374,7 @@ function GraphMultiSelect({
                       key={g.uri}
                       onClick={() => onToggle(g.uri)}
                       data-testid={`explore-graph-option-${g.id}`}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                      className="flex w-full items-center gap-2 px-3 py-1 text-start text-xs hover:bg-muted"
                     >
                       <span
                         className={cn(
@@ -481,7 +480,7 @@ function AddColumnMenu({
         <ChevronDown size={11} />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-80 overflow-hidden rounded-md border bg-background shadow-lg">
+        <div className="absolute start-0 top-full z-30 mt-1 w-80 overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b p-2">
             <input
               value={search}
@@ -515,7 +514,7 @@ function AddColumnMenu({
                           close()
                         }}
                         data-testid={`explore-add-column-option-${d.id}`}
-                        className="flex flex-1 items-center justify-between gap-2 py-1.5 text-left"
+                        className="flex flex-1 items-center justify-between gap-2 py-1.5 text-start"
                         title={d.predicate_uri}
                       >
                         <span className="flex items-center gap-1.5">
@@ -545,7 +544,7 @@ function AddColumnMenu({
                       )}
                     </div>
                     {isRelation && isOpen && (
-                      <div className="border-l-2 border-blue-500/20 bg-muted/30 py-0.5 pl-3" data-testid={`explore-fields-${d.id}`}>
+                      <div className="border-s-2 border-blue-500/20 bg-muted/30 py-0.5 ps-3" data-testid={`explore-fields-${d.id}`}>
                         {fieldsLoading === d.id ? (
                           <p className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-muted-foreground">
                             <Loader2 size={11} className="animate-spin" /> {t('loadingLabel', { label: d.target_classes[0].label })}
@@ -561,7 +560,7 @@ function AddColumnMenu({
                                 close()
                               }}
                               data-testid={`explore-add-field-${d.id}-${f.id}`}
-                              className="flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-[11px] hover:bg-muted"
+                              className="flex w-full items-center justify-between gap-2 px-3 py-1 text-start text-[11px] hover:bg-muted"
                             >
                               <span className="flex items-center gap-1.5">
                                 <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
@@ -593,13 +592,13 @@ function AddColumnMenu({
                       <button
                         onClick={() => toggleExpand(key, anc.classUri)}
                         data-testid={`explore-ancestor-${anc.index}`}
-                        className="flex w-full items-center gap-1 px-2 py-1.5 text-left text-xs hover:bg-muted"
+                        className="flex w-full items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-muted"
                       >
                         {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                         <span className="text-muted-foreground">{anc.label}</span>
                       </button>
                       {isOpen && (
-                        <div className="border-l-2 border-amber-500/20 bg-muted/30 py-0.5 pl-3">
+                        <div className="border-s-2 border-amber-500/20 bg-muted/30 py-0.5 ps-3">
                           {fieldsLoading === key ? (
                             <p className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-muted-foreground">
                               <Loader2 size={11} className="animate-spin" /> {t('loadingLabel', { label: anc.label })}
@@ -615,7 +614,7 @@ function AddColumnMenu({
                                   close()
                                 }}
                                 data-testid={`explore-add-ancestor-${anc.index}-${f.id}`}
-                                className="flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-[11px] hover:bg-muted"
+                                className="flex w-full items-center justify-between gap-2 px-3 py-1 text-start text-[11px] hover:bg-muted"
                               >
                                 <span className="flex items-center gap-1.5">
                                   <span className="rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
@@ -684,7 +683,7 @@ function FollowMenu({
         <ChevronDown size={11} />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-80 overflow-hidden rounded-md border bg-background shadow-lg">
+        <div className="absolute start-0 top-full z-30 mt-1 w-80 overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b px-3 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
             {t('drillInto')}
           </div>
@@ -707,7 +706,7 @@ function FollowMenu({
                       setOpen(false)
                     }}
                     data-testid={`explore-follow-option-${dc.id}`}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted"
+                    className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-start text-xs hover:bg-muted"
                   >
                     <span className="flex items-center gap-1.5">
                       <span className="text-muted-foreground">{dc.label}</span>

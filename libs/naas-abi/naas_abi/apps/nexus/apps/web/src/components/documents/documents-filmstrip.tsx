@@ -82,7 +82,7 @@ export function DocumentsOutline({
                   setDragging(null);
                 }}
                 className={cn(
-                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left',
+                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-start',
                   dragging === section.index && 'opacity-50',
                   active
                     ? 'bg-workspace-accent/10 text-workspace-accent'

@@ -1,6 +1,6 @@
 .ontology-topic-icon { display:block; flex-shrink:0; width:var(--ontology-topic-size,32px); height:var(--ontology-topic-size,32px); }
 .ontology-sidebar-topic-icon { --ontology-topic-size:16px; flex-shrink:0; }
-.ontology-dictionary-tree-term { display:flex; width:100%; min-width:0; align-items:center; justify-content:flex-start; gap:6px; text-align:left; }
+.ontology-dictionary-tree-term { display:flex; width:100%; min-width:0; align-items:center; justify-content:flex-start; gap:6px; text-align:start; }
 .ontology-dictionary-tree-disclosure { display:inline-flex; align-items:center; justify-content:flex-start; width:16px; height:24px; flex-shrink:0; padding:0; border:0; border-radius:var(--org-border-radius,4px); background:none; color:inherit; }
 .ontology-dictionary-tree-disclosure:hover { background:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 10%,transparent); }
 .ontology-dictionary-tree-spacer { width:16px; flex-shrink:0; }
@@ -16,7 +16,7 @@
   border:0;
   border-radius:var(--org-border-radius,4px);
   background:none;
-  text-align:left;
+  text-align:start;
   font:inherit;
   font-size:var(--font-size-xs,12px);
   font-weight:500;
@@ -30,9 +30,9 @@
 }
 .ontology-dictionary-kind-toggle:disabled { cursor:default; }
 .ontology-dictionary-tree-children { margin:0; padding:0; list-style:none; }
-.ontology-dictionary-tree-children .ontology-dictionary-tree-term { padding-left:0; padding-right:0; }
+.ontology-dictionary-tree-children .ontology-dictionary-tree-term { padding-inline:0; }
 nav[aria-label="Ontology terms"] > ul { margin:0; padding:0; list-style:none; }
 .ontology-dictionary-az-list { width:100%; }
 .ontology-dictionary-az-list > li { justify-content:flex-start; }
 .ontology-dictionary-az-term { width:100%; justify-content:flex-start; }
-.ontology-dictionary-term-name { text-align:left; }
+.ontology-dictionary-term-name { text-align:start; }

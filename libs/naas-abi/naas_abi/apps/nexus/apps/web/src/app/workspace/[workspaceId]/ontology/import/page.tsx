@@ -317,12 +317,12 @@ export default function OntologyImportPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b bg-muted/30">
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('date')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('file')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('ontology')}</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{tc('classes')}</th>
-                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">{t('columns.properties')}</th>
-                          <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">{tc('status')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('date')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('file')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('ontology')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{tc('classes')}</th>
+                          <th className="px-4 py-2.5 text-end font-medium text-muted-foreground">{t('columns.properties')}</th>
+                          <th className="px-4 py-2.5 text-start font-medium text-muted-foreground">{tc('status')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -340,14 +340,14 @@ export default function OntologyImportPage() {
                             <td className="px-4 py-3">
                               {rec.ontologyName || <span className="text-muted-foreground">—</span>}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-4 py-3 text-end">
                               {rec.status === 'done' ? (
                                 <span className="font-medium">{format.number(rec.classes)}</span>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-4 py-3 text-end">
                               {rec.status === 'done' ? (
                                 <span className="font-medium">{format.number(rec.properties)}</span>
                               ) : (
