@@ -412,7 +412,9 @@ class SlidesWorkspace:
         raise DeckExistsError("No free slug for this title")
 
     def rename(self, slug: str, title: str) -> Deck:
-        """The deck's title (metadata; the cover's title is a slot)."""
+        """The deck's title (metadata; the cover's title is a slot), on the head read:
+        ``DeckConflictError`` when the deck moved on, so another write of its metadata
+        is never overwritten."""
         deck = self.get(slug, action="UpdateProject")
         self.decks().commit(
             deck,
@@ -420,6 +422,7 @@ class SlidesWorkspace:
             meta=self._meta(deck, title=title.strip()),
             message=f"chore(slides): rename {slug}",
             author=self.author,
+            base=deck.head,
         )
         return deck
 

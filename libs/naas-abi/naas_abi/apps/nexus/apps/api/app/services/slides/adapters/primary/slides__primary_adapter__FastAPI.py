@@ -656,7 +656,9 @@ async def update_project(
     current_user: User = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectResponse:
-    """Rename (title) and/or archive a deck. Slug and git folder stay put."""
+    """Rename (title) and/or archive a deck. Slug and git folder stay put.
+    ``project.json`` is written on the head read, as ``deck.json`` is: 409 when the
+    deck moved on meanwhile (another write of its metadata is never overwritten)."""
     await authz.require(
         "UpdateProject",
         user=current_user,
@@ -682,6 +684,7 @@ async def update_project(
         meta=meta,
         message=f"chore(slides): update {slug} project settings",
         author=_author(current_user),
+        base=deck.head,
     )
     return await recorded(
         _project(deck),

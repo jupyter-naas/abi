@@ -12,7 +12,9 @@ import textwrap
 import time
 from pathlib import Path
 
+import pytest
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectAuthor
+from naas_abi.apps.nexus.apps.api.app.services.slides.decks import DeckConflictError
 from naas_abi.apps.nexus.apps.api.app.services.slides.workspace import RENDER_STAMP
 from naas_abi.apps.nexus.slides.render_check import DEFAULT_CACHE
 from naas_abi.apps.nexus.slides.testing import _SLIDE, CleanBrowser
@@ -211,3 +213,30 @@ def test_the_stamp_follows_the_deck_the_theme_s_measurements_and_the_layouts(
     spec.write_text(spec.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     _layouts_digest.cache_clear()  # layouts are read once per process
     assert measurement_stamp(deck, "default", (layouts,))["layouts"] != stamp["layouts"]
+
+
+def test_a_rename_on_a_deck_that_moved_is_refused_and_keeps_the_other_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent's ``rename_deck`` writes ``project.json`` on the head it read: a
+    metadata write that landed in between is never overwritten."""
+    session = LocalSlides(tmp_path)
+    workspace = session.workspace()
+    slug = workspace.create("Review").deck.slug
+    stale = workspace.get(slug)
+    other = workspace.decks().get(slug)
+    workspace.decks().commit(
+        other,
+        writes={},
+        meta={**other.meta, "theme": "contrast"},
+        message="chore(slides): another write",
+        author=ProjectAuthor(user_id="user-1", name="Ada", email="ada@example.com"),
+    )
+    monkeypatch.setattr(workspace, "get", lambda slug, action="GetProject": stale)
+    with pytest.raises(DeckConflictError):
+        workspace.rename(slug, "Renamed")
+    monkeypatch.undo()
+    assert workspace.get(slug).meta["theme"] == "contrast"
+    assert workspace.get(slug).meta["title"] == "Review"
+    assert workspace.rename(slug, "Renamed").meta["title"] == "Renamed"
+    assert workspace.get(slug).meta["theme"] == "contrast"
