@@ -8,7 +8,7 @@ pytest.importorskip("langchain_core")
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from naas_abi_proto.model_registry.v1 import model_registry_pb2 as pb
 
-from naas_abi_sdk.model_codec import decode_message, encode_message
+from naas_abi_sdk.model_codec import decode_json, decode_message, encode_message
 from naas_abi_sdk.models import ChatModelProxy, ModelConnection
 from naas_abi_sdk.transport import RPCError
 
@@ -182,5 +182,37 @@ def test_model_iterator_can_be_closed_by_a_different_task(monkeypatch):
         assert await iterator.__anext__() == b"first"
         await asyncio.wait_for(asyncio.create_task(iterator.aclose()), 1)
         assert closed == [True]
+
+    asyncio.run(scenario())
+
+
+def test_proxy_keeps_a_callers_timeout_on_the_caller_side(monkeypatch):
+    """A call bound with `timeout` (the office turns' 90 s, Agent.py) reaches the
+    engine without it: the engine takes generation options only and answered
+    INVALID_ARGUMENT, which failed every Slides and Documents turn over NATS."""
+
+    async def frames(client, operation, request):
+        yield (await client.chat(request)).SerializeToString()
+
+    monkeypatch.setattr("naas_abi_sdk.models.model_frames", frames)
+
+    async def scenario():
+        client = SimpleNamespace(
+            chat=AsyncMock(
+                return_value=pb.ChatResponse(
+                    message=encode_message(AIMessage(content="hello"))
+                )
+            )
+        )
+        proxy = ChatModelProxy(
+            connection=ModelConnection(client),
+            ref=pb.ModelRef(canonical_id="demo", provider="test", kind="chat"),
+            model_id="demo",
+            provider="test",
+        )
+        bound = proxy.bind(timeout=90.0, temperature=0.2)
+        assert (await bound.ainvoke("hi")).content == "hello"
+        request = client.chat.call_args.args[0]
+        assert decode_json(request.options_json, {}) == {"temperature": 0.2}
 
     asyncio.run(scenario())
