@@ -287,11 +287,7 @@ class WorkspaceDeckExports:
         self.files.upload_file(filename=name, path=folder, content=content, content_type=media)
 
     async def _read(self, path: str) -> bytes | None:
-        await drive_assets.authorize("GetFile", self.user, self.workspace_id, path)
-        try:
-            return self.files.read_file_raw(self._storage(path)).content
-        except (NotFoundError, IsDirectoryError):
-            return None
+        return await drive_assets.read_drive_file(self.user, self.workspace_id, path, self.files)
 
     async def _delete(self, path: str) -> None:
         await drive_assets.authorize("DeleteFile", self.user, self.workspace_id, path)

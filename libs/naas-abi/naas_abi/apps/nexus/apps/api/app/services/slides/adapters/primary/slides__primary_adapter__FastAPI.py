@@ -1062,11 +1062,10 @@ async def apply_template(
         id=(_KIND, slug),
         feature=_KIND,
     )
-    template = on_theme(
-        _template(body.template_id),
-        await resolve_workspace_theme(db, body.workspace_id) if db is not None else None,
-    )
+    found = _template(body.template_id)
     workspace, deck = await _workspace_deck(request, db, current_user, body.workspace_id, slug)
+    # On the workspace's theme, as the workspace read it (``open_workspace``).
+    template = on_theme(found, workspace.theme)
     if deck.read_only:
         raise _deck_http_error(DeckReadOnlyError(slug))
 

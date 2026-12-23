@@ -1,8 +1,8 @@
 """The deck contract on a save (#2205): schema, structure and render, on the deck's
-theme, before ``deck.json`` is committed.
+theme, before ``deck.json`` is committed (``SlidesWorkspace.save``, the one write path).
 
-    await require_valid_deck(request, document, template)            # 422 with the report
-    await require_valid_deck(request, document, template, base=saved)  # changed slides only
+    report = check_deck(document, template, browser=browser)              # levels 1 to 3
+    report = check_deck(document, template, browser=browser, base=saved) # changed slides only
 
 - **Capacities** (levels 1 and 2) are the theme's: committed for a built-in theme or one
   with the same fonts and sizes, else measured once and kept in the platform's object
@@ -29,8 +29,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
+from fastapi import Request
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.services.slides.templates import SlidesTemplate
 from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
@@ -172,39 +171,6 @@ def check_deck(
             raise
         logger.warning("Slides render check skipped (slides_render_check: optional): %s", error)
         return report
-
-
-async def require_valid_deck(
-    request: Request,
-    document: Mapping[str, Any],
-    template: SlidesTemplate,
-    *,
-    base: Mapping[str, Any] | None = None,
-    assets: AssetResolver = sealed_assets,
-) -> None:
-    """Raise 422 with the report when ``document`` fails the contract, 503 when its
-    render cannot be checked."""
-    try:
-        report = await run_in_threadpool(
-            check_deck,
-            document,
-            template,
-            browser=slides_browser(request),
-            base=base,
-            assets=assets,
-        )
-    except BrowserUnavailable as error:
-        raise HTTPException(
-            status_code=503, detail=RENDER_UNAVAILABLE.format(reason=error)
-        ) from error
-    if not report.ok:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "message": REFUSED.format(count=len(report.violations)),
-                "report": report.to_dict(),
-            },
-        )
 
 
 def start_render_pool() -> None:
