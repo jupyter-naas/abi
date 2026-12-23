@@ -15,6 +15,7 @@ import {
 import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { isRtlElement } from '@/i18n/bidi';
+import { dropsAfter } from './drop-after';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -259,10 +260,11 @@ function FilterDropdown({
   useEffect(() => {
     if (anchorRef.current) {
       const rect = anchorRef.current.getBoundingClientRect();
-      // Lined up with the anchor's end: its right edge left to right, its left edge right to left.
+      // Lined up with the anchor's end (its right edge left to right, its left edge right to left), 4px inside the page.
+      const width = 208; // w-52
       const left = isRtlElement(anchorRef.current)
-        ? Math.min(rect.left, document.documentElement.clientWidth - 212) + window.scrollX
-        : Math.max(4, rect.right + window.scrollX - 208);
+        ? Math.min(rect.left, document.documentElement.clientWidth - width - 4) + window.scrollX
+        : Math.max(4, rect.right + window.scrollX - width);
       setPos({ top: rect.bottom + window.scrollY + 2, left });
     }
     inputRef.current?.focus();
@@ -529,10 +531,8 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (key === dragCol) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
                       setDragOverCol(key);
-                      // After: past the middle toward the end of the line (the left half right to left).
-                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget));
+                      setDragInsertAfter(dropsAfter(e));
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -542,8 +542,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     onDrop={(e) => {
                       e.preventDefault();
                       if (!dragCol || dragCol === key) { setDragCol(null); setDragOverCol(null); return; }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const insertAfter = e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget);
+                      const insertAfter = dropsAfter(e);
                       setColOrder((prev) => {
                         const next = [...prev];
                         let from = next.indexOf(dragCol);

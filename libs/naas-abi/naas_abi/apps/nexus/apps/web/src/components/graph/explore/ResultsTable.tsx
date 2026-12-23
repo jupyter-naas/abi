@@ -10,6 +10,7 @@ import type { ExploreAction, ExploreState } from '@/lib/graph-query/explore-stat
 import type { Datatype, FacetBucket, GraphQueryResponse } from '@/lib/graph-query/types'
 import { ColumnFilterPopover } from '@/components/ui/column-filter-popover'
 import { isRtlElement } from '@/i18n/bidi'
+import { dropsAfter } from '../drop-after'
 import { formatCell } from './format'
 
 import { useGraphTableSizing } from '../table/use-graph-table-sizing'
@@ -156,18 +157,15 @@ export function ResultsTable({
                       e.preventDefault()
                       e.dataTransfer.dropEffect = 'move'
                       if (col.id === dragCol) return
-                      const rect = e.currentTarget.getBoundingClientRect()
                       setDragOverCol(col.id)
-                      // After: past the middle toward the end of the line (the left half right to left).
-                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget))
+                      setDragInsertAfter(dropsAfter(e))
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverCol(null)
                     }}
                     onDrop={(e) => {
                       e.preventDefault()
-                      const rect = e.currentTarget.getBoundingClientRect()
-                      onColumnDrop(col.id, e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget))
+                      onColumnDrop(col.id, dropsAfter(e))
                     }}
                     onDragEnd={() => {
                       setDragCol(null)

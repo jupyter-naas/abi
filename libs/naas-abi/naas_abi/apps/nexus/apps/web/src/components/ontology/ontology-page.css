@@ -51,7 +51,7 @@
 .ontology-overview-kpis .kpi-card-hint { overflow:visible; white-space:normal; text-overflow:unset; }
 /* The overview's figures: one line on a computer screen, two lines of three on a small one, stacked on a phone. */
 @media(min-width:1280px) { .ontology-overview-kpis.ontology-overview-kpis-row { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); } }
-@media(min-width:1280px) and (max-width:1439px) { .ontology-overview-kpis.ontology-overview-kpis-row { gap:var(--space-2,8px); } .ontology-overview-kpis-row .ontology-kpi-card { padding-inline-start:16px; padding-inline-end:16px; } .ontology-overview-kpis-row .kpi-card-label { font-size:var(--font-size-caption); } }
+@media(min-width:1280px) and (max-width:1439px) { .ontology-overview-kpis.ontology-overview-kpis-row { gap:var(--space-2,8px); } .ontology-overview-kpis-row .ontology-kpi-card { padding-inline:16px; } .ontology-overview-kpis-row .kpi-card-label { font-size:var(--font-size-caption); } }
 @media(min-width:700px) and (max-width:1279px) { .ontology-overview-kpis.ontology-overview-kpis-row { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
 .ontology-kpi-def { position:relative; cursor:help; border-bottom:1px dotted var(--muted-foreground-hex); }
 .ontology-kpi-def-long { display:none; position:absolute; z-index:5; inset-inline-start:0; top:calc(100% + 6px); width:260px; padding:8px 10px; border:1px solid var(--border-hex); background:var(--background-hex); color:var(--foreground-hex); font-size:12px; font-weight:400; line-height:1.45; letter-spacing:normal; text-transform:none; white-space:normal; box-shadow:0 8px 24px rgb(0 0 0 / 12%); }

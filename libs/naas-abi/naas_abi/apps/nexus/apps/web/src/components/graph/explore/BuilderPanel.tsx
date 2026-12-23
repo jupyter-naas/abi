@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, useEffect } from 'react'
 import { Check, ChevronDown, ChevronRight, CornerDownRight, GripVertical, Loader2, Plus, X } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
-import { isRtlElement } from '@/i18n/bidi'
+import { dropsAfter } from '../drop-after'
 import type { Text } from '@/i18n/message'
 import { columnThroughPath, discoveredToColumn, expandedColumn } from '@/lib/graph-query/columns'
 import { MAX_DRILL_DEPTH, type ExploreAction, type ExploreState } from '@/lib/graph-query/explore-state'
@@ -189,18 +189,15 @@ export function BuilderPanel({
                 e.preventDefault()
                 e.dataTransfer.dropEffect = 'move'
                 if (col.id === dragColId) return
-                const r = e.currentTarget.getBoundingClientRect()
                 setDragOverColId(col.id)
-                // After: past the middle toward the end of the line (the left half right to left).
-                setDragAfter(e.clientX > r.left + r.width / 2 !== isRtlElement(e.currentTarget))
+                setDragAfter(dropsAfter(e))
               }}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverColId(null)
               }}
               onDrop={(e) => {
                 e.preventDefault()
-                const r = e.currentTarget.getBoundingClientRect()
-                onChipDrop(col.id, e.clientX > r.left + r.width / 2 !== isRtlElement(e.currentTarget))
+                onChipDrop(col.id, dropsAfter(e))
               }}
               onDragEnd={() => {
                 setDragColId(null)

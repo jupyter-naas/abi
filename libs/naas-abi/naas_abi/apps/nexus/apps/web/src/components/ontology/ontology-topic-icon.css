@@ -30,7 +30,7 @@
 }
 .ontology-dictionary-kind-toggle:disabled { cursor:default; }
 .ontology-dictionary-tree-children { margin:0; padding:0; list-style:none; }
-.ontology-dictionary-tree-children .ontology-dictionary-tree-term { padding-inline-start:0; padding-inline-end:0; }
+.ontology-dictionary-tree-children .ontology-dictionary-tree-term { padding-inline:0; }
 nav[aria-label="Ontology terms"] > ul { margin:0; padding:0; list-style:none; }
 .ontology-dictionary-az-list { width:100%; }
 .ontology-dictionary-az-list > li { justify-content:flex-start; }

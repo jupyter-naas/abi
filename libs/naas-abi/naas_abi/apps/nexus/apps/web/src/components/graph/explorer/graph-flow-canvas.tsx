@@ -9,7 +9,6 @@
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { useDirection } from '@radix-ui/react-direction';
 import {
   Controls,
   Handle,
@@ -24,6 +23,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { getApiUrl } from '@/lib/config';
+import { useFlowCorners } from './flow-corners';
 import type { Point } from '@/lib/graph-exploration';
 
 export type CanvasNode = {
@@ -140,8 +140,7 @@ export function GraphFlowCanvas({
   onOpen?: (id: string) => void;
   ariaLabel: string;
 }) {
-  // The canvas reads left to right (D3); its controls and minimap swap corners with the page.
-  const rtl = useDirection() === 'rtl';
+  const corners = useFlowCorners();
   const flow = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const linked = useMemo(() => {
     if (!selectedId) return null;
@@ -236,8 +235,8 @@ export function GraphFlowCanvas({
         preventScrolling={!ctrlWheelZoom}
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
-        <Controls showInteractive={false} position={rtl ? 'bottom-right' : 'bottom-left'} />
-        <MiniMap position={rtl ? 'bottom-left' : 'bottom-right'} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        <Controls showInteractive={false} position={corners.controls} />
+        <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
       </ReactFlow>
     </div>
   );
