@@ -20,6 +20,11 @@ const ROUTES: Route[] = [
   { name: 'theme', path: () => '/settings/theme', desktopOnly: true },
   { name: 'home', path: (w) => `/workspace/${w}/home` },
   { name: 'chat', path: (w) => `/workspace/${w}/chat` },
+  // A thread with a code block: NEXUS_E2E_CONVERSATION names one of the workspace's conversations.
+  ...(process.env.NEXUS_E2E_CONVERSATION
+    ? [{ name: 'chat-thread', path: (w: string) => `/workspace/${w}/chat/${process.env.NEXUS_E2E_CONVERSATION}` }]
+    : []),
+  { name: 'search', path: (w) => `/workspace/${w}/search` },
   { name: 'files', path: (w) => `/workspace/${w}/files` },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
