@@ -48,7 +48,12 @@ ACTIONS = (
     action("ExportOntology", "read", "ontology", feature="ontology"),
     action("ImportOntology", "write", "ontology", feature="ontology"),
     action("CreateOntologyEntity", "write", "ontology", feature="ontology"),
+    # An ontology of the workspace (made or imported in it): its terms changed or
+    # deleted, its label and description changed, itself deleted (#2199).
+    action("UpdateOntologyEntity", "write", "ontology", feature="ontology"),
     action("DeleteOntologyEntity", "write", "ontology", feature="ontology"),
+    action("UpdateOntology", "write", "ontology", feature="ontology"),
+    action("DeleteOntology", "write", "ontology", feature="ontology"),
     action("ListIcons", "list", "icon", feature="ontology"),
     action("UpdateIcons", "write", "icon", feature="ontology"),
     action("RefreshOntologyCache", "admin", "ontology", feature="ontology"),

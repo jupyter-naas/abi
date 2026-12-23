@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
-import { useOntologyStore } from '@/stores/ontology';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { browserRoute, termTabs, ontologyBrowser } from '@/lib/ontology-navigation';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { ontologyMenuRoute } from '@/lib/ontology-page';
@@ -78,7 +78,7 @@ export function OntologyMenuBar() {
     try {
       const response = await authFetch(`${getApiUrl()}/api/ontology/cache/clear${ontologyApiQuery()}`, { method: 'POST' });
       if (!response.ok) throw new RefreshFailed(response.status);
-      useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+      refreshOntologies();
     } catch (error) {
       setRefreshError(error instanceof RefreshFailed ? t('refreshFailedStatus', { status: error.status }) : t('refreshFailed'));
     } finally { setRefreshing(false); }
@@ -122,6 +122,6 @@ export function OntologyMenuBar() {
     <Menu label={tc('file')} items={fileItems} />
     <Menu label={t('view')} items={viewItems} />
     {newTerm && openPath && <NewTermDialog kind={newTerm} ontology={openPath} onClose={() => setNewTerm(null)}
-      onCreated={() => { setNewTerm(null); useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 })); }} />}
+      onCreated={() => { setNewTerm(null); refreshOntologies(); }} />}
   </MenuBar>;
 }

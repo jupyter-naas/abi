@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +21,20 @@ class OntologyQueryError(ValueError):
 
 
 class OntologyParseError(Exception):
-    """Raised when an ontology file cannot be parsed."""
+    """Raised when an ontology file cannot be parsed (HTTP 400, its message said)."""
+
+
+class OntologyImportError(ValueError):
+    """An ontology file that parses but cannot be imported: a format not accepted, no
+    ``owl:Ontology`` or several, an IRI that cannot name a graph (HTTP 400)."""
+
+
+class OntologyTooLargeError(ValueError):
+    """An ontology file larger than the import accepts (HTTP 413)."""
+
+
+class OntologyTermNotFoundError(LookupError):
+    """A term the ontology does not declare (HTTP 404)."""
 
 
 class OntologyFileNotFoundError(Exception):
@@ -105,8 +119,9 @@ class OntologyFileItemData:
 
 @dataclass(frozen=True)
 class CreatedOntologyData:
-    """An ontology created in a workspace, as its registry entry says: a named graph at
-    ``iri`` (``<namespace><name>``), headed by an ``owl:Ontology``."""
+    """An ontology of a workspace, as its registry entry says: a named graph at ``iri``,
+    headed by an ``owl:Ontology``. Made in Nexus (``<namespace><name>``), or imported
+    from a file (``source_file``: its name; the IRI is the one the file declares)."""
 
     iri: str
     name: str
@@ -115,8 +130,49 @@ class CreatedOntologyData:
     creator: str
     created: datetime
     description: str | None = None
-    # When a class or a property was last added; None while it has none.
+    # When it last changed; None while it never did.
     updated: datetime | None = None
+    # The file it was imported from; None for one made in Nexus, whose header Nexus
+    # keeps (``dcterms:modified``). An imported one's header stays its author's.
+    source_file: str | None = None
+
+
+# What an ontology import accepts (#2199): the file's extension names its format.
+ONTOLOGY_IMPORT_EXTENSIONS = (".ttl", ".owl", ".rdf", ".nt", ".n3", ".jsonld")
+# The extensions a file name drops to name the ontology (``.xml`` is RDF/XML too).
+_RDF_EXTENSIONS = (*ONTOLOGY_IMPORT_EXTENSIONS, ".xml")
+
+
+def ontology_entry_name(iri: str) -> str:
+    """The name of the ontology at ``iri``, for its file (``<name>.ttl``): the IRI's last
+    segment, an RDF extension dropped (``.../obo/bfo.owl`` gives ``bfo``), characters a
+    file name cannot hold replaced. An IRI made in Nexus (``<namespace><Name>``) gives
+    ``Name``."""
+    last = re.split(r"[/#]", iri.rstrip("/#"))[-1]
+    for extension in _RDF_EXTENSIONS:
+        if last.lower().endswith(extension) and len(last) > len(extension):
+            last = last[: -len(extension)]
+            break
+    return re.sub(r"[^A-Za-z0-9._-]", "_", last) or "ontology"
+
+
+@dataclass(frozen=True)
+class ImportedOntologyData:
+    """An ontology just imported: its entry, and what the file held."""
+
+    entry: CreatedOntologyData
+    triples: int
+    classes: int
+    properties: int
+
+
+@dataclass(frozen=True)
+class TermReferenceData:
+    """A term of an ontology that names another: what deleting the other takes from it."""
+
+    iri: str
+    label: str
+    type: str
 
 
 @dataclass(frozen=True)

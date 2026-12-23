@@ -38,7 +38,7 @@ import {
   Palette,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useOntologyStore } from '@/stores/ontology';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -151,7 +151,7 @@ export default function OntologyPage() {
   const ontologyCreated = (created: CreatedOntology) => {
     setCreatingOntology(false);
     toast.success(t('created'), t('createdName', { name: created.label }));
-    useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+    refreshOntologies();
     router.push(`?${dashboardRoute(query, created.path)}`, { scroll: false });
   };
   const [graph, setGraph] = useState<{nodes: OntologyOverviewGraphNode[]; edges: OntologyOverviewGraphEdge[]; prefixes: Record<string, string>}>({nodes: [], edges: [], prefixes: {}});
