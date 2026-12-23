@@ -6,8 +6,9 @@ import { useTranslations } from 'next-intl';
 import { Copy, GitBranch, GitCommit, Loader2 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
-import { failureText, useTimeAgo } from '../pulls/_components/prkit';
+import { failureText, ownDirection, useTimeAgo } from '../pulls/_components/prkit';
 
 interface Branch {
   name: string;
@@ -106,7 +107,7 @@ export default function RepoCommitsPage() {
           >
             {branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {ltrText(b.name)}
               </option>
             ))}
           </select>
@@ -140,7 +141,7 @@ export default function RepoCommitsPage() {
                 >
                   <GitCommit size={15} className="flex-shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{c.message}</p>
+                    <p dir="auto" className={`truncate text-sm font-medium ${ownDirection}`}>{c.message}</p>
                     <p className="text-xs text-muted-foreground">
                       {c.author} · {timeAgo(c.date)}
                     </p>

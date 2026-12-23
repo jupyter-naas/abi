@@ -10,6 +10,16 @@
     "reason": "The popover is placed in screen coordinates from its trigger's rectangle; it lines up with the trigger's end in a right-to-left page (anchor.right)."
   },
   {
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-components.css",
+    "text": "left: 50%",
+    "reason": "The empty-map message is centred on the map (left: 50% with translate(-50%, -50%)): the same in both directions."
+  },
+  {
+    "file": "src/app/workspace/[workspaceId]/maps/components/maps-region-labels.tsx",
+    "text": "left",
+    "reason": "A region's label is placed on the map from its position on it, in the map's coordinates: the map does not mirror (D3)."
+  },
+  {
     "file": "src/components/shell/account-menu.tsx",
     "text": "left",
     "reason": "The menu is placed in screen coordinates from the dock's box; placeAccountMenu lines it up with the rail's right edge in a right-to-left page."

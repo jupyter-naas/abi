@@ -98,7 +98,7 @@ export default function NewRepoPage() {
                 key={o.id}
                 onClick={() => setIsPrivate(o.v)}
                 className={cn(
-                  'flex w-full items-start gap-3 rounded-md border p-3 text-left transition-colors',
+                  'flex w-full items-start gap-3 rounded-md border p-3 text-start transition-colors',
                   isPrivate === o.v
                     ? 'border-workspace-accent bg-workspace-accent-5'
                     : 'border-border hover:bg-workspace-accent-5',
