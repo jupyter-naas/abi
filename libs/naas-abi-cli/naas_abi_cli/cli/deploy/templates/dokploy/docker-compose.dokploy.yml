@@ -146,6 +146,11 @@ services:
       - sh
       - -c
       - '{{ SECRETS_SETUP }} && exec uv run --no-dev python -m naas_abi_core.apps.api.api'
+    # Docker's default seccomp profile, plus the user namespaces the Slides render
+    # check's Chromium sandboxes itself with (#2281). Without it, the browser runs
+    # without its sandbox and logs it at each launch.
+    security_opt:
+      - seccomp=./.deploy/docker/chromium-seccomp.json
     labels:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network

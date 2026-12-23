@@ -37,6 +37,7 @@ from ..admin_credentials import (
     generate_nats_password,
 )
 from ..private_dir import is_secret_file, private_directory, private_file
+from ..slides_chromium import PROFILE_IN_DEPLOY, packaged_profile
 from .local import (
     DEFAULT_ENV_VALUES,
     _build_hosts_from_domain,
@@ -922,6 +923,8 @@ def setup_dokploy_deploy(
             },
         ),
     }
+    # The abi service's seccomp profile (#2281), naas-abi's copy.
+    files[PROFILE_IN_DEPLOY] = packaged_profile().read_text(encoding="utf-8")
     files[ENV_FILE], empty = _render_env(sections, existing, overrides, regenerate)
     # Dokploy writes the Environment tab to .env in the build context: keep it
     # out of the image.

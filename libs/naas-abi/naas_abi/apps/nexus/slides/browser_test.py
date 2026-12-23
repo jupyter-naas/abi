@@ -154,6 +154,9 @@ def test_as_the_user_a_container_without_user_namespaces_runs_it_unsandboxed_log
     assert [o["executable_path"] for o in chromium.launches] == [AS_USER, AS_USER]
     assert "runs as the user chromium, but without its sandbox" in caplog.text
     assert "No usable sandbox!" in caplog.text
+    # It names the way out, the profile shipped next to this module (#2281).
+    assert "chromium-seccomp.json" in caplog.text
+    assert (SCRIPT.parent / "chromium-seccomp.json").is_file()
 
 
 def test_as_the_user_when_dropping_fails_it_is_refused(host: Any) -> None:

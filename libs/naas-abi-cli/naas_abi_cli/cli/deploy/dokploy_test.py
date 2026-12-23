@@ -15,6 +15,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_SecretService
     SecretServiceConfiguration,
 )
 
+from naas_abi_cli.cli import slides_chromium
 from naas_abi_cli.cli.deploy.deploy import deploy
 from naas_abi_cli.cli.deploy.dokploy import (
     CODING_SECRETS_FILE,
@@ -451,6 +452,23 @@ def test_the_env_and_the_build_context_keep_secrets_out_of_git_and_images(
     dockerignore = (project / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert ".env" in dockerignore and ".env.*" in dockerignore
     assert dockerignore.count(".env") == 1
+
+
+@pytest.mark.parametrize("nats, coding", MODES)
+def test_the_api_runs_with_the_seccomp_profile_it_ships(
+    tmp_path: Path, nats: bool, coding: bool
+) -> None:
+    """Docker's default profile plus the user namespaces of the Slides render check's
+    Chromium sandbox (#2281): naas-abi's copy, written on every run."""
+    project = _project(tmp_path, nats=nats)
+    compose = _deploy(project, include_coding=coding)
+    options = compose["services"]["abi"]["security_opt"]
+    assert options == [f"seccomp=./{slides_chromium.PROFILE_IN_DEPLOY}"]
+    shipped = project / slides_chromium.PROFILE_IN_DEPLOY
+    assert shipped.read_bytes() == slides_chromium.packaged_profile().read_bytes()
+    # Only the API runs the render check.
+    others = [name for name, s in compose["services"].items() if "security_opt" in s]
+    assert others == ["abi"]
 
 
 @pytest.mark.parametrize("nats, coding", MODES)

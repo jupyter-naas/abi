@@ -51,7 +51,8 @@ RUN --mount=type=bind,source=uv.lock,target=/tmp/uv.lock \
 # drops to the system user chromium (no home, no login) and runs the headless shell,
 # linked as /usr/local/bin/chrome-headless-shell. Chromium sandboxes itself with user
 # namespaces where the container allows them; Docker's default seccomp profile does
-# not, and it then runs as chromium without its sandbox, logged.
+# not, and it then runs as chromium without its sandbox, logged. The compose files
+# run the API with chromium-seccomp.json, which allows them (#2281).
 COPY .deploy/docker/images/slides-chromium /usr/local/bin/slides-chromium
 RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin chromium \

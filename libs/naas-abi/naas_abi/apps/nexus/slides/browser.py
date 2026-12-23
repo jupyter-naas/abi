@@ -276,8 +276,9 @@ AS_USER_FAILED = (
 AS_USER_UNSANDBOXED = (
     "Slides render check: Chromium runs as the user %s, but without its sandbox (%s):"
     " this container forbids the user namespaces it needs, as Docker's default"
-    " seccomp profile does. Allow them for the API's container to sandbox it; pages"
-    " stay sealed."
+    " seccomp profile does. Start the API's container with naas-abi's"
+    " chromium-seccomp.json (security_opt: seccomp=<path>, as the abi CLI's"
+    " deployments do) to sandbox it; pages stay sealed."
 )
 # What a failed launch's log says that matters: slides-chromium's refusal, setpriv's,
 # Chromium's own fatal error.

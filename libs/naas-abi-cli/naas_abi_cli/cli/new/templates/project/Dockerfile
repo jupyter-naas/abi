@@ -27,7 +27,8 @@ RUN uv run --no-dev playwright install --with-deps --only-shell chromium \
 # (no home, no login) and runs the headless shell, linked as
 # /usr/local/bin/chrome-headless-shell. Chromium sandboxes itself with user
 # namespaces where the container allows them; Docker's default seccomp profile does
-# not, and it then runs as chromium without its sandbox, logged.
+# not, and it then runs as chromium without its sandbox, logged. The compose files
+# run the API with chromium-seccomp.json, which allows them (#2281).
 RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin chromium \
     && shell="$(find /ms-playwright -type f \( -name chrome-headless-shell -o -name headless_shell \) -perm -u+x)" \
