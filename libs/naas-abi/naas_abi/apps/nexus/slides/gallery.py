@@ -444,7 +444,7 @@ def capture(
         sequence = _shoot_slides(
             page, sequence_html(theme_id), [s["id"] for s in SEQUENCE], parts
         )
-        page.set_viewport_size({"width": CAPTURE_WIDTH, "height": 1100})
+        page.set_viewport_size({"width": CAPTURE_WIDTH, "height": 400})
         sheets = {
             "_sheet.png": (
                 _grid_html(
