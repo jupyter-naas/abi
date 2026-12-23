@@ -24,9 +24,9 @@ Contains Docker Compose configurations for orchestrating multi-container applica
 - **`docker-compose.yml`** - Main service orchestration (Oxigraph, PostgreSQL, Dagster, etc.)
 
 ### **images/**
-- **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check, and LibreOffice for the Files office previews and the Slides PPTX parity gate (the same block as `.deploy/docker/images/Dockerfile`, kept equal by `tests/unit/test_api_image_libreoffice.py`)
+- **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check, and LibreOffice for the Files office previews and the Slides PPTX parity gate (`docs/adr/20261223_nexus_slides_exports.md`)
 
-> **Upgrading:** since #2288 the published image carries LibreOffice: it is about 490 MB larger uncompressed (2.6 GB to 3.1 GB). Office previews in Files and the parity report of a Slides PPTX export work without any setting. A deployment that isolates the converter further sets `NEXUS_OFFICE_CONVERTER_WRAPPER`.
+> **Upgrading:** since #2288 the published image carries LibreOffice: it is 487 MB larger uncompressed (2.6 GB to 3.1 GB). Office previews in Files and the parity report of a Slides PPTX export work without any setting. A deployment that isolates the converter further sets `NEXUS_OFFICE_CONVERTER_WRAPPER`.
 
 The image `abi stack start` builds is `.deploy/docker/images/Dockerfile`; the MCP server's is `libs/naas-abi-core/naas_abi_core/apps/mcp/Dockerfile.mcp`.
 

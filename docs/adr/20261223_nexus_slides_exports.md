@@ -147,20 +147,14 @@ kept; File → Show exports in Files opens the deck's folder. Documents' own bro
 
 ## Consequences
 
-- `python-pptx` is a dependency of naas-abi; LibreOffice Impress is in the image for the gate
-  (it was already there for the Files previews), and the gate is skipped without it, never
-  failing an export.
-- Both images that run the Nexus API install LibreOffice (Writer, Calc, Impress) and the faces
-  the gate measures against (Liberation, DejaVu) from one block, line for line
-  (`tests/unit/test_api_image_libreoffice.py`): `.deploy/docker/images/Dockerfile` (`abi stack
-  start`) and, since #2288, the published `docker/images/Dockerfile.linux.x86_64`
-  (`ghcr.io/jupyter-naas/abi/abi`). The published image installs it as root and runs the API as
+- `python-pptx` is a dependency of naas-abi. LibreOffice (Writer, Calc, Impress) and the faces
+  the gate measures against (Liberation, DejaVu) are in both images that run the Nexus API,
+  `.deploy/docker/images/Dockerfile` and, since #2288, the published
+  `docker/images/Dockerfile.linux.x86_64`, from one block that
+  `tests/unit/test_api_image_libreoffice.py` keeps identical. The published image runs the API as
   `abi`, which needs no LibreOffice home: each conversion gets a profile, a home and a temporary
-  folder of its own. It grows by 487 MB uncompressed (2,608 MB to 3,095 MB on Docker 29: 516 MB
-  for LibreOffice and its fonts, 29 MB less for Playwright's libraries, which it now shares). In
-  that image, as `abi`, the stress gallery's PPTX passes the gate through the API's renderer on
-  both themes (0 words moved, the largest move 3.4 px and 3.6 px), and Files previews docx, xlsx
-  and pptx.
+  folder of its own. It grows by 487 MB uncompressed. The gate is skipped without LibreOffice,
+  never failing an export.
 - An export needs Chromium (the render's facts, the PDF, SVG pictures): without it the route
   answers 503, as a save does.
 - PowerPoint opening the file without repair is checked by hand (structural checks and a
