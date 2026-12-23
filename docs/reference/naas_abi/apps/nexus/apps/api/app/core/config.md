@@ -21,7 +21,7 @@
   - External app shortcut entry (`name`, `url`, optional `description`, `icon_emoji`).
 
 - `SlidesTemplateSourceConfig`
-  - Declares an additional directory of Slides seed templates.
+  - Declares an additional directory of Slides base templates (`<stem>/theme.json`, optional `<stem>/layouts/`).
   - Validates `namespace` format and rejects reserved namespace `abi`.
 - `DocumentsTemplateSourceConfig`
   - Declares an additional directory of Documents seed templates.
@@ -61,7 +61,7 @@
 - `Settings` (`BaseSettings`)
   - Main settings container. Key groups:
     - Branding/Policy: `tenant`, `feature_flags`, `marketplace`
-    - Template sources: `slides_template_sources`, `documents_template_sources`, `documents_default_template_id`, `documents_hidden_template_ids`, `sheets_template_sources`
+    - Template sources: `slides_template_sources`, `slides_default_template_id`, `slides_hidden_template_ids`, `documents_template_sources`, `documents_default_template_id`, `documents_hidden_template_ids`, `sheets_template_sources`
     - Seeds: `users`, `organizations`
     - App/API: `app_name`, `debug`, `environment`, `nexus_env`, `api_prefix`, `api_url`, `frontend_url`, `websocket_path`
     - Graph caching: `graph_query_cache_ttl_seconds`

@@ -20,7 +20,6 @@ REPO = Path(__file__).resolve().parents[5]
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 CODER_TEMPLATES = [
     REPO / ".deploy/docker/coder_prototype/template/main.tf",
-    REPO / ".deploy/docker/coder_prototype/slides_template/main.tf",
 ]
 DATA_SERVICES = {
     "postgres",
@@ -238,14 +237,14 @@ def test_older_project_keeps_its_workspaces_off_the_stack_network(
     assert "acme_abi-network" not in env
 
 
-@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server", "slides"])
+@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server"])
 def test_workspace_template_keeps_the_editor_on_loopback(template: Path) -> None:
     text = template.read_text(encoding="utf-8")
     hosts = re.findall(r"code-server [^\n]*--host (\S+)", text)
     assert hosts == ["127.0.0.1"]
 
 
-@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server", "slides"])
+@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server"])
 def test_workspace_template_keeps_the_system_trust_store(template: Path) -> None:
     text = template.read_text(encoding="utf-8")
     assert "BEGIN CERTIFICATE" not in text
@@ -255,7 +254,7 @@ def test_workspace_template_keeps_the_system_trust_store(template: Path) -> None
     assert "host-gateway" not in text
 
 
-@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server", "slides"])
+@pytest.mark.parametrize("template", CODER_TEMPLATES, ids=["code-server"])
 def test_workspace_template_keeps_its_network_fixed(template: Path) -> None:
     text = template.read_text(encoding="utf-8")
     block = re.search(

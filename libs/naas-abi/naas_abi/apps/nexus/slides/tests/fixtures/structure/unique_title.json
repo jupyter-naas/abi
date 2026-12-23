@@ -1,0 +1,94 @@
+{
+  "description": "Two slides share a title, whatever its case.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review",
+          "subtitle": "Where we stand and what comes next",
+          "date": "October 2026",
+          "picture": {
+            "src": "operations/slides/quarterly-review/assets/team.jpg",
+            "alt": "The team at the offsite"
+          }
+        },
+        "notes": "Welcome everyone."
+      },
+      {
+        "id": "s2",
+        "layout": "agenda",
+        "slots": {
+          "title": "Agenda",
+          "items": [
+            "Results",
+            "Customers",
+            "Next steps"
+          ]
+        }
+      },
+      {
+        "id": "s3",
+        "layout": "section",
+        "slots": {
+          "title": "Results"
+        }
+      },
+      {
+        "id": "s4",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "lead": "A **strong** quarter, led by renewals.",
+          "body": "Three drivers:\n\n- renewals up *12 %*\n- two new partners\n- see the [dashboard](https://example.org/q3)"
+        }
+      },
+      {
+        "id": "s5",
+        "layout": "section",
+        "slots": {
+          "title": "Customers",
+          "description": "Who bought, and why."
+        }
+      },
+      {
+        "id": "s6",
+        "layout": "one-column",
+        "slots": {
+          "title": "REVENUE grew in every region",
+          "body": "Nine customers in ten renewed."
+        }
+      },
+      {
+        "id": "s7",
+        "layout": "section",
+        "slots": {
+          "title": "Next steps"
+        }
+      },
+      {
+        "id": "s8",
+        "layout": "one-column",
+        "slots": {
+          "title": "What we will do in Q4",
+          "body": "- hire two engineers\n- open the Berlin office"
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "structure",
+      "rule": "unique-title",
+      "message": "slide s6, slot title: \"REVENUE grew in every region\" is already the title of slide s4",
+      "slide": "s6",
+      "slot": "title",
+      "item": null,
+      "limit": null,
+      "actual": "REVENUE grew in every region"
+    }
+  ]
+}

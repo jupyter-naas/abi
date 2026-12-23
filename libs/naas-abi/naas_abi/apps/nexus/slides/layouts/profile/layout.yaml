@@ -1,0 +1,73 @@
+id: profile
+name: Profile
+description: 'One person on one page: photo, name, role, a summary, three to five experiences and skills
+  or education.'
+role: content
+pptx_layout: Profile
+tabs: true
+slots:
+  title:
+    kind: title
+    description: The person's name
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  role:
+    kind: subtitle
+    description: The person's role
+    capacity: 63
+    box: {x: 48, y: 176, w: 781, h: 32}
+    pptx: {type: body, idx: 13}
+  photo:
+    kind: image
+    box: {x: 48, y: 264, w: 278, h: 200}
+    pptx: {type: pic, idx: 1}
+  skills:
+    kind: bullets
+    description: Skills or education
+    min_items: 0
+    max_items: 5
+    capacity: 36
+    box: {x: 48, y: 480, w: 278, h: 136}
+    pptx: {type: body, idx: 15}
+  summary:
+    kind: text
+    description: Who the person is, in two lines
+    capacity: 104
+    box: {x: 350, y: 264, w: 882, h: 64}
+    pptx: {type: body, idx: 2}
+  experiences:
+    kind: items
+    description: Experiences, latest first
+    required: true
+    min_items: 3
+    max_items: 5
+    box: {x: 350, y: 336, w: 882, h: 280}
+    fields:
+      period: {kind: caption, required: true, capacity: 14}
+      role: {kind: heading, required: true, capacity: 26}
+      organization: {kind: caption, capacity: 47}
+      line: {kind: caption, capacity: 95, description: One line on the work}
+    presets:
+    - id: rows-3
+      count: 3
+      boxes:
+        '1': {x: 350, y: 336, w: 882, h: 89}
+        '2': {x: 350, y: 431, w: 882, h: 89}
+        '3': {x: 350, y: 526, w: 882, h: 89}
+    - id: rows-4
+      count: 4
+      boxes:
+        '1': {x: 350, y: 336, w: 882, h: 65}
+        '2': {x: 350, y: 407, w: 882, h: 65}
+        '3': {x: 350, y: 479, w: 882, h: 65}
+        '4': {x: 350, y: 550, w: 882, h: 65}
+    - id: rows-5
+      count: 5
+      boxes:
+        '1': {x: 350, y: 336, w: 882, h: 51}
+        '2': {x: 350, y: 393, w: 882, h: 51}
+        '3': {x: 350, y: 450, w: 882, h: 51}
+        '4': {x: 350, y: 507, w: 882, h: 51}
+        '5': {x: 350, y: 564, w: 882, h: 51}

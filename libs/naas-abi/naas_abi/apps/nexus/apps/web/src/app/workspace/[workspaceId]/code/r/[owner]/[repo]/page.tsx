@@ -27,6 +27,7 @@ import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
 import { failureText, useTimeAgo } from './pulls/_components/prkit';
+import { PublishToGitHub } from './publish-to-github';
 
 interface Entry {
   name: string;
@@ -312,7 +313,8 @@ export default function RepoCodePage() {
             ))}
           </select>
         </div>
-        <div className="ms-auto">
+        <div className="ms-auto flex items-center gap-2">
+          <PublishToGitHub workspaceId={workspaceId} repoId={repoId} />
           <button
             onClick={() => setCloneOpen((v) => !v)}
             className="flex items-center gap-1.5 rounded-md bg-workspace-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90"

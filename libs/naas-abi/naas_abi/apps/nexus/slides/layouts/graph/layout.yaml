@@ -1,0 +1,126 @@
+id: graph
+name: Graph
+description: A title, a lead and three to six linked boxes, arranged as a hub, a chain or a grid.
+role: content
+pptx_layout: Graph
+tabs: true
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    description: The sentence that introduces the slide
+    capacity: 133
+    box: {x: 48, y: 176, w: 781, h: 64}
+    pptx: {type: body, idx: 13}
+  arrangement:
+    kind: choice
+    description: How the boxes are arranged
+    choices: [hub, chain, grid]
+  nodes:
+    kind: items
+    description: The boxes
+    required: true
+    min_items: 3
+    max_items: 6
+    box: {x: 48, y: 264, w: 1184, h: 352}
+    arranged_by: arrangement
+    fields:
+      label: {kind: heading, required: true, capacity: 18}
+      text: {kind: caption, capacity: 69}
+    presets:
+    - id: hub-3
+      arrangement: hub
+      count: 3
+      boxes:
+        '1': {x: 480, y: 388, w: 320, h: 104}
+        '2': {x: 48, y: 388, w: 320, h: 104}
+        '3': {x: 912, y: 388, w: 320, h: 104}
+      links: [['1', '2'], ['1', '3']]
+    - id: hub-4
+      arrangement: hub
+      count: 4
+      boxes:
+        '1': {x: 480, y: 388, w: 320, h: 104}
+        '2': {x: 48, y: 388, w: 320, h: 104}
+        '3': {x: 912, y: 388, w: 320, h: 104}
+        '4': {x: 480, y: 512, w: 320, h: 104}
+      links: [['1', '2'], ['1', '3'], ['1', '4']]
+    - id: hub-5
+      arrangement: hub
+      count: 5
+      boxes:
+        '1': {x: 480, y: 388, w: 320, h: 104}
+        '2': {x: 48, y: 264, w: 320, h: 104}
+        '3': {x: 912, y: 264, w: 320, h: 104}
+        '4': {x: 48, y: 512, w: 320, h: 104}
+        '5': {x: 912, y: 512, w: 320, h: 104}
+      links: [['1', '2'], ['1', '3'], ['1', '4'], ['1', '5']]
+    - id: chain-3
+      arrangement: chain
+      count: 3
+      boxes:
+        '1': {x: 48, y: 264, w: 320, h: 120}
+        '2': {x: 480, y: 496, w: 320, h: 120}
+        '3': {x: 912, y: 264, w: 320, h: 120}
+      links: [['1', '2'], ['2', '3']]
+    - id: chain-4
+      arrangement: chain
+      count: 4
+      boxes:
+        '1': {x: 48, y: 264, w: 320, h: 120}
+        '2': {x: 336, y: 496, w: 320, h: 120}
+        '3': {x: 624, y: 264, w: 320, h: 120}
+        '4': {x: 912, y: 496, w: 320, h: 120}
+      links: [['1', '2'], ['2', '3'], ['3', '4']]
+    - id: chain-5
+      arrangement: chain
+      count: 5
+      boxes:
+        '1': {x: 48, y: 264, w: 300, h: 120}
+        '2': {x: 269, y: 496, w: 300, h: 120}
+        '3': {x: 490, y: 264, w: 300, h: 120}
+        '4': {x: 711, y: 496, w: 300, h: 120}
+        '5': {x: 932, y: 264, w: 300, h: 120}
+      links: [['1', '2'], ['2', '3'], ['3', '4'], ['4', '5']]
+    - id: chain-6
+      arrangement: chain
+      count: 6
+      boxes:
+        '1': {x: 48, y: 264, w: 300, h: 120}
+        '2': {x: 224, y: 496, w: 300, h: 120}
+        '3': {x: 401, y: 264, w: 300, h: 120}
+        '4': {x: 578, y: 496, w: 300, h: 120}
+        '5': {x: 755, y: 264, w: 300, h: 120}
+        '6': {x: 932, y: 496, w: 300, h: 120}
+      links: [['1', '2'], ['2', '3'], ['3', '4'], ['4', '5'], ['5', '6']]
+    - id: grid-4
+      arrangement: grid
+      count: 4
+      boxes:
+        '1': {x: 48, y: 264, w: 528, h: 160}
+        '2': {x: 704, y: 264, w: 528, h: 160}
+        '3': {x: 48, y: 456, w: 528, h: 160}
+        '4': {x: 704, y: 456, w: 528, h: 160}
+      links: [['1', '2'], ['3', '4'], ['1', '3'], ['2', '4']]
+    - id: grid-6
+      arrangement: grid
+      count: 6
+      boxes:
+        '1': {x: 48, y: 264, w: 357, h: 160}
+        '2': {x: 461, y: 264, w: 357, h: 160}
+        '3': {x: 875, y: 264, w: 357, h: 160}
+        '4': {x: 48, y: 456, w: 357, h: 160}
+        '5': {x: 461, y: 456, w: 357, h: 160}
+        '6': {x: 875, y: 456, w: 357, h: 160}
+      links: [['1', '2'], ['2', '3'], ['4', '5'], ['5', '6'], ['1', '4'], ['2', '5'], ['3', '6']]
+  source:
+    kind: caption
+    description: Where the figures or facts come from
+    capacity: 137
+    box: {x: 48, y: 628, w: 983, h: 20}
+    pptx: {type: body, idx: 14}

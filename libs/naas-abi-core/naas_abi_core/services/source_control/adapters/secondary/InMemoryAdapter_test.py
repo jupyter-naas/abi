@@ -16,14 +16,20 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
 
-class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest):
+class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract):
     @pytest.fixture
     def adapter_class(self):
         return InMemoryAdapter
+
+    @pytest.fixture
+    def writable(self):
+        adapter = InMemoryAdapter()
+        return adapter, _repo(adapter), "main"
 
 
 def _repo(adapter: InMemoryAdapter) -> str:

@@ -1,0 +1,8 @@
+{#- Three or four figures in a row, each over its label. -#}
+{{ slot("title", "title") }}
+{{ slot("lead", "lead") }}
+{%- for i in range(1, 5) %}
+{{ slot("figure_%d" % i, "figure") }}
+{{ slot("label_%d" % i, "label") }}
+{%- endfor %}
+{{ slot("source", "caption") }}

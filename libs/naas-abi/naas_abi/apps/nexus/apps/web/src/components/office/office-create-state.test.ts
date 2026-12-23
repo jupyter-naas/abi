@@ -151,8 +151,8 @@ describe('office create overlay hold', () => {
     expect(slidesPage).toContain('clearOfficeCreate()');
     expect(slidesPage.match(/if \(!quiet\) clearOfficeCreate\(\);/g)?.length).toBe(2);
     expect(slidesPage).not.toMatch(/^\s*clearOfficeCreate\(\);/m);
-    expect(slidesPage).toContain('void ensureSlidesRuntime');
-    expect(slidesPage).not.toContain('await ensureSlidesRuntime');
+    // The overlay waits only on the deck's HTML: a deck has no runtime to wait for (#2209).
+    expect(slidesPage).not.toContain('ensureSlidesRuntime');
   });
 });
 

@@ -456,7 +456,7 @@ class UpsertFileResponse(_message.Message):
     def __init__(self, commit: _Optional[_Union[Commit, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class UpsertFilesRequest(_message.Message):
-    __slots__ = ("context", "repo_id", "files", "message", "branch", "author_name", "author_email")
+    __slots__ = ("context", "repo_id", "files", "message", "branch", "author_name", "author_email", "expected_head")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_ID_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
@@ -464,6 +464,7 @@ class UpsertFilesRequest(_message.Message):
     BRANCH_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_NAME_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_EMAIL_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_HEAD_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     repo_id: str
     files: _containers.RepeatedCompositeFieldContainer[FileWrite]
@@ -471,15 +472,24 @@ class UpsertFilesRequest(_message.Message):
     branch: str
     author_name: str
     author_email: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[FileWrite, _Mapping]]] = ..., message: _Optional[str] = ..., branch: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ...) -> None: ...
+    expected_head: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[FileWrite, _Mapping]]] = ..., message: _Optional[str] = ..., branch: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., expected_head: _Optional[str] = ...) -> None: ...
+
+class UpsertFilesErrorDetail(_message.Message):
+    __slots__ = ("head",)
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    head: str
+    def __init__(self, head: _Optional[str] = ...) -> None: ...
 
 class UpsertFilesResponse(_message.Message):
-    __slots__ = ("commit", "error")
+    __slots__ = ("commit", "error", "error_detail")
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    ERROR_DETAIL_FIELD_NUMBER: _ClassVar[int]
     commit: Commit
     error: _common_pb2.CallError
-    def __init__(self, commit: _Optional[_Union[Commit, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+    error_detail: UpsertFilesErrorDetail
+    def __init__(self, commit: _Optional[_Union[Commit, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., error_detail: _Optional[_Union[UpsertFilesErrorDetail, _Mapping]] = ...) -> None: ...
 
 class ListCommitsRequest(_message.Message):
     __slots__ = ("context", "repo_id", "ref", "limit")

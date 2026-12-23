@@ -25,6 +25,34 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `upsert_files([FileWrite(path, b"", delete=True)], ...)`: one commit, and the
 `delete` flag crosses NATS (`FileWrite.delete`, field 4).
 
+### Conditional writes
+
+`upsert_files(..., expected_head=<commit id>)` commits only if `branch` is still at that
+commit (compare-and-swap), else `HeadMovedError` with `.head`, the branch's head now (None
+when it is gone); nothing is committed, and a conditional write is one commit, never retried
+on a newer head. A missing branch is `BranchNotFoundError`; the service refuses an
+`expected_head` that is not a commit id (`ValidationError`). The Slides write path uses it
+(ADR `docs/adr/20261223_nexus_slides_write_path.md`, D2):
+
+- **Local git**: the commit is built in an index of its own (`GIT_INDEX_FILE`, from
+  `expected_head`'s tree) and the ref swapped with `git update-ref <ref> <new> <expected>`,
+  atomic under git's ref lock, across processes. The checkout is not touched, so the plain
+  write path checks a branch out with `checkout -f` (index and tree follow a moved ref). A
+  write under or over a link, a file or a submodule of the tree is `ValidationError`.
+- **In memory**: compared and committed under a lock.
+- **Forgejo**: no ref compare-and-swap in its API. The head is checked under the adapter's
+  branch lock, then change-files carries every file's blob as it was at `expected_head`
+  (`update` + `sha`, `create` for a file it lacked), which Forgejo verifies in its commit; a
+  refusal is `HeadMovedError` with the head re-read. A commit that touched other files only
+  can land in between; none of the written files is overwritten. Always change-files, even
+  for one file; without that route (old Gitea), `NotImplementedError`, never file by file.
+- **NATS**: `UpsertFilesRequest.expected_head` (8); the refusal is the code `HEAD_MOVED` with
+  `UpsertFilesResponse.error_detail.head` (3). An engine older than the field commits unconditionally.
+- Tests: `tests/source_control__secondary_adapter__generic_test.py`
+  (`ConditionalWriteContract`: two writers on one head, four racing threads; run by the
+  local git, in-memory and NATS broker tests), `ForgejoAdapter_test.py`,
+  `LocalGitAdapter_test.py`.
+
 ## Service API
 
 `SourceControlService(adapter)` authorizes each operation (below), delegates to the port and publishes domain events.
@@ -119,6 +147,12 @@ starts with `-` before git runs, puts `--end-of-options` before refs (except in
 
 ForgejoAdapter, LocalGitAdapter, InMemoryAdapter, plus `SourceControlSecondaryAdapterNATSClient`.
 Unsupported methods must explicitly raise `NotImplementedError`.
+
+`get_diff(base, head)` reads like Forgejo's compare (`base...head`, from the merge
+base) on Forgejo and local git: one `DiffFile` per file with its status (`added`,
+`modified`, `removed`, `renamed`, `copied`), line counts, patch and, for a rename, the
+old path. So a deck's history diff works on `abi dev` (#2209). The in-memory adapter
+keeps no trees and reports no files.
 
 ## Factory
 

@@ -633,6 +633,8 @@ class NexusConfig(BaseModel):
     slides_template_sources: list[SlidesTemplateSourceConfig] = Field(
         default_factory=list
     )
+    slides_default_template_id: str | None = None
+    slides_hidden_template_ids: list[str] = Field(default_factory=list)
     documents_template_sources: list[DocumentsTemplateSourceConfig] = Field(
         default_factory=list
     )
@@ -798,7 +800,8 @@ class ABIModule(BaseModule):
                     # Settings > General, and the ontology namespace
                     # https://ontology.example.com/ unless ontology_base_uri is set.
                     domain: "example.com"
-                # Extra Slides seed trees. Additive: ABI's own seeds are
+                # Extra Slides base templates (<stem>/theme.json, optional
+                # <stem>/layouts/). Additive: ABI's own default template is
                 # always served, under the reserved "abi" namespace.
                 slides_template_sources:
                     - namespace: "acme"

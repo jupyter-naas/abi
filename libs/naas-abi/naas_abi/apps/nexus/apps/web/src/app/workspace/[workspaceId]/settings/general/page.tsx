@@ -40,6 +40,7 @@ import { readableAccentChoices } from '@/lib/accent-contrast';
 import { BackgroundImageEditor, type WallpaperControl } from '../../home/components/background-image-editor';
 import { resolveDeskImageUrl } from '../../home/home-desk';
 import { WorkspaceConfiguration } from './workspace-configuration';
+import { GitHubLinkSettings } from './github-link';
 import { languageChange, languageOf } from './language';
 import { LanguageFieldCard } from '@/components/settings/language-field-card';
 import { reloadInNewLanguage } from '@/i18n/reload';
@@ -650,6 +651,9 @@ export default function GeneralSettingsPage() {
           </Field>
         </div>
       </Card>
+
+      {/* #2210: where the workspace's module is published by pull request. */}
+      {canEdit && workspace && <GitHubLinkSettings workspaceId={workspace.id} />}
 
       {canEdit && workspace && <WorkspaceConfiguration workspaceId={workspace.id} />}
 

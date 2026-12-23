@@ -1,0 +1,101 @@
+{
+  "description": "A second cover, later in the deck.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review",
+          "subtitle": "Where we stand and what comes next",
+          "date": "October 2026",
+          "picture": {
+            "src": "operations/slides/quarterly-review/assets/team.jpg",
+            "alt": "The team at the offsite"
+          }
+        },
+        "notes": "Welcome everyone."
+      },
+      {
+        "id": "s2",
+        "layout": "agenda",
+        "slots": {
+          "title": "Agenda",
+          "items": [
+            "Results",
+            "Customers",
+            "Next steps"
+          ]
+        }
+      },
+      {
+        "id": "s3",
+        "layout": "section",
+        "slots": {
+          "title": "Results"
+        }
+      },
+      {
+        "id": "s4",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "lead": "A **strong** quarter, led by renewals.",
+          "body": "Three drivers:\n\n- renewals up *12 %*\n- two new partners\n- see the [dashboard](https://example.org/q3)"
+        }
+      },
+      {
+        "id": "s5",
+        "layout": "section",
+        "slots": {
+          "title": "Customers",
+          "description": "Who bought, and why."
+        }
+      },
+      {
+        "id": "s6",
+        "layout": "one-column",
+        "slots": {
+          "title": "Retention is the story",
+          "body": "Nine customers in ten renewed."
+        }
+      },
+      {
+        "id": "s7",
+        "layout": "section",
+        "slots": {
+          "title": "Next steps"
+        }
+      },
+      {
+        "id": "s8",
+        "layout": "one-column",
+        "slots": {
+          "title": "What we will do in Q4",
+          "body": "- hire two engineers\n- open the Berlin office"
+        }
+      },
+      {
+        "id": "s9",
+        "layout": "cover",
+        "slots": {
+          "title": "Thank you"
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "structure",
+      "rule": "cover",
+      "message": "slide s9: a deck has one cover, its first slide; this is slide 9",
+      "slide": "s9",
+      "slot": null,
+      "item": null,
+      "limit": 1,
+      "actual": 9
+    }
+  ]
+}

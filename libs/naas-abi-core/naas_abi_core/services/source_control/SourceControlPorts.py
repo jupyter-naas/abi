@@ -227,6 +227,18 @@ class ValidationError(SourceControlError):
     """The request was rejected as invalid (422)."""
 
 
+class HeadMovedError(SourceControlError):
+    """A conditional write (``expected_head``) was refused: the branch is no longer
+    at the commit the writer started from. Nothing was committed. ``head`` is the
+    branch's head now (None when the branch is gone)."""
+
+    def __init__(
+        self, message: str = "", *, head: str | None = None, status: int | None = None
+    ) -> None:
+        super().__init__(message, status=status)
+        self.head = head
+
+
 class ISourceControlAdapter(ABC):
     """Secondary (driven) port for a git forge with in-app code review.
 
@@ -353,6 +365,7 @@ class ISourceControlAdapter(ABC):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         """Create or update many files on ``branch`` in as few commits as possible.
 
@@ -360,6 +373,23 @@ class ISourceControlAdapter(ABC):
         ``POST /repos/{owner}/{repo}/contents`` change-files) should make one
         commit. A backend that only has the single-file Contents API may loop
         ``upsert_file``; that leftover is N commits and must be documented.
+
+        ``expected_head`` makes the write conditional (compare-and-swap): the
+        commit lands only if ``branch`` is still at that commit (its full id, as
+        ``list_branches`` gives it), checked atomically with the commit, so two
+        writers on the same head never both land, even from two processes.
+        Otherwise ``HeadMovedError`` carrying the branch's head now, and nothing
+        is committed. A conditional write is always one commit, never retried on
+        a newer head. A backend that cannot make it conditional raises
+        ``NotImplementedError`` rather than commit unconditionally.
+
+        Local git and in-memory swap the ref itself. Forgejo has no ref
+        compare-and-swap: it checks the head, then sends every file's blob as it
+        was at ``expected_head`` (change-files ``sha``; ``create`` for a file it
+        did not have), which Forgejo verifies in the commit it pushes. So a write
+        lands only if the files it touches are as they were at ``expected_head``;
+        a concurrent commit to other files only can land before it, and nothing
+        is overwritten.
         """
         raise NotImplementedError()
 

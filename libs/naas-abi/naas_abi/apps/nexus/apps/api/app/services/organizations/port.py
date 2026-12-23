@@ -34,6 +34,14 @@ class OrganizationRecord:
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
+    palette_ink: str | None = None
+    palette_background: str | None = None
+    palette_accents: list[str | None] | None = None
+    heading_font: str | None = None
+    body_font: str | None = None
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
     legal_name: str | None = None
     registration_number: str | None = None
     vat_number: str | None = None
@@ -126,6 +134,14 @@ class OrganizationUpdateInput:
     secondary_logo_url: str | None = None
     show_logo_separator: bool | None = None
     default_theme: str | None = None
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
+    palette_ink: str | None = None
+    palette_background: str | None = None
+    palette_accents: list[str | None] | None = None
+    heading_font: str | None = None
+    body_font: str | None = None
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
     legal_name: str | None = None
     registration_number: str | None = None
     vat_number: str | None = None

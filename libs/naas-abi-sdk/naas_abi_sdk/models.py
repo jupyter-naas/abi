@@ -141,6 +141,11 @@ class ChatModelProxy(BaseChatModel):
 
     def _request(self, messages, stop, kwargs):
         options = dict(kwargs)
+        # The owning engine's provider holds the HTTP client and its timeout, and
+        # the engine refuses any option that is not a generation option. A
+        # per-call `timeout` is the caller's deadline (the office turns bind 90 s),
+        # which the caller enforces on its side, so it is not sent.
+        options.pop("timeout", None)
         tools = options.pop("_abi_tools", [])
         tool_options = options.pop("_abi_tool_options", {})
         return pb.ChatRequest(

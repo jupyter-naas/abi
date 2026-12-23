@@ -1,0 +1,73 @@
+id: four-cells
+name: Four cells
+description: A title, a lead and four cells in a 2 × 2 grid, each a heading over its text.
+role: content
+pptx_layout: Four Content
+tabs: true
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    description: The sentence that introduces the slide
+    capacity: 133
+    box: {x: 48, y: 176, w: 781, h: 64}
+    pptx: {type: body, idx: 13}
+  header_1:
+    kind: heading
+    required: true
+    capacity: 47
+    box: {x: 48, y: 264, w: 580, h: 32}
+    pptx: {type: body, idx: 1}
+  body_1:
+    kind: text
+    required: true
+    capacity: 104
+    box: {x: 48, y: 304, w: 580, h: 120}
+    pptx: {type: body, idx: 2}
+  header_2:
+    kind: heading
+    required: true
+    capacity: 47
+    box: {x: 652, y: 264, w: 580, h: 32}
+    pptx: {type: body, idx: 3}
+  body_2:
+    kind: text
+    required: true
+    capacity: 104
+    box: {x: 652, y: 304, w: 580, h: 120}
+    pptx: {type: body, idx: 4}
+  header_3:
+    kind: heading
+    required: true
+    capacity: 47
+    box: {x: 48, y: 456, w: 580, h: 32}
+    pptx: {type: body, idx: 5}
+  body_3:
+    kind: text
+    required: true
+    capacity: 104
+    box: {x: 48, y: 496, w: 580, h: 120}
+    pptx: {type: body, idx: 6}
+  header_4:
+    kind: heading
+    required: true
+    capacity: 47
+    box: {x: 652, y: 456, w: 580, h: 32}
+    pptx: {type: body, idx: 7}
+  body_4:
+    kind: text
+    required: true
+    capacity: 104
+    box: {x: 652, y: 496, w: 580, h: 120}
+    pptx: {type: body, idx: 8}
+  source:
+    kind: caption
+    description: Where the figures or facts come from
+    capacity: 137
+    box: {x: 48, y: 628, w: 983, h: 20}
+    pptx: {type: body, idx: 14}

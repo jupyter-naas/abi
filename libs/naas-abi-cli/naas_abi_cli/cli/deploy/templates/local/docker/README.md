@@ -39,10 +39,10 @@ Docker-related utility scripts:
 ### Building Images
 ```bash
 # Build standard image
-docker build -f docker/images/Dockerfile -t abi .
+docker build -f .deploy/docker/images/Dockerfile -t abi .
 
 # Build Linux x86_64 optimized
-docker build -f docker/images/Dockerfile.linux.x86_64 -t abi-linux .
+docker build -f .deploy/docker/images/Dockerfile.linux.x86_64 -t abi-linux .
 
 ```
 
