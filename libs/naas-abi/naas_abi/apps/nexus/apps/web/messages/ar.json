@@ -4906,195 +4906,1418 @@
     }
   },
   "maps": {
-    "legend": {},
-    "toolbar": {},
-    "feedCanvas": {},
-    "places": {},
-    "temperature": {},
-    "importedLayer": {},
-    "layerEditor": {},
+    "legend": {
+      "label": "مفتاح الخريطة",
+      "noneOn": "لا شيء معروض — يمكنك استخدام مفاتيح الشريط الجانبي لإضافة بيانات.",
+      "error": "خطأ",
+      "feedLayersOn": "{title}: {count, plural, zero {# طبقة} one {طبقة واحدة} two {طبقتان} few {# طبقات} many {# طبقةً} other {# طبقة}} قيد العرض"
+    },
+    "toolbar": {
+      "coord": "{value, number, ::.00}°{hemisphere, select, N {ش} S {ج} E {ق} other {غ}}",
+      "center": "{lat}, {lng}",
+      "zoom": "التكبير {zoom}",
+      "radius": "عرض بنطاق ~{radius} ميل بحري"
+    },
+    "feedCanvas": {
+      "emptyTitle": "لا توجد بيانات",
+      "emptyBody": "لم يُرجع هذا الموجز أي نقاط يمكن عرضها على الخريطة حاليًا.",
+      "source": "المصدر",
+      "stale": "غير محدَّث",
+      "loadFailed": "تعذّر تحميل الموجز",
+      "timedOut": "انتهت مهلة طلب موجز الخريطة.",
+      "unavailable": "الموجز غير متاح",
+      "emptyInView": "لا توجد بيانات في هذا العرض",
+      "readyOfTotal": "{meta} من {total}",
+      "coverageLine": "{cities, plural, zero {# مدينة} one {مدينة واحدة} two {مدينتان} few {# مدن} many {# مدينةً} other {# مدينة}} · {countries, plural, zero {# دولة} one {دولة واحدة} two {دولتان} few {# دول} many {# دولةً} other {# دولة}}",
+      "panelLabel": "مواقع الخريطة والأدلة",
+      "allCities": "جميع المدن",
+      "allLocations": "جميع المواقع",
+      "cities": "المدن",
+      "closePanel": "إغلاق لوحة الموقع",
+      "observed": "وقت الرصد: <time>{when}</time>",
+      "openInGraph": "فتح في الرسم البياني المعرفي",
+      "addressesCount": "العناوين ({count})",
+      "viewAddress": "عرض العنوان",
+      "noStreetAddress": "لا يوجد عنوان بريدي مرتبط بهذه المدينة بعد.",
+      "relationships": "العلاقات",
+      "evidence": "الأدلة",
+      "locations": "المواقع",
+      "locationCount": "{count, plural, zero {# موقع} one {موقع واحد} two {موقعان} few {# مواقع} many {# موقعًا} other {# موقع}}",
+      "noLocationsInGroup": "لا توجد مواقع في هذه المجموعة.",
+      "addressCount": "{count, plural, zero {# عنوان} one {عنوان واحد} two {عنوانان} few {# عناوين} many {# عنوانًا} other {# عنوان}}",
+      "noLocationsMatch": "لا توجد مواقع تطابق عوامل التصفية هذه.",
+      "viewLabel": "عرض الخريطة",
+      "addresses": "العناوين",
+      "cityCoverage": "التغطية حسب المدينة",
+      "clearFilters": "مسح عوامل تصفية الخريطة",
+      "showAll": "عرض الكل",
+      "searchLocations": "البحث في المواقع…"
+    },
+    "places": {
+      "reykjavik": "ريكيافيك",
+      "oslo": "أوسلو",
+      "stockholm": "ستوكهولم",
+      "moscow": "موسكو",
+      "berlin": "برلين",
+      "london": "لندن",
+      "paris": "باريس",
+      "rome": "روما",
+      "madrid": "مدريد",
+      "athens": "أثينا",
+      "cairo": "القاهرة",
+      "casablanca": "الدار البيضاء",
+      "lagos": "لاغوس",
+      "nairobi": "نيروبي",
+      "johannesburg": "جوهانسبرغ",
+      "riyadh": "الرياض",
+      "dubai": "دبي",
+      "delhi": "دلهي",
+      "mumbai": "مومباي",
+      "bangkok": "بانكوك",
+      "singapore": "سنغافورة",
+      "jakarta": "جاكرتا",
+      "tokyo": "طوكيو",
+      "seoul": "سول",
+      "beijing": "بكين",
+      "shanghai": "شنغهاي",
+      "sydney": "سيدني",
+      "melbourne": "ملبورن",
+      "wellington": "ويلينغتون",
+      "honolulu": "هونولولو",
+      "anchorage": "أنكوريج",
+      "vancouver": "فانكوفر",
+      "seattle": "سياتل",
+      "sanFrancisco": "سان فرانسيسكو",
+      "losAngeles": "لوس أنجلوس",
+      "lasVegas": "لاس فيغاس",
+      "denver": "دنفر",
+      "chicago": "شيكاغو",
+      "houston": "هيوستن",
+      "miami": "ميامي",
+      "newYork": "نيويورك",
+      "montreal": "مونتريال",
+      "mexicoCity": "مكسيكو سيتي",
+      "sanJoseCr": "سان خوسيه (كوستاريكا)",
+      "bogota": "بوغوتا",
+      "lima": "ليما",
+      "saoPaulo": "ساو باولو",
+      "buenosAires": "بوينس آيرس",
+      "santiago": "سانتياغو",
+      "edinburgh": "إدنبرة",
+      "dublin": "دبلن",
+      "kyiv": "كييف",
+      "istanbul": "إسطنبول",
+      "tehran": "طهران",
+      "islamabad": "إسلام آباد",
+      "dhaka": "دكا",
+      "manila": "مانيلا",
+      "denpasar": "دنباسار",
+      "brasilia": "برازيليا",
+      "fairbanks": "فيربانكس"
+    },
+    "temperature": {
+      "pinDetail": "درجة حرارة الهواء على ارتفاع 2 م (Open-Meteo)",
+      "pinLabel": "{place} · {temp, number, ::.0} °C",
+      "loading": "جارٍ تحميل Open-Meteo…",
+      "readyMeta": "{count, plural, zero {# مدينة} one {مدينة واحدة} two {مدينتان} few {# مدن} many {# مدينةً} other {# مدينة}} · درجة حرارة الهواء الحالية على ارتفاع 2 م · Open-Meteo (بدون مفتاح)"
+    },
+    "importedLayer": {
+      "empty": "يُرجى لصق GeoJSON أو اختيار ملف .geojson / .json.",
+      "invalidJson": "JSON غير صالح. يُرجى التحقق من الفواصل وعلامات الاقتباس والأقواس.",
+      "notObject": "يُتوقَّع كائن GeoJSON.",
+      "noPoints": "لم يُعثر على أي معالم من نوع Point. تتطلب طبقات خرائط Nexus هندسة من نوع Point ([lng, lat]).",
+      "unsupported": "يُرجى استخدام FeatureCollection أو Feature واحدة أو التنسيق القديم `{legacy}`.",
+      "slugRequired": "معرّف الطبقة مطلوب.",
+      "slugFormat": "أحرف لاتينية صغيرة وأرقام وشرطات فقط (48 حرفًا كحد أقصى، ويجب أن يبدأ بحرف أو رقم)."
+    },
+    "layerEditor": {
+      "slugFormat": "أحرف لاتينية صغيرة وأرقام وشرطات، تبدأ بحرف أو رقم (48 حرفًا كحد أقصى).",
+      "slugTaken": "هذا المعرّف مستخدم بالفعل في طبقة أخرى.",
+      "readFileFailed": "تعذّرت قراءة الملف.",
+      "runFailed": "تعذّر تشغيل الاستعلام",
+      "titleRequired": "العنوان مطلوب.",
+      "groupTooLong": "اسم المجموعة طويل جدًا (الحد الأقصى {max}).",
+      "feedPathPrefix": "يجب أن يبدأ مسار الموجز بـ /api/.",
+      "queryRequired": "استعلام SPARQL مطلوب.",
+      "adminOnlySave": "لا يمكن حفظ طبقات مساحة العمل إلا لمالكي مساحة العمل ومسؤوليها.",
+      "saveFailed": "تعذّر حفظ الطبقة",
+      "sourceLabel": "مصدر بيانات الطبقة",
+      "sparqlAdminOnly": "تتطلب طبقات SPARQL دور مسؤول مساحة العمل",
+      "feedTabHint": "موجز من مسار في Nexus API (علامات أو GeoJSON)؛ يمكنك إضافة طبقات لأنواع معالمه",
+      "feedAdminOnly": "تتطلب الموجزات دور مسؤول مساحة العمل",
+      "apiFeed": "موجز API",
+      "adminOnlyEdit": "لا يمكن إنشاء طبقات مساحة العمل وموجزات الطبقات أو تعديلها إلا لمالكي مساحة العمل ومسؤوليها.",
+      "title": "العنوان",
+      "titlePlaceholder": "مواقع، مكاتب، أصول…",
+      "slug": "معرّف الطبقة",
+      "slugHint": "مشتق من العنوان؛ يُستخدم في عنوان URL للخريطة وفي قائمة الطبقات. يمكنك تعديله قبل الحفظ.",
+      "group": "مجموعة الطبقة",
+      "groupHint": "يمكنك اختيار مجموعة مستخدمة أو كتابة مجموعة جديدة. تُعرض الطبقات ذات المجموعة نفسها معًا.",
+      "colour": "اللون",
+      "icon": "الأيقونة",
+      "defaultBasemap": "الخريطة الأساسية الافتراضية",
+      "defaultBasemapHint": "تُستخدم عندما تكون هذه الطبقة الوحيدة النشطة على الخريطة (دون الحاجة إلى مربعات OpenStreetMap).",
+      "template": "القالب",
+      "importFile": "استيراد ملف",
+      "geoJsonPlaceholder": "لصق FeatureCollection أو {legacy}…",
+      "featuresReady": "{count, plural, zero {# معلم نقطي جاهز} one {معلم نقطي واحد جاهز} two {معلمان نقطيان جاهزان} few {# معالم نقطية جاهزة} many {# معلمًا نقطيًا جاهزًا} other {# معلم نقطي جاهز}}",
+      "geoJsonBrowserOnly": "تُخزَّن طبقات GeoJSON في هذا المتصفح فقط. يُرجى استخدام SPARQL لطبقة مشتركة مع مساحة العمل.",
+      "feedPath": "مسار الموجز",
+      "feedPathHint": "مسار في واجهة Nexus API هذه يُرجع GeoJSON أو {legacy}، ويُستدعى برمز العضو المميز.",
+      "logoUrl": "عنوان URL للشعار",
+      "countLabel": "تسمية العدد",
+      "membersChoice": "اختيار العضو",
+      "feedBasemapHint": "تُستخدم عندما تكون هذه الطبقة الوحيدة على الخريطة.",
+      "graphs": "الرسوم البيانية",
+      "graphsHint": "يمكنك قصر الاستعلام على رسوم بيانية محددة، أو عدم تحديد أي منها للبحث في كل الرسوم البيانية التي يمكن لمساحة العمل هذه قراءتها.",
+      "loadingGraphs": "جارٍ تحميل الرسوم البيانية…",
+      "noGraphs": "لا يمكن لمساحة العمل هذه قراءة أي رسم بياني بعد.",
+      "query": "استعلام SPARQL",
+      "run": "تشغيل",
+      "pinCount": "{count, plural, zero {# علامة} one {علامة واحدة} two {علامتان} few {# علامات} many {# علامةً} other {# علامة}}",
+      "queryHint": "يجب أن يُرجع SELECT المتغيرات ?label ?lat ?lng. اختياري: ?uri ?detail ?graph.",
+      "save": "حفظ الطبقة",
+      "unnamedPoint": "نقطة"
+    },
     "basemapsSettings": {
-      "columns": {},
-      "category": {},
-      "renderer": {}
+      "defaultFailed": "تعذّر تغيير الخريطة الأساسية الافتراضية",
+      "toggleFailed": "تعذّر تغيير الخريطة الأساسية",
+      "deleteFailed": "تعذّر حذف الخريطة الأساسية",
+      "deleteTitle": "حذف «{title}»؟",
+      "deleteDescription": "ستُزال الخريطة الأساسية من منتقي نوع الخريطة لجميع أعضاء مساحة العمل هذه.",
+      "title": "الخرائط الأساسية",
+      "description": "أنماط خريطة الخلفية في عنصر التحكم بنوع الخريطة، مشتركة بين جميع أعضاء مساحة العمل. يمكن إعادة تسمية الخرائط الأساسية المضمّنة وخرائط النشر أو تغيير نمطها أو إخفاؤها؛ ويمكن أيضًا حذف الخرائط المخصصة.",
+      "new": "خريطة أساسية جديدة",
+      "adminOnly": "لا يمكن تغيير الخرائط الأساسية إلا لمالكي مساحة العمل ومسؤوليها.",
+      "shownAll": "عدد الخرائط الأساسية المعروضة في منتقي نوع الخريطة: {total, plural, zero {# خريطة أساسية} one {خريطة أساسية واحدة} two {خريطتان أساسيتان} few {# خرائط أساسية} many {# خريطةً أساسيةً} other {# خريطة أساسية}}.",
+      "shownSome": "المعروض في منتقي نوع الخريطة: {shown} من أصل {total, plural, zero {# خريطة أساسية} one {خريطة أساسية واحدة} two {خريطتين أساسيتين} few {# خرائط أساسية} many {# خريطةً أساسيةً} other {# خريطة أساسية}}.",
+      "opensOn": "تُفتح الخرائط على <strong>{title}</strong>{source, select, workspace {، الخريطة الافتراضية لمساحة العمل} other {، الخريطة الافتراضية للنشر}}، ما لم يختر أحد الأعضاء خريطة أساسية أخرى في مساحة العمل هذه.",
+      "defaultIdle": "الخريطة الافتراضية لمساحة العمل «{title}» مخفية أو لم تعد متاحة.",
+      "resetHint": "فتح الخرائط على الخريطة الأساسية الافتراضية للنشر",
+      "reset": "إعادة التعيين إلى الافتراضي للنشر",
+      "columns": {
+        "column": "العمود",
+        "style": "النمط",
+        "access": "الوصول",
+        "default": "الافتراضي"
+      },
+      "seeded": "مُضمَّن",
+      "shared": "مشترك",
+      "category": {
+        "standard": "قياسي",
+        "organization": "المؤسسة",
+        "custom": "مخصص"
+      },
+      "renderer": {
+        "tile": "مربعات",
+        "countries": "الدول",
+        "geojson": "GeoJSON"
+      },
+      "enabledLabel": "{title} مفعّل في منتقي نوع الخريطة",
+      "workspaceDefault": "الافتراضي لمساحة العمل",
+      "deploymentDefault": "الافتراضي للنشر",
+      "makeDefaultLabel": "تعيين {title} كخريطة افتراضية لمساحة العمل",
+      "makeDefault": "تعيين كافتراضي",
+      "editLabel": "تعديل {title}",
+      "deleteLabel": "حذف {title}",
+      "systemNoDelete": "مقدَّمة من النشر: يمكن إخفاؤها أو تضييق نطاق الوصول إليها بدلًا من حذفها"
     },
     "newBasemap": {
       "templates": {
-        "countries": {},
-        "palette": {},
-        "geojson": {},
-        "tile": {}
+        "countries": {
+          "label": "الدول (ألوان السمة)",
+          "hint": "حدود الدول من Natural Earth بألوان سمة مساحة العمل، دون مربعات الشوارع."
+        },
+        "palette": {
+          "label": "الدول (لوحة ألوان مخصصة)",
+          "hint": "دول Natural Earth بألوان مخصصة للتعبئة والحدود والمحيط (الوضع الفاتح)."
+        },
+        "geojson": {
+          "label": "GeoJSON مخصص",
+          "hint": "رفع حدود مضلعات (مثل المناطق)؛ دون OSM أسفلها."
+        },
+        "tile": {
+          "label": "خادم مربعات",
+          "hint": "قالب مربعات XYZ يبدأ بـ https:// مع {placeholders} (و{optional} اختياريًا)."
+        }
       },
-      "palette": {}
+      "notFeatureCollection": "يُتوقَّع FeatureCollection بتنسيق GeoJSON.",
+      "invalidGeoJson": "JSON غير صالح في GeoJSON.",
+      "previewType": "يجب أن تكون المعاينة بتنسيق PNG أو JPEG أو WebP أو SVG.",
+      "previewSize": "يجب أن يكون حجم المعاينة أقل من {size}.",
+      "titleRequired": "العنوان مطلوب.",
+      "saveFailed": "تعذّر حفظ الخريطة الأساسية",
+      "editTitle": "تعديل الخريطة الأساسية",
+      "newTitle": "خريطة أساسية جديدة",
+      "description": "محفوظة لجميع أعضاء مساحة العمل هذه. المعرّف: <code>{id}</code>",
+      "saveChanges": "حفظ التغييرات",
+      "save": "حفظ الخريطة الأساسية",
+      "namePlaceholder": "الحضور في EMEA",
+      "column": "عمود المنتقي",
+      "order": "الترتيب",
+      "style": "النمط",
+      "palette": {
+        "fill": "اليابسة",
+        "stroke": "الحدود",
+        "background": "المحيط"
+      },
+      "tileUrl": "عنوان URL للمربعات",
+      "attribution": "الإسناد",
+      "preview": "صورة المعاينة",
+      "previewReplace": "صورة المعاينة (استبدال)",
+      "previewHint": "PNG أو JPEG أو WebP أو SVG، مربعة، بحجم يصل إلى {size}."
     },
-    "feedLayer": {},
+    "feedLayer": {
+      "pickFeed": "يُرجى اختيار موجز.",
+      "idFormat": "يجب أن يتكون المعرّف من أحرف لاتينية صغيرة وأرقام وشرطات (48 حرفًا كحد أقصى).",
+      "idTaken": "المعرّف «{id}» مستخدم بالفعل.",
+      "noFeeds": "يُرجى إنشاء موجز أولًا: تستمد الطبقة بياناتها من موجز.",
+      "title": "العنوان",
+      "titlePlaceholder": "الطاقة الشمسية",
+      "feed": "الموجز",
+      "feedLocked": "تبقى الطبقة على موجزها",
+      "id": "المعرّف",
+      "idHint": "يُستخدم في روابط الخريطة (?layer=…).",
+      "order": "الترتيب",
+      "orderHint": "الموضع تحت الموجز في الشريط الجانبي.",
+      "types": "أنواع المعالم",
+      "typesHint": "معالم الموجز التي تعرضها هذه الطبقة (حسب <code>{field}</code>). إن لم يُحدَّد أي نوع: جميع المعالم.",
+      "sparqlNoTypes": "لا تحتوي موجزات SPARQL على أنواع معالم: تعرض هذه الطبقة جميع العلامات.",
+      "reading": "جارٍ قراءة الموجز…",
+      "readFailed": "تعذّرت قراءة الموجز: {error}",
+      "noTypes": "لا يحتوي هذا الموجز على أنواع معالم.",
+      "color": "اللون",
+      "colorHint": "العلامات والتجميع حسب الدولة.",
+      "icon": "الأيقونة",
+      "useFeedLogo": "استخدام شعار الموجز",
+      "create": "إنشاء الطبقة",
+      "save": "حفظ الطبقة"
+    },
     "presence": {
-      "map": {}
+      "mobileApprox": "الهاتف المحمول (تقريبي)",
+      "thisIPhone": "جهاز iPhone هذا",
+      "thisMobile": "هذا الجهاز (محمول)",
+      "thisDevice": "هذا الجهاز",
+      "laptop": "الحاسوب المحمول / هذا الجهاز",
+      "iphoneApprox": "iPhone (تقريبي)",
+      "noGeolocation": "تحديد الموقع الجغرافي غير متاح في هذا المتصفح.",
+      "denied": "تم رفض إذن الموقع. لا تزال علامة GCP معروضة.",
+      "unavailable": "الموقع غير متاح. لا تزال علامة GCP معروضة.",
+      "awaiting": "هذا الجهاز (في انتظار الموقع)",
+      "title": "هنا",
+      "meta": "لمحة عن الحضور · {count, plural, zero {# علامة} one {علامة واحدة} two {علامتان} few {# علامات} many {# علامةً} other {# علامة}}",
+      "locate": "تحديد موقعي",
+      "requesting": "جارٍ طلب الموقع…",
+      "legend": "مفتاح الخريطة",
+      "pins": "العلامات",
+      "map": {
+        "label": "خريطة الحضور"
+      }
     },
-    "errors": {},
+    "errors": {
+      "requestFailed": "تعذّر الطلب ({status})",
+      "notAuthenticated": "لم تتم المصادقة",
+      "importedLayerNotFound": "لم يُعثر على الطبقة المستوردة في هذا المتصفح",
+      "noLocations": "لم يُرجع موجز الخريطة أي مواقع",
+      "countryCentersUnavailable": "مراكز الدول غير متاحة",
+      "countryBordersUnavailable": "حدود الدول غير متاحة",
+      "countryBordersInvalid": "حدود الدول غير صالحة",
+      "notAvailable": "غير متاح",
+      "loadFailed": "تعذّر التحميل"
+    },
     "access": {
-      "scope": {},
-      "summary": {}
+      "loadFailed": "تعذّر تحميل إعدادات الوصول إلى الخرائط",
+      "saveFailed": "تعذّر تغيير الوصول",
+      "sharedFrom": "مشترك من {name}",
+      "deploymentLocked": "عنصر من النشر: يحدد مسؤول المنصة أين يكون متاحًا",
+      "chooseHint": "اختيار مساحات العمل التي يمكنها استخدامه",
+      "modalTitle": "الوصول: {title}",
+      "deploymentDescription": "عنصر من النشر. يمكن اختيار جميع مساحات العمل أو بعضها فقط. لا يزال بإمكان الأعضاء إخفاؤه في مساحة عملهم.",
+      "ownedDescription": "مملوك لمساحة العمل هذه. يمكنك مشاركته للقراءة فقط مع مساحات عمل أخرى من إدارتك. لا يزال بإمكان الأعضاء إخفاؤه في مساحة عملهم.",
+      "save": "حفظ الوصول",
+      "scope": {
+        "all": "جميع مساحات العمل",
+        "allAdminsOnly": "جميع مساحات العمل (مسؤولو المنصة فقط)",
+        "only": "مساحات العمل هذه فقط",
+        "plus": "مساحة العمل هذه، بالإضافة إلى",
+        "none": "لا مساحة عمل",
+        "noneHint": "(محفوظ، لكنه غير متاح في أي مكان)"
+      },
+      "noOtherWorkspaces": "لا توجد مساحات عمل أخرى من إدارتك.",
+      "ownerTag": "(المالك)",
+      "thisWorkspaceTag": "(مساحة العمل هذه)",
+      "alsoKept": "محفوظ أيضًا، خارج إدارتك: {count, plural, zero {# مساحة عمل} one {مساحة عمل واحدة} two {مساحتا عمل} few {# مساحات عمل} many {# مساحةَ عمل} other {# مساحة عمل}}.",
+      "summary": {
+        "all": "جميع مساحات العمل",
+        "thisOnly": "مساحة العمل هذه فقط",
+        "sharedWith": "مشترك مع {name}",
+        "sharedWithCount": "مشترك مع {count} من مساحات العمل",
+        "none": "لا مساحة عمل",
+        "count": "مساحات العمل: {count}"
+      }
     },
     "conflict": {
       "sites": {
-        "natanz": {},
-        "fordow": {},
-        "isfahan": {},
-        "arak": {},
-        "bushehr": {},
-        "tehran": {},
-        "irgc-aerospace": {},
-        "tel-aviv": {},
-        "dimona": {},
-        "nevatim": {},
-        "ramat-david": {},
-        "haifa": {},
-        "udeid": {},
-        "dhafra": {},
-        "ali-al-salem": {},
-        "carrier-strike": {},
-        "hormuz": {},
-        "beirut": {},
-        "damascus": {},
-        "baghdad": {}
-      }
+        "natanz": {
+          "name": "مجمع نطنز للتخصيب",
+          "country": "إيران",
+          "description": "المنشأة الرئيسية لتخصيب اليورانيوم. قاعات أجهزة طرد مركزي تحت الأرض. تخضع لرقابة الوكالة الدولية للطاقة الذرية."
+        },
+        "fordow": {
+          "name": "محطة فوردو لتخصيب الوقود",
+          "country": "إيران",
+          "description": "موقع تخصيب عميق تحت الأرض قرب قم. شديد التحصين، على عمق 80 م تحت الصخر."
+        },
+        "isfahan": {
+          "name": "مركز أصفهان للتكنولوجيا النووية",
+          "country": "إيران",
+          "description": "منشأة تحويل اليورانيوم (UCF). تنتج سادس فلوريد اليورانيوم (UF6) لتغذية أجهزة الطرد المركزي."
+        },
+        "arak": {
+          "name": "مفاعل أراك للماء الثقيل",
+          "country": "إيران",
+          "description": "موقع مفاعل الماء الثقيل IR-40. عُدِّل بموجب خطة العمل الشاملة المشتركة (JCPOA). قدرة على إنتاج البلوتونيوم."
+        },
+        "bushehr": {
+          "name": "محطة بوشهر للطاقة النووية",
+          "country": "إيران",
+          "description": "محطة طاقة نووية مدنية بنتها روسيا على ساحل الخليج."
+        },
+        "tehran": {
+          "name": "طهران، العاصمة الإيرانية",
+          "country": "إيران",
+          "description": "مقر المرشد الأعلى وقيادة الحرس الثوري الإيراني. يقع مقر الحرس الثوري في شمال شرق طهران."
+        },
+        "irgc-aerospace": {
+          "name": "مقر القوة الجوفضائية للحرس الثوري الإيراني",
+          "country": "إيران",
+          "description": "تقود برامج الصواريخ الباليستية والطائرات المسيّرة الإيرانية. مسيّرات Shaheed / Shahed."
+        },
+        "tel-aviv": {
+          "name": "تل أبيب / مقر الجيش الإسرائيلي",
+          "country": "إسرائيل",
+          "description": "المقر العسكري الإسرائيلي (الكرياه). مركز مالي وسكاني. بطاريات القبة الحديدية نشطة."
+        },
+        "dimona": {
+          "name": "مركز النقب للأبحاث النووية (ديمونا)",
+          "country": "إسرائيل",
+          "description": "منشأة إسرائيلية غير معلنة لأبحاث الأسلحة النووية. لا تخضع لضمانات الوكالة الدولية للطاقة الذرية."
+        },
+        "nevatim": {
+          "name": "قاعدة نيفاتيم الجوية",
+          "country": "إسرائيل",
+          "description": "مقر أسراب F-35I Adir التابعة لسلاح الجو الإسرائيلي. المنصة الرئيسية للضربات بعيدة المدى."
+        },
+        "ramat-david": {
+          "name": "قاعدة رامات ديفيد الجوية",
+          "country": "إسرائيل",
+          "description": "قاعدة شمالية لسلاح الجو الإسرائيلي. أسراب F-16I. دور رئيسي في عمليات الجبهة الشمالية."
+        },
+        "haifa": {
+          "name": "حيفا، القاعدة البحرية والصناعة",
+          "country": "إسرائيل",
+          "description": "مقر البحرية الإسرائيلية. شركة Rafael Advanced Defense Systems قريبة. بنية تحتية مينائية حيوية."
+        },
+        "udeid": {
+          "name": "قاعدة العديد الجوية (قطر)",
+          "country": "قطر (القيادة المركزية الأمريكية)",
+          "description": "أكبر قاعدة جوية أمريكية في الشرق الأوسط. المقر المتقدم للقيادة المركزية الأمريكية (CENTCOM). عمليات طائرات B-52 وKC-135."
+        },
+        "dhafra": {
+          "name": "قاعدة الظفرة الجوية (الإمارات)",
+          "country": "الإمارات العربية المتحدة (سلاح الجو الأمريكي)",
+          "description": "طائرات F-35A، وطائرات الاستطلاع U-2، وطائرات التزود بالوقود KC-10. عنصر تمكين رئيسي للاستخبارات والمراقبة والاستطلاع (ISR) والضربات."
+        },
+        "ali-al-salem": {
+          "name": "قاعدة علي السالم الجوية (الكويت)",
+          "country": "الكويت (الولايات المتحدة)",
+          "description": "مركز للجيش وسلاح الجو الأمريكيين قرب الحدود العراقية. عقدة لوجستية حيوية."
+        },
+        "carrier-strike": {
+          "name": "الخليج، منطقة عمليات مجموعة حاملة الطائرات الضاربة",
+          "country": "البحرية الأمريكية",
+          "description": "منطقة العمليات التقريبية لمجموعة حاملة الطائرات الضاربة. نقطة الاختناق في مضيق هرمز. تهديد الزوارق السريعة التابعة للحرس الثوري الإيراني."
+        },
+        "hormuz": {
+          "name": "مضيق هرمز",
+          "country": "المياه الدولية",
+          "description": "نحو 20% من عبور النفط العالمي. تهديد الألغام الإيرانية. منطقة دوريات بحرية للحرس الثوري الإيراني."
+        },
+        "beirut": {
+          "name": "بيروت، وجود حزب الله",
+          "country": "لبنان",
+          "description": "المقر السياسي والعسكري لحزب الله في الضاحية الجنوبية. جبهة نشطة."
+        },
+        "damascus": {
+          "name": "دمشق، محور النظام السوري",
+          "country": "سوريا",
+          "description": "ممر لوجستي للحرس الثوري الإيراني وحزب الله. ضربات اعتراض متكررة لسلاح الجو الإسرائيلي."
+        },
+        "baghdad": {
+          "name": "بغداد، فصائل الحشد الشعبي العراقية",
+          "country": "العراق",
+          "description": "مقر قوات الحشد الشعبي (PMF) المتحالفة مع إيران. نشاط بالوكالة ضد المصالح الأمريكية."
+        }
+      },
+      "detail": "{severity, select, critical {حرج} high {مرتفع} other {متوسط}} · {country} · {type, select, nuclear {نووي} capital {عاصمة} base {قاعدة} naval {بحري} other {منطقة}}",
+      "loading": "جارٍ تحميل علامات النزاعات…",
+      "readyMeta": "{count, plural, zero {# موقع مُنتقى} one {موقع مُنتقى واحد} two {موقعان مُنتقيان} few {# مواقع مُنتقاة} many {# موقعًا مُنتقًى} other {# موقع مُنتقى}} (OSINT) · قائمة ثابتة في الخرائط",
+      "emptyTitle": "لا توجد مواقع نزاع",
+      "emptyBody": "قائمة علامات النزاعات في الخرائط فارغة."
     },
     "api": {
-      "errors": {},
-      "firms": {},
-      "flights": {},
-      "openaq": {},
-      "regions": {}
-    },
-    "feeds": {
-      "ais": {},
-      "eonetAll": {},
-      "flights": {},
-      "news": {},
-      "nwsAlerts": {},
-      "tropicalStorms": {},
-      "volcanoes": {},
-      "gulfStrikes": {},
-      "openaq": {},
-      "gdacs": {},
-      "iss": {},
-      "earthquakes": {},
-      "graph": {},
-      "layout": {},
-      "wildfires": {}
-    },
-    "accessMode": {
-      "layout": {},
-      "basemap": {}
-    },
-    "allLayers": {},
-    "coverage": {},
-    "basemapControl": {},
-    "groupControl": {
-      "feed": {},
-      "layer": {},
-      "off": {}
-    },
-    "countryFilter": {},
-    "regionFilter": {},
-    "pointSearch": {},
-    "recordMedia": {},
-    "menu": {},
-    "locate": {},
-    "geojsonDebug": {},
-    "library": {},
-    "newLayer": {},
-    "mapView": {},
-    "feedLegends": {}
-  },
-  "datasets": {
-    "format": {},
-    "dashboard": {},
-    "cards": {},
-    "namespaces": {
-      "columns": {},
-      "views": {}
-    },
-    "api": {},
-    "history": {},
-    "stats": {},
-    "lineage": {},
-    "schema": {},
-    "sql": {},
-    "table": {
-      "tabs": {}
-    },
-    "freshness": {},
-    "grid": {},
-    "csv": {},
-    "writes": {},
-    "menu": {},
-    "drop": {},
-    "page": {}
-  },
-  "vectors": {
-    "placement": {},
-    "model": {},
-    "search": {
-      "errors": {},
-      "columns": {},
-      "modes": {}
-    },
-    "newCollection": {
-      "errors": {}
-    },
-    "collections": {
-      "columns": {},
-      "views": {}
-    },
-    "dashboard": {
-      "description": {}
-    },
-    "table": {},
-    "collection": {
-      "tabs": {},
-      "info": {},
-      "errors": {},
-      "model": {}
-    },
-    "page": {}
-  },
-  "code": {
-    "layout": {},
-    "errors": {},
-    "repos": {},
-    "new": {
-      "visibilities": {
-        "private": {},
-        "public": {}
+      "errors": {
+        "naturalEarthUnavailable": "Natural Earth غير متاح",
+        "layerLookupFailed": "تعذّر البحث عن الطبقة",
+        "feedFailed": "تعذّر موجز {title}",
+        "firmsFailed": "تعذّر الوصول إلى مصدر FIRMS",
+        "flightsFailed": "تعذّر جلب الرحلات الجوية",
+        "gdacsFailed": "تعذّر جلب بيانات GDACS",
+        "gulfStrikesFailed": "تعذّر جلب ضربات الخليج",
+        "issFailed": "تعذّر جلب بيانات محطة الفضاء الدولية (ISS)",
+        "newsFailed": "تعذّر جلب الأخبار",
+        "nhcFailed": "تعذّر جلب بيانات NHC",
+        "nwsFailed": "تعذّر جلب بيانات NWS",
+        "placePhotoFailed": "تعذّر جلب صورة المكان"
+      },
+      "firms": {
+        "wmsAvailable": "طبقة FIRMS WMS المتراكبة متاحة.",
+        "keyUnset": "FIRMS_MAP_KEY غير معيّن؛ تستخدم لوحة حرائق الغابات الحوادث المسمّاة من EONET فقط."
+      },
+      "flights": {
+        "coverageViewport": "{radius} ميل بحري حول مركز الخريطة",
+        "coverageSample": "عيّنة عالمية",
+        "emptyView": "لا توجد طائرات في هذا العرض. يمكنك التكبير أو تحريك الخريطة إلى منطقة أكثر ازدحامًا.",
+        "emptySample": "لا توجد طائرات في مناطق العيّنة في الخرائط."
+      },
+      "openaq": {
+        "fallbackFailed": "OpenAQ فارغ أو تعذّر الوصول إليه؛ تُعرض عيّنات PM2.5 للمدن من Open-Meteo.",
+        "fallbackNoKey": "OPENAQ_API_KEY غير معيّن؛ تُعرض عيّنات PM2.5 للمدن من Open-Meteo.",
+        "station": "محطة OpenAQ",
+        "unknownCountry": "غير معروف"
+      },
+      "regions": {
+        "natanz": "نطنز",
+        "fordow": "فوردو",
+        "isfahan": "أصفهان",
+        "bushehr": "بوشهر",
+        "bandarAbbas": "بندر عباس",
+        "shiraz": "شيراز",
+        "tabriz": "تبريز",
+        "khargIsland": "جزيرة خارك",
+        "hormuz": "مضيق هرمز",
+        "telAviv": "تل أبيب",
+        "haifa": "حيفا",
+        "jerusalem": "القدس",
+        "dimona": "ديمونا",
+        "nevatim": "نيفاتيم",
+        "abuDhabi": "أبوظبي",
+        "alDhafra": "الظفرة",
+        "jebelAli": "جبل علي",
+        "doha": "الدوحة / العديد",
+        "kuwait": "الكويت",
+        "bahrain": "البحرين",
+        "jeddah": "جدة / البحر الأحمر",
+        "yemen": "اليمن / الحوثيون",
+        "beirut": "بيروت",
+        "damascus": "دمشق",
+        "baghdad": "بغداد",
+        "amman": "عمّان",
+        "muscat": "مسقط / عُمان",
+        "persianGulf": "الخليج",
+        "iran": "إيران",
+        "israel": "إسرائيل",
+        "uae": "الإمارات العربية المتحدة",
+        "unitedStates": "الولايات المتحدة",
+        "ukraine": "أوكرانيا",
+        "russia": "روسيا",
+        "israelGaza": "إسرائيل / غزة",
+        "lebanon": "لبنان",
+        "syria": "سوريا",
+        "iraq": "العراق",
+        "chinaTaiwan": "الصين / تايوان",
+        "koreanPeninsula": "شبه الجزيرة الكورية",
+        "india": "الهند",
+        "africa": "أفريقيا",
+        "europe": "أوروبا",
+        "latinAmerica": "أمريكا اللاتينية",
+        "middleEast": "الشرق الأوسط"
       }
     },
+    "feeds": {
+      "ais": {
+        "title": "سفن AIS",
+        "loading": "جارٍ التحقق من مصدر AIS…",
+        "ready": "{count, plural, zero {# سفينة} one {سفينة واحدة} two {سفينتان} few {# سفن} many {# سفينةً} other {# سفينة}}",
+        "emptyTitle": "AIS غير مُهيّأ",
+        "emptyBody": "لم يُهيّأ أي موجز AIS مجاني لا يتطلب مفتاحًا. هذه الطبقة مخصّصة لمصدر مرخّص."
+      },
+      "eonetAll": {
+        "title": "أحداث EONET",
+        "loading": "جارٍ تحميل NASA EONET…",
+        "ready": "{count, plural, zero {# حدث مفتوح} one {حدث واحد مفتوح} two {حدثان مفتوحان} few {# أحداث مفتوحة} many {# حدثًا مفتوحًا} other {# حدث مفتوح}} (30 يومًا) · NASA EONET",
+        "emptyTitle": "لا توجد أحداث EONET مفتوحة",
+        "emptyBody": "لم يُرجع NASA EONET أي أحداث مفتوحة خلال آخر 30 يومًا."
+      },
+      "flights": {
+        "title": "الرحلات الجوية",
+        "loading": "جارٍ تحميل الطائرات…",
+        "ready": "{count, plural, zero {# طائرة} one {طائرة واحدة} two {طائرتان} few {# طائرات} many {# طائرةً} other {# طائرة}}",
+        "emptyTitle": "لا توجد طائرات في نطاق العرض",
+        "emptyBody": "يمكنك التكبير على منطقة مزدحمة لتحميل الطائرات مباشرةً، أو انتظار العيّنة العالمية."
+      },
+      "news": {
+        "title": "الأخبار",
+        "loading": "جارٍ تحميل الأخبار العالمية…",
+        "ready": "{count, plural, zero {# عنوان} one {عنوان واحد} two {عنوانان} few {# عناوين} many {# عنوانًا} other {# عنوان}} · BBC / Al Jazeera / Reuters",
+        "emptyTitle": "لا توجد عناوين محدّدة جغرافيًا",
+        "emptyBody": "لم تُرجع موجزات RSS حاليًا أي عناوين مرتبطة بمنطقة."
+      },
+      "nwsAlerts": {
+        "title": "تنبيهات NWS",
+        "loading": "جارٍ تحميل تنبيهات NWS…",
+        "ready": "{count, plural, zero {# تنبيه نشط} one {تنبيه واحد نشط} two {تنبيهان نشطان} few {# تنبيهات نشطة} many {# تنبيهًا نشطًا} other {# تنبيه نشط}} (النقاط المركزية) · NWS",
+        "emptyTitle": "لا توجد تنبيهات NWS نشطة",
+        "emptyBody": "لم يُرجع api.weather.gov أي تنبيهات نشطة ذات بيانات هندسية."
+      },
+      "tropicalStorms": {
+        "title": "العواصف الاستوائية",
+        "loading": "جارٍ تحميل عواصف NHC…",
+        "ready": "{count, plural, zero {# إعصار نشط} one {إعصار واحد نشط} two {إعصاران نشطان} few {# أعاصير نشطة} many {# إعصارًا نشطًا} other {# إعصار نشط}} · NHC",
+        "emptyTitle": "لا توجد عواصف استوائية نشطة",
+        "emptyBody": "لا يُبلغ NHC CurrentStorms حاليًا عن أي أعاصير مُسمّاة نشطة."
+      },
+      "volcanoes": {
+        "title": "البراكين",
+        "loading": "جارٍ تحميل الأحداث البركانية…",
+        "ready": "{count, plural, zero {# حدث بركاني مفتوح} one {حدث بركاني واحد مفتوح} two {حدثان بركانيان مفتوحان} few {# أحداث بركانية مفتوحة} many {# حدثًا بركانيًا مفتوحًا} other {# حدث بركاني مفتوح}} (90 يومًا) · NASA EONET",
+        "emptyTitle": "لا توجد أحداث بركانية مفتوحة",
+        "emptyBody": "لا توجد لدى NASA EONET أحداث بركانية مفتوحة خلال آخر 90 يومًا."
+      },
+      "gulfStrikes": {
+        "title": "الضربات في الخليج",
+        "loading": "جارٍ تحميل عناوين الضربات في الخليج…",
+        "ready": "{count, plural, zero {# تقرير عن ضربات} one {تقرير واحد عن ضربة} two {تقريران عن ضربات} few {# تقارير عن ضربات} many {# تقريرًا عن ضربات} other {# تقرير عن ضربات}} · BBC / Al Jazeera / Reuters (تصفية حسب مسرح العمليات)",
+        "emptyTitle": "لا توجد عناوين عن ضربات حاليًا",
+        "emptyBody": "لم تُرجع موجزات RSS أي عناوين عن ضربات في الخليج أو إيران أو إسرائيل. لا تزال طبقة Conflict Sites تعرض علامات البنى التحتية المختارة."
+      },
+      "openaq": {
+        "title": "جودة الهواء",
+        "loading": "جارٍ تحميل جودة الهواء…",
+        "ready": "{count, plural, zero {# عيّنة PM2.5} one {عيّنة PM2.5 واحدة} two {عيّنتان من PM2.5} few {# عيّنات PM2.5} many {# عيّنةً من PM2.5} other {# عيّنة PM2.5}} · OpenAQ / Open-Meteo",
+        "emptyTitle": "لا توجد عيّنات لجودة الهواء",
+        "emptyBody": "يتطلب OpenAQ v3 مفتاح API مجانيًا. يُرجى تعيين OPENAQ_API_KEY على خادم الويب لـNexus."
+      },
+      "gdacs": {
+        "title": "GDACS",
+        "loading": "جارٍ تحميل مخاطر GDACS…",
+        "ready": "{count, plural, zero {# حدث متعدد المخاطر} one {حدث واحد متعدد المخاطر} two {حدثان متعددا المخاطر} few {# أحداث متعددة المخاطر} many {# حدثًا متعدد المخاطر} other {# حدث متعدد المخاطر}} · GDACS",
+        "emptyTitle": "لا توجد أحداث GDACS",
+        "emptyBody": "لم يُرجع موجز GDACS MAP أي أحداث نشطة."
+      },
+      "iss": {
+        "title": "ISS",
+        "loading": "جارٍ تحديد موقع ISS…",
+        "ready": "محطة الفضاء الدولية · open-notify",
+        "emptyTitle": "موقع ISS غير متاح",
+        "emptyBody": "لم يُرجع open-notify الموقع الحالي لمحطة ISS."
+      },
+      "earthquakes": {
+        "title": "الزلازل",
+        "loading": "جارٍ تحميل USGS…",
+        "ready": "{count, plural, zero {# حدث} one {حدث واحد} two {حدثان} few {# أحداث} many {# حدثًا} other {# حدث}} (M≥2.5، خلال اليوم الأخير) · USGS",
+        "pinFallback": "زلزال"
+      },
+      "graph": {
+        "loading": "جارٍ تحميل مواقع الرسم البياني…",
+        "ready": "{count, plural, zero {# موقع} one {موقع واحد} two {موقعان} few {# مواقع} many {# موقعًا} other {# موقع}}",
+        "emptyBody": "لم يُعثر على سجلات قابلة للعرض على الخريطة في هذه اللقطة من الرسم البياني."
+      },
+      "layout": {
+        "loading": "جارٍ تنفيذ استعلام التخطيط…",
+        "ready": "{count, plural, zero {# موقع} one {موقع واحد} two {موقعان} few {# مواقع} many {# موقعًا} other {# موقع}} · تخطيط مساحة العمل",
+        "emptyBody": "لم يُرجع استعلام التخطيط أي صفوف تحتوي على ?lat و ?lng صالحين."
+      },
+      "wildfires": {
+        "readyFirms": "نقاط VIIRS الساخنة خلال 24 ساعة (FIRMS) · {count, plural, zero {# حادثة مُسمّاة} one {حادثة واحدة مُسمّاة} two {حادثتان مُسمّاتان} few {# حوادث مُسمّاة} many {# حادثةً مُسمّاة} other {# حادثة مُسمّاة}} (EONET، 7 أيام)",
+        "readyNoFirms": "{count, plural, zero {# حادثة مُسمّاة} one {حادثة واحدة مُسمّاة} two {حادثتان مُسمّاتان} few {# حوادث مُسمّاة} many {# حادثةً مُسمّاة} other {# حادثة مُسمّاة}} (EONET، 7 أيام) · FIRMS WMS معطّل (لا يوجد MAP_KEY)",
+        "title": "حرائق الغابات",
+        "loading": "جارٍ تحميل EONET…",
+        "pinFallback": "حريق غابات"
+      }
+    },
+    "accessMode": {
+      "readFailed": "تعذّرت قراءة إعدادات الوصول إلى الخرائط",
+      "saveFailed": "تعذّر الحفظ",
+      "title": "الوصول",
+      "description": "يحدّد ما إذا كانت مساحة العمل هذه تحصل على كل موجزات النشر وخرائط الأساس فيه، بما فيها ما يُضاف لاحقًا، أم على ما تستخدمه الآن فقط، بالاسم. التحديد بالاسم يُضيّق نطاق مساحة العمل؛ أما إعادة منح الكل فمن صلاحية مسؤول المنصة.",
+      "named": "ما يُستخدم الآن فقط، بالاسم",
+      "layout": {
+        "legend": "الموجزات",
+        "every": "كل الموجزات، بما فيها ما يُضاف لاحقًا",
+        "summaryEvery": "كل موجزات النشر، بما فيها ما يُضاف لاحقًا",
+        "summaryNamed": "{used} من أصل {total} من موجزات النشر، بالاسم: أي موجز يُضاف لاحقًا لا يُمنح"
+      },
+      "basemap": {
+        "legend": "خرائط الأساس",
+        "every": "كل خرائط الأساس، بما فيها ما يُضاف لاحقًا",
+        "summaryEvery": "كل خرائط الأساس في النشر، بما فيها ما يُضاف لاحقًا",
+        "summaryNamed": "{used} من أصل {total} من خرائط الأساس في النشر، بالاسم: أي خريطة أساس تُضاف لاحقًا لا تُمنح"
+      }
+    },
+    "allLayers": {
+      "title": "الطبقات النشطة",
+      "loadingMap": "جارٍ تحميل طبقات الخريطة…",
+      "basemapOnly": "خريطة الأساس فقط",
+      "loadingCount": "{count, plural, zero {جارٍ تحميل # طبقة…} one {جارٍ تحميل طبقة واحدة…} two {جارٍ تحميل طبقتين…} few {جارٍ تحميل # طبقات…} many {جارٍ تحميل # طبقةً…} other {جارٍ تحميل # طبقة…}}",
+      "ready": "{points, plural, zero {# نقطة} one {نقطة واحدة} two {نقطتان} few {# نقاط} many {# نقطةً} other {# نقطة}} من {layers, plural, zero {# طبقة} one {طبقة واحدة} two {طبقتين} few {# طبقات} many {# طبقةً} other {# طبقة}}",
+      "noLayerTitle": "لا توجد طبقة مفعّلة",
+      "noPointsTitle": "لا توجد نقاط حاليًا",
+      "noLayerBody": "يمكنك تفعيل الطبقات في الشريط الجانبي لعرض البيانات فوق الخريطة.",
+      "noPointsBody": "لم تُرجع الطبقات المفعّلة أي نقاط قابلة للعرض على الخريطة."
+    },
+    "coverage": {
+      "title": "التغطية حسب المدينة",
+      "countries": "الدول التي لديها مكاتب مُدرجة",
+      "summary": "يلخّص تظليل الدول وجود المدن المُدرجة.",
+      "shadingUnavailable": "تظليل الدول غير متاح. لا تزال علامات المدن متاحة.",
+      "loadingBoundaries": "جارٍ تحميل حدود الدول…",
+      "countryLabel": "{country} · {count, plural, zero {# مدينة} one {مدينة واحدة} two {مدينتان} few {# مدن} many {# مدينةً} other {# مدينة}}"
+    },
+    "basemapControl": {
+      "mapType": "نوع الخريطة",
+      "basemap": "خريطة الأساس",
+      "close": "إغلاق أنواع خرائط الأساس",
+      "change": "خريطة الأساس: {name}. تغيير نوع الخريطة"
+    },
+    "groupControl": {
+      "title": "التجميع",
+      "current": "التجميع: {value}",
+      "default": "افتراضي",
+      "feed": {
+        "label": "موجز الطبقات",
+        "hint": "عدد واحد لكل موجز (كل موقع مرة واحدة)"
+      },
+      "layer": {
+        "label": "الطبقات",
+        "hint": "عدد واحد لكل طبقة"
+      },
+      "off": {
+        "label": "إيقاف",
+        "hint": "كل موقع، دون تجميع"
+      }
+    },
+    "countryFilter": {
+      "all": "كل الدول",
+      "none": "لا توجد دول",
+      "some": "{count, plural, zero {# دولة} one {دولة واحدة} two {دولتان} few {# دول} many {# دولةً} other {# دولة}}",
+      "filterBy": "التصفية حسب الدولة",
+      "searchPlaceholder": "البحث في الدول…",
+      "searchLabel": "البحث في الدول",
+      "deselectAll": "إلغاء تحديد الكل",
+      "noMatch": "لا توجد دولة مطابقة"
+    },
+    "regionFilter": {
+      "all": "كل المناطق",
+      "none": "لا توجد مناطق",
+      "some": "{count, plural, zero {# منطقة} one {منطقة واحدة} two {منطقتان} few {# مناطق} many {# منطقةً} other {# منطقة}}",
+      "filterBy": "التصفية حسب المنطقة",
+      "searchPlaceholder": "البحث في المناطق…",
+      "searchLabel": "البحث في المناطق",
+      "deselectAll": "إلغاء تحديد الكل",
+      "noMatch": "لا توجد منطقة مطابقة"
+    },
+    "pointSearch": {
+      "placeholder": "البحث في النقاط…",
+      "results": "نتائج البحث",
+      "noMatch": "لا توجد نقاط تطابق «{query}»",
+      "searchLocations": "البحث في المواقع",
+      "searchPoints": "البحث في نقاط الخريطة",
+      "clear": "مسح البحث"
+    },
+    "recordMedia": {
+      "seePhotos": "عرض الصور",
+      "reviews": "{count, plural, zero {# تقييم} one {تقييم واحد} two {تقييمان} few {# تقييمات} many {# تقييمًا} other {# تقييم}}",
+      "website": "الموقع الإلكتروني",
+      "directions": "الاتجاهات",
+      "streetView": "Street View",
+      "searchImages": "البحث عن صور",
+      "call": "اتصال",
+      "address": "العنوان",
+      "phone": "الهاتف",
+      "cited": "مُستشهَد بها",
+      "citedSource": "مصدر الصورة المُستشهَد بها"
+    },
+    "menu": {
+      "needsWorkspace": "يُرجى فتح الخرائط داخل مساحة عمل",
+      "newLayer": "طبقة جديدة",
+      "newBasemap": "خريطة أساس جديدة",
+      "geojsonLayers": "طبقات GeoJSON",
+      "menus": "قوائم الخرائط",
+      "file": "ملف"
+    },
+    "locate": {
+      "goTo": "الانتقال إلى الموقع الحالي",
+      "hintDefault": "الانتقال إلى الموقع الحالي على الخريطة.",
+      "hintUnavailable": "تحديد الموقع غير متاح في هذا المتصفح.",
+      "hintDenied": "الوصول إلى الموقع الجغرافي محظور. يُرجى السماح لهذا الموقع الإلكتروني بتحديد الموقع في إعدادات المتصفح، ثم إعادة تحميل الصفحة.",
+      "hintFailed": "تعذّر استخدام الموقع الجغرافي. يُرجى التحقق من أذونات المتصفح والمحاولة مرة أخرى.",
+      "you": "موقعك"
+    },
+    "geojsonDebug": {
+      "title": "طبقات GeoJSON",
+      "description": "آخر جلب لكل طبقة نشطة، محفوظ في هذا المتصفح (<code>nexus-maps-layer-geojson-debug</code>).",
+      "downloadAll": "تنزيل الكل",
+      "waiting": "في انتظار موجزات الطبقات… تُحفظ اللقطات بعد كل تحميل ناجح.",
+      "saved": "حُفظ {at}",
+      "fetched": "جُلب {at}"
+    },
+    "library": {
+      "intro": "يمكنك تفعيل طبقات البيانات في «عام» (و«مخصّص» عند تهيئته). يمكن اختيار خريطة الأساس من عنصر التحكم على الخريطة (أعلى اليمين)."
+    },
+    "newLayer": {
+      "title": "طبقة جديدة",
+      "description": "استيراد GeoJSON (في هذا المتصفح) أو تعريف استعلام SPARQL على رسوم مساحة العمل البيانية (مشترك مع جميع الأعضاء).",
+      "create": "إنشاء الطبقة"
+    },
+    "mapView": {
+      "basemap": "خريطة الأساس",
+      "map": "الخريطة",
+      "activeLayers": "{count, plural, zero {# طبقة نشطة} one {طبقة واحدة نشطة} two {طبقتان نشطتان} few {# طبقات نشطة} many {# طبقةً نشطة} other {# طبقة نشطة}}"
+    },
+    "feedLegends": {
+      "earthquakes": "M≥2.5 · آخر 24 ساعة · الحجم ∝ القوة",
+      "cold": "بارد (≤ 0)",
+      "mild": "معتدل (10-18)",
+      "warm": "دافئ (26-32)",
+      "hot": "حار (> 32)",
+      "firms": "حرائق نشطة من NASA FIRMS VIIRS (آخر 24 ساعة)",
+      "eonet": "حرائق غابات مفتوحة مُسمّاة من EONET (آخر 7 أيام)",
+      "critical": "حرج",
+      "high": "مرتفع",
+      "medium": "متوسط",
+      "elevated": "مرتفع نسبيًا"
+    }
+  },
+  "datasets": {
+    "format": {
+      "justNow": "الآن",
+      "rows": "{count, plural, zero {# صف} one {صف واحد} two {صفان} few {# صفوف} many {# صفًا} other {# صف}}",
+      "columns": "{count, plural, zero {# عمود} one {عمود واحد} two {عمودان} few {# أعمدة} many {# عمودًا} other {# عمود}}",
+      "tables": "{count, plural, zero {# جدول} one {جدول واحد} two {جدولان} few {# جداول} many {# جدولًا} other {# جدول}}",
+      "namespaces": "{count, plural, zero {# مساحة أسماء} one {مساحة أسماء واحدة} two {مساحتا أسماء} few {# مساحات أسماء} many {# مساحة أسماء} other {# مساحة أسماء}}",
+      "updated": "آخر تحديث {when}",
+      "quoted": "«{query}»",
+      "moreChips": "+{count} أخرى"
+    },
+    "dashboard": {
+      "descriptionWorkspace": "جداول SQL تنشرها الوحدات",
+      "descriptionPlatform": "الجداول في مستودع مجموعات البيانات، حسب مساحة الأسماء",
+      "loadingTables": "جارٍ تحميل الجداول…",
+      "noTablesIn": "لا توجد جداول في {namespace}",
+      "noDatasets": "لا توجد مجموعات بيانات بعد",
+      "noReadableTable": "لا تحتوي مساحة الأسماء هذه على جدول يمكنك قراءته.",
+      "emptyHint": "تنشر وحدات مثل Clockify وGmail وCalendar وGitHub جداولها هنا بعد تشغيل وظائف الاستيراد الخاصة بها.",
+      "noMatch": "لا يوجد جدول مطابق",
+      "noMatchHint": "يمكنك تغيير مساحات الأسماء أو البحث في الشريط الجانبي.",
+      "clearFilters": "مسح عوامل التصفية",
+      "tablesOf": "جداول {namespace}",
+      "namespaces": "مساحات الأسماء",
+      "namespaceDescription": "جداول {namespace}",
+      "backTo": "العودة إلى {label}",
+      "filtered": "التصفية:"
+    },
+    "cards": {
+      "open": "فتح {name}",
+      "primaryKey": "المفتاح الأساسي",
+      "partitionedBy": "مُقسّم حسب",
+      "updatedAt": "آخر تحديث في {date}"
+    },
+    "namespaces": {
+      "columns": {
+        "name": "مساحة الأسماء",
+        "freshness": "الحداثة",
+        "module": "الوحدة",
+        "summary": "الوصف",
+        "tables": "الجداول",
+        "count": "عدد الجداول",
+        "rows": "الصفوف",
+        "volume": "الحجم",
+        "updated": "آخر تحديث"
+      },
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول",
+        "list": "قائمة"
+      },
+      "noMatch": "لا توجد مساحة أسماء تطابق طريقة العرض هذه. يُرجى تغيير البحث أو عوامل التصفية."
+    },
+    "api": {
+      "requestFailed": "فشل الطلب",
+      "notATable": "ليس جدولًا",
+      "sqlInWorkspace": "يعمل SQL الحر داخل مساحة عمل: يُرجى فتح «مجموعات البيانات» هناك.",
+      "historyInWorkspace": "يظهر سجل الجدول داخل مساحة عمل.",
+      "noAppend": "تستبدل المنصة صفوف الجدول؛ ولا يمكنها الإضافة إليها."
+    },
+    "history": {
+      "loadFailed": "تعذّر تحميل السجل",
+      "loading": "جارٍ تحميل السجل…",
+      "emptyTitle": "لا يوجد سجل بعد",
+      "emptyHint": "لم تُغيّر أي لقطة هذا الجدول.",
+      "snapshots": "اللقطات",
+      "snapshot": "اللقطة {id}",
+      "latest": "الأحدث",
+      "viewing": "معروضة",
+      "viewSnapshot": "عرض البيانات كما كانت في هذه اللقطة",
+      "tab": "السجل"
+    },
+    "stats": {
+      "label": "إحصاءات الجدول",
+      "rows": "الصفوف",
+      "notCounted": "غير محسوب",
+      "columns": "الأعمدة",
+      "key": "المفتاح",
+      "noPrimaryKey": "لا يوجد مفتاح أساسي",
+      "updated": "آخر تحديث",
+      "notKnown": "غير معروف",
+      "volume": "الحجم",
+      "notMeasured": "غير مُقاس",
+      "volumeNote": "لا تُحتسب الصفوف المحفوظة في الكتالوج قبل تفريغها الأول"
+    },
+    "lineage": {
+      "manual": "يدوي",
+      "moduleBadgeHint": "نشرته الوحدة {module}: وظائفها في الأتمتة",
+      "workflow": "سير عمل",
+      "scheduledJob": "وظيفة مجدولة",
+      "job": "وظيفة",
+      "paused": "متوقفة مؤقتًا",
+      "neverRan": "لم تُشغَّل قط",
+      "next": "التشغيل التالي: {date}",
+      "loading": "جارٍ تحميل الوظائف…",
+      "unavailableTitle": "الأتمتة غير متاحة هنا",
+      "unavailableHint": "لا يمكن قراءة الوظائف التي تنشر مجموعات البيانات في هذه الصفحة.",
+      "noModuleTitle": "لا توجد وحدة تنشر مساحة الأسماء هذه",
+      "noModuleHint": "لا توجد وحدة ذات وظائف يطابق اسمها.",
+      "publishedBy": "نشرته <module></module>",
+      "openInOrchestrations": "فتح في الأتمتة",
+      "note": "وظائف الوحدة المالكة لمساحة الأسماء هذه. وقد تكتب في جداول أخرى أيضًا.",
+      "noJobs": "لا توجد وظائف لدى <module></module>",
+      "jobs": "الوظائف",
+      "tab": "تتبّع المصدر",
+      "loadFailed": "تعذّر تحميل الوظائف"
+    },
+    "schema": {
+      "columns": "الأعمدة",
+      "primaryKeyHint": "المفتاح الأساسي (استرشادي، يُستخدم لمطابقة عمليات upsert)",
+      "keyMarker": "مفتاح",
+      "partitionHint": "عمود التقسيم",
+      "partitionMarker": "تقسيم",
+      "partitionBy": "حسب {transform}",
+      "column": "العمود",
+      "type": "النوع",
+      "primaryKey": "المفتاح الأساسي",
+      "partition": "التقسيم",
+      "yes": "نعم",
+      "no": "لا",
+      "noun": "أعمدة"
+    },
+    "sql": {
+      "copy": "نسخ SQL",
+      "failed": "فشل الاستعلام",
+      "platformNotice": "يعمل SQL الحر داخل مساحة عمل: يُرجى فتح «مجموعات البيانات» هناك. يمكنك نسخ الاستعلام لتشغيله في مكان آخر.",
+      "running": "جارٍ التشغيل…",
+      "run": "تشغيل",
+      "runsInReadOnly": "يعمل في <code>{namespace}</code>، للقراءة فقط · ⌘↵ أو Ctrl↵",
+      "runsIn": "يعمل في <code>{namespace}</code>",
+      "truncated": "أول {count, number} من الصفوف فقط. يمكنك إضافة LIMIT أو WHERE لعرض البقية.",
+      "noColumns": "لم يُرجع الاستعلام أي أعمدة."
+    },
+    "table": {
+      "loadFailed": "تعذّر تحميل الجدول",
+      "rowsFailed": "تعذّر تحميل الصفوف",
+      "notFound": "الجدول غير موجود",
+      "notFoundHint": "{table} غير موجود، أو لا يمكنك قراءته.",
+      "backTo": "العودة إلى {namespace}",
+      "tabs": {
+        "schema": "المخطط",
+        "data": "الجدول"
+      },
+      "asOfSnapshot": "الجدول كما كان في اللقطة {id}.",
+      "backToLatest": "العودة إلى الأحدث",
+      "loadingRows": "جارٍ تحميل الصفوف…",
+      "noRows": "لا توجد صفوف بعد",
+      "empty": "الجدول فارغ.",
+      "loadingSchema": "جارٍ تحميل المخطط…",
+      "noColumns": "لا توجد أعمدة",
+      "views": "طرق عرض الجدول"
+    },
+    "freshness": {
+      "staleCount": "{count, plural, zero {# جدول قديم} one {جدول واحد قديم} two {جدولان قديمان} few {# جداول قديمة} many {# جدولًا قديمًا} other {# جدول قديم}}",
+      "fresh": "محدّث",
+      "stale": "قديم",
+      "scheduleNote": "تعمل وظائف وحدته كل {interval} على الأكثر",
+      "staleHint": "لم يتغيّر منذ أكثر من تشغيلين مجدولين.",
+      "freshHint": "تغيّر خلال آخر تشغيلين مجدولين.",
+      "namespaceStaleHint": "جداول لم تتغيّر منذ أكثر من تشغيلين مجدولين",
+      "namespaceFreshHint": "تغيّر كل جدول خلال آخر تشغيلين مجدولين"
+    },
+    "grid": {
+      "someRows": "{shown, number} من أصل {total, plural, zero {# صف} one {صف واحد} two {صفّين} few {# صفوف} many {# صفًا} other {# صف}}",
+      "rows": "{count, plural, zero {# صف} one {صف واحد} two {صفان} few {# صفوف} many {# صفًا} other {# صف}}",
+      "row": "صف",
+      "sheetName": "البيانات",
+      "rowsLabel": "الصفوف",
+      "noun": "صفوف"
+    },
+    "csv": {
+      "noHeader": "يُرجى البدء بصف عناوين يسمّي الأعمدة، مثل id,name.",
+      "emptyColumn": "يحتوي صف العناوين على اسم عمود فارغ.",
+      "duplicateColumn": "يظهر العمود «{column}» مرتين في صف العناوين.",
+      "badColumn": "يجب أن يبدأ العمود «{column}» بحرف، تليه أحرف أو أرقام أو «_».",
+      "nameMissing": "يُرجى تسمية {what, select, namespace {مساحة الأسماء} other {الجدول}}.",
+      "badName": "أحرف وأرقام و«_»، على أن يبدأ بحرف."
+    },
+    "writes": {
+      "deleteMessage": "سيُحذف {name} مع {count, plural, zero {# صف} one {صف واحد} two {صفّين} few {# صفوف} many {# صفًا} other {# صف}} فيه. ستفشل بعدها الوظائف والاستعلامات التي تقرأ منه.",
+      "deleteMessageAll": "سيُحذف {name} مع جميع صفوفه. ستفشل بعدها الوظائف والاستعلامات التي تقرأ منه.",
+      "tooLarge": "حجم ملف CSV يتجاوز {megabytes} ميغابايت: يُرجى تقسيمه إلى ملفات أصغر للرفع.",
+      "nameTaken": "يحتوي {namespace} بالفعل على جدول باسم {name}.",
+      "csvHint": "يأتي صف العناوين أولًا. يتم تخطي الأسطر التي تبدأ بـ #.",
+      "chooseFile": "اختيار ملف CSV…",
+      "newTitle": "جدول جديد",
+      "newDescription": "يصبح كل عمود في CSV عمودًا نصيًا.",
+      "create": "إنشاء الجدول",
+      "namespace": "مساحة الأسماء",
+      "uploadTitle": "رفع CSV إلى {name}",
+      "uploadDescription": "يجب أن تكون أعمدة صف العناوين هي أعمدة الجدول. تُحوَّل الخلايا إلى أنواع الأعمدة؛ والخلية الفارغة تبقى فارغة.",
+      "replaceRows": "استبدال الصفوف",
+      "addRows": "إضافة الصفوف",
+      "existingRows": "الصفوف الموجودة",
+      "modeAppend": "الإبقاء عليها: إضافة صفوف CSV بعدها",
+      "modeReplace": "استبدالها بصفوف CSV",
+      "deleteTitle": "حذف الجدول",
+      "created": "تم إنشاء الجدول",
+      "replaced": "تم استبدال الصفوف",
+      "added": "تمت إضافة الصفوف",
+      "deleted": "تم حذف الجدول"
+    },
+    "menu": {
+      "newTable": "جدول جديد…",
+      "uploadCsv": "رفع CSV…",
+      "deleteTable": "حذف الجدول…",
+      "refreshing": "جارٍ التحديث…",
+      "menus": "قوائم مجموعات البيانات",
+      "file": "ملف"
+    },
+    "drop": {
+      "notATable": "ملف CSV لا يطابق أي جدول",
+      "notATableHint": "يُرجى إفلات ملف CSV يحمل اسم جدول، مثل orders.csv.",
+      "hint": "يمكنك إفلات ملف CSV يحمل اسم جدول لإنشائه أو لإضافة صفوف إليه"
+    },
+    "page": {
+      "newTable": "جدول جديد",
+      "loadFailed": "تعذّر تحميل مجموعات البيانات"
+    }
+  },
+  "vectors": {
+    "placement": {
+      "platform": "المنصة",
+      "thisWorkspace": "مساحة العمل هذه",
+      "workspace": "مساحة العمل {id}"
+    },
+    "model": {
+      "dimensions": "{count, plural, zero {# بُعد} one {بُعد واحد} two {بُعدان} few {# أبعاد} many {# بُعدًا} other {# بُعد}}",
+      "noModel": "لا يوجد نموذج",
+      "statusOn": "يحوّل البحث الدلالي الاستعلام إلى متجه باستخدامه",
+      "statusOff": "لا يوجد نموذج: البحث الدلالي معطّل",
+      "locked": "تحتوي على {count, plural, zero {# متجه} one {متجه واحد} two {متجهين} few {# متجهات} many {# متجهًا} other {# متجه}} من إنتاج {model}: لا يمكن تغيير نموذجها. يُرجى إعادة التضمين في مجموعة جديدة.",
+      "anyDimension": "أي بُعد",
+      "dims": "الأبعاد: {count, number}",
+      "defaultOption": "{label} (افتراضي)"
+    },
+    "search": {
+      "errors": {
+        "filterLine": "يُرجى كتابة كل عامل تصفية على شكل مفتاح البيانات الوصفية = القيمة: «{line}» ليس كذلك.",
+        "topK": "Top k عدد صحيح من 1 إلى {max}.",
+        "keywordEmpty": "يُرجى كتابة الكلمات المطلوب البحث عنها.",
+        "textEmpty": "يُرجى كتابة النص المطلوب البحث عنه.",
+        "minScore": "الحد الأدنى للدرجة رقم، مثل 0.5.",
+        "textUnavailable": "لا يوجد نموذج تضمين لهذه المجموعة: يُرجى تعيين نموذج في علامة التبويب «المعلومات» للبحث فيها حسب المعنى.",
+        "keywordUnavailable": "لا يمكن لمخزن المتجهات البحث في هذه المجموعة بالكلمات المفتاحية.",
+        "failed": "فشل البحث."
+      },
+      "fullTextHint": "النص الكامل للمستند المفهرس",
+      "columns": {
+        "score": "الدرجة",
+        "title": "العنوان",
+        "metadata": "البيانات الوصفية",
+        "metadataHinted": "البيانات الوصفية ({hint})"
+      },
+      "noMatchTitle": "لا توجد نتائج مطابقة",
+      "noMatchDescription": "لا يوجد متجه في المجموعة يطابق هذا الاستعلام.",
+      "results": "نتائج البحث",
+      "resultsNoun": "نتائج",
+      "less": "أقل",
+      "more": "المزيد",
+      "modes": {
+        "semantic": "دلالي",
+        "keyword": "كلمات مفتاحية"
+      },
+      "mode": "وضع البحث",
+      "keywords": "الكلمات المفتاحية",
+      "text": "النص",
+      "keywordsPlaceholder": "python acme",
+      "textPlaceholder": "شخص قاد مشاريع بيانات",
+      "topK": "Top k",
+      "minScore": "الحد الأدنى للدرجة",
+      "keywordHint": "كل كلمة، بأحرف كبيرة أو صغيرة، في الحقول النصية.",
+      "semanticHint": "يُضمَّن بنموذج المجموعة، ثم يُرتَّب حسب المسافة.",
+      "options": "حقول البيانات الوصفية وعوامل التصفية",
+      "fields": "الحقول النصية",
+      "fieldsHint": "مفاتيح البيانات الوصفية، مفصولة بفواصل؛ text عند تركها فارغة.",
+      "filters": "عوامل التصفية الدقيقة",
+      "filtersHint": "واحد في كل سطر: مفتاح البيانات الوصفية = القيمة."
+    },
+    "newCollection": {
+      "title": "مجموعة جديدة",
+      "descriptionWorkspace": "مجموعة متجهات فارغة، موضوعة في مساحة العمل هذه.",
+      "descriptionPlatform": "مجموعة متجهات فارغة، غير موضوعة في أي مساحة عمل.",
+      "nameHint": "أحرف وأرقام و _ . ~ و -.",
+      "model": "نموذج التضمين",
+      "modelHint": "يستخدمه البحث النصي لتضمين الاستعلام.",
+      "noModelHint": "بلا نموذج: يتم البحث بالمتجه أو المعرّف فقط، إلى أن يُعيَّن نموذج في «المعلومات».",
+      "dimension": "البُعد",
+      "dimensionFromModel": "بُعد النموذج: كل متجه يكتبه له هذا الطول.",
+      "dimensionHint": "طول كل متجه، كما يكتبه نموذج التضمين (384، 1536…).",
+      "distance": "المسافة",
+      "errors": {
+        "failed": "تعذّر إنشاء المجموعة.",
+        "nameRequired": "يُرجى إدخال اسم للمجموعة.",
+        "nameInvalid": "أحرف وأرقام و _ . ~ و -، تبدأ بحرف أو رقم أو _.",
+        "nameTaken": "توجد مجموعة باسم {name} بالفعل.",
+        "dimensionRequired": "يُرجى إدخال بُعد متجهاتها.",
+        "dimensionRange": "عدد صحيح من 1 إلى {max, number}."
+      }
+    },
+    "collections": {
+      "columns": {
+        "name": "المجموعة",
+        "model": "النموذج",
+        "placement": "الموضع",
+        "distance": "المسافة",
+        "dimension": "البُعد",
+        "vectors": "المتجهات"
+      },
+      "views": {
+        "gallery": "معرض",
+        "table": "جدول",
+        "list": "قائمة"
+      },
+      "open": "فتح {name}",
+      "count": "{count, plural, zero {# مجموعة} one {مجموعة واحدة} two {مجموعتان} few {# مجموعات} many {# مجموعةً} other {# مجموعة}}",
+      "noMatch": "لا توجد مجموعة تطابق طريقة العرض هذه. يُرجى تغيير البحث أو عوامل التصفية."
+    },
+    "dashboard": {
+      "loading": "جارٍ تحميل المجموعات…",
+      "emptyTitle": "لا توجد مجموعات متجهات بعد",
+      "emptyWorkspace": "تظهر هنا الملفات المفهرسة في محادثة، والمجموعات المُنشأة هنا.",
+      "emptyPlatform": "لا يحتوي مخزن المتجهات على أي مجموعة.",
+      "title": "قواعد بيانات المتجهات",
+      "description": {
+        "workspace": "مجموعات المتجهات: تضمينات للفحص والبحث",
+        "platform": "كل مجموعات مخزن المتجهات"
+      },
+      "badge": "{count, plural, zero {# مجموعة} one {مجموعة واحدة} two {مجموعتان} few {# مجموعات} many {# مجموعةً} other {# مجموعة}}"
+    },
+    "table": {
+      "id": "ID",
+      "sheetName": "المتجهات",
+      "deleteFailed": "تعذّر حذف المتجهات.",
+      "loadedOf": "تم تحميل {loaded, number} من أصل {count, number} من المتجهات",
+      "count": "{count, plural, zero {# متجه} one {متجه واحد} two {متجهان} few {# متجهات} many {# متجهًا} other {# متجه}}",
+      "columns": "الأعمدة: مفاتيح البيانات الوصفية",
+      "columnsHinted": "الأعمدة: مفاتيح البيانات الوصفية ({hint})",
+      "deleteSelected": "حذف {count, plural, zero {# متجه} one {متجه واحد} two {متجهين} few {# متجهات} many {# متجهًا} other {# متجه}}",
+      "label": "المتجهات",
+      "noun": "متجه",
+      "nounPlural": "متجهات",
+      "loadMore": "تحميل المزيد من المتجهات",
+      "deleteTitle": "حذف {count, plural, zero {# متجه} one {متجه واحد} two {متجهين} few {# متجهات} many {# متجهًا} other {# متجه}}؟",
+      "deleteDescription": "ستُزال من المجموعة نهائيًا: ولن تعثر عليها عمليات البحث بعد ذلك."
+    },
+    "collection": {
+      "backLabel": "قواعد بيانات المتجهات",
+      "subtitle": "{placement} · مجموعة متجهات",
+      "notFoundTitle": "المجموعة غير موجودة",
+      "notFoundDescription": "{name} غير موجودة، أو غير معروضة هنا.",
+      "backTo": "العودة إلى {label}",
+      "tabs": {
+        "search": "البحث",
+        "table": "الجدول",
+        "info": "المعلومات"
+      },
+      "loadingVectors": "جارٍ تحميل المتجهات…",
+      "emptyTitle": "لا توجد متجهات بعد",
+      "emptyDescription": "المجموعة فارغة.",
+      "loading": "جارٍ تحميل المجموعة…",
+      "info": {
+        "placement": "الموضع",
+        "model": "نموذج التضمين",
+        "platformModel": "مجموعة على مستوى المنصة: يُعيّن مسؤول المنصة نموذجها في <link>إعدادات المنصة › قواعد بيانات المتجهات</link>.",
+        "workspaceModel": "يُعيّن مالكو مساحة العمل التي توجد فيها ومسؤولوها نموذجها.",
+        "distance": "المسافة",
+        "dimension": "البُعد",
+        "vectors": "المتجهات"
+      },
+      "dropWarning": "يؤدي حذف المجموعة إلى حذف كل المتجهات فيها، أينما استُخدمت.",
+      "drop": "حذف المجموعة",
+      "figures": "إحصاءات المجموعة",
+      "metadataFields": "حقول البيانات الوصفية",
+      "metadataFieldsHint": "مفاتيح البيانات الوصفية في الصفحة الأولى",
+      "metadataFieldsHintHinted": "مفاتيح البيانات الوصفية في الصفحة الأولى ({hint})",
+      "views": "طرق عرض المجموعة",
+      "dropTitle": "حذف {name}؟",
+      "dropDescription": "ستُحذف المجموعة وكل المتجهات فيها نهائيًا.",
+      "errors": {
+        "readVectors": "تعذّرت قراءة المتجهات.",
+        "readMore": "تعذّرت قراءة المزيد من المتجهات.",
+        "readModels": "تعذّرت قراءة نماذج التضمين.",
+        "setModel": "تعذّر تعيين النموذج.",
+        "read": "تعذّرت قراءة المجموعة.",
+        "drop": "تعذّر حذف المجموعة."
+      },
+      "model": {
+        "adminCanCorrect": "يمكن لمسؤول المنصة تصحيح نموذج خاطئ في إعدادات المنصة › قواعد بيانات المتجهات.",
+        "correct": "تصحيح النموذج",
+        "correctWarning": "لتصحيح سجل خاطئ فقط: تبقى متجهاتها البالغ عددها {count, number} كما هي. يُضمِّن البحث الدلالي الاستعلامات بالنموذج المختار: إذا لم تُنشأ متجهاتها به، تكون النتائج خاطئة.",
+        "required": "لا يوجد نموذج تضمين لهذه المجموعة: البحث الدلالي معطّل. يُرجى اختيار النموذج الذي أُنشئت به متجهاتها.",
+        "label": "نموذج التضمين",
+        "correctSave": "تصحيح النموذج",
+        "set": "تعيين النموذج",
+        "noneOfDimension": "لا يوجد في سجل النماذج نموذج عدد أبعاده {dimension}."
+      }
+    },
+    "page": {
+      "title": "قواعد بيانات المتجهات",
+      "newCollection": "مجموعة جديدة",
+      "created": "تم إنشاء {name}",
+      "deleted": "تم حذف {name}"
+    }
+  },
+  "code": {
+    "redirecting": "جارٍ إعادة التوجيه…",
+    "layout": {
+      "refresh": "تحديث عرض الكود"
+    },
+    "errors": {
+      "failed": "فشل ({status})",
+      "requestFailed": "فشل الطلب ({status})"
+    },
+    "repos": {
+      "title": "المستودعات",
+      "description": "مستودعات Git في مساحة العمل هذه: الكود والفروع وطلبات السحب",
+      "badge": "{count, plural, zero {# مستودع} one {مستودع واحد} two {مستودعان} few {# مستودعات} many {# مستودعًا} other {# مستودع}}",
+      "newRepository": "مستودع جديد",
+      "empty": "لا توجد مستودعات بعد",
+      "emptyHint": "تظهر هنا المستودعات المُنشأة في مساحة العمل هذه.",
+      "noMatch": "لا يوجد مستودع مطابق",
+      "private": "خاص",
+      "public": "عام",
+      "emptyBadge": "فارغ",
+      "updated": "آخر تحديث {when}"
+    },
+    "new": {
+      "title": "إنشاء مستودع جديد",
+      "name": "اسم المستودع",
+      "nameInvalid": "يُرجى استخدام الأحرف والأرقام و . _ - فقط",
+      "visibility": "مستوى الظهور",
+      "visibilities": {
+        "private": {
+          "label": "خاص",
+          "description": "لا يمكن رؤيته إلا لك وللمتعاونين."
+        },
+        "public": {
+          "label": "عام",
+          "description": "يمكن لأي شخص في خادم Forgejo هذا رؤيته."
+        }
+      },
+      "readme": "التهيئة بملف README",
+      "readmeHint": "يمكنك ترك هذا الخيار دون تحديد لإنشاء مستودع فارغ ودفع الكود الحالي إليه.",
+      "create": "إنشاء المستودع"
+    },
     "repo": {
-      "tabs": {},
-      "clone": {}
+      "repositories": "المستودعات",
+      "private": "خاص",
+      "public": "عام",
+      "moreTabs": "مزيد من علامات التبويب",
+      "tabs": {
+        "code": "الكود",
+        "workspaces": "مساحات البرمجة",
+        "branches": "الفروع",
+        "pulls": "طلبات السحب",
+        "actions": "الإجراءات"
+      },
+      "emptyTitle": "هذا المستودع فارغ",
+      "emptyDescription": "يمكنك دفع الكود للبدء — تحتوي علامة التبويب «الفروع» على عنوان URL للاستنساخ ورمز وصول مُنشأ وأوامر جاهزة للصق.",
+      "setUp": "الإعداد والدفع",
+      "binary": "ملف ثنائي غير معروض.",
+      "emptyDirectory": "مجلد فارغ.",
+      "clone": {
+        "button": "استنساخ",
+        "title": "الاستنساخ عبر HTTPS",
+        "private": "هذا مستودع خاص. عندما يطلب git بيانات الاعتماد، يُرجى استخدام <strong>اسم المستخدم</strong> أدناه و<strong>رمز وصول شخصي</strong> ككلمة مرور — وليس كلمة مرور تسجيل الدخول.",
+        "public": "هذا المستودع عام — يمكن استنساخه دون تعريف بالهوية، ولا حاجة إلى بيانات اعتماد.",
+        "command": "أمر الاستنساخ",
+        "copyCommand": "نسخ أمر الاستنساخ",
+        "generateToken": "إنشاء رمز وصول",
+        "generateHint": "يُنشئ رمز وصول شخصيًا ويوفّر أمرًا جاهزًا للصق يتضمّنه — دون أي مطالبة. لا يُعرض الرمز إلا مرة واحدة.",
+        "ready": "جاهز للصق — الرمز مُضمَّن",
+        "copyCommandWithToken": "نسخ أمر الاستنساخ مع الرمز",
+        "username": "اسم المستخدم",
+        "token": "الرمز",
+        "copyToken": "نسخ رمز الوصول",
+        "saveToken": "يُرجى حفظ هذا الرمز الآن — لن يُعرض مرة أخرى.",
+        "tokenStored": "يخزّن هذا الأمر الرمز في <code>.git/config</code> الخاص بالنسخة المستنسخة وفي سجل أوامر الـshell — يُرجى استخدامه على جهاز موثوق، أو تشغيل الأمر العادي أعلاه ولصق الرمز عند طلبه."
+      }
     },
     "branches": {
-      "setup": {}
+      "deleteTitle": "حذف الفرع «{name}»؟",
+      "deleteDescription": "لا يمكن التراجع عن هذا الإجراء.",
+      "setup": {
+        "title": "إعداد سريع — هذا المستودع فارغ",
+        "description": "يُرجى إنشاء رمز وصول أولًا (يُضمَّن في الأوامر)، ثم دفع الكود من جهازك.",
+        "generateToken": "إنشاء رمز وصول",
+        "generateHint": "يُرجى إنشاء رمز أولًا — فهو يمنح صلاحية الدفع ويُضمَّن في الأوامر الجاهزة للصق أدناه.",
+        "generated": "تم إنشاء رمز الوصول — يُرجى نسخه الآن، فلن يُعرض مرة أخرى.",
+        "credentials": "المستخدم <code>{username}</code> · الرمز <code>{token}</code>",
+        "remote": "المستودع البعيد (الرمز مُضمَّن — نسخ ولصق)",
+        "pushExisting": "…دفع مستودع موجود من سطر الأوامر",
+        "createNew": "…أو إنشاء مستودع جديد من سطر الأوامر",
+        "noCommits": "تعني <code>src refspec main does not match any</code> أن المجلد لا يحتوي على أي إيداع بعد — يُرجى استخدام الكتلة الثانية.",
+        "selfSigned": "يجعل سطر git config الشهادة المحلية الموقّعة ذاتيًا موثوقة لهذا المضيف."
+      },
+      "newBranch": "فرع جديد",
+      "from": "من",
+      "all": "كل الفروع",
+      "empty": "لا توجد فروع.",
+      "protected": "محمي",
+      "newWorkspace": "مساحة كود جديدة",
+      "newPullRequest": "طلب سحب جديد",
+      "delete": "حذف {name}",
+      "notDeletable": "فرع محمي / افتراضي"
     },
-    "commits": {},
-    "actions": {},
+    "commits": {
+      "count": "{count, plural, zero {# إيداع} one {إيداع واحد} two {إيداعان} few {# إيداعات} many {# إيداعًا} other {# إيداع}}",
+      "empty": "لا توجد إيداعات على هذا الفرع بعد.",
+      "copySha": "نسخ SHA الإيداع"
+    },
+    "actions": {
+      "title": "عمليات تشغيل سير العمل",
+      "empty": "لا توجد عمليات تشغيل لسير العمل بعد.",
+      "emptyHint": "يمكنك إضافة سير عمل ضمن <path>.forgejo/workflows/</path> ثم الدفع لتشغيل CI.",
+      "openLogs": "فتح سجلات التشغيل في Forgejo"
+    },
     "pulls": {
-      "filters": {}
+      "moreActions": "مزيد من إجراءات طلبات السحب",
+      "filters": {
+        "open": "المفتوحة",
+        "closed": "المغلقة",
+        "all": "الكل"
+      },
+      "filterCount": "{filter, select, open {المفتوحة} closed {المغلقة} other {الكل}} ({count})",
+      "new": "طلب سحب جديد",
+      "sourceBranch": "الفرع المصدر…",
+      "title": "العنوان",
+      "body": "وصف التغييرات (اختياري)",
+      "create": "إنشاء طلب السحب",
+      "empty": "{filter, select, open {لا توجد طلبات سحب مفتوحة.} closed {لا توجد طلبات سحب مغلقة.} other {لا توجد طلبات سحب.}}"
     },
     "pr": {
-      "tabs": {},
+      "loading": "جارٍ تحميل طلب السحب…",
+      "notFound": "طلب السحب غير موجود.",
+      "back": "العودة إلى طلبات السحب",
+      "pullRequests": "طلبات السحب",
+      "openInForgejo": "فتح في Forgejo",
+      "wantsToMerge": "يطلب دمج {count, plural, =0 {في} zero {# إيداع في} one {إيداع واحد في} two {إيداعين في} few {# إيداعات في} many {# إيداعًا في} other {# إيداع في}}",
+      "from": "من",
+      "tabs": {
+        "conversation": "المحادثة",
+        "commits": "الإيداعات",
+        "files": "الملفات المُعدّلة"
+      },
+      "opened": "فتح طلب السحب هذا",
+      "noDescription": "لا يوجد وصف.",
+      "merged": "تم دمج طلب السحب هذا.",
+      "commentPlaceholder": "إضافة تعليق",
+      "comment": "تعليق",
+      "noCommits": "لا توجد إيداعات.",
+      "filesChanged": "تم تعديل {count, plural, zero {# ملف} one {ملف واحد} two {ملفين} few {# ملفات} many {# ملفًا} other {# ملف}}",
       "review": {
-        "events": {}
+        "open": "مراجعة التغييرات",
+        "events": {
+          "comment": "تعليق",
+          "approved": "موافقة",
+          "changes_requested": "طلب تغييرات"
+        },
+        "summary": "ملخص المراجعة (اختياري)",
+        "submit": "إرسال المراجعة"
       },
+      "commented": "علّق {when}",
+      "reviewed": "{state, select, approved {وافق على هذه التغييرات} changes_requested {طلب تغييرات} comment {علّق} other {راجع}} {when}",
       "mergeBox": {
-        "methods": {}
+        "checks": "{state, select, failing {{count, plural, zero {# فحص} one {فحص واحد} two {فحصان} few {# فحوصات} many {# فحصًا} other {# فحص}} · فاشلة: {failing, number}} pending {{count, plural, zero {# فحص} one {فحص واحد} two {فحصان} few {# فحوصات} many {# فحصًا} other {# فحص}} · قيد الانتظار: {pending, number}} other {{count, plural, zero {# فحص ناجح} one {فحص واحد ناجح} two {فحصان ناجحان} few {# فحوصات ناجحة} many {# فحصًا ناجحًا} other {# فحص ناجح}}}}",
+        "noConflicts": "لا توجد تعارضات في هذا الفرع",
+        "checksFailing": "لم تنجح الفحوصات",
+        "conflicts": "يتعذّر الدمج تلقائيًا",
+        "approvals": "{count, plural, zero {# موافقة} one {موافقة واحدة} two {موافقتان} few {# موافقات} many {# موافقةً} other {# موافقة}}",
+        "methods": {
+          "merge": "إنشاء إيداع دمج",
+          "squash": "ضغط الإيداعات ودمجها",
+          "rebase": "إعادة التأسيس والدمج"
+        },
+        "merge": "دمج طلب السحب"
       },
-      "state": {},
-      "diff": {}
+      "state": {
+        "merged": "مدموج",
+        "closed": "مغلق",
+        "open": "مفتوح"
+      },
+      "diff": {
+        "noChanges": "لا توجد تغييرات في الملفات.",
+        "noInlineDiff": "ملف ثنائي أو لا يتوفر عرض للفروق ضمن السطور."
+      }
     },
     "workspaces": {
-      "new": {}
+      "phase": "{phase, select, pending {قيد الانتظار} starting {قيد البدء} running {قيد التشغيل} stopping {قيد الإيقاف} stopped {متوقفة} failed {فشلت} error {خطأ} deleting {قيد الحذف} other {{phase}}}",
+      "private": "بيئات البرمجة",
+      "back": "مساحات البرمجة",
+      "resume": "استئناف",
+      "pause": "إيقاف مؤقت",
+      "previewHint": "فتح خادم التطوير قيد التشغيل في علامة تبويب جديدة",
+      "editor": "محرر مساحة البرمجة",
+      "sandboxReady": "بيئة الاختبار المحلية جاهزة",
+      "sandboxHint": "لا يتوفر VS Code مدمج في بيئة التطوير المحلية. يمكنك تصفّح الملفات وتعديلها في <strong>الكود ← المستودعات</strong>، أو أن تطلب من Abi في الدردشة تعديل النسخة المحلية عبر أداة OpenCode.",
+      "openRepository": "فتح المستودع",
+      "goToRepositories": "الانتقال إلى المستودعات",
+      "failed": "تعذّر بدء مساحة البرمجة. يُرجى حذفها ثم إنشاؤها من جديد.",
+      "paused": "مساحة البرمجة متوقفة مؤقتًا. يُرجى استئنافها لبدء التعديل.",
+      "preparing": "جارٍ تجهيز مساحة البرمجة… قد يستغرق ذلك دقيقة عند البدء لأول مرة.",
+      "waitingLogs": "في انتظار السجلات…",
+      "yours": "مساحات البرمجة الخاصة بك",
+      "empty": "لا توجد مساحات برمجة بعد. يمكنك إنشاء أول مساحة أدناه.",
+      "delete": "حذف {name}",
+      "new": {
+        "title": "مساحة برمجة جديدة",
+        "description": "تشغيل بيئة تطوير معزولة في المتصفح على فرع من المستودع الموحّد (monorepo). يمكن إيقافها مؤقتًا واستئنافها لاحقًا.",
+        "randomName": "اقتراح اسم عشوائي",
+        "template": "القالب",
+        "noTemplates": "لا تتوفر قوالب",
+        "sourceBranch": "الفرع المصدر",
+        "newBranch": "فرع جديد (اختياري)",
+        "branchOff": "التفرّع من {branch}",
+        "branchHint": "يُترك فارغًا للعمل مباشرةً على <code>{branch}</code>.",
+        "create": "إنشاء مساحة البرمجة"
+      }
     }
   },
   "settings": {
