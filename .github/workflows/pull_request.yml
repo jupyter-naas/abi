@@ -135,11 +135,18 @@ jobs:
       # its measured capacity.
       - name: Install Chromium
         run: uv run playwright install --with-deps chromium
-      - name: The generated files are those of the layout specs
+      # LibreOffice Impress renders the exported PPTX for the parity gate (#2208):
+      # the stress gallery's PPTX against its HTML, blocking.
+      - name: Install LibreOffice Impress
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress
+      - name: The generated files are those of the layout specs (and the PPTX master)
         run: uv run python -m naas_abi.apps.nexus.slides.generate --check
-      - name: The deck contract, the layouts, the stress gallery and the presentation ontology
+      - name: The deck contract, the layouts, the stress gallery, the exports and their parity gate, and the presentation ontology
         env:
           SLIDES_REQUIRE_CHROMIUM: "1"
+          SLIDES_REQUIRE_OFFICE: "1"
         run: |
           uv run pytest -q -c /dev/null --rootdir libs/naas-abi --import-mode=importlib \
             libs/naas-abi/naas_abi/apps/nexus/slides \

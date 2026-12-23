@@ -13,7 +13,8 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 |---|---|
 | `decks.py` | `DeckKey` / `LegacyDeckKey`, `SlidesDecks`: list, find, create, commit, `read_document` / `write_document` (`deck.json`), history, diff, publish; legacy decks read-only |
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
-| `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets` |
+| `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets`, `read_drive_file`; `authorize` and `storage_path` (the Files rules) |
+| `exports.py` | A deck's exports (#2208): `WorkspaceDeckExports` (`export`, `store`, `manifest`, `pictures`), the versions (`DeckState`, `bump`), `SealedOfficeRenderer` (the parity gate's LibreOffice, sealed as the Files previews) |
 | `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
 | `deck_check.py` | The deck contract on a save (#2205): `require_valid_deck` (levels 1 to 3 on the template's theme and layouts; 422 with the report, 503 without Chromium), `check_deck`, `deck_contract`, the capacities store (`storage/slides/capacities/`), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
 | `theme.py` | A workspace's deck theme (#2203): `workspace_theme`, `resolve_workspace_theme`, from its organization's branding with the workspace's overrides; `GET /api/slides/theme?workspace_id=`. See the shared package's AGENTS.md (Theme) |
@@ -47,6 +48,30 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   tools commit to git only. Documents and Sheets keep their own runtime
   (`coding_environments.label` / `sidecar_base` / `sidecar_secret`, migration 0039, are
   theirs now; rows labelled `slides/...` are no longer read).
+
+## Exports (#2208)
+
+- **Made on the server** by `slides.export.DeckExporter` from `deck.json` and the deck's template on
+  the workspace's theme: HTML, native PPTX (with its parity report), PDF
+  ([docs/adr/20261223_nexus_slides_exports.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_exports.md)).
+  The deck's pictures are read from its drive folder and the organization's logos from its drive
+  first (`WorkspaceDeckExports.pictures`); the render fetches nothing.
+- **Kept** in the workspace drive by the Files rules, as the caller: `operations/slides/<deck>/`
+  holds the latest version's `<deck>.<ext>` (and `<deck>.pptx.parity.json`), `exports.json` (the
+  manifest) and `versions/<semver>/` (the previous versions'). A version is a state of the deck,
+  shared by its formats: 1.0.0 first; the same deck keeps it; major when the slides' sequence
+  changed, minor when a layout or the theme did, patch otherwise. A new version moves the root's
+  files to `versions/<previous>/` first.
+- **Routes**: `POST /projects/{slug}/export?workspace_id=&format=html|pptx|pdf` (`ExportProject`,
+  a write) answers `{"status": "ready", "export": {path, version, size, sha256, parity, ...}}`;
+  a deck of more than `LONG_DECK_SLIDES` (20) slides answers 202 with a `job_id`, the export run in
+  this process as an asyncio task, polled at `GET /projects/{slug}/export/jobs/{job_id}`. Both
+  run under `BoundedWork("slides exports")` (2 at once, 20 a minute per caller). `GET
+  /projects/{slug}/exports` is `exports.json`; `GET /projects/{slug}/exports/{file}` downloads one.
+  Without Chromium 503; a deck without `deck.json` 409 (the editor downloads its HTML as it is).
+- **#2206's port** (`slides/export_port.py`, `export(deck_ref, format) -> stored path`) is
+  `WorkspaceDeckExports(user, workspace_id, files=..., exporter=...).export(slug, format,
+  deck=..., theme=..., layout_dirs=...)` once the deck is read (`_export_source` in the routes).
 
 ## Templates (#2204)
 
@@ -90,5 +115,6 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/slides \
 disk: the repository made on the first deck and closed to another workspace, history,
 diff and version per deck, legacy decks read-only, no Coder runtime, no source control
 call in the routes. `decks_test.py`: `deck.json` as an opaque document, publish, legacy.
-`drive_assets_test.py`: the drive folder and the Files rules. `deck_check_test.py`: a save
+`drive_assets_test.py`: the drive folder and the Files rules. `exports_test.py`: exports under
+`operations/slides/<deck>/` through the drive port, the versions, a reader refused. `deck_check_test.py`: a save
 refused with the report (schema, render), 503 without Chromium, `optional`.
