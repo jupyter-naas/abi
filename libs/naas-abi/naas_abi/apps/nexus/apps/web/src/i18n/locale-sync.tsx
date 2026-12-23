@@ -20,14 +20,17 @@ export function LocaleSync() {
   const router = useRouter();
   // During a view ("View as") the page shows the person, in the viewer's language.
   const accountLanguage = useAuthStore((s) => (s.view ? s.viewer : s.user)?.language);
+  // The person kept in this browser comes back before the server's answer, with the language they
+  // had then: only a session read by this page (it brings the token) says the account's language.
+  const isSessionRead = useAuthStore((s) => s.csrfToken !== null);
 
   // The account's choice wins over what this browser held (another person, another device's pick).
   // Unknown (`undefined`: not read yet) changes nothing; a pseudo-language is a browser's own.
   useEffect(() => {
-    if (accountLanguage === undefined) return;
+    if (!isSessionRead || accountLanguage === undefined) return;
     if (isPseudoLocale(readLanguageChoice())) return;
     if (writeLanguageChoice(isLanguageCode(accountLanguage) ? accountLanguage : null)) router.refresh();
-  }, [accountLanguage, router]);
+  }, [isSessionRead, accountLanguage, router]);
 
   return null;
 }
