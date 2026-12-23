@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,6 +31,7 @@ from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
     ProjectAuthor,
     ProjectChange,
     ProjectCommit,
+    ProjectConflictError,
     ProjectEntry,
     ProjectError,
     ProjectExistsError,
@@ -83,17 +83,6 @@ class DeckConflictError(DeckError):
         )
         self.base = base
         self.current = current
-
-
-# One writer at a time per deck branch in this process: the head is compared and the
-# commit made under it, so two writes from the same base cannot both land.
-_WRITE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
-_WRITE_LOCKS_GUARD = threading.Lock()
-
-
-def _write_lock(repo_id: str | None, branch: str) -> threading.Lock:
-    with _WRITE_LOCKS_GUARD:
-        return _WRITE_LOCKS.setdefault((repo_id or "", branch), threading.Lock())
 
 
 def document_bytes(document: dict[str, Any]) -> bytes:
@@ -309,13 +298,12 @@ class SlidesDecks:
         base: str | None = None,
     ) -> str:
         """One commit on the deck's branch. With ``base``, only when the deck's head is
-        still ``base`` (the version the caller read): else ``DeckConflictError``."""
+        still ``base`` (the version the caller read): else ``DeckConflictError``.
+
+        The comparison is source control's, atomic with the commit (a conditional
+        commit), so it holds across API processes and replicas: no lock here."""
         repository = self._writable(deck)
-        with _write_lock(deck.repo_id, deck.branch):
-            if base is not None:
-                current = repository.head(deck.key)
-                if current != base:
-                    raise DeckConflictError(deck.slug, base, current)
+        try:
             sha = repository.commit(
                 deck.key,
                 writes=writes,
@@ -323,7 +311,10 @@ class SlidesDecks:
                 meta=meta,
                 message=message,
                 author=author,
+                base=base,
             )
+        except ProjectConflictError as exc:
+            raise DeckConflictError(deck.slug, exc.base, exc.current) from exc
         deck.head = sha
         if meta is not None:
             deck.meta = dict(meta)

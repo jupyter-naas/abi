@@ -33,6 +33,16 @@ class ProjectExistsError(ProjectError):
     pass
 
 
+class ProjectConflictError(ProjectError):
+    """A commit on ``base`` refused: the project's branch moved on. ``current`` is
+    its head now (None when the branch is gone); nothing was committed."""
+
+    def __init__(self, base: str, current: str | None) -> None:
+        super().__init__(f"The project moved on from {base[:12]} (now {str(current or '')[:12]}).")
+        self.base = base
+        self.current = current
+
+
 class ProjectKey(Protocol):
     """Where one project lives in its repository."""
 
@@ -123,8 +133,14 @@ class ProjectRepositoryPort(ABC, Generic[K]):
         meta: dict[str, Any] | None,
         message: str,
         author: ProjectAuthor,
+        base: str | None = None,
     ) -> str:
-        """One commit on the project branch; returns its sha."""
+        """One commit on the project branch; returns its sha.
+
+        With ``base`` (the head the writer read), the commit is conditional: it
+        lands only if the branch is still at ``base``, compared and committed
+        atomically by source control, so it holds across processes and API
+        replicas. Otherwise ``ProjectConflictError`` and nothing is committed."""
 
     @abstractmethod
     def history(self, key: K, limit: int = 20) -> list[ProjectCommit]: ...

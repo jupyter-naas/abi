@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
     ProjectAuthor,
     ProjectChange,
     ProjectCommit,
+    ProjectConflictError,
     ProjectEntry,
     ProjectError,
     ProjectExistsError,
@@ -26,6 +27,7 @@ from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     FileWrite,
+    HeadMovedError,
     RepoNotFoundError,
     SourceControlError,
 )
@@ -185,6 +187,7 @@ class GitProjectRepository(ProjectFilesPort[K]):
         meta: dict[str, Any] | None,
         message: str,
         author: ProjectAuthor,
+        base: str | None = None,
     ) -> str:
         changes = [FileWrite(path=f"{key.root}/{p}", content=d) for p, d in writes.items()]
         changes += [FileWrite(path=f"{key.root}/{p}", content="", delete=True) for p in deletes]
@@ -195,14 +198,19 @@ class GitProjectRepository(ProjectFilesPort[K]):
                     content=json.dumps(meta, indent=2, ensure_ascii=False) + "\n",
                 )
             )
-        commit = self.sc.upsert_files(
-            repo_id=self.repo_id,
-            files=changes,
-            message=message,
-            branch=key.branch,
-            author_name=author.name or None,
-            author_email=author.email or None,
-        )
+        conditional = {} if base is None else {"expected_head": base}
+        try:
+            commit = self.sc.upsert_files(
+                repo_id=self.repo_id,
+                files=changes,
+                message=message,
+                branch=key.branch,
+                author_name=author.name or None,
+                author_email=author.email or None,
+                **conditional,
+            )
+        except HeadMovedError as exc:
+            raise ProjectConflictError(base or "", exc.head) from exc
         return commit.sha
 
     def history(self, key: K, limit: int = 20) -> list[ProjectCommit]:

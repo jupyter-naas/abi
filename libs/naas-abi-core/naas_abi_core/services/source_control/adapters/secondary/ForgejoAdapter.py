@@ -33,6 +33,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -551,10 +552,22 @@ class ForgejoAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         writes = [item for item in files if item.path]
         if not writes:
             raise ValidationError("upsert_files requires at least one path")
+        if expected_head is not None:
+            with _branch_write_lock(repo_id, branch):
+                return self._upsert_files_on(
+                    repo_id=repo_id,
+                    files=writes,
+                    message=message,
+                    branch=branch,
+                    author_name=author_name,
+                    author_email=author_email,
+                    expected_head=expected_head,
+                )
         if len(writes) == 1 and not writes[0].delete:
             return self.upsert_file(
                 repo_id=repo_id,
@@ -595,58 +608,8 @@ class ForgejoAdapter(ISourceControlAdapter):
         author_name: str | None = None,
         author_email: str | None = None,
     ) -> Commit:
-        ops: list[dict[str, Any]] = []
-        at_branch = f"?ref={quote(branch, safe='')}"
-        for item in files:
-            clean_path = item.path.lstrip("/")
-            if not clean_path:
-                continue  # an empty path is no write
-            file_url = self._contents(repo_id, clean_path)
-            if item.delete:
-                # Forgejo needs the blob sha to delete; a missing file is a no-op.
-                try:
-                    existing = self._request("GET", f"{file_url}{at_branch}")
-                except RepoNotFoundError:
-                    continue
-                if isinstance(existing, dict) and existing.get("sha"):
-                    ops.append(
-                        {
-                            "path": clean_path,
-                            "operation": "delete",
-                            "sha": existing["sha"],
-                        }
-                    )
-                continue
-            raw = (
-                item.content
-                if isinstance(item.content, bytes)
-                else item.content.encode("utf-8")
-            )
-            op: dict[str, Any] = {
-                "path": clean_path,
-                "content": base64.b64encode(raw).decode("ascii"),
-                "operation": "create",
-            }
-            try:
-                existing = self._request("GET", f"{file_url}{at_branch}")
-                if isinstance(existing, dict) and existing.get("sha"):
-                    op["operation"] = "update"
-                    op["sha"] = existing["sha"]
-            except RepoNotFoundError:
-                pass
-            ops.append(op)
-        if not ops:
-            raise ValidationError("upsert_files: nothing to change")
-
-        payload: dict[str, Any] = {
-            "files": ops,
-            "message": message,
-            "branch": branch,
-        }
-        if author_name and author_email:
-            payload["author"] = {"name": author_name, "email": author_email}
-            payload["committer"] = {"name": author_name, "email": author_email}
-
+        ops = self._change_ops(repo_id, files, ref=branch)
+        payload = self._change_payload(ops, message, branch, author_name, author_email)
         try:
             result = self._request(
                 "POST", self._repo(repo_id, "/contents"), json=payload
@@ -686,7 +649,64 @@ class ForgejoAdapter(ISourceControlAdapter):
             if last is None:  # deletes only: the DELETE route returns no commit
                 return Commit(sha="", message=message, author=author_name or "")
             return last
+        return self._changed(result, message, author_name)
 
+    def _change_ops(
+        self, repo_id: str, files: Sequence[FileWrite], *, ref: str
+    ) -> list[dict[str, Any]]:
+        """The change-files operations of ``files``, each with the blob sha the
+        file has at ``ref`` (Forgejo refuses the commit when it differs): an
+        update, or a create for a file ``ref`` lacks; a delete of a file it lacks
+        is no operation."""
+        ops: list[dict[str, Any]] = []
+        at_ref = f"?ref={quote(ref, safe='')}"
+        for item in files:
+            clean_path = item.path.lstrip("/")
+            if not clean_path:
+                continue  # an empty path is no write
+            try:
+                existing = self._request(
+                    "GET", f"{self._contents(repo_id, clean_path)}{at_ref}"
+                )
+            except RepoNotFoundError:
+                existing = None
+            sha = existing.get("sha") if isinstance(existing, dict) else None
+            if item.delete:
+                if sha:
+                    ops.append({"path": clean_path, "operation": "delete", "sha": sha})
+                continue
+            raw = (
+                item.content
+                if isinstance(item.content, bytes)
+                else item.content.encode("utf-8")
+            )
+            op: dict[str, Any] = {
+                "path": clean_path,
+                "content": base64.b64encode(raw).decode("ascii"),
+                "operation": "update" if sha else "create",
+            }
+            if sha:
+                op["sha"] = sha
+            ops.append(op)
+        if not ops:
+            raise ValidationError("upsert_files: nothing to change")
+        return ops
+
+    @staticmethod
+    def _change_payload(
+        ops: list[dict[str, Any]],
+        message: str,
+        branch: str,
+        author_name: str | None,
+        author_email: str | None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"files": ops, "message": message, "branch": branch}
+        if author_name and author_email:
+            payload["author"] = {"name": author_name, "email": author_email}
+            payload["committer"] = {"name": author_name, "email": author_email}
+        return payload
+
+    def _changed(self, result: Any, message: str, author_name: str | None) -> Commit:
         commit_blob = result.get("commit") if isinstance(result, dict) else None
         if isinstance(commit_blob, dict):
             return self._to_commit(commit_blob)
@@ -696,6 +716,59 @@ class ForgejoAdapter(ISourceControlAdapter):
             author=author_name or "",
             date=None,
         )
+
+    def _branch_head(self, repo_id: str, branch: str) -> str | None:
+        try:
+            found = self._request("GET", self._repo(repo_id, f"/branches/{_segs(branch)}"))
+        except BranchNotFoundError:
+            return None
+        if not isinstance(found, dict):
+            return None
+        return self._to_branch(found).commit_sha or None
+
+    def _upsert_files_on(
+        self,
+        *,
+        repo_id: str,
+        files: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None,
+        author_email: str | None,
+        expected_head: str,
+    ) -> Commit:
+        """A commit of ``files`` on ``branch`` only if the branch is at
+        ``expected_head`` and the files are as they were there.
+
+        Forgejo has no ref compare-and-swap. The head is checked first (under
+        the branch lock, so writers through this process are strict); then every
+        operation carries the file's blob as it was at ``expected_head`` (a
+        create for a file it lacked), which Forgejo checks in the commit it
+        pushes. A writer elsewhere that changed one of these files in between
+        makes Forgejo refuse; it is then answered as ``HeadMovedError``. One
+        attempt, no retry on the newer head, and no per-file fallback."""
+        head = self._branch_head(repo_id, branch)
+        if head is None:
+            raise BranchNotFoundError(f"{repo_id}@{branch}")
+        if head != expected_head:
+            raise HeadMovedError(f"{branch} is at {head}, not {expected_head}", head=head)
+        ops = self._change_ops(repo_id, files, ref=expected_head)
+        payload = self._change_payload(ops, message, branch, author_name, author_email)
+        try:
+            result = self._request("POST", self._repo(repo_id, "/contents"), json=payload)
+        except SourceControlError as exc:
+            head = self._branch_head(repo_id, branch)
+            if head != expected_head:
+                raise HeadMovedError(
+                    f"{branch} moved on from {expected_head} (now {head})", head=head
+                ) from exc
+            if getattr(exc, "status", None) in (404, 405):
+                raise NotImplementedError(
+                    "Conditional writes need Forgejo's change-files API "
+                    "(POST /repos/{owner}/{repo}/contents)"
+                ) from exc
+            raise
+        return self._changed(result, message, author_name)
 
     def list_commits(
         self, *, repo_id: str, ref: str | None = None, limit: int = 20

@@ -103,6 +103,17 @@ class EmailDeliveryFailed(ServiceError):
     message is the cause (the provider's answer, never a credential)."""
 
 
+class HeadMoved(ServiceError):
+    """A conditional source control write (``expected_head``) was refused: the
+    branch moved on and nothing was committed. ``head`` is where it is now (None
+    when the branch is gone)."""
+
+    @property
+    def head(self) -> str | None:
+        detail = getattr(self.response, "error_detail", None)
+        return detail.head if detail is not None and detail.HasField("head") else None
+
+
 class Unimplemented(ServiceError, NotImplementedError):
     """The provider's users are managed in the provider (``provisioning: none``)."""
 
@@ -129,6 +140,7 @@ ERRORS = {
     "UNAVAILABLE": ProviderUnavailable,
     "PROVISIONING_FAILED": ProvisioningFailed,
     "UNIMPLEMENTED": Unimplemented,
+    "HEAD_MOVED": HeadMoved,
     "EMAIL_DELIVERY_FAILED": EmailDeliveryFailed,
 }
 

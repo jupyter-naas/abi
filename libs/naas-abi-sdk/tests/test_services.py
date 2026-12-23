@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from naas_abi_proto.common.v1 import common_pb2 as common
 from naas_abi_proto.dataset.v1 import dataset_pb2 as dataset
 from naas_abi_proto.document.v1 import document_pb2 as documents
 from naas_abi_proto.document.values import encode_data
@@ -18,7 +19,7 @@ from naas_abi_sdk.services import (
     ObjectStorageService,
     SourceControlService,
 )
-from naas_abi_sdk.services.errors import ObjectNotFound, VersionConflict
+from naas_abi_sdk.services.errors import HeadMoved, ObjectNotFound, VersionConflict
 from naas_abi_sdk.services.models import ColumnSpec, DatasetInfo, DatasetSpec, FileWrite
 from naas_abi_sdk.transport import RPCError
 
@@ -469,3 +470,27 @@ def test_an_email_delivery_failure_keeps_its_cause():
     )
     assert isinstance(error, EmailDeliveryFailed)
     assert "ErrorInvalidUser" in str(error)
+
+
+def test_source_control_conditional_write_answers_the_moved_head():
+    refused = source.UpsertFilesResponse(
+        error=common.CallError(code="HEAD_MOVED", message="main moved on"),
+        error_detail=source.UpsertFilesErrorDetail(head="c" * 40),
+    )
+    client = AsyncMock()
+    client.upsert_files.side_effect = RPCError(
+        "HEAD_MOVED", "main moved on", response=refused
+    )
+    service = SourceControlService(client)
+    with pytest.raises(HeadMoved) as moved:
+        asyncio.run(
+            service.upsert_files(
+                repo_id="repo",
+                files=[FileWrite("deck.json", "{}")],
+                message="save",
+                branch="main",
+                expected_head="b" * 40,
+            )
+        )
+    assert moved.value.head == "c" * 40
+    assert client.upsert_files.call_args.args[0].expected_head == "b" * 40
