@@ -1008,7 +1008,7 @@ export default function SlidesEditorPage() {
                   ) : (
                     <>
                       <p className="font-medium">{te('codeRejected')}</p>
-                      <ul className="mt-1 list-disc pl-4">
+                      <ul className="mt-1 list-disc ps-4">
                         {report?.violations.map((v, i) => <li key={i}>{v.message}</li>)}
                       </ul>
                     </>
