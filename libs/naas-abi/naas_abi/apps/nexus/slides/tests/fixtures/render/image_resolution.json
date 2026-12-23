@@ -1,0 +1,46 @@
+{
+  "about": "A 320 × 180 px picture cropped into a 580 × 544 px box.",
+  "assets": {
+    "operations/slides/q3/assets/team.png": [
+      320,
+      180
+    ]
+  },
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "text-picture",
+        "slots": {
+          "title": "The team",
+          "body": "Twelve people, three offices.",
+          "picture": {
+            "src": "operations/slides/q3/assets/team.png",
+            "alt": "The team at the offsite"
+          }
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "image-resolution",
+      "message": "slide s2, slot picture: the picture is 320 × 180 px for a box of 580 × 544 px; use one of at least 968 × 544 px",
+      "slide": "s2",
+      "slot": "picture",
+      "item": null,
+      "limit": 1,
+      "actual": 0.33
+    }
+  ]
+}

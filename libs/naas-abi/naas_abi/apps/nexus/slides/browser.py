@@ -1,10 +1,24 @@
-"""Headless Chromium for the slides: capacity measurement, the stress gallery and,
-later, the render check (#2205).
+"""Headless Chromium for the slides: capacity measurement, the stress gallery and the
+render check (#2205).
 
 Playwright drives it. The browser is ``SLIDES_CHROMIUM`` when set, else an installed
 Chrome or Chromium, else Playwright's own (``playwright install chromium``). Without
 either, ``BrowserUnavailable`` is raised: the tests skip, unless
 ``SLIDES_REQUIRE_CHROMIUM`` is set, as in CI.
+
+Every page is **sealed**, since a deck is written by people and agents:
+
+- the browser runs with Chromium's sandbox (``SLIDES_CHROMIUM_SANDBOX``; on by default,
+  off only when the process runs as root, where Chromium cannot sandbox), none of the
+  process's environment but what it needs to run (``browser_env``), and a proxy that
+  answers nothing, so no request reaches a network even past the routing;
+- its context runs no script of the page (``java_script_enabled=False``: Playwright's
+  own evaluation still works), no service worker, no download;
+- every request is aborted but the document itself (``DECK_URL``, a name that never
+  resolves) and ``data:`` URIs (a navigation away, a meta refresh or a frame, is
+  answered with No Content, so the page stays put), and the document is served with
+  ``SEALED_POLICY`` (Content-Security-Policy): no fetch, frame, font, stylesheet or
+  picture from anywhere but the document.
 
 ``OVERFLOW_JS`` is the one overflow rule: a box marked ``data-fit`` (a slot's box, an
 agenda row) overflows by how far anything it holds reaches past its edges, in px,
@@ -16,12 +30,54 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 CHROMIUM_ENV = "SLIDES_CHROMIUM"
 REQUIRE_ENV = "SLIDES_REQUIRE_CHROMIUM"
+SANDBOX_ENV = "SLIDES_CHROMIUM_SANDBOX"
 _CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+
+# The document's own address: ``.invalid`` never resolves (RFC 6761), and the route
+# answers it with the deck. Its origin is neither ``file://`` nor the server's.
+DECK_URL = "https://slides.invalid/deck.html"
+# What the document may load: its own inline styles, and pictures and fonts already
+# inside it. Nothing else, from anywhere.
+SEALED_POLICY = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; "
+    "script-src 'none'; connect-src 'none'; frame-src 'none'; worker-src 'none'; "
+    "object-src 'none'; form-action 'none'; base-uri 'none'"
+)
+# A proxy nothing listens on (the discard port), loopback included: a request that
+# would get past the routing reaches no server.
+DEAD_PROXY = {"server": "http://127.0.0.1:9", "bypass": "<-loopback>"}
+# The only variables of the process's environment the browser sees: what it needs to
+# run and find fonts, never a secret.
+ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "FONTCONFIG_FILE",
+    "FONTCONFIG_PATH",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_RUNTIME_DIR",
+    "PLAYWRIGHT_BROWSERS_PATH",
+)
+_ARGS = (
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-extensions",
+    "--disable-sync",
+    "--no-first-run",
+    "--no-pings",
+    "--dns-prefetch-disable",
+)
 
 
 class BrowserUnavailable(RuntimeError):
@@ -41,24 +97,126 @@ def chromium_executable() -> str | None:
     return None
 
 
+def browser_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment the browser runs with: ``ENV_KEYS`` only."""
+    env = os.environ if env is None else env
+    return {key: env[key] for key in ENV_KEYS if env.get(key)}
+
+
+def sandboxed(env: Mapping[str, str] | None = None) -> bool:
+    """Whether Chromium runs in its sandbox: ``SLIDES_CHROMIUM_SANDBOX`` (0 or 1) when
+    set, else unless the process is root, where Chromium refuses to sandbox."""
+    env = os.environ if env is None else env
+    value = env.get(SANDBOX_ENV, "").strip().lower()
+    if value:
+        return value not in ("0", "false", "no", "off")
+    geteuid = getattr(os, "geteuid", None)
+    return geteuid is None or geteuid() != 0
+
+
+def launch_options() -> dict[str, Any]:
+    """``playwright.chromium.launch`` keyword arguments of a sealed browser."""
+    return {
+        "executable_path": chromium_executable(),
+        "chromium_sandbox": sandboxed(),
+        "env": browser_env(),
+        "proxy": dict(DEAD_PROXY),
+        "args": list(_ARGS),
+    }
+
+
+NO_SANDBOX = (
+    "Chromium runs here, but not in its sandbox (this host does not let it create user"
+    " namespaces): use a Chrome or Chromium with its setuid sandbox (SLIDES_CHROMIUM),"
+    " allow unprivileged user namespaces, or run it without the sandbox"
+    f" ({SANDBOX_ENV}=0)"
+)
+
+
+def launch(playwright: Any) -> Any:
+    """A sealed headless Chromium, or ``BrowserUnavailable``. When it cannot start in
+    its sandbox, it is never started without: the error says so."""
+    options = launch_options()
+    try:
+        return playwright.chromium.launch(**options)
+    except Exception as error:  # no browser installed, no sandbox…
+        reason = str(error).splitlines()[0]
+        if options["chromium_sandbox"]:
+            try:
+                playwright.chromium.launch(
+                    **{**options, "chromium_sandbox": False}
+                ).close()
+            except Exception:  # noqa: BLE001,S110 - it does not start at all
+                pass
+            else:
+                raise BrowserUnavailable(NO_SANDBOX) from error
+        raise BrowserUnavailable(reason) from error
+
+
+def sealed_context(
+    browser: Any,
+    width: int = 1280,
+    height: int = 720,
+    scale: float = 1,
+    *,
+    document: str | None = None,
+) -> Any:
+    """A context of ``browser`` that runs no script, registers no service worker and
+    reaches nothing: every request is aborted, but ``DECK_URL``, answered with
+    ``document`` under ``SEALED_POLICY``."""
+    context = browser.new_context(
+        viewport={"width": width, "height": height},
+        device_scale_factor=scale,
+        java_script_enabled=False,
+        service_workers="block",
+        accept_downloads=False,
+    )
+    body = (document or "").encode("utf-8")
+
+    def serve(route: Any) -> None:
+        if document is not None and route.request.url == DECK_URL:
+            route.fulfill(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                headers={
+                    "Content-Security-Policy": SEALED_POLICY,
+                    "Referrer-Policy": "no-referrer",
+                },
+                body=body,
+            )
+        elif route.request.is_navigation_request():
+            # A navigation away (a meta refresh, a frame) is answered here with No
+            # Content: the page stays where it is, and nothing left the browser.
+            route.fulfill(status=204, body=b"")
+        else:
+            route.abort("blockedbyclient")
+
+    context.route("**/*", serve)
+    return context
+
+
+def open_document(context: Any, timeout_ms: float = 30_000) -> Any:
+    """A page of ``context`` showing its document (``sealed_context(document=…)``),
+    its fonts loaded."""
+    page = context.new_page()
+    page.goto(DECK_URL, wait_until="load", timeout=timeout_ms)
+    page.evaluate("() => document.fonts.ready.then(() => true)")
+    return page
+
+
 @contextlib.contextmanager
 def chromium_page(
     width: int = 1280, height: int = 720, scale: float = 1
 ) -> Iterator[Any]:
-    """A page of a headless Chromium, closed on exit."""
+    """A sealed page of a headless Chromium, closed on exit (``load`` shows HTML)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise BrowserUnavailable(f"playwright is not installed: {error}") from error
     with sync_playwright() as playwright:
+        browser = launch(playwright)
         try:
-            browser = playwright.chromium.launch(executable_path=chromium_executable())
-        except Exception as error:  # no browser installed, no sandbox…
-            raise BrowserUnavailable(str(error).splitlines()[0]) from error
-        try:
-            yield browser.new_page(
-                viewport={"width": width, "height": height}, device_scale_factor=scale
-            )
+            yield sealed_context(browser, width, height, scale).new_page()
         finally:
             browser.close()
 

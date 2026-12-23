@@ -15,6 +15,7 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
 | `factory.py` | `slides_decks` (the workspace's repository, then the platform's legacy decks), `open_decks` (from a request, the repository made on the first deck) |
 | `drive_assets.py` | A deck's images in the workspace drive: `save_deck_asset`, `read_deck_asset`, `list_deck_assets` |
 | `templates.py` | Base templates: `abi/default` and those of `slides_template_sources`, the default and hidden ones (settings), the starter deck and its files |
+| `deck_check.py` | The deck contract on a save (#2205): `require_valid_deck` (levels 1 to 3 on the template's theme and layouts; 422 with the report, 503 without Chromium), `check_deck`, `deck_contract`, the capacities store (`storage/slides/capacities/`), `start_render_pool` / `stop_render_pool` (API start and shutdown) |
 | `theme.py` | A workspace's deck theme (#2203): `workspace_theme`, `resolve_workspace_theme`, from its organization's branding with the workspace's overrides; `GET /api/slides/theme?workspace_id=`. See the shared package's AGENTS.md (Theme) |
 | `adapters/primary/slides__primary_adapter__FastAPI.py` | The routes (`/api/slides/...`) and the HTML slide mutations |
 
@@ -62,6 +63,19 @@ and the agent's operation tools, the editor and the exports are #2202, #2206, #2
   #2206. `project.json` keeps `template_id` and `theme`.
 - `POST /projects/{slug}/apply-template` sets the deck's theme in `deck.json` and renders
   `deck.html` again, in one commit; a deck without `deck.json` answers 409, a legacy one 409.
+  It checks the deck on its new theme first (`deck_check.require_valid_deck`, #2205): a deck
+  that does not fit is refused with the report (422), nothing is committed.
+
+## Render check (#2205)
+
+Every route that writes `deck.json` checks it first: schema, structure and render
+(`apps/nexus/slides`, [docs/adr/20261223_nexus_slides_render_check.md](../../../../../../../../../../docs/adr/20261223_nexus_slides_render_check.md)).
+Today that is `apply-template`; #2206 routes every write through `require_valid_deck`
+(with `base=` the saved document, so only the changed slides are measured). Without
+Chromium a save answers 503; `slides_render_check: optional` (`SLIDES_RENDER_CHECK`) is for
+development only. The Chromium pool starts with the API (`main._startup`) and closes at
+shutdown. Tests set `app.state.slides_browser` (`slides.testing.CleanBrowser`,
+`MissingBrowser`); `conftest.py` measures every slide clean by default.
 - The HTML seeds, their catalog and their image folders are gone (#2204); a deck made from
   one keeps its `deck.html`.
 
@@ -76,4 +90,5 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/slides \
 disk: the repository made on the first deck and closed to another workspace, history,
 diff and version per deck, legacy decks read-only, no Coder runtime, no source control
 call in the routes. `decks_test.py`: `deck.json` as an opaque document, publish, legacy.
-`drive_assets_test.py`: the drive folder and the Files rules.
+`drive_assets_test.py`: the drive folder and the Files rules. `deck_check_test.py`: a save
+refused with the report (schema, render), 503 without Chromium, `optional`.

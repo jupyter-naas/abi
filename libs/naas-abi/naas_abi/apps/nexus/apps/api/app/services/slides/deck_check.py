@@ -1,0 +1,173 @@
+"""The deck contract on a save (#2205): schema, structure and render, on the deck's
+theme, before ``deck.json`` is committed.
+
+    await require_valid_deck(request, document, template)            # 422 with the report
+    await require_valid_deck(request, document, template, base=saved)  # changed slides only
+
+- **Capacities** (levels 1 and 2) are the theme's: committed for a built-in theme or one
+  with the same fonts and sizes, else measured once and kept in
+  ``storage/slides/capacities/`` (``slides.theme_capacities``), keyed by what they
+  depend on, so a branding change of fonts or sizes measures again by itself.
+- **The render** (level 3) is measured in the process's warm Chromium pool
+  (``default_pool``), started with the API and closed at shutdown.
+- **Without Chromium** the save is refused with a 503 that says so: a deck is never
+  saved unchecked. ``slides_render_check: optional`` (``SLIDES_RENDER_CHECK``), for
+  development only, checks levels 1 and 2 and logs the skip.
+
+The pictures are rendered as ``deck_files`` renders them (``sealed_assets``: drive
+images are empty tiles until the write path resolves them, #2206).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from naas_abi.apps.nexus.apps.api.app.core.config import settings
+from naas_abi.apps.nexus.apps.api.app.services.slides.templates import SlidesTemplate
+from naas_abi.apps.nexus.slides.browser import BrowserUnavailable
+from naas_abi.apps.nexus.slides.contract import DeckContract
+from naas_abi.apps.nexus.slides.port import SealedBrowserPort
+from naas_abi.apps.nexus.slides.render import layout_catalog
+from naas_abi.apps.nexus.slides.render_check import RenderCheck
+from naas_abi.apps.nexus.slides.report import Report
+from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR
+from naas_abi.apps.nexus.slides.theme import Theme, theme_fingerprint
+from naas_abi.apps.nexus.slides.theme_capacities import (
+    CapacityStorePort,
+    DirectoryCapacityStore,
+    capacities_for_theme,
+)
+
+logger = logging.getLogger(__name__)
+
+RENDER_UNAVAILABLE = (
+    "Slides checks the render of every save in headless Chromium, which this server "
+    "cannot run ({reason}). Install it (playwright install --with-deps chromium, or "
+    "set SLIDES_CHROMIUM to a Chrome or Chromium); for development only, "
+    "SLIDES_RENDER_CHECK=optional saves after the schema and structure checks."
+)
+REFUSED = "The deck was not saved: {count} problem(s) to fix."
+
+_STORE: CapacityStorePort | None = None
+_CONTRACTS: dict[tuple[str, tuple[str, ...]], DeckContract] = {}
+_LOCK = threading.Lock()
+
+
+def capacity_store() -> CapacityStorePort:
+    global _STORE
+    with _LOCK:
+        if _STORE is None:
+            _STORE = DirectoryCapacityStore(Path.cwd() / "storage" / "slides" / "capacities")
+        return _STORE
+
+
+def default_browser() -> SealedBrowserPort:
+    from naas_abi.apps.nexus.slides.adapters.secondary.chromium_pool import default_pool
+
+    return default_pool()
+
+
+def slides_browser(request: Request | None = None) -> SealedBrowserPort:
+    """The sealed browser of the render check: the app's (``app.state.slides_browser``),
+    else the process's pool."""
+    found = getattr(request.app.state, "slides_browser", None) if request else None
+    return found if found is not None else default_browser()
+
+
+def layout_dirs(template: SlidesTemplate) -> tuple[Path, ...]:
+    """The layouts a deck on ``template`` renders with: its own first."""
+    own = (template.layouts_dir,) if template.layouts_dir else ()
+    return (*own, LAYOUTS_DIR)
+
+
+def deck_contract(theme: Theme, dirs: tuple[Path, ...], browser: SealedBrowserPort) -> DeckContract:
+    """Levels 1 to 3 on ``theme`` and the layouts of ``dirs`` (one per theme and
+    layouts, kept: its shapes are parsed once)."""
+    key = (theme_fingerprint(theme), tuple(str(d) for d in dirs))
+    with _LOCK:
+        found = _CONTRACTS.get(key)
+    if found is not None and found.renderer is not None and found.renderer.browser is browser:
+        return found
+    capacities = capacities_for_theme(
+        theme, layout_dirs=dirs, store=capacity_store(), browser=browser
+    )
+    contract = DeckContract(
+        layout_catalog(dirs),
+        capacities,
+        renderer=RenderCheck(theme, browser=browser, layout_dirs=dirs),
+    )
+    with _LOCK:
+        if len(_CONTRACTS) > 64:
+            _CONTRACTS.clear()
+        _CONTRACTS[key] = contract
+    return contract
+
+
+def check_deck(
+    document: Mapping[str, Any],
+    template: SlidesTemplate,
+    *,
+    browser: SealedBrowserPort,
+    base: Mapping[str, Any] | None = None,
+) -> Report:
+    """Levels 1 to 3 of ``document`` on the template's theme and layouts. Raises
+    ``BrowserUnavailable`` when the render cannot be measured and the check is
+    required."""
+    dirs = layout_dirs(template)
+    contract = deck_contract(template.theme, dirs, browser)
+    try:
+        return contract.validate(document, base=base)
+    except BrowserUnavailable as error:
+        if settings.slides_render_check != "optional":
+            raise
+        logger.warning("Slides render check skipped (slides_render_check: optional): %s", error)
+        return DeckContract(contract.catalog, contract.capacities).validate(document)
+
+
+async def require_valid_deck(
+    request: Request,
+    document: Mapping[str, Any],
+    template: SlidesTemplate,
+    *,
+    base: Mapping[str, Any] | None = None,
+) -> None:
+    """Raise 422 with the report when ``document`` fails the contract, 503 when its
+    render cannot be checked."""
+    try:
+        report = await run_in_threadpool(
+            check_deck, document, template, browser=slides_browser(request), base=base
+        )
+    except BrowserUnavailable as error:
+        raise HTTPException(
+            status_code=503, detail=RENDER_UNAVAILABLE.format(reason=error)
+        ) from error
+    if not report.ok:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": REFUSED.format(count=len(report.violations)),
+                "report": report.to_dict(),
+            },
+        )
+
+
+def start_render_pool() -> None:
+    """Warm the Chromium pool in the background (API start)."""
+    from naas_abi.apps.nexus.slides.adapters.secondary.chromium_pool import default_pool
+
+    try:
+        default_pool().start(wait=False)
+    except Exception as error:  # noqa: BLE001 - a save reports it, the API still starts
+        logger.warning("Slides render check: Chromium did not start: %s", error)
+
+
+def stop_render_pool() -> None:
+    from naas_abi.apps.nexus.slides.adapters.secondary.chromium_pool import default_pool
+
+    default_pool().close()

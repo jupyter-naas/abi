@@ -3841,7 +3841,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.24.0"
+version = "8.27.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3862,6 +3862,7 @@ dependencies = [
     { name = "ollama" },
     { name = "openai" },
     { name = "openpyxl" },
+    { name = "playwright" },
     { name = "psycopg2-binary" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -3902,6 +3903,7 @@ requires-dist = [
     { name = "ollama", specifier = ">=0.1.0" },
     { name = "openai", specifier = ">=1.10.0" },
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
+    { name = "playwright", specifier = ">=1.49,<2" },
     { name = "psycopg2-binary", specifier = ">=2.9.9" },
     { name = "pydantic", specifier = ">=2.5.0" },
     { name = "pydantic-settings", specifier = ">=2.1.0" },
@@ -4307,7 +4309,6 @@ dev = [
     { name = "coverage" },
     { name = "coverage-badge" },
     { name = "mypy" },
-    { name = "playwright" },
     { name = "pyrefly" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -4355,7 +4356,6 @@ dev = [
     { name = "coverage", specifier = ">=7.10.7" },
     { name = "coverage-badge", specifier = ">=1.1.2" },
     { name = "mypy", specifier = ">=1.15.0" },
-    { name = "playwright", specifier = ">=1.49" },
     { name = "pyrefly", specifier = ">=0.16.1" },
     { name = "pytest", specifier = ">=8.3.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1.1.0" },

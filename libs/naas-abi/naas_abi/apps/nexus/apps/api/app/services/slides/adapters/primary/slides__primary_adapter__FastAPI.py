@@ -39,6 +39,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
     readable_projects,
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets
+from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import require_valid_deck
 from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
     ASSETS,
     DECK_HTML,
@@ -736,7 +737,8 @@ async def apply_template(
 ) -> DeckResponse:
     """Put the deck on a template's theme: ``deck.json`` keeps its slides, and
     ``deck.html`` is rendered again. A deck made before ``deck.json`` has no theme to
-    change: 409."""
+    change: 409. The deck is checked on its new theme first (schema, structure,
+    render, #2205): 422 with the report when it does not fit it."""
     await authz.require(
         "ApplyProjectTemplate",
         user=current_user,
@@ -760,7 +762,9 @@ async def apply_template(
             status_code=409,
             detail="This deck was made before layouts: its template cannot change.",
         )
-    files = deck_files({**document, "theme": template.theme_id}, template)
+    themed = {**document, "theme": template.theme_id}
+    await require_valid_deck(request, themed, template)
+    files = deck_files(themed, template)
     sha = await _in_thread(
         decks.commit,
         deck,

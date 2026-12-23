@@ -1,0 +1,43 @@
+{
+  "about": "An element stylesheet that sets captions at 9 px (6.75 pt), under the theme's floor of 10 pt.",
+  "html": [
+    [
+      "</head>",
+      "<style>.slide .el-caption { font-size: 9px; }</style>\n</head>"
+    ]
+  ],
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "body": "Nine customers in ten renewed.",
+          "source": "Finance, October 2026"
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "font-floor",
+      "message": "slide s2, slot source: text is set at 6.75 pt, under the theme's floor of 10 pt; pick another layout",
+      "slide": "s2",
+      "slot": "source",
+      "item": null,
+      "limit": 10,
+      "actual": 6.75
+    }
+  ]
+}

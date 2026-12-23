@@ -1,4 +1,4 @@
-# onto2py-source-sha256: aac06d47e9331aaaa19bb0e9810a55607e149b19e259d712f97d024bd40ab53f
+# onto2py-source-sha256: 2063dad3eb2365ab57cc750ed7aca875bd994bdf157c8d3c730b753364446e03
 from __future__ import annotations
 
 import contextlib
@@ -633,6 +633,32 @@ class Slot(RDFEntity):
         ]
         | None
     ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class RenderMeasurement(RDFEntity):
+    """
+    Render Measurement
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/RenderMeasurement"
+    _name: ClassVar[str] = "Render Measurement"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
     label: Annotated[str, Field(description="Label of the resource.")] | None = None
     created: Annotated[
         datetime.datetime | None,
@@ -2872,11 +2898,226 @@ class TablePlaceholderSlot(Slot, RDFEntity):
     ] = os.environ.get("USER")
 
 
+class BoxMeasurement(RenderMeasurement, RDFEntity):
+    """
+    Box Measurement
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/BoxMeasurement"
+    _name: ClassVar[str] = "Box Measurement"
+    _property_uris: ClassVar[dict] = {
+        "clipped_px": "http://ontology.naas.ai/presentation/clippedPx",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "floor_pt": "http://ontology.naas.ai/presentation/floorPt",
+        "font_size_pt": "http://ontology.naas.ai/presentation/fontSizePt",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "overflow_px": "http://ontology.naas.ai/presentation/overflowPx",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    overflow_px: (
+        Annotated[
+            Any,
+            Field(
+                description="How far, in CSS px, the text of a box reaches past its top or its bottom edge, its scroll height against its client height included."
+            ),
+        ]
+        | None
+    ) = None
+    clipped_px: (
+        Annotated[
+            Any,
+            Field(
+                description="How far, in CSS px, the text of a box reaches past one of its sides, where the box cuts it off, its scroll width against its client width included."
+            ),
+        ]
+        | None
+    ) = None
+    font_size_pt: (
+        Annotated[
+            Any,
+            Field(
+                description="The smallest computed font size of the text a box holds, in points of the 1280x720 slide."
+            ),
+        ]
+        | None
+    ) = None
+    floor_pt: (
+        Annotated[
+            Any,
+            Field(
+                description="The smallest font size the deck's theme allows in a slot, in points."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class AreaMeasurement(RenderMeasurement, RDFEntity):
+    """
+    Area Measurement
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/AreaMeasurement"
+    _name: ClassVar[str] = "Area Measurement"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "outside_the_body_area_px": "http://ontology.naas.ai/presentation/outsidePx",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    outside_the_body_area_px: (
+        Annotated[
+            Any,
+            Field(
+                description="How far, in CSS px, the area of a slot reaches outside the body area of the slide: between the side margins, under the tab bar and above the footer row."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class OverlapMeasurement(RenderMeasurement, RDFEntity):
+    """
+    Overlap Measurement
+    """
+
+    _class_uri: ClassVar[str] = (
+        "http://ontology.naas.ai/presentation/OverlapMeasurement"
+    )
+    _name: ClassVar[str] = "Overlap Measurement"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "overlap_px": "http://ontology.naas.ai/presentation/overlapPx",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    overlap_px: (
+        Annotated[
+            Any,
+            Field(
+                description="How deep, in CSS px, two areas of a slide overlap: the smaller side of their intersection."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class PictureMeasurement(RenderMeasurement, RDFEntity):
+    """
+    Picture Measurement
+    """
+
+    _class_uri: ClassVar[str] = (
+        "http://ontology.naas.ai/presentation/PictureMeasurement"
+    )
+    _name: ClassVar[str] = "Picture Measurement"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "pixel_ratio": "http://ontology.naas.ai/presentation/pixelRatio",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    pixel_ratio: (
+        Annotated[
+            Any,
+            Field(
+                description="The pixels of a picture per CSS px it is shown at, along its more enlarged side."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class FooterMeasurement(RenderMeasurement, RDFEntity):
+    """
+    Footer Measurement
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/FooterMeasurement"
+    _name: ClassVar[str] = "Footer Measurement"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "footer_shown": "http://ontology.naas.ai/presentation/footerShown",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    footer_shown: (
+        Annotated[
+            bool,
+            Field(
+                description="Whether the footer of the slide's layout is shown on the slide."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
 # Rebuild models to resolve forward references
 SlotContent.model_rebuild()
 Layout.model_rebuild()
 Theme.model_rebuild()
 Slot.model_rebuild()
+RenderMeasurement.model_rebuild()
 Deck.model_rebuild()
 Slide.model_rebuild()
 TitleSlot.model_rebuild()
@@ -2892,3 +3133,8 @@ ItemsSlot.model_rebuild()
 TreeSlot.model_rebuild()
 ChoiceSlot.model_rebuild()
 TablePlaceholderSlot.model_rebuild()
+BoxMeasurement.model_rebuild()
+AreaMeasurement.model_rebuild()
+OverlapMeasurement.model_rebuild()
+PictureMeasurement.model_rebuild()
+FooterMeasurement.model_rebuild()

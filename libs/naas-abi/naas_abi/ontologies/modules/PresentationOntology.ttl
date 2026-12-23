@@ -277,6 +277,55 @@ pres:pptxPlaceholderIdx a owl:DatatypeProperty ;
     rdfs:domain pres:Slot ;
     rdfs:range xsd:integer .
 
+# HOW WE KNOW - the render check measures each slide in headless Chromium (#2205)
+pres:overflowPx a owl:DatatypeProperty ;
+    rdfs:label "overflow (px)"@en ;
+    skos:definition "How far, in CSS px, the text of a box reaches past its top or its bottom edge, its scroll height against its client height included."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:clippedPx a owl:DatatypeProperty ;
+    rdfs:label "clipped (px)"@en ;
+    skos:definition "How far, in CSS px, the text of a box reaches past one of its sides, where the box cuts it off, its scroll width against its client width included."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:fontSizePt a owl:DatatypeProperty ;
+    rdfs:label "font size (pt)"@en ;
+    skos:definition "The smallest computed font size of the text a box holds, in points of the 1280x720 slide."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:floorPt a owl:DatatypeProperty ;
+    rdfs:label "floor (pt)"@en ;
+    skos:definition "The smallest font size the deck's theme allows in a slot, in points."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:outsidePx a owl:DatatypeProperty ;
+    rdfs:label "outside the body area (px)"@en ;
+    skos:definition "How far, in CSS px, the area of a slot reaches outside the body area of the slide: between the side margins, under the tab bar and above the footer row."@en ;
+    rdfs:domain pres:AreaMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:overlapPx a owl:DatatypeProperty ;
+    rdfs:label "overlap (px)"@en ;
+    skos:definition "How deep, in CSS px, two areas of a slide overlap: the smaller side of their intersection."@en ;
+    rdfs:domain pres:OverlapMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:pixelRatio a owl:DatatypeProperty ;
+    rdfs:label "pixel ratio"@en ;
+    skos:definition "The pixels of a picture per CSS px it is shown at, along its more enlarged side."@en ;
+    rdfs:domain pres:PictureMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:footerShown a owl:DatatypeProperty ;
+    rdfs:label "footer shown"@en ;
+    skos:definition "Whether the footer of the slide's layout is shown on the slide."@en ;
+    rdfs:domain pres:FooterMeasurement ;
+    rdfs:range xsd:boolean .
+
 #################################################################
 # Classes
 #################################################################
@@ -383,3 +432,34 @@ pres:TablePlaceholderSlot a owl:Class ;
 
 [] a owl:AllDisjointClasses ;
     owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:HeadingSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot pres:ItemsSlot pres:TreeSlot pres:ChoiceSlot ) .
+
+# HOW WE KNOW - a render measurement is about a slide as Chromium draws it (#2205)
+pres:RenderMeasurement a owl:Class ;
+    rdfs:subClassOf cco:ont00001163 ;
+    rdfs:label "Render Measurement"@en ;
+    skos:definition "A measurement information content entity that is a measurement of a slide as headless Chromium draws it at 1280x720: what the render check of a save holds against the render shapes."@en .
+
+pres:BoxMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Box Measurement"@en ;
+    skos:definition "A render measurement of one box that holds text: a slot, an agenda row, a tab, an item of a structured slot or one of its fields."@en .
+
+pres:AreaMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Area Measurement"@en ;
+    skos:definition "A render measurement of where the area of a slot, or of an item of a structured slot, lies against the body area of the slide."@en .
+
+pres:OverlapMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Overlap Measurement"@en ;
+    skos:definition "A render measurement of two areas of a slide that meet: two slots, two items, or a slot and a piece of the chrome."@en .
+
+pres:PictureMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Picture Measurement"@en ;
+    skos:definition "A render measurement of a picture of a slot: its pixels against the box it fills."@en .
+
+pres:FooterMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Footer Measurement"@en ;
+    skos:definition "A render measurement of whether a slide whose layout has a footer shows it."@en .

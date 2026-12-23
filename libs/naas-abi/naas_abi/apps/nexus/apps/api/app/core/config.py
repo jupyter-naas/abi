@@ -583,6 +583,11 @@ class Settings(BaseSettings):
     # Qualified ids or bare stems omitted from the Slides picker. Decks made from
     # them keep their theme.
     slides_hidden_template_ids: list[str] = Field(default_factory=list)
+    # The render check of a Slides save (#2205, headless Chromium). "required"
+    # refuses a save with a 503 when Chromium cannot run, never saving unchecked;
+    # "optional" is for development only: without Chromium, a save is checked at
+    # levels 1 and 2 and the skip is logged (SLIDES_RENDER_CHECK=optional).
+    slides_render_check: Literal["required", "optional"] = "required"
     documents_template_sources: list[DocumentsTemplateSourceConfig] = Field(default_factory=list)
     # Empty keeps ABI's own seed as the New Document default. A deploy that
     # adds sources can point this at one of those ids so a plain create
