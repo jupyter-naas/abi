@@ -2,18 +2,40 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
+from naas_abi_core.services.triple_store.iam_catalog import PLATFORM_GRAPH
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 NEXUS_GRAPH = "http://ontology.naas.ai/graph/nexus"
 SCHEMA_GRAPH = "http://ontology.naas.ai/graph/schema"
 # Nexus's own graph of every organization's people, workspaces and memberships.
 NEXUS_IDENTITY_GRAPH = "http://ontology.naas.ai/graph/nexus-identity"
+# What the platform is made of (#2235), for its administrators (``PLATFORM_GRAPH``), and
+# one graph below it per organization, for that organization's admins. The identity graph
+# sync writes them; no one else does (core ``triple_store/iam_catalog.SEALS``).
+ORGANIZATION_GRAPHS = f"{PLATFORM_GRAPH}/organization/"
+
+
+def organization_graph(organization_id: str) -> str:
+    """The platform's graph of one organization."""
+    return f"{ORGANIZATION_GRAPHS}{quote(organization_id, safe='')}"
+
+
+def is_platform_graph(iri: str) -> bool:
+    """The platform's graphs, read only for everyone: ``PLATFORM_GRAPH`` and any below."""
+    return iri == PLATFORM_GRAPH or iri.startswith(f"{PLATFORM_GRAPH}/")
 
 
 def is_nexus_system_graph(iri: str) -> bool:
-    """Nexus's own graphs (``graph/nexus``, ``graph/nexus-<name>``): the platform's
-    records, never a workspace's to read, share or be given."""
-    return iri == NEXUS_GRAPH or iri.startswith(f"{NEXUS_GRAPH}-")
+    """Nexus's own graphs (``graph/nexus``, ``graph/nexus-<name>``, and the platform's:
+    ``is_platform_graph``): the platform's records, never a workspace's to read, share or
+    be given."""
+    return (
+        iri == NEXUS_GRAPH
+        or iri.startswith(f"{NEXUS_GRAPH}-")
+        or is_platform_graph(iri)
+    )
 
 
 def without_system_graphs(iris: set[str]) -> set[str]:

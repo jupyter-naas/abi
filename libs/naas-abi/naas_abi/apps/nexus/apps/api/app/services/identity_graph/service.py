@@ -16,7 +16,8 @@ This graph is how an id gets back to a person, a workspace and a role:
   the deployment site, plus ``nexus:ApplyPlatformConfiguration`` at boot.
 
 It is rebuilt from Postgres and the running configuration on every boot and
-after identity changes. IRIs come from ``iris.py`` so runtime events name the
+after identity changes, and so are the platform's graphs (``platform_graphs.py``), from the
+same snapshot. IRIs come from ``iris.py`` so runtime events name the
 same individuals.
 """
 
@@ -25,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
@@ -105,7 +106,7 @@ def _present(values: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
     return out
 
 
-class _Builder:
+class IdentityGraphBuilder:
     def __init__(self, snapshot: IdentitySnapshot):
         self.snapshot = snapshot
         self.platform: PlatformSnapshot | None = snapshot.platform
@@ -469,7 +470,13 @@ class _Builder:
 
 
 def build_identity_graph(snapshot: IdentitySnapshot) -> Graph:
-    return _Builder(snapshot).build()
+    return IdentityGraphBuilder(snapshot).build()
+
+
+class SnapshotSync(Protocol):
+    """What else is kept from the same snapshot (``PlatformGraphsService``)."""
+
+    async def sync(self, snapshot: IdentitySnapshot) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -487,10 +494,12 @@ class IdentityGraphService:
         source: IdentitySourcePort,
         store: IdentityGraphStorePort,
         platform: PlatformConfigurationSourcePort | None = None,
+        also: SnapshotSync | None = None,
     ):
         self._source = source
         self._store = store
         self._platform = platform
+        self._also = also
 
     async def sync(self) -> IdentityGraphSyncResult:
         snapshot = await self._source.load_snapshot()
@@ -498,6 +507,8 @@ class IdentityGraphService:
             snapshot.platform = self._platform.load_platform()
         graph = build_identity_graph(snapshot)
         await asyncio.to_thread(self._store.replace_graph, IDENTITY_GRAPH_URI, graph)
+        if self._also is not None:
+            await self._also.sync(snapshot)
         return IdentityGraphSyncResult(
             users=len(snapshot.users),
             workspaces=len(snapshot.workspaces),

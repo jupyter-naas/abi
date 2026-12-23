@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -94,6 +95,25 @@ class IdentityWorkspaceSeed:
     ontologies: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class IdentityOffer:
+    """What a workspace offers its people ("<W> access", ``workspace_offer.Offer``), as
+    the platform's graphs say it. Agents and apps are ``(module, name)``, the name ``*``
+    for a whole module; a model or an ontology ``*`` is every one."""
+
+    workspace_id: str
+    features: tuple[str, ...] = ()
+    agents: tuple[tuple[str, str], ...] = ()
+    apps: tuple[tuple[str, str], ...] = ()
+    # By ref: ``module:file.ttl``, or a created ontology's IRI.
+    ontologies: tuple[str, ...] = ()
+    models: tuple[str, ...] = ()
+    # The graphs it is given outside its own, by IRI.
+    graphs: tuple[str, ...] = ()
+    # "Read all graphs, including future graphs" of its organization.
+    every_graph: bool = False
+
+
 @dataclass
 class PlatformSnapshot:
     """The naas_abi module configuration a deployment runs with. No secrets."""
@@ -118,6 +138,8 @@ class IdentitySnapshot:
     organization_memberships: list[IdentityOrganizationMembership] = field(default_factory=list)
     app_configs: list[IdentityAppConfig] = field(default_factory=list)
     agent_configs: list[IdentityAgentConfig] = field(default_factory=list)
+    # One per workspace IAM knows an offer of; none for the others (nothing is said).
+    offers: list[IdentityOffer] = field(default_factory=list)
     platform: PlatformSnapshot | None = None
 
 
@@ -138,8 +160,57 @@ class PlatformConfigurationSourcePort(ABC):
 
 
 class IdentityGraphStorePort(ABC):
-    """Where the identity graph is written. Blocking; called off the event loop."""
+    """Where the identity graph and the platform's graphs are written. Blocking; called
+    off the event loop."""
 
     @abstractmethod
-    def replace_graph(self, graph_uri: URIRef, graph: Graph) -> None:
+    def replace_graph(self, graph_uri: URIRef, graph: Graph, signature: str | None = None) -> None:
+        """Make ``graph_uri`` hold ``graph`` and nothing else. ``signature`` is written
+        last: a graph that has one was written to the end."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def signatures(self, prefix: str) -> dict[URIRef, str | None]:
+        """The stored graphs whose IRI is ``prefix`` or below it (``prefix/...``), each
+        with the signature it was written with (None: without, or cut short)."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def drop_graph(self, graph_uri: URIRef) -> None:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class PlatformGraph:
+    """One of the platform's graphs (#2235): the platform's own, or an organization's."""
+
+    uri: URIRef
+    label: str
+    description: str
+    # None: the platform's, for its administrators.
+    organization_id: str | None = None
+
+
+class PlatformGraphAccessPort(ABC):
+    """Who reads the platform's graphs."""
+
+    @abstractmethod
+    async def foreign(self, graph_uris: Sequence[URIRef]) -> set[URIRef]:
+        """Those of ``graph_uris`` that are not the platform's: a graph someone made under
+        that name is placed in a workspace, and the sync must never replace it."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def allow(self, graphs: Sequence[PlatformGraph]) -> None:
+        """Let each organization's admins read their organization's graph, and take away
+        the right to read any other one (a deleted organization's)."""
+        raise NotImplementedError
+
+
+class PlatformGraphCatalogPort(ABC):
+    """The knowledge graph catalog the Graph pages list."""
+
+    @abstractmethod
+    async def record(self, graphs: Sequence[PlatformGraph]) -> None:
+        """List ``graphs`` under their labels, and no other platform graph."""
         raise NotImplementedError

@@ -433,8 +433,14 @@ class _FakeStore(IdentityGraphStorePort):
     def __init__(self) -> None:
         self.replaced: list[tuple[URIRef, Graph]] = []
 
-    def replace_graph(self, graph_uri: URIRef, graph: Graph) -> None:
+    def replace_graph(self, graph_uri: URIRef, graph: Graph, signature: str | None = None) -> None:
         self.replaced.append((graph_uri, graph))
+
+    def signatures(self, prefix: str) -> dict[URIRef, str | None]:
+        return {}
+
+    def drop_graph(self, graph_uri: URIRef) -> None:
+        raise AssertionError("the identity graph is never dropped")
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,528 @@
+"""The platform's graphs (#2235): what they hold, what an organization's never says, and
+what a workspace's roles may do in it."""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import replace
+from pathlib import Path
+
+import naas_abi
+import pytest
+from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
+    PlatformGraphsService,
+    build_organization_graph,
+    build_platform_graph,
+    platform_graphs,
+    signature,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
+    ALLOWED_ACTIONS,
+    actions_of_roles,
+    platform_vocabulary,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
+    IdentityGraphStorePort,
+    IdentityMembership,
+    IdentityOffer,
+    IdentityOrganization,
+    IdentityOrganizationMembership,
+    IdentitySnapshot,
+    IdentityUser,
+    IdentityWorkspace,
+    PlatformGraph,
+    PlatformGraphAccessPort,
+    PlatformGraphCatalogPort,
+    PlatformSnapshot,
+)
+from naas_abi_core.utils.validate_bfo_ontology import BUCKET_ROOTS, _all_superclasses
+from rdflib import OWL, RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
+
+ABI = Namespace("http://ontology.naas.ai/abi/")
+NEXUS = Namespace("http://ontology.naas.ai/nexus/")
+T0 = datetime.datetime(2026, 5, 1, 9, 30)
+WALTER_GRAPH = "http://ontology.naas.ai/graph/walter"
+CREATED_ONTOLOGY = "http://ontology.naas.ai/Fleet"
+
+
+def _user(name: str, **fields) -> IdentityUser:
+    return IdentityUser(
+        id=f"usr-{name}", name=name.title(), email=f"{name}@example.org", created_at=T0, **fields
+    )
+
+
+def _org(name: str) -> IdentityOrganization:
+    return IdentityOrganization(
+        id=f"org-{name}", name=name.title(), slug=name, owner_id="usr-root", created_at=T0
+    )
+
+
+def _ws(name: str, org: str) -> IdentityWorkspace:
+    return IdentityWorkspace(
+        id=f"ws-{name}",
+        name=name.title(),
+        slug=name,
+        owner_id="usr-root",
+        organization_id=f"org-{org}",
+        created_at=T0,
+        settings={"primary_color": "#0057B8"},
+    )
+
+
+def _in_ws(ws: str, user: str, role: str) -> IdentityMembership:
+    return IdentityMembership(f"m-{ws}-{user}", f"ws-{ws}", f"usr-{user}", role, T0)
+
+
+def _in_org(org: str, user: str, role: str | None) -> IdentityOrganizationMembership:
+    return IdentityOrganizationMembership(f"om-{org}-{user}", f"org-{org}", f"usr-{user}", role, T0)
+
+
+ACME_OFFER = IdentityOffer(
+    workspace_id="ws-sales",
+    features=("chat", "files", "retired"),
+    agents=(("naas_abi", "AbiAgent"), ("acme.crm", "*")),
+    apps=(("acme.crm", "Pipeline"),),
+    ontologies=("naas_abi:BFO7Buckets.ttl", CREATED_ONTOLOGY),
+    models=("*",),
+    graphs=(WALTER_GRAPH,),
+    every_graph=True,
+)
+
+
+@pytest.fixture
+def snapshot() -> IdentitySnapshot:
+    """Acme (alice its admin, bob a member of Sales) and Globex (carol); root made both
+    and belongs to neither."""
+    return IdentitySnapshot(
+        users=[
+            _user("root", is_superadmin=True),
+            _user("alice", is_superadmin=True),
+            _user("bob"),
+            _user("carol"),
+        ],
+        organizations=[_org("acme"), _org("globex")],
+        workspaces=[_ws("sales", "acme"), _ws("ops", "acme"), _ws("lab", "globex")],
+        organization_memberships=[
+            _in_org("acme", "alice", "admin"),
+            _in_org("acme", "bob", None),
+            _in_org("globex", "carol", "owner"),
+        ],
+        memberships=[
+            _in_ws("sales", "alice", "admin"),
+            _in_ws("sales", "bob", "member"),
+            _in_ws("ops", "bob", "viewer"),
+            _in_ws("lab", "carol", "owner"),
+        ],
+        offers=[
+            ACME_OFFER,
+            IdentityOffer(workspace_id="ws-ops", features=("files",)),
+            IdentityOffer(workspace_id="ws-lab", features=("chat",), agents=(("globex", "Bot"),)),
+        ],
+        platform=PlatformSnapshot(
+            host="nexus.example.org",
+            applied_at=T0,
+            enabled_features=["chat", "files"],
+            tenant={"tab_title": "Example"},
+            settings={"abi_agent_model": "some-model"},
+        ),
+    )
+
+
+def _platform(snapshot: IdentitySnapshot) -> Graph:
+    return build_platform_graph(snapshot, platform_vocabulary())
+
+
+def _acme(snapshot: IdentitySnapshot) -> Graph:
+    return build_organization_graph(snapshot, "org-acme", platform_vocabulary())
+
+
+def _labels(graph: Graph, cls: URIRef) -> set[str]:
+    return {str(graph.value(s, RDFS.label)) for s in graph.subjects(RDF.type, cls)}
+
+
+def _allowed(graph: Graph, workspace: str, user: str) -> set[str]:
+    role = iris.workspace_role_iri(workspace, user)
+    return {
+        str(row.action).removeprefix(str(ABI.action) + "/").replace("/", ":")
+        for row in graph.query(ALLOWED_ACTIONS)
+        if row.role == role and row.workspace == iris.workspace_iri(workspace)
+    }
+
+
+def test_the_platform_graph_holds_every_organization_and_its_people(snapshot) -> None:
+    graph = _platform(snapshot)
+
+    assert _labels(graph, NEXUS.Organization) == {"Acme", "Globex"}
+    assert _labels(graph, NEXUS.Workspace) == {"Sales", "Ops", "Lab"}
+    assert _labels(graph, ABI.Person) == {"Root", "Alice", "Bob", "Carol"}
+    assert len(set(graph.subjects(RDF.type, NEXUS.WorkspaceMembership))) == 4
+    # Bob holds no role in Acme itself: one of its people, not one of its members.
+    assert len(set(graph.subjects(RDF.type, NEXUS.OrganizationMembership))) == 2
+    assert _labels(graph, NEXUS.PlatformSuperadminRole) == {
+        "Root — platform superadmin",
+        "Alice — platform superadmin",
+    }
+
+
+def test_a_workspace_links_to_what_it_offers(snapshot) -> None:
+    graph = _platform(snapshot)
+    parts = set(graph.objects(iris.workspace_iri("ws-sales"), NEXUS.hasPart))
+
+    assert parts == {
+        iris.feature_iri("chat"),
+        iris.feature_iri("files"),
+        iris.agent_iri("naas_abi", "AbiAgent"),
+        iris.agent_iri("acme.crm", "*"),
+        iris.ontology_module_iri("naas_abi:BFO7Buckets.ttl"),
+        URIRef(CREATED_ONTOLOGY),
+        iris.ai_model_iri("*"),
+        URIRef(WALTER_GRAPH),
+        iris.organization_graphs_iri("org-acme"),
+    }
+    assert set(graph.objects(iris.workspace_iri("ws-sales"), NEXUS.hasMarketplaceApps)) == {
+        iris.app_iri("acme.crm", "Pipeline")
+    }
+    assert _labels(graph, NEXUS.Agent) == {"AbiAgent", "Every agent of acme.crm", "Bot"}
+    assert _labels(graph, NEXUS.AIModel) == {"Every model"}
+    assert (URIRef(CREATED_ONTOLOGY), RDF.type, NEXUS.Ontology) in graph
+    assert _labels(graph, NEXUS.KnowledgeGraph) == {"walter", "Every graph of Acme"}
+
+
+def test_a_workspace_with_no_known_offer_says_nothing_of_one(snapshot) -> None:
+    snapshot.offers = []
+
+    assert not list(_platform(snapshot).objects(iris.workspace_iri("ws-sales"), NEXUS.hasPart))
+
+
+def test_a_role_allows_its_actions_less_those_of_the_features_not_offered(snapshot) -> None:
+    """Role level and offered features, as IAM decides them: every (role, workspace)."""
+    graph = _platform(snapshot)
+    held = actions_of_roles(platform_catalogs())
+    offered = {"ws-sales": {"chat", "files"}, "ws-ops": {"files"}, "ws-lab": {"chat"}}
+
+    for membership in snapshot.memberships:
+        expected = {
+            action
+            for action in held[f"builtin.{membership.role}"]
+            if not action.startswith("nexus:")
+            or FEATURE_OF.get(action.removeprefix("nexus:")) is None
+            or FEATURE_OF[action.removeprefix("nexus:")] in offered[membership.workspace_id]
+        }
+        assert _allowed(graph, membership.workspace_id, membership.user_id) == expected
+
+
+def test_no_role_is_given_what_its_level_alone_would_allow(snapshot) -> None:
+    graph = _platform(snapshot)
+
+    assert "nexus:DeleteWorkspace" in _allowed(graph, "ws-lab", "usr-carol")
+    assert "nexus:DeleteWorkspace" not in _allowed(graph, "ws-sales", "usr-alice")
+    assert "iam:ListPolicies" not in _allowed(graph, "ws-sales", "usr-bob")
+    # The platform administrator's alone: no workspace role, not even an owner's.
+    assert "nexus:ManageSystem" not in _allowed(graph, "ws-lab", "usr-carol")
+
+
+def test_an_action_leads_to_the_event_types_it_records() -> None:
+    vocabulary = platform_vocabulary()
+
+    declared = {
+        (URIRef(event), URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
+        for catalog in platform_catalogs()
+        for spec in catalog.actions
+        for event in spec.events
+        if (None, ABI.hasRealization, URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
+        in vocabulary
+    }
+    assert declared
+    assert set(vocabulary.subject_objects(ABI.realizesAction)) == declared
+
+
+def test_no_event_and_no_configuration_is_in_the_graphs(snapshot) -> None:
+    graph = _platform(snapshot)
+
+    for cls in ("PlatformConfiguration", "ConfigurationSetting", "TenantBranding"):
+        assert not list(graph.subjects(RDF.type, NEXUS[cls]))
+    # The setup processes are facts of the platform; the log's events carry an actor id.
+    assert not list(graph.subject_objects(ABI.actorUserId))
+    event_types = set(graph.subjects(RDFS.subClassOf, ABI.LogProcess))
+    instances = {str(s) for t in event_types for s in graph.subjects(RDF.type, t)}
+    setup = ("create-user/", "create-organization/", "create-workspace/", "add-user-to-")
+    assert event_types and instances
+    assert all(i.removeprefix(str(NEXUS)).startswith(setup) for i in instances)
+
+
+def test_an_organization_graph_holds_that_organization_only(snapshot) -> None:
+    graph = _acme(snapshot)
+
+    assert _labels(graph, NEXUS.Organization) == {"Acme"}
+    assert _labels(graph, NEXUS.Workspace) == {"Sales", "Ops"}
+    assert _labels(graph, ABI.Person) == {"Alice", "Bob"}
+    assert _labels(graph, NEXUS.Agent) == {"AbiAgent", "Every agent of acme.crm"}
+    text = graph.serialize(format="nt").lower()
+    for other in ("globex", "carol", "ws-lab", "usr-root", "root@"):
+        assert other not in text
+    # Alice administers the platform: not her organization's to know.
+    assert not list(graph.subjects(RDF.type, NEXUS.PlatformSuperadminRole))
+
+
+def test_every_link_of_an_organization_graph_stays_in_it(snapshot) -> None:
+    """No individual is named that the graph does not describe."""
+    graph = _acme(snapshot)
+    described = set(graph.subjects(RDF.type))
+
+    dangling = {
+        o
+        for _, p, o in graph
+        if isinstance(o, URIRef) and p != RDF.type and str(o).startswith(str(NEXUS))
+    } - described
+    assert dangling <= {NEXUS[c] for c in ("PlatformSuperadminRole",)}
+
+
+def test_an_organization_graph_is_part_of_the_platform_graph(snapshot) -> None:
+    missing = {
+        triple
+        for triple in set(_acme(snapshot)) - set(_platform(snapshot))
+        if not isinstance(triple[0], BNode)
+    }
+    assert not missing
+
+
+# --- the seven buckets -------------------------------------------------------------
+
+ONTOLOGIES = Path(naas_abi.__file__).parent / "ontologies" / "modules"
+
+
+@pytest.fixture(scope="module")
+def ontologies() -> Graph:
+    graph = Graph()
+    for name in ("ABI", "Person", "Organization", "NexusPlatform", "Platform"):
+        graph.parse(ONTOLOGIES / f"{name}Ontology.ttl")
+    # What a person is, above ABI's own class (Common Core Ontologies, then BFO).
+    graph.parse(ONTOLOGIES.parent / "imports" / "mid-level" / "AgentOntology.ttl")
+    graph.parse(ONTOLOGIES.parent / "imports" / "top-level" / "bfo-core.ttl")
+    return graph
+
+
+BUCKET_OF = {
+    ABI.occupiesTemporalRegion: "WHEN (temporal region)",
+    ABI.hasParticipant: "WHO (material entity)",
+    ABI.occursIn: "WHERE (site)",
+    ABI.concretizes: "HOW WE KNOW (gen. dep. continuant)",
+    ABI.realizes: "WHY/role (role)",
+}
+
+
+@pytest.mark.parametrize("build", [_platform, _acme])
+def test_every_process_fills_its_buckets(snapshot, ontologies, build) -> None:
+    graph = build(snapshot)
+    process_root = BUCKET_ROOTS["WHAT (process)"]
+    ancestors = {
+        cls: _all_superclasses(cls, ontologies) | {cls}
+        for cls in set(graph.objects(None, RDF.type))
+        if cls not in (OWL.Class, OWL.NamedIndividual)
+    }
+
+    def buckets(node: URIRef) -> set[str]:
+        above = set().union(*(ancestors.get(t, set()) for t in graph.objects(node, RDF.type)))
+        return {name for name, root in BUCKET_ROOTS.items() if root in above}
+
+    processes = {
+        s for s, t in graph.subject_objects(RDF.type) if process_root in ancestors.get(t, set())
+    }
+    assert processes
+    for process in processes:
+        assert buckets(process) == {"WHAT (process)"}
+        for prop, bucket in BUCKET_OF.items():
+            targets = set(graph.objects(process, prop))
+            assert all(bucket in buckets(t) for t in targets), (process, prop, targets)
+            if prop != ABI.realizes:
+                assert targets, f"{process} has no {bucket}"
+        kinds = set(graph.objects(process, RDF.type))
+        if kinds & {NEXUS.AddUserToWorkspace, NEXUS.AddUserToOrganization}:
+            assert set(graph.objects(process, ABI.realizes))
+
+
+# --- the graphs of an install ---------------------------------------------------------
+
+
+def test_one_graph_for_the_platform_and_one_per_organization(snapshot) -> None:
+    graphs = platform_graphs(snapshot)
+
+    assert [(str(g.uri), g.label, g.organization_id) for g in graphs] == [
+        ("http://ontology.naas.ai/graph/platform", "Platform", None),
+        ("http://ontology.naas.ai/graph/platform/organization/org-acme", "Acme", "org-acme"),
+        ("http://ontology.naas.ai/graph/platform/organization/org-globex", "Globex", "org-globex"),
+    ]
+
+
+def test_a_signature_follows_what_the_graph_says(snapshot) -> None:
+    before = signature(_acme(snapshot))
+    assert signature(_acme(snapshot)) == before
+
+    snapshot.users[3] = replace(snapshot.users[3], name="Carole")
+    assert signature(_acme(snapshot)) == before
+
+    snapshot.offers[1] = replace(snapshot.offers[1], features=("files", "chat"))
+    assert signature(_acme(snapshot)) != before
+
+
+def test_a_large_install_stays_small() -> None:
+    """100 workspaces, each offering 200 agents by name, 10 people each: one triple per
+    thing offered, never a node per agent per workspace (#1494: 100k+ triples)."""
+    organizations = [_org(f"o{i}") for i in range(5)]
+    workspaces = [_ws(f"w{i}", f"o{i % 5}") for i in range(100)]
+    users = [_user(f"u{i}") for i in range(200)]
+    snapshot = IdentitySnapshot(
+        users=users,
+        organizations=organizations,
+        workspaces=workspaces,
+        memberships=[
+            _in_ws(f"w{i}", f"u{(i * 7 + j) % 200}", "member")
+            for i in range(100)
+            for j in range(10)
+        ],
+        offers=[
+            IdentityOffer(
+                workspace_id=w.id,
+                features=("chat", "files"),
+                agents=tuple(("naas_abi", f"Agent{i}") for i in range(200)),
+                models=("*",),
+            )
+            for w in workspaces
+        ],
+        platform=PlatformSnapshot(host="h", applied_at=T0, enabled_features=["chat", "files"]),
+    )
+    whole = _platform(snapshot)
+    of_agents = [t for t in whole.triples((None, NEXUS.hasPart, None)) if "/agent/" in str(t[2])]
+
+    assert len(of_agents) == 100 * 200
+    assert len(whole) < 70_000
+    assert len(build_organization_graph(snapshot, "org-o0", platform_vocabulary())) < 20_000
+
+
+def test_the_vocabulary_is_types_only() -> None:
+    vocabulary = platform_vocabulary()
+
+    assert len(vocabulary) < 5_000
+    assert set(vocabulary.objects(None, RDF.type)) <= {
+        OWL.Class,
+        OWL.NamedIndividual,
+        ABI.Service,
+        NEXUS.Feature,
+    }
+    assert Literal("builtin.member") in set(vocabulary.objects(None, ABI.iamPolicy))
+
+
+# --- the sync -------------------------------------------------------------------------
+
+PLATFORM = URIRef("http://ontology.naas.ai/graph/platform")
+ACME = URIRef(f"{PLATFORM}/organization/org-acme")
+GLOBEX = URIRef(f"{PLATFORM}/organization/org-globex")
+
+
+class _Store(IdentityGraphStorePort):
+    def __init__(self) -> None:
+        self.graphs: dict[URIRef, tuple[Graph, str | None]] = {}
+        self.written: list[URIRef] = []
+
+    def replace_graph(self, graph_uri: URIRef, graph: Graph, signature: str | None = None) -> None:
+        self.graphs[graph_uri] = (graph, signature)
+        self.written.append(graph_uri)
+
+    def signatures(self, prefix: str) -> dict[URIRef, str | None]:
+        return {uri: said for uri, (_, said) in self.graphs.items() if uri.startswith(prefix)}
+
+    def drop_graph(self, graph_uri: URIRef) -> None:
+        del self.graphs[graph_uri]
+
+
+class _Access(PlatformGraphAccessPort):
+    def __init__(self) -> None:
+        self.taken: set[URIRef] = set()
+        self.allowed: list[PlatformGraph] = []
+
+    async def foreign(self, graph_uris) -> set[URIRef]:
+        return self.taken & set(graph_uris)
+
+    async def allow(self, graphs) -> None:
+        self.allowed = list(graphs)
+
+
+class _Catalog(PlatformGraphCatalogPort):
+    def __init__(self) -> None:
+        self.recorded: list[PlatformGraph] = []
+
+    async def record(self, graphs) -> None:
+        self.recorded = list(graphs)
+
+
+class _World:
+    def __init__(self) -> None:
+        self.store, self.access, self.catalog = _Store(), _Access(), _Catalog()
+        self.service = PlatformGraphsService(
+            self.store, self.access, self.catalog, platform_vocabulary
+        )
+
+    async def sync(self, snapshot: IdentitySnapshot) -> set[URIRef]:
+        """The graphs a sync wrote."""
+        self.store.written = []
+        await self.service.sync(snapshot)
+        return set(self.store.written)
+
+
+@pytest.mark.asyncio
+async def test_a_sync_writes_the_graphs_then_only_those_that_change(snapshot) -> None:
+    world = _World()
+
+    assert await world.sync(snapshot) == {PLATFORM, ACME, GLOBEX}
+    assert {g.uri for g in world.access.allowed} == {PLATFORM, ACME, GLOBEX}
+    assert {g.uri for g in world.catalog.recorded} == {PLATFORM, ACME, GLOBEX}
+    assert await world.sync(snapshot) == set()
+
+    # An agent taken from one of Globex's workspaces.
+    snapshot.offers[2] = replace(snapshot.offers[2], agents=())
+    assert await world.sync(snapshot) == {PLATFORM, GLOBEX}
+    # A role changed in Acme.
+    snapshot.memberships[1] = replace(snapshot.memberships[1], role="viewer")
+    assert await world.sync(snapshot) == {PLATFORM, ACME}
+    graph, _ = world.store.graphs[ACME]
+    role = iris.workspace_role_iri("ws-sales", "usr-bob")
+    assert (role, RDF.type, NEXUS.WorkspaceViewerRole) in graph
+
+
+@pytest.mark.asyncio
+async def test_a_graph_cut_short_is_written_again(snapshot) -> None:
+    world = _World()
+    await world.sync(snapshot)
+    world.store.graphs[ACME] = (Graph(), None)
+
+    assert await world.sync(snapshot) == {ACME}
+
+
+@pytest.mark.asyncio
+async def test_the_graph_of_a_deleted_organization_goes(snapshot) -> None:
+    world = _World()
+    await world.sync(snapshot)
+    snapshot.organizations = snapshot.organizations[:1]
+    snapshot.workspaces = snapshot.workspaces[:2]
+
+    await world.sync(snapshot)
+
+    assert set(world.store.graphs) == {PLATFORM, ACME}
+    assert GLOBEX not in {g.uri for g in world.access.allowed}
+
+
+@pytest.mark.asyncio
+async def test_a_graph_a_workspace_owns_under_that_name_is_left_alone(snapshot) -> None:
+    world = _World()
+    theirs = Graph().add((PLATFORM, RDFS.label, Literal("Our platform team")))
+    old = URIRef(f"{PLATFORM}/organization/org-gone")
+    world.store.graphs |= {PLATFORM: (theirs, None), old: (theirs, None)}
+    world.access.taken = {PLATFORM, old}
+
+    assert await world.sync(snapshot) == {ACME, GLOBEX}
+
+    assert world.store.graphs[PLATFORM][0] is theirs and old in world.store.graphs
+    assert PLATFORM not in {g.uri for g in (*world.access.allowed, *world.catalog.recorded)}

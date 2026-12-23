@@ -156,6 +156,7 @@ class Authz:
     def __init__(self) -> None:
         self._containers: dict[str, tuple[str, float]] = {}
         self._offers: dict[str, tuple[Any, float]] = {}
+        self._offer_listeners: list[Callable[[], None]] = []
 
     # -- identity ------------------------------------------------------------
 
@@ -212,6 +213,14 @@ class Authz:
         API process."""
         self._drop_offers(None)
         INVALIDATION.tell_others(CHANNEL_OFFERS)
+        for listener in self._offer_listeners:
+            listener()
+
+    def on_offers_changed(self, listener: Callable[[], None]) -> None:
+        """``listener()`` after an offer changed in this process, from the thread that
+        changed it: what is derived from the offers (the platform's graphs) follows."""
+        if listener not in self._offer_listeners:
+            self._offer_listeners.append(listener)
 
     def _drop_workspace(self, workspace: str | None) -> None:
         if workspace is None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.services.iam import memberships as m
-from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, AuthzDenied
+from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, Authz, AuthzDenied
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     FEATURE_OF,
     LEVEL_OF,
@@ -364,3 +364,24 @@ async def test_no_role_reads_a_conversation_from_the_analytics(world) -> None:
         assert not await may("ReadAnalyticsConversation", user, id="c-1"), user
     assert await may("ReadWorkspaceAnalytics", "admin")
     assert not await may("ReadWorkspaceAnalytics", "member")
+
+
+@pytest.mark.asyncio
+async def test_what_follows_the_access_is_told_of_each_change(world) -> None:
+    offers: list[None] = []
+    roles: list[str] = []
+
+    def offer_changed() -> None:
+        offers.append(None)
+
+    authz = Authz()
+    authz.on_offers_changed(offer_changed)
+    authz.on_offers_changed(offer_changed)  # the same one, told once
+    authz.forget_offers()
+    assert len(offers) == 1
+
+    memberships = m.Memberships(AUTHZ)
+    memberships.on_roles_changed(roles.append)
+    scope = workspace_container("org-1", "ws-1")
+    await memberships.changed(scope)
+    assert roles == [scope]

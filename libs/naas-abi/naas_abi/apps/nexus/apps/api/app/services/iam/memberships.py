@@ -640,6 +640,7 @@ class Memberships:
     def __init__(self, authz: Authz = AUTHZ) -> None:
         self._authz = authz
         self._listeners: list[RolesListener] = []
+        self._scope_listeners: list[Callable[[str], None]] = []
         # The organizations' fan-outs to their workspaces still running (kept alive).
         self._background: set[asyncio.Task[None]] = set()
         # Whether a (legacy) Nexus user id is a user Nexus has; set where the
@@ -669,6 +670,12 @@ class Memberships:
         self._listeners.append(listener)
         return listener
 
+    def on_roles_changed(self, listener: Callable[[str], None]) -> None:
+        """``listener(scope)`` after roles held at ``scope`` (an organization or a
+        workspace, by container) changed: once per change, whatever it reaches."""
+        if listener not in self._scope_listeners:
+            self._scope_listeners.append(listener)
+
     async def changed(self, scope: str) -> None:
         """Tell the listeners that roles at ``scope`` changed without going through
         ``grant`` (the engine claimed an invitation's pending grants at a sign-in)."""
@@ -678,6 +685,8 @@ class Memberships:
         if not dropped:
             # "<X> members" and "<X> admins" follow the roles held at X.
             await CONTAINER_DEFAULTS.sync_scope(scope)
+        for told in self._scope_listeners:
+            told(scope)
         workspace = workspace_of(scope) if is_workspace_container(scope) else None
         if workspace is None:
             # An organization's roles reach each of its workspaces (its admins are
