@@ -5,8 +5,8 @@
  */
 
 /** Left-to-right isolate … pop directional isolate: the text between them reads left to right, isolated. */
-const LRI = '\u2066';
-const PDI = '\u2069';
+export const LRI = '\u2066';
+export const PDI = '\u2069';
 
 /**
  * A string that reads left to right whatever the text around it: a ratio (`13 / 16`), a range, a

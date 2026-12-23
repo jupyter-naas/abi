@@ -48,13 +48,16 @@ const english = read(catalog('en'));
 const source = flatten(english);
 const reference = flatten(read(REFERENCE));
 
+/** What keeps a text from being the translation of its message in `code`. */
+const problemsOf = (message: string, text: string, code: string) => [...compareMessages(message, text, code), ...translationGaps(text, code)];
+
 function todo(code: string): string[] {
   const texts = flatten(read(catalog(code)));
   return [...source.keys()].filter((key) => {
     const message = source.get(key) ?? '';
     const text = texts.get(key);
     if (message === '') return false;
-    return text === undefined || reference.get(key) !== message || compareMessages(message, text, code).length > 0;
+    return text === undefined || reference.get(key) !== message || problemsOf(message, text, code).length > 0;
   });
 }
 
@@ -81,10 +84,7 @@ if (command === 'todo' && !code) {
     const [key, written = ''] = line.split('\t');
     const message = source.get(key);
     const text = /^\s|\s$/.test(message ?? '') ? unescape(written) : tidyText(unescape(written), code);
-    const problems =
-      message === undefined || !text
-        ? ['no such key, or no text']
-        : [...compareMessages(message, text, code), ...translationGaps(text, code)];
+    const problems = message === undefined || !text ? ['no such key, or no text'] : problemsOf(message, text, code);
     if (problems.length === 0) texts.set(key, text);
     else {
       refused += 1;

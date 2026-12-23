@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { LRI, PDI } from './bidi';
 import { translationGaps } from './translation-checks';
 
-const [LRI, PDI] = [String.fromCodePoint(0x2066), String.fromCodePoint(0x2069)];
 const SIX = 'zero {# ملف} one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}';
 
 describe('translationGaps (#2250)', () => {

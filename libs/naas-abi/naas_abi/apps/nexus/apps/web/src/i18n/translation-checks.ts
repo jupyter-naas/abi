@@ -1,4 +1,6 @@
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
+import { LRI, PDI } from './bidi.ts';
+import { pluralForms } from './compare.ts';
 import { localeDirection } from './direction.ts';
 
 /**
@@ -11,9 +13,6 @@ import { localeDirection } from './direction.ts';
  * (epic #2241, README "Right to left"). `pnpm i18n:apply` refuses a text that misses one, and
  * `catalog.test.ts` keeps the catalogs to it.
  */
-
-const LRI = '\u2066';
-const PDI = '\u2069';
 
 /** Two values joined by a dash or a slash (`{a}–{b}`, `{a} / {b}`), an isolate mark between them included. */
 const PAIR = /\{[^{}]+\}[\u2066\u2069]?\s?[–/]\s?[\u2066\u2069]?\{[^{}]+\}/g;
@@ -38,20 +37,14 @@ function plurals(elements: MessageFormatElement[], out: { name: string; options:
 
 /** Whether the character at `index` sits inside a left-to-right isolate. */
 function isolated(text: string, index: number): boolean {
-  let depth = 0;
-  for (const char of text.slice(0, index)) {
-    if (char === LRI) depth += 1;
-    else if (char === PDI) depth = Math.max(0, depth - 1);
-  }
-  return depth > 0;
+  return text.lastIndexOf(LRI, index) > text.lastIndexOf(PDI, index);
 }
 
 /** What a text in `locale` misses of the rules above; empty when it has them, or is not valid ICU. */
 export function translationGaps(text: string, locale: string): string[] {
   const gaps: string[] = [];
   if (EVERY_FORM.has(locale) && text.includes('{')) {
-    const has = new Set<string>(new Intl.PluralRules(locale).resolvedOptions().pluralCategories);
-    const forms = FORMS.filter((form) => has.has(form));
+    const forms = FORMS.filter((form) => pluralForms(locale).has(form));
     let elements: MessageFormatElement[];
     try {
       elements = parse(text, { ignoreTag: false });
@@ -65,8 +58,7 @@ export function translationGaps(text: string, locale: string): string[] {
   }
   if (localeDirection(locale) === 'rtl') {
     for (const match of text.matchAll(PAIR)) {
-      const whole = !match[0].includes(LRI) && !match[0].includes(PDI);
-      if (!whole || !isolated(text, match.index)) gaps.push(`${match[0]} is not isolated left to right (U+2066 … U+2069)`);
+      if ([LRI, PDI].some((mark) => match[0].includes(mark)) || !isolated(text, match.index)) gaps.push(`${match[0]} is not isolated left to right (U+2066 … U+2069)`);
     }
   }
   return gaps;

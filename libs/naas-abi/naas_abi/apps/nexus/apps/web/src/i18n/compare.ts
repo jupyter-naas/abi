@@ -69,7 +69,7 @@ function signature(text: string): Signature {
 const forms = new Map<string, Set<string>>();
 
 /** The plural forms a language has: French `one`, `many` and `other`, Japanese `other` alone. */
-function pluralForms(locale: string): Set<string> {
+export function pluralForms(locale: string): Set<string> {
   let found = forms.get(locale);
   if (!found) forms.set(locale, (found = new Set(new Intl.PluralRules(locale).resolvedOptions().pluralCategories)));
   return found;
