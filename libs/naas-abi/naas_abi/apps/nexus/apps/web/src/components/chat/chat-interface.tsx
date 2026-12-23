@@ -391,7 +391,7 @@ function LinkWithPreview({
   const tCommon = useTranslations('common');
   const linkRef = useRef<HTMLAnchorElement>(null);
   const [showPreview, setShowPreview] = useState(false);
-  // From the start of the page's line: the card hangs from the link's start edge.
+  // From the start of the page's line (the card is portaled into body): it hangs from the link's start edge.
   const [position, setPosition] = useState<{ top: number; start: number } | null>(null);
 
   const linkClass = isUserBubble
@@ -525,7 +525,8 @@ export function ChatInterface({
   const [isPanelDragging, setIsPanelDragging] = useState(false);
   const isPanelDraggingRef = useRef(false);
   const panelDragStartXRef = useRef(0);
-  const panelDragHandleRef = useRef<HTMLElement | null>(null);
+  /** -1 left to right, 1 right to left: the panel is at the end of the line and grows toward its start. */
+  const panelDragSignRef = useRef(-1);
   const panelDragStartWidthRef = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounterRef = useRef(0);
@@ -1707,8 +1708,7 @@ export function ChatInterface({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!isPanelDraggingRef.current) return;
-      // The panel is at the end of the line: it grows toward the start (the left, left to right).
-      const delta = -startPanelDelta(e.clientX - panelDragStartXRef.current, panelDragHandleRef.current);
+      const delta = panelDragSignRef.current * (e.clientX - panelDragStartXRef.current);
       setPanelWidth(Math.max(280, Math.min(900, panelDragStartWidthRef.current + delta)));
     };
     const onUp = () => {
@@ -1734,7 +1734,7 @@ export function ChatInterface({
     isPanelDraggingRef.current = true;
     setIsPanelDragging(true);
     panelDragStartXRef.current = e.clientX;
-    panelDragHandleRef.current = e.currentTarget as HTMLElement;
+    panelDragSignRef.current = -startPanelDelta(1, e.currentTarget as Element);
     panelDragStartWidthRef.current = panelWidth;
     // Lock cursor and disable text selection for the entire page during drag
     document.body.style.cursor = 'col-resize';

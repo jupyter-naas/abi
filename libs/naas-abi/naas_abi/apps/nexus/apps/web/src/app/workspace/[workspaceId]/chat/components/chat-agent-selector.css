@@ -107,12 +107,16 @@
   height: 16px;
   border-radius: var(--org-border-radius, 0px);
   background: white;
-  transition: inset-inline-start 0.15s ease;
+  transition: transform 0.15s ease;
 }
 
-/* On: the knob slides to the end of the track, the right one left to right. */
+/* On: the knob slides to the end of the track. */
 .chat-agent-selector-toggle.is-on .chat-agent-selector-toggle-knob {
-  inset-inline-start: 18px;
+  transform: translateX(16px);
+}
+
+.chat-agent-selector-toggle.is-on .chat-agent-selector-toggle-knob:dir(rtl) {
+  transform: translateX(-16px);
 }
 
 .chat-agent-selector-scroll {

@@ -248,8 +248,7 @@ export function HomeWidgets({
    * columns from the start of the line, as the icons fill it, so a desk arranged in one direction
    * shows mirrored in the other. (A right-to-left scroll offset is negative.)
    */
-  const fromLineStart = (element: HTMLElement, left: number, right: number) => {
-    const box = element.getBoundingClientRect();
+  const fromLineStart = (element: HTMLElement, box: DOMRect, left: number, right: number) => {
     const offset = isRtlElement(element) ? box.right - right - element.scrollLeft : left - box.left + element.scrollLeft;
     return offset - DESK_PADDING;
   };
@@ -258,7 +257,7 @@ export function HomeWidgets({
     const element = layer.current!;
     const box = element.getBoundingClientRect();
     return {
-      x: fromLineStart(element, event.clientX, event.clientX),
+      x: fromLineStart(element, box, event.clientX, event.clientX),
       y: event.clientY - box.top + element.scrollTop - DESK_PADDING,
     };
   };
@@ -272,7 +271,7 @@ export function HomeWidgets({
     return buttons.flatMap((button) => {
       const rect = button.getBoundingClientRect();
       const cells = cellsUnder(
-        fromLineStart(element, rect.left, rect.right),
+        fromLineStart(element, box, rect.left, rect.right),
         rect.top - box.top + element.scrollTop - DESK_PADDING,
         rect.width,
         rect.height,
