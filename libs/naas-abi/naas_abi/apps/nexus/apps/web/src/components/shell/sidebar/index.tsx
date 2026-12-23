@@ -506,7 +506,7 @@ export function Sidebar() {
     const maxHeight = Math.max(160, Math.min(384, openUp ? spaceAbove : spaceBelow));
     setMorePos({
       top: openUp ? Math.max(margin, rect.bottom - maxHeight) : Math.max(margin, rect.top),
-      start: Math.min(pastInlineEnd(btn, margin), window.innerWidth - 232),
+      start: Math.min(pastInlineEnd(btn, margin, rect), window.innerWidth - 232),
       maxHeight,
     });
   };
@@ -565,7 +565,7 @@ export function Sidebar() {
   const showTip = (tip: { id: string; label: string; description: string }, el: HTMLElement) => {
     if (labeled || draggingId) return;
     const rect = el.getBoundingClientRect();
-    setHoverTip({ ...tip, top: rect.top + rect.height / 2, start: pastInlineEnd(el, 10) });
+    setHoverTip({ ...tip, top: rect.top + rect.height / 2, start: pastInlineEnd(el, 10, rect) });
   };
   const showHoverTip = (section: NavFeature, el: HTMLElement) =>
     showTip({ id: section.id, label: navText.label(section.id), description: navText.description(section.id) }, el);

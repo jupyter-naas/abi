@@ -66,7 +66,7 @@ export function CollapsibleSection({
       const rect = sectionRef.current.getBoundingClientRect();
       setTooltipPosition({
         top: rect.top,
-        start: pastInlineEnd(sectionRef.current, 8),
+        start: pastInlineEnd(sectionRef.current, 8, rect),
       });
       setShowTooltip(true);
     }

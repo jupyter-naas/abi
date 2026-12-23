@@ -86,6 +86,8 @@ function FilesExplorerRowMenu({
       setPos(null);
       return;
     }
+    // The direction does not change while the menu is open: read it once.
+    const rtl = isRtlElement(triggerRef.current);
     const update = () => {
       const trigger = triggerRef.current;
       if (!trigger) return;
@@ -99,7 +101,7 @@ function FilesExplorerRowMenu({
             width: menuEl?.offsetWidth || 160,
             height: menuEl?.offsetHeight || 68,
           },
-          isRtlElement(trigger),
+          rtl,
         ),
       );
     };

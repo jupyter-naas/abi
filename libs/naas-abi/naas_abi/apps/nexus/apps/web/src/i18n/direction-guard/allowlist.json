@@ -16,6 +16,12 @@
   },
   {
     "file": "src/components/shell/mobile/safe-area.ts",
+    "text": "paddingLeft",
+    "reason": "A phone's notch and rounded corners are on a physical side: env(safe-area-inset-left / right) pads that side in both directions."
+  },
+  {
+    "file": "src/components/shell/mobile/safe-area.ts",
+    "text": "paddingRight",
     "reason": "A phone's notch and rounded corners are on a physical side: env(safe-area-inset-left / right) pads that side in both directions."
   },
   {
@@ -25,7 +31,13 @@
   },
   {
     "file": "src/components/shell/sidebar/files-explorer-menu.css",
-    "reason": "The ⋯ menu is fixed in screen coordinates (placeExplorerMenu, which asks the direction): left 0 while it is measured, and the anchored menu's right cancelled."
+    "text": "right: auto",
+    "reason": "Cancels the anchored context menu's right: the ⋯ menu is fixed in screen coordinates (placeExplorerMenu, which asks the direction)."
+  },
+  {
+    "file": "src/components/shell/sidebar/files-explorer-menu.css",
+    "text": "left: 0",
+    "reason": "The ⋯ menu is measured at the screen origin before placeExplorerMenu places it."
   },
   {
     "file": "src/components/shell/sidebar/files-explorer-tree.tsx",

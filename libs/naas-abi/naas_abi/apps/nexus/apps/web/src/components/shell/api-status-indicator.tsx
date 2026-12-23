@@ -182,10 +182,11 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
       setPopoverPos(null);
       return;
     }
+    const rtl = isRtlElement(triggerRef.current);
     const updatePos = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const end = Math.max(8, isRtlElement(triggerRef.current) ? rect.left : window.innerWidth - rect.right);
+      const end = Math.max(8, rtl ? rect.left : window.innerWidth - rect.right);
       if (compact) {
         setPopoverPos({
           placement: 'above',

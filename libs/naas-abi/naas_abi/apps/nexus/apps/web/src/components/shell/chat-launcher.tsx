@@ -64,8 +64,9 @@ function cornerTaken(button: HTMLElement): boolean {
   if (!host) return false;
   const box = host.getBoundingClientRect();
   // The corner is at the page's end: its right left to right, its left right to left.
-  const inward = isRtlElement(button) ? 1 : -1;
-  const end = inward > 0 ? box.left + CORNER_GAP : box.right - CORNER_GAP;
+  const rtl = isRtlElement(button);
+  const inward = rtl ? 1 : -1;
+  const end = rtl ? box.left + CORNER_GAP : box.right - CORNER_GAP;
   const bottom = box.bottom - CORNER_GAP;
   const points = [
     [end + inward * (SIZE / 2), bottom - SIZE / 2],

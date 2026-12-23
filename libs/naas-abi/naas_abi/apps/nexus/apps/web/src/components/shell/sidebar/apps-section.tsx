@@ -233,7 +233,7 @@ export function AppsSection({ collapsed, detailOnly }: { collapsed: boolean; det
     setTooltip({
       name,
       description,
-      position: { top: rect.top, start: pastInlineEnd(event.currentTarget, 8) },
+      position: { top: rect.top, start: pastInlineEnd(event.currentTarget, 8, rect) },
     });
   };
   const hideTooltip = () => setTooltip(null);

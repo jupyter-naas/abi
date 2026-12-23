@@ -22,7 +22,7 @@ import {
   getPaneSurfaceForPath,
 } from '@/lib/feature-office-agents';
 import { ColumnResizeHandle } from '@/components/ui/split-pane';
-import { startPanelDelta } from '@/i18n/bidi';
+import { isRtlElement } from '@/i18n/bidi';
 import { CONTENT_MIN_WIDTH } from '@/lib/shell-columns';
 import { useInShellDrawer } from './shell-panes';
 import dynamic from 'next/dynamic';
@@ -47,6 +47,7 @@ export function AIPane() {
   const [showHistory, setShowHistory] = useState(false);
   const [showOverflow, setShowOverflow] = useState(false);
   const dragStartX = useRef(0);
+  const dragRtl = useRef(false);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -90,7 +91,7 @@ export function AIPane() {
     const onMove = (e: MouseEvent) => {
       if (!isDraggingRef.current) return;
       // The pane is at the end of the line: it grows as the pointer moves toward the start.
-      const delta = startPanelDelta(dragStartX.current - e.clientX, document.documentElement);
+      const delta = dragRtl.current ? e.clientX - dragStartX.current : dragStartX.current - e.clientX;
       setAiPaneWidth(dragStartWidth.current + delta);
     };
     const onUp = () => {
@@ -128,6 +129,7 @@ export function AIPane() {
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = e.clientX;
+      dragRtl.current = isRtlElement(e.currentTarget as Element);
       dragStartWidth.current = aiPaneWidth;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';

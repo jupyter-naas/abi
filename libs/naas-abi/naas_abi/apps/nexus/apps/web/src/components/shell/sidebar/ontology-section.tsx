@@ -91,7 +91,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
       description,
       position: {
         top: rect.top,
-        start: pastInlineEnd(event.currentTarget, 8),
+        start: pastInlineEnd(event.currentTarget, 8, rect),
       },
     });
   };
