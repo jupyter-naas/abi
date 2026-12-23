@@ -11,6 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.service import FilesService
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AuthzDenied
 from naas_abi.apps.nexus.apps.api.app.services.slides import drive_assets, exports
 from naas_abi.apps.nexus.apps.api.app.services.slides.exports import (
+    DeckExportService,
     DeckState,
     WorkspaceDeckExports,
     bump,
@@ -172,3 +173,18 @@ def test_an_unknown_format_is_refused(files) -> None:
         asyncio.run(
             _exports(files).export("board-review", "docx", deck=DECK, theme=THEME, layout_dirs=())
         )
+
+
+@pytest.mark.asyncio
+async def test_the_export_service_answers_the_stored_path(team, files) -> None:
+    """The shape the agent's export port (#2206) calls: ``export(deck_ref, format)``."""
+    read: list[str] = []
+
+    async def source(slug: str):
+        read.append(slug)
+        return DECK, THEME, ()
+
+    service = DeckExportService(_exports(files), source)
+    path = await service.export("board-review", "pptx")
+    assert path == "operations/slides/board-review/board-review.pptx"
+    assert read == ["board-review"]

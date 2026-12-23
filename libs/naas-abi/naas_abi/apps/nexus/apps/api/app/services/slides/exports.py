@@ -30,7 +30,7 @@ import hashlib
 import json
 import mimetypes
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -383,6 +383,30 @@ class WorkspaceDeckExports:
         return await self.store(slug, export, DeckState.of(deck, theme))
 
 
+# What a deck export reads: ``deck.json``, its theme and its layout folders, by slug.
+DeckSource = Callable[[str], Awaitable[tuple[Mapping[str, Any], Theme, tuple[Any, ...]]]]
+
+
+class DeckExportService:
+    """``export(deck_ref, format) -> stored path``, the shape of ``slides/export_port.py``
+    (#2206): reads the deck through ``source`` (the router's ``deck_export_service``
+    reads it as the export route does), then makes and keeps the export."""
+
+    def __init__(self, exports: WorkspaceDeckExports, source: DeckSource) -> None:
+        self.exports = exports
+        self.source = source
+
+    async def stored(self, deck_ref: str, format: str) -> StoredExport:
+        deck, theme, layout_dirs = await self.source(deck_ref)
+        return await self.exports.export(
+            deck_ref, format, deck=deck, theme=theme, layout_dirs=layout_dirs
+        )
+
+    async def export(self, deck_ref: str, format: str) -> str:
+        """The export's path in the workspace drive."""
+        return (await self.stored(deck_ref, format)).path
+
+
 class SealedOfficeRenderer(OfficeRendererPort):
     """The parity gate's LibreOffice, run as the Files previews run it
     (``files/office_conversion.py``): a child process with limits, a profile of its
@@ -416,8 +440,10 @@ class SealedOfficeRenderer(OfficeRendererPort):
 
 __all__ = [
     "FIRST_VERSION",
-    "SealedOfficeRenderer",
     "LONG_DECK_SLIDES",
+    "DeckExportService",
+    "DeckSource",
+    "SealedOfficeRenderer",
     "MANIFEST",
     "DeckState",
     "ExportError",

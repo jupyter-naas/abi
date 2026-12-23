@@ -56,6 +56,7 @@ from naas_abi.apps.nexus.apps.api.app.services.slides.decks import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.slides.exports import (
     LONG_DECK_SLIDES,
+    DeckExportService,
     ExportError,
     SealedOfficeRenderer,
     StoredExport,
@@ -1150,6 +1151,21 @@ async def _run_export(
     return await exports.export(
         slug, fmt, deck=document, theme=template.theme, layout_dirs=layout_dirs(template)
     )
+
+
+def deck_export_service(
+    request: Request, db: AsyncSession | None, current_user: User, workspace_id: str
+) -> DeckExportService:
+    """``export(deck_ref, format) -> stored path`` for ``current_user`` in the workspace,
+    the deck read as the export route reads it: what the agent's export port (#2206)
+    is wired to."""
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import layout_dirs
+
+    async def source(slug: str) -> tuple[dict[str, Any], Any, tuple[Any, ...]]:
+        document, template = await _export_source(request, db, workspace_id, slug)
+        return document, template.theme, layout_dirs(template)
+
+    return DeckExportService(_deck_exports(request, current_user, workspace_id), source)
 
 
 def _export_http_error(exc: BaseException) -> HTTPException:
