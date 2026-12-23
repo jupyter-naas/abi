@@ -47,7 +47,7 @@ export default function GlobalError({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', padding: 32 }}>
           <div style={{ maxWidth: 600, textAlign: 'center' }}>
             {words && <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>{words.title}</h2>}
-            <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16 }}>
+            <div dir="ltr" style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'start', marginBottom: 16 }}>
               <p style={{ color: '#ff6b6b', fontSize: 14 }}>{error.message}</p>
               <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap' }}>{error.stack}</pre>
             </div>
