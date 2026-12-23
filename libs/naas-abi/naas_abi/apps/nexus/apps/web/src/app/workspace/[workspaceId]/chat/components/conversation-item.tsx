@@ -87,7 +87,7 @@ export const ConversationItem = React.memo(function ConversationItem({
         {pinned && <Pin size={iconSize} className="chat-list-row-pin" />}
         <MessageSquare size={iconSize} className="chat-list-row-icon" />
         {/* A title someone typed reads in its own direction (D5). */}
-        <span className="chat-list-row-title"><bdi>{shownTitle}</bdi></span>
+        <span dir="auto" className="chat-list-row-title">{shownTitle}</span>
         <div
           className="chat-list-row-menu-trigger touch-target"
           onClick={(e) => {

@@ -328,7 +328,7 @@ function PdfPreviewPanel({ url, onClose, width }: { url: string; onClose: () => 
     <div className="flex min-h-0 flex-1 flex-col border-border bg-background" style={panelSize(width)}>
       {/* Header */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{filename}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate text-xs font-medium text-foreground [text-align:match-parent]">{filename}</span>
         <a
           href={url}
           target="_blank"
@@ -2942,7 +2942,7 @@ export function ChatInterface({
                     className="group flex items-center gap-1.5 rounded-lg border border-border bg-muted px-2.5 py-1.5 text-xs text-foreground"
                   >
                     <FileText size={13} className="shrink-0 text-workspace-accent" />
-                    <span className="max-w-[160px] truncate">{filename}</span>
+                    <span dir="auto" className="max-w-[160px] truncate">{filename}</span>
                     <button
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
@@ -3246,7 +3246,7 @@ export function ChatInterface({
                                   void fetchMyDriveFiles(parent);
                                 }}
                               >
-                                ← {tc('back')}
+                                <span className="rtl-mirror inline-block">←</span> {tc('back')}
                               </button>
                             )}
                             <button
@@ -3291,7 +3291,7 @@ export function ChatInterface({
                                   <span className="shrink-0 text-muted-foreground">
                                     {file.type === 'folder' ? '📁' : '📄'}
                                   </span>
-                                  <span className="flex-1 truncate text-start">{file.name}</span>
+                                  <span dir="auto" className="flex-1 truncate [text-align:match-parent]">{file.name}</span>
                                   {file.type === 'file' && (
                                     <span className="shrink-0 text-muted-foreground">{tc('add')}</span>
                                   )}
@@ -4026,7 +4026,7 @@ const MessageBubble = React.memo(function MessageBubble({
         return (
           <div className="my-5">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <div className="text-micro uppercase tracking-wide text-muted-foreground">
+              <div dir="ltr" className="text-micro uppercase tracking-wide text-muted-foreground">
                 {language || 'text'}
               </div>
               {codeContent && (
@@ -4110,7 +4110,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 className="flex items-center gap-1.5 rounded-lg border border-border bg-muted px-2.5 py-1.5 text-xs text-foreground"
               >
                 <FileText size={13} className="shrink-0 text-workspace-accent" />
-                <span className="max-w-[200px] truncate">{filename}</span>
+                <span dir="auto" className="max-w-[200px] truncate">{filename}</span>
               </div>
             ))}
           </div>
@@ -4276,7 +4276,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
-                className={`shrink-0 text-muted-foreground transition-transform duration-150 ${sourcesExpanded ? 'rotate-90' : ''}`}
+                className={`rtl-mirror shrink-0 text-muted-foreground transition-transform duration-150 ${sourcesExpanded ? 'rotate-90' : ''}`}
               >
                 <polyline points="9 18 15 12 9 6" />
               </svg>
@@ -4302,7 +4302,7 @@ const MessageBubble = React.memo(function MessageBubble({
                       className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors hover:bg-muted"
                     >
                       <span className="w-4 shrink-0 text-center tabular-nums text-muted-foreground">{i + 1}</span>
-                      <span className="flex-1 truncate font-medium text-foreground">{displayUrl}</span>
+                      <span dir="ltr" className="flex-1 truncate font-medium text-foreground [text-align:match-parent]">{displayUrl}</span>
                       {/* Where it opens: on hover, always on a touch screen. */}
                       {inPreview ? (
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>

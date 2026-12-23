@@ -89,8 +89,10 @@
   color: var(--workspace-accent, #22c55e);
 }
 
+/* Its own direction (dir="auto"), the list's alignment: a long title shows its beginning. */
 .chat-list-row-title {
   flex: 1;
+  text-align: match-parent;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

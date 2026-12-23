@@ -356,7 +356,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   <Zap size={iconSize} className="chat-list-row-icon" />
                   <span className="chat-list-row-title">
                     {skill.name}
-                    <Ltr className="chat-list-row-skill-slug">/{skill.slug}</Ltr>
+                    <span className="chat-list-row-skill-slug"><Ltr>/{skill.slug}</Ltr></span>
                   </span>
                   <div
                     className="chat-list-row-menu-trigger touch-target"
