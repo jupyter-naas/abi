@@ -87,7 +87,7 @@ export function ChatDetailView({
           </button>
           <div className="min-w-0">
             <div className="text-xs uppercase tracking-wider text-muted-foreground">{tc('conversation')}</div>
-            <div className="truncate font-mono text-sm font-medium text-foreground">{conversationId}</div>
+            <div dir="ltr" className="w-fit max-w-full truncate font-mono text-sm font-medium text-foreground">{conversationId}</div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -123,7 +123,7 @@ export function ChatDetailView({
         />
       )}
       {data && (
-        <Card title={data.title || conversationId} subtitle={t('subtitle', { count: data.messages.length, agent: data.agent })}>
+        <Card title={<bdi>{data.title || conversationId}</bdi>} subtitle={t('subtitle', { count: data.messages.length, agent: data.agent })}>
           {data.messages.length === 0 ? (
             <EmptyBlock>{t('noMessages')}</EmptyBlock>
           ) : (
@@ -198,7 +198,7 @@ function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZo
         )}
       </div>
       {steps.length > 0 && <ChatStepsList steps={steps} alignEnd={isUser} />}
-      <div className={bubble}>{message.content || <span className="opacity-50">{t('empty')}</span>}</div>
+      <div className={bubble} dir="auto">{message.content || <span className="opacity-50">{t('empty')}</span>}</div>
       {hasFeedbackDetails && (
         <div className="max-w-[85%] space-y-1 border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-foreground">
           {typeof feedbackType === 'string' && feedbackType && (
@@ -216,7 +216,7 @@ function ChatMessageBubble({ message, timeZone }: { message: ChatMessage; timeZo
           {typeof feedbackDetail === 'string' && feedbackDetail && (
             <div className="whitespace-pre-wrap">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-destructive">{t('detail')}</span>{' '}
-              {feedbackDetail}
+              <bdi>{feedbackDetail}</bdi>
             </div>
           )}
         </div>
@@ -238,7 +238,7 @@ function ChatStepsList({ steps, alignEnd }: { steps: ChatMessageStep[]; alignEnd
               <span className="font-medium text-foreground">{s.tool_name}</span>
               <span
                 className={cn(
-                  'ml-auto text-[10px] uppercase tracking-wide text-muted-foreground',
+                  'ms-auto text-[10px] uppercase tracking-wide text-muted-foreground',
                   s.status === 'done' && 'text-primary',
                   s.status === 'error' && 'text-destructive'
                 )}

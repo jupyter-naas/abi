@@ -8,6 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText } from '@/i18n/message';
 import { levelHint, type AccessLevel, type LevelRow } from '@/lib/access-model/access-levels';
 import { useAccessLevelLabel } from './bulk-access';
@@ -74,7 +75,7 @@ export function AccessLevelChoice({
                   <ul data-level-action-list={level}>
                     {(row.actions[level] ?? []).map((action) => (
                       <li key={action} data-action-row={action} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-mono">{action}</span>
+                        <Ltr className="font-mono">{action}</Ltr>
                         {emits(action)}
                       </li>
                     ))}

@@ -219,7 +219,7 @@ export default function WorkflowsSettingsPage() {
                     <td className="align-top">
                       <p className="font-medium">{item.display_name}</p>
                       {item.description ? (
-                        <p className="line-clamp-2 text-xs text-muted-foreground" title={item.description}>
+                        <p dir="auto" className="line-clamp-2 text-xs text-muted-foreground own-direction" title={item.description}>
                           {item.description}
                         </p>
                       ) : null}

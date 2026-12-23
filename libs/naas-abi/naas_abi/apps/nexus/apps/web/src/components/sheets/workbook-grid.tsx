@@ -249,10 +249,11 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
     <div className="sheets-grid-formula-bar">
       <input aria-label={t('goToCell')} value={nameBox} onChange={e => setNameBox(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { const p = parseAddress(nameBox); if (p) { navigate(p.row, p.col); viewport.current?.focus(); } else setMessage(msg('sheets.grid.badAddress')); } }} />
       <span aria-hidden="true">ƒx</span>
-      <input ref={formulaBar} aria-label={t('cellValue')} value={draft} disabled={disabled} onFocus={() => { cancelBlur.current = false; clearPoint(); setEditSource('bar'); setEditing(true); }} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} placeholder={t('cellPlaceholder')} />
+      <input ref={formulaBar} aria-label={t('cellValue')} dir="auto" value={draft} disabled={disabled} onFocus={() => { cancelBlur.current = false; clearPoint(); setEditSource('bar'); setEditing(true); }} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} placeholder={t('cellPlaceholder')} />
     </div>
     </>}
-    <div ref={viewport} className="sheets-grid-viewport" role="grid" aria-label={model.sheets[index].name} aria-rowcount={rows + 1} aria-colcount={cols + 1} aria-activedescendant={`sheet-cell-${active.row}-${active.col}`} tabIndex={0}
+    {/* The sheet is content (#2241, D5): its columns run A to Z left to right; each cell's text takes its own direction (CSS). */}
+    <div ref={viewport} className="sheets-grid-viewport" dir="ltr" role="grid" aria-label={model.sheets[index].name} aria-rowcount={rows + 1} aria-colcount={cols + 1} aria-activedescendant={`sheet-cell-${active.row}-${active.col}`} tabIndex={0}
       onScroll={e => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       onCopy={e => { if (editing || e.target !== viewport.current) return; e.preventDefault(); e.clipboardData.setData('text/plain', copyRange(model, index, active, end)); }}
       onPaste={e => { if (editing || disabled || e.target !== viewport.current) return; e.preventDefault(); const values = parseClipboard(e.clipboardData.getData('text/plain')); if (values.reduce((n, r) => n + r.length, 0) > 100000) { setMessage(msg('sheets.grid.pasteLimit', { count: 100000 })); return; } publish(patchCells(model, index, active, values)); setEnd({ row: active.row + values.length - 1, col: active.col + Math.max(...values.map(r => r.length)) - 1 }); }}
@@ -288,7 +289,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
               onPointerDown={e => { if (e.target instanceof HTMLInputElement) return; if (editing && draft.startsWith('=')) { e.preventDefault(); pickCell({ row: r, col: c }); return; } if (editing && current) return; e.preventDefault(); select({ row: r, col: c }, e.shiftKey); dragging.current = true; viewport.current?.focus(); }}
               onPointerEnter={() => { if (dragging.current) setEnd({ row: r, col: c }); }}
               onDoubleClick={() => { if (!disabled) { beginEdit(String(value)); } }}>
-              {current && editing && editSource === 'cell' ? <input ref={editor} aria-label={t('editCell', { cell: address(active) })} value={draft} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} /> : typeof shown === 'number' ? format.number(Number(shown.toPrecision(12)), { maximumFractionDigits: 10 }) : String(shown)}
+              {current && editing && editSource === 'cell' ? <input ref={editor} dir="auto" aria-label={t('editCell', { cell: address(active) })} value={draft} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} /> : typeof shown === 'number' ? format.number(Number(shown.toPrecision(12)), { maximumFractionDigits: 10 }) : String(shown)}
             </div>;
           })}
         </div>)}

@@ -105,14 +105,14 @@ export function RolePickerDialog({
       }
     >
       <div className="relative">
-        <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Search size={14} className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('searchPlaceholder')}
           aria-label={tc('search')}
-          className="h-9 pl-8"
+          className="h-9 ps-8"
           data-field="role-search"
         />
       </div>
@@ -135,7 +135,7 @@ export function RolePickerDialog({
                   className="mt-0.5"
                 />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm text-foreground">{option.name}</span>
+                  <span dir="auto" className="block truncate text-sm text-foreground own-direction">{option.name}</span>
                   {hint && <span className="block text-xs text-muted-foreground">{text(hint)}</span>}
                 </span>
               </label>

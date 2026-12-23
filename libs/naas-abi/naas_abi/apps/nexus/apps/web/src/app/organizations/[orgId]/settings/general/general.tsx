@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { BadgeCheck, Clock, Mail, MapPin, Save } from 'lucide-react';
 import { DEFAULT_LOCALE } from '@/i18n/config';
+import { Ltr } from '@/components/ui/ltr';
 import { Card } from '@/components/ui/card';
 import { getApiUrl } from '@/lib/config';
 import { selectSession, useAuthStore } from '@/stores/auth';
@@ -308,8 +309,10 @@ export default function OrganizationGeneralPage() {
           <div className="min-w-0">
             <h3 className="account-profile-avatar-info-name">{summary.name || orgId}</h3>
             <p className="account-profile-avatar-info-email">
-              {summary.slug ? `/${summary.slug} · ` : ''}
-              {orgId}
+              <Ltr>
+                {summary.slug ? `/${summary.slug} · ` : ''}
+                {orgId}
+              </Ltr>
               {summary.role ? t('yourRole', { role: summary.role }) : ''}
             </p>
             <p className="account-profile-avatar-info-hint">

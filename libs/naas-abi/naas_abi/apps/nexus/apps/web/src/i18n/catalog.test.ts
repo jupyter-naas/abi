@@ -6,6 +6,7 @@ import { compareMessages, tidyText } from './compare';
 import cases from './compare-cases.json';
 import { CATALOG_LANGUAGES, DEFAULT_LOCALE } from './config';
 import { completeMessages, flattenMessages, type MessageTree } from './overlay';
+import { translationGaps } from './translation-checks';
 
 /**
  * The catalogs (D2): French has exactly the keys of `en.json`, the other languages no key it lacks
@@ -84,6 +85,12 @@ describe('message catalogs (#2138, D2)', () => {
       const shown = flattenMessages(completeMessages(readCatalog(DEFAULT_LOCALE), readCatalog(code), code));
       expect([...shown.keys()]).toEqual([...source.keys()]);
       expect(misfits(shown, code)).toEqual([]);
+    });
+
+    // Read in the translation alone, so a change to the English never trips it.
+    it(`${code} writes the plural forms and the isolates its language needs (translation-checks.ts)`, () => {
+      const gaps = [...flattenMessages(readCatalog(code))].flatMap(([key, text]) => translationGaps(text, code).map((gap) => `${key}: ${gap}`));
+      expect(gaps).toEqual([]);
     });
   }
 });

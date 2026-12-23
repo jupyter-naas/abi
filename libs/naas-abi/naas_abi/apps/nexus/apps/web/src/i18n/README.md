@@ -2,7 +2,7 @@
 
 Every label, message and piece of text the web app writes comes from one catalog per language.
 English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation, kept whole
-by every pull request. Eight more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi;
+by every pull request. Nine more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi, ar;
 "Languages that may lag", below). The rule
 is kept by a test (the guard, below) that every pull request runs. Decisions: ADR
 `docs/adr/20261221_nexus_i18n.md` (D1 to D8; D4 amended on 2026-12-22, #2186).
@@ -115,17 +115,19 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `message.ts`, `registry.ts` | Messages built outside components: `msg`, `UserError`, `useText`, `translate` |
 | `format.ts` | Formatting helpers |
 | `locale-cookies.ts`, `locale-sync.tsx`, `reload.ts` | The language cookies, the account mirror, the reload after a save |
-| `pseudo.ts` | The pseudo-language |
+| `pseudo.ts` | The pseudo-languages (`en-XA`, and `ar-XB` mirrored) |
+| `direction.ts`, `bidi.ts` | The direction of a language, and right to left in code |
+| `direction-guard/audit.ts`, `direction-guard/guard.test.ts`, `direction-guard/allowlist.json` | The right-to-left guard |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
-## Languages that may lag (#2220 to #2227)
+## Languages that may lag (#2220 to #2227, #2250)
 
-Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean and Hindi have a catalog each.
-**A pull request writes English and French, and never touches the other eight.** Nothing fails, and
+Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean, Hindi and Arabic have a catalog
+each. **A pull request writes English and French, and never touches the other nine.** Nothing fails, and
 no command is to be run, whatever it does to a label:
 
-| The pull request | The eight languages, meanwhile |
+| The pull request | The nine languages, meanwhile |
 |---|---|
 | adds a label | show the English |
 | changes its variables, tags or forms | leave their old text aside, show the English |
@@ -136,15 +138,19 @@ no command is to be run, whatever it does to a label:
 translated" in the language's column of Platform settings › Language, where an administrator may
 write it at once.
 
-**The pass** brings the eight up to date, apart from the features (before a release, for instance):
+**The pass** brings the nine up to date, apart from the features (before a release, for instance):
 `pnpm i18n:todo` counts what each language has to write, reworded messages included;
 `pnpm i18n:todo de` lists it with the English, the French and the present text; `pnpm i18n:apply de`
-writes the translations back and refuses one that does not fit; `pnpm i18n:done` closes the pass
+writes the translations back and refuses one that does not fit (`compare.ts`; in Arabic, also a plural
+without its six forms or a range not isolated left to right, `translation-checks.ts`); `pnpm i18n:done` closes the pass
 (`scripts/i18n-translate.ts`). The words come from `glossary.md`.
 
 The first version was written by an AI model, one per language, and read by no native speaker. Tone:
 formal address in Spanish (usted), German (Sie), Dutch (u), Russian (вы) and Hindi (आप); polite forms
-in Japanese (です・ます) and Korean (합니다); neutral in Chinese.
+in Japanese (です・ます) and Korean (합니다); neutral in Chinese. Arabic (#2250, Modern Standard Arabic)
+is neutral and formal, without needless gendered forms (verbal nouns on buttons, `يُرجى` in sentences;
+`glossary.md`, "Arabic"); it was written the same way, and is to be read by a person who reads Arabic
+before the right-to-left epic (#2241) goes into `main`.
 
 ## Texts changed by an administrator (#2193)
 
@@ -357,6 +363,8 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
   console: `document.cookie = 'nexus-language=en-XA; path=/'`, then reload). Every message of `en.json`
   shows accented, about 40 % longer and in brackets (`[Šáṽé ~]`): plain English is a text not
   translated, a missing bracket is a clipped label. A production build ignores the cookie.
+  "Mirrored pseudo-language, right to left (development)" is `ar-XB`: the page right to left, the
+  English words written backwards (`evaS`), as Arabic letters behave ("Right to left", below).
 - **Route sweep in French or in the pseudo-language:** the responsive checks
   (`e2e/responsive.spec.ts`, Nexus `AGENTS.md` › Testing and verification) take
   `NEXUS_E2E_LANGUAGE`: `fr` sets the person's cookie, so the account must have chosen French
@@ -368,9 +376,96 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
   NEXUS_E2E_LANGUAGE=en-XA WEB_URL=… NEXUS_API_URL=… pnpm test:responsive --project desktop --project phone
   ```
 
+## Right to left (#2241)
+
+Arabic, and any right-to-left language an administrator adds (Hebrew, Persian, Urdu…), reads Nexus
+from the right: the dock, the sidebar, tables, tiles and arrows mirror. One code serves both
+directions, and left to right does not move by a pixel. Decisions: epic #2241 (D1 to D9), ADR
+`docs/adr/20261223_nexus_rtl.md`.
+
+**How it works.** The direction comes from the page's language, never from a setting:
+`localeDirection` (`direction.ts`, one list of right-to-left languages and scripts) gives `<html
+dir>`, which the root layout renders on the server, so the first paint is laid out right. The root
+provider hands it to Radix (`DirectionProvider`): menus, sub-menus, tabs and their arrow keys follow.
+A component that must know it reads Radix's `useDirection()` (`@radix-ui/react-direction`); code that
+holds an element asks `isRtlElement(el)` (below). Arabic letters take IBM
+Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to the Arabic blocks by its
+`unicode-range`: Latin stays in Inter, and a page with no Arabic letter downloads none of it.
+
+**Building a feature: right to left.**
+
+1. **Logical sides, not left and right.** `ms-`/`me-` (not `ml-`/`mr-`), `ps-`/`pe-`, `start-`/`end-`
+   (not `left-`/`right-`), `border-s`/`border-e`, `rounded-s`/`rounded-e`, `text-start`/`text-end`,
+   `gap-` (not `space-x-`); in CSS `margin-inline-start`, `padding-inline-end`, `inset-inline-start`,
+   `border-inline-start`, `text-align: start`; in a style object `marginInlineStart`, `insetInlineStart`.
+   No `rtl:` variant where a logical class does it. A symmetric pair (`left-0 right-0`, `px-4`) and
+   centring (`left-1/2 -translate-x-1/2`) are the same both ways. A header cell takes `text-start`
+   itself: a `th` centres when it only inherits `start`.
+2. **Icons that point a way turn by themselves:** one rule of `app/globals.css` mirrors back, next,
+   open, a closed tree node, a panel's side, log in and out, reply, send (`ChevronRight`, `ArrowLeft`,
+   `PanelLeft`, `LogOut`, `Send`…) by the class lucide puts on each icon (`lucide-chevron-right`), in a
+   right-to-left page or island. It composes with a rotation: an open chevron still points down. Undo,
+   an external link (`ArrowUpRight`), a chart, a media control are not on the list. `rtl-keep` keeps one
+   as drawn; `rtl-mirror` turns another element (an icon that is not lucide's). A new directional icon
+   goes on that list.
+3. **Radix sides:** `align="start" | "end"` mirror, `side="left" | "right"` do not: use `side` only for
+   top and bottom.
+4. **Code that reads the pointer or a box** (a resize, a popover placed from `getBoundingClientRect`,
+   keyboard arrows) works in screen coordinates and asks the direction: `isRtlElement(el)` (the
+   browser's `:dir(rtl)`, so an island and `dir="auto"` count),
+   `inlineStep(key, el)` (ArrowRight is "next" left to right, "previous" right to left),
+   `startPanelDelta(dx, el)` for a column at the start of the line (`src/i18n/bidi.ts`;
+   `useColumnResize`, `placeHoverTip` and `Tabs` use them).
+5. **What does not mirror (D3) keeps left to right:** a figure with its unit, a ratio (`13 / 16`, which
+   would read `16 / 13`), a range, a version, an identifier, a path, an email, a URL: `<Ltr>`
+   (`components/ui/ltr.tsx`) in JSX, `ltrText()` for a string (an attribute, a value given to a
+   message). `code`, `pre`, `kbd` and `samp` read left to right by a base rule of `globals.css`: they need
+   nothing. Logs and JSON shown outside them, maps, graph and flow canvases: `dir="ltr"` on their container.
+   A chart keeps time left to right (D4): `dir="ltr"` on its plot, its title and legend outside it.
+   A range or a ratio written inside a message (`Rows {start}–{end} of {total}`) is isolated by the
+   right-to-left translation itself, with `⁦…⁩` around it.
+6. **Content keeps its own direction (D5):** a message, a document, a sheet, a name typed by someone
+   follow their text (`dir="auto"` on their element); only the tool around them mirrors. A name or a
+   line cut short or in a list also takes the class `own-direction`, which lines it up with its
+   container (it does nothing on an element with no direction of its own). A field needs neither:
+   `globals.css` handles inputs without a `dir`.
+7. **Check:** `pnpm test` (the guard below) and the page in the mirrored pseudo-language.
+
+**The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) fails on anything tied to a side:
+Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations (a shorthand
+that gives the left and the right different values too: `padding: 4px 10px 4px 30px`), and Radix
+`side="left" | "right"`. A symmetric pair and a centring (`left: 50%` with `translate(-50%)`) pass.
+`direction-guard/audit.ts` says what counts and what does not; it reads the files of the label guard,
+`guard/audit.ts`, and the `.css` ones. There is no baseline: the count is zero (#2251).
+`direction-guard/allowlist.json` names what is physical on purpose, each with its reason: a file, or one
+text of a file (`left` where a box is placed from screen coordinates).
+
+**Captures, before and after.** `e2e/rtl.spec.ts` (`playwright.rtl.config.ts`) opens the key screens
+in English, French, Arabic and the mirrored pseudo-language, at a computer's, a tablet's and a phone's
+size, checks `<html dir>` and compares each with
+the former run's capture, kept in `test-results/rtl-before/` (git-ignored). From `apps/nexus/`, against
+`abi dev up` (a development build: the pseudo-language exists only there):
+
+```bash
+export WEB_URL=http://localhost:<nexus-web> NEXUS_API_URL=http://localhost:<api>
+pnpm test:rtl --update-snapshots   # on the branch the work starts from: before
+pnpm test:rtl                      # after: a screen that moved fails, with expected, actual and diff
+pnpm test:rtl --project 'fr-*'     # one language (setup runs with it)
+```
+
+English must not move; a mirrored screen that moved is what the change fixed, to look at. A screen
+whose data changes between two runs (an agent list that arrives late) shows as moved too: run it again.
+
+**Recipe for a new area.** On its branch:
+1. add the area's screens to `ROUTES` in `e2e/rtl.spec.ts`, and take the captures before;
+2. fix its files, by the checklist above, and look at each page in the mirrored pseudo-language (a
+   column filter opened from a header is placed by `filterAnchor(trigger)`);
+3. run the guard: nothing tied to a side is left;
+4. run the captures after: English unchanged, mirrored as it should be; put both in the pull request.
+
 ## Glossary (D7)
 
-Product nouns are decided once, for the eight other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
+Product nouns are decided once, for the nine other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
 assistant) and the names of modules stay as they are.
 
 | English | Français |
@@ -440,6 +535,7 @@ The French was reviewed by Florent (product owner) on 2026-12-21; do not reword 
 - **Shared words** (`common`): a word several areas read with the same meaning and the same French is
   one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
   as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
-- **Right to left:** an added language such as Arabic shows its texts, but the layout stays left to right.
+- **Right to left:** Arabic and any right-to-left language an administrator adds are laid out mirrored
+  ("Right to left", above); their texts are what the catalog or the administrator wrote.
 - `app/global-error.tsx` (the root layout failed) reads the files: no edited text, no added language.
 - **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

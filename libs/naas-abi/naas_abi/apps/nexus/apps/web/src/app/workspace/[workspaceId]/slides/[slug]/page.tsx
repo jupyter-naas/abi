@@ -834,7 +834,7 @@ export default function SlidesEditorPage() {
       refreshDisabled={loading || refreshing}
       trailing={
         status || dirty || saving || exporting || refreshing ? (
-          <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
+          <div className="ms-2 flex items-center gap-2 border-s border-border ps-2">
             {status && (
               <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
                 {text(status)}
@@ -1008,7 +1008,7 @@ export default function SlidesEditorPage() {
                   ) : (
                     <>
                       <p className="font-medium">{te('codeRejected')}</p>
-                      <ul className="mt-1 list-disc pl-4">
+                      <ul className="mt-1 list-disc ps-4">
                         {report?.violations.map((v, i) => <li key={i}>{v.message}</li>)}
                       </ul>
                     </>

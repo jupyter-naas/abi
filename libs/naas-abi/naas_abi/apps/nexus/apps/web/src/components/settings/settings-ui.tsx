@@ -81,8 +81,9 @@ export const settingsTable = {
   wrapper: 'max-h-[65vh] overflow-auto border border-border bg-card',
   // Separate borders: with collapsed borders a sticky header loses its bottom border on scroll.
   table: 'w-full border-separate border-spacing-0 text-sm',
-  headRow: 'text-left',
-  th: 'sticky top-0 z-[1] border-b border-border bg-muted px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground',
+  headRow: 'text-start',
+  // `text-start` on the cell too: a header cell centres itself when it inherits `start` (#2241).
+  th: 'sticky top-0 z-[1] border-b border-border bg-muted px-3 py-2 text-start text-xs font-medium uppercase tracking-wide text-muted-foreground',
   row: 'transition-colors hover:bg-muted/40 [&:last-child>td]:border-b-0',
   td: 'border-b border-border px-3 py-3 align-middle',
 };

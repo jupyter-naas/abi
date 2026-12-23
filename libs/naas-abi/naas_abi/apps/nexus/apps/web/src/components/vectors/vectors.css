@@ -64,7 +64,7 @@
 
 .vector-collection-stats > * {
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 
 .vector-collection-panel {
@@ -82,7 +82,7 @@
 }
 
 .vector-collection-bar__end {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);

@@ -101,6 +101,7 @@ export function DatasetSqlEditor({
       <textarea
         className="dataset-table-sql"
         aria-label="SQL"
+        dir="ltr"
         value={sql}
         readOnly={!canRun}
         onChange={(event) => setSql(event.target.value)}

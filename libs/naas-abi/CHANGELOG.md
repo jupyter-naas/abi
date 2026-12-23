@@ -121,6 +121,24 @@
 
 <!-- version list -->
 
+## v8.31.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: Slides editor classes on logical sides for right to left
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`45395a5`](https://github.com/jupyter-naas/abi/commit/45395a571ccf5dc4c34193299d1ddcc059702994))
+
+
+## v8.30.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: Right to left, epic review: the column drop line keeps the accent, code needs no dir,
+  one resize sign helper ([#2241](https://github.com/jupyter-naas/abi/pull/2241),
+  [`c29dbb3`](https://github.com/jupyter-naas/abi/commit/c29dbb31c858177efbe2189bd95caf9fef41c13a))
+
+
 ## v8.29.0 (2026-12-23)
 
 ### Bug Fixes

@@ -1,5 +1,6 @@
 'use client';
 
+import { Ltr } from '@/components/ui/ltr';
 import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -242,7 +243,7 @@ export function OntologiesOffer({
                       <SelectRowCell selection={selection} rowKey={row.id} label={row.label} disabled={saving || !row.editable} />
                       <td>
                         <span className="font-medium text-foreground">{row.label}</span>
-                        <p className="font-mono text-xs text-muted-foreground">{row.id}</p>
+                        <p className="font-mono text-xs text-muted-foreground"><Ltr>{row.id}</Ltr></p>
                       </td>
                       <td className="text-muted-foreground">{row.module ?? ''}</td>
                       <td>

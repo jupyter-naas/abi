@@ -22,8 +22,9 @@ import { readOrganization } from '@/lib/organization-resource';
 import { useOrganizationStore } from '@/stores/organization';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { getWorkspaceHomePath } from '@/lib/feature-access';
+import { Ltr } from '@/components/ui/ltr';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { matchesSearch } from '@/app/settings/lib/search';
@@ -161,7 +162,7 @@ export default function OrganizationWorkspacesPage() {
   const [columnFilters, setColumnFilters] = useState<Partial<Record<ColumnId, ColumnFilterState>>>(
     {}
   );
-  const [openFilter, setOpenFilter] = useState<{ id: ColumnId; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: ColumnId } & FilterAnchor) | null>(
     null
   );
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -541,12 +542,7 @@ export default function OrganizationWorkspacesPage() {
                                   setOpenFilter(null);
                                   return;
                                 }
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                setOpenFilter({
-                                  id: column.id,
-                                  left: rect.left,
-                                  top: rect.bottom + 4,
-                                });
+                                setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                               }}
                             >
                               <Filter size={11} />
@@ -559,7 +555,7 @@ export default function OrganizationWorkspacesPage() {
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={columnFilters[column.id]}
                             onChange={(next) =>
                               setColumnFilters((current) => ({ ...current, [column.id]: next }))
@@ -615,7 +611,7 @@ export default function OrganizationWorkspacesPage() {
                           <WorkspaceLogo workspace={workspace} />
                           <div className="org-settings-users-identity">
                             <p className="org-settings-users-name">{workspace.name}</p>
-                            <p className="org-settings-users-email">/{workspace.slug}</p>
+                            <p className="org-settings-users-email"><Ltr>/{workspace.slug}</Ltr></p>
                           </div>
                         </div>
                       </td>
@@ -646,7 +642,7 @@ export default function OrganizationWorkspacesPage() {
                               ))}
                               {features.length > FEATURES_SHOWN && (
                                 <span className="org-workspaces-feature org-workspaces-feature-more">
-                                  +{features.length - FEATURES_SHOWN}
+                                  <Ltr>+{features.length - FEATURES_SHOWN}</Ltr>
                                 </span>
                               )}
                             </>

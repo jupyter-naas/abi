@@ -75,7 +75,7 @@ export default function OrganizationsPage() {
       <header className="flex h-14 items-center border-b bg-card/50 px-4">
         <button
           onClick={handleCancel}
-          className="mr-3 flex items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="me-3 flex items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           title={tc('backToWorkspace')}
         >
           <ArrowLeft size={20} />
@@ -109,7 +109,7 @@ export default function OrganizationsPage() {
                   key={org.id}
                   onClick={() => router.push(`/organizations/${org.id}/settings`)}
                   className={cn(
-                    'group flex items-center gap-3 rounded-lg border bg-card p-4 text-left transition-all',
+                    'group flex items-center gap-3 rounded-lg border bg-card p-4 text-start transition-all',
                     'hover:border-primary/50 hover:bg-muted/50'
                   )}
                 >
@@ -128,14 +128,14 @@ export default function OrganizationsPage() {
 
                   {/* Info */}
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-medium">{org.name}</h3>
-                    <p className="truncate text-xs text-muted-foreground">/{org.slug}</p>
+                    <h3 dir="auto" className="truncate text-sm font-medium own-direction">{org.name}</h3>
+                    <p dir="ltr" className="truncate text-xs text-muted-foreground own-direction">/{org.slug}</p>
                   </div>
 
                   {/* Arrow */}
                   <ArrowRight
                     size={16}
-                    className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                    className="shrink-0 text-muted-foreground transition-transform ltr:group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 group-hover:text-primary"
                   />
                 </button>
               );})}

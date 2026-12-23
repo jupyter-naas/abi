@@ -238,14 +238,14 @@ function ResultRow({
       data-testid={`explore-search-hit-${hit.kind}`}
       data-active={active || undefined}
       className={cn(
-        'flex w-full items-center gap-2 px-3 py-1.5 text-left',
+        'flex w-full items-center gap-2 px-3 py-1.5 text-start',
         active ? 'bg-muted' : 'hover:bg-muted',
       )}
       title={hit.uri}
     >
       <span className="shrink-0">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{hit.label || compactUri(hit.uri)}</span>
+        <span dir="auto" className="truncate text-xs font-medium own-direction">{hit.label || compactUri(hit.uri)}</span>
         <span className="truncate text-[10px] text-muted-foreground">
           {hit.kind === 'individual'
             ? hit.class_label

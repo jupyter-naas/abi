@@ -92,12 +92,12 @@ export function MapsAccessCell({
     <>
       <button
         type="button"
-        className="inline-flex min-w-0 max-w-full items-center gap-1 text-left underline-offset-2 hover:underline"
+        className="inline-flex min-w-0 max-w-full items-center gap-1 text-start underline-offset-2 hover:underline"
         onClick={() => setOpen(true)}
         title={t('chooseHint')}
       >
         <Users size={12} className="shrink-0" aria-hidden />
-        <span className="truncate">{summary}</span>
+        <span dir="auto" className="truncate own-direction">{summary}</span>
       </button>
       {open && permissions.data ? (
         <MapsAccessModal
@@ -236,7 +236,7 @@ function MapsAccessModal({
                   onCheckedChange={(checked) => toggle(w.id, checked === true)}
                   aria-label={w.name}
                 />
-                <span className="truncate">{w.name}</span>
+                <span dir="auto" className="truncate own-direction">{w.name}</span>
                 {owner ? <span className="text-xs text-muted-foreground">{t('ownerTag')}</span> : null}
                 {w.id === workspaceId && !owner ? (
                   <span className="text-xs text-muted-foreground">{t('thisWorkspaceTag')}</span>

@@ -1,6 +1,7 @@
 /** Pure helpers for the Jobs tab. */
 import { useCallback } from 'react';
 import { useTranslations } from 'next-intl';
+import { ltrText } from '@/i18n/bidi';
 import { formatter } from '@/i18n/format';
 import { msg, type Message, type MessageKey, type Text } from '@/i18n/message';
 import { absoluteTime } from '../data/data-model';
@@ -85,8 +86,17 @@ export function triggerLabel(kind: string): Text {
   return kind || msg('settings.platform.system.orchestrations.trigger.unknown');
 }
 
-/** Milliseconds as "820 ms", "4.2 s", "3 min 05 s", "1 h 12 min" (the decimal mark of the page's language). */
+/**
+ * Milliseconds as "820 ms", "4.2 s", "3 min 05 s", "1 h 12 min" (the decimal mark of the page's language).
+ * The units are always Latin: isolated left to right, or a right-to-left page reads "ms 820" (#2241, D3).
+ */
 export function formatMs(ms: number | null | undefined): string {
+  const text = durationText(ms);
+  return text === '—' ? text : ltrText(text);
+}
+
+/** `formatMs` without its isolate, for a text that is compared (a column's filter), not shown. */
+export function durationText(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;

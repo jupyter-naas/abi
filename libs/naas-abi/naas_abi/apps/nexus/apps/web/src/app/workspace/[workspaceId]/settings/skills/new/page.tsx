@@ -102,6 +102,7 @@ export default function NewSkillPage() {
                 value={values.slug}
                 onChange={(e) => draft.set({ slug: e.target.value })}
                 placeholder={t('new.slugPlaceholder')}
+                dir="ltr"
                 className="font-mono"
               />
             </Field>

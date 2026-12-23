@@ -148,7 +148,7 @@ export function SlidesLayoutGallery({
   const footer =
     mode === 'change' ? (
       <>
-        <div className="mr-auto min-w-0 text-xs text-muted-foreground" data-testid="slides-layout-change-preview">
+        <div className="me-auto min-w-0 text-xs text-muted-foreground" data-testid="slides-layout-change-preview">
           {!chosen ? (
             t('changeHint')
           ) : previewing ? (
@@ -205,7 +205,7 @@ export function SlidesLayoutGallery({
                   title={label}
                   aria-pressed={mode === 'change' ? selected : undefined}
                   data-testid={`slides-layout-${layout.id}`}
-                  className="group flex w-full flex-col gap-1.5 text-left disabled:cursor-default"
+                  className="group flex w-full flex-col gap-1.5 text-start disabled:cursor-default"
                 >
                   <span
                     className={cn(

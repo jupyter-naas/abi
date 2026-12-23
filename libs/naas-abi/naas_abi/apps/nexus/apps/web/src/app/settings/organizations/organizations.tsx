@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText, type Text } from '@/i18n/message';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
-import { ColumnFilterPopover } from '@/components/ui/column-filter-popover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
 import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
@@ -136,12 +137,12 @@ function OrganizationRow({
               </div>
             )}
             <div className="org-settings-users-identity">
-              <p className="org-settings-users-name">{organization.name}</p>
-              <p className="org-settings-users-email">{organization.slug}</p>
+              <p dir="auto" className="org-settings-users-name own-direction">{organization.name}</p>
+              <p dir="ltr" className="org-settings-users-email own-direction">{organization.slug}</p>
             </div>
           </div>
         </td>
-        <td className="platform-users-mono">{organization.id}</td>
+        <td className="platform-users-mono"><Ltr>{organization.id}</Ltr></td>
         <td data-field="legal_name">
           {organization.legal_name || <span className="platform-users-muted">—</span>}
         </td>
@@ -294,7 +295,7 @@ export function PlatformOrganizations({
   const [sortKey, setSortKey] = useState<OrganizationColumnId>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filters, setFilters] = useState<Partial<Record<OrganizationColumnId, ColumnFilterState>>>({});
-  const [openFilter, setOpenFilter] = useState<{ id: OrganizationColumnId; left: number; top: number } | null>(
+  const [openFilter, setOpenFilter] = useState<({ id: OrganizationColumnId } & FilterAnchor) | null>(
     null
   );
 
@@ -493,8 +494,7 @@ export function PlatformOrganizations({
                                 setOpenFilter(null);
                                 return;
                               }
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenFilter({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                              setOpenFilter({ id: column.id, ...filterAnchor(event.currentTarget) });
                             }}
                           >
                             <Filter size={11} />
@@ -506,7 +506,7 @@ export function PlatformOrganizations({
                             label={t(`columns.${column.id}`)}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={filters[column.id]}
                             onChange={(next) => setFilters((current) => ({ ...current, [column.id]: next }))}
                             onClear={() =>

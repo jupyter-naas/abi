@@ -3,10 +3,11 @@
 import { useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { formatCount, sourceLabel } from './system-format';
+import { formatCount, formatPair, sourceLabel } from './system-format';
 import type { Overview } from './system-types';
 import { StatusDot } from './system-ui';
 import { useText } from '@/i18n/message';
+import { ltrText } from '@/i18n/bidi';
 
 export function SystemOverview({ overview }: { overview: Overview }) {
   const t = useTranslations('settings.platform.system.overview');
@@ -22,7 +23,7 @@ export function SystemOverview({ overview }: { overview: Overview }) {
         <div className="system-kpis">
           <KpiCard
             label={t('kernelServing')}
-            value={`${overview.serving_services} / ${overview.kernel_services}`}
+            value={formatPair(overview.serving_services, overview.kernel_services)}
             hint={t('natsInstances', { count: overview.service_instances })}
           />
           <KpiCard label={t('requestsServed')} value={formatCount(overview.requests)} hint={t('sinceStarted')} />
@@ -31,7 +32,7 @@ export function SystemOverview({ overview }: { overview: Overview }) {
           <KpiCard
             label="NATS"
             value={server ? server.version : '–'}
-            hint={server ? t('natsHint', { connections: server.connections, uptime: server.uptime }) : t('monitoringUnavailable')}
+            hint={server ? t('natsHint', { connections: server.connections, uptime: ltrText(server.uptime) }) : t('monitoringUnavailable')}
           />
           <KpiCard
             label={t('tracing')}

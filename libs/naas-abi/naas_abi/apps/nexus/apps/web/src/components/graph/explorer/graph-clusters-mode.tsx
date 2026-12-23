@@ -371,7 +371,7 @@ export function GraphClustersMode({
           {instance ? (
             <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
               <div className="graph-workspace-panel-head">
-                <strong className="truncate" title={instance.label}>{instance.label}</strong>
+                <strong dir="auto" className="truncate own-direction" title={instance.label}>{instance.label}</strong>
                 {onOpenIndividual ? (
                   <button type="button" className="graph-icon-button" aria-label={t('openPageOf', { name: instance.label })} title={t('openPage')} onClick={() => onOpenIndividual(instance.id)}>
                     <ArrowUpRight size={14} aria-hidden />
@@ -465,7 +465,7 @@ export function GraphClustersMode({
       {cluster ? (
         <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedCluster')}>
           <div className="graph-workspace-panel-head">
-            <strong className="truncate">{cluster.label}</strong>
+            <strong dir="auto" className="truncate own-direction">{cluster.label}</strong>
           </div>
           <dl className="graph-cluster-figures">
             <div>

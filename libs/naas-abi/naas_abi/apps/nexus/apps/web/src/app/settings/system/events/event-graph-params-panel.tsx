@@ -87,7 +87,7 @@ export function EventGraphParamsPanel({
       </button>
 
       {open && (
-        <div className="absolute bottom-full right-0 z-30 mb-1 max-h-[70vh] w-80 overflow-y-auto rounded-lg border bg-background p-3 shadow-lg">
+        <div className="absolute bottom-full end-0 z-30 mb-1 max-h-[70vh] w-80 overflow-y-auto rounded-lg border bg-background p-3 shadow-lg">
           <Tabs
             variant="segmented"
             label={t('viewTabs')}
