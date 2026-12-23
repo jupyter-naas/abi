@@ -3936,6 +3936,7 @@
     "knowledgeGraphPage": {
       "descriptionWorkspace": "Les graphes nommés que lit cet espace de travail : ouvrez-en un pour explorer ses instances",
       "descriptionPlatform": "Chaque graphe nommé du triple store, par rôle",
+      "descriptionOrganization": "De quoi est faite cette organisation : ses espaces de travail, ses personnes et leurs rôles, et ce que propose chaque espace de travail",
       "tabs": {
         "knowledge": "Connaissances"
       },
@@ -3943,6 +3944,7 @@
       "noGraphs": "Aucun graphe pour l’instant",
       "noGraphsWorkspace": "Créez un graphe, ou demandez à un administrateur d’en partager un avec cet espace de travail.",
       "noGraphsPlatform": "Le triple store ne contient encore aucun graphe nommé.",
+      "noGraphsOrganization": "Le graphe de cette organisation est écrit quelques secondes après un changement. Rechargez la page dans un instant.",
       "newGraph": "Nouveau graphe",
       "filtered": "Filtré :",
       "figuresLabel": "Chiffres des graphes",
@@ -7772,6 +7774,7 @@
           "users": "Utilisateurs",
           "groups": "Groupes",
           "analytics": "Analytique",
+          "knowledge-graph": "Graphe de connaissances",
           "policies": "Permissions",
           "features": "Fonctionnalités",
           "core-services": "Services principaux",
@@ -8858,6 +8861,7 @@
               "copySparql": "Copier une requête SPARQL",
               "description": "Graphes RDF nommés : ontologies, schéma et données d’instances.",
               "schemaReadOnly": "Schéma · lecture seule",
+              "platformReadOnly": "Plateforme · lecture seule",
               "empty": "Vide",
               "emptyTitle": "Aucun graphe nommé",
               "emptyText": "Créez-en un en Turtle, ou laissez un module charger ses ontologies.",
@@ -11272,6 +11276,7 @@
           "users": "Les membres de l’organisation et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
           "analytics": "Comment les membres utilisent les espaces de travail de l’organisation",
+          "knowledge-graph": "De quoi est faite l’organisation : espaces de travail, personnes, rôles, offres",
           "policies": "Les permissions qui décident qui peut faire quoi, ici et dans ses espaces de travail",
           "features": "Les fonctionnalités de Nexus que ses espaces de travail peuvent proposer, et jusqu’à quel niveau",
           "core-services": "Jusqu’où vont les personnes avec chaque service du moteur, dans chaque espace de travail",

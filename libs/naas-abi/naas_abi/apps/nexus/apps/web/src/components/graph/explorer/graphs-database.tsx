@@ -75,7 +75,7 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       instances: graph.pending ? null : graph.named_individuals ?? null,
       classes: graph.pending ? null : graph.classes ?? null,
       owner,
-      access: target.scope === 'platform' ? null : graph.can_write ? 'write' : 'read',
+      access: target.scope !== 'workspace' ? null : graph.can_write ? 'write' : 'read',
       updatedAt: graph.updated_at ?? null,
       description: graph.description?.trim() || null,
       pending: !!graph.pending,
@@ -148,7 +148,8 @@ const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
 /** The properties a card shows as badges; the others are its facts. */
 const BADGE_KEYS: GraphKey[] = ['role', 'access', 'owner'];
 
-/** The views of a scope. The platform shows no access: its administrators read every graph. */
+/** The views of a scope. Only a workspace's graphs say an access (the others are read only),
+ *  and an organization's graph no owner workspace. */
 export function graphViews(scope: KnowledgeGraphTarget['scope'], text: (value: Text) => string = translate): DatabaseViewsOptions<GraphKey, GraphViewType> {
   const types: Record<GraphViewType, string> = {
     gallery: text(msg('graph.graphsDatabase.views.gallery')),
@@ -157,7 +158,7 @@ export function graphViews(scope: KnowledgeGraphTarget['scope'], text: (value: T
   // The default views' names: the table lists the graphs (the Instances tab lists their instances).
   const names: Record<GraphViewType, string> = { gallery: types.gallery, table: text(msg('graph.graphsDatabase.views.graphs')) };
   const visible = (type: GraphViewType) =>
-    DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
+    DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || (key !== 'access' && (scope === 'platform' || key !== 'owner')));
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
     // v3 dropped Board; v4 names the table "Graphs". Views saved before are not read back.
     storagePrefix: 'nexus.graph.graphs.views.v4',

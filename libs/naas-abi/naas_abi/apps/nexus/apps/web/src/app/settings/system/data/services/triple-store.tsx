@@ -14,6 +14,8 @@ import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 const SCHEMA_ROLE = 'schema';
+// The platform's own graphs (#2235): rebuilt by Nexus, read here.
+const PLATFORM_ROLE = 'platform';
 // Mirrors the adapter: an absolute IRI safe inside SPARQL's <...>.
 const IRI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|\\^`]+$/;
 
@@ -37,7 +39,7 @@ function count(entry: ResourceEntry): number | null {
   return raw === undefined ? null : Number(raw);
 }
 
-function GraphBadge({ label, tone }: { label: 'schemaReadOnly' | 'empty'; tone?: 'info' }) {
+function GraphBadge({ label, tone }: { label: 'schemaReadOnly' | 'platformReadOnly' | 'empty'; tone?: 'info' }) {
   const t = useTranslations('settings.platform.system.data.services.tripleStore');
   return <Badge variant={tone}>{t(label)}</Badge>;
 }
@@ -193,6 +195,7 @@ export const tripleStoreView: ServiceView = {
   badges: (entry) => (
     <>
       {entry.attributes.role === SCHEMA_ROLE && <GraphBadge tone="info" label="schemaReadOnly" />}
+      {entry.attributes.role === PLATFORM_ROLE && <GraphBadge tone="info" label="platformReadOnly" />}
       {count(entry) === 0 && <GraphBadge label="empty" />}
     </>
   ),

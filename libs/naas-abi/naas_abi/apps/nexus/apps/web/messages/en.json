@@ -3936,6 +3936,7 @@
     "knowledgeGraphPage": {
       "descriptionWorkspace": "The named graphs this workspace reads: open one to explore its instances",
       "descriptionPlatform": "Every named graph of the triple store, by role",
+      "descriptionOrganization": "What this organization is made of: its workspaces, people and roles, and what each workspace offers",
       "tabs": {
         "knowledge": "Knowledge"
       },
@@ -3943,6 +3944,7 @@
       "noGraphs": "No graphs yet",
       "noGraphsWorkspace": "Create a graph, or ask an administrator to share one with this workspace.",
       "noGraphsPlatform": "The triple store holds no named graph yet.",
+      "noGraphsOrganization": "The graph of this organization is written a few seconds after a change. Reload the page in a moment.",
       "newGraph": "New graph",
       "filtered": "Filtered:",
       "figuresLabel": "Graph figures",
@@ -7772,6 +7774,7 @@
           "users": "Users",
           "groups": "Groups",
           "analytics": "Analytics",
+          "knowledge-graph": "Knowledge graph",
           "policies": "Policies",
           "features": "Features",
           "core-services": "Core Services",
@@ -8858,6 +8861,7 @@
               "copySparql": "Copy a SPARQL query",
               "description": "Named RDF graphs: ontologies, schema and instance data.",
               "schemaReadOnly": "Schema · read-only",
+              "platformReadOnly": "Platform · read-only",
               "empty": "Empty",
               "emptyTitle": "No named graphs",
               "emptyText": "Create one from Turtle, or let a module load its ontologies.",
@@ -11272,6 +11276,7 @@
           "users": "The members of the organization and their role",
           "groups": "Groups of people, to give rights to many at once",
           "analytics": "How members use the organization’s workspaces",
+          "knowledge-graph": "What the organization is made of: workspaces, people, roles and offers",
           "policies": "The policies that decide who may do what, here and in its workspaces",
           "features": "The Nexus features its workspaces may offer, and up to which level",
           "core-services": "How far people go with each engine service, in every workspace",

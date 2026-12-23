@@ -10,7 +10,7 @@ const cache = new GraphReadCache();
 const GRAPH_CACHE_REVALIDATE = 'graph-cache-revalidate';
 const requestKey = (endpoint: string, payload: string) =>
   JSON.stringify([getApiUrl(), useAuthStore.getState().user?.id, endpoint, payload]);
-const cacheable = (endpoint: string) => endpoint.startsWith('explorer/') || endpoint.startsWith('admin/explorer/');
+const cacheable = (endpoint: string) => /^(admin\/|organizations\/[^/]+\/)?explorer\//.test(endpoint);
 
 useAuthStore.subscribe((state, previous) => {
   if (state.user?.id !== previous.user?.id || hasSession(state) !== hasSession(previous)) cache.clear();
@@ -39,7 +39,7 @@ export function graphErrorText(error: unknown): Message {
   return errorText(error, msg('shell.sidebar.graph.request.failed'));
 }
 
-/** Only Explorer reads (a workspace's or the platform's) are cached, with the full workspace/filter/page and current user in the key. */
+/** Only Explorer reads (a workspace's, an organization's or the platform's) are cached, with the full workspace/filter/page and current user in the key. */
 export async function readGraph<T>(endpoint: string, payload: string, signal: AbortSignal, force = false): Promise<T> {
   const key = requestKey(endpoint, payload);
   if (force) cache.delete(key);

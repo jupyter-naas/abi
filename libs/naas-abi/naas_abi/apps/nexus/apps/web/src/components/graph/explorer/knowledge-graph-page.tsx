@@ -110,6 +110,18 @@ export interface KnowledgeGraphListProps {
   onOpenInstance?: (uri: string, graphUri: string) => void;
 }
 
+/** What each scope lists, and says when it holds none (`graph.knowledgeGraphPage`). */
+const DESCRIPTIONS = {
+  workspace: 'descriptionWorkspace',
+  platform: 'descriptionPlatform',
+  organization: 'descriptionOrganization',
+} as const;
+const NO_GRAPHS = {
+  workspace: 'noGraphsWorkspace',
+  platform: 'noGraphsPlatform',
+  organization: 'noGraphsOrganization',
+} as const;
+
 export type GraphsListTab = 'knowledge' | 'instances';
 export const graphsListTab = (query: string): GraphsListTab | null => {
   const tab = new URLSearchParams(query).get('tab');
@@ -229,7 +241,7 @@ export function KnowledgeGraphList({
         framed
         icon={<GraphStar size={20} />}
         title={t('noGraphs')}
-        description={target.scope === 'workspace' ? t('noGraphsWorkspace') : t('noGraphsPlatform')}
+        description={t(NO_GRAPHS[target.scope])}
       />
     );
   else
@@ -247,7 +259,7 @@ export function KnowledgeGraphList({
     <div className="knowledge-graph-page" data-scope={target.scope}>
       <PageHeader
         title={tc('knowledgeGraph')}
-        description={target.scope === 'workspace' ? t('descriptionWorkspace') : t('descriptionPlatform')}
+        description={t(DESCRIPTIONS[target.scope])}
         // What the database holds, after the sidebar's filters.
         badge={loading && !overview ? undefined : graphsBadge(records.length)}
         actions={
