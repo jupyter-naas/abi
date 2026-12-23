@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'next-intl';
 import type { Formatter } from '@/i18n/format';
 import { UserError, useText } from '@/i18n/message';
+import { isRtlElement, startPanelDelta } from '@/i18n/bidi';
 import { Send, Plus, Bot, AlertCircle, Brain, ChevronDown, X, ArrowUp, ExternalLink, HardDrive, RefreshCw, Mic, Check, Loader2, Wrench, Copy, FileText, ThumbsUp, ThumbsDown, Volume2, Square, Columns2 } from 'lucide-react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -16,6 +17,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Select, Textarea } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { Ltr } from '@/components/ui/ltr';
 import { useWorkspaceStore, getModelHistory, UNTITLED_CONVERSATION_TITLE, type Message, type MessageFeedback, type MessageFeedbackDetails, type SidebarSection, type ToolCall } from '@/stores/workspace';
 import { useSurfaceConversation } from '@/stores/chat-thread-selectors';
 import { nextChatUrl } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
@@ -389,7 +391,8 @@ function LinkWithPreview({
   const tCommon = useTranslations('common');
   const linkRef = useRef<HTMLAnchorElement>(null);
   const [showPreview, setShowPreview] = useState(false);
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  // From the start of the page's line: the card hangs from the link's start edge.
+  const [position, setPosition] = useState<{ top: number; start: number } | null>(null);
 
   const linkClass = isUserBubble
     ? 'text-white underline underline-offset-2 hover:opacity-90 [overflow-wrap:anywhere]'
@@ -407,7 +410,8 @@ function LinkWithPreview({
     const el = linkRef.current;
     if (el) {
       const rect = el.getBoundingClientRect();
-      setPosition({ left: rect.left, top: rect.bottom + 4 });
+      const start = isRtlElement(document.body) ? document.documentElement.clientWidth - rect.right : rect.left;
+      setPosition({ start, top: rect.bottom + 4 });
     }
     setShowPreview(true);
   };
@@ -421,12 +425,12 @@ function LinkWithPreview({
     showPreview && position ? (
       <span
         className="fixed flex w-72 max-w-[90vw] flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-lg"
-        style={{ left: position.left, top: position.top, zIndex: 99999 }}
+        style={{ insetInlineStart: position.start, top: position.top, zIndex: 99999 }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       >
         <div className="p-3">
-          <p className="text-xs font-medium text-foreground line-clamp-1">{domain}</p>
+          <p className="text-xs font-medium text-foreground line-clamp-1"><Ltr>{domain}</Ltr></p>
           <a
             href={href}
             target="_blank"
@@ -521,6 +525,7 @@ export function ChatInterface({
   const [isPanelDragging, setIsPanelDragging] = useState(false);
   const isPanelDraggingRef = useRef(false);
   const panelDragStartXRef = useRef(0);
+  const panelDragHandleRef = useRef<HTMLElement | null>(null);
   const panelDragStartWidthRef = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounterRef = useRef(0);
@@ -1702,7 +1707,8 @@ export function ChatInterface({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!isPanelDraggingRef.current) return;
-      const delta = panelDragStartXRef.current - e.clientX;
+      // The panel is at the end of the line: it grows toward the start (the left, left to right).
+      const delta = -startPanelDelta(e.clientX - panelDragStartXRef.current, panelDragHandleRef.current);
       setPanelWidth(Math.max(280, Math.min(900, panelDragStartWidthRef.current + delta)));
     };
     const onUp = () => {
@@ -1728,6 +1734,7 @@ export function ChatInterface({
     isPanelDraggingRef.current = true;
     setIsPanelDragging(true);
     panelDragStartXRef.current = e.clientX;
+    panelDragHandleRef.current = e.currentTarget as HTMLElement;
     panelDragStartWidthRef.current = panelWidth;
     // Lock cursor and disable text selection for the entire page during drag
     document.body.style.cursor = 'col-resize';
@@ -2915,7 +2922,7 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => removeImage(idx)}
-                      className="touch-target absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                      className="touch-target absolute -end-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                       title={t('composer.removeImage')}
                       aria-label={t('composer.removeImage')}
                     >
@@ -2939,7 +2946,7 @@ export function ChatInterface({
                     <button
                       type="button"
                       onClick={() => setPendingFileAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="touch-target ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="touch-target ms-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label={t('composer.removeAttachment')}
                       title={t('composer.removeAttachment')}
                     >
@@ -2997,7 +3004,7 @@ export function ChatInterface({
                         <button
                           type="button"
                           title={t('ingestion.retry')}
-                          className="ml-1 flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium hover:bg-destructive/20"
+                          className="ms-1 flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium hover:bg-destructive/20"
                           onClick={() => {
                             setIngestionJobs((prev) => { const next = new Map(prev); next.delete(jobId); return next; });
                             void ingestFromMyDrive(job.filename, job.filename).catch(() => {});
@@ -3011,7 +3018,7 @@ export function ChatInterface({
                         <button
                           type="button"
                           title={tc('dismiss')}
-                          className="ml-1 shrink-0 rounded-md p-0.5 hover:bg-green-500/20"
+                          className="ms-1 shrink-0 rounded-md p-0.5 hover:bg-green-500/20"
                           onClick={() => setIngestionJobs((prev) => { const next = new Map(prev); next.delete(jobId); return next; })}
                         >
                           <X size={11} />
@@ -3031,7 +3038,7 @@ export function ChatInterface({
                 <button
                   type="button"
                   onClick={() => setVoiceError(null)}
-                  className="ml-auto rounded p-0.5 hover:bg-destructive/10"
+                  className="ms-auto rounded p-0.5 hover:bg-destructive/10"
                   aria-label={tc('dismiss')}
                 >
                   <X size={12} />
@@ -3106,7 +3113,7 @@ export function ChatInterface({
                         }}
                         onMouseEnter={() => setSlashIndex(index)}
                         className={cn(
-                          'flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
+                          'flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors',
                           index === slashIndex ? 'bg-workspace-accent-10' : ''
                         )}
                       >
@@ -3129,6 +3136,8 @@ export function ChatInterface({
                 )}
                 <textarea
                   ref={textareaRef}
+                  // What one types follows its own text (D5); empty, the placeholder follows the page.
+                  dir={input ? 'auto' : undefined}
                   value={input}
                   onFocus={handleComposerFocus}
                   onChange={(e) => handleInputChange(e.target.value)}
@@ -3223,7 +3232,7 @@ export function ChatInterface({
                       </button>
 
                       {showMyDrivePicker && (
-                        <div className="absolute bottom-10 left-0 z-50 w-72 rounded-xl border border-border bg-popover shadow-lg">
+                        <div className="absolute bottom-10 start-0 z-50 w-72 rounded-xl border border-border bg-popover shadow-lg">
                           <div className="flex items-center justify-between border-b border-border px-3 py-2">
                             <span className="text-xs font-medium">{t('composer.myFiles')}</span>
                             {myDrivePath && (
@@ -3282,7 +3291,7 @@ export function ChatInterface({
                                   <span className="shrink-0 text-muted-foreground">
                                     {file.type === 'folder' ? '📁' : '📄'}
                                   </span>
-                                  <span className="flex-1 truncate text-left">{file.name}</span>
+                                  <span className="flex-1 truncate text-start">{file.name}</span>
                                   {file.type === 'file' && (
                                     <span className="shrink-0 text-muted-foreground">{tc('add')}</span>
                                   )}
@@ -3623,7 +3632,7 @@ function ToolCallsDropdown({
           className="flex min-w-0 flex-1 items-center gap-1.5 transition-colors hover:text-foreground"
         >
           <Wrench size={11} className="shrink-0" />
-          <span className="flex-1 truncate text-left">{headerLabel}</span>
+          <span className="flex-1 truncate text-start">{headerLabel}</span>
           <ChevronDown size={11} className={cn('shrink-0 transition-transform', isOpen && 'rotate-180')} />
         </button>
       </div>
@@ -3717,7 +3726,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
         ) : (
           <Check size={11} className="shrink-0 text-green-500 dark:text-green-400" />
         )}
-        <span className="flex-1 text-left font-medium text-foreground/80">
+        <span className="flex-1 text-start font-medium text-foreground/80">
           {formatToolCallLabel(tool.prefix, tool.toolName, t)}
         </span>
         {hasDetails && (
@@ -3726,7 +3735,7 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
       </button>
 
       {expanded && hasDetails && (
-        <div className="mt-2 min-w-0 space-y-2 pl-4">
+        <div className="mt-2 min-w-0 space-y-2 ps-4">
           <div className="flex justify-end">
             <button
               type="button"
@@ -3745,16 +3754,16 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
           {!isToolCall && tool.input && (
             <div>
               <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.input')}</p>
-              <pre className={TOOL_DETAIL_PRE}>{tool.input}</pre>
+              <pre dir="ltr" className={TOOL_DETAIL_PRE}>{tool.input}</pre>
             </div>
           )}
           {isToolCall && tool.output && (
-            <pre className={TOOL_DETAIL_PRE}>{prettyPrintedOutput}</pre>
+            <pre dir="ltr" className={TOOL_DETAIL_PRE}>{prettyPrintedOutput}</pre>
           )}
           {!isToolCall && tool.output && (
             <div>
               <p className="text-micro font-semibold uppercase tracking-wide text-muted-foreground/60">{t('steps.output')}</p>
-              <pre className={TOOL_DETAIL_PRE}>{tool.output}</pre>
+              <pre dir="ltr" className={TOOL_DETAIL_PRE}>{tool.output}</pre>
             </div>
           )}
         </div>
@@ -3988,6 +3997,10 @@ const MessageBubble = React.memo(function MessageBubble({
       // compact cells on one line (chat-table.tsx).
       table: ChatTable,
       td: ChatTableCell,
+      // Code, inline or in a block, reads left to right in any page (D3).
+      code: ({ children, className }: React.HTMLAttributes<HTMLElement>) => (
+        <code dir="ltr" className={className}>{children}</code>
+      ),
       pre: ({
         children,
         ...props
@@ -4027,7 +4040,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 </button>
               )}
             </div>
-            <pre {...props}>{children}</pre>
+            <pre dir="ltr" {...props}>{children}</pre>
           </div>
         );
       },
@@ -4141,7 +4154,7 @@ const MessageBubble = React.memo(function MessageBubble({
         <div
           className={cn(
             'px-1 pt-0.5 text-[12px] leading-4 text-muted-foreground',
-            isUser && 'text-right'
+            isUser && 'text-end'
           )}
         >
           {(() => {
@@ -4156,9 +4169,15 @@ const MessageBubble = React.memo(function MessageBubble({
               agent?.modelId ||
               null;
             const modelLabel = modelDisplayName(catalogModels, modelRaw) ?? modelRaw;
+            // Each part reads in its own direction: a name, a model and a date mix scripts.
             return [senderName, modelLabel ? `model: ${modelLabel}` : null, when]
               .filter(Boolean)
-              .join(' · ');
+              .map((part, index) => (
+                <React.Fragment key={index}>
+                  {index > 0 && ' · '}
+                  <bdi>{part}</bdi>
+                </React.Fragment>
+              ));
           })()}
         </div>
 
@@ -4168,7 +4187,7 @@ const MessageBubble = React.memo(function MessageBubble({
             'chat-message-body rounded-2xl px-4 py-3 text-sm',
             isUser ? 'bg-workspace-accent text-white' : 'bg-muted max-w-none',
             !isUser &&
-              '[&_p]:my-2 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_li]:pt-0.5 [&_li]:leading-relaxed [&_h1]:text-base [&_h1]:font-bold [&_h1]:mt-4 [&_h1]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:mt-2 [&_h4]:mb-0.5 [&_h5]:text-sm [&_h5]:font-medium [&_h5]:mt-1.5 [&_h6]:text-sm [&_h6]:font-medium [&_h6]:mt-1 [&_code]:bg-background/50 [&_code]:px-1 [&_code]:rounded [&_code]:font-mono [&_pre]:my-0 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-background/80 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:rounded-none [&_pre_code]:text-inherit'
+              '[&_p]:my-2 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:ps-6 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:ps-6 [&_li]:my-1 [&_li]:pt-0.5 [&_li]:leading-relaxed [&_h1]:text-base [&_h1]:font-bold [&_h1]:mt-4 [&_h1]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:mt-2 [&_h4]:mb-0.5 [&_h5]:text-sm [&_h5]:font-medium [&_h5]:mt-1.5 [&_h6]:text-sm [&_h6]:font-medium [&_h6]:mt-1 [&_code]:bg-background/50 [&_code]:px-1 [&_code]:rounded [&_code]:font-mono [&_pre]:my-0 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-background/80 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:rounded-none [&_pre_code]:text-inherit'
           )}
         >
           {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
@@ -4185,11 +4204,11 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           
           {isUser ? (
-            <p className="whitespace-pre-wrap text-left">
+            <p dir="auto" className="whitespace-pre-wrap text-start">
               {(response as string).match(URL_REGEX) ? linkifyText(response as string, true) : response}
             </p>
           ) : isStillProcessing ? (
-            <div className="max-w-full">
+            <div dir="auto" className="max-w-full">
               {responseForRender && (
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                   {responseForRender as string}
@@ -4197,9 +4216,12 @@ const MessageBubble = React.memo(function MessageBubble({
               )}
             </div>
           ) : (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-              {transformBareUrls(responseForRender as string)}
-            </ReactMarkdown>
+            // The answer follows its own text (D5): English reads left to right in a right-to-left page.
+            <div dir="auto">
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {transformBareUrls(responseForRender as string)}
+              </ReactMarkdown>
+            </div>
           )}
         </div>
 
@@ -4242,7 +4264,7 @@ const MessageBubble = React.memo(function MessageBubble({
             <button
               type="button"
               onClick={() => setSourcesExpanded(v => !v)}
-              className="flex w-full items-center gap-1.5 text-left"
+              className="flex w-full items-center gap-1.5 text-start"
             >
               <svg
                 width="10"
@@ -4277,7 +4299,7 @@ const MessageBubble = React.memo(function MessageBubble({
                         if (inPreview) onPreviewUrl?.(url);
                         else window.open(url, '_blank', 'noopener,noreferrer');
                       }}
-                      className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                      className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors hover:bg-muted"
                     >
                       <span className="w-4 shrink-0 text-center tabular-nums text-muted-foreground">{i + 1}</span>
                       <span className="flex-1 truncate font-medium text-foreground">{displayUrl}</span>
@@ -4862,7 +4884,7 @@ function VoiceRecorderBar({
   return (
     <div className="chat-composer-voice-bar">
       {/* Left: timer / status */}
-      <div className="flex min-w-[70px] items-center gap-2 pl-1 pr-2 text-xs font-medium text-muted-foreground tabular-nums">
+      <div className="flex min-w-[70px] items-center gap-2 ps-1 pe-2 text-xs font-medium text-muted-foreground tabular-nums">
         {isTranscribing ? (
           <>
             <Loader2 size={14} className="animate-spin text-workspace-accent" />
@@ -4890,7 +4912,7 @@ function VoiceRecorderBar({
       </div>
 
       {/* Right: cancel & validate */}
-      <div className="flex items-center gap-1 pr-1">
+      <div className="flex items-center gap-1 pe-1">
         <button
           type="button"
           onClick={onCancel}

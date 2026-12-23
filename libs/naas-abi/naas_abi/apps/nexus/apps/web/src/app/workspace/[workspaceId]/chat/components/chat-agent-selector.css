@@ -44,7 +44,7 @@
   position: absolute;
   z-index: 60;
   bottom: calc(100% + 6px);
-  left: 0;
+  inset-inline-start: 0;
   display: flex;
   width: min(320px, calc(100vw - 24px));
   max-height: min(360px, 55vh);
@@ -102,16 +102,17 @@
 .chat-agent-selector-toggle-knob {
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   border-radius: var(--org-border-radius, 0px);
   background: white;
-  transition: transform 0.15s ease;
+  transition: inset-inline-start 0.15s ease;
 }
 
+/* On: the knob slides to the end of the track, the right one left to right. */
 .chat-agent-selector-toggle.is-on .chat-agent-selector-toggle-knob {
-  transform: translateX(16px);
+  inset-inline-start: 18px;
 }
 
 .chat-agent-selector-scroll {
@@ -133,7 +134,7 @@
   background: transparent;
   font-size: var(--font-size-sm, 14px);
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -166,7 +167,7 @@
 }
 
 .chat-agent-selector-row.is-nested {
-  padding-left: calc(var(--space-2) + 16px);
+  padding-inline-start: calc(var(--space-2) + 16px);
 }
 
 .chat-agent-selector-chevron {
@@ -413,7 +414,7 @@
   border: none;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -512,7 +513,7 @@ button.chat-slides-composer-row:hover {
   font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 
 .chat-composer-header-toggle:hover {
@@ -573,14 +574,14 @@ button.chat-slides-composer-row:hover {
   white-space: nowrap;
 }
 
-/* Version tag: pinned to the right (margin-left: auto) regardless of the
-   name's width. */
+/* Version tag: pinned to the end (margin-inline-start: auto) regardless of
+   the name's width. */
 .chat-composer-info-version-tag {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 3px;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 1px 6px;
 }
 
@@ -619,7 +620,7 @@ button.chat-slides-composer-row:hover {
   position: absolute;
   z-index: 60;
   bottom: calc(100% + 8px);
-  left: 0;
+  inset-inline-start: 0;
   width: min(240px, calc(100vw - 24px));
   padding: 10px var(--space-3);
   border: 1px solid var(--border-hex);
@@ -729,8 +730,8 @@ button.chat-slides-composer-row:hover {
 }
 
 .chat-context-usage-popover.is-end {
-  left: auto;
-  right: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
 }
 
 .chat-composer-disclaimer-popover {
@@ -778,8 +779,7 @@ button.chat-slides-composer-row:hover {
 
 @media (max-width: 767px) {
   .chat-composer-root {
-    padding-left: 0;
-    padding-right: 0;
+    padding-inline: 0;
     padding-top: var(--space-1);
   }
 

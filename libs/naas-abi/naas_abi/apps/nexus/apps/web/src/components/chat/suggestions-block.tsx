@@ -98,7 +98,7 @@ export function SuggestionsBlock({
             className="chat-suggestion-chip"
             onClick={() => activate(suggestion)}
           >
-            {suggestion.label}
+            <bdi>{suggestion.label}</bdi>
           </button>
         ))}
       </div>
@@ -138,8 +138,8 @@ export function SuggestionsBlock({
                   onClick={() => activate(suggestion)}
                 >
                   <span className="chat-slides-composer-row-text">
-                    <span className="chat-slides-composer-row-name chat-suggestion-row-name">{suggestion.label}</span>
-                    {hint ? <span className="chat-slides-composer-row-hint">{hint}</span> : null}
+                    <span className="chat-slides-composer-row-name chat-suggestion-row-name"><bdi>{suggestion.label}</bdi></span>
+                    {hint ? <span className="chat-slides-composer-row-hint"><bdi>{hint}</bdi></span> : null}
                   </span>
                 </button>
               </li>
