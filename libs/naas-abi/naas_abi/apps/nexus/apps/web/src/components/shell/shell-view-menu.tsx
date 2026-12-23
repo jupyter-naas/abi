@@ -1,14 +1,15 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
+import { useIsomorphicLayoutEffect } from '@/hooks/use-isomorphic-layout-effect';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 /**
  * The shell's rows of the View menu (the person's own choices, kept with their layout): every
  * workspace page has them. A page whose menu bar has a View menu adds them at its end
- * (`withShellViewItems`); on any other page TopNav shows a View menu of its own with them
+ * (`useWithShellViewItems`); on any other page TopNav shows a View menu of its own with them
  * (`ShellViewMenu`), so there is one View menu on every page, never two.
  */
 
@@ -18,9 +19,6 @@ type Claim = () => () => void;
 const ShellViewClaimContext = createContext<Claim | null>(null);
 
 export const ShellViewClaimProvider = ShellViewClaimContext.Provider;
-
-// Before paint, so TopNav drops its own View menu in the frame the page's appears.
-const useClaimEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 /** TopNav's side: whether a page's View menu holds the shell's rows, and the claim to hand down. */
 export function useShellViewClaims(): { claimed: boolean; claim: Claim } {
@@ -33,32 +31,31 @@ export function useShellViewClaims(): { claimed: boolean; claim: Claim } {
 }
 
 /** The shell's View rows: Right panel quick access (the floating chat button), ticked when on. */
-export function useShellViewItems(): MenuEntry[] {
+function useShellViewItems(): MenuEntry[] {
   const t = useTranslations('shell.viewMenu');
   const visible = useWorkspaceStore((s) => s.chatLauncherVisible);
-  const setVisible = useWorkspaceStore((s) => s.setChatLauncherVisible);
+  const toggle = useWorkspaceStore((s) => s.toggleChatLauncher);
   return [
     {
       id: 'chat-launcher',
       label: t('chatLauncher'),
       title: t('chatLauncherHint'),
       checked: visible,
-      onSelect: () => setVisible(!visible),
+      onSelect: toggle,
       testId: 'view-menuitem-chat-launcher',
     },
   ];
 }
 
 /**
- * A page's View rows followed by the shell's, after a separator; `after` comes last (Home's Add
- * widgets row, under the chat one). Calling it tells TopNav not to show its own View menu.
+ * A page's View rows followed by the shell's, after a separator. Calling it tells TopNav not to
+ * show its own View menu (claimed before paint, so the two never show in the same frame).
  */
-export function useWithShellViewItems(items: MenuEntry[], after: MenuEntry[] = []): MenuEntry[] {
+export function useWithShellViewItems(items: MenuEntry[]): MenuEntry[] {
   const claim = useContext(ShellViewClaimContext);
-  useClaimEffect(() => claim?.(), [claim]);
+  useIsomorphicLayoutEffect(() => claim?.(), [claim]);
   const shell = useShellViewItems();
-  const own = items.length > 0 ? [...items, { kind: 'separator' as const, id: 'shell-view-separator' }] : [];
-  return [...own, ...shell, ...after];
+  return items.length > 0 ? [...items, { kind: 'separator', id: 'shell-view-separator' }, ...shell] : shell;
 }
 
 /** TopNav's View menu, on the pages whose menu bar has none. */

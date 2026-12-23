@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { MessageSquare } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
+import { useMounted } from '@/hooks/use-mounted';
 import { getFeatureForWorkspacePath } from '@/lib/feature-access';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -27,32 +28,24 @@ const RAISED_BOTTOM = 80;
 export const CORNER_BUTTON_CLASS =
   'bg-black/55 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:bg-white/85 dark:text-neutral-900 dark:hover:bg-white';
 
-/**
- * Whether the launcher shows: not hidden by the person (View › Right panel quick access),
- * not on a phone, not while the pane is open, not on Chat.
- */
-export function showsChatLauncher(params: {
-  isMobile: boolean;
-  paneOpen: boolean;
-  pathname: string | null;
-  hidden?: boolean;
-}): boolean {
-  if (params.hidden || params.isMobile || params.paneOpen) return false;
+/** Whether the launcher shows: not on a phone, not while the pane is open, not on Chat. */
+export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean; pathname: string | null }): boolean {
+  if (params.isMobile || params.paneOpen) return false;
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
 /**
- * Whether the chat launcher is on the page now (false until mounted, as on the server). Home's
- * Add widgets button takes the corner when it is not.
+ * Whether the chat launcher is on the page now: mounted (the server knows no preference), not
+ * hidden by the person (View › Right panel quick access), and `showsChatLauncher`. Home's Add
+ * widgets button takes the corner when it is not.
  */
 export function useChatLauncherShown(): boolean {
   const isMobile = useIsMobile();
   const pathname = usePathname();
   const paneOpen = useWorkspaceStore((s) => s.contextPanelOpen);
   const visible = useWorkspaceStore((s) => s.chatLauncherVisible);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  return mounted && showsChatLauncher({ isMobile, paneOpen, pathname, hidden: !visible });
+  const mounted = useMounted();
+  return mounted && visible && showsChatLauncher({ isMobile, paneOpen, pathname });
 }
 
 /** On feature pages, follow the workspace theme like the other page controls. */

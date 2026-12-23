@@ -308,10 +308,10 @@ interface WorkspaceState {
   setContextPanelOpen: (open: boolean) => void;
   /** The floating chat button in a page's corner (View › Right panel quick access). Persisted. */
   chatLauncherVisible: boolean;
-  setChatLauncherVisible: (visible: boolean) => void;
+  toggleChatLauncher: () => void;
   /** Home's floating Add widgets button (Home › View). Persisted. */
   homeAddWidgetsVisible: boolean;
-  setHomeAddWidgetsVisible: (visible: boolean) => void;
+  toggleHomeAddWidgets: () => void;
   /** The left column the chat pane closed to free the screen, given back when the
    *  pane closes (null: none to give back). Not persisted. */
   panelSectionBeforePane: SidebarSection | null;
@@ -727,9 +727,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   toggleContextPanel: () => set((state) => chatPaneChange(state, !state.contextPanelOpen)),
   setContextPanelOpen: (open) => set((state) => chatPaneChange(state, open)),
   chatLauncherVisible: true,
-  setChatLauncherVisible: (visible) => set({ chatLauncherVisible: visible }),
+  toggleChatLauncher: () => set((state) => ({ chatLauncherVisible: !state.chatLauncherVisible })),
   homeAddWidgetsVisible: true,
-  setHomeAddWidgetsVisible: (visible) => set({ homeAddWidgetsVisible: visible }),
+  toggleHomeAddWidgets: () => set((state) => ({ homeAddWidgetsVisible: !state.homeAddWidgetsVisible })),
   panelSectionBeforePane: null,
   deferPanelToPane: (section) => {
     const state = get();

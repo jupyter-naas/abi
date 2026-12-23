@@ -130,7 +130,7 @@ export function TopNav() {
 
           {/* View holds the person's own choices on every page: here when the page's
               menu bar has no View menu to take them (shell-view-menu.tsx). */}
-          {mounted && !(nav && shellView.claimed) && <ShellViewMenu />}
+          {mounted && !shellView.claimed && <ShellViewMenu />}
         </div>
 
         {/* Below xl the bar is too narrow for the centred workspace title to

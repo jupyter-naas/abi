@@ -119,9 +119,6 @@ export function HomeWidgets({
   const { confirm, dialog: confirmDialog } = useConfirm();
   const t = useTranslations('home.widgets');
   const tc = useTranslations('common');
-  const chatLauncherShown = useChatLauncherShown();
-  // On a computer the person may hide it (Home › View); Edit › Edit widgets… still opens the gallery.
-  const addButtonVisible = useWorkspaceStore((s) => s.homeAddWidgetsVisible) || isMobile;
   const kindLabel = (type: HomeWidget['type']) => t(`kinds.${type}.label`);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Columns of the desk, and their pitch: the cells stretch so the columns fill its width. */
@@ -432,26 +429,8 @@ export function HomeWidgets({
     </section>
   ) : null;
 
-  // There for whoever edits the widgets, unless they hid it; on a computer it sits left of the
-  // chat launcher, at its height, and takes the corner when the launcher is not there (the
-  // pane is open, or the person hid it).
   const addButton =
-    canEdit && !editing && addButtonVisible ? (
-      <button
-        type="button"
-        onClick={() => onEditingChange(true)}
-        className={cn(
-          'flex items-center gap-1.5',
-          CORNER_BUTTON_CLASS,
-          isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
-        )}
-        style={isMobile ? undefined : { right: chatLauncherShown ? CHAT_LAUNCHER_INSET : CORNER_GAP, bottom: CORNER_GAP }}
-        data-testid="home-widgets-add"
-        data-desk-corner
-      >
-        <Plus size={14} /> {t('add')}
-      </button>
-    ) : null;
+    canEdit && !editing ? <AddWidgetsButton isMobile={isMobile} onClick={() => onEditingChange(true)} /> : null;
 
   // Phone: the widgets stack in order above the icons.
   if (isMobile) {
@@ -576,5 +555,35 @@ export function HomeWidgets({
       {configDialog}
       {confirmDialog}
     </>
+  );
+}
+
+/**
+ * Home's Add widgets button, for whoever edits the widgets, unless they hid it (Home › View; on
+ * a phone it stays, with no View menu to bring it back). On a computer it sits left of the chat
+ * launcher, at its height, and takes the corner when the launcher is not there (the pane is
+ * open, or the person hid it). Its own component, so the pane and the preference re-render the
+ * button only, not the desk.
+ */
+function AddWidgetsButton({ isMobile, onClick }: { isMobile: boolean; onClick: () => void }) {
+  const t = useTranslations('home.widgets');
+  const visible = useWorkspaceStore((s) => s.homeAddWidgetsVisible);
+  const chatLauncherShown = useChatLauncherShown();
+  if (!visible && !isMobile) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'flex items-center gap-1.5',
+        CORNER_BUTTON_CLASS,
+        isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
+      )}
+      style={isMobile ? undefined : { right: chatLauncherShown ? CHAT_LAUNCHER_INSET : CORNER_GAP, bottom: CORNER_GAP }}
+      data-testid="home-widgets-add"
+      data-desk-corner
+    >
+      <Plus size={14} /> {t('add')}
+    </button>
   );
 }

@@ -30,15 +30,19 @@ export function HomeMenuBar({
   const tc = useTranslations('common');
   const nav = useNavText();
   const addWidgetsVisible = useWorkspaceStore((s) => s.homeAddWidgetsVisible);
-  const setAddWidgetsVisible = useWorkspaceStore((s) => s.setHomeAddWidgetsVisible);
-  const viewItems = useWithShellViewItems([], canEditBackground ? [{
-    id: 'add-widgets-button',
-    label: t('addWidgetsButton'),
-    title: t('addWidgetsButtonHint'),
-    checked: addWidgetsVisible,
-    onSelect: () => setAddWidgetsVisible(!addWidgetsVisible),
-    testId: 'home-menuitem-add-widgets-button',
-  }] : []);
+  const toggleAddWidgets = useWorkspaceStore((s) => s.toggleHomeAddWidgets);
+  // The shell's rows, then Add widgets under the chat one (for those who edit the widgets).
+  const viewItems: MenuEntry[] = [
+    ...useWithShellViewItems([]),
+    ...(canEditBackground ? [{
+      id: 'add-widgets-button',
+      label: t('addWidgetsButton'),
+      title: t('addWidgetsButtonHint'),
+      checked: addWidgetsVisible,
+      onSelect: toggleAddWidgets,
+      testId: 'home-menuitem-add-widgets-button',
+    }] : []),
+  ];
   const fileItems: MenuEntry[] = fileMenuRows.some((row) => row.kind === 'item')
     ? fileMenuRows.map((row) =>
         row.kind === 'separator' ? row : { id: row.id, label: row.label, onSelect: row.navigate })
