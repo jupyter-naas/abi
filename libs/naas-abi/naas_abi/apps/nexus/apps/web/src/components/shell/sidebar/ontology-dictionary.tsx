@@ -133,8 +133,8 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
       title={`${term.name}\n${term.id}`}
       className={cn('ontology-dictionary-tree-term rounded-md min-h-7 py-1 text-xs leading-[18px]', flat ? 'ontology-dictionary-az-term px-0' : 'px-2', selected && 'bg-workspace-accent-10 text-workspace-accent')}>
       <OntologyTopicIcon subject={term} className="ontology-sidebar-topic-icon" />
-      <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-left">{term.name}</span>
-      {term.referenced && <span className="ml-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
+      <span className="ontology-dictionary-term-name min-w-0 flex-1 truncate text-start">{term.name}</span>
+      {term.referenced && <span className="ms-1 shrink-0 text-muted-foreground" title={t('referencedTitle')}>{t('referenced')}</span>}
       <span className="sr-only">{text(dictionaryKindLabel(term.type))}</span>
     </button>;
   }
@@ -143,12 +143,12 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
     const itemPath = [...path, node.id];
     const open = !closed.has(node.id);
     return <li key={node.id} data-ontology-tree-row>
-      <div className="flex items-center" style={{ paddingLeft: indent + Math.min(depth, 6) * 12 }}>
+      <div className="flex items-center" style={{ paddingInlineStart: indent + Math.min(depth, 6) * 12 }}>
         {node.children.length > 0 ? <button type="button" data-ontology-tree-toggle aria-label={open ? t('collapseNode', { name: node.name }) : t('expandNode', { name: node.name })} aria-expanded={open}
           onClick={() => toggleNode(node.id)}
           className="ontology-dictionary-tree-disclosure"><ChevronRight size={12} className={cn(open && 'rotate-90')} /></button>
           : <span className="ontology-dictionary-tree-spacer" aria-hidden />}
-        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? t('referencedNodeTitle', { name: node.name, id: node.term.id }) : t('parentOutside')}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span className="min-w-0 truncate">{node.name}</span><span className="ml-1 shrink-0 text-xs">{node.term ? t('referenced') : t('parent')}</span></button>}
+        {node.term && (!node.term.referenced || node.term.sources?.length) ? renderTerm(node.term, JSON.stringify(itemPath)) : <button type="button" data-ontology-tree-item={JSON.stringify(itemPath)} onClick={() => toggleNode(node.id)} className="ontology-dictionary-tree-term min-w-0 flex-1 px-2 py-1 text-xs leading-[18px] text-muted-foreground" title={node.term ? t('referencedNodeTitle', { name: node.name, id: node.term.id }) : t('parentOutside')}><OntologyTopicIcon subject={iconSubjects.get(node.id) || { name: node.name }} className="ontology-sidebar-topic-icon" /><span className="min-w-0 truncate">{node.name}</span><span className="ms-1 shrink-0 text-xs">{node.term ? t('referenced') : t('parent')}</span></button>}
       </div>
       {open && node.children.length > 0 && <ul>{node.children.map(child => renderNode(child, depth + 1, itemPath, indent))}</ul>}
     </li>;
@@ -195,7 +195,7 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
           <ChevronRight size={10} className={cn('shrink-0 transition-transform', open && 'rotate-90', !grouped.length && 'invisible')} aria-hidden />
           <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} />
           <span className="min-w-0 truncate">{bfoBucketTag(bucket, text)}</span>
-          <span className="ml-auto shrink-0 text-muted-foreground">{grouped.length}</span>
+          <span className="ms-auto shrink-0 text-muted-foreground">{grouped.length}</span>
         </button>
         {open && <ul>{groupTree.map(node => renderNode(node, 0, [id], 8))}</ul>}
       </li>;
@@ -210,9 +210,9 @@ export function OntologyDictionary({files, filesLoading, filesError}: {
         onToggle={type => updateTypes(type as DictionaryTerm['type'])} onClear={() => updateTypes()}
         loading={false} error={null} label={typeLabel} noun={t('typesNoun')} allLabel={t('allTypes')} />
     </div>
-    <label className="relative block"><Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" />
+    <label className="relative block"><Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" />
       <input aria-label={bucketsView ? t('searchSystem') : t('searchTerms')} placeholder={bucketsView ? t('searchSystemPlaceholder') : t('searchTermsPlaceholder')} value={query} onChange={event => setQuery(event.target.value)}
-        className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs" /></label>
+        className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs" /></label>
     {hasSidebarFilters && (
       <div className="flex justify-start">
         <button type="button" className="text-xs text-workspace-accent hover:underline" onClick={clearAllFilters}>

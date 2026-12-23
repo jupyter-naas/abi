@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createTranslator } from 'next-intl';
 import { DEFAULT_LOCALE, LANGUAGE_COOKIE, isLocale, type Locale } from '@/i18n/config';
 import type { CatalogMessages } from '@/i18n/messages';
+import { localeDirection } from '@/i18n/direction';
 import { negotiateLocale } from '@/i18n/resolve';
 
 /**
@@ -30,9 +31,12 @@ export default function GlobalError({
   reset: () => void;
 }) {
   const [words, setWords] = useState<{ title: string; retry: string } | null>(null);
+  // The page's language and direction (#2241), once known: the title and the button are in it.
+  const [page, setPage] = useState<{ lang: string; dir: 'ltr' | 'rtl' } | null>(null);
 
   useEffect(() => {
     const locale = pageLocale();
+    setPage({ lang: locale, dir: localeDirection(locale) });
     import(`../../messages/${locale}.json`)
       .then((module: { default: CatalogMessages }) => {
         const t = createTranslator({ locale, messages: module.default, namespace: 'ui.globalError' });
@@ -42,12 +46,12 @@ export default function GlobalError({
   }, []);
 
   return (
-    <html>
+    <html lang={page?.lang} dir={page?.dir}>
       <body style={{ backgroundColor: '#1a1a2e', margin: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', padding: 32 }}>
           <div style={{ maxWidth: 600, textAlign: 'center' }}>
             {words && <h2 style={{ color: '#ff6b6b', fontSize: 24, fontWeight: 'bold', marginBottom: 16 }}>{words.title}</h2>}
-            <div style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'left', marginBottom: 16 }}>
+            <div dir="ltr" style={{ backgroundColor: '#16213e', border: '1px solid #e94560', borderRadius: 8, padding: 16, textAlign: 'start', marginBottom: 16 }}>
               <p style={{ color: '#ff6b6b', fontSize: 14 }}>{error.message}</p>
               <pre style={{ color: '#a8a8a8', fontSize: 11, whiteSpace: 'pre-wrap' }}>{error.stack}</pre>
             </div>

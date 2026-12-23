@@ -156,6 +156,16 @@
 }
 
 @layer base {
+  /* Code reads left to right in every language (#2241, D3): a command, a key, a path, a query,
+     isolated from the text around it, inline or in a block. */
+  code,
+  pre,
+  kbd,
+  samp {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
   * {
     @apply border-border;
   }

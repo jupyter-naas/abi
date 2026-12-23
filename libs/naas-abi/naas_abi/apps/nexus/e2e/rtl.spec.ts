@@ -14,7 +14,7 @@ import { firstWorkspace } from './sign-in';
  *   pnpm test:rtl                      # after the change: fails on a screen that moved, with its diff
  */
 
-type Route = { name: string; path: (workspace: string) => string; desktopOnly?: boolean };
+type Route = { name: string; path: (workspace: string) => string; desktopOnly?: boolean; signedOut?: boolean };
 
 const ROUTES: Route[] = [
   { name: 'theme', path: () => '/settings/theme', desktopOnly: true },
@@ -34,6 +34,9 @@ const ROUTES: Route[] = [
   { name: 'marketplace', path: (w) => `/workspace/${w}/marketplace` },
   { name: 'orchestrations', path: (w) => `/workspace/${w}/orchestrations`, desktopOnly: true },
   { name: 'account', path: () => '/account/profile' },
+  { name: 'account-api-keys', path: () => '/account/api-keys', desktopOnly: true },
+  { name: 'account-appearance', path: () => '/account/appearance', desktopOnly: true },
+  { name: 'login', path: () => '/auth/login', signedOut: true },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
   { name: 'maps', path: (w) => `/workspace/${w}/maps` },
   { name: 'datasets', path: (w) => `/workspace/${w}/datasets` },
@@ -88,9 +91,14 @@ for (const route of ROUTES) {
   test(route.name, async ({ page }, testInfo) => {
     test.skip(!!route.desktopOnly && testInfo.project.name.endsWith('phone'), 'a desktop-only screen');
     const language = testInfo.project.metadata.language as string;
+    if (route.signedOut) {
+      // The sign-in page as a visitor sees it: no session, only the language cookie.
+      await page.context().clearCookies();
+      await page.context().addCookies([{ name: LANGUAGE_COOKIE, value: language, url: testInfo.project.use.baseURL! }]);
+    }
     await page.goto(route.path(workspace!), { waitUntil: 'domcontentloaded' });
-    await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
-    await expect(page.locator('main, header').first()).toBeVisible();
+    if (!route.signedOut) await expect(page).not.toHaveURL(/\/auth\/login|\/idp\//);
+    await expect(page.locator('main, header, form').first()).toBeVisible();
     await settle(page);
     expect(await page.evaluate(() => document.documentElement.dir), '<html dir>').toBe(localeDirection(language));
     await expect(page).toHaveScreenshot(`${route.name}.png`);
