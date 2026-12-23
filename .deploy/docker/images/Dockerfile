@@ -1,23 +1,32 @@
 FROM python:3.11
 WORKDIR /app
 
-# Install CA certificates, the runtime libs required by opencv (libGL, libglib),
-# which is pulled in transitively by docling for PDF conversion pipelines, and
-# LibreOffice (headless) for the Nexus files API's office previews (docx/xlsx/pptx
-# -> PDF) and the Slides PPTX parity gate.
+# Install CA certificates and the runtime libs required by opencv (libGL, libglib),
+# which is pulled in transitively by docling for PDF conversion pipelines.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        libgl1 \
+        libglib2.0-0 \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# LibreOffice (headless) for the Nexus Files office previews (docx/xlsx/pptx -> PDF)
+# and the Slides PPTX parity gate, with the faces the gate measures the PPTX against:
+# Liberation (metric-compatible with Arial and Times New Roman) and DejaVu. Each
+# conversion runs soffice with a profile, a home and a temporary folder of its own,
+# so the user that runs the API needs no LibreOffice home. The same block in
+# .deploy/docker/images/Dockerfile and docker/images/Dockerfile.linux.x86_64
+# (tests/unit/test_api_image_libreoffice.py).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
         libreoffice-core \
         libreoffice-writer \
         libreoffice-calc \
         libreoffice-impress \
         fonts-dejavu \
         fonts-liberation \
-        libgl1 \
-        libglib2.0-0 \
-    && update-ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
 RUN pip install uv
 

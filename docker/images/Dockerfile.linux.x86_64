@@ -48,6 +48,23 @@ RUN apt-get update && apt-get upgrade -y \
         libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
+# LibreOffice (headless) for the Nexus Files office previews (docx/xlsx/pptx -> PDF)
+# and the Slides PPTX parity gate, with the faces the gate measures the PPTX against:
+# Liberation (metric-compatible with Arial and Times New Roman) and DejaVu. Each
+# conversion runs soffice with a profile, a home and a temporary folder of its own,
+# so the user that runs the API needs no LibreOffice home. The same block in
+# .deploy/docker/images/Dockerfile and docker/images/Dockerfile.linux.x86_64
+# (tests/unit/test_api_image_libreoffice.py).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libreoffice-core \
+        libreoffice-writer \
+        libreoffice-calc \
+        libreoffice-impress \
+        fonts-dejavu \
+        fonts-liberation \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
 # Create the same user in the final image
 RUN useradd -m -s /bin/bash -G sudo -u 1001 abi -d /app
 RUN mkdir -p /app && chown -R abi:abi /app
