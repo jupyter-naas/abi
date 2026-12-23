@@ -178,6 +178,15 @@ describe('KnowledgeGraphList', () => {
     expect(mounted.host.querySelector('[data-testid="graphs-kpis"]')?.textContent).toContain('Classes');
     expect(mounted.host.querySelector('[data-testid="graphs-kpis"]')?.textContent).not.toContain('Writable');
   });
+
+  it("lists the instances of the graphs shown when no filter narrows them", async () => {
+    const props = listProps({ target: { scope: 'platform' }, tab: 'instances', onTab: vi.fn() });
+    mounted = await mount(KnowledgeGraphList, props);
+    expect(server.reads.at(-1)?.body.graph_uris).toEqual(METRICS.map((metric) => metric.uri));
+    await mounted.unmount();
+    mounted = await mount(KnowledgeGraphList, { ...props, filters: [METRICS[1].uri] });
+    expect(server.reads.at(-1)?.body.graph_uris).toEqual([METRICS[1].uri]);
+  });
 });
 
 describe('graphKpis', () => {

@@ -128,6 +128,9 @@ export const graphsListTab = (query: string): GraphsListTab | null => {
   return tab === 'knowledge' || tab === 'instances' ? tab : null;
 };
 
+/** The most graphs one read of the explorer takes (the API's `ExplorerRequest`). */
+const MAX_READ_GRAPHS = 500;
+
 export function KnowledgeGraphList({
   target,
   overview,
@@ -160,6 +163,9 @@ export function KnowledgeGraphList({
     bucketOf,
     graphLabels,
   );
+  // The server lists the instances of the graphs it is given: with no filter, those listed
+  // here, up to what one read takes.
+  const instanceGraphs = filters.length > 0 || records.length > MAX_READ_GRAPHS ? filters : records.map((record) => record.uri);
   const pageTabs: GraphsPageTab[] = onTab
     ? [
         {
@@ -197,9 +203,9 @@ export function KnowledgeGraphList({
               <GraphsInstancesTable listing={instances} onOpen={onOpenInstance ? (row) => onOpenInstance(row.uri, row.graphUri) : undefined} />
             ) : (
               <InstancePanel
-                key={JSON.stringify([target, filters])}
+                key={JSON.stringify([target, instanceGraphs])}
                 target={target}
-                graphs={filters}
+                graphs={instanceGraphs}
                 classes={[]}
                 catalog={overview?.graphs ?? []}
                 allClasses={classes}
