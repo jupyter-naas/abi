@@ -94,7 +94,7 @@ function Section({ section, linkFor }: { section: TopicSectionResult; linkFor: (
     <section className="space-y-2 border-t pt-4">
       <h3 className="text-sm font-semibold">
         {section.label}
-        {section.items.length > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">{section.items.length}</span>}
+        {section.items.length > 0 && <span className="ms-2 text-xs font-normal text-muted-foreground">{section.items.length}</span>}
       </h3>
 
       {section.error ? (
@@ -195,7 +195,7 @@ function GroupedItems({ section, linkFor }: { section: TopicSectionResult; linkF
                   : group.label}
               </div>
               {period && <div className="text-xs text-muted-foreground">{period}</div>}
-              <ol className="mt-2 space-y-3 border-l pl-3">
+              <ol className="mt-2 space-y-3 border-s ps-3">
                 {group.items.map((item, j) => (
                   <li key={j}><ItemBody item={item} linkTopic={section.link_topic} linkFor={linkFor} /></li>
                 ))}
@@ -245,7 +245,7 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
       {period && <div className="text-xs text-muted-foreground">{period}</div>}
       {item.snippet && (
         item.snippet.includes('\n')
-          ? <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+          ? <ul className="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
               {item.snippet.split('\n').filter(Boolean).map((line, j) => <li key={j}>{line}</li>)}
             </ul>
           : <p className="mt-1 text-xs text-muted-foreground">{item.snippet}</p>

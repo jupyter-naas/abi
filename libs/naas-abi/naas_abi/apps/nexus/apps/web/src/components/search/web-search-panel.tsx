@@ -123,7 +123,7 @@ function ResultCard({ result, source, rank }: { result: SearchResult; source?: S
               #{rank}
             </span>
             {result.relevance !== undefined && (
-              <span className="ml-auto text-xs font-medium text-workspace-accent">
+              <span className="ms-auto text-xs font-medium text-workspace-accent">
                 {format.number(result.relevance, { style: 'percent', maximumFractionDigits: 0 })}
               </span>
             )}
