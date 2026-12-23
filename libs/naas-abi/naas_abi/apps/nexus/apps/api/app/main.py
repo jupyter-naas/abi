@@ -738,6 +738,23 @@ async def _copy_audit_history() -> None:
             log.info(f"The {what} history copied into the event log: {report.to_json()}")
 
 
+async def _restore_lost_ontologies() -> None:
+    """The ontologies made in workspaces whose catalog entry a platform rebuild removed
+    before #2199, given back to the workspace that made them (``ontology/sharing``).
+    Retried at the next start when it cannot run."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import (
+        restore_lost_ontologies,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+
+    try:
+        await restore_lost_ontologies(ServiceRegistry.instance().ontology)
+    except Exception:  # noqa: BLE001 - retried at the next start
+        logging.getLogger(__name__).exception(
+            "Lost ontologies were not restored: the next start retries"
+        )
+
+
 async def _place_workspace_resources() -> None:
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import placements
@@ -962,6 +979,11 @@ async def _after_boot(app: FastAPI) -> None:
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())
+        # Ontologies a platform rebuild took out of their workspace's catalog (#2199),
+        # given back, by one of the API processes starting together.
+        asyncio.create_task(
+            run_claimed("ontology.restore", BOOT_JOB_SECONDS, _restore_lost_ontologies)
+        )
 
     # The graph read model (#1737): bound to this loop, reconciled once in the background.
     try:

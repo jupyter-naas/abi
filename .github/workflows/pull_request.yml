@@ -110,7 +110,8 @@ jobs:
           uv run pytest -q -o asyncio_mode=auto -c /dev/null \
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_types_test.py \
-            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/platform_tables_test.py
       - name: The coverage report (counts and exemptions by reason)
         if: always()
         run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage

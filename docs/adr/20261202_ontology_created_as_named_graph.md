@@ -4,6 +4,7 @@
 - **Date:** 2026-12-02
 - **Amends:** `20261202_graph_shared_with_organization.md` (the same Access section, for ontologies).
 - **Issue:** #1718 (epic #1714)
+- **Amended by:** `20261222_ontology_import_and_maintenance.md` (import, term changes, renaming and deleting, #2199).
 
 ## Context
 
@@ -40,5 +41,5 @@ Epic #1714 asks that a workspace create its own ontology:
 
 - Created ontologies reach the dictionary, imports resolution and the overview through the same loaders as files. An IRI path (`://`, not a remote id) is read from the store, never fetched from the web nor resolved as a disk path.
 - A workspace whose access policy is not yet an allow-list (legacy) has no offer to name the ontology. Creating one there fails with an IAM "not found" error until its policy is migrated.
-- Deleting or renaming a created ontology, and taking a share back from a page, are not offered yet. The service can take a grant back (`take_ontology`, `shared=False`).
+- Deleting or renaming a created ontology is offered since #2199 (`20261222_ontology_import_and_maintenance.md`). Taking a share back from a page is not offered yet. The service can take a grant back (`take_ontology`, `shared=False`).
 - The registry reads the Nexus graph on each listing. #1737 moves lists and KPIs to a read model behind its own port.

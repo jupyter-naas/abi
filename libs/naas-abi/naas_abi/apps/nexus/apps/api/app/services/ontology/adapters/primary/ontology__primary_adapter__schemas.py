@@ -106,6 +106,64 @@ class CreatedOntology(BaseModel):
     created: datetime
 
 
+class ImportedOntology(CreatedOntology):
+    """An ontology imported from a file (#2199): saved, given to its workspace."""
+
+    source_file: str
+    triples: int
+    classes: int
+    properties: int
+
+
+class ImportLimits(BaseModel):
+    """What an import accepts, said before the file is chosen."""
+
+    formats: list[str]
+    max_bytes: int
+
+
+class OntologyUpdate(BaseModel):
+    """An ontology's label and description: what is given changes (an empty description
+    removes it)."""
+
+    label: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=2000)
+
+
+class UpdatedOntology(CreatedOntology):
+    changed: bool
+
+
+class TermUpdate(BaseModel):
+    """A term of an ontology of this workspace, changed: what is given changes (an empty
+    definition removes it; ``parents``, ``domain`` and ``range`` are the named values)."""
+
+    ontology: str = Field(..., min_length=1, max_length=4096, description="The ontology's IRI")
+    iri: str = Field(..., min_length=1, max_length=4096, description="The term's IRI")
+    label: str | None = Field(None, min_length=1, max_length=200)
+    definition: str | None = Field(None, max_length=2000)
+    parents: list[str] | None = Field(None, max_length=50)
+    domain: list[str] | None = Field(None, max_length=50)
+    range: list[str] | None = Field(None, max_length=50)
+
+
+class UpdatedTerm(OntologyItem):
+    changed: bool
+
+
+class TermReference(BaseModel):
+    """A term that names another: what deleting the other takes from it."""
+
+    iri: str
+    label: str
+    type: str
+
+
+class DeletedTerm(BaseModel):
+    iri: str
+    references: list[TermReference]
+
+
 class SavedToDrive(BaseModel):
     """An ontology written into the workspace drive, as the Files page names it."""
 

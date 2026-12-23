@@ -1,13 +1,15 @@
 'use client';
 
 /**
- * One ontology's Details tab: its read-only fields (the page heading above the tabs
- * names it and holds Save).
+ * One ontology's Details tab: its fields (the page heading above the tabs names it and holds
+ * Save). An ontology made or imported in this workspace that the caller may change has its
+ * label and description as fields, and Delete at the end (#2199); the others are read-only.
  */
 import { useFormatter, useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { dashboardOntologies, type DashboardTile, type OntologyDeclaration } from '@/lib/ontology-dashboard';
 import { isCreatedOntology } from '@/lib/ontology-create';
+import { DeleteOntologyCard, type OntologyEditor } from './ontology-editor';
 import type { OntologyFileMeta, OntologyRecord } from '@/lib/ontology-page';
 import { cn } from '@/lib/utils';
 import '@/app/organizations/[orgId]/settings/components/org-settings-components.css';
@@ -39,11 +41,16 @@ export function OntologyDetails({
   record,
   meta,
   ontologies,
+  editor,
+  onDeleted,
 }: {
   tile: DashboardTile;
   record: OntologyRecord | undefined;
   meta: OntologyFileMeta | undefined;
   ontologies: OntologyDeclaration[];
+  /** The form of an ontology the caller may change here; null: read-only. */
+  editor?: OntologyEditor | null;
+  onDeleted?: () => void;
 }) {
   const t = useTranslations('ontology.details');
   const tModel = useTranslations('ontology.model');
@@ -61,8 +68,33 @@ export function OntologyDetails({
         <section className="access-policy-editor access-policy-editor-sections" aria-label={t('section', { name: tile.name })}>
           <Card>
             <div className="account-profile-form-grid">
+              {editor && (
+                <div className="account-profile-field">
+                  <label className="account-profile-field-label" htmlFor="ontology-label">{tc('label')}</label>
+                  <input
+                    id="ontology-label"
+                    type="text"
+                    className="account-profile-field-input"
+                    value={editor.form.label}
+                    aria-invalid={!editor.form.label.trim()}
+                    onChange={(event) => editor.set({ label: event.target.value })}
+                  />
+                </div>
+              )}
               {readOnlyText('ontology-iri', t('iri'), iri, empty)}
-              {readOnlyText('ontology-description', tc('description'), tile.description || '', empty, true)}
+              {editor ? (
+                <div className="account-profile-field access-policy-description-field">
+                  <label className="account-profile-field-label" htmlFor="ontology-description">{tc('description')}</label>
+                  <textarea
+                    id="ontology-description"
+                    rows={3}
+                    className="account-profile-field-input ontology-term-field-area"
+                    placeholder={empty}
+                    value={editor.form.description}
+                    onChange={(event) => editor.set({ description: event.target.value })}
+                  />
+                </div>
+              ) : readOnlyText('ontology-description', tc('description'), tile.description || '', empty, true)}
               {readOnlyText('ontology-file', tc('file'), file, empty)}
               {readOnlyText('ontology-module', tc('module'), tile.moduleName, empty)}
               {readOnlyText('ontology-source', tc('source'), tModel('source', { source: record?.source || 'module' }), empty)}
@@ -74,6 +106,7 @@ export function OntologyDetails({
               {readOnlyText('ontology-modified-at', t('lastModifiedAt'), '', empty)}
             </div>
           </Card>
+          {editor && onDeleted && <DeleteOntologyCard path={tile.path} name={tile.name} onDeleted={onDeleted} />}
         </section>
       </div>
     </article>

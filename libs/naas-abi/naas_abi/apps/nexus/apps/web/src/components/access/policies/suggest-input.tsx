@@ -64,7 +64,7 @@ export function SuggestInput({
       {shown && (
         <ul id={listId} className="access-policy-suggestions" role="listbox" aria-label={`${label} suggestions`}>
           {suggestions.map((suggestion) => (
-            <li key={suggestion.value} role="option" aria-selected={false}>
+            <li key={suggestion.id ?? suggestion.value} role="option" aria-selected={false}>
               <button
                 type="button"
                 className="access-policy-suggestion"

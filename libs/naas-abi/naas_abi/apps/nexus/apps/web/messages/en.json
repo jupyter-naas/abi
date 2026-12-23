@@ -519,9 +519,6 @@
         "filesTree": "Ontology files",
         "noFiles": "No ontology files found",
         "loadingOntologies": "Loading ontologies...",
-        "references": "References ({count})",
-        "referenceCounts": "{classes}c / {properties}p",
-        "moreClasses": "+{count} more classes",
         "unknownModule": "Unknown module",
         "filesLoadFailed": "Could not load workspace files. Use View → Refresh to retry.",
         "noWorkspace": "Select a workspace before loading ontologies.",
@@ -592,7 +589,6 @@
           "refreshBucket": "Clear the cached BFO bucket and resolve it again",
           "termSection": "Term {name}",
           "referencedBadge": "Referenced",
-          "saveUnavailable": "Saving this term is not available yet",
           "definition": "Definition",
           "definitionsAcross": "Definitions across source files",
           "examples": "Examples",
@@ -4627,7 +4623,6 @@
       "restrictionsTitle": "Distinct owl:Restriction statements made in this ontology. Open them on Terms.",
       "figureTitle": "Filter the sidebar and open Terms for {kind}",
       "openNetwork": "Open Network for {kind}",
-      "saveUnavailable": "Saving this ontology is not available yet",
       "unreadable": "This ontology could not be read.",
       "noClassesToDraw": "No classes to draw.",
       "noRestrictions": "This ontology states no restrictions.",
@@ -4862,9 +4857,7 @@
     "store": {
       "fetchClassesFailed": "Failed to fetch classes: {status}",
       "fetchRelationshipsFailed": "Failed to fetch relationships: {status}",
-      "fetchViewFailed": "Failed to fetch {view}: {status}",
-      "apiUnavailable": "API not available",
-      "importFailed": "Failed to import ontology"
+      "fetchViewFailed": "Failed to fetch {view}: {status}"
     },
     "iconPicker": {
       "libraryFailed": "Could not load the icon library. Try again.",
@@ -4970,24 +4963,20 @@
       "note": "Exports the ontology definition file as-is. The download starts immediately."
     },
     "importPage": {
-      "status": {
-        "processing": "Processing"
-      },
       "unsupported": "Unsupported format. Accepted: {formats}",
-      "importFailedFallback": "Failed to import ontology",
       "complete": "Import complete",
       "completeDetail": "\"{name}\" imported — {classes, plural, one {# class} other {# classes}}, {properties, plural, one {# property} other {# properties}}",
       "failed": "Import failed",
       "title": "Import Ontology",
-      "intro": "Upload a Turtle, OWL or RDF file to register it as a reference ontology.",
+      "intro": "Import a Turtle, OWL, RDF, N-Triples, N3 or JSON-LD file into this workspace: it is saved with every statement it holds, and its members find it among the ontologies.",
       "drop": "Drop your ontology file here",
-      "browse": "or click to browse — {formats}",
+      "browse": "or click to browse — {formats} · up to {size}",
       "removeFile": "Remove file",
       "importing": "Importing…",
-      "history": "Import History",
-      "columns": {
-        "properties": "Properties"
-      }
+      "tooLarge": "This file is larger than {size}.",
+      "limitsFailed": "The accepted formats could not be read",
+      "limitsFailedStatus": "The accepted formats could not be read ({status})",
+      "failedStatus": "Import failed ({status})"
     },
     "create": {
       "nameRequired": "A name is required.",
@@ -5003,6 +4992,31 @@
       "menuOpenFirst": "Open an ontology created in this workspace to add classes and properties.",
       "menuModuleReadOnly": "Module ontologies are read-only: create an ontology to add classes and properties.",
       "menuReadOnlyHere": "This ontology is read-only here: its own workspace changes it."
+    },
+    "edit": {
+      "labelRequired": "A label is required",
+      "saved": "Changes saved",
+      "saveFailed": "The changes could not be saved",
+      "saveFailedStatus": "The changes could not be saved ({status})",
+      "deleteFailed": "It could not be deleted",
+      "deleteFailedStatus": "It could not be deleted ({status})",
+      "deleteTermTitle": "Delete {name}?",
+      "deleteTermDescription": "{name} is removed from {ontology}, with every statement that names it. This cannot be undone.",
+      "deleteTermReferences": "{count, plural, =1 {It is also taken out of this term:} other {It is also taken out of these # terms:}}",
+      "referencesLoading": "Looking for the terms that name it…",
+      "referencesFailed": "The terms that name it could not be read",
+      "referencesFailedStatus": "The terms that name it could not be read ({status})",
+      "termDeleted": "Term deleted",
+      "addLink": "Add to {field}",
+      "addLinkPlaceholder": "Search a term or paste an IRI",
+      "removeLink": "Remove {name}",
+      "deleteOntology": "Delete ontology",
+      "deleteOntologyHint": "Deletes it with all its terms, for every workspace it was given to.",
+      "deleteOntologyTitle": "Delete {name}?",
+      "deleteOntologyDescription": "{name} is deleted with all its terms, and every workspace it was given to loses it. This cannot be undone.",
+      "ontologyDeleted": "Ontology deleted",
+      "nothingChanged": "Nothing to change here",
+      "nothingChangedDetail": "What you removed comes from another ontology: it stays there."
     }
   },
   "maps": {

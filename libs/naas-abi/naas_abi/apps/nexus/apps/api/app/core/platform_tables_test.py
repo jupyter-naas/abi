@@ -102,6 +102,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Chat, agents & models", "model_catalog"),
         ("Chat, agents & models", "provider_configs"),
         ("Chat, agents & models", "inference_servers"),
+        ("Home", "workspace_home_widgets"),
         ("Apps", "app_configs"),
         ("Files", "file_archive_jobs"),
         ("Workflows", "workflow_run_owners"),

@@ -1,8 +1,8 @@
 """The ontology registry, projected into the graph read model (#1737).
 
 A decorator of ``OntologyRegistry``: every call goes to the registry it wraps (the
-triple store's, the source of truth); after a successful ``add``, ``touch`` or
-``remove`` the read model is told (``IGraphProjector``), which projects the catalog row
+triple store's, the source of truth); after a successful ``add``, ``touch``, ``update``
+or ``remove`` the read model is told (``IGraphProjector``), which projects the catalog row
 at once and counts the ontology later. A projection that fails never fails the call.
 The service and the routes never know it is there: ``ontology/factory.py`` wraps.
 """
@@ -45,6 +45,10 @@ class ProjectingOntologyRegistry(OntologyRegistry):
     def touch(self, iri: str, when: datetime) -> None:
         self.registry.touch(iri, when)
         self._tell(lambda: self._projector.ontology_written(iri), iri)
+
+    def update(self, entry: CreatedOntologyData) -> None:
+        self.registry.update(entry)
+        self._tell(lambda: self._projector.ontology_written(entry.iri), entry.iri)
 
     def remove(self, iri: str) -> None:
         self.registry.remove(iri)
