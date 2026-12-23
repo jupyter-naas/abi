@@ -617,7 +617,7 @@ export function ServersPanel({
                         {typeLabel(server.type)}
                       </td>
                       <td className={settingsTable.td}>
-                        <code dir="ltr" className="bg-muted px-2 py-1 font-mono text-xs">{server.endpoint}</code>
+                        <code className="bg-muted px-2 py-1 font-mono text-xs">{server.endpoint}</code>
                       </td>
                       <td className={settingsTable.td}>
                         <div className={cn('flex items-center gap-2', statusColors[server.status])}>

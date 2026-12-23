@@ -260,12 +260,7 @@
     "reason": "The right edge of the same trigger rectangle as `left`."
   },
   {
-    "file": "src/app/organizations/[orgId]/settings/workspaces/workspace-group-select.tsx",
-    "text": "left",
-    "reason": "The portalled list is placed in screen coordinates from its field's rectangle, from the field's start in both directions (isRtlElement)."
-  },
-  {
-    "file": "src/app/organizations/[orgId]/settings/workspaces/workspace-owner-select.tsx",
+    "file": "src/app/organizations/[orgId]/settings/workspaces/use-field-popup-box.ts",
     "text": "left",
     "reason": "The portalled list is placed in screen coordinates from its field's rectangle, from the field's start in both directions (isRtlElement)."
   },

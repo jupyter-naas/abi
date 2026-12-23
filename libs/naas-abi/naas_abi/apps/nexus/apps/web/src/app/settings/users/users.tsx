@@ -130,7 +130,7 @@ function DeletionSummary({ deletion }: { deletion: Deletion }) {
               user: goes.iam_user,
               attachments: goes.attachments,
               groups: goes.groups,
-              code: (chunks) => <code dir="ltr">{chunks}</code>,
+              code: (chunks) => <code>{chunks}</code>,
             })}
           </li>
         )}

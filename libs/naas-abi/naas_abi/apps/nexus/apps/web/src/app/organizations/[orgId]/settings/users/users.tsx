@@ -186,6 +186,7 @@ export default function OrgUsersPage() {
   const [paneWidth, setPaneWidth] = useState(PANE_WIDTH_DEFAULT);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartX = useRef(0);
+  const dragSign = useRef(-1);
   const dragStartWidth = useRef(0);
   const isDraggingRef = useRef(false);
 
@@ -265,8 +266,7 @@ export default function OrgUsersPage() {
   useEffect(() => {
     const onMove = (event: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      // The pane is at the end of the line: it grows as the pointer moves towards the start.
-      const delta = -startPanelDelta(event.clientX - dragStartX.current, document.documentElement);
+      const delta = (event.clientX - dragStartX.current) * dragSign.current;
       setPaneWidth(
         Math.max(
           PANE_WIDTH_MIN,
@@ -297,6 +297,8 @@ export default function OrgUsersPage() {
       isDraggingRef.current = true;
       setIsDragging(true);
       dragStartX.current = event.clientX;
+      // The pane is at the end of the line: it grows as the pointer moves towards the start.
+      dragSign.current = -startPanelDelta(1, event.currentTarget);
       dragStartWidth.current = paneWidth;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';

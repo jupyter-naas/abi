@@ -158,7 +158,7 @@ export function SimulatorView({ api }: PlatformViewProps) {
               action: result.action,
               resource: result.resource,
               strong: (chunks) => <strong>{chunks}</strong>,
-              code: (chunks) => <code dir="ltr">{chunks}</code>,
+              code: (chunks) => <code>{chunks}</code>,
             })}
           </p>
           <p className="access-sim-reason">{text(reasonText(result.reason))}</p>
@@ -174,7 +174,7 @@ export function SimulatorView({ api }: PlatformViewProps) {
                 ))}
               </dl>
               {result.statement.statement && (
-                <pre dir="ltr" className="access-sim-json">{JSON.stringify(result.statement.statement, null, 2)}</pre>
+                <pre className="access-sim-json">{JSON.stringify(result.statement.statement, null, 2)}</pre>
               )}
             </div>
           ) : (

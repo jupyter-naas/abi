@@ -2,7 +2,6 @@
 
 import { useCallback, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Ltr } from '@/components/ui/ltr';
 
 /** A key's value, as it is shown right after it is made. */
 export type RevealedSecret = { title: string; value: string };
@@ -40,7 +39,7 @@ export function OneTimeSecretPanel({
       <p className="access-sa-secret-warning">
         {t('warning')}
       </p>
-      <code className="access-sa-secret-value access-mono"><Ltr>{secret.value}</Ltr></code>
+      <code className="access-sa-secret-value access-mono">{secret.value}</code>
       <div className="access-sa-actions">
         <button type="button" className="access-button" onClick={copy}>
           {copied ? tc('copied') : tc('copy')}

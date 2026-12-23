@@ -98,7 +98,7 @@ export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: numbe
             </p>
             {set.key === 'member' && (
               <p className="access-group-hint">
-                {t.rich('memberSetFrom', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
+                {t.rich('memberSetFrom', { code: (chunks) => <code>{chunks}</code> })}
               </p>
             )}
             {set.models === 'all' ? (
@@ -111,7 +111,7 @@ export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: numbe
               <ul className="model-sets-models">
                 {set.models.map((id) => (
                   <li key={id}>
-                    <code dir="ltr">{id}</code>
+                    <code>{id}</code>
                   </li>
                 ))}
               </ul>

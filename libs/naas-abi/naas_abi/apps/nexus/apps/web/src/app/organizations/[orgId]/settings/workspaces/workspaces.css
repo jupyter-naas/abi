@@ -43,8 +43,7 @@
 /* Row selection (bulk edit): checkboxes centred in their column. */
 .org-workspaces-select {
   width: 2.5rem;
-  padding-inline-start: 0 !important;
-  padding-inline-end: 0 !important;
+  padding-inline: 0 !important;
   text-align: center !important;
   vertical-align: middle !important;
 }

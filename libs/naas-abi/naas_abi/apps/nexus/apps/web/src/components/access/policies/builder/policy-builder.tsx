@@ -147,7 +147,7 @@ function WildcardField({
   return (
     <div className="access-builder-wildcard">
       <div className="access-builder-wildcard-row" dir="ltr">
-        <code dir="ltr" className="access-builder-prefix">{'${scope}/'}</code>
+        <code className="access-builder-prefix">{'${scope}/'}</code>
         <input
           type="text"
           className="access-policy-input"
@@ -253,7 +253,7 @@ function TypeSection({
       >
         {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
         <span className="access-builder-type-label">{title}</span>
-        <code dir="ltr" className="access-builder-type-code">
+        <code className="access-builder-type-code">
           {type.service}:{type.type}
         </code>
         {chosen && (
@@ -301,7 +301,7 @@ function TypeSection({
                       checked={choice.resources.includes(pattern)}
                       onChange={(e) => toggleResource(pattern, e.target.checked)}
                     />
-                    <code dir="ltr">{pattern}</code>
+                    <code>{pattern}</code>
                     <span className="access-policy-muted">{say(patternNote(pattern, type))}</span>
                   </label>
                 </li>
@@ -329,7 +329,7 @@ function TypeSection({
                             onChange={(e) => toggleResource(resource, e.target.checked)}
                           />
                           <span>{item.label}</span>
-                          {item.label !== item.id && <code dir="ltr" className="access-policy-muted">{item.id}</code>}
+                          {item.label !== item.id && <code className="access-policy-muted">{item.id}</code>}
                         </label>
                       </li>
                     );
@@ -351,7 +351,7 @@ function TypeSection({
               <ul className="access-policy-values" aria-label={t('chosenPatterns', { title })}>
                 {others.map((resource) => (
                   <li key={resource} className="access-policy-value">
-                    <code dir="ltr">{resource}</code>
+                    <code>{resource}</code>
                     <button
                       type="button"
                       className="access-policy-icon-button"
@@ -587,7 +587,7 @@ export function PolicyBuilder({
                         onClick={() => toggle('groups', key)}
                       >
                         {groupOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-                        <code dir="ltr">{group.service}</code>
+                        <code>{group.service}</code>
                         <span className="access-policy-muted">
                           {t('groupCount', { types: group.types.length, chosen })}
                         </span>

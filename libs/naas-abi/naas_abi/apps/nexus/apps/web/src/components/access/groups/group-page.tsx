@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
 import { RolePickerDialog } from '@/components/people/role-picker-dialog';
@@ -545,7 +546,7 @@ export function GroupPage({
                     {t.rich('idp.from', {
                       claim: m.claim_value,
                       provider: m.provider,
-                      mono: (chunks) => <span className="access-mono">{chunks}</span>,
+                      mono: (chunks) => <span className="access-mono"><Ltr>{chunks}</Ltr></span>,
                     })}
                   </span>
                   {can('iam:UnmapIdpGroup') && (

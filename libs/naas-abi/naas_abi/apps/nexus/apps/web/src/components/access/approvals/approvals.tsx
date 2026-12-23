@@ -273,10 +273,10 @@ function ItemList({
             {kept ? (
               <label className="access-checkbox">
                 <input type="checkbox" aria-label={value} checked={kept.has(value)} onChange={() => onToggle(value)} />
-                {value}
+                <Ltr>{value}</Ltr>
               </label>
             ) : (
-              value
+              <Ltr>{value}</Ltr>
             )}
           </li>
         ))}
@@ -295,14 +295,14 @@ function DeclaredActions({ catalog }: { catalog: DeclaredCatalog }) {
         {t.rich('title', {
           service: catalog.service,
           version: catalog.version,
-          mono: (chunks) => <span className="access-mono">{chunks}</span>,
+          mono: (chunks) => <span className="access-mono"><Ltr>{chunks}</Ltr></span>,
         })}
       </h4>
       <ul>
         {catalog.actions.map((action) => (
           <li key={action.name}>
             <span className="access-mono">
-              {catalog.service}:{action.name}
+              <Ltr>{catalog.service}:{action.name}</Ltr>
             </span>{' '}
             {t('action', { level: action.level, types: action.resource_types.join(', ') })}
             {action.description ? `: ${action.description}` : ''}

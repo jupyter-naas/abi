@@ -687,7 +687,7 @@ function TopicEditor({ workspaceId, topic, topics, graphs, contract, canEdit, is
           {t.rich('queries.help', {
             q: '{{ q }}', uri: '{{ uri }}', limit: '{{ limit }}', offset: '{{ offset }}', uris: '{{ uris }}',
             values: 'VALUES ?uri { {{ uris }} }',
-            code: (chunks) => <code dir="ltr">{chunks}</code>,
+            code: (chunks) => <code>{chunks}</code>,
           })}
         </p>
         <label className="mt-2 flex items-center gap-2">
@@ -852,7 +852,7 @@ function QueryEditor({ role, label, hint, placeholder, contract, value, onChange
           </Button>
         </div>
       )}
-      {error && <pre dir="ltr" role="alert" className="whitespace-pre-wrap border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">{error}</pre>}
+      {error && <pre role="alert" className="whitespace-pre-wrap border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">{error}</pre>}
       {preview && (
         <div dir="ltr" className="overflow-auto border border-border">
           <table className="w-full text-xs">

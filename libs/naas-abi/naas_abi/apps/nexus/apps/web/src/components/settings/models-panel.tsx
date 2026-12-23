@@ -224,15 +224,15 @@ export function ModelsPanel() {
       case 'name':
         return <span className="font-medium">{model.name ?? model.canonical_id}</span>;
       case 'model_id':
-        return <code dir="ltr" className="font-mono text-xs text-muted-foreground">{model.model_id}</code>;
+        return <code className="font-mono text-xs text-muted-foreground">{model.model_id}</code>;
       case 'canonical_id':
-        return <code dir="ltr" className="font-mono text-xs text-muted-foreground">{model.canonical_id}</code>;
+        return <code className="font-mono text-xs text-muted-foreground">{model.canonical_id}</code>;
       case 'provider':
         return <span>{model.provider_name}</span>;
       case 'provider_id':
-        return <code dir="ltr" className="font-mono text-xs text-muted-foreground">{model.provider_id}</code>;
+        return <code className="font-mono text-xs text-muted-foreground">{model.provider_id}</code>;
       case 'module_path':
-        return <code dir="ltr" className="font-mono text-xs text-muted-foreground">{model.module_path}</code>;
+        return <code className="font-mono text-xs text-muted-foreground">{model.module_path}</code>;
       case 'description':
         return model.description ? (
           <p className="max-w-xs text-xs text-muted-foreground line-clamp-2">{model.description}</p>
@@ -374,7 +374,7 @@ export function ModelsPanel() {
           <p className="font-medium text-foreground">{t('noticeTitle')}</p>
           <p>
             {t.rich('noticeBody', {
-              code: (chunks) => <code dir="ltr">{chunks}</code>,
+              code: (chunks) => <code>{chunks}</code>,
               strong: (chunks) => <strong>{chunks}</strong>,
             })}
           </p>

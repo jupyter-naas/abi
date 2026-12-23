@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText, type Text } from '@/i18n/message';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
@@ -141,7 +142,7 @@ function OrganizationRow({
             </div>
           </div>
         </td>
-        <td className="platform-users-mono">{organization.id}</td>
+        <td className="platform-users-mono"><Ltr>{organization.id}</Ltr></td>
         <td data-field="legal_name">
           {organization.legal_name || <span className="platform-users-muted">—</span>}
         </td>

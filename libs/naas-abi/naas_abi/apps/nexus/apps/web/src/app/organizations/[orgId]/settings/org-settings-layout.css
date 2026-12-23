@@ -205,7 +205,6 @@
   }
 
   .org-settings-layout-header {
-    padding-inline-start: var(--space-3);
-    padding-inline-end: var(--space-3);
+    padding-inline: var(--space-3);
   }
 }

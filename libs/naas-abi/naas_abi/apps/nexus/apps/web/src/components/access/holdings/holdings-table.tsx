@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Ltr } from '@/components/ui/ltr';
 import type { AttachmentView } from '@/lib/iam-admin/types';
 import { actionsKey, ownerHref } from '../policies/policy-owners';
 import {
@@ -109,7 +108,7 @@ export function HoldingsTable({ rows, names, actionsAt, here, onDetach, onOpenGr
                   ) : (
                     <span>{name}</span>
                   )}
-                  {!role && !companion && <code className="access-holding-id"><Ltr>{a.policy_id}</Ltr></code>}
+                  {!role && !companion && <code className="access-holding-id">{a.policy_id}</code>}
                 </td>
                 <td title={a.scope ?? ''}>{level}</td>
                 <td>

@@ -215,7 +215,7 @@ export default function PlatformTableRowPage() {
 
         {tableName === 'users' && (
           <p className="org-settings-footnote">
-            {t.rich('usersFootnote', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
+            {t.rich('usersFootnote', { code: (chunks) => <code>{chunks}</code> })}
           </p>
         )}
       </div>

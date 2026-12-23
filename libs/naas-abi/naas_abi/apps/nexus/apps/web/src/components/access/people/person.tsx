@@ -226,7 +226,7 @@ export function PersonView({
       <header className="access-person-header">
         <h3 className="access-person-name">{name}</h3>
         {shownEmail && <span className="access-people-sub">{shownEmail}</span>}
-        <code dir="ltr" className="access-mono">{personId}</code>
+        <code className="access-mono">{personId}</code>
         <ViewAsControl personId={personId} name={name} workspaceId={scope.workspaceId} viewable={viewable} />
       </header>
       {error && (

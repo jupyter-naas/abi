@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Archive, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { useText, type Text } from '@/i18n/message';
 import { OrgSettingsPageHeader } from '@/app/organizations/[orgId]/settings/components/org-settings-page-header';
 import { listDrives, type Fetcher } from './drives-api';
@@ -25,7 +26,7 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
             <p className="org-settings-users-name" data-field="name">
               {drive.name}
             </p>
-            <p className="org-settings-users-email platform-users-mono">{drive.adapter}</p>
+            <p className="org-settings-users-email platform-users-mono"><Ltr>{drive.adapter}</Ltr></p>
           </div>
         </div>
       </td>
@@ -39,7 +40,7 @@ function DriveRow({ drive }: { drive: PlatformDrive }) {
             {drive.location.map((part) => (
               <span key={part.label} className="platform-drives-location-part">
                 <span className="platform-users-muted">{part.label}</span>{' '}
-                <code dir="ltr" className="platform-users-mono">{part.value}</code>
+                <code className="platform-users-mono">{part.value}</code>
               </span>
             ))}
           </span>
@@ -150,7 +151,7 @@ export function PlatformDrives({ fetcher }: { fetcher?: Fetcher }) {
         </div>
 
         <p className="org-settings-footnote">
-          {t.rich('footnote', { code: (chunks) => <code dir="ltr">{chunks}</code> })}
+          {t.rich('footnote', { code: (chunks) => <code>{chunks}</code> })}
         </p>
       </div>
     </div>
