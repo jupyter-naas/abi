@@ -38,6 +38,7 @@ from naas_abi.tools.slides_tools import (
     bind_slides_session,
     maybe_auto_title_open_deck,
     slides_tools,
+    with_article,
 )
 
 
@@ -503,3 +504,42 @@ def test_a_write_from_a_stale_read_is_refused_not_merged(session, deck) -> None:
     assert result["current"] != base
     assert session.document(deck)["slides"][0]["slots"]["title"] == "Editor's title"
     assert DECK_HTML not in session.files(deck)
+
+
+@pytest.mark.parametrize(
+    ("layout", "phrase"),
+    [
+        ("agenda", "an agenda"),
+        ("org-chart", "an org-chart"),
+        ("one-column", "a one-column"),
+        ("cover", "a cover"),
+        ("key-figures", "a key-figures"),
+        ("Image", "an Image"),
+        ("user-story", "a user-story"),
+    ],
+)
+def test_with_article_follows_the_first_sound(layout: str, phrase: str) -> None:
+    assert with_article(layout) == phrase
+
+
+def test_the_commit_of_an_added_slide_reads_as_english(session, deck) -> None:
+    added = _call(
+        "add_slide",
+        layout="section",
+        after=None,
+        slots=_slots(title="Results"),
+        notes=None,
+    )
+    assert added["ok"], added
+    added = _call(
+        "add_slide",
+        layout="agenda",
+        after="s1",
+        slots=_slots(title="Agenda"),
+        notes=None,
+    )
+    assert added["ok"], added
+    decks = session.workspace().decks()
+    messages = [c.message for c in decks.history(decks.get(deck))]
+    assert "feat(slides): add an agenda slide" in messages
+    assert "feat(slides): add a section slide" in messages

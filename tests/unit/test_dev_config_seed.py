@@ -27,7 +27,9 @@ def _nexus_config() -> tuple[dict, str]:
 def test_every_dev_workspace_offers_abi_and_the_enabled_office_agents() -> None:
     nexus, default_agent = _nexus_config()
     enabled = set(nexus["feature_flags"]["enabled_features"])
-    wanted = {default_agent} | {ref for feature, ref in OFFICE_AGENTS.items() if feature in enabled}
+    wanted = {default_agent} | {
+        ref for feature, ref in OFFICE_AGENTS.items() if feature in enabled
+    }
     assert "naas_abi SlidesAgent" in wanted
     workspaces = [ws for org in nexus["organizations"] for ws in org["workspaces"]]
     assert workspaces
@@ -44,7 +46,8 @@ def test_the_dev_seed_is_a_valid_workspace_seed() -> None:
             {**org, "owner_email": "admin@example.org"}
             | {
                 "workspaces": [
-                    {**ws, "owner_email": "admin@example.org"} for ws in org["workspaces"]
+                    {**ws, "owner_email": "admin@example.org"}
+                    for ws in org["workspaces"]
                 ]
             }
         )

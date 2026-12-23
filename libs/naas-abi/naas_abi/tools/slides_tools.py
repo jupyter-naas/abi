@@ -194,6 +194,16 @@ def _open_slug() -> str:
     return slug
 
 
+def with_article(noun: str) -> str:
+    """``noun`` after "a" or "an", by its first sound: "an agenda", "an org-chart",
+    "a one-column", "a cover" (the layout ids of a commit message)."""
+    word = noun.strip().lower()
+    vowel = word[:1] in ("a", "e", "i", "o", "u") and not word.startswith(
+        ("one", "once", "uni", "use", "usu", "eu")
+    )
+    return f"{'an' if vowel else 'a'} {noun}"
+
+
 def _slots(raw: str | None) -> dict[str, Any]:
     if raw is None or not str(raw).strip():
         return {}
@@ -535,7 +545,7 @@ def add_slide(
 
         return _apply(
             operation,
-            message=f"feat(slides): add a {layout} slide",
+            message=f"feat(slides): add {with_article(layout)} slide",
             label="slide {slide_id}",
         )
 
