@@ -1,8 +1,4 @@
 import type { OfficeCoverFit } from '@/components/office/office-cover-thumb';
-import {
-  SLIDES_PPTX_FROM_DOM_SCRIPT,
-  SLIDES_PPTX_FROM_DOM_SCRIPT_ID,
-} from './slides-pptx-from-dom';
 
 /** Canonical slide stage of a Nexus deck (1280×720). */
 export const SLIDES_STAGE_WIDTH = 1280;
@@ -15,7 +11,7 @@ export const SLIDES_INDUSTRY_STAGE_SCALE =
   SLIDES_STAGE_WIDTH / SLIDES_INDUSTRY_STAGE_WIDTH;
 
 /**
- * 16:9 page used by File → Print / Save as PDF.
+ * The 16:9 page a printed deck uses (the PDF export itself is made on the server, #2208).
  *
  * Width and height are already landscape. Do not add the `landscape` keyword:
  * Chrome treats `size: W H landscape` as a swap (7.5in x 13.333in) or drops
@@ -24,9 +20,6 @@ export const SLIDES_INDUSTRY_STAGE_SCALE =
  */
 export const SLIDES_PRINT_PAGE_WIDTH_IN = '13.333in';
 export const SLIDES_PRINT_PAGE_HEIGHT_IN = '7.5in';
-
-/** Parent waits this long for an iframe ack that print() was invoked. */
-export const SLIDES_PDF_EXPORT_ACK_MS = 8000;
 
 /**
  * Parent reveals the preview after this long even without an `images-ready`
@@ -52,26 +45,15 @@ export type SlidesPreviewToParentMessage =
     }
   | {
       source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-      type: 'export-pptx-result' | 'export-pdf-result';
-      ok: boolean;
-      error?: string;
-    }
-  | {
-      source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
       type: 'edit-commit';
       edits: SlidesTextEdit[];
     };
 
-export type SlidesPreviewFromParentMessage =
-  | {
-      source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-      type: 'export-pptx' | 'export-pdf';
-    }
-  | {
-      source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
-      type: 'set-manual-edit';
-      enabled: boolean;
-    };
+export type SlidesPreviewFromParentMessage = {
+  source: typeof SLIDES_PREVIEW_MESSAGE_SOURCE;
+  type: 'set-manual-edit';
+  enabled: boolean;
+};
 
 /** Path is ``{slideIndex}:{tag}:{nth}`` among non-nested editable tags in that slide. */
 export type SlidesTextEdit = { path: string; html: string };
@@ -305,69 +287,6 @@ const PREVIEW_BRIDGE_SCRIPT = `<script id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}">
       setManualEdit(!!data.enabled);
       return;
     }
-    if (data.type === 'export-pdf') {
-      try {
-        if (typeof window.print !== 'function') {
-          throw new Error('window.print missing');
-        }
-        // Ack before print() so the parent can clear its waiter. print() is
-        // modal and blocks this frame; posting in the same turn can stall
-        // delivery until the dialog closes, which falsely times out.
-        parent.postMessage(
-          { source: SOURCE, type: 'export-pdf-result', ok: true },
-          '*'
-        );
-        setTimeout(function () {
-          try {
-            resetDeckForPrint();
-            window.print();
-          } catch (e) {}
-        }, 0);
-      } catch (err) {
-        parent.postMessage(
-          {
-            source: SOURCE,
-            type: 'export-pdf-result',
-            ok: false,
-            error: (err && err.message) || String(err),
-          },
-          '*'
-        );
-      }
-      return;
-    }
-    if (data.type !== 'export-pptx') return;
-    var build = window.buildPptx;
-    if (typeof build !== 'function') {
-      parent.postMessage(
-        {
-          source: SOURCE,
-          type: 'export-pptx-result',
-          ok: false,
-          error: 'buildPptx missing',
-        },
-        '*'
-      );
-      return;
-    }
-    Promise.resolve(build())
-      .then(function () {
-        parent.postMessage(
-          { source: SOURCE, type: 'export-pptx-result', ok: true },
-          '*'
-        );
-      })
-      .catch(function (err) {
-        parent.postMessage(
-          {
-            source: SOURCE,
-            type: 'export-pptx-result',
-            ok: false,
-            error: (err && err.message) || String(err),
-          },
-          '*'
-        );
-      });
   });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', onReady);
@@ -568,16 +487,6 @@ ${SLIDES_PREVIEW_PRINT_CSS}
       next = next.replace('</head>', `${inject}</head>`);
     } else {
       next = `${inject}${next}`;
-    }
-  }
-
-  // The PPTX export: window.buildPptx reads the live .slide DOM (until the
-  // server-side export of #2208).
-  if (!next.includes(`id="${SLIDES_PPTX_FROM_DOM_SCRIPT_ID}"`)) {
-    if (next.includes('</body>')) {
-      next = next.replace('</body>', `${SLIDES_PPTX_FROM_DOM_SCRIPT}</body>`);
-    } else {
-      next = `${next}${SLIDES_PPTX_FROM_DOM_SCRIPT}`;
     }
   }
 

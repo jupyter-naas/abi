@@ -1,10 +1,8 @@
 'use client';
 
 import {
-  forwardRef,
   useCallback,
   useEffect,
-  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,7 +10,6 @@ import {
 } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { exportFailed, exportNotReady, exportTimedOut } from '@/components/office/office-export';
 import { cn } from '@/lib/utils';
 import { resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -23,7 +20,6 @@ import {
   slidesPreviewIndexFromScroll,
   slidesPreviewScrollTop,
   slidesPreviewStep,
-  SLIDES_PDF_EXPORT_ACK_MS,
   SLIDES_PREVIEW_IMAGES_READY_TIMEOUT_MS,
   SLIDES_PREVIEW_MESSAGE_SOURCE,
   SLIDES_STAGE_HEIGHT,
@@ -36,11 +32,6 @@ import {
 function deckHeight(count: number, step: number): number {
   const gap = step - SLIDES_STAGE_HEIGHT;
   return Math.max(1, count) * step - gap;
-}
-
-export interface SlidesPreviewFrameHandle {
-  exportPptx: () => Promise<void>;
-  exportPdf: () => Promise<void>;
 }
 
 export interface SlidesPreviewFrameProps {
@@ -64,10 +55,10 @@ export interface SlidesPreviewFrameProps {
  * that scale (PowerPoint Normal view). Filmstrip click jumps scroll; host
  * scroll updates the selected index.
  *
- * Sandbox omits allow-same-origin. Height, PPTX, PDF, and Manual edit use
- * the postMessage bridge. allow-modals is required so File, Print / Save as
- * PDF can open the browser print dialog. Viewport-fit is stripped in
- * prepareSlidesPreviewHtml so the parent contain-scale is the only scale.
+ * Sandbox omits allow-same-origin. Height, image readiness and Manual edit use
+ * the postMessage bridge; exports are made on the server (#2208). Viewport-fit is
+ * stripped in prepareSlidesPreviewHtml so the parent contain-scale is the only
+ * scale.
  *
  * Relative ``assets/`` paths 404 inside srcDoc. The parent fetches the slides
  * asset route with Bearer auth and inlines data-URLs before setting srcDoc.
@@ -78,11 +69,7 @@ export interface SlidesPreviewFrameProps {
  * ``read`` (a phone) keeps the contain-fit, so a phone held upright shows the slides at
  * the screen's width and one held sideways shows one slide at a time, and spaces them.
  */
-export const SlidesPreviewFrame = forwardRef<
-  SlidesPreviewFrameHandle,
-  SlidesPreviewFrameProps
->(function SlidesPreviewFrame(
-  {
+export function SlidesPreviewFrame({
     html,
     workspaceId = '',
     slug = '',
@@ -94,9 +81,7 @@ export const SlidesPreviewFrame = forwardRef<
     onManualEditCommit,
     read = false,
     footer,
-  },
-  ref,
-) {
+}: SlidesPreviewFrameProps) {
   const t = useTranslations('slides.preview');
   const frameTitle = title ?? t('title');
   const step = slidesPreviewStep(read);
@@ -141,14 +126,6 @@ export const SlidesPreviewFrame = forwardRef<
     );
     return () => window.clearTimeout(timer);
   }, [previewHtml, imagesReady]);
-
-  const exportWaiters = useRef<
-    Array<{
-      resolve: () => void;
-      reject: (error: Error) => void;
-      timer: number;
-    }>
-  >([]);
 
   const measureHost = useCallback(() => {
     const host = hostRef.current;
@@ -207,19 +184,6 @@ export const SlidesPreviewFrame = forwardRef<
         onManualEditCommitRef.current?.(event.data.edits);
         return;
       }
-      if (
-        event.data.type === 'export-pptx-result' ||
-        event.data.type === 'export-pdf-result'
-      ) {
-        const waiters = exportWaiters.current.splice(0);
-        waiters.forEach((w) => window.clearTimeout(w.timer));
-        if (event.data.ok) {
-          waiters.forEach((w) => w.resolve());
-        } else {
-          const err = exportFailed(event.data.type === 'export-pdf-result' ? 'PDF' : 'PPTX', event.data.error);
-          waiters.forEach((w) => w.reject(err));
-        }
-      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -245,63 +209,6 @@ export const SlidesPreviewFrame = forwardRef<
     }, 250);
     return () => window.clearTimeout(timer);
   }, [selectedIndex, scale, previewHtml, step]);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      exportPptx: () =>
-        new Promise<void>((resolve, reject) => {
-          const win = iframeRef.current?.contentWindow;
-          if (!win) {
-            reject(exportNotReady('PPTX'));
-            return;
-          }
-          const waiter = {
-            resolve,
-            reject,
-            timer: window.setTimeout(() => {
-              const idx = exportWaiters.current.indexOf(waiter);
-              if (idx >= 0) {
-                exportWaiters.current.splice(idx, 1);
-                reject(exportTimedOut('PPTX'));
-              }
-            }, 15000),
-          };
-          exportWaiters.current.push(waiter);
-          const msg: SlidesPreviewFromParentMessage = {
-            source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-            type: 'export-pptx',
-          };
-          win.postMessage(msg, '*');
-        }),
-      exportPdf: () =>
-        new Promise<void>((resolve, reject) => {
-          const win = iframeRef.current?.contentWindow;
-          if (!win) {
-            reject(exportNotReady('PDF'));
-            return;
-          }
-          const waiter = {
-            resolve,
-            reject,
-            timer: window.setTimeout(() => {
-              const idx = exportWaiters.current.indexOf(waiter);
-              if (idx >= 0) {
-                exportWaiters.current.splice(idx, 1);
-                reject(exportTimedOut('PDF'));
-              }
-            }, SLIDES_PDF_EXPORT_ACK_MS),
-          };
-          exportWaiters.current.push(waiter);
-          const msg: SlidesPreviewFromParentMessage = {
-            source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-            type: 'export-pdf',
-          };
-          win.postMessage(msg, '*');
-        }),
-    }),
-    [],
-  );
 
   const scaledW = SLIDES_STAGE_WIDTH * scale;
   const scaledH = docHeight * scale;
@@ -339,7 +246,7 @@ export const SlidesPreviewFrame = forwardRef<
           <iframe
             ref={iframeRef}
             title={frameTitle}
-            sandbox="allow-scripts allow-downloads allow-modals"
+            sandbox="allow-scripts"
             srcDoc={previewHtml}
             className={cn(
               'block border-0 transition-opacity duration-150',
@@ -366,4 +273,4 @@ export const SlidesPreviewFrame = forwardRef<
       {read && imagesReady ? footer : null}
     </div>
   );
-});
+}

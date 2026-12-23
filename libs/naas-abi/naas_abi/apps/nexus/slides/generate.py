@@ -6,7 +6,9 @@
 - ``generated/deck.schema.json``: the JSON Schema of ``deck.json``;
 - ``generated/structure_shapes.ttl``: the SHACL structure shapes;
 - ``generated/render_shapes.ttl``: the SHACL render shapes (``render_check.py``);
-- ``generated/layouts.ttl``: the layouts as individuals of the presentation ontology.
+- ``generated/layouts.ttl``: the layouts as individuals of the presentation ontology;
+- ``export/base.pptx``: the PPTX master, its slide layouts and placeholders
+  (``export/master.py``), on the default theme.
 
 They carry the specs' own capacities. ``generate_test.py`` fails, in CI too, when a
 committed file differs from what the specs give.
@@ -21,6 +23,11 @@ from pathlib import Path
 
 from naas_abi.apps.nexus.slides.capacities import resolve_capacities
 from naas_abi.apps.nexus.slides.deck import deck_json_schema
+from naas_abi.apps.nexus.slides.export.master import (
+    BASE_PPTX,
+    base_is_current,
+    write_base,
+)
 from naas_abi.apps.nexus.slides.render_check import render_shapes
 from naas_abi.apps.nexus.slides.shapes import layout_individuals, structure_shapes
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR, load_catalog
@@ -54,17 +61,23 @@ def stale_files(directory: Path = GENERATED_DIR) -> list[str]:
 def main(argv: Sequence[str] | None = None, directory: Path = GENERATED_DIR) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     stale = stale_files(directory)
+    master_stale = not base_is_current()
     if "--check" in args:
         for name in stale:
             print(f"{directory / name} is stale")
-        if not stale:
+        if master_stale:
+            print(f"{BASE_PPTX} is stale")
+        if not stale and not master_stale:
             print("The generated slides contract files are up to date")
-        return 1 if stale else 0
+        return 1 if stale or master_stale else 0
     directory.mkdir(exist_ok=True)
     for name, content in render_generated().items():
         if name in stale:
             (directory / name).write_text(content, encoding="utf-8")
             print(f"Wrote {directory / name}")
+    if master_stale:
+        write_base()
+        print(f"Wrote {BASE_PPTX}")
     return 0
 
 

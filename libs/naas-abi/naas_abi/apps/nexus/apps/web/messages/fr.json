@@ -2618,7 +2618,9 @@
         "content": "Contenu",
         "cover": "Couverture",
         "section-divider": "Section"
-      }
+      },
+      "exportPdf": "Exporter en PDF",
+      "showExports": "Voir les exports dans Fichiers"
     },
     "filmstrip": {
       "label": "Pellicule des diapositives",
@@ -2632,12 +2634,15 @@
       "mutation": "{action, select, moved {Diapositive déplacée} inserted {Diapositive insérée} duplicated {Diapositive dupliquée} other {Diapositive supprimée}} ({index}/{count})",
       "deleteConfirm": "Supprimer la diapositive sélectionnée ?",
       "newPresentation": "Nouvelle présentation",
-      "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
+      "subtitle": "Fait depuis deck.json · PPTX natif et PDF, rangés dans Fichiers",
       "agentWriting": "Abi met à jour la présentation…",
       "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
       "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
       "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
-      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré."
+      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré.",
+      "exporting": "Export en {format}…",
+      "exported": "Exporté en {format}, version {version}, rangé dans Fichiers",
+      "exportedWithDifferences": "Exporté en {format}, version {version}, rangé dans Fichiers. Sa vérification trouve des écarts avec l’aperçu"
     },
     "index": {
       "badge": "{count, plural, one {# présentation} other {# présentations}}{archived, plural, =0 {} one { · # archivée} other { · # archivées}}",
