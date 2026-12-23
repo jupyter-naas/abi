@@ -1395,6 +1395,10 @@
     },
     "presence": {
       "online": "{count, plural, one {# person online} other {# people online}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "Right panel quick access",
+      "chatLauncherHint": "The chat button in the bottom right corner of the page"
     }
   },
   "auth": {
@@ -1880,7 +1884,9 @@
       "wallpaper": "Desktop wallpaper…",
       "wallpaperAdminsOnly": "Only workspace admins can change the desktop wallpaper",
       "widgets": "Edit widgets…",
-      "widgetsAdminsOnly": "Only workspace admins can edit the widgets"
+      "widgetsAdminsOnly": "Only workspace admins can edit the widgets",
+      "addWidgetsButton": "Add widgets button",
+      "addWidgetsButtonHint": "The Add widgets button in the bottom right corner of Home"
     },
     "widgets": {
       "label": "Widgets",

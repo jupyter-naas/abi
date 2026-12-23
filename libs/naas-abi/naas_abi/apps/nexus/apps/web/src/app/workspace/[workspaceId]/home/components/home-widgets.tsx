@@ -39,7 +39,8 @@ import {
 import { cn } from '@/lib/utils';
 import { HomeWidgetConfigDialog } from './home-widget-config-dialog';
 import { HomeWidgetView, type HomeWidgetData } from './home-widget-views';
-import { CHAT_LAUNCHER_INSET, CORNER_BUTTON_CLASS, CORNER_GAP } from '@/components/shell/chat-launcher';
+import { CHAT_LAUNCHER_INSET, CORNER_BUTTON_CLASS, CORNER_GAP, useChatLauncherShown } from '@/components/shell/chat-launcher';
+import { useWorkspaceStore } from '@/stores/workspace';
 
 /** Phone: two columns, a small widget one cell, a medium or large one the row. */
 const MOBILE_SIZE_CLASS: Record<HomeWidgetSize, string> = {
@@ -118,6 +119,9 @@ export function HomeWidgets({
   const { confirm, dialog: confirmDialog } = useConfirm();
   const t = useTranslations('home.widgets');
   const tc = useTranslations('common');
+  const chatLauncherShown = useChatLauncherShown();
+  // On a computer the person may hide it (Home › View); Edit › Edit widgets… still opens the gallery.
+  const addButtonVisible = useWorkspaceStore((s) => s.homeAddWidgetsVisible) || isMobile;
   const kindLabel = (type: HomeWidget['type']) => t(`kinds.${type}.label`);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Columns of the desk, and their pitch: the cells stretch so the columns fill its width. */
@@ -428,10 +432,11 @@ export function HomeWidgets({
     </section>
   ) : null;
 
-  // Always there for whoever edits the widgets; on a computer it sits left of the chat
-  // launcher, at its height.
+  // There for whoever edits the widgets, unless they hid it; on a computer it sits left of the
+  // chat launcher, at its height, and takes the corner when the launcher is not there (the
+  // pane is open, or the person hid it).
   const addButton =
-    canEdit && !editing ? (
+    canEdit && !editing && addButtonVisible ? (
       <button
         type="button"
         onClick={() => onEditingChange(true)}
@@ -440,7 +445,7 @@ export function HomeWidgets({
           CORNER_BUTTON_CLASS,
           isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
         )}
-        style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET, bottom: CORNER_GAP }}
+        style={isMobile ? undefined : { right: chatLauncherShown ? CHAT_LAUNCHER_INSET : CORNER_GAP, bottom: CORNER_GAP }}
         data-testid="home-widgets-add"
         data-desk-corner
       >

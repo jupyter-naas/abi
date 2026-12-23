@@ -306,6 +306,12 @@ interface WorkspaceState {
   contextPanelOpen: boolean;
   toggleContextPanel: () => void;
   setContextPanelOpen: (open: boolean) => void;
+  /** The floating chat button in a page's corner (View › Right panel quick access). Persisted. */
+  chatLauncherVisible: boolean;
+  setChatLauncherVisible: (visible: boolean) => void;
+  /** Home's floating Add widgets button (Home › View). Persisted. */
+  homeAddWidgetsVisible: boolean;
+  setHomeAddWidgetsVisible: (visible: boolean) => void;
   /** The left column the chat pane closed to free the screen, given back when the
    *  pane closes (null: none to give back). Not persisted. */
   panelSectionBeforePane: SidebarSection | null;
@@ -720,6 +726,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   contextPanelOpen: false,
   toggleContextPanel: () => set((state) => chatPaneChange(state, !state.contextPanelOpen)),
   setContextPanelOpen: (open) => set((state) => chatPaneChange(state, open)),
+  chatLauncherVisible: true,
+  setChatLauncherVisible: (visible) => set({ chatLauncherVisible: visible }),
+  homeAddWidgetsVisible: true,
+  setHomeAddWidgetsVisible: (visible) => set({ homeAddWidgetsVisible: visible }),
   panelSectionBeforePane: null,
   deferPanelToPane: (section) => {
     const state = get();
@@ -1834,6 +1844,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         sectionPanelWidth: state.sectionPanelWidth,
         aiPaneWidth: state.aiPaneWidth,
         sidebarNavOrder: state.sidebarNavOrder,
+        chatLauncherVisible: state.chatLauncherVisible,
+        homeAddWidgetsVisible: state.homeAddWidgetsVisible,
       }),
       onRehydrateStorage: () => (state) => {
         // After hydration completes, fetch workspaces from API

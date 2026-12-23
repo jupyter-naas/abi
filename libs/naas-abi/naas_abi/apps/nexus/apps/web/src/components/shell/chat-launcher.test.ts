@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -9,7 +10,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => world.pathname }));
 vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => false }));
 
 describe('showsChatLauncher', () => {
-  const page = (pathname: string, over: Partial<{ isMobile: boolean; paneOpen: boolean }> = {}) =>
+  const page = (pathname: string, over: Partial<{ isMobile: boolean; paneOpen: boolean; hidden: boolean }> = {}) =>
     showsChatLauncher({ isMobile: false, paneOpen: false, pathname, ...over });
 
   it('shows on the pages beside which the Abi pane opens, Home included', () => {
@@ -24,11 +25,29 @@ describe('showsChatLauncher', () => {
     expect(page('/workspace/ws-1/chat/conv-1')).toBe(false);
     expect(page('/workspace/ws-1/home', { isMobile: true })).toBe(false);
   });
+
+  it('hides everywhere when the person turned it off (View › Right panel quick access)', () => {
+    expect(page('/workspace/ws-1/home', { hidden: true })).toBe(false);
+    expect(page('/workspace/ws-1/files', { hidden: true })).toBe(false);
+  });
+});
+
+describe('ChatLauncher preference', () => {
+  it('is not on the page while the person hides it, and comes back when they show it', async () => {
+    world.pathname = '/workspace/ws-1/files';
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] });
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1', contextPanelOpen: false, chatLauncherVisible: false });
+    mounted = await mount(ChatLauncher, {});
+    expect(mounted.host.querySelector('[data-testid="chat-launcher"]')).toBeNull();
+    await act(async () => useWorkspaceStore.getState().setChatLauncherVisible(true));
+    expect(mounted.host.querySelector('[data-testid="chat-launcher"]')).not.toBeNull();
+  });
 });
 
 let mounted: Mounted | null = null;
 
 afterEach(async () => {
+  useWorkspaceStore.setState({ chatLauncherVisible: true });
   await mounted?.unmount();
   mounted = null;
   Reflect.deleteProperty(document, 'elementsFromPoint');

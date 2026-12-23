@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 import { useNavText } from '@/components/shell/nav-registry';
 
 export type SheetsEditorMode = 'preview' | 'code';
@@ -282,11 +283,12 @@ export function SheetsMenuBar({
       onSelect: () => onRefresh?.(),
     },
   ];
+  const viewMenu = useWithShellViewItems(viewItems);
 
   const menus: [string, string, MenuEntry[]][] = [
     ['file', tc('file'), fileItems],
     ['edit', tm('edit'), editItems],
-    ['view', tm('view'), viewItems],
+    ['view', tm('view'), viewMenu],
     ['insert', tm('insert'), insertItems],
   ];
 
