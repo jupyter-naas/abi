@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useLayoutEffect, type RefObject } from 'react';
+import type { RefObject } from 'react';
+import { useIsomorphicLayoutEffect } from '@/hooks/use-isomorphic-layout-effect';
 import { readPageState, writePageState, type PageKey } from '@/lib/page-state';
 
 /** The element that scrolls a settings page, in each of the four layouts. */
@@ -9,8 +10,6 @@ export const SETTINGS_SCROLLER = '.org-settings-layout-main';
 /** How long a return waits for the page to be tall enough (its data loading) to scroll back. */
 const RESTORE_DEADLINE_MS = 3_000;
 const USER_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
-
-const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 const scrollKey = (path: string): PageKey => ({ scope: 'settings', page: 'scroll', detail: path });
 

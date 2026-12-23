@@ -33,6 +33,11 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.service import (
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     is_safe_drive_id,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.adapters.primary.languages__primary_adapter__dependencies import (  # noqa: E501
+    get_languages_service,
+    require_language,
+)
+from naas_abi.apps.nexus.apps.api.app.services.languages.service import LanguagesService
 from naas_abi_core.services.object_storage.ObjectStoragePort import Exceptions as StorageExceptions
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,7 +107,9 @@ async def update_me(
     auth_service: AuthService = Depends(get_auth_service),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
     db: AsyncSession = Depends(get_db),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> User:
+    await require_language(languages, updates.language)
     try:
         user = await auth_service.update_profile(
             user_id=current_user.id,

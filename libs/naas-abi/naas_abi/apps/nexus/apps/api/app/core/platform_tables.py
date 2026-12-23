@@ -187,6 +187,14 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Inference servers registered in each workspace.",
         ),
     ),
+    *_section(
+        "Home",
+        (
+            "workspace_home_widgets",
+            "Home widgets",
+            "The widgets of each workspace's Home, in order, shared by its members.",
+        ),
+    ),
     *_section("Apps", ("app_configs", "Apps", "Apps installed in each workspace.")),
     *_section(
         "Files",
@@ -346,6 +354,17 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Platform settings",
             "Settings a platform admin changed over the configuration, one JSON document per "
             "key (colors: Platform Settings › General's primary and accent).",
+        ),
+        (
+            "ui_languages",
+            "Added languages",
+            "Languages added to Nexus in Platform Settings › Language, over the ones it "
+            "ships with.",
+        ),
+        (
+            "ui_texts",
+            "Edited texts",
+            "Texts of Nexus changed in Platform Settings › Language, by language and key.",
         ),
     ),
 ]

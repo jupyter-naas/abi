@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { useNavText } from '@/components/shell/nav-registry';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 
 export interface AppsMenuBarProps {
   /** File → New App. Omitted or disabled, the item greys out rather than vanishing. */
@@ -46,6 +47,8 @@ export function AppsMenuBar({
     { id: 'new', label: t('newApp'), disabled: !onNewApp || newAppDisabled, onSelect: () => onNewApp?.() },
     ...(fileExtras?.length ? [{ id: 'sep-extras', kind: 'separator' } as const, ...fileExtras] : []),
   ];
+  // Its own View, ahead of `trailing` (the app's name, Save): the shell's would come after it.
+  const viewItems = useWithShellViewItems([]);
 
   return (
     <MenuBar label={t('label')} title={nav.label('apps')} leading={leading} trailing={trailing} testId="apps-menu-bar" className="flex-wrap">
@@ -60,6 +63,7 @@ export function AppsMenuBar({
           itemTestIdPrefix="apps-menuitem-"
         />
       ) : null}
+      <Menu label={tc('view')} items={viewItems} testId="apps-menu-view" />
     </MenuBar>
   );
 }

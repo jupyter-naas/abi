@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth';
-import { isLocale, PSEUDO_LOCALE } from './config';
+import { isLanguageCode, PSEUDO_LOCALE } from './config';
 import { readLanguageChoice, writeLanguageChoice } from './locale-cookies';
 
 /**
@@ -26,7 +26,7 @@ export function LocaleSync() {
   useEffect(() => {
     if (accountLanguage === undefined) return;
     if (readLanguageChoice() === PSEUDO_LOCALE) return;
-    if (writeLanguageChoice(isLocale(accountLanguage) ? accountLanguage : null)) router.refresh();
+    if (writeLanguageChoice(isLanguageCode(accountLanguage) ? accountLanguage : null)) router.refresh();
   }, [accountLanguage, router]);
 
   return null;

@@ -8,6 +8,9 @@ vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', ge
 import { clearViewFlag } from '@/lib/view-flag';
 import { navigation } from '@/lib/view-model';
 import { useAuthStore, type User } from '@/stores/auth';
+import { createElement } from 'react';
+import { CATALOG_LANGUAGES } from '@/i18n/config';
+import { LanguagesProvider } from '@/i18n/languages';
 import { LanguageCard } from './language-card';
 
 const ada: User = { id: 'ada', email: 'ada@example.invalid', name: 'Ada', createdAt: new Date() };
@@ -51,15 +54,47 @@ const settle = async () => {
 };
 
 describe('Account › Appearance › Language (D5, #2186)', () => {
-  it('offers Not set, English and Français in one select, by their own names, Not set being the default', async () => {
+  it('offers Not set, then every language in one select, by its own name, Not set being the default', async () => {
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
     expect(mounted.host.textContent).toContain('Language');
-    expect(options()).toEqual([
+    expect(options().slice(0, 3)).toEqual([
       ['', 'Not set'],
       ['en', 'English'],
       ['fr', 'Français'],
     ]);
     expect(field().value).toBe('');
+  });
+
+  it('offers and saves a language an administrator added (#2193)', async () => {
+    const languages = [
+      { code: 'en', name: 'English' },
+      { code: 'it', name: 'Italiano' },
+    ];
+    const card = createElement(LanguageCard, { pseudoEnabled: false });
+    mounted = await mount(LanguagesProvider, { languages, children: card });
+    expect(options()).toEqual([['', 'Not set'], ['en', 'English'], ['it', 'Italiano']]);
+    await choose('it');
+    await settle();
+    expect(patches).toEqual([{ language: 'it' }]);
+    expect(document.cookie).toContain('nexus-language=it');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('is named in English beside its translation, so a language one does not read can be left', async () => {
+    mounted = await mount(LanguageCard, { pseudoEnabled: false }, { locale: 'fr' });
+    expect(mounted.host.querySelector('span[lang="en"]')?.textContent).toBe('Language');
+    // The choices are not translated: English reads English in every language.
+    expect(options()).toContainEqual(['en', 'English']);
+    await mounted.unmount();
+
+    mounted = await mount(LanguageCard, { pseudoEnabled: false });
+    expect(mounted.host.querySelector('span[lang="en"]')).toBeNull();
+  });
+
+  it('writes each language in its own script', async () => {
+    mounted = await mount(LanguageCard, { pseudoEnabled: false });
+    expect(options().slice(1)).toEqual(CATALOG_LANGUAGES.map(({ code, name }) => [code, name]));
+    expect(options()).toContainEqual(['ja', '日本語']);
   });
 
   it('selects the language the account holds', async () => {

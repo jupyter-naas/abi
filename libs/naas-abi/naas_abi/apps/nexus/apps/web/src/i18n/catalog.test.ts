@@ -1,110 +1,47 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
-import { LANGUAGES, DEFAULT_LOCALE } from './config';
+import { parse } from '@formatjs/icu-messageformat-parser';
+import { compareMessages, tidyText } from './compare';
+import cases from './compare-cases.json';
+import { CATALOG_LANGUAGES, DEFAULT_LOCALE } from './config';
+import { completeMessages, flattenMessages, type MessageTree } from './overlay';
 
 /**
- * The catalogs (D2): every language has exactly the keys of `en.json`, every message is valid ICU,
- * and a translation keeps its source's variables (with their types), plural and select options,
+ * The catalogs (D2): French has exactly the keys of `en.json`, the other languages no key it lacks
+ * (one they miss shows the English, `completeMessages`), every message is valid ICU, and a
+ * translation keeps its source's variables (with their types), plural and select options,
  * and tags. A message of the source names a place, so a missing or misspelled variable would show
  * raw (`{name}`) or throw in one language only.
  */
 
 const MESSAGES_DIR = path.resolve(__dirname, '../../messages');
 
-type Tree = { [key: string]: string | Tree };
-
-function readCatalog(code: string): Tree {
-  return JSON.parse(fs.readFileSync(path.join(MESSAGES_DIR, `${code}.json`), 'utf8')) as Tree;
-}
-
-/** Every message of a catalog, by its dotted key. */
-function flatten(tree: Tree, prefix = ''): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [key, value] of Object.entries(tree)) {
-    const full = prefix ? `${prefix}.${key}` : key;
-    if (typeof value === 'string') out.set(full, value);
-    else for (const [k, v] of flatten(value, full)) out.set(k, v);
-  }
-  return out;
+function readCatalog(code: string): MessageTree {
+  return JSON.parse(fs.readFileSync(path.join(MESSAGES_DIR, `${code}.json`), 'utf8')) as MessageTree;
 }
 
 /** Every namespace and group, even empty: a language must hold the same shape. */
-function groups(tree: Tree, prefix = ''): string[] {
+function groups(tree: MessageTree, prefix = ''): string[] {
   return Object.entries(tree).flatMap(([key, value]) =>
     typeof value === 'string' ? [] : [prefix ? `${prefix}.${key}` : key, ...groups(value, prefix ? `${prefix}.${key}` : key)],
   );
 }
 
-/**
- * What a translation must keep of its source: each variable with its type, each tag, and the
- * options of each select (exact) and plural (`other`, the `=n` ones, and the categories the
- * language has).
- */
-function signature(elements: MessageFormatElement[], out = new Map<string, Set<string>>()) {
-  const note = (key: string, value: string) => out.set(key, (out.get(key) ?? new Set()).add(value));
-  for (const el of elements) {
-    switch (el.type) {
-      case TYPE.argument:
-      case TYPE.number:
-      case TYPE.date:
-      case TYPE.time:
-        note(`var:${el.value}`, TYPE[el.type]);
-        break;
-      case TYPE.tag:
-        note(`tag:${el.value}`, 'tag');
-        signature(el.children, out);
-        break;
-      case TYPE.select:
-      case TYPE.plural:
-        note(`var:${el.value}`, TYPE[el.type]);
-        for (const [option, { value }] of Object.entries(el.options)) {
-          note(`${TYPE[el.type]}:${el.value}`, option);
-          signature(value, out);
-        }
-        break;
-      default:
-        break;
-    }
-  }
-  return out;
-}
+const source = flattenMessages(readCatalog(DEFAULT_LOCALE));
 
-function pluralCategories(locale: string): Set<string> {
-  return new Set(new Intl.PluralRules(locale).resolvedOptions().pluralCategories);
+/** The messages that do not keep the variables, forms or tags of the English. */
+function misfits(messages: ReadonlyMap<string, string>, code: string): string[] {
+  return [...source].flatMap(([key, english]) => {
+    const text = messages.get(key);
+    return text === undefined ? [] : compareMessages(english, text, code).map((p) => `${key}: ${JSON.stringify(p)}`);
+  });
 }
-
-/** The differences between a source message and its translation, if any. */
-function compareMessages(source: string, translation: string, locale: string): string[] {
-  const a = signature(parse(source, { ignoreTag: false }));
-  const b = signature(parse(translation, { ignoreTag: false }));
-  const problems: string[] = [];
-  const categories = pluralCategories(locale);
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const want = a.get(key) ?? new Set<string>();
-    const got = b.get(key) ?? new Set<string>();
-    if (key.startsWith('plural:')) {
-      // A language has its own plural forms: French adds `many`, English has no `few`.
-      const required = [...want].filter((o) => o === 'other' || o.startsWith('=') || categories.has(o));
-      const allowed = (o: string) => o === 'other' || o.startsWith('=') || categories.has(o);
-      const missing = required.filter((o) => !got.has(o) && o !== 'many');
-      const extra = [...got].filter((o) => !allowed(o));
-      if (missing.length || extra.length) problems.push(`${key}: options ${[...got].join(', ')}, expected ${required.join(', ')}`);
-      continue;
-    }
-    const same = want.size === got.size && [...want].every((v) => got.has(v));
-    if (!same) problems.push(`${key}: ${[...want].join(', ') || 'absent'} in English, ${[...got].join(', ') || 'absent'} here`);
-  }
-  return problems;
-}
-
-const source = flatten(readCatalog(DEFAULT_LOCALE));
 
 describe('message catalogs (#2138, D2)', () => {
   it('has one catalog per language, and a language per catalog', () => {
     const files = fs.readdirSync(MESSAGES_DIR).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
-    expect(files.sort()).toEqual(LANGUAGES.map((l) => l.code).sort());
+    expect(files.sort()).toEqual(CATALOG_LANGUAGES.map((l) => l.code).sort());
   });
 
   it('writes every English message as valid ICU', () => {
@@ -119,51 +56,64 @@ describe('message catalogs (#2138, D2)', () => {
     expect(invalid).toEqual([]);
   });
 
-  for (const { code } of LANGUAGES.filter((l) => l.code !== DEFAULT_LOCALE)) {
-    describe(code, () => {
-      const catalog = readCatalog(code);
-      const messages = flatten(catalog);
+  describe('fr', () => {
+    const catalog = readCatalog('fr');
+    const messages = flattenMessages(catalog);
 
-      it('has exactly the keys of en.json', () => {
-        const missing = [...source.keys()].filter((key) => !messages.has(key));
-        const extra = [...messages.keys()].filter((key) => !source.has(key));
-        expect({ missing, extra }).toEqual({ missing: [], extra: [] });
-        expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
-      });
+    it('has exactly the keys of en.json', () => {
+      const missing = [...source.keys()].filter((key) => !messages.has(key));
+      const extra = [...messages.keys()].filter((key) => !source.has(key));
+      expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+      expect(groups(catalog)).toEqual(groups(readCatalog(DEFAULT_LOCALE)));
+    });
 
-      it('keeps the variables, plural forms and tags of each English message, as valid ICU', () => {
-        const problems: string[] = [];
-        for (const [key, english] of source) {
-          const translated = messages.get(key);
-          if (translated === undefined) continue;
-          try {
-            problems.push(...compareMessages(english, translated, code).map((p) => `${key}: ${p}`));
-          } catch (error) {
-            problems.push(`${key}: ${(error as Error).message}`);
-          }
-        }
-        expect(problems).toEqual([]);
-      });
+    it('keeps the variables, plural forms and tags of each English message, as valid ICU', () => {
+      expect(misfits(messages, 'fr')).toEqual([]);
+    });
 
-      it('translates with typographic apostrophes (an ASCII one starts an ICU quote)', () => {
-        const ascii = [...messages].filter(([, message]) => /[A-Za-zÀ-ÿ]'[A-Za-zÀ-ÿ]/.test(message)).map(([key]) => key);
-        expect(ascii).toEqual([]);
-      });
+    it('translates with typographic apostrophes (an ASCII one starts an ICU quote)', () => {
+      const ascii = [...messages].filter(([, message]) => /[A-Za-zÀ-ÿ]'[A-Za-zÀ-ÿ]/.test(message)).map(([key]) => key);
+      expect(ascii).toEqual([]);
+    });
+  });
+
+  // Nothing here asks a pull request to touch these files: what they lack, or what no longer fits,
+  // shows the English (README, "Languages that may lag").
+  for (const { code } of CATALOG_LANGUAGES.filter((l) => l.code !== DEFAULT_LOCALE && l.code !== 'fr')) {
+    it(`${code} may lag: what a page shows is whole, and fits every English message`, () => {
+      const shown = flattenMessages(completeMessages(readCatalog(DEFAULT_LOCALE), readCatalog(code), code));
+      expect([...shown.keys()]).toEqual([...source.keys()]);
+      expect(misfits(shown, code)).toEqual([]);
     });
   }
 });
 
 describe('compareMessages', () => {
-  it('accepts a translation that keeps the structure, with its own plural forms', () => {
-    expect(compareMessages('{count, plural, one {# file} other {# files}}', '{count, plural, one {# fichier} many {# fichiers} other {# fichiers}}', 'fr')).toEqual([]);
-    expect(compareMessages('Hello <b>{name}</b>', 'Bonjour <b>{name}</b>', 'fr')).toEqual([]);
+  // The API runs the same cases (`apps/api/app/services/languages/icu_test.py`).
+  for (const { why, source: english, translation, language, problems } of cases) {
+    it(why, () => {
+      const found = compareMessages(english, translation, language);
+      expect(found.map((p) => (p.code === 'syntax' ? p.code : `${p.code}:${p.name}`)).sort()).toEqual([...problems].sort());
+    });
+  }
+});
+
+describe('tidyText', () => {
+  it('writes the apostrophe of a keyboard so that ICU does not read a quote', () => {
+    expect(tidyText(" l'agent d'{name} ", 'fr')).toBe('l’agent d’{name}');
+    expect(tidyText("aujourd'<b>hui</b>", 'fr')).toBe('aujourd’<b>hui</b>');
+    expect(compareMessages('Delete {name}', tidyText("Suppression d'{name}", 'fr'), 'fr')).toEqual([]);
   });
 
-  it('names a lost variable, a renamed tag, a changed type or a missing option', () => {
-    expect(compareMessages('Hello {name}', 'Bonjour', 'fr')).toHaveLength(1);
-    expect(compareMessages('<b>{name}</b>', '<strong>{name}</strong>', 'fr')).toHaveLength(2);
-    expect(compareMessages('{n, number}', '{n}', 'fr')).toHaveLength(1);
-    expect(compareMessages('{n, plural, =0 {none} other {#}}', '{n, plural, other {#}}', 'fr')).toHaveLength(1);
-    expect(compareMessages('{kind, select, a {A} other {B}}', '{kind, select, b {A} other {B}}', 'fr')).toHaveLength(1);
+  it('leaves quotes that are meant, and English, as they are', () => {
+    expect(tidyText("Lancez /'<slug>' ou ''{x}''", 'fr')).toBe("Lancez /'<slug>' ou ''{x}''");
+    expect(tidyText("Don't", 'en')).toBe("Don't");
+  });
+
+  it('changes no text of the catalogs', () => {
+    for (const { code } of CATALOG_LANGUAGES) {
+      const changed = [...flattenMessages(readCatalog(code))].filter(([, text]) => tidyText(text, code) !== text.trim());
+      expect(changed).toEqual([]);
+    }
   });
 });

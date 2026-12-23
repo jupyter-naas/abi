@@ -65,6 +65,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     roles_of_batch,
     roles_of_people,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.adapters.primary.languages__primary_adapter__dependencies import (  # noqa: E501
+    get_languages_service,
+    require_language,
+)
+from naas_abi.apps.nexus.apps.api.app.services.languages.service import LanguagesService
 from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof, logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
@@ -667,11 +672,12 @@ async def get_organization_branding(
 async def get_organization_language(
     org: str,
     service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> LanguageResponse:
     """The organization's language and nothing else, by id or by slug: the web server renders the
     organization's pages, and its sign-in page before anyone signs in, in it (#2186). An unknown
     organization reads as English."""
-    return LanguageResponse(language=await service.language_of(org))
+    return LanguageResponse(language=await service.language_of(org, await languages.codes()))
 
 
 @router.get("", dependencies=[declares("ListOrganizations")])
@@ -779,7 +785,9 @@ async def update_organization(
     updates: OrganizationUpdate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> Organization:
+    await require_language(languages, updates.default_language)
     if updates.accent_color is not None:
         # A new accent must read on white; the stored one passes unchanged.
         stored = await service.get_organization(org_id)

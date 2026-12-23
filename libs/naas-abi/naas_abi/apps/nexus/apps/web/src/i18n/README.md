@@ -1,9 +1,15 @@
 # Nexus in several languages (#2138)
 
 Every label, message and piece of text the web app writes comes from one catalog per language.
-English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation. The rule
+English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation, kept whole
+by every pull request. Eight more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi;
+"Languages that may lag", below). The rule
 is kept by a test (the guard, below) that every pull request runs. Decisions: ADR
 `docs/adr/20261221_nexus_i18n.md` (D1 to D8; D4 amended on 2026-12-22, #2186).
+
+A platform administrator changes any text, and adds a language, in Platform settings › Language
+(#2193): what they save goes over these files at each render ("Texts changed by an administrator",
+below).
 
 ## Building a feature: the checklist
 
@@ -27,10 +33,11 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 - **Library:** next-intl (D1), without the language in the URL (D3): URLs, redirects and
   `/org/<slug>/…` are the same in every language. `next.config.js` names `src/i18n/request.ts`.
 - **Languages:** one list, `apps/nexus/languages.json` (code and own name), read by `config.ts`
-  (`LANGUAGES`) and by the API (`apps/api/app/core/languages.py`, `SUPPORTED_LANGUAGES`). It sits at
+  (`CATALOG_LANGUAGES`) and by the API (`apps/api/app/core/languages.py`, `SUPPORTED_LANGUAGES`). It sits at
   the root of the Nexus app because both sides reach it there: the `naas-abi` wheel packages it
   (package data) and the web images copy it next to `apps/web` (`COPY languages.json`).
-  `config.test.ts` and `languages_test.py` prove both read the file.
+  `config.test.ts` and `languages_test.py` prove both read the file. An administrator may add others:
+  a component reads the whole list with `useLanguages()` (`languages.tsx`), never `CATALOG_LANGUAGES`.
 - **Where a page's language comes from (D4, as changed by #2186)**, decided by one pure function,
   `resolve.ts` (`resolveLocale`), from three levels, each of which is chosen or left unset:
   1. **the person** (Account › Appearance): Not set (the default), English or Français. When set, it
@@ -100,7 +107,10 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `request-scope.ts` | `languageScope`: what a path asks the language of (workspace, organization, sign-in, elsewhere) |
 | `scope-language.ts` | The server's read of a workspace's or organization's language (public routes, cache, save stamp) |
 | `request.ts` | next-intl's request config: the request's language and catalog |
-| `messages.ts` | Loading a catalog, `ROOT_NAMESPACES`, `pickMessages` |
+| `messages.ts` | Loading a catalog with its edited texts, `ROOT_NAMESPACES`, `pickMessages` |
+| `platform-languages.ts`, `overlay.ts` | What an administrator changed: the server's read of it, and laying texts over a catalog |
+| `languages.tsx` | `useLanguages`: the languages to choose from, added ones included |
+| `compare.ts`, `compare-cases.json` | What a translation keeps of its English message, and the cases shared with the API |
 | `client-provider.tsx`, `scope.tsx` | The root provider and `IntlScope` (a feature's namespaces) |
 | `message.ts`, `registry.ts` | Messages built outside components: `msg`, `UserError`, `useText`, `translate` |
 | `format.ts` | Formatting helpers |
@@ -108,6 +118,70 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `pseudo.ts` | The pseudo-language |
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
+
+## Languages that may lag (#2220 to #2227)
+
+Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean and Hindi have a catalog each.
+**A pull request writes English and French, and never touches the other eight.** Nothing fails, and
+no command is to be run, whatever it does to a label:
+
+| The pull request | The eight languages, meanwhile |
+|---|---|
+| adds a label | show the English |
+| changes its variables, tags or forms | leave their old text aside, show the English |
+| rewords it, same variables | keep their present text until the next pass |
+| deletes it | ignore theirs |
+
+`completeMessages` does it when the server loads a language. What shows the English is "Not
+translated" in the language's column of Platform settings › Language, where an administrator may
+write it at once.
+
+**The pass** brings the eight up to date, apart from the features (before a release, for instance):
+`pnpm i18n:todo` counts what each language has to write, reworded messages included;
+`pnpm i18n:todo de` lists it with the English, the French and the present text; `pnpm i18n:apply de`
+writes the translations back and refuses one that does not fit; `pnpm i18n:done` closes the pass
+(`scripts/i18n-translate.ts`). The words come from `glossary.md`.
+
+The first version was written by an AI model, one per language, and read by no native speaker. Tone:
+formal address in Spanish (usted), German (Sie), Dutch (u), Russian (вы) and Hindi (आप); polite forms
+in Japanese (です・ます) and Korean (합니다); neutral in Chinese.
+
+## Texts changed by an administrator (#2193)
+
+Platform settings › Language (`app/settings/language/`, `nexus:UpdatePlatformLanguages`) lists every
+key with its section and its text in each language. **The files stay the source**: the database keeps
+only what was changed or added, and the server lays it over the files. ADR
+`docs/adr/20261222_nexus_platform_language.md`.
+
+- **What is stored** (migration 0088): `ui_texts`, one row per language and key edited (English
+  included), and `ui_languages`, the languages added (code, own name). Clearing a text in the page
+  deletes its row: the file's text is back.
+- **How a page gets it.** `request.ts` reads the list of languages (`platform-languages.ts`, the
+  public `GET /api/languages`, one-minute cache). Each language carries a `revision`, which changes
+  with every save of its texts. `messages.ts` reads the texts of a language
+  (`GET /api/languages/<code>/texts`) only for a revision it has not merged yet, lays them over the
+  file (`overlay.ts`) and keeps the result in memory: a platform that changed nothing pays one small
+  cached read. When the API fails, pages show what was last merged, else the files.
+- **A save shows at once** in the browser that made it: it writes the `nexus-language-saved` stamp and
+  reloads, as a workspace's language does. Others see it within a minute, at their next page.
+- **An added language** has no file: it starts from the English texts (edits included), so a key not
+  translated yet shows the English. It is active at once in the three Language fields, and the API
+  accepts it for a person, a workspace and an organization (`require_language`). Its code is one CLDR
+  knows; dates, numbers and plurals follow it. Its column's menu renames it or deletes it, its
+  translations with it: whoever chose it follows the next level (their stored code is one Nexus no
+  longer has, and counts again if the language comes back). A language with a file is the code's.
+- **What a text must keep** (`compare.ts`): the variables with their types, the tags, the select
+  options and the plural forms the language has. The page says what is wrong and the API refuses it
+  (`apps/api/app/services/languages/icu.py`, the same rules in Python; both run
+  `compare-cases.json`: **change a rule on both sides, with a case**). A keyboard's apostrophe before a
+  `{` would hide the variable in ICU: the page saves it as `’` (`tidyText`).
+- **An upgrade** brings its new keys and keeps every edit. An edit whose key is gone, or whose English
+  message now has other variables, is not shown (the file's text is); the page says why under the text.
+- **A new namespace** needs its name in `settings.platform.language.sections` (a test says so).
+- **Keep an edit in the code:** copy it into `messages/<code>.json` in a pull request, then clear it in
+  the page once that version is deployed.
+  For an added language: make its file from `GET /api/languages/<code>/texts` over `en.json`, add
+  its line to `languages.json`; the edits still go over it.
 
 ## Namespaces
 
@@ -270,10 +344,11 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
 - **Add a string:** a key in `messages/en.json` under your namespace, named by the place; the same key
   in `fr.json`; read it with `t('key')`. `pnpm typecheck` checks the key exists; `pnpm test` checks the
   French has it, with the same variables.
-- **Add a namespace:** an object in every catalog (`en.json`, `fr.json`), then
+- **Add a namespace:** an object in `en.json` and `fr.json`, then
   give it to your routes with `IntlScope`. A namespace every page needs goes into `ROOT_NAMESPACES`
   (rarely: it is sent with every page).
-- **Add a language:** `messages/<code>.json` with every key of `en.json` (start from a copy), and one
+- **Add a language on one platform:** Platform settings › Language › Add a language; no code.
+- **Add a language to Nexus:** `messages/<code>.json` with the keys of `en.json` it translates, and one
   line in `languages.json` (its code and its own name). The API validates the code from the same file:
   nothing else to edit. The
   Language card, the workspace's and the organization's fields and the resolution pick it up.
@@ -295,7 +370,7 @@ one file's, its `file`; the test fails on an entry without a reason or that no l
 
 ## Glossary (D7)
 
-Product nouns are decided once; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
+Product nouns are decided once, for the eight other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
 assistant) and the names of modules stay as they are.
 
 | English | Français |
@@ -365,4 +440,6 @@ The French was reviewed by Florent (product owner) on 2026-12-21; do not reword 
 - **Shared words** (`common`): a word several areas read with the same meaning and the same French is
   one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
   as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
+- **Right to left:** an added language such as Arabic shows its texts, but the layout stays left to right.
+- `app/global-error.tsx` (the root layout failed) reads the files: no edited text, no added language.
 - **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

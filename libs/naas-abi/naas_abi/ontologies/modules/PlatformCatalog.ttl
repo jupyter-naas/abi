@@ -405,7 +405,7 @@
 
 <http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
     rdfs:label "nexus"@en ;
-    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 220 actions."@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 221 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
         <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
@@ -599,6 +599,7 @@
         <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors> ,
+        <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformLanguages> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateProject> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> ,
@@ -820,6 +821,7 @@
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdatePlatformColors> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/UpdatePlatformLanguages> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateProviderModel> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateResourceAccess> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .

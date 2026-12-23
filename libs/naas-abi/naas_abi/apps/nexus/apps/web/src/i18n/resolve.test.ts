@@ -26,7 +26,7 @@ describe('resolveLocale (D4, #2186)', () => {
   });
 
   it('skips a value Nexus does not have, at every step', () => {
-    expect(resolveLocale({ ...none, person: 'es', workspace: 'de', organization: 'fr' })).toBe('fr');
+    expect(resolveLocale({ ...none, person: 'pl', workspace: 'it', organization: 'fr' })).toBe('fr');
     expect(resolveLocale({ ...none, person: '', workspace: 'xx', organization: 'yy' })).toBe('en');
   });
 
@@ -35,8 +35,8 @@ describe('resolveLocale (D4, #2186)', () => {
 
     it('without an organization (/auth/login) follows the browser, else English', () => {
       expect(resolveLocale({ ...signIn, acceptLanguage: 'fr-CA,fr;q=0.9,en;q=0.8' })).toBe('fr');
-      expect(resolveLocale({ ...signIn, acceptLanguage: 'de-DE,de;q=0.9,fr;q=0.5' })).toBe('fr');
-      expect(resolveLocale({ ...signIn, acceptLanguage: 'de,es;q=0.8' })).toBe('en');
+      expect(resolveLocale({ ...signIn, acceptLanguage: 'it-IT,it;q=0.9,fr;q=0.5' })).toBe('fr');
+      expect(resolveLocale({ ...signIn, acceptLanguage: 'it,pl;q=0.8' })).toBe('en');
       expect(resolveLocale({ ...signIn })).toBe('en');
     });
 
@@ -58,6 +58,23 @@ describe('resolveLocale (D4, #2186)', () => {
   });
 });
 
+describe('a language an administrator added (#2193)', () => {
+  const locales = ['en', 'fr', 'it', 'pt-BR'];
+
+  it('counts at every level, once Nexus has it', () => {
+    expect(resolveLocale({ person: 'it', workspace: 'fr', locales })).toBe('it');
+    expect(resolveLocale({ workspace: 'it', locales })).toBe('it');
+    expect(resolveLocale({ organization: 'pt-BR', locales })).toBe('pt-BR');
+    expect(resolveLocale({ person: 'it', workspace: 'fr' })).toBe('fr');
+  });
+
+  it('is one the sign-in page may follow the browser to', () => {
+    expect(resolveLocale({ isAnonymousSignIn: true, acceptLanguage: 'it-CH,fr;q=0.5', locales })).toBe('it');
+    expect(resolveLocale({ isAnonymousSignIn: true, acceptLanguage: 'it-CH,fr;q=0.5' })).toBe('fr');
+    expect(resolveLocale({ isAnonymousSignIn: true, organization: 'it', locales })).toBe('it');
+  });
+});
+
 describe('negotiateLocale', () => {
   it('follows the weights, then the order', () => {
     expect(negotiateLocale('en;q=0.5,fr;q=0.9')).toBe('fr');
@@ -67,7 +84,7 @@ describe('negotiateLocale', () => {
 
   it('ignores the wildcard, zero weights and nonsense', () => {
     expect(negotiateLocale('*')).toBeNull();
-    expect(negotiateLocale('fr;q=0,de')).toBeNull();
+    expect(negotiateLocale('fr;q=0,it')).toBeNull();
     expect(negotiateLocale('')).toBeNull();
     expect(negotiateLocale(null)).toBeNull();
   });
@@ -77,6 +94,7 @@ describe('baseLocale', () => {
   it('formats the pseudo-language as English', () => {
     expect(baseLocale('en-XA')).toBe('en');
     expect(baseLocale('fr')).toBe('fr');
-    expect(baseLocale('zz')).toBe('en');
+    // A language an administrator added formats as itself.
+    expect(baseLocale('it')).toBe('it');
   });
 });

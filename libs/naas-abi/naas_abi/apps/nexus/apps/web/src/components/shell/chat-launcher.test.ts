@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -26,9 +27,22 @@ describe('showsChatLauncher', () => {
   });
 });
 
+describe('ChatLauncher preference', () => {
+  it('is not on the page while the person hides it, and comes back when they show it', async () => {
+    world.pathname = '/workspace/ws-1/files';
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [] });
+    useWorkspaceStore.setState({ currentWorkspaceId: 'ws-1', contextPanelOpen: false, chatLauncherVisible: false });
+    mounted = await mount(ChatLauncher, {});
+    expect(mounted.host.querySelector('[data-testid="chat-launcher"]')).toBeNull();
+    await act(async () => useWorkspaceStore.getState().toggleChatLauncher());
+    expect(mounted.host.querySelector('[data-testid="chat-launcher"]')).not.toBeNull();
+  });
+});
+
 let mounted: Mounted | null = null;
 
 afterEach(async () => {
+  useWorkspaceStore.setState({ chatLauncherVisible: true });
   await mounted?.unmount();
   mounted = null;
   Reflect.deleteProperty(document, 'elementsFromPoint');

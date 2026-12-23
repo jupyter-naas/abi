@@ -10,6 +10,7 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { useConfirm } from '@/components/ui/dialogs';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
+import { useWithShellViewItems } from '@/components/shell/shell-view-menu';
 
 export function GraphMenuBar() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -111,6 +112,7 @@ export function GraphMenuBar() {
     { id: 'sep-refresh', kind: 'separator' },
     { id: 'refresh', label: busy ? tc('refreshing') : tc('refresh'), disabled: busy, onSelect: () => void refresh() },
   ];
+  const viewMenu = useWithShellViewItems(viewItems);
   return (
     <>
       <MenuBar
@@ -120,7 +122,7 @@ export function GraphMenuBar() {
         trailing={error ? <span role="alert" className="ml-2 text-xs text-destructive">{t('failed', { action: error })}</span> : null}
       >
         <Menu label={tc('file')} items={fileItems} />
-        <Menu label={t('view.label')} items={viewItems} />
+        <Menu label={t('view.label')} items={viewMenu} />
       </MenuBar>
       {dialog}
     </>

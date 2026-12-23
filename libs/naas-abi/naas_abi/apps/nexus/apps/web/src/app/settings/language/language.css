@@ -1,0 +1,135 @@
+/* Platform Settings › Language: the table of the texts of Nexus. The table, its header and its
+   pager are the settings tables' (users.css, table-pager.css). */
+
+.platform-language-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.platform-language-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.platform-language-table {
+  table-layout: fixed;
+}
+
+.platform-language-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground-hex);
+  cursor: pointer;
+}
+
+.platform-language-menu:hover,
+.platform-language-menu[data-state='open'] {
+  color: var(--foreground-hex);
+}
+
+/* The key stays in view when the languages scroll, and the English beside it: what one translates
+   from. On a window too narrow for both, the key alone. */
+.platform-language-table :is(th, td):is(:first-child, :nth-child(2)) {
+  background-color: var(--card-hex);
+}
+
+.platform-language-table :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 260px;
+  border-right: 1px solid var(--border-hex);
+}
+
+.platform-language-table :is(th, td):nth-child(2) {
+  width: 260px;
+}
+
+@media (min-width: 1200px) {
+  .platform-language-table :is(th, td):nth-child(2) {
+    position: sticky;
+    left: 260px;
+    z-index: 1;
+    border-right: 1px solid var(--border-hex);
+  }
+}
+
+.platform-language-table tbody tr:hover td:is(:first-child, :nth-child(2)) {
+  background-color: color-mix(in srgb, var(--muted-foreground-hex) 6%, var(--card-hex));
+}
+
+.platform-language-table th:is(:first-child, :nth-child(2)) {
+  background-color: hsl(var(--muted));
+}
+
+.platform-language-table td {
+  vertical-align: top;
+}
+
+.platform-language-key {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--foreground-hex);
+  overflow-wrap: anywhere;
+}
+
+.platform-language-section {
+  margin: 2px 0 0;
+  color: var(--muted-foreground-hex);
+}
+
+.org-settings-users-table .platform-language-cell {
+  padding: 0;
+  border-right: 1px solid var(--border-hex);
+}
+
+.org-settings-users-table .platform-language-cell:last-child {
+  border-right: none;
+}
+
+.platform-language-cell[data-changed] {
+  box-shadow: inset 2px 0 0 hsl(var(--primary));
+}
+
+.platform-language-input {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 1.5;
+  color: var(--foreground-hex);
+  resize: none;
+  field-sizing: content;
+}
+
+.platform-language-input::placeholder {
+  color: var(--muted-foreground-hex);
+  opacity: 0.7;
+}
+
+.platform-language-input:focus-visible {
+  outline: 1px solid hsl(var(--primary));
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.platform-language-input[aria-invalid] {
+  outline: 1px solid var(--destructive-hex);
+  outline-offset: -1px;
+}
+
+.platform-language-problem {
+  margin: 0;
+  padding: 0 12px 10px;
+  color: var(--destructive-hex);
+}

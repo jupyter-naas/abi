@@ -36,6 +36,9 @@ importers:
       '@embedpdf/snippet':
         specifier: ^2.15.1
         version: 2.15.1(react-dom@19.3.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48)
+      '@formatjs/icu-messageformat-parser':
+        specifier: 3.5.23
+        version: 3.5.23
       '@monaco-editor/react':
         specifier: ^4.7.0
         version: 4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1)(react@19.3.1)
@@ -115,9 +118,6 @@ importers:
       '@cloudflare/next-on-pages':
         specifier: ^1.13.0
         version: 1.13.16(next@15.5.28)(wrangler@4.176.2)
-      '@formatjs/icu-messageformat-parser':
-        specifier: 3.5.23
-        version: 3.5.23
       '@types/leaflet':
         specifier: ^1.9.23
         version: 1.9.23
@@ -1596,9 +1596,11 @@ packages:
     resolution: {integrity: sha512-iB1fYfhtSGd8uH9A8b1m01Ujcv6QtQnJasefP3jPApmz72L/zNipzf3BdoinTMd1xuviVChjUJWL60iTwjUQ+w==}
     dependencies:
       '@formatjs/icu-skeleton-parser': 2.1.13
+    dev: false
 
   /@formatjs/icu-skeleton-parser@2.1.13:
     resolution: {integrity: sha512-IdAJ9NrHn7AF0zqncD9UpxQozTYyJtbwwrZnJMEKVxTcOOXtVkUb2XYTpNOGTAv58NCsk0rjRB9G+i2SvBmGAQ==}
+    dev: false
 
   /@formatjs/intl-localematcher@0.10.4:
     resolution: {integrity: sha512-G8uaHxciSKWiKRuBsB/kXd1401ZFXn9OB6N6wXH831b5ffJAnTUOH0dNOvPbMojAntwzvIohGoB8Av+D/yiB+A==}

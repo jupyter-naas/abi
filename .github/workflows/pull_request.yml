@@ -110,7 +110,8 @@ jobs:
           uv run pytest -q -o asyncio_mode=auto -c /dev/null \
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_types_test.py \
-            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/platform_tables_test.py
       # The platform ontology (#2234): its generated part (services, features, built-in
       # roles) is the code's, its onto2py Python matches its Turtle, and it imports every
       # event ontology and both action-type files.
