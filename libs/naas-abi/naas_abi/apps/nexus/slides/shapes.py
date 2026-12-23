@@ -25,6 +25,7 @@ from naas_abi.apps.nexus.slides.graph import LAYOUT, PRES, SHAPE, SLOT
 from naas_abi.apps.nexus.slides.spec import (
     CANVAS_HEIGHT,
     CANVAS_WIDTH,
+    STRUCTURED_KINDS,
     LayoutCatalog,
     LayoutSpec,
     SlotKind,
@@ -54,18 +55,23 @@ SLIDE_PROPERTIES = (
     "pres:usesLayout",
     "pres:isSlideOf",
     "pres:notes",
+    "pres:arrangement",
 )
 
 KIND_CLASS = {
     SlotKind.TITLE: "pres:TitleSlot",
     SlotKind.SUBTITLE: "pres:SubtitleSlot",
     SlotKind.LEAD: "pres:LeadSlot",
+    SlotKind.HEADING: "pres:HeadingSlot",
     SlotKind.TEXT: "pres:TextSlot",
     SlotKind.BULLETS: "pres:BulletsSlot",
     SlotKind.IMAGE: "pres:ImageSlot",
     SlotKind.FIGURE: "pres:FigureSlot",
     SlotKind.CAPTION: "pres:CaptionSlot",
     SlotKind.TABLE: "pres:TablePlaceholderSlot",
+    SlotKind.ITEMS: "pres:ItemsSlot",
+    SlotKind.TREE: "pres:TreeSlot",
+    SlotKind.CHOICE: "pres:ChoiceSlot",
 }
 
 
@@ -132,6 +138,7 @@ shape:image-alt a sh:NodeShape ;
     for spec in catalog.values():
         parts.append(_layout_shapes(spec, capacities))
     parts.append(_deck_rules())
+    parts.append(_tab_label_rules(catalog, capacities))
     return "".join(parts)
 
 
@@ -154,8 +161,147 @@ def _layout_shapes(spec: LayoutSpec, capacities: Capacities) -> str:
     else:
         lines[-1] += " ."
     for name, slot in spec.slots.items():
-        lines.extend(_slot_shapes(spec.id, name, slot, capacities.of(spec.id, name)))
+        if slot.kind in STRUCTURED_KINDS:
+            lines.extend(_structured_shapes(spec.id, name, slot, capacities))
+        elif slot.kind is SlotKind.CHOICE:
+            lines.extend(_choice_shapes(spec.id, name, slot))
+        else:
+            lines.extend(
+                _slot_shapes(spec.id, name, slot, capacities.of(spec.id, name))
+            )
     return "\n".join(lines) + "\n"
+
+
+def _choice_shapes(layout_id: str, name: str, slot: SlotSpec) -> list[str]:
+    choices = " ".join(_string(c) for c in slot.choices)
+    return [
+        "",
+        f"{slot_shape(layout_id, name)} a sh:PropertyShape ;",
+        f"  sh:path slot:{name} ;",
+        "  sh:maxCount 1 ;",
+        f"  sh:node {value_shape(layout_id, name)} .",
+        "",
+        f"{value_shape(layout_id, name)} a sh:NodeShape ;",
+        f"  sh:property [ sh:path pres:text ; sh:in ( {choices} ) ] .",
+    ]
+
+
+def _fields_required(slot: SlotSpec) -> list[str]:
+    return [
+        f"  sh:property [ sh:path slot:{f} ; sh:minCount 1 ; sh:maxCount 1 ] ;"
+        if field.required
+        else f"  sh:property [ sh:path slot:{f} ; sh:maxCount 1 ] ;"
+        for f, field in (slot.fields or {}).items()
+    ]
+
+
+def _structured_shapes(
+    layout_id: str, name: str, slot: SlotSpec, capacities: Capacities
+) -> list[str]:
+    """An items slot's count, or a tree's shape, and each item's fields; then, per
+    preset, each field's capacity on the slides that preset places."""
+    value = value_shape(layout_id, name)
+    tree = slot.kind is SlotKind.TREE
+    max_count = 1 if tree else slot.max_items
+    lines = [
+        "",
+        f"{slot_shape(layout_id, name)} a sh:PropertyShape ;",
+        f"  sh:path slot:{name} ;",
+    ]
+    if slot.min_count:
+        lines.append(f"  sh:minCount {slot.min_count} ;")
+    lines.append(f"  sh:maxCount {max_count} .")
+
+    # Each item or person is a focus of its own (a SPARQL target, not a nested
+    # sh:node), so that a result names the item and its field.
+    def targeted(shape: str, path: str, facts: list[str]) -> list[str]:
+        select = (
+            f"SELECT ?this WHERE {{ ?slide pres:usesLayout layout:{layout_id} ;"
+            f" {path} ?this . }}"
+        )
+        body = [*_fields_required(slot), *facts]
+        body[-1] = body[-1][:-2] + " ."
+        return [
+            "",
+            f"{shape} a sh:NodeShape ;",
+            f"  sh:target {_sparql_target(select)} ;",
+            *body,
+        ]
+
+    if not tree:
+        lines += targeted(value, f"slot:{name}", [])
+    else:
+        widest = max(p.children or 0 for p in slot.presets)
+        narrowest = min(p.children or 0 for p in slot.presets)
+        deepest = max(p.grandchildren or 0 for p in slot.presets)
+        lines += targeted(
+            value,
+            f"slot:{name}",
+            [
+                (
+                    f"  sh:property [ sh:path pres:child ; sh:minCount {narrowest} ;"
+                    f" sh:maxCount {widest} ] ;"
+                )
+            ],
+        )
+        lines += targeted(
+            f"{value}-child",
+            f"slot:{name}/pres:child",
+            [f"  sh:property [ sh:path pres:child ; sh:maxCount {deepest} ] ;"],
+        )
+        lines += targeted(
+            f"{value}-leaf",
+            f"slot:{name}/pres:child/pres:child",
+            ["  sh:property [ sh:path pres:child ; sh:maxCount 0 ] ;"],
+        )
+    people = f"slot:{name}/pres:child*" if tree else f"slot:{name}"
+    for preset in slot.presets:
+        for field_name in slot.fields or {}:
+            capacity = capacities.field(layout_id, name, preset.id, field_name)
+            select = (
+                f'SELECT ?this WHERE {{ ?slide pres:arrangement "{name}@{preset.id}" ;'
+                f" {people} ?item . ?item slot:{field_name} ?this . }}"
+            )
+            lines += [
+                "",
+                f"{value}-{preset.id}-{field_name.replace('_', '-')} a sh:NodeShape ;",
+                f"  sh:target {_sparql_target(select)} ;",
+                f"  sh:property [ sh:path pres:text ; sh:maxLength {capacity} ] .",
+            ]
+    return lines
+
+
+def _tab_label_rules(catalog: LayoutCatalog, capacities: Capacities) -> str:
+    """A section without a tab label shows its title in the tab bar: the title must
+    fit a tab, or the section needs a shorter tab label."""
+    parts = []
+    for spec in catalog.values():
+        tabs = [n for n, s in spec.slots.items() if s.shown == "tabs"]
+        if not tabs or spec.title_slot is None:
+            continue
+        label = tabs[0]
+        capacity = capacities.of(spec.id, label)
+        select = f"""
+SELECT $this ?path ?value WHERE {{
+  BIND (slot:{spec.title_slot} AS ?path)
+  $this slot:{spec.title_slot} ?value .
+  ?value pres:text ?text .
+  FILTER NOT EXISTS {{ $this slot:{label} ?label . }}
+  FILTER (STRLEN(?text) > {capacity})
+}}"""
+        parts.append(
+            f"""
+shape:rule-tab-label-{spec.id} a sh:NodeShape ;
+  sh:target {_sparql_target(f"SELECT ?this WHERE {{ ?this pres:usesLayout layout:{spec.id} . }}")} ;
+  sh:sparql [
+    a sh:SPARQLConstraint ;
+    sh:message {_string("The section's title is too long for its tab: give it a shorter tab label.")} ;
+    sh:prefixes <{SHAPE}> ;
+    sh:select {_query(select)}
+  ] .
+"""
+        )
+    return "".join(parts)
 
 
 def _slot_shapes(
@@ -246,6 +392,22 @@ AGENDAS = "sh:target " + _sparql_target(
 # on the deck, or on its agendas: pyshacl runs a SPARQL constraint once per focus node.
 # A rule on the deck binds ?value to the slide, or to the slot value, at fault.
 DECK_RULES = (
+    (
+        "rule-arrangement",
+        "sh:targetClass pres:Slide",
+        "No preset of the layout places this value.",
+        """
+SELECT DISTINCT $this ?path WHERE {
+  $this pres:usesLayout/pres:hasSlot ?slot .
+  { ?slot a pres:ItemsSlot . } UNION { ?slot a pres:TreeSlot . }
+  ?slot pres:slotPredicate ?path ; pres:slotName ?name .
+  $this ?path ?value .
+  FILTER NOT EXISTS {
+    $this pres:arrangement ?arrangement .
+    FILTER (STRSTARTS(STR(?arrangement), CONCAT(STR(?name), "@")))
+  }
+}""",
+    ),
     (
         "rule-cover-missing",
         DECK,
@@ -351,7 +513,8 @@ def layout_individuals(catalog: LayoutCatalog, capacities: Capacities) -> str:
         lines += [
             f"  pres:layoutId {_string(spec.id)} ;",
             f"  pres:layoutRole {_string(spec.role.value)} ;",
-            f"  pres:pptxLayoutName {_string(spec.pptx_layout)}"
+            f"  pres:pptxLayoutName {_string(spec.pptx_layout)} ;",
+            f"  pres:hasTabBar {'true' if spec.tabs else 'false'}"
             + (" ;" if slots else " ."),
         ]
         if slots:
@@ -361,7 +524,15 @@ def layout_individuals(catalog: LayoutCatalog, capacities: Capacities) -> str:
                 spec.id, name, slot, order, capacities.of(spec.id, name)
             )
         parts.append("\n".join(lines) + "\n")
-    names = sorted({name for spec in catalog.values() for name in spec.slots})
+    names = sorted(
+        {name for spec in catalog.values() for name in spec.slots}
+        | {
+            field
+            for spec in catalog.values()
+            for slot in spec.slots.values()
+            for field in (slot.fields or {})
+        }
+    )
     parts.append(
         "\n# Each slot name is a predicate of the deck graph, from a slide to its value.\n"
     )
@@ -388,14 +559,23 @@ def _slot_individual(
     if capacity is not None:
         facts.append(f"pres:capacity {capacity}")
     box = slot.box
-    facts += [
-        f"pres:boxX {box.x}",
-        f"pres:boxY {box.y}",
-        f"pres:boxWidth {box.w}",
-        f"pres:boxHeight {box.h}",
-        f"pres:pptxPlaceholderType {_string(slot.pptx.type)}",
-        f"pres:pptxPlaceholderIdx {slot.pptx.idx}",
-    ]
+    if box is not None:
+        facts += [
+            f"pres:boxX {box.x}",
+            f"pres:boxY {box.y}",
+            f"pres:boxWidth {box.w}",
+            f"pres:boxHeight {box.h}",
+        ]
+    if slot.pptx is not None:
+        facts += [
+            f"pres:pptxPlaceholderType {_string(slot.pptx.type)}",
+            f"pres:pptxPlaceholderIdx {slot.pptx.idx}",
+        ]
+    if slot.shown != "slide":
+        facts.append(f"pres:shownIn {_string(slot.shown)}")
+    facts += [f"pres:choiceValue {_string(c)}" for c in slot.choices]
+    facts += [f"pres:arrangementId {_string(p.id)}" for p in slot.presets]
+    facts += [f"pres:fieldName {_string(f)}" for f in slot.fields or {}]
     lines = [
         "",
         f"<{LAYOUT}{layout_id}/{name}> a owl:NamedIndividual , {KIND_CLASS[slot.kind]} ;",

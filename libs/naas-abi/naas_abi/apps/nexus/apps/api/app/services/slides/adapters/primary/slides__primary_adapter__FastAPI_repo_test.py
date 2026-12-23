@@ -189,7 +189,7 @@ async def test_history_diff_and_version_work_per_deck_on_the_workspace_repo(
     history = http.get("/slides/projects/board-review/history", params=WS1).json()
     assert [c["message"] for c in history][:2] == [
         "fix: Q3",
-        "feat(slides): create board-review from abi/minimal-light-v1",
+        "feat(slides): create board-review from abi/default",
     ]
     assert [c["version"] for c in history][:2] == ["0.1.1", "0.1.0"]
     version = http.get("/slides/projects/board-review/version", params=WS1).json()
@@ -268,7 +268,7 @@ async def test_legacy_decks_are_listed_and_read_but_never_written(world: World) 
         http.post("/slides/projects/old-deck/slides/insert", json={**WS1, "after_index": 0}),
         http.post(
             "/slides/projects/older/apply-template",
-            json={**WS1, "template_id": "abi/minimal-light-v1"},
+            json={**WS1, "template_id": "abi/default"},
         ),
     ]
     assert [w.status_code for w in writes] == [409, 409, 409, 409]

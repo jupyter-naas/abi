@@ -11,14 +11,14 @@ from naas_abi.apps.nexus.slides.spec import load_catalog
 
 def test_the_spec_capacity_is_the_fallback() -> None:
     capacities = resolve_capacities(load_catalog())
-    assert capacities.of("one-column", "body") == 480
+    assert capacities.of("one-column", "body") == 543
     assert capacities.of("cover", "picture") is None  # an image has no capacity
 
 
 def test_a_measured_capacity_wins() -> None:
     capacities = resolve_capacities(load_catalog(), {"one-column": {"body": 455}})
     assert capacities.of("one-column", "body") == 455
-    assert capacities.of("one-column", "title") == 80
+    assert capacities.of("one-column", "title") == 95
 
 
 @pytest.mark.parametrize(

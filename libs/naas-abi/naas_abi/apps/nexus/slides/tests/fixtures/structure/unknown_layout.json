@@ -34,7 +34,6 @@
         "id": "s3",
         "layout": "section",
         "slots": {
-          "number": "1",
           "title": "Results"
         }
       },
@@ -51,14 +50,13 @@
         "id": "s5",
         "layout": "section",
         "slots": {
-          "number": "2",
           "title": "Customers",
           "description": "Who bought, and why."
         }
       },
       {
         "id": "s6",
-        "layout": "three-columns",
+        "layout": "timeline",
         "slots": {
           "title": "Retention is the story",
           "body": "Nine customers in ten renewed."
@@ -68,7 +66,6 @@
         "id": "s7",
         "layout": "section",
         "slots": {
-          "number": "3",
           "title": "Next steps"
         }
       },
@@ -86,12 +83,12 @@
     {
       "level": "structure",
       "rule": "unknown-layout",
-      "message": "slide s6: unknown layout \"three-columns\"",
+      "message": "slide s6: unknown layout \"timeline\"",
       "slide": "s6",
       "slot": null,
       "item": null,
       "limit": null,
-      "actual": "three-columns"
+      "actual": "timeline"
     }
   ]
 }

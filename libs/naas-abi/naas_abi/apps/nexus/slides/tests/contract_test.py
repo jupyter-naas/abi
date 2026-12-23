@@ -51,10 +51,10 @@ def test_a_structure_rule_reports_exactly(path: Path) -> None:
 
 def test_validate_stops_at_the_schema() -> None:
     deck = json.loads(json.dumps(VALID))
-    deck["slides"][3]["slots"]["body"] = "x" * 612
+    deck["slides"][3]["slots"]["body"] = "x" * 700
     report = default_contract().validate(deck)
     assert [(v.level, v.message) for v in report.violations] == [
-        ("schema", "slide s4, slot body: 612 characters, capacity 480")
+        ("schema", "slide s4, slot body: 700 characters, capacity 543")
     ]
 
 

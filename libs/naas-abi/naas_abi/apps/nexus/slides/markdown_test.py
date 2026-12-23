@@ -79,3 +79,24 @@ def test_plain_text_is_what_a_reader_sees() -> None:
         "Drivers:\nrenewals up 12 %\ntwo partners"
     )
     assert plain_text(r"snake_case_name and \*stars\*") == "snake_case_name and *stars*"
+
+
+def test_inline_html() -> None:
+    from naas_abi.apps.nexus.slides.markdown import inline_html
+
+    assert inline_html("A **bold** and *soft* [link](https://x.org/?a=1&b=2)") == (
+        'A <strong>bold</strong> and <em>soft</em> <a href="https://x.org/?a=1&amp;b=2">link</a>'
+    )
+    assert (
+        inline_html("<script>x</script> \\*not\\*")
+        == "&lt;script&gt;x&lt;/script&gt; *not*"
+    )
+    assert inline_html("[bad](javascript:alert(1))") == "bad)"
+
+
+def test_block_html() -> None:
+    from naas_abi.apps.nexus.slides.markdown import block_html
+
+    assert block_html("One\nline\n\n- a\n- *b*\nAfter") == (
+        "<p>One line</p><ul><li>a</li><li><em>b</em></li></ul><p>After</p>"
+    )

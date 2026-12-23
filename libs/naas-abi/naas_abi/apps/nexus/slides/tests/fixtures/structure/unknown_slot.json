@@ -34,7 +34,6 @@
         "id": "s3",
         "layout": "section",
         "slots": {
-          "number": "1",
           "title": "Results"
         }
       },
@@ -52,7 +51,6 @@
         "id": "s5",
         "layout": "section",
         "slots": {
-          "number": "2",
           "title": "Customers",
           "description": "Who bought, and why."
         }
@@ -69,7 +67,6 @@
         "id": "s7",
         "layout": "section",
         "slots": {
-          "number": "3",
           "title": "Next steps"
         }
       },

@@ -1,0 +1,75 @@
+id: key-figures
+name: Key figures
+description: A title, a lead and three or four figures, each with its label, centred in the content area.
+role: content
+pptx_layout: Key Figures
+tabs: true
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    description: The sentence that introduces the slide
+    capacity: 133
+    box: {x: 48, y: 176, w: 781, h: 64}
+    pptx: {type: body, idx: 13}
+  figure_1:
+    kind: figure
+    required: true
+    capacity: 8
+    box: {x: 48, y: 344, w: 278, h: 72}
+    pptx: {type: body, idx: 1}
+  label_1:
+    kind: caption
+    description: What the figure counts
+    required: true
+    capacity: 95
+    box: {x: 48, y: 424, w: 278, h: 112}
+    pptx: {type: body, idx: 2}
+  figure_2:
+    kind: figure
+    required: true
+    capacity: 8
+    box: {x: 350, y: 344, w: 278, h: 72}
+    pptx: {type: body, idx: 3}
+  label_2:
+    kind: caption
+    description: What the figure counts
+    required: true
+    capacity: 95
+    box: {x: 350, y: 424, w: 278, h: 112}
+    pptx: {type: body, idx: 4}
+  figure_3:
+    kind: figure
+    required: true
+    capacity: 8
+    box: {x: 652, y: 344, w: 278, h: 72}
+    pptx: {type: body, idx: 5}
+  label_3:
+    kind: caption
+    description: What the figure counts
+    required: true
+    capacity: 95
+    box: {x: 652, y: 424, w: 278, h: 112}
+    pptx: {type: body, idx: 6}
+  figure_4:
+    kind: figure
+    capacity: 8
+    box: {x: 954, y: 344, w: 278, h: 72}
+    pptx: {type: body, idx: 7}
+  label_4:
+    kind: caption
+    description: What the figure counts
+    capacity: 95
+    box: {x: 954, y: 424, w: 278, h: 112}
+    pptx: {type: body, idx: 8}
+  source:
+    kind: caption
+    description: Where the figures or facts come from
+    capacity: 137
+    box: {x: 48, y: 628, w: 983, h: 20}
+    pptx: {type: body, idx: 14}

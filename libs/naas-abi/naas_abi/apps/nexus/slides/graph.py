@@ -11,7 +11,11 @@ Each slot is a predicate of its own (``slot:<name>``), so the shapes can say whi
 slots a layout has (``sh:closed``) and how many values each takes (``sh:maxCount``).
 Each value is a node: its plain text (``pres:text``, what capacities count), each item
 of a list with its ``pres:position``, an image's ``pres:src`` and ``pres:alt``, a table
-row's ``pres:cell``. The mapping reads a deck that failed the schema check too, so the
+row's ``pres:cell``. A structured item or person is a node whose fields are
+``slot:<field>`` values and whose children (a tree) are ``pres:child`` nodes, each with
+its ``pres:position``. ``annotate_arrangements`` adds, for each structured slot of a
+slide, the preset that places it (``pres:arrangement "steps@row-3"``), what the
+capacities per preset are checked against. The mapping reads a deck that failed the schema check too, so the
 graph check can run on anything.
 """
 
@@ -102,7 +106,9 @@ def _add_value(graph: Graph, slide: URIRef, name: str, value: Any) -> None:
 
 def _describe(graph: Graph, node: URIRef, value: Any) -> None:
     graph.add((node, RDF.type, PRES.SlotContent))
-    if isinstance(value, Mapping):
+    if isinstance(value, Mapping) and "src" not in value and "alt" not in value:
+        _describe_item(graph, node, value)
+    elif isinstance(value, Mapping):
         for key in ("src", "alt"):
             if isinstance(value.get(key), str):
                 graph.add((node, PRES[key], Literal(value[key])))
@@ -112,3 +118,54 @@ def _describe(graph: Graph, node: URIRef, value: Any) -> None:
     else:
         graph.add((node, PRES.markdown, Literal(str(value))))
         graph.add((node, PRES.text, Literal(plain_text(str(value)))))
+
+
+def _describe_item(graph: Graph, node: URIRef, value: Mapping[str, Any]) -> None:
+    """An item of a structured slot: its fields, and its children for a tree."""
+    for key, field in value.items():
+        if key == "children" and isinstance(field, list):
+            for position, child in enumerate(field):
+                child_node = URIRef(f"{node}/{position}")
+                graph.add((node, PRES.child, child_node))
+                graph.add((child_node, PRES.position, _int(position)))
+                if isinstance(child, Mapping):
+                    graph.add((child_node, RDF.type, PRES.SlotContent))
+                    _describe_item(graph, child_node, child)
+        elif isinstance(field, str):
+            field_node = URIRef(f"{node}/{quote(str(key), safe='')}")
+            graph.add((node, slot_predicate(str(key)), field_node))
+            graph.add((field_node, RDF.type, PRES.SlotContent))
+            graph.add((field_node, PRES.markdown, Literal(field)))
+            graph.add((field_node, PRES.text, Literal(plain_text(field))))
+
+
+def arrangement_of(slot: str, preset: str) -> Literal:
+    return Literal(f"{slot}@{preset}")
+
+
+def annotate_arrangements(graph: Graph, data: Mapping[str, Any], catalog: Any) -> Graph:
+    """Each structured slot's preset, on its slide: ``pres:arrangement "<slot>@<preset>"``.
+    A value no preset places gets none, and the arrangement rule reports it."""
+    from naas_abi.apps.nexus.slides.schema_check import chosen
+    from naas_abi.apps.nexus.slides.spec import STRUCTURED_KINDS
+
+    slides = data.get("slides")
+    for index, slide in enumerate(slides if isinstance(slides, list) else []):
+        if not isinstance(slide, Mapping):
+            continue
+        spec = (
+            catalog.get(slide.get("layout"))
+            if isinstance(slide.get("layout"), str)
+            else None
+        )
+        values = slide.get("slots")
+        if spec is None or not isinstance(values, Mapping):
+            continue
+        for name, slot in spec.slots.items():
+            if slot.kind not in STRUCTURED_KINDS or values.get(name) is None:
+                continue
+            preset = slot.preset_for(values[name], chosen(slide, spec, name))
+            if preset is not None:
+                node = slide_node(slide_id_of(data, index))
+                graph.add((node, PRES.arrangement, arrangement_of(name, preset.id)))
+    return graph

@@ -104,6 +104,18 @@ pres:slideId a owl:DatatypeProperty ;
     rdfs:domain pres:Slide ;
     rdfs:range xsd:string .
 
+pres:child a owl:ObjectProperty ;
+    rdfs:label "child"@en ;
+    skos:definition "Relates a box of a tree slot (a person of an organization chart) to a box under it."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range pres:SlotContent .
+
+pres:arrangement a owl:DatatypeProperty ;
+    rdfs:label "arrangement"@en ;
+    skos:definition "The preset of the layout that places a structured slot of the slide, as <slot>@<preset>."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range xsd:string .
+
 pres:position a owl:DatatypeProperty ;
     rdfs:label "position"@en ;
     skos:definition "Rank of a slide in its deck, or of an item in its slot, from 0."@en ;
@@ -192,6 +204,36 @@ pres:maxItems a owl:DatatypeProperty ;
     skos:definition "Most items a list slot takes."@en ;
     rdfs:domain pres:Slot ;
     rdfs:range xsd:integer .
+
+pres:hasTabBar a owl:DatatypeProperty ;
+    rdfs:label "has tab bar"@en ;
+    skos:definition "Whether the master's tab bar, the deck's sections as tabs, tops the slides of the layout."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range xsd:boolean .
+
+pres:shownIn a owl:DatatypeProperty ;
+    rdfs:label "shown in"@en ;
+    skos:definition "Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:choiceValue a owl:DatatypeProperty ;
+    rdfs:label "choice value"@en ;
+    skos:definition "One of the values a choice slot takes; the first is the default."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:arrangementId a owl:DatatypeProperty ;
+    rdfs:label "arrangement id"@en ;
+    skos:definition "The id of a preset that places the items or boxes of a structured slot."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:fieldName a owl:DatatypeProperty ;
+    rdfs:label "field name"@en ;
+    skos:definition "The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
 
 pres:capacity a owl:DatatypeProperty ;
     rdfs:label "capacity"@en ;
@@ -289,6 +331,11 @@ pres:LeadSlot a owl:Class ;
     rdfs:label "Lead Slot"@en ;
     skos:definition "A slot that takes the sentence introducing the slide's content."@en .
 
+pres:HeadingSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Heading Slot"@en ;
+    skos:definition "A slot that takes the one-line heading of a box: a column, a cell or a side of a comparison."@en .
+
 pres:TextSlot a owl:Class ;
     rdfs:subClassOf pres:Slot ;
     rdfs:label "Text Slot"@en ;
@@ -314,10 +361,25 @@ pres:CaptionSlot a owl:Class ;
     rdfs:label "Caption Slot"@en ;
     skos:definition "A slot that takes a short line of small text: a caption, a date, a source."@en .
 
+pres:ItemsSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Items Slot"@en ;
+    skos:definition "A slot that takes a list of items with named fields (workflow steps, graph boxes, experiences), placed by a preset of the layout for their count."@en .
+
+pres:TreeSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Tree Slot"@en ;
+    skos:definition "A slot that takes a tree of boxes with named fields (an organization chart), placed by a preset of the layout for its shape."@en .
+
+pres:ChoiceSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Choice Slot"@en ;
+    skos:definition "A slot that takes one of a fixed set of values, such as the arrangement of a graph."@en .
+
 pres:TablePlaceholderSlot a owl:Class ;
     rdfs:subClassOf pres:Slot ;
     rdfs:label "Table Placeholder Slot"@en ;
     skos:definition "A slot that takes the rows of a table."@en .
 
 [] a owl:AllDisjointClasses ;
-    owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot ) .
+    owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:HeadingSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot pres:ItemsSlot pres:TreeSlot pres:ChoiceSlot ) .

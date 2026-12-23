@@ -900,16 +900,27 @@ def _conventional_message(message: str, *, default_type: str = "chore") -> str:
     return f"{default_type}(slides): {text}"
 
 
-def _load_seed_deck_html() -> str | None:
-    """Same Minimal Light seed the UI New path writes."""
-    try:
-        from importlib import resources
+# The template a new deck starts from, as the UI New path writes it (abi/default:
+# the base layouts on the built-in theme).
+_DEFAULT_TEMPLATE_ID = "abi/default"
+_DEFAULT_THEME = "default"
 
-        root = resources.files("naas_abi.apps.nexus.assets.slides.templates")
-        text = (root / "minimal-light-v1.html").read_text(encoding="utf-8")
-        return text if text.strip() else None
-    except Exception:  # noqa: BLE001
-        return None
+
+def _starter_deck(title: str) -> dict[str, Any]:
+    """A new deck: its cover, holding its title (deck.json)."""
+    return {
+        "version": 1,
+        "theme": _DEFAULT_THEME,
+        "slides": [{"id": "s1", "layout": "cover", "slots": {"title": title}}],
+    }
+
+
+def _starter_deck_html(title: str = "Untitled presentation") -> str:
+    """The render of a new deck, the deck.html the HTML tools edit until they move
+    to deck.json (#2206)."""
+    from naas_abi.apps.nexus.slides.render import render_deck_html
+
+    return render_deck_html(_starter_deck(title), _DEFAULT_THEME)
 
 
 def _looks_like_missing_deck(exc: BaseException, paths: dict[str, str]) -> bool:
@@ -973,7 +984,7 @@ def _ensure_project_json(
         "title": title,
         "template_id": (
             (meta.get("template_id") if isinstance(meta, dict) else "")
-            or "minimal-light-v1"
+            or _DEFAULT_TEMPLATE_ID
         ),
     }
     try:
@@ -1077,14 +1088,6 @@ def _unique_slug(base: str, taken: set[str]) -> str:
         if _branch(candidate) not in taken and _legacy_branch(candidate) not in taken:
             return candidate
     raise SourceControlError("Could not find a free slides slug")
-
-
-def _seed_deck_with_title(html: str, title: str) -> str:
-    """Put the requested title on the cover so the deck opens named correctly."""
-    applied = _apply_replacements(html, "Presentation Title", title, 0)
-    if isinstance(applied, dict):
-        return html
-    return applied[0]
 
 
 def _workspace_id() -> str | None:
@@ -1227,10 +1230,7 @@ def _load_deck_via_forgejo(slug: str) -> str | dict[str, Any]:
         )
     except SourceControlError as exc:
         if _looks_like_missing_deck(exc, paths):
-            seed = _load_seed_deck_html()
-            if seed:
-                return seed
-            return {"error": _WIPED_DECK_ERROR, "source": "forgejo"}
+            return _starter_deck_html()
         return {"error": _friendly_sc_error(exc), "source": "forgejo"}
     if file.is_binary or file.text is None:
         return {"error": "Deck is not UTF-8 text", "source": "forgejo"}
@@ -2170,8 +2170,8 @@ def slides_tools() -> list[BaseTool]:
         """Create a new Slides presentation and make it the deck you are editing.
 
         Use this when the user asks for a deck, presentation, or slides and no
-        deck is open yet (for example from the main chat surface). It seeds the
-        Minimal Light template, then every later slides tool acts on this deck
+        deck is open yet (for example from the main chat surface). It starts the
+        deck on the default template, then every later slides tool acts on this deck
         without needing a slug.
 
         Pass a short human title for the topic, in the user's language. Passing
@@ -2200,14 +2200,23 @@ def slides_tools() -> list[BaseTool]:
             if paths.get("error"):
                 return {"error": paths["error"]}
 
-            seed = _load_seed_deck_html()
-            if not seed:
-                return {"error": "Slides template is missing; cannot seed a deck."}
+            deck_json = paths["deck_path"].rsplit("/", 1)[0] + "/deck.json"
+            sc.upsert_file(
+                repo_id=repo_id,
+                path=deck_json,
+                content=json.dumps(
+                    _starter_deck(clean_title), indent=2, ensure_ascii=False
+                )
+                + "\n",
+                message=f"feat(slides): create {slug}",
+                branch=paths["branch"],
+                **_agent_author(),
+            )
             commit = sc.upsert_file(
                 repo_id=repo_id,
                 path=paths["deck_path"],
-                content=_seed_deck_with_title(seed, clean_title),
-                message=f"feat(slides): create {slug}",
+                content=_starter_deck_html(clean_title),
+                message=f"feat(slides): render {slug}",
                 branch=paths["branch"],
                 **_agent_author(),
             )
@@ -2223,7 +2232,7 @@ def slides_tools() -> list[BaseTool]:
                 "branch": paths["branch"],
                 "path": paths["deck_path"],
                 "workspace_id": _workspace_id() or "",
-                "template_id": "minimal-light-v1",
+                "template_id": _DEFAULT_TEMPLATE_ID,
                 "commit_sha": commit.sha,
                 "note": (
                     f"Created '{clean_title}'. This is now the open deck. "

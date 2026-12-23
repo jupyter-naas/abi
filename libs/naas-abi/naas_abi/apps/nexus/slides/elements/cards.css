@@ -1,0 +1,4 @@
+/* Cards: a heading over its text, on the surface colour. */
+.el-cards { display: flex; gap: 24px; }
+.el-cards__card { flex: 1 1 0; min-width: 0; padding: 24px; background: var(--slide-surface); }
+.el-cards__card .el-text { margin-top: 0.5em; }

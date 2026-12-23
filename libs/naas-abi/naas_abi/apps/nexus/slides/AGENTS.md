@@ -1,6 +1,6 @@
 # Slides deck contract
 
-What a Nexus Slides deck is, and what it must satisfy before it is saved. Decision: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202).
+What a Nexus Slides deck is, what it must satisfy before it is saved, and how it is drawn. Decisions: [docs/adr/20261222_nexus_slides_deck_contract.md](../../../../../../docs/adr/20261222_nexus_slides_deck_contract.md) (epic #2201, #2202) and [docs/adr/20261222_nexus_slides_base_layouts.md](../../../../../../docs/adr/20261222_nexus_slides_base_layouts.md) (#2204: grid, elements, render, measured capacities).
 
 ## Purpose
 
@@ -18,8 +18,17 @@ This package is shared: the Nexus API (`apps/api`) and the agent tools (`naas_ab
 
 | File | What it holds |
 |---|---|
-| `layouts/<id>/layout.yaml` | One authored spec per layout. The four here (cover, agenda, section, one-column) are samples for the fixtures; #2204 replaces them with the measured base layouts. |
-| `layouts/<id>/capacities/<theme>.json` | Capacities measured for a theme (#2204 writes them). |
+| `layouts/<id>/layout.yaml` | One authored spec per layout: the nineteen base layouts (cover, cover-image, agenda, section, title-subtitle, frame, one-column, two-columns, comparison, three-columns, four-cells, text-picture, key-figures, workflow, graph, org-chart, profile, closing, blank). |
+| `layouts/<id>/slide.html` | The layout's locked template: it only places elements (`{{ slot("<slot>", "<element>") }}`) in the boxes of its spec. |
+| `layouts/<id>/capacities/<theme>.json` | Capacities measured for a theme (`measure.py --write`). |
+| `chrome.py` | The grid (12 columns, 48 px margins, 24 px gutter) and the master chrome: footer row, logo, tab bar (`TAB_BAR`, `tab_box`, `MAX_TABS`), the section number's box, which role shows what, the footer placeholders' idx, the padding of an item's box. |
+| `connectors.py` | The links of a structured layout's presets as polylines (`preset_links`, `preset_geometry`): the render's SVG and #2208's native connectors. |
+| `elements/elements.html`, `elements/<element>.css` | The element bank: title, display, lead, text, bullets, heading, figure, label, caption, picture, logo, entries (agenda), quote, cards, and the structured ones (flow, nodes, org, rows: `structured.css`). Each reads only the theme's `--slide-*` roles. |
+| `themes.py`, `themes_fixtures/contrast.json` | The built-in themes every layout is measured and checked on, as `slides.theme` models: `default` (`theme/default.json`) and `contrast` (dark, serif headings); `as_theme` reads a `Theme`, a built-in id or a `theme.json` dict. |
+| `render.py` | `render_deck_html`: deck.json and a theme to one sealed HTML document; `render_slides`, `render_document`, `agenda_entries`, `sync_agenda`. |
+| `browser.py` | Headless Chromium (Playwright), `OVERFLOW_JS` / `overflows`: the one overflow rule. |
+| `samples.py`, `measure.py` | The sample text, and `measure_capacities` / `write_capacities` and their CLI. |
+| `gallery.py` | The stress gallery: every layout at 100 % of its capacity, its check and its captures. |
 | `spec.py` | The spec format (`LayoutSpec`, `SlotSpec`, `SlotKind`, `LayoutRole`) and `load_catalog`. |
 | `capacities.py` | Spec capacities overridden by a theme's measured ones (`resolve_capacities`, `read_measured_capacities`). |
 | `markdown.py` | The Markdown subset (`check_inline`, `check_block`) and `plain_text`, what capacities count. |
@@ -52,22 +61,60 @@ payload = report.to_dict()
 schema = contract.json_schema()
 ```
 
-`deck.json`: `{"version": 1, "theme": "<id>", "slides": [{"id", "layout", "slots": {...}, "notes"?}]}`. Slot values by kind: `title`, `subtitle`, `lead`, `figure`, `caption` take one line of inline Markdown; `text` takes paragraphs and `- ` bullets; `bullets` a list of inline items; `image` `{"src": <drive path>, "alt": <text>}`; `table` a list of rows of cells. Inline Markdown is `**bold**`, `*italic*`, `[link](https://…)`, nothing else.
+`deck.json`: `{"version": 1, "theme": "<id>", "slides": [{"id", "layout", "slots": {...}, "notes"?}]}`. Slot values by kind: `title`, `subtitle`, `lead`, `heading` (a box's heading), `figure`, `caption` take one line of inline Markdown; `text` takes paragraphs and `- ` bullets; `bullets` a list of inline items; `image` `{"src": <drive path>, "alt": <text>}`; `table` a list of rows of cells; `choice` one of its `choices`; `items` a list of objects with the slot's `fields` (each one line of inline Markdown); `tree` an object with the fields and `children` (two levels down at most). Inline Markdown is `**bold**`, `*italic*`, `[link](https://…)`, nothing else.
 
 Rules (`Violation.rule`): `format`, `duplicate-id`, `type`, `markdown` (schema only); `unknown-layout`, `required`, `unknown-slot`, `min-items`, `max-items`, `capacity` (both levels); `cover`, `agenda`, `unique-title`, `image-alt` (structure). `item` counts from 1.
 
 A layout's `role` (cover, agenda, section, content, closing) is what the deck rules read: a new layout needs no new rule. Capacities count what a reader sees: Markdown markup and link targets are not counted.
 
+## Structured slots and presets
+
+A workflow's steps, a graph's boxes, experiences (`items`) and an organization chart (`tree`) are placed by **presets** of the layout, never freely: a preset serves a count of items (`count`), or a tree's shape (`children` under the root, at most `grandchildren` under each), and, when the slot has `arranged_by`, one value of the layout's choice slot (a graph: `hub`, `chain`, `grid`). It declares each item's box (`"1"`, `"2"`… or `"root"`, `"1"`, `"1.2"`…) and the links it draws (`links` for items; a tree links each person to its parent). `SlotSpec.preset_for(value, choice)` picks it; a value no preset places is refused (rule `arrangement`, with the shapes the layout has). Each field has a capacity per preset (`capacities/<theme>.json`: `"steps": {"row-3": {"label": 26, "text": 87}, …}`), checked at both levels: the schema check, and SHACL shapes whose SPARQL targets select the fields of the slides that preset places (`pres:arrangement "steps@row-3"`, added by `annotate_arrangements`). The PPTX draws them as native shapes and connectors from `preset_geometry` (#2208); an item's fields are its element's boxes, `[data-item] [data-field]` in the render. Editing (#2207) changes text and item counts (add, remove, reorder); the placement follows.
+
+## A cover on a picture
+
+`cover-image` (`backdrop: true` in its spec) covers the slide with its picture, then the chrome's scrim, always dark (`chrome.SCRIM`, `scrim_roles`: the darker of ink and background; opaque from y = 360 down, fading toward the top; its opacity `scrim_alpha(theme)` is the least that keeps the text at 4.5:1 over a white picture), then its text in the lighter of the two (`tone="inverse"`) and the dark logo. `pictures.py` draws the gallery's own pictures (a landscape, a light and busy one).
+
+## Tab bar and section numbers
+
+Derived from the section dividers, never written: the agenda's entries, a section's number (01, 02…, drawn by the master, `SECTION_NUMBER`) and the tab bar on top of the layouts whose spec says `tabs: true` (the content slides). The bar lists the sections (`tab_entries`, seven at most) with each one's `tab_label`, else its title; the current section's tab is drawn like an active browser tab, joined to the slide. Before the first section no tab is active (the bar stays, so the title band never moves); a deck without a section has no bar. A section whose title does not fit a tab and has no tab label is refused (rule `tab-label`): give it a shorter tab label. The tabs are native shapes per slide in the PPTX (`chrome.tab_box`).
+
+## Render
+
+```python
+from naas_abi.apps.nexus.slides.render import RenderOptions, render_deck_html
+
+html = render_deck_html(
+    deck,  # deck.json, a dict
+    "default",  # a built-in theme id, or a theme.json dict
+    assets=resolve,  # drive path -> data: URI, or None (an empty tile with the alt text)
+    options=RenderOptions(confidentiality="Confidential"),
+)
+```
+
+The document holds no script and fetches nothing. `<main class="deck">` holds one `<section class="slide" data-slide-id data-layout data-role>` of 1280×720 px per slide; each filled slot is a box `data-slot="<slot>" data-kind="<kind>" data-fit` at its spec's position, its text in the element's `[data-fill]` node; an agenda row is a `data-fit` box of its own; the chrome carries `data-chrome` (`logo`, `footer`, `footer-logo`, `confidentiality`, `slide-number`). Empty optional slots are not drawn. Section dividers are numbered by rank when their number is empty; an agenda lists the section dividers (`sync_agenda` writes them into its entries).
+
+Rules for elements and layouts: every shape is square (no `border-radius`; `render_test.py` checks it); an element's stylesheet reads colours, fonts and type sizes from `--slide-*` roles only (`render_test.py` checks it), selectors start from its block (`.el-<name>`), and a rule on a reset tag is qualified with `.slide` so the reset does not win. A layout template places elements and sets nothing else.
+
+## Capacities and the stress gallery
+
+```bash
+python -m naas_abi.apps.nexus.slides.measure [--theme default] [--write]   # about 1 s per theme
+python -m naas_abi.apps.nexus.slides.gallery --out <dir>                    # captures, both themes
+```
+
+`measure_capacities(theme, catalog=None, page=None)` fills each counted slot in Chromium until its box overflows, minus 5 %: text as paragraphs and as bullets (the smaller kept), an agenda entry in its own row, a heading in its own font, each field of a structured slot in each preset (the smallest over its items), a tab label in a bar of seven tabs. `write_capacities` records the theme's `measurement_fingerprint`; `capacities_stale` (`slides.theme`) says when to measure again. A spec's `capacity` is the smallest measured one (`layouts_test.py` checks it). The stress gallery renders every layout with each slot at 100 % of its capacity; `tests/gallery_test.py` requires no overflow on both themes. Chromium is `SLIDES_CHROMIUM`, else an installed Chrome, else Playwright's (`playwright install chromium`); without one the gallery tests skip, unless `SLIDES_REQUIRE_CHROMIUM` is set (CI).
+
 ## Tests
 
 ```bash
-env -u VIRTUAL_ENV uv run pytest libs/naas-abi/naas_abi/apps/nexus/slides libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
+env -u VIRTUAL_ENV uv run pytest --import-mode=importlib libs/naas-abi/naas_abi/apps/nexus/slides libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
 # the theme alone
 env -u VIRTUAL_ENV uv run pytest libs/naas-abi/naas_abi/apps/nexus/slides/theme
 python -m naas_abi.apps.nexus.slides.generate --check
 ```
 
-`generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both.
+`generate_test.py` fails when a generated file is stale; the `slides-contract` job of `.github/workflows/pull_request.yml` runs both, with Chromium installed for the stress gallery.
 
 ## Theme (#2203)
 
@@ -86,12 +133,16 @@ python -m naas_abi.apps.nexus.slides.generate --check
 
 ```python
 from naas_abi.apps.nexus.slides.theme import (
-    Brand, theme_from_brand, to_css_variables, to_theme1_xml, measurement_fingerprint,
+    Brand,
+    theme_from_brand,
+    to_css_variables,
+    to_theme1_xml,
+    measurement_fingerprint,
 )
 
 theme = theme_from_brand(Brand(primary_color="#171c8f"), id="org-1", name="Acme")
-css = to_css_variables(theme)   # ":root { --slide-ink: #1d1d1f; ... }"
-xml = to_theme1_xml(theme)      # bytes of ppt/theme/theme1.xml
+css = to_css_variables(theme)  # ":root { --slide-ink: #1d1d1f; ... }"
+xml = to_theme1_xml(theme)  # bytes of ppt/theme/theme1.xml
 ```
 
 - **CSS variables**: `--slide-ink`, `--slide-ink-muted`, `--slide-background`, `--slide-surface`, `--slide-accent-1`…`6`, `--slide-on-accent-1`…`6`, `--slide-accent-text`, `--slide-link`, `--slide-font-heading`, `--slide-font-body`, `--slide-size-title`, `-lead`, `-body`, `-body-min`, `-caption`, `-footer`, `-floor` (pt), `--slide-line-title`, `--slide-line-body` (unitless).
@@ -102,6 +153,6 @@ xml = to_theme1_xml(theme)      # bytes of ppt/theme/theme1.xml
 
 ## How to add a layout
 
-1. Write `layouts/<id>/layout.yaml`: `id` (the folder's name, kebab-case), `name`, `description`, `role`, `pptx_layout` (the slide layout's name in the master), and `slots` in reading order. Each slot: `kind`, `required`, `min_items`/`max_items` (bullets, table), `capacity` (characters, per item for a list; text kinds and lists only), `box` (`x`, `y`, `w`, `h` in px, inside 1280×720) and `pptx` (`type`, an OOXML placeholder type, and `idx`, unique in the layout). Slot names are snake_case; a layout has at most one `title` slot, an agenda exactly one `bullets` slot, a section a `title` slot.
+1. Write `layouts/<id>/layout.yaml` and `layouts/<id>/slide.html` (elements placed in the slots, nothing else). The spec: `id` (the folder's name, kebab-case), `name`, `description`, `role`, `pptx_layout` (the slide layout's name in the master), and `slots` in reading order. Boxes sit on the grid (`chrome.py`). Each slot: `kind`, `required`, `min_items`/`max_items` (bullets, table), `capacity` (characters, per item for a list; text kinds and lists only), `box` (`x`, `y`, `w`, `h` in px, inside 1280×720) and `pptx` (`type`, an OOXML placeholder type, and `idx`, unique in the layout; 10 to 12 are the footer's). Slot names are snake_case; a layout has at most one `title` slot, an agenda exactly one `bullets` slot, a section a `title` slot.
 2. Run `python -m naas_abi.apps.nexus.slides.generate` and commit `generated/`.
-3. Measure its capacities for each theme (#2204) into `layouts/<id>/capacities/<theme>.json`: `{"theme": "<theme>", "slots": {"<slot>": <characters>}}`.
+3. Measure its capacities for each theme: `python -m naas_abi.apps.nexus.slides.measure --write` writes `layouts/<id>/capacities/<theme>.json` (`{"theme": "<theme>", "fingerprint": "…", "slots": {"<slot>": <characters>}}`); set the spec's `capacity` (or each field's) to the smallest, run `generate` again, and look at the stress gallery. A structured slot also needs its `fields`, `presets` and an element that draws them (`structured.css`).

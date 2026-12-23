@@ -1,0 +1,6 @@
+/* A quotation and who said it. */
+.el-quote__text {
+  font-family: var(--slide-font-heading); font-size: var(--slide-size-title);
+  line-height: var(--slide-line-title); color: var(--slide-ink);
+}
+.slide .el-quote__by { margin-top: 1em; font-size: var(--slide-size-body); color: var(--slide-ink-muted); }

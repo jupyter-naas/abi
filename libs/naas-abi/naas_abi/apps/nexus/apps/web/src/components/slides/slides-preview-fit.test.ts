@@ -78,14 +78,14 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(once).toContain('set-manual-edit');
     expect(once).toContain('edit-commit');
     expect(once).toContain('contenteditable');
-    expect(once).toContain('deck-menubar');
+    expect(once).not.toContain('deck-menubar');
     expect(once).toContain('export-pdf');
     expect(once).toContain('window.print');
     expect(once).toContain('@media print');
     expect(once).toContain(`size: ${SLIDES_PRINT_PAGE_WIDTH_IN} ${SLIDES_PRINT_PAGE_HEIGHT_IN}; margin: 0;`);
     expect(once).not.toMatch(/@page \{[^}]*landscape/);
     expect(once).toContain('display: block !important');
-    expect(once).toContain('.slide-index');
+    expect(once).not.toContain('.slide-index');
     expect(once).toContain('.industry-stage');
     expect(once).toContain(`zoom: ${SLIDES_INDUSTRY_STAGE_SCALE}`);
     expect(once).toContain('print-color-adjust: exact');

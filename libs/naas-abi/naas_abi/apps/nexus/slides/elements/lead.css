@@ -1,0 +1,5 @@
+/* The sentence that introduces a slide; a subtitle. */
+.el-lead {
+  font-size: var(--slide-size-lead); line-height: var(--slide-line-body);
+  color: var(--slide-ink-muted);
+}

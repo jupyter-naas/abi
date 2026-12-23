@@ -1,0 +1,119 @@
+{#- The element bank: the blocks every layout is drawn from.
+
+An element draws one value, the value of a slot, and reads only the theme's roles
+(the --slide-* custom properties) from its stylesheet, elements/<element>.css. A
+layout places elements in the boxes of its spec and sets nothing else: no colour, no
+font, no size. Each element marks the node its text fills with data-fill: the
+capacity measurement writes there, and the render check reads the box around it.
+
+Values arrive as the deck holds them (inline or block Markdown, lists, images) and are
+turned into HTML by the inline and block filters, the subset of markdown.py.
+-#}
+
+{#- The slide's title, in the title band: two lines at most. -#}
+{% macro title(value) -%}
+<h2 class="el-title" data-fill>{{ value | inline }}</h2>
+{%- endmacro %}
+
+{#- A title set large, on structure slides (cover, section, closing, a message). -#}
+{% macro display(value, level=2) -%}
+<h{{ level }} class="el-display" data-fill>{{ value | inline }}</h{{ level }}>
+{%- endmacro %}
+
+{#- The sentence that introduces a slide, or a subtitle. -#}
+{% macro lead(value) -%}
+<p class="el-lead" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- Paragraphs and bullets. -#}
+{% macro text(value) -%}
+<div class="el-text" data-fill>{{ value | block }}</div>
+{%- endmacro %}
+
+{#- A list of short items, one per line. -#}
+{% macro bullets(items, size="body") -%}
+<ul class="el-bullets el-bullets--{{ size }}">
+{%- for item in items %}<li data-fill>{{ item | inline }}</li>{% endfor -%}
+</ul>
+{%- endmacro %}
+
+{#- The one-line heading of a box: a column, a cell, a side of a comparison. -#}
+{% macro heading(value) -%}
+<h3 class="el-heading" data-fill>{{ value | inline }}</h3>
+{%- endmacro %}
+
+{#- A key figure, set large in the accent. -#}
+{% macro figure(value) -%}
+<p class="el-figure" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- What a figure counts, under it. -#}
+{% macro label(value) -%}
+<p class="el-label" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- A short line of small text: a date, a source. -#}
+{% macro caption(value) -%}
+<p class="el-caption" data-fill>{{ value | inline }}</p>
+{%- endmacro %}
+
+{#- A picture, cropped to its box. Without a source the render can read, a quiet
+    tile in the surface colour stands in, with the alt text. -#}
+{% macro picture(value, src=None) -%}
+<figure class="el-picture">
+{%- if src %}<img src="{{ src }}" alt="{{ value.get('alt') or '' }}">
+{%- else %}<div class="el-picture__empty" role="img" aria-label="{{ value.get('alt') or '' }}"><span>{{ value.get('alt') or '' }}</span></div>
+{%- endif -%}
+</figure>
+{%- endmacro %}
+
+{#- Numbered entries, one per row of the box (the agenda). Each row is its own box:
+    an entry that does not fit its row overflows, whatever the others hold. -#}
+{% macro entries(items, rows) -%}
+<ol class="el-entries" style="--el-rows:{{ rows }}">
+{%- for item in items %}<li class="el-entries__row" data-fit><span class="el-entries__number">{{ item.number }}</span><span class="el-entries__text" data-fill>{{ item.text | inline }}</span></li>{% endfor -%}
+</ol>
+{%- endmacro %}
+
+{#- A quotation and who said it. -#}
+{% macro quote(value, attribution=None) -%}
+<blockquote class="el-quote"><p class="el-quote__text" data-fill>{{ value | inline }}</p>
+{%- if attribution %}<p class="el-quote__by">{{ attribution | inline }}</p>{% endif -%}
+</blockquote>
+{%- endmacro %}
+
+{#- Cards: a heading over its text, on the surface colour. -#}
+{% macro cards(items) -%}
+<div class="el-cards">
+{%- for item in items %}<div class="el-cards__card"><h3 class="el-heading">{{ item.heading | inline }}</h3><div class="el-text">{{ item.text | block }}</div></div>{% endfor -%}
+</div>
+{%- endmacro %}
+
+{#- A logo, contained in its box, from the left. -#}
+{% macro logo(value, src) -%}
+<figure class="el-logo"><img src="{{ src }}" alt="{{ value.get('alt') or '' }}"></figure>
+{%- endmacro %}
+
+{#- A structured slot, placed by its preset: the links under the items, then each item
+    in its box with its fields, each field a box of its own (data-fit). ``variant``
+    names the look: flow (workflow steps), nodes (graph boxes), org (people), rows
+    (experiences). -#}
+{% macro structured(drawn, variant) -%}
+{%- if drawn.links -%}
+<svg class="el-links" viewBox="0 0 {{ drawn.width }} {{ drawn.height }}" width="{{ drawn.width }}" height="{{ drawn.height }}" aria-hidden="true">
+{%- for points in drawn.links %}<polyline points="{{ points }}"/>{% endfor -%}
+{%- for head in drawn.heads %}<polygon class="el-links__head" points="{{ head }}"/>{% endfor -%}
+</svg>
+{%- endif -%}
+{%- for item in drawn["items"] %}
+<div class="el-{{ variant }} el-item el-item--depth-{{ item.depth }}" data-item="{{ item.key }}" data-fit style="{{ item.style }}">
+{%- if variant == "flow" %}<span class="el-flow__number">{{ item.number }}</span>{% endif -%}
+{%- for f in item.fields %}<div class="el-field el-field--{{ f.kind }} el-field--{{ f.name }}" data-field="{{ f.name }}" data-fit><p data-fill>{{ f.value | inline }}</p></div>{% endfor -%}
+</div>
+{%- endfor -%}
+{%- endmacro %}
+
+{% macro flow(drawn) %}{{ structured(drawn, "flow") }}{% endmacro %}
+{% macro nodes(drawn) %}{{ structured(drawn, "nodes") }}{% endmacro %}
+{% macro org(drawn) %}{{ structured(drawn, "org") }}{% endmacro %}
+{% macro rows(drawn) %}{{ structured(drawn, "rows") }}{% endmacro %}

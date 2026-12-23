@@ -9,19 +9,31 @@
         "title": "Quarterly review",
         "subtitle": "Where we stand and what comes next",
         "date": "October 2026",
-        "picture": {"src": "operations/slides/quarterly-review/assets/team.jpg", "alt": "The team at the offsite"}
+        "picture": {
+          "src": "operations/slides/quarterly-review/assets/team.jpg",
+          "alt": "The team at the offsite"
+        }
       },
       "notes": "Welcome everyone."
     },
     {
       "id": "s2",
       "layout": "agenda",
-      "slots": {"title": "Agenda", "items": ["Results", "Customers", "Next steps"]}
+      "slots": {
+        "title": "Agenda",
+        "items": [
+          "Results",
+          "Customers",
+          "Next steps"
+        ]
+      }
     },
     {
       "id": "s3",
       "layout": "section",
-      "slots": {"number": "1", "title": "Results"}
+      "slots": {
+        "title": "Results"
+      }
     },
     {
       "id": "s4",
@@ -35,22 +47,33 @@
     {
       "id": "s5",
       "layout": "section",
-      "slots": {"number": "2", "title": "Customers", "description": "Who bought, and why."}
+      "slots": {
+        "title": "Customers",
+        "description": "Who bought, and why."
+      }
     },
     {
       "id": "s6",
       "layout": "one-column",
-      "slots": {"title": "Retention is the story", "body": "Nine customers in ten renewed."}
+      "slots": {
+        "title": "Retention is the story",
+        "body": "Nine customers in ten renewed."
+      }
     },
     {
       "id": "s7",
       "layout": "section",
-      "slots": {"number": "3", "title": "Next steps"}
+      "slots": {
+        "title": "Next steps"
+      }
     },
     {
       "id": "s8",
       "layout": "one-column",
-      "slots": {"title": "What we will do in Q4", "body": "- hire two engineers\n- open the Berlin office"}
+      "slots": {
+        "title": "What we will do in Q4",
+        "body": "- hire two engineers\n- open the Berlin office"
+      }
     }
   ]
 }

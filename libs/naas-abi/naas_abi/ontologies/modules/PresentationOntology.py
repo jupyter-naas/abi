@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 8f9c27a64627731d905a457b0c98e65fcec933dd5fa1b05a48375d35304fc43a
+# onto2py-source-sha256: aac06d47e9331aaaa19bb0e9810a55607e149b19e259d712f97d024bd40ab53f
 from __future__ import annotations
 
 import contextlib
@@ -316,6 +316,7 @@ class SlotContent(RDFEntity):
     _property_uris: ClassVar[dict] = {
         "alt_text": "http://ontology.naas.ai/presentation/alt",
         "cell": "http://ontology.naas.ai/presentation/cell",
+        "child": "http://ontology.naas.ai/presentation/child",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
@@ -323,7 +324,7 @@ class SlotContent(RDFEntity):
         "source": "http://ontology.naas.ai/presentation/src",
         "text": "http://ontology.naas.ai/presentation/text",
     }
-    _object_properties: ClassVar[set[str]] = set()
+    _object_properties: ClassVar[set[str]] = {"child"}
 
     # Data properties
     text: (
@@ -370,6 +371,17 @@ class SlotContent(RDFEntity):
         Field(description="An entity responsible for making the resource."),
     ] = os.environ.get("USER")
 
+    # Object properties
+    child: (
+        Annotated[
+            list[SlotContent | URIRef | str],
+            Field(
+                description="Relates a box of a tree slot (a person of an organization chart) to a box under it."
+            ),
+        ]
+        | None
+    ) = None
+
 
 class Layout(RDFEntity):
     """
@@ -382,6 +394,7 @@ class Layout(RDFEntity):
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
         "has_slot": "http://ontology.naas.ai/presentation/hasSlot",
+        "has_tab_bar": "http://ontology.naas.ai/presentation/hasTabBar",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "layout_id": "http://ontology.naas.ai/presentation/layoutId",
         "layout_role": "http://ontology.naas.ai/presentation/layoutRole",
@@ -410,6 +423,15 @@ class Layout(RDFEntity):
             str,
             Field(
                 description="Name of the slide layout of the PowerPoint master that renders this layout."
+            ),
+        ]
+        | None
+    ) = None
+    has_tab_bar: (
+        Annotated[
+            bool,
+            Field(
+                description="Whether the master's tab bar, the deck's sections as tabs, tops the slides of the layout."
             ),
         ]
         | None
@@ -470,13 +492,16 @@ class Slot(RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/Slot"
     _name: ClassVar[str] = "Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -484,6 +509,7 @@ class Slot(RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -517,6 +543,42 @@ class Slot(RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -650,6 +712,7 @@ class Slide(DocumentContentEntity, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/Slide"
     _name: ClassVar[str] = "Slide"
     _property_uris: ClassVar[dict] = {
+        "arrangement": "http://ontology.naas.ai/presentation/arrangement",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
         "has_slot_content": "http://ontology.naas.ai/presentation/hasSlotContent",
@@ -671,6 +734,15 @@ class Slide(DocumentContentEntity, RDFEntity):
             str,
             Field(
                 description="Stable identifier of a slide in its deck: moving, editing or changing the layout of the slide keeps it."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement: (
+        Annotated[
+            str,
+            Field(
+                description="The preset of the layout that places a structured slot of the slide, as <slot>"
             ),
         ]
         | None
@@ -726,13 +798,16 @@ class TitleSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/TitleSlot"
     _name: ClassVar[str] = "Title Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -740,6 +815,7 @@ class TitleSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -773,6 +849,42 @@ class TitleSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -846,13 +958,16 @@ class SubtitleSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/SubtitleSlot"
     _name: ClassVar[str] = "Subtitle Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -860,6 +975,7 @@ class SubtitleSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -893,6 +1009,42 @@ class SubtitleSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -966,13 +1118,16 @@ class LeadSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/LeadSlot"
     _name: ClassVar[str] = "Lead Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -980,6 +1135,7 @@ class LeadSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1013,6 +1169,202 @@ class LeadSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
+    ) = None
+    capacity: (
+        Annotated[
+            int,
+            Field(
+                description="Characters that fit in the slot, per item for a list slot, measured for a theme."
+            ),
+        ]
+        | None
+    ) = None
+    box_x: (
+        Annotated[
+            int,
+            Field(
+                description="Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_y: (
+        Annotated[
+            int,
+            Field(
+                description="Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_width: (
+        Annotated[int, Field(description="Width of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    box_height: (
+        Annotated[int, Field(description="Height of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    pptx_placeholder_type: (
+        Annotated[
+            str,
+            Field(
+                description="OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."
+            ),
+        ]
+        | None
+    ) = None
+    pptx_placeholder_idx: (
+        Annotated[
+            int,
+            Field(
+                description="Index of the placeholder that carries the slot in the PowerPoint layout."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class HeadingSlot(Slot, RDFEntity):
+    """
+    Heading Slot
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/HeadingSlot"
+    _name: ClassVar[str] = "Heading Slot"
+    _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
+        "box_height": "http://ontology.naas.ai/presentation/boxHeight",
+        "box_width": "http://ontology.naas.ai/presentation/boxWidth",
+        "box_x": "http://ontology.naas.ai/presentation/boxX",
+        "box_y": "http://ontology.naas.ai/presentation/boxY",
+        "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "max_items": "http://ontology.naas.ai/presentation/maxItems",
+        "min_items": "http://ontology.naas.ai/presentation/minItems",
+        "pptx_placeholder_idx": "http://ontology.naas.ai/presentation/pptxPlaceholderIdx",
+        "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
+        "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
+        "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
+        "slot_name": "http://ontology.naas.ai/presentation/slotName",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    slot_name: (
+        Annotated[
+            str,
+            Field(
+                description="Name of a slot in its layout, the key of its value in deck.json."
+            ),
+        ]
+        | None
+    ) = None
+    reading_order: (
+        Annotated[
+            int,
+            Field(description="Rank of a slot in its layout's reading order, from 0."),
+        ]
+        | None
+    ) = None
+    required: (
+        Annotated[
+            bool,
+            Field(description="Whether every slide on the layout must fill the slot."),
+        ]
+        | None
+    ) = None
+    min_items: (
+        Annotated[int, Field(description="Fewest items a list slot takes.")] | None
+    ) = None
+    max_items: (
+        Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1086,13 +1438,16 @@ class TextSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/TextSlot"
     _name: ClassVar[str] = "Text Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1100,6 +1455,7 @@ class TextSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1133,6 +1489,42 @@ class TextSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1206,13 +1598,16 @@ class BulletsSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/BulletsSlot"
     _name: ClassVar[str] = "Bullets Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1220,6 +1615,7 @@ class BulletsSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1253,6 +1649,42 @@ class BulletsSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1326,13 +1758,16 @@ class ImageSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/ImageSlot"
     _name: ClassVar[str] = "Image Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1340,6 +1775,7 @@ class ImageSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1373,6 +1809,42 @@ class ImageSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1446,13 +1918,16 @@ class FigureSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/FigureSlot"
     _name: ClassVar[str] = "Figure Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1460,6 +1935,7 @@ class FigureSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1493,6 +1969,42 @@ class FigureSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1566,13 +2078,16 @@ class CaptionSlot(Slot, RDFEntity):
     _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/CaptionSlot"
     _name: ClassVar[str] = "Caption Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1580,6 +2095,7 @@ class CaptionSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1613,6 +2129,522 @@ class CaptionSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
+    ) = None
+    capacity: (
+        Annotated[
+            int,
+            Field(
+                description="Characters that fit in the slot, per item for a list slot, measured for a theme."
+            ),
+        ]
+        | None
+    ) = None
+    box_x: (
+        Annotated[
+            int,
+            Field(
+                description="Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_y: (
+        Annotated[
+            int,
+            Field(
+                description="Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_width: (
+        Annotated[int, Field(description="Width of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    box_height: (
+        Annotated[int, Field(description="Height of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    pptx_placeholder_type: (
+        Annotated[
+            str,
+            Field(
+                description="OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."
+            ),
+        ]
+        | None
+    ) = None
+    pptx_placeholder_idx: (
+        Annotated[
+            int,
+            Field(
+                description="Index of the placeholder that carries the slot in the PowerPoint layout."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class ItemsSlot(Slot, RDFEntity):
+    """
+    Items Slot
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/ItemsSlot"
+    _name: ClassVar[str] = "Items Slot"
+    _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
+        "box_height": "http://ontology.naas.ai/presentation/boxHeight",
+        "box_width": "http://ontology.naas.ai/presentation/boxWidth",
+        "box_x": "http://ontology.naas.ai/presentation/boxX",
+        "box_y": "http://ontology.naas.ai/presentation/boxY",
+        "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "max_items": "http://ontology.naas.ai/presentation/maxItems",
+        "min_items": "http://ontology.naas.ai/presentation/minItems",
+        "pptx_placeholder_idx": "http://ontology.naas.ai/presentation/pptxPlaceholderIdx",
+        "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
+        "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
+        "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
+        "slot_name": "http://ontology.naas.ai/presentation/slotName",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    slot_name: (
+        Annotated[
+            str,
+            Field(
+                description="Name of a slot in its layout, the key of its value in deck.json."
+            ),
+        ]
+        | None
+    ) = None
+    reading_order: (
+        Annotated[
+            int,
+            Field(description="Rank of a slot in its layout's reading order, from 0."),
+        ]
+        | None
+    ) = None
+    required: (
+        Annotated[
+            bool,
+            Field(description="Whether every slide on the layout must fill the slot."),
+        ]
+        | None
+    ) = None
+    min_items: (
+        Annotated[int, Field(description="Fewest items a list slot takes.")] | None
+    ) = None
+    max_items: (
+        Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
+    ) = None
+    capacity: (
+        Annotated[
+            int,
+            Field(
+                description="Characters that fit in the slot, per item for a list slot, measured for a theme."
+            ),
+        ]
+        | None
+    ) = None
+    box_x: (
+        Annotated[
+            int,
+            Field(
+                description="Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_y: (
+        Annotated[
+            int,
+            Field(
+                description="Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_width: (
+        Annotated[int, Field(description="Width of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    box_height: (
+        Annotated[int, Field(description="Height of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    pptx_placeholder_type: (
+        Annotated[
+            str,
+            Field(
+                description="OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."
+            ),
+        ]
+        | None
+    ) = None
+    pptx_placeholder_idx: (
+        Annotated[
+            int,
+            Field(
+                description="Index of the placeholder that carries the slot in the PowerPoint layout."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class TreeSlot(Slot, RDFEntity):
+    """
+    Tree Slot
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/TreeSlot"
+    _name: ClassVar[str] = "Tree Slot"
+    _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
+        "box_height": "http://ontology.naas.ai/presentation/boxHeight",
+        "box_width": "http://ontology.naas.ai/presentation/boxWidth",
+        "box_x": "http://ontology.naas.ai/presentation/boxX",
+        "box_y": "http://ontology.naas.ai/presentation/boxY",
+        "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "max_items": "http://ontology.naas.ai/presentation/maxItems",
+        "min_items": "http://ontology.naas.ai/presentation/minItems",
+        "pptx_placeholder_idx": "http://ontology.naas.ai/presentation/pptxPlaceholderIdx",
+        "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
+        "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
+        "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
+        "slot_name": "http://ontology.naas.ai/presentation/slotName",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    slot_name: (
+        Annotated[
+            str,
+            Field(
+                description="Name of a slot in its layout, the key of its value in deck.json."
+            ),
+        ]
+        | None
+    ) = None
+    reading_order: (
+        Annotated[
+            int,
+            Field(description="Rank of a slot in its layout's reading order, from 0."),
+        ]
+        | None
+    ) = None
+    required: (
+        Annotated[
+            bool,
+            Field(description="Whether every slide on the layout must fill the slot."),
+        ]
+        | None
+    ) = None
+    min_items: (
+        Annotated[int, Field(description="Fewest items a list slot takes.")] | None
+    ) = None
+    max_items: (
+        Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
+    ) = None
+    capacity: (
+        Annotated[
+            int,
+            Field(
+                description="Characters that fit in the slot, per item for a list slot, measured for a theme."
+            ),
+        ]
+        | None
+    ) = None
+    box_x: (
+        Annotated[
+            int,
+            Field(
+                description="Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_y: (
+        Annotated[
+            int,
+            Field(
+                description="Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."
+            ),
+        ]
+        | None
+    ) = None
+    box_width: (
+        Annotated[int, Field(description="Width of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    box_height: (
+        Annotated[int, Field(description="Height of the slot's box, in CSS pixels.")]
+        | None
+    ) = None
+    pptx_placeholder_type: (
+        Annotated[
+            str,
+            Field(
+                description="OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."
+            ),
+        ]
+        | None
+    ) = None
+    pptx_placeholder_idx: (
+        Annotated[
+            int,
+            Field(
+                description="Index of the placeholder that carries the slot in the PowerPoint layout."
+            ),
+        ]
+        | None
+    ) = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class ChoiceSlot(Slot, RDFEntity):
+    """
+    Choice Slot
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/presentation/ChoiceSlot"
+    _name: ClassVar[str] = "Choice Slot"
+    _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
+        "box_height": "http://ontology.naas.ai/presentation/boxHeight",
+        "box_width": "http://ontology.naas.ai/presentation/boxWidth",
+        "box_x": "http://ontology.naas.ai/presentation/boxX",
+        "box_y": "http://ontology.naas.ai/presentation/boxY",
+        "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+        "max_items": "http://ontology.naas.ai/presentation/maxItems",
+        "min_items": "http://ontology.naas.ai/presentation/minItems",
+        "pptx_placeholder_idx": "http://ontology.naas.ai/presentation/pptxPlaceholderIdx",
+        "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
+        "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
+        "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
+        "slot_name": "http://ontology.naas.ai/presentation/slotName",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    slot_name: (
+        Annotated[
+            str,
+            Field(
+                description="Name of a slot in its layout, the key of its value in deck.json."
+            ),
+        ]
+        | None
+    ) = None
+    reading_order: (
+        Annotated[
+            int,
+            Field(description="Rank of a slot in its layout's reading order, from 0."),
+        ]
+        | None
+    ) = None
+    required: (
+        Annotated[
+            bool,
+            Field(description="Whether every slide on the layout must fill the slot."),
+        ]
+        | None
+    ) = None
+    min_items: (
+        Annotated[int, Field(description="Fewest items a list slot takes.")] | None
+    ) = None
+    max_items: (
+        Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1688,13 +2720,16 @@ class TablePlaceholderSlot(Slot, RDFEntity):
     )
     _name: ClassVar[str] = "Table Placeholder Slot"
     _property_uris: ClassVar[dict] = {
+        "arrangement_id": "http://ontology.naas.ai/presentation/arrangementId",
         "box_height": "http://ontology.naas.ai/presentation/boxHeight",
         "box_width": "http://ontology.naas.ai/presentation/boxWidth",
         "box_x": "http://ontology.naas.ai/presentation/boxX",
         "box_y": "http://ontology.naas.ai/presentation/boxY",
         "capacity": "http://ontology.naas.ai/presentation/capacity",
+        "choice_value": "http://ontology.naas.ai/presentation/choiceValue",
         "created": "http://purl.org/dc/terms/created",
         "creator": "http://purl.org/dc/terms/creator",
+        "field_name": "http://ontology.naas.ai/presentation/fieldName",
         "label": "http://www.w3.org/2000/01/rdf-schema#label",
         "max_items": "http://ontology.naas.ai/presentation/maxItems",
         "min_items": "http://ontology.naas.ai/presentation/minItems",
@@ -1702,6 +2737,7 @@ class TablePlaceholderSlot(Slot, RDFEntity):
         "pptx_placeholder_type": "http://ontology.naas.ai/presentation/pptxPlaceholderType",
         "reading_order": "http://ontology.naas.ai/presentation/readingOrder",
         "required": "http://ontology.naas.ai/presentation/required",
+        "shown_in": "http://ontology.naas.ai/presentation/shownIn",
         "slot_name": "http://ontology.naas.ai/presentation/slotName",
     }
     _object_properties: ClassVar[set[str]] = set()
@@ -1735,6 +2771,42 @@ class TablePlaceholderSlot(Slot, RDFEntity):
     ) = None
     max_items: (
         Annotated[int, Field(description="Most items a list slot takes.")] | None
+    ) = None
+    shown_in: (
+        Annotated[
+            str,
+            Field(
+                description="Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."
+            ),
+        ]
+        | None
+    ) = None
+    choice_value: (
+        Annotated[
+            str,
+            Field(
+                description="One of the values a choice slot takes; the first is the default."
+            ),
+        ]
+        | None
+    ) = None
+    arrangement_id: (
+        Annotated[
+            str,
+            Field(
+                description="The id of a preset that places the items or boxes of a structured slot."
+            ),
+        ]
+        | None
+    ) = None
+    field_name: (
+        Annotated[
+            str,
+            Field(
+                description="The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."
+            ),
+        ]
+        | None
     ) = None
     capacity: (
         Annotated[
@@ -1810,9 +2882,13 @@ Slide.model_rebuild()
 TitleSlot.model_rebuild()
 SubtitleSlot.model_rebuild()
 LeadSlot.model_rebuild()
+HeadingSlot.model_rebuild()
 TextSlot.model_rebuild()
 BulletsSlot.model_rebuild()
 ImageSlot.model_rebuild()
 FigureSlot.model_rebuild()
 CaptionSlot.model_rebuild()
+ItemsSlot.model_rebuild()
+TreeSlot.model_rebuild()
+ChoiceSlot.model_rebuild()
 TablePlaceholderSlot.model_rebuild()

@@ -50,12 +50,12 @@ def test_the_sample_deck_passes() -> None:
 
 def test_an_unknown_layout() -> None:
     deck = _deck()
-    _slide(deck, "s6")["layout"] = "three-columns"
+    _slide(deck, "s6")["layout"] = "timeline"
     assert _report(deck) == _one(
         "unknown-layout",
-        'slide s6: unknown layout "three-columns"',
+        'slide s6: unknown layout "timeline"',
         slide="s6",
-        actual="three-columns",
+        actual="timeline",
     )
 
 
@@ -108,28 +108,28 @@ def test_item_counts(items: list[str], rule: str, message: str, limit: int) -> N
 
 def test_capacity_counts_what_a_reader_sees() -> None:
     deck = _deck()
-    _slide(deck, "s4")["slots"]["body"] = "x" * 612
-    _slide(deck, "s2")["slots"]["items"][1] = "**" + "y" * 51 + "**"
+    _slide(deck, "s4")["slots"]["body"] = "x" * 700
+    _slide(deck, "s2")["slots"]["items"][1] = "**" + "y" * 57 + "**"
     _slide(deck, "s6")["slots"]["body"] = (
-        "[" + "z" * 480 + "](https://example.org/a-long-target)"
+        "[" + "z" * 543 + "](https://example.org/a-long-target)"
     )
     assert _report(deck) == [
         *_one(
             "capacity",
-            "slide s2, slot items, item 2: 51 characters, capacity 50",
+            "slide s2, slot items, item 2: 57 characters, capacity 56",
             slide="s2",
             slot="items",
             item=2,
-            limit=50,
-            actual=51,
+            limit=56,
+            actual=57,
         ),
         *_one(
             "capacity",
-            "slide s4, slot body: 612 characters, capacity 480",
+            "slide s4, slot body: 700 characters, capacity 543",
             slide="s4",
             slot="body",
-            limit=480,
-            actual=612,
+            limit=543,
+            actual=700,
         ),
     ]
 
