@@ -89,10 +89,16 @@
   color: var(--workspace-accent, #22c55e);
 }
 
-/* Its own direction (dir="auto"), the list's alignment: a long title shows its beginning. */
+/* Text in its own direction (dir="auto" or "ltr") that lines up with its container: clipped, it
+   shows its beginning. Chrome and Safari know only the prefixed value. */
+.chat-own-direction,
+.chat-list-row-title {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 .chat-list-row-title {
   flex: 1;
-  text-align: match-parent;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
