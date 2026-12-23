@@ -30,6 +30,8 @@ describe('translationGaps (#2250)', () => {
     expect(translationGaps(`(${LRI}{index}/{count}${PDI})`, 'ar')).toEqual([]);
     expect(translationGaps('{used} / {max}', 'ar')).toHaveLength(1);
     expect(translationGaps(`${LRI}{a}${PDI} / {b}`, 'ar')).toHaveLength(1);
+    expect(translationGaps('معتدل (10-18)', 'ar')).toHaveLength(1);
+    expect(translationGaps(`معتدل (${LRI}10-18${PDI}) بترميز ISO-8859-15`, 'ar')).toEqual([]);
   });
 
   it('leaves the ranges of a left-to-right language as they are', () => {

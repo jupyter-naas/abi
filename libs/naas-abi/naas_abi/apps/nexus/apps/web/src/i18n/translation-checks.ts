@@ -14,8 +14,8 @@ import { localeDirection } from './direction.ts';
  * `catalog.test.ts` keeps the catalogs to it.
  */
 
-/** Two values joined by a dash or a slash (`{a}–{b}`, `{a} / {b}`), an isolate mark between them included. */
-const PAIR = /\{[^{}]+\}[\u2066\u2069]?\s?[–/]\s?[\u2066\u2069]?\{[^{}]+\}/g;
+/** Two values, variables or figures, joined by a dash or a slash (`{a}–{b}`, `{a} / {b}`, `10-18`), an isolate mark between them included. */
+const PAIR = /(?:\{[^{}]+\}|(?<![\w.-])\d+)[\u2066\u2069]?\s?[–/-]\s?[\u2066\u2069]?(?:\{[^{}]+\}|\d+)/g;
 
 /** The plural forms, in CLDR's order. */
 const FORMS = ['zero', 'one', 'two', 'few', 'many', 'other'];

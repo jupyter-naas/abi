@@ -76,7 +76,7 @@ reader who checks it (epic #2241, D9) may change a word here first, then in the 
   the English has `=0`), `one {عنصر واحد}`, `two {عنصران}` (the dual, without the figure),
   `few {# عناصر}` (3 to 10: plural), `many {# عنصرًا}` (11 to 99: singular, accusative), `other {# عنصر}`
   (100 and more, decimals: singular).
-- **Left to right inside Arabic:** a range or a ratio between two values sits inside U+2066 … U+2069
+- **Left to right inside Arabic:** a range or a ratio between two values or figures sits inside U+2066 … U+2069
   (`⁦{start}–{end}⁩ من {total}`, `⁦{page} / {count}⁩`), so that it reads `13 / 16`, not `16 / 13`.
   Names of products (Nexus, ABI, Abi), of modules and formats, code, commands, identifiers, Latin acronyms
   (API, SPARQL, JSON, URL, ID, OIDC) and every ICU variable and tag stay as they are. `pnpm i18n:apply ar`
@@ -90,7 +90,7 @@ reader who checks it (epic #2241, D9) may change a word here first, then in the 
   ثلاثية (triple store مخزن الثلاثيات), subject / predicate / object الموضوع / المسند / الكائن, domain /
   range المجال / المدى, label تسمية, cluster عنقود, workflow سير العمل (plural مهام سير العمل), pipeline
   خط المعالجة, job وظيفة, run (n.) عملية تشغيل, drive محرك الأقراص, coding workspace مساحة البرمجة, slug
-  المعرّف المختصر, feed موجز, offer (v.) إتاحة (offered مُتاح), actor الجهة الفاعلة, principal الكيان,
+  المعرّف المختصر, feed موجز, offer (n. and v.) إتاحة (offered مُتاح), actor الجهة الفاعلة, principal الكيان,
   policy statement عبارة, provider موفّر, prompt موجّه, embedding تضمين, namespace مساحة الأسماء, evict
   إخلاء, lease عقد الإيجار, Composer المنشئ, configuration التهيئة, branding الهوية البصرية; git:
   repository مستودع, branch فرع, pull request طلب سحب, commit إيداع, merge دمج.
