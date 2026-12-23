@@ -11,7 +11,7 @@ Every page is **sealed**, since a deck is written by people and agents:
 - the browser runs with Chromium's sandbox, none of the process's environment but what
   it needs to run (``browser_env``), and a proxy that answers nothing, so no request
   reaches a network even past the routing. Chromium cannot sandbox as root: a process
-  running as root (the Nexus API's image) starts it as the unprivileged user
+  running as root (the Nexus API in a root image) starts it as the unprivileged user
   ``chromium`` instead, through the image's ``slides-chromium`` (``browser_user``,
   ``launch_options``), or not at all; in its sandbox when the container allows user
   namespaces, else without, logged. A non-root process (an image whose API runs as
@@ -54,8 +54,9 @@ REQUIRE_ENV = "SLIDES_REQUIRE_CHROMIUM"
 SANDBOX_ENV = "SLIDES_CHROMIUM_SANDBOX"
 # A process running as root starts Chromium as this user, through this script, which
 # runs the browser named by TARGET_ENV, else the image's headless shell. The script
-# ships with this package (AS_USER_SOURCE, the one copy): the repository's image and
-# the CLI's project and deploy templates install it at AS_USER.
+# ships with this package (AS_USER_SOURCE, the one copy): the repository's root API
+# image (.deploy/docker/images/Dockerfile) and the CLI's project and deploy templates
+# install it at AS_USER.
 BROWSER_USER = "chromium"
 AS_USER = "/usr/local/bin/slides-chromium"
 AS_USER_SOURCE = Path(__file__).resolve().with_name("slides-chromium")
@@ -212,7 +213,7 @@ def _process_user() -> str:
 
 def browser_user() -> str | None:
     """The user Chromium runs as instead of the process: ``BROWSER_USER`` when the
-    process is root and that user exists (the Nexus API's image), else None."""
+    process is root and that user exists (a root Nexus API image), else None."""
     if _euid() == 0 and _user_exists(BROWSER_USER):
         return BROWSER_USER
     return None
@@ -232,7 +233,7 @@ def sandboxed(env: Mapping[str, str] | None = None) -> bool:
 NO_AS_USER = (
     "Chromium would run as the user {user} (this process is root, where it cannot"
     " sandbox), but {script} is missing or not executable: it is never started as"
-    " root instead. Build the image from docker/images/Dockerfile or a project's"
+    " root instead. Build the image from .deploy/docker/images/Dockerfile or a project's"
     " Dockerfile made by `abi new project` or `abi deploy local`, which install it."
 )
 
@@ -268,7 +269,7 @@ NO_SANDBOX = (
 AS_USER_FAILED = (
     "Chromium did not start as the user {user} ({reason}). It is never started as"
     " root instead: check that the image has the user and its slides-chromium"
-    " (docker/images/Dockerfile, or the project's Dockerfile from the abi CLI)."
+    " (.deploy/docker/images/Dockerfile, or the project's Dockerfile from the abi CLI)."
 )
 # Logged at every launch without the sandbox because user namespaces are refused, as
 # root through slides-chromium or as a non-root API's own user.

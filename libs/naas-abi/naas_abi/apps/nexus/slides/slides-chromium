@@ -3,8 +3,9 @@
 # "chromium", in its sandbox (#2201, docs/adr/20261223_nexus_slides_render_check.md, D3).
 #
 # Shipped with naas-abi (naas_abi/apps/nexus/slides/slides-chromium), the one copy:
-# the repository's image and the CLI's project and deploy templates install it at
-# /usr/local/bin/slides-chromium (browser.AS_USER).
+# the repository's root API image (.deploy/docker/images/Dockerfile) and the CLI's
+# project and deploy templates install it at /usr/local/bin/slides-chromium
+# (browser.AS_USER).
 #
 # The Nexus API runs as root, where Chromium cannot sandbox. Playwright starts this
 # script in the browser's place (naas_abi.apps.nexus.slides.browser.launch_options),

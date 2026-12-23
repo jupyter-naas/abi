@@ -192,6 +192,16 @@ slides_writes_completed: ContextVar[list[str] | None] = ContextVar(
 slides_reads: ContextVar[list[int | str] | None] = ContextVar(
     "slides_reads", default=None
 )
+# Deprecated: the read budget of Slides v1, replaced by ``slides_reads`` (#2201).
+# Nothing in this release reads them. They stay, with their old types, because a
+# naas-abi from before Slides v2 imports them and only requires
+# ``naas-abi-core>=3.0.0``: without them it fails to import on this core. That
+# naas-abi keeps its own budget with them. Drop them in naas-abi-core's next
+# major release.
+slides_list_calls: ContextVar[int] = ContextVar("slides_list_calls", default=0)
+slides_section_read_indexes: ContextVar[list[int] | None] = ContextVar(
+    "slides_section_read_indexes", default=None
+)
 
 # LangGraph counts every node visit (IntentAgent setup plus call_model +
 # call_tools per hop). Default LangGraph is 25. 80 was too low for an 8-32

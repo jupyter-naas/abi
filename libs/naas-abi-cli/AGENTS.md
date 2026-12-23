@@ -469,8 +469,11 @@ Consequences:
 Every Slides create and save goes through the render check, a headless Chromium
 (`naas_abi/apps/nexus/slides/`, `docs/adr/20261223_nexus_slides_render_check.md`). It is
 blocking: without a Chromium, the API answers 503. Only the repository's
-`docker/images/Dockerfile` installed one, so a project made with `abi new project`, or
-deployed with the CLI's templates, could not use Slides (#2201).
+`docker/images/Dockerfile`, which nothing built, installed one, so a project made with
+`abi new project`, or deployed with the CLI's templates, could not use Slides (#2201).
+The repository's own API images (`.deploy/docker/images/Dockerfile`,
+`docker/images/Dockerfile.linux.x86_64`) now use these templates' lines
+(`tests/unit/test_slides_chromium_image.py`).
 
 Decision:
 
@@ -482,9 +485,12 @@ Decision:
   synced, reads the version from `uv.lock`; `Dockerfile.linux.x86_64` runs the venv's.
 - Where the API runs as root (the first two), the image also creates the system user
   `chromium` and installs `slides-chromium` at `/usr/local/bin/slides-chromium`, as the
-  repository's image does: the browser never runs as root. The script has one copy, in
-  the naas-abi package (`naas_abi/apps/nexus/slides/slides-chromium`): the project image
-  takes it from its venv, and `abi deploy local` copies the CLI's naas-abi one into
+  repository's root API image does: the browser never runs as root. The headless shell
+  is found as `chrome-headless-shell` or `headless_shell` (Playwright's name before its
+  Chrome for Testing builds, 1.49 for one, which a project's lock may pin: naas-abi
+  allows `playwright>=1.49`), and the build stops with a message when there is not
+  exactly one. The script has one copy, in the naas-abi package
+  (`naas_abi/apps/nexus/slides/slides-chromium`): the project image takes it from its venv, and `abi deploy local` copies the CLI's naas-abi one into
   `.deploy/docker/images/` (`slides_chromium.install_script`).
 - `abi dev up`, when it starts the api on a machine with no Chrome or Chromium
   (`SLIDES_CHROMIUM` or one on `PATH`) and no headless shell for the project's
@@ -507,5 +513,5 @@ Consequences:
   `Dockerfile.linux.x86_64`, whose API is not root. Saves never fail for it; a container
   that allows user namespaces gets the sandbox (the seccomp follow-up, #2281).
 - Tests: `slides_chromium_test.py` (the templates against the repository image's rules,
-  the copy, `abi dev up`), `dev_test.py`; the CLI's tests stub the install
+  the shell lookup under either name, the copy, `abi dev up`), `dev_test.py`; the CLI's tests stub the install
   (`naas_abi_cli/cli/conftest.py`).

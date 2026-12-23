@@ -30,8 +30,11 @@ RUN uv run --no-dev playwright install --with-deps --only-shell chromium \
 # not, and it then runs as chromium without its sandbox, logged.
 RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin chromium \
-    && shell="$(find /ms-playwright -type f -name chrome-headless-shell -perm -u+x)" \
-    && test "$(echo "$shell" | wc -l)" = 1 && test -x "$shell" \
+    && shell="$(find /ms-playwright -type f \( -name chrome-headless-shell -o -name headless_shell \) -perm -u+x)" \
+    && if [ -z "$shell" ] || [ "$(echo "$shell" | wc -l)" != 1 ]; then \
+        echo "expected one headless shell (chrome-headless-shell or headless_shell) in /ms-playwright, found: ${shell:-none}" >&2; \
+        exit 1; \
+    fi \
     && ln -s "$shell" /usr/local/bin/chrome-headless-shell \
     && naas_abi="$(uv run --no-dev python -c 'import importlib.util; print(importlib.util.find_spec("naas_abi").submodule_search_locations[0])')" \
     && install -m 0755 "$naas_abi/apps/nexus/slides/slides-chromium" /usr/local/bin/slides-chromium

@@ -60,8 +60,8 @@ dependencies = [
     "pyshacl>=0.30,<1",
     # Drives the headless Chromium the Slides render check measures every save in
     # (level 3, docs/adr/20261223_nexus_slides_render_check.md), and the capacity
-    # measurement. The browser itself is the image's (docker/images/Dockerfile) or
-    # `playwright install chromium`.
+    # measurement. The browser itself is the API image's (.deploy/docker/images/Dockerfile,
+    # docker/images/Dockerfile.linux.x86_64) or `playwright install chromium`.
     "playwright>=1.49,<2",
     # Writes a Slides deck's native PPTX: the master, its layouts and placeholders, the
     # slides filled by idx (docs/adr/20261223_nexus_slides_exports.md).

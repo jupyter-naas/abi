@@ -1,6 +1,7 @@
-# Images built from the repository root (docker/images/, Dockerfile.mcp, the
-# demo apps) never receive secrets or local state: settings reach a container
-# as environment variables or through a secret adapter, not as files.
+# Images built from the repository root (.deploy/docker/images/, docker/images/,
+# Dockerfile.mcp, the demo apps) never receive secrets or local state: settings
+# reach a container as environment variables or through a secret adapter, not as
+# files.
 # `.git` stays: the release image reads its version from the tags.
 .env
 .env.*
