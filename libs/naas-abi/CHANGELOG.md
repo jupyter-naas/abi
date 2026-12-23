@@ -121,6 +121,22 @@
 
 <!-- version list -->
 
+## v8.27.1 (2026-12-23)
+
+### Bug Fixes
+
+- **iam**: Reserve the nexus bus topic root
+  ([`68a5f55`](https://github.com/jupyter-naas/abi/commit/68a5f5592f50ebb12dc5bbfd3ca67577142fa13a))
+
+- **nexus**: List the Home widgets table in Platform settings › Nexus tables
+  ([`a5ba793`](https://github.com/jupyter-naas/abi/commit/a5ba793631c7c84c271e8ac2186e11a0b274ef37))
+
+### Testing
+
+- **iam**: Only the API processes reach the Nexus coordination on NATS
+  ([`8d7c021`](https://github.com/jupyter-naas/abi/commit/8d7c0217fad92817ce0bd3854eed354739a385bd))
+
+
 ## v8.27.0 (2026-12-23)
 
 ### Features
