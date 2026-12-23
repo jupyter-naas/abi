@@ -27,6 +27,8 @@ export type ResourceEntry = {
   available: boolean;
   owned?: boolean;
   read_only?: boolean;
+  /** Ontologies: the platform ontology, every workspace's (#2234): always on, never switched. */
+  platform?: boolean;
 };
 
 export type ResourceAccess = 'enabled' | 'disabled' | 'edit' | 'read' | 'none';
@@ -47,7 +49,7 @@ export type ResourceRow = ResourceEntry & {
 /** Each catalog entry under the current (unsaved) draft. */
 export function resourceRows(kind: ResourceKind, catalog: readonly ResourceEntry[], draft: ResourcePolicy): ResourceRow[] {
   return catalog.map((item) => {
-    const enabled = (kind === 'ontologies' && !!draft.every) || !!draft.enabled?.includes(item.id);
+    const enabled = (kind === 'ontologies' && (!!item.platform || !!draft.every)) || !!draft.enabled?.includes(item.id);
     const ownedIncluded = !!draft.include_owned && !!item.owned;
     const organizationShared = !!draft.organization?.includes(item.id);
     const editable =

@@ -51,6 +51,12 @@ describe('what the draft gives each resource', () => {
     expect(withOntologies(every, ['gone'], true)).toEqual({ every: true, enabled: ['people', 'gone'] });
   });
 
+  it('ontologies: the platform ontology is enabled whatever the draft says (#2234)', () => {
+    const platform = entry({ id: 'naas_abi:platformontology.ttl', name: 'Platform Ontology', platform: true });
+    const [row] = resourceRows('ontologies', [platform], { enabled: [] });
+    expect([row!.enabled, row!.access]).toEqual([true, 'enabled']);
+  });
+
   it('graphs: edit, read or none; a read-only graph is never editable; owned graphs when included', () => {
     const rows = resourceRows('graphs', [people, schema, mine, gone], {
       read: ['gone', 'schema'],

@@ -71,3 +71,24 @@ requests that held theirs.
 - **The idle-in-transaction timeout is off by default.** A deployment that turns it on also turns a
   forgotten long transaction into an error. Enable it once the deployment's long write paths are known
   to commit before they wait. 60 s is a reasonable value.
+
+## Update: reads in autocommit, pings outside a transaction (#1840)
+
+The release still left the pool "idle in transaction" under load: 18 to 31 connections against 3 to 8
+active at 150 users (#1797). Each released read was `BEGIN`, the statement and `COMMIT`, each a round
+trip, plus the pre-ping of its checkout, which asyncpg runs as `BEGIN`, `;`, `ROLLBACK`. Between two of
+them the connection is idle in a transaction, for as long as the event loop takes to come back to the
+request. With many requests on one loop those gaps added up to most of the pool, and the PostgreSQL
+variant of the #1785 test failed most runs (3 of 5): its probes saw the second read of another
+request between two of its round trips. No request held a transaction across its own wait.
+
+- **A read that would begin the transaction runs in autocommit.** When the session has no transaction,
+  nothing to flush and nothing to keep, a plain read begins it on a connection in autocommit, and the
+  read ends it, also when it fails. PostgreSQL runs the statement as a transaction of its own, so none
+  is held for the read. A read inside a transaction already begun (a write, `begin()`, `FOR UPDATE`...)
+  runs in it, as before, and a later write begins a transaction of its own.
+- **Pooled connections rest in autocommit** (`ping_outside_a_transaction`, asyncpg only): the pre-ping
+  is then a lone `;`, and the connection is back to its isolation level once checked out.
+- A local load of 150 concurrent requests (read, 10 to 50 ms wait, read) on a pool of 10 + 20 with
+  pre-ping went from about 18 connections idle in transaction and 0.3 active, on average over three
+  runs, to none idle in transaction and 1.1 active.

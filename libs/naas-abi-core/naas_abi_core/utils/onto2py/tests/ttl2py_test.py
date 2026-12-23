@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 import rdflib
 import requests
-from naas_abi_core.utils.onto2py.onto2py import onto2py
+from naas_abi_core.utils.onto2py.onto2py import is_stale, onto2py
 from pydantic import ValidationError
 
 # Generated modules go to a temp dir, never the directory pytest runs from.
@@ -396,6 +396,39 @@ ex:Widget rdf:type owl:Class ;
     )
     third = onto2py(str(ttl))
     assert "class Gadget" in third
+
+
+def test_is_stale_tells_a_generated_py_from_its_ttl(tmp_path, monkeypatch):
+    """``--check`` (``is_stale``): a .py generated from the TTL as it is now is up
+    to date, even reformatted; a missing one, or one the TTL moved past, is stale."""
+    # About the source hash, not the BFO checks: a bare class is enough.
+    monkeypatch.setenv("ABI_SKIP_ONTOLOGY_CHECK", "1")
+    ttl = tmp_path / "schema.ttl"
+    ttl.write_text(
+        """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Widget a owl:Class ; rdfs:label "Widget" .
+""",
+        encoding="utf-8",
+    )
+    assert is_stale(str(ttl))
+
+    onto2py(str(ttl))
+    assert not is_stale(str(ttl))
+
+    py_file = ttl.with_suffix(".py")
+    py_file.write_text(py_file.read_text(encoding="utf-8") + "\n# reformatted\n")
+    assert not is_stale(str(ttl))
+
+    ttl.write_text(
+        ttl.read_text(encoding="utf-8")
+        + 'ex:Gadget a owl:Class ; rdfs:label "Gadget" .\n',
+        encoding="utf-8",
+    )
+    assert is_stale(str(ttl))
+    assert "class Widget" in py_file.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

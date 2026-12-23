@@ -121,6 +121,68 @@
 
 <!-- version list -->
 
+## v8.29.0 (2026-12-23)
+
+### Bug Fixes
+
+- **ontology**: Resolve only what the platform ontology imports outside a workspace's catalog
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`ae0683f`](https://github.com/jupyter-naas/abi/commit/ae0683f9d0b4f5b2225ca7721f0bd39cdc84ed49))
+
+- **ontology**: The platform ontology downloads whole, and its graph follows its files
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`4bc6263`](https://github.com/jupyter-naas/abi/commit/4bc62633fe472c110457182e87adf0af2bb51ba6))
+
+### Documentation
+
+- **ontology**: The platform ontology's card holds all of ABI
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`5542bfe`](https://github.com/jupyter-naas/abi/commit/5542bfed33b41befcb74f66c17881000384afd2c))
+
+### Features
+
+- **ontology**: One platform ontology of ABI, generated from code, read in every workspace
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`1f68d33`](https://github.com/jupyter-naas/abi/commit/1f68d3327d8a1cfaefd9a655563319b78973ad81))
+
+- **ontology**: The platform ontology's card holds all of ABI
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`db5dc06`](https://github.com/jupyter-naas/abi/commit/db5dc0618b1d24430adb9e521cbe9711585bd16c))
+
+### Refactoring
+
+- **ontology**: One choke point for the platform ontology, one shared graph
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`e1647ca`](https://github.com/jupyter-naas/abi/commit/e1647ca3c035691ac8991e2a415361b10f9fce16))
+
+- **ontology**: The generated part is the IAM ontology, read through the platform ontology
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`c5f8570`](https://github.com/jupyter-naas/abi/commit/c5f85706955410b48f0f9f26947d428e3eef8176))
+
+- **ontology**: The platform ontology is one shared, read-only bundle
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`f4786ae`](https://github.com/jupyter-naas/abi/commit/f4786ae743feb2e436f619a6420607b0f1264eec))
+
+
+## v8.28.1 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: No client router navigation on Graph and Ontology arrival
+  ([`f41330a`](https://github.com/jupyter-naas/abi/commit/f41330a550ea975ba6da7e62ef40b31ddced68a4))
+
+- **nexus**: Released reads and pre-pings hold no transaction on PostgreSQL
+  ([`05515b2`](https://github.com/jupyter-naas/abi/commit/05515b2a8435870e35a142bade912837391a6543))
+
+### Refactoring
+
+- **nexus**: One rule for a transaction with nothing to keep; a failed read expires nothing
+  ([`2fee32f`](https://github.com/jupyter-naas/abi/commit/2fee32f802bfc23f7485d7baf394369e3dae2fcf))
+
+- **nexus**: Simplify the /graph redirect and the Ontology URL write
+  ([`de098db`](https://github.com/jupyter-naas/abi/commit/de098db56f4cd53c1de03815a90441b16931f8dd))
+
+
 ## v8.28.0 (2026-12-23)
 
 ### Bug Fixes

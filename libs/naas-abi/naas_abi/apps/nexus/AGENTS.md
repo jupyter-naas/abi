@@ -77,6 +77,7 @@ Per workspace policy: every abstract method on a port must be implemented in ada
 
 **Database sessions never wait while holding a connection (#1785).**
 - `AsyncSessionLocal` (and `get_db`, which uses it) makes `ReleasingAsyncSession`s (`core/released_session.py`). A transaction that has only read is committed right after the read, which gives its connection back to the pool before the route awaits IAM, the engine, NATS or anything else.
+- A read that would begin the transaction runs in autocommit, so PostgreSQL holds no transaction for it at all, and the pooled connections rest in autocommit, so the pre-ping of each checkout begins none either (`ping_outside_a_transaction`, #1840). Under load the round trips of `BEGIN` / `COMMIT` around each read and of asyncpg's `BEGIN` / `;` / `ROLLBACK` ping otherwise left most of the pool "idle in transaction".
 - A transaction that wrote, a `FOR UPDATE`, an explicit `begin()`, a savepoint, `connection()`, `run_sync` or a stream keeps its connection until it commits or rolls back.
 - Two rules follow:
   - Don't hold a write transaction open across an await on another service: commit first.
@@ -1052,6 +1053,10 @@ Decisions:
 - Tests: `ontology_remote_test.py` (fake schema graph, listing, stats, export, traversal, cache bounds).
 
 A workspace's own ontologies (made, or imported from a file) are maintained from the Ontology pages: import, term changes and deletions, rename and delete. Routes, IAM and the rules of a change: `apps/api/app/services/ontology/AGENTS.md`; decisions: ADR `20261222_ontology_import_and_maintenance` (an import saved whole at the IRI it declares, blank nodes skolemized, a change that touches only what it names).
+
+### The platform ontology (#2234)
+
+Every workspace reads `abi:PlatformOntology` (`naas_abi/ontologies/modules/PlatformOntology.ttl`), whatever its offer: `OntologyService.list_ontology_files` adds `PLATFORM_ONTOLOGY_REF` (`core/workspace_catalog_seed.py`, `with_platform_ontology`) to every scope, so the routes, the IAM lister and the ontology agent's tools all see it; no offer holds it (`set_ontologies` drops it). Its catalog entry says `platform` (`ontology_entries`): Settings › Ontologies, the offer editors and Features › Ontologies show it on and read only, with a note. It is a module's file, so read only (`/entity`, `/relationship`: 409). Its card holds all of ABI: `_load_ontology_graph` reads it as the graph of every platform file it imports (no BFO, no CCO), so its counts, dictionary and graph are the whole platform's (655 classes). It lists alone: its imports (event types, action types, the Nexus platform model) resolve outside the catalog (`load_catalog_import_graph(extra=service._platform_imports())`), as one graph shared by every workspace. Its generated part, `IAMOntology.ttl` (what IAM decides: services, features, built-in roles), comes from `services/iam/iam_ontology.py` (`--check`) and is never listed on its own (`list_ontology_files_live` skips it). Decision: [docs/adr/20261223_platform_ontology.md](../../../../../docs/adr/20261223_platform_ontology.md).
 
 ## Mobile list-detail pattern
 

@@ -53,6 +53,10 @@ module's ontology, or one given to the workspace to read, answers 409 (`_editabl
 - **Headers**: an ontology made in Nexus (`source_file` None) has its `dcterms:modified` updated by each change; an
   imported one's header is never touched but by a rename.
 
+## The platform ontology (#2234)
+
+Every workspace reads `abi:PlatformOntology`, read only, whatever its offer. `list_ontology_files` adds it to every scope (`with_platform_ontology`), `_load_ontology_graph` reads it as the whole platform (its import closure, `_platform_imports`), and `load_catalog_import_graph(extra=...)` resolves its imports outside the catalog as one shared graph. Details: [Nexus AGENTS.md](../../../../../AGENTS.md), "The platform ontology"; decision: [20261223_platform_ontology.md](../../../../../../../../../../docs/adr/20261223_platform_ontology.md).
+
 ## Tests
 
 ```bash

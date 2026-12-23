@@ -12,13 +12,16 @@ and the drive's storage."""
 
 from __future__ import annotations
 
+import shutil
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
+from naas_abi import PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
+from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import runtime as offers_runtime
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
@@ -607,6 +610,49 @@ async def test_the_list_says_the_source_and_what_the_caller_may_edit(world, app)
         if workspace == "ws-1":
             assert by_path[world.module]["source"] == "module"
             assert by_path[world.module]["editable"] is False
+
+
+@pytest.mark.asyncio
+async def test_every_workspace_reads_the_platform_ontology_read_only(world, app, tmp_path):
+    """The platform ontology (#2234) is read in every workspace, whatever its offer
+    (ws-2 and ws-9 offer no ontology): the service lists it beside any scope, as a
+    module's file, never editable, and
+    ``/entity`` and ``/relationship`` answer 409 on it, as for any module ontology."""
+    platform = tmp_path / "naas_abi" / "ontologies" / "modules" / PLATFORM_ONTOLOGY_FILE.name
+    platform.parent.mkdir(parents=True)
+    shutil.copy(PLATFORM_ONTOLOGY_FILE, platform)
+    world.service._get_abi_module().ontologies.append(str(platform))
+    assert world.offer("ws-2").ontologies == frozenset()
+    for user, workspace in (("member", "ws-1"), ("member2", "ws-2"), ("other", "ws-9")):
+        refs = await world.refs(user, workspace)
+        assert PLATFORM_ONTOLOGY_REF not in refs, user  # no offer names it
+        listed = await world.service.list_ontology_files(catalog_refs=refs)
+        assert str(platform) in {item.path for item in listed}, user
+    async with client(app, "member2") as http_client:
+        found = (await http_client.get(_url("/ontologies", "ws-2"))).json()["items"]
+        (item,) = [i for i in found if i["path"] == str(platform)]
+        assert (item["source"], item["editable"]) == ("module", False)
+        entity = await http_client.post(
+            _url("/entity", "ws-2"), json={"name": "Deal", "ontology": str(platform)}
+        )
+        relation = await http_client.post(
+            _url("/relationship", "ws-2"), json={"name": "has deal", "ontology": str(platform)}
+        )
+    assert (entity.status_code, relation.status_code) == (409, 409)
+    assert "read-only" in entity.json()["detail"]
+    # Nor any other change: its terms, its header, the ontology itself (#2199's routes).
+    term = "http://ontology.naas.ai/abi/Service"
+    on = {"ontology": str(platform)}
+    async with client(app, "admin2") as http_client:
+        changes = [
+            await http_client.patch(
+                _url("/terms", "ws-2"), json={**on, "iri": term, "label": "Changed"}
+            ),
+            await http_client.delete(_url("/terms", "ws-2", **on, iri=term)),
+            await http_client.patch(_url("/ontologies", "ws-2", **on), json={"label": "Mine"}),
+            await http_client.delete(_url("/ontologies", "ws-2", **on)),
+        ]
+    assert [r.status_code for r in changes] == [409, 409, 409, 409], [r.text for r in changes]
 
 
 @pytest.mark.asyncio

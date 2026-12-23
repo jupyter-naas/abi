@@ -1,5 +1,7 @@
 import { redirect } from 'next/navigation';
+import { graphHomePath } from './redirect';
 
+/** Fallback: src/middleware.ts redirects `/graph` first (#2231). */
 export default async function GraphPage({
   params,
   searchParams,
@@ -8,14 +10,5 @@ export default async function GraphPage({
   searchParams?: Promise<{ view?: string }>;
 }) {
   const { workspaceId } = await params;
-  const base = `/workspace/${workspaceId}/graph`;
-  const view = (await searchParams)?.view;
-
-  if (view === 'create-graph') {
-    redirect(`${base}/create-graph`);
-  }
-  if (view === 'create-individual') {
-    redirect(`${base}/create-individual`);
-  }
-  redirect(`${base}/explorer`);
+  redirect(graphHomePath(`/workspace/${workspaceId}/graph`, (await searchParams)?.view));
 }

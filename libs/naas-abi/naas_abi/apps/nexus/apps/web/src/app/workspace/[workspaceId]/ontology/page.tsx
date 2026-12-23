@@ -47,6 +47,7 @@ import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { termTabs, termViews, kindForView, termRoute, viewRoute, ontologyBrowser, normalizeOntologyRoute, lastOntologyRoute } from '@/lib/ontology-navigation';
+import { routerNavigationPending } from '@/lib/router-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
 import { buildHoverTitle } from '@/components/graph/vis-network';
@@ -133,14 +134,14 @@ export default function OntologyPage() {
       : null,
   );
   // A bare /ontology reopens this tab's last Ontology route; the shell remembers each one.
+  // Written in place, not with `router.replace`, which at times crashed Next's Router on arrival
+  // (#2231); never while a navigation is in flight (lib/router-navigation.ts).
   useEffect(() => {
     const next = query ? normalizeOntologyRoute(query) : lastOntologyRoute(routeWorkspaceId);
-    if (view !== requestedView) {
-      router.replace(`?${viewRoute(next.toString(), view)}`, { scroll: false });
-    } else if (next.toString() !== query) {
-      router.replace(`?${next}`, { scroll: false });
-    }
-  }, [query, requestedView, routeWorkspaceId, router, view]);
+    const route = (view !== requestedView ? viewRoute(next.toString(), view) : next).toString();
+    if (route === query || routerNavigationPending()) return;
+    window.history.replaceState(null, '', `?${route}`);
+  }, [query, requestedView, routeWorkspaceId, view]);
   const terms = useMemo(() => dictionary.workspaceId === workspaceId
     ? dictionary.terms.filter(term => !selectedOntologyPath || term.sources?.some(source => source.path === selectedOntologyPath))
     : [], [dictionary.workspaceId, dictionary.terms, workspaceId, selectedOntologyPath]);
