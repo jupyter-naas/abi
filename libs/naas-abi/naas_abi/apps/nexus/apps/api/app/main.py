@@ -831,6 +831,11 @@ async def _startup(app: FastAPI) -> None:
 
     start_render_pool()
 
+    # The agent's export_deck on the export service (#2208), on this process's loop.
+    from naas_abi.apps.nexus.apps.api.app.services.slides.agent import register_deck_exporter
+
+    register_deck_exporter(app)
+
 
 def _check_relying_apps() -> None:
     """The registered relying apps against the engine's identity providers
@@ -1083,6 +1088,10 @@ async def _shutdown(app: FastAPI) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import stop_render_pool
 
     stop_render_pool()
+
+    from naas_abi.apps.nexus.slides.export_port import set_deck_exporter
+
+    set_deck_exporter(None)
 
     from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
 
