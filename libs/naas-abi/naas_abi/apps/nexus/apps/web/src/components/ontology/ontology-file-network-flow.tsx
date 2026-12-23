@@ -23,6 +23,7 @@ import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
 import { bfoZoneLayout, zoneParents, type Zone, type ZoneLayout } from '@/components/graph/bfo-zone-layout';
 import { bucketKey, edgeSides } from '@/components/graph/bfo-edge-rules';
 import { routeEdges } from '@/components/graph/orthogonal-grid-route';
+import { useFlowCorners } from '@/components/graph/explorer/flow-corners';
 import { routeLabel, type Box, type Point } from '@/components/graph/orthogonal-route';
 
 const NODE_W = 168;
@@ -149,6 +150,7 @@ export function OntologyFileNetworkFlow({
 }) {
   const t = useTranslations('shell.sidebar.ontology.entry.termNetwork');
   const text = useText();
+  const corners = useFlowCorners();
   const nodeH = graphNodes.some((node) => typeof node.properties?.detail === 'string' && node.properties.detail) ? NODE_H_DETAIL : NODE_H;
   const placed = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
@@ -320,7 +322,7 @@ export function OntologyFileNetworkFlow({
   }, [focusOnSelect, ready]);
 
   return (
-    <div ref={canvas} className="ontology-file-flow" aria-label={t('flowLabel')}>
+    <div ref={canvas} className="ontology-file-flow" dir="ltr" aria-label={t('flowLabel')}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -343,8 +345,9 @@ export function OntologyFileNetworkFlow({
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} position={corners.controls} />
         <MiniMap
+          position={corners.minimap}
           pannable
           zoomable
           ariaLabel="Network minimap"

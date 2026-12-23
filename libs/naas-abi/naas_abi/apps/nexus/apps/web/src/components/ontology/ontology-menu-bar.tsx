@@ -119,7 +119,7 @@ export function OntologyMenuBar() {
     label={t('label')}
     title={tc('ontology')}
     className="flex-wrap"
-    trailing={refreshError && <span role="alert" className="ml-2 text-xs text-destructive">{refreshError}</span>}
+    trailing={refreshError && <span role="alert" className="ms-2 text-xs text-destructive">{refreshError}</span>}
   >
     <Menu label={tc('file')} items={fileItems} />
     <Menu label={t('view')} items={viewMenu} />

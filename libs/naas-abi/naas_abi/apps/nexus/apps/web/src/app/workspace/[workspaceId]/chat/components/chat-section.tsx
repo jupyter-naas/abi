@@ -21,6 +21,7 @@ import { AgentAvatar } from '@/components/chat/agent-selector';
 import { useFeature } from '@/hooks/use-feature';
 import { useConfirm } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
+import { Ltr } from '@/components/ui/ltr';
 import { useStartNewChat } from '../lib/use-start-new-chat';
 import { ConversationItem } from './conversation-item';
 import { ProjectGroup } from './project-group';
@@ -355,7 +356,7 @@ export function ChatSection({ collapsed, detailOnly }: { collapsed: boolean; det
                   <Zap size={iconSize} className="chat-list-row-icon" />
                   <span className="chat-list-row-title">
                     {skill.name}
-                    <span className="chat-list-row-skill-slug">/{skill.slug}</span>
+                    <span className="chat-list-row-skill-slug"><Ltr>/{skill.slug}</Ltr></span>
                   </span>
                   <div
                     className="chat-list-row-menu-trigger touch-target"

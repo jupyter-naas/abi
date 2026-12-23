@@ -90,7 +90,7 @@ export function OfficeIndexCard({
           }
           onOpen();
         }}
-        className="flex cursor-pointer flex-col text-left no-underline focus:outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent/40"
+        className="flex cursor-pointer flex-col text-start no-underline focus:outline-none focus-visible:ring-2 focus-visible:ring-workspace-accent/40"
       >
         <OfficeCoverThumb
           kind={kind}
@@ -191,7 +191,7 @@ export function OfficeTemplateCards({
             data-template-id={card.id}
             disabled={creating}
             onClick={() => onSelect(card.id)}
-            className="min-w-0 text-left disabled:cursor-default disabled:opacity-50"
+            className="min-w-0 text-start disabled:cursor-default disabled:opacity-50"
           >
             <div
               className={`relative ${kind.aspectClass} w-full overflow-hidden rounded-sm border border-border bg-background shadow-sm transition-shadow hover:border-workspace-accent/60 hover:shadow-md`}

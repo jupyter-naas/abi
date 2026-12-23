@@ -58,7 +58,8 @@ export function RunsFrameBar({
         onChange={onKind}
         items={TYPE_FILTERS.map((f) => ({ id: f.value, label: text(f.label) }))}
       />
-      <span className="orch-frame-controls">
+      {/* The frame moves along the timeline: its controls read left to right like it. */}
+      <span className="orch-frame-controls" dir="ltr">
         <Tabs
           variant="segmented"
           label={t('window')}
@@ -66,8 +67,6 @@ export function RunsFrameBar({
           onChange={onWindow}
           items={GANTT_WINDOWS.map((w) => ({ id: w.value, label: t('hours', { hours: w.value }) }))}
         />
-        {/* Back and forward move along the timeline, which keeps time left to right (#2241, D4). */}
-        <span className="orch-frame-step" dir="ltr">
         <Hint label={t('back')}>
           <Button variant="secondary" size="icon" aria-label={t('back')} onClick={() => onOffset(offset + 1)}>
             <ChevronLeft size={15} aria-hidden="true" />
@@ -87,7 +86,6 @@ export function RunsFrameBar({
             <ChevronRight size={15} aria-hidden="true" />
           </Button>
         </Hint>
-        </span>
       </span>
     </div>
   );
@@ -128,11 +126,12 @@ export function JobsGantt({
       <div className="orch-gantt-grid">
         <div className={`orch-gantt-axis${days ? ' orch-gantt-axis-days' : ''}`}>
           <span className="orch-gantt-label orch-gantt-col-title">{t('gantt.runs')}</span>
+          {/* Time reads left to right in every language (#2241, D4); the names column mirrors. */}
           <span className="orch-gantt-scale" dir="ltr" aria-hidden="true">
             {days && (
               <span className="orch-gantt-days">
                 {days.map((day) => (
-                  <span key={day.at} className="orch-gantt-day" style={{ insetInlineStart: `${day.left}%`, width: `${day.width}%` }}>
+                  <span key={day.at} className="orch-gantt-day" style={{ left: `${day.left}%`, width: `${day.width}%` }}>
                     {day.width > 6 ? day.label : ''}
                   </span>
                 ))}
@@ -143,12 +142,12 @@ export function JobsGantt({
             {axis.marks
               .filter((mark) => !nowShown || Math.abs(mark.left - axis.now) >= 4)
               .map((mark) => (
-                <span key={mark.at} className="orch-gantt-mark" style={{ insetInlineStart: `${mark.left}%` }}>
+                <span key={mark.at} className="orch-gantt-mark" style={{ left: `${mark.left}%` }}>
                   {markLabel(mark.at, hours, tz)}
                 </span>
               ))}
             {nowShown && (
-              <span className="orch-gantt-mark orch-gantt-mark-now" style={{ insetInlineStart: `${axis.now}%` }}>
+              <span className="orch-gantt-mark orch-gantt-mark-now" style={{ left: `${axis.now}%` }}>
                 {t('gantt.nowMark')}
               </span>
             )}
@@ -167,9 +166,9 @@ export function JobsGantt({
             </button>
             <span className="orch-gantt-track" dir="ltr">
               {axis.marks.map((mark) => (
-                <span key={mark.at} className="orch-gantt-rule" style={{ insetInlineStart: `${mark.left}%` }} aria-hidden="true" />
+                <span key={mark.at} className="orch-gantt-rule" style={{ left: `${mark.left}%` }} aria-hidden="true" />
               ))}
-              {nowShown && <span className="orch-gantt-now" style={{ insetInlineStart: `${axis.now}%` }} aria-hidden="true" />}
+              {nowShown && <span className="orch-gantt-now" style={{ left: `${axis.now}%` }} aria-hidden="true" />}
               {bars.map(({ run, left, width }) => (
                 <Hint
                   key={run.key}
@@ -178,7 +177,7 @@ export function JobsGantt({
                   <button
                     type="button"
                     className={`orch-gantt-bar jobs-strip-${run.status.toLowerCase()}`}
-                    style={{ insetInlineStart: `${left}%`, width: `${width}%` }}
+                    style={{ left: `${left}%`, width: `${width}%` }}
                     aria-label={t('runLabel', { status: text(statusLabel(run.status)), id: run.run_id })}
                     data-gantt-run={run.key}
                     onClick={() => onOpenRun(run)}
@@ -187,7 +186,7 @@ export function JobsGantt({
               ))}
               {next !== null && (
                 <Hint label={t('gantt.nextTick', { at: absoluteTime(job.next_at, tz) })}>
-                  <span className="orch-gantt-tick" style={{ insetInlineStart: `${next}%` }} data-gantt-next={job.key} />
+                  <span className="orch-gantt-tick" style={{ left: `${next}%` }} data-gantt-next={job.key} />
                 </Hint>
               )}
             </span>

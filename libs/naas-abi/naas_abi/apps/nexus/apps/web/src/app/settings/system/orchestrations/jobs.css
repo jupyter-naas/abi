@@ -1232,12 +1232,6 @@ button.jobs-strip-cell:hover {
   gap: 6px;
 }
 
-.orch-frame-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 /* The timeline as a grid: a rule above and below each orchestration's row, and one at each edge
    of each time slot (the marks, and the frame's two ends). */
 .orch-gantt-row {
@@ -1531,7 +1525,7 @@ button.jobs-strip-cell:hover {
     inset: 0;
     width: 100%;
     max-width: none;
-    border-inline-start: none;
+    border-inline: none;
     box-shadow: none;
   }
 

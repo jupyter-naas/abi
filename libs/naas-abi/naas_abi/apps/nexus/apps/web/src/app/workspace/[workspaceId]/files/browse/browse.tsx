@@ -2050,7 +2050,7 @@ function FilesBrowser() {
                       <pre className="files-browse-preview-code">{textViewerContent}</pre>
                     )}
                     {!textViewerLoading && !textViewerError && !textViewerIsHtml && textViewerMode === 'markdown' && (
-                      <div className="files-browse-preview-markdown">
+                      <div className="files-browse-preview-markdown" dir="auto">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {textViewerContent}
                         </ReactMarkdown>
