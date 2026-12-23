@@ -500,13 +500,12 @@ Consequences:
   two Chromium steps of `naas_abi_cli/cli/new/templates/project/Dockerfile` into the
   project's own `Dockerfile`. Until then, Slides answers 503.
 - The images grow by the headless shell and its libraries (about 440 MB, measured on
-  the local image). Rebuild the
-  local image when the lock moves playwright: its shell must be the build the venv's
-  playwright drives.
-- Under Docker's default seccomp profile the browser runs as `chromium` without its
-  sandbox (logged at each launch). `Dockerfile.linux.x86_64` runs the API as `abi`, not
-  root: there the browser has no user to drop to and refuses to launch without its
-  sandbox, so its container must allow user namespaces.
+  the local image). Rebuild the local image when the lock moves playwright: its shell
+  must be the build the venv's playwright drives.
+- Under Docker's default seccomp profile the browser runs without its sandbox, sealed,
+  logged at each launch: as `chromium` in the root images, as `abi` in
+  `Dockerfile.linux.x86_64`, whose API is not root. Saves never fail for it; a container
+  that allows user namespaces gets the sandbox (the seccomp follow-up, #2281).
 - Tests: `slides_chromium_test.py` (the templates against the repository image's rules,
   the copy, `abi dev up`), `dev_test.py`; the CLI's tests stub the install
   (`naas_abi_cli/cli/conftest.py`).
