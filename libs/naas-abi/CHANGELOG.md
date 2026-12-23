@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.24.0 (2026-12-23)
+
+### Features
+
+- **nexus**: Filter and sort the texts from the columns of the table
+  ([#2193](https://github.com/jupyter-naas/abi/pull/2193),
+  [`3f04931`](https://github.com/jupyter-naas/abi/commit/3f0493189e73d245821e2c14f7b6f12fa09d3acc))
+
+
 ## v8.23.0 (2026-12-22)
 
 ### Bug Fixes
