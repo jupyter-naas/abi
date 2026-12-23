@@ -77,13 +77,15 @@ the same `ShaclEnginePort` (pyshacl) as the structure check: no second engine.
 root. The API stays root (nothing changes for volumes or deployments); its browser does not:
 
 - The image (`docker/images/Dockerfile`) creates a system user `chromium` (no home, no login,
-  its own group) and installs `slides-chromium` (`docker/images/slides-chromium`) at
-  `/usr/local/bin/slides-chromium`, with the headless shell linked as
-  `/usr/local/bin/chrome-headless-shell`.
+  its own group) and installs `slides-chromium` at `/usr/local/bin/slides-chromium`, with the
+  headless shell linked as `/usr/local/bin/chrome-headless-shell`. The script has one copy, in
+  the naas-abi package (`naas_abi/apps/nexus/slides/slides-chromium`, `browser.AS_USER_SOURCE`),
+  so the CLI's project and deploy images install the same one (D6).
 - A process running as root, where that user exists, launches `slides-chromium` as the
   browser, sandbox on (`browser.browser_user`, `launch_options`). The script gives the user the
-  profile Playwright just made for the launch (`--user-data-dir`, in the temporary folder, and
-  nothing else), points `HOME` and the XDG folders into it, and drops to the user and its group,
+  profile Playwright just made for the launch (`--user-data-dir`, and nothing else: a directory
+  right in the temporary folder, no `.` or `..` in its path, not a symlink, its real path's
+  parent exactly the temporary folder's; checked before anything else), points `HOME` and the XDG folders into it, and drops to the user and its group,
   no other group and no inheritable capability, with `setpriv`, which execs in place: Playwright's
   `--remote-debugging-pipe` (descriptors 3 and 4) keeps working across the change of uid. It runs
   `SLIDES_CHROMIUM_TARGET` (set from `SLIDES_CHROMIUM` or a Chrome on `PATH`), else the headless
@@ -109,13 +111,23 @@ root. The API stays root (nothing changes for volumes or deployments); its brows
   refused. `slides/tests/sealed_render_test.py` passes there in both profiles. On a development
   host, as root through `sudo`, the script started Google Chrome as an unprivileged user with
   Playwright's pipes, and `chrome://sandbox` reported the namespace sandbox.
-- **Outside the image** nothing changes: a process that is not root runs Chromium sandboxed, and
-  on a host that forbids unprivileged user namespaces (Ubuntu 24.04's AppArmor default)
-  Playwright's own Chromium cannot start sandboxed: the launch is refused with an error that
-  names the ways out (a Chrome with its setuid sandbox, `SLIDES_CHROMIUM`; allowing user
-  namespaces; `SLIDES_CHROMIUM_SANDBOX=0`), and Chromium is never started without the sandbox
-  silently. A root process without the user `chromium` (a developer's container) runs it as root
-  without the sandbox, logged at the pool's start.
+- **A process that is not root** (an API image running as its own user, such as the CLI's
+  `Dockerfile.linux.x86_64`, user `abi`; a developer's machine) follows the same policy. It
+  launches Chromium in its sandbox first. When that fails and this process may not create user
+  namespaces, it launches it without the sandbox, as its own user, sealed, and logs it at every
+  launch (`AS_USER_UNSANDBOXED`): a save never fails for the missing sandbox, and the seccomp
+  follow-up (#2281) turns it on. Whether user namespaces are available is read before, never
+  from a crash: `browser.user_namespaces()` is False when a kernel switch is off
+  (`/proc/sys/kernel/unprivileged_userns_clone`, `/proc/sys/user/max_user_namespaces`) or when a
+  probe that does what Chromium does first (a user namespace with the process's uid mapped:
+  `unshare --user --map-root-user true`, else `os.unshare` in a child Python) is refused, which
+  catches Docker's seccomp profile and Ubuntu 24.04's AppArmor rule; probed once per process.
+  When the process may create them (or nothing can tell) and the sandbox still does not start,
+  the launch is refused with an error that names the ways out (a Chrome with its setuid sandbox,
+  `SLIDES_CHROMIUM`; `SLIDES_CHROMIUM_SANDBOX=0`). The sandbox is tried first, so a Chrome with
+  its setuid sandbox keeps it on a host without user namespaces. A root process without the
+  user `chromium` (a developer's container) runs it as root without the sandbox, logged at the
+  pool's start; a root process with that user never starts it as root.
 - `SLIDES_CHROMIUM_SANDBOX=0` turns the sandbox off, for development only; as root it still runs
   the browser as `chromium`.
 
@@ -173,6 +185,17 @@ the same way.
   package the Nexus API runs from (the API's own `pyproject.toml` lists neither `naas-abi` nor
   `pyshacl`). Its wheel is not in any published file, so `make check-package-size` is unchanged.
 - This supersedes "Playwright is a dev dependency" in the base layouts ADR (D4).
+- An image whose API is not root runs the browser as that user, in its sandbox when the container
+  allows user namespaces, else without, logged (D3): no 503 for the missing sandbox.
+- The check is blocking everywhere, so every image that runs the Nexus API has the browser: the
+  CLI's templates too (`abi new project`'s `Dockerfile`, which Dokploy builds, and `abi deploy
+  local`'s), with the project's locked playwright, the user `chromium` and `slides-chromium`
+  where the API runs as root; `abi dev up` installs the headless shell once on a machine with no
+  Chrome or Chromium (`libs/naas-abi-cli/AGENTS.md`, "Chromium in every image that runs the
+  Nexus API").
+- The wheel carries the files the slides read at runtime (`render_check.js`, `theme/*.json`,
+  `slides-chromium`, the layouts, elements and generated files): `scripts/check_package_data.py`,
+  run by `make check-package-size` in CI, fails a pull request whose wheel lacks one.
 
 ### D7: a theme's capacities follow it
 

@@ -14,9 +14,12 @@ Every page is **sealed**, since a deck is written by people and agents:
   running as root (the Nexus API's image) starts it as the unprivileged user
   ``chromium`` instead, through the image's ``slides-chromium`` (``browser_user``,
   ``launch_options``), or not at all; in its sandbox when the container allows user
-  namespaces, else without, logged. A root process without that user (a developer's
-  container) runs it as root without the sandbox, logged; any other that cannot
-  sandbox refuses to launch. ``SLIDES_CHROMIUM_SANDBOX=0`` turns the sandbox off,
+  namespaces, else without, logged. A non-root process (an image whose API runs as
+  its own user) tries the sandbox first too, and runs the browser without it, logged,
+  when this process may not create user namespaces (``user_namespaces``, probed once,
+  never read from a crash); one that may and still cannot sandbox refuses to launch.
+  A root process without that user (a developer's container) runs it as root without
+  the sandbox, logged. ``SLIDES_CHROMIUM_SANDBOX=0`` turns the sandbox off,
   for development only;
 - its context runs no script of the page (``java_script_enabled=False``: Playwright's
   own evaluation still works), no service worker, no download;
@@ -34,10 +37,14 @@ whether its text grows down, up (a box anchored at the bottom) or sideways.
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -45,11 +52,13 @@ logger = logging.getLogger(__name__)
 CHROMIUM_ENV = "SLIDES_CHROMIUM"
 REQUIRE_ENV = "SLIDES_REQUIRE_CHROMIUM"
 SANDBOX_ENV = "SLIDES_CHROMIUM_SANDBOX"
-# A process running as root starts Chromium as this user, through this script
-# (docker/images/slides-chromium), which runs the browser named by TARGET_ENV, else
-# the image's headless shell.
+# A process running as root starts Chromium as this user, through this script, which
+# runs the browser named by TARGET_ENV, else the image's headless shell. The script
+# ships with this package (AS_USER_SOURCE, the one copy): the repository's image and
+# the CLI's project and deploy templates install it at AS_USER.
 BROWSER_USER = "chromium"
 AS_USER = "/usr/local/bin/slides-chromium"
+AS_USER_SOURCE = Path(__file__).resolve().with_name("slides-chromium")
 TARGET_ENV = "SLIDES_CHROMIUM_TARGET"
 _CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 
@@ -135,6 +144,72 @@ def _user_exists(name: str) -> bool:
     return True
 
 
+# The kernel's switches for unprivileged user namespaces: "0" in either turns them off.
+USERNS_SWITCHES = (
+    "/proc/sys/kernel/unprivileged_userns_clone",
+    "/proc/sys/user/max_user_namespaces",
+)
+# What Chromium's namespace sandbox does first: a user namespace with this process's
+# uid mapped in it. A container's seccomp profile (Docker's default) or an AppArmor
+# rule refuses it while the switches above say yes, hence the probe.
+_USERNS_PROBE = (
+    "import os; uid = os.geteuid(); os.unshare(os.CLONE_NEWUSER);"
+    " open('/proc/self/setgroups', 'w').write('deny');"
+    " open('/proc/self/uid_map', 'w').write(f'0 {uid} 1')"
+)
+
+
+def _userns_probe() -> list[str] | None:
+    """A command that exits 0 when this process may create a user namespace: util-linux
+    ``unshare``, else this Python (3.12+, ``os.unshare``), else None."""
+    found = shutil.which("unshare")
+    if found:
+        return [found, "--user", "--map-root-user", "true"]
+    if hasattr(os, "unshare"):
+        return [sys.executable, "-I", "-c", _USERNS_PROBE]
+    return None
+
+
+@functools.cache
+def user_namespaces() -> bool | None:
+    """Whether this process may create the user namespaces Chromium sandboxes a
+    non-root browser with: False when a kernel switch is off or the probe is refused,
+    True when it succeeds, None when nothing can tell. Probed once per process (the
+    pool's first launch)."""
+    for switch in USERNS_SWITCHES:
+        try:
+            value = Path(switch).read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            continue
+        if value == "0":
+            return False
+    command = _userns_probe()
+    if command is None:
+        return None
+    try:
+        probe = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            timeout=10,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return probe.returncode == 0
+
+
+def _process_user() -> str:
+    """This process's user name (its uid when it has none)."""
+    euid = _euid()
+    try:
+        import pwd
+
+        return pwd.getpwuid(euid if euid is not None else os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        return str(euid)
+
+
 def browser_user() -> str | None:
     """The user Chromium runs as instead of the process: ``BROWSER_USER`` when the
     process is root and that user exists (the Nexus API's image), else None."""
@@ -157,7 +232,8 @@ def sandboxed(env: Mapping[str, str] | None = None) -> bool:
 NO_AS_USER = (
     "Chromium would run as the user {user} (this process is root, where it cannot"
     " sandbox), but {script} is missing or not executable: it is never started as"
-    " root instead. Build the image from docker/images/Dockerfile, which installs it."
+    " root instead. Build the image from docker/images/Dockerfile or a project's"
+    " Dockerfile made by `abi new project` or `abi deploy local`, which install it."
 )
 
 
@@ -184,16 +260,18 @@ def launch_options() -> dict[str, Any]:
 
 
 NO_SANDBOX = (
-    "Chromium runs here, but not in its sandbox (this host does not let it create user"
-    " namespaces): use a Chrome or Chromium with its setuid sandbox (SLIDES_CHROMIUM),"
-    " allow unprivileged user namespaces, or run it without the sandbox"
+    "Chromium runs here, but not in its sandbox, although this process may create the"
+    " user namespaces it needs (or nothing could tell): use a Chrome or Chromium with"
+    " its setuid sandbox (SLIDES_CHROMIUM), or run it without the sandbox"
     f" ({SANDBOX_ENV}=0)"
 )
 AS_USER_FAILED = (
     "Chromium did not start as the user {user} ({reason}). It is never started as"
     " root instead: check that the image has the user and its slides-chromium"
-    " (docker/images/Dockerfile)."
+    " (docker/images/Dockerfile, or the project's Dockerfile from the abi CLI)."
 )
+# Logged at every launch without the sandbox because user namespaces are refused, as
+# root through slides-chromium or as a non-root API's own user.
 AS_USER_UNSANDBOXED = (
     "Slides render check: Chromium runs as the user %s, but without its sandbox (%s):"
     " this container forbids the user namespaces it needs, as Docker's default"
@@ -227,6 +305,9 @@ def launch(playwright: Any) -> Any:
       sandbox when the container allows it, else without, logged (``AS_USER_UNSANDBOXED``):
       the container's rules are the deployment's, and a browser without the sandbox
       as an unprivileged user is still never root.
+    - Not root, the same when this process may not create user namespaces
+      (``user_namespaces() is False``): in its sandbox first (a setuid Chrome needs
+      none), else without, as the process's own user, logged.
     - Otherwise, when it cannot start in its sandbox, it is never started without:
       the error says so (``NO_SANDBOX``)."""
     options = launch_options()
@@ -243,8 +324,8 @@ def launch(playwright: Any) -> Any:
             except Exception:  # noqa: BLE001,S110 - it does not start at all
                 pass
             else:
-                if user is not None:
-                    logger.warning(AS_USER_UNSANDBOXED, user, reason)
+                if user is not None or user_namespaces() is False:
+                    logger.warning(AS_USER_UNSANDBOXED, user or _process_user(), reason)
                     return unsandboxed
                 unsandboxed.close()
                 raise BrowserUnavailable(NO_SANDBOX) from error

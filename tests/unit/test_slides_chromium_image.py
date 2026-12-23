@@ -32,7 +32,9 @@ def test_playwright_is_a_runtime_dependency_of_naas_abi() -> None:
     assert any(d.startswith("playwright") for d in project["project"]["dependencies"])
 
 
-WRAPPER = REPO / "docker/images/slides-chromium"
+# The one copy, shipped with naas-abi: this image, `abi new project`'s and `abi deploy
+# local`'s install it (libs/naas-abi-cli/naas_abi_cli/cli/slides_chromium_test.py).
+WRAPPER = REPO / "libs/naas-abi/naas_abi/apps/nexus/slides/slides-chromium"
 
 
 def test_the_image_runs_chromium_as_its_own_user_through_slides_chromium() -> None:
@@ -48,7 +50,7 @@ def test_the_image_runs_chromium_as_its_own_user_through_slides_chromium() -> No
     assert flags[-1] == browser.BROWSER_USER
     assert {"--system", "--no-create-home", "--user-group"} <= set(flags)
     assert flags[flags.index("--shell") + 1] == "/usr/sbin/nologin"
-    assert f"COPY docker/images/slides-chromium {browser.AS_USER}" in text
+    assert f"COPY {WRAPPER.relative_to(REPO)} {browser.AS_USER}" in text
     assert f"chmod 0755 {browser.AS_USER}" in text
     assert 'ln -s "$shell" /usr/local/bin/chrome-headless-shell' in text
     # Installed after the headless shell it links.
@@ -58,6 +60,7 @@ def test_the_image_runs_chromium_as_its_own_user_through_slides_chromium() -> No
 def test_slides_chromium_drops_to_that_user_and_runs_the_linked_shell() -> None:
     from naas_abi.apps.nexus.slides import browser
 
+    assert browser.AS_USER_SOURCE == WRAPPER
     script = WRAPPER.read_text(encoding="utf-8")
     assert WRAPPER.stat().st_mode & 0o111, "slides-chromium is not executable in git"
     assert f'user="${{SLIDES_CHROMIUM_USER:-{browser.BROWSER_USER}}}"' in script
@@ -70,3 +73,5 @@ def test_slides_chromium_drops_to_that_user_and_runs_the_linked_shell() -> None:
     assert "exec setpriv --reuid=" in script and "--clear-groups" in script
     assert '[ "$uid" != 0 ]' in script
     assert script.startswith("#!/bin/sh\n") and "set -eu" in script
+    # The profile it gives away is resolved, right in the resolved temporary folder.
+    assert "realpath -e" in script and "chown -R -P" in script

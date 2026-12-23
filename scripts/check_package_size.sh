@@ -7,7 +7,10 @@
 #   make check-package-size
 #   PACKAGE_SIZE_BUDGET_MIB=1 scripts/check_package_size.sh   # lower budget, to see it fail
 #
-# Needs uv. Builds go to a temp dir that is removed afterwards.
+# It also checks that every wheel holds the data files its code reads
+# (scripts/check_package_data.py).
+#
+# Needs uv and python3. Builds go to a temp dir that is removed afterwards.
 #
 # Environment:
 #   PACKAGE_SIZE_BUDGET_MIB  per-file budget in MiB (default 10)
@@ -32,6 +35,7 @@ OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$OUT_DIR"' EXIT
 
 over=()
+lacking=()
 printf '%-52s %12s %12s  %s\n' "FILE" "SIZE (B)" "BUDGET (B)" "STATUS"
 for package in "${PACKAGES[@]}"; do
   pkg_out="$OUT_DIR/$package"
@@ -51,13 +55,28 @@ for package in "${PACKAGES[@]}"; do
     fi
     printf '%-52s %12s %12s  %s\n' "$(basename "$file")" "$size" "$BUDGET_BYTES" "$status"
   done
+  # And every data file its code reads is in the wheel (scripts/check_package_data.py).
+  for wheel in "$pkg_out"/*.whl; do
+    [ -e "$wheel" ] || continue
+    if ! python3 "$REPO/scripts/check_package_data.py" "$wheel"; then
+      lacking+=("$(basename "$wheel")")
+    fi
+  done
 done
 
+failed=0
 if [ "${#over[@]}" -gt 0 ]; then
   echo "" >&2
   echo "Package size check failed: over the ${BUDGET_MIB} MiB budget:" >&2
   printf '  %s\n' "${over[@]}" >&2
-  exit 1
+  failed=1
 fi
+if [ "${#lacking[@]}" -gt 0 ]; then
+  echo "" >&2
+  echo "Package data check failed: ${lacking[*]} lack(s) files their code reads." >&2
+  failed=1
+fi
+[ "$failed" = 0 ] || exit 1
 echo ""
-echo "Package size check passed: every file is within ${BUDGET_MIB} MiB."
+echo "Package size check passed: every file is within ${BUDGET_MIB} MiB, and every"
+echo "wheel holds the data files its code reads."

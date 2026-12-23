@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import click
 import pytest
 
 # `naas_abi_cli.cli` re-exports the click Group as `dev`, which shadows the
@@ -1399,6 +1400,36 @@ def test_in_process_starts_dagster_when_the_project_has_it(stack, tmp_path) -> N
 
     assert result.exit_code == 0, result.output
     assert [name for _, name in stack] == list(dev.ALL_SERVICES)
+
+
+def test_up_makes_sure_the_api_has_a_chromium_before_anything_starts(
+    stack, monkeypatch
+) -> None:
+    """The Slides render check is blocking (#2201): `abi dev up` installs the
+    headless shell, or stops, before it starts the api; not for the other
+    services alone."""
+
+    def ensure() -> None:
+        stack.append(("chromium", "api"))
+
+    monkeypatch.setattr(dev, "_ensure_slides_chromium", ensure)
+
+    assert _abi("up", "--without-nats", "-d").exit_code == 0
+    assert stack[0] == ("chromium", "api")
+    assert ("start", "api") in stack
+
+    stack.clear()
+    assert _abi("up", "--service", "oxigraph", "-d").exit_code == 0
+    assert stack == [("start", "oxigraph")]
+
+    def missing() -> None:
+        raise click.ClickException("no Chromium")
+
+    monkeypatch.setattr(dev, "_ensure_slides_chromium", missing)
+    stack.clear()
+    result = _abi("up", "--without-nats", "-d")
+    assert result.exit_code != 0 and "no Chromium" in result.output
+    assert stack == []
 
 
 def test_dagster_asked_for_without_it_installed_is_refused(stack, tmp_path) -> None:
