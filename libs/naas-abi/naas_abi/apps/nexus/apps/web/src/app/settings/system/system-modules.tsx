@@ -5,6 +5,7 @@ import './data/data.css';
 import { Fragment, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { ltrText } from '@/i18n/bidi';
 import { useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -126,7 +127,7 @@ export function SystemModules({
                         <td>
                           <span className="system-chips">
                             {Object.entries(group.statuses).map(([status, count]) => (
-                              <Status key={status} tone={moduleTone(status)} label={`${count} ${status}`} />
+                              <Status key={status} tone={moduleTone(status)} label={ltrText(`${count} ${status}`)} />
                             ))}
                           </span>
                         </td>

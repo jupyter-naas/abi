@@ -1,5 +1,6 @@
 import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
 
 // Labels are messages of the catalog: compared in English.
 const en = testText();
@@ -47,10 +48,10 @@ describe('jobs model', () => {
   });
 
   it('formats durations and delays', () => {
-    expect(formatMs(820)).toBe('820 ms');
-    expect(formatMs(4200)).toBe('4.2 s');
-    expect(formatMs(185_000)).toBe('3 min 05 s');
-    expect(formatMs(4_320_000)).toBe('1 h 12 min');
+    expect(formatMs(820)).toBe(ltrText('820 ms'));
+    expect(formatMs(4200)).toBe(ltrText('4.2 s'));
+    expect(formatMs(185_000)).toBe(ltrText('3 min 05 s'));
+    expect(formatMs(4_320_000)).toBe(ltrText('1 h 12 min'));
     expect(formatMs(null)).toBe('—');
     expect(startDelay(run())).toBe(2000);
     const live = run({ status: 'RUNNING', finished_at: null, duration_ms: null });
@@ -215,7 +216,7 @@ describe('the orchestrations dashboard', () => {
     expect(f.upNext.map((j) => j.key)).toEqual(['b/busy', 'a/failing']);
 
     const now = Date.parse('2026-10-02T10:55:30+00:00');
-    expect(en(untilText('2026-10-02T11:00:00+00:00', now))).toBe('in 4 min');
+    expect(en(untilText('2026-10-02T11:00:00+00:00', now))).toBe(`in ${ltrText('4 min')}`);
     expect(en(untilText('2026-10-02T10:00:00+00:00', now))).toBe('due now');
     expect(en(untilText(null, now))).toBe('—');
   });

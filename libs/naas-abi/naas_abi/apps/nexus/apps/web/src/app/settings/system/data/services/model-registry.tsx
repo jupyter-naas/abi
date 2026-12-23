@@ -91,7 +91,7 @@ function ModelCard({ entry }: { entry: ResourceEntry }) {
   return (
     <div className="data-models-card">
       {a.display_name && a.display_name !== entry.name && <p className="data-models-name">{a.display_name}</p>}
-      {a.summary && <p className="data-models-summary">{a.summary}</p>}
+      {a.summary && <p className="data-models-summary" dir="auto">{a.summary}</p>}
       <span className="data-models-providers">
         {providers(entry).map((p) => (
           <Badge key={p} mono>

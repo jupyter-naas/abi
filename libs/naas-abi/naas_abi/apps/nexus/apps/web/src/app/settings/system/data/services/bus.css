@@ -9,6 +9,7 @@
 }
 
 .data-bus-subject {
+  direction: ltr;
   max-width: 220px;
   overflow: hidden;
   padding: 1px 6px;

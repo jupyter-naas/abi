@@ -42,7 +42,9 @@
 .infrastructure-files,.infrastructure-about { margin-top:20px; font-size:var(--font-size-caption); color:var(--muted-foreground-hex); }
 .infrastructure-about { padding:10px 8px; border-top:1px solid var(--border-hex); }
 .infrastructure-about p { margin-top:8px; font-size:var(--font-size-micro); line-height:1.7; }
-.infrastructure-files code { display:block; font-size:var(--font-size-micro); overflow-wrap:anywhere; padding:8px 0; }
+/* The architecture's own texts (English): their direction, lined up with the panel. */
+.infrastructure-own-direction { text-align:match-parent; text-align:-webkit-match-parent; }
+.infrastructure-files code { display:block; direction:ltr; text-align:match-parent; text-align:-webkit-match-parent; font-size:var(--font-size-micro); overflow-wrap:anywhere; padding:8px 0; }
 .infrastructure-menu { display:flex; align-items:center; gap:4px; color:var(--foreground-hex); font-size:12px; }
 .infrastructure-menu details { position:relative; }
 .infrastructure-menu summary { list-style:none; padding:6px 8px; cursor:pointer; border-radius:0; }

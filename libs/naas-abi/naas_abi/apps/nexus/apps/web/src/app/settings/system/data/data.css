@@ -48,6 +48,15 @@
   font-size: var(--font-size-xs);
 }
 
+/* Identifiers, paths and code read left to right in every language (#2241, D3), lined up with their
+   container. `data-num` follows the page: its units are in the page's language. */
+.data-mono {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
 .data-num {
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground-hex);
@@ -855,6 +864,7 @@
 }
 
 .data-text {
+  direction: ltr;
   margin: 0;
   padding: 12px 14px;
   overflow: auto;
@@ -1245,6 +1255,7 @@
 }
 
 .binary-hex {
+  direction: ltr;
   margin: 0;
   padding: 12px;
   overflow: auto;

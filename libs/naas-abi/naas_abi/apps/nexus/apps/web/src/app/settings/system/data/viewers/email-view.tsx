@@ -71,7 +71,7 @@ export function EmailView({
       {mode === 'html' && html ? (
         <iframe className="mail-frame" title={t('body')} sandbox="" srcDoc={html} />
       ) : (
-        <pre className="mail-text">{text || ''}</pre>
+        <pre className="mail-text" dir="auto">{text || ''}</pre>
       )}
     </article>
   );

@@ -89,6 +89,9 @@
 }
 
 .system-mono {
+  direction: ltr;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-xs);
   word-break: break-all;

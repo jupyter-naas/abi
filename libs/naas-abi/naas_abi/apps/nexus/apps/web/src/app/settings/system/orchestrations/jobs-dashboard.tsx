@@ -3,8 +3,9 @@
  * runs and what runs next (`dashboardFigures`, the Overview's Up next), and how long until a
  * tick (`untilText`).
  */
+import { ltrText } from '@/i18n/bidi';
 import { msg, type Text } from '@/i18n/message';
-import { FAILED, formatMs, health, triggerClass } from './jobs-model';
+import { FAILED, durationText, health, triggerClass } from './jobs-model';
 import type { JobView } from './jobs-types';
 
 const UP_NEXT = 5;
@@ -17,7 +18,7 @@ export function untilText(iso: string | null, now: number): Text {
   return ms <= 0
     ? msg('settings.platform.system.orchestrations.dueNow')
     : msg('settings.platform.system.orchestrations.inDuration', {
-        duration: formatMs(Math.max(ms, 60_000)).replace(/ \d+ s$/, ''),
+        duration: ltrText(durationText(Math.max(ms, 60_000)).replace(/ \d+ s$/, '')),
       });
 }
 

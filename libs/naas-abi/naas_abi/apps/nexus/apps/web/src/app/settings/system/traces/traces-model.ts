@@ -1,5 +1,6 @@
 /** Pure helpers for the trace viewer: tree, colors, ruler, filters. */
 import type { Span, Trace } from './traces-types';
+import { ltrText } from '@/i18n/bidi';
 import { formatter, type Formatter } from '@/i18n/format';
 
 export interface Row {
@@ -212,14 +213,14 @@ export function serviceColor(service: string): string {
   return PALETTE[hash % PALETTE.length];
 }
 
-/** "820 µs", "4.21 ms", "1.3 s". */
+/** "820 µs", "4.21 ms", "1.3 s", isolated left to right: the units are always Latin (#2241, D3). */
 export function formatSpanMs(ms: number, format: Formatter = formatter()): string {
   const fixed = (value: number, digits: number) =>
     format.number(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  if (ms < 1) return `${fixed(Math.round(ms * 1000), 0)} µs`;
-  if (ms < 10) return `${fixed(ms, 2)} ms`;
-  if (ms < 1000) return `${fixed(ms, ms < 100 ? 1 : 0)} ms`;
-  return `${fixed(ms / 1000, ms < 10_000 ? 2 : 1)} s`;
+  if (ms < 1) return ltrText(`${fixed(Math.round(ms * 1000), 0)} µs`);
+  if (ms < 10) return ltrText(`${fixed(ms, 2)} ms`);
+  if (ms < 1000) return ltrText(`${fixed(ms, ms < 100 ? 1 : 0)} ms`);
+  return ltrText(`${fixed(ms / 1000, ms < 10_000 ? 2 : 1)} s`);
 }
 
 /** A module id's last segment ("operations.projects.nats_probe.probe" → "probe"); other names as is. */

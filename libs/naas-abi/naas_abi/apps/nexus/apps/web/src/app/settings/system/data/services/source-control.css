@@ -76,6 +76,7 @@
 }
 
 .data-md pre {
+  direction: ltr;
   padding: 12px 14px;
   overflow: auto;
   border: 1px solid var(--border-hex);

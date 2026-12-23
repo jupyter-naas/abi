@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
 import { pollingTrace, span, trace } from './traces-fixtures';
 import {
   GROUP_MIN,
@@ -126,12 +127,12 @@ describe('matchingSpans', () => {
 
 describe('formatting and layout', () => {
   it('formats durations from microseconds to seconds', () => {
-    expect(formatSpanMs(0.82)).toBe('820 µs');
-    expect(formatSpanMs(4.213)).toBe('4.21 ms');
-    expect(formatSpanMs(42.04)).toBe('42.0 ms');
-    expect(formatSpanMs(420)).toBe('420 ms');
-    expect(formatSpanMs(1300)).toBe('1.30 s');
-    expect(formatSpanMs(42_000)).toBe('42.0 s');
+    expect(formatSpanMs(0.82)).toBe(ltrText('820 µs'));
+    expect(formatSpanMs(4.213)).toBe(ltrText('4.21 ms'));
+    expect(formatSpanMs(42.04)).toBe(ltrText('42.0 ms'));
+    expect(formatSpanMs(420)).toBe(ltrText('420 ms'));
+    expect(formatSpanMs(1300)).toBe(ltrText('1.30 s'));
+    expect(formatSpanMs(42_000)).toBe(ltrText('42.0 s'));
   });
 
   it('puts ruler ticks on round steps inside the window', () => {

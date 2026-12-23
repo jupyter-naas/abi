@@ -239,7 +239,7 @@ export function TemporalSlicer({
       </span>
       {/* A time range: earliest on the left in every language (#2241, D4). */}
       <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-3">
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+      <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
         {formatRangeBound(new Date(startValue).toISOString())}
       </span>
 
@@ -277,7 +277,7 @@ export function TemporalSlicer({
         />
       </div>
 
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+      <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
         {formatRangeBound(new Date(endValue).toISOString())}
       </span>
       </div>
