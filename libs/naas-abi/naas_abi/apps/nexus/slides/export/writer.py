@@ -562,7 +562,10 @@ class _SlideBuilder:
             return None
         return self.placeholders.get(slot.pptx.idx)
 
-    def fill_paragraphs(self, ph: Any, paragraphs: str) -> None:
+    def fill_paragraphs(self, ph: Any, paragraphs: str, name: str) -> None:
+        """The placeholder's text, and its name: the slot's, as PowerPoint's selection
+        pane lists it."""
+        ph._element.nvSpPr.cNvPr.set("name", _title(name))
         body = ph._element.txBody
         for p in body.findall(f"{{{NSMAP['a']}}}p"):
             body.remove(p)
@@ -584,7 +587,7 @@ class _SlideBuilder:
         else:
             paragraphs = [Paragraph(inline_runs(str(value)))]
         lines = self.w.facts.lines(str(self.slide.get("id")), name)
-        self.fill_paragraphs(ph, self.paragraphs_xml(paragraphs, style, lines))
+        self.fill_paragraphs(ph, self.paragraphs_xml(paragraphs, style, lines), name)
 
     def paragraphs_xml(
         self,
@@ -652,7 +655,7 @@ class _SlideBuilder:
                 f"<a:p>{spacing}{number}{runs_xml(inline_runs(entry['text']), self.link, lang=self.w.lang)}"
                 f'<a:endParaRPr lang="{self.w.lang}" dirty="0"/></a:p>'
             )
-        self.fill_paragraphs(ph, "".join(out))
+        self.fill_paragraphs(ph, "".join(out), name)
 
     def image(self, name: str, value: Any, element: str) -> None:
         slot = self.spec.slots[name]
@@ -681,6 +684,7 @@ class _SlideBuilder:
                 px(placed.h),
             )
             pic._element.nvPicPr.cNvPr.set("descr", alt)
+            pic._element.nvPicPr.cNvPr.set("name", _title(name))
             self.order.append(pic._element)
             return
         if _empty(value) or not isinstance(value, Mapping):
@@ -718,6 +722,7 @@ class _SlideBuilder:
             return
         pic = ph.insert_picture(io.BytesIO(picture.data))
         pic._element.nvPicPr.cNvPr.set("descr", alt)
+        pic._element.nvPicPr.cNvPr.set("name", _title(name))
         self.order.append(pic._element)
 
     # -- chrome ---------------------------------------------------------------------------
