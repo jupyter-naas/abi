@@ -76,14 +76,17 @@ describe('direction guard: the audit rules', () => {
   const code = (source: string) => auditCode('src/example.tsx', source).map((f) => [f.kind, f.text]);
 
   it('counts the classes tied to a side', () => {
-    expect(sidedClasses('flex ml-2 hover:pr-4 -left-3 md:border-l border-r-2 rounded-tl-md text-right space-x-2 !pl-[3px]')).toEqual([
+    expect(
+      sidedClasses('flex ml-2 hover:pr-4 -left-3 md:border-l border-r-2 rounded-tl-md text-right space-x-2 !pl-[3px] translate-x-full origin-top-right'),
+    ).toEqual([
       'ml-2', 'hover:pr-4', '-left-3', 'md:border-l', 'border-r-2', 'rounded-tl-md', 'text-right', 'space-x-2', '!pl-[3px]',
+      'translate-x-full', 'origin-top-right',
     ]);
   });
 
   it('leaves out logical, symmetric, centring and deliberate classes', () => {
     expect(
-      sidedClasses('ms-2 pe-4 start-0 end-3 border-s rounded-e-md text-start gap-2 mx-auto px-4 inset-x-0 left-0 right-0 pl-4 pr-4 left-1/2 rtl:left-auto ltr:mr-2 pl-PL'),
+      sidedClasses('ms-2 pe-4 start-0 end-3 border-s rounded-e-md text-start gap-2 mx-auto px-4 inset-x-0 left-0 right-0 pl-4 pr-4 left-1/2 -translate-x-1/2 translate-x-0 origin-center rtl:left-auto ltr:mr-2 pl-PL'),
     ).toEqual([]);
   });
 
@@ -121,6 +124,8 @@ describe('direction guard: the audit rules', () => {
       .b { left: 0; right: 0; }
       .c { border-top-left-radius: 4px; @apply pr-2 ps-2; }
       .d { inset-inline-start: 0; float: left; }
+      .e { padding: 0 4px 0 8px; margin: 0 auto; border-radius: 4px 0 0 4px; }
+      .f { padding: 4px var(--space-2, 8px) 4px var(--space-2, 8px); border-radius: 4px; inset: 0 0 0 0; }
     `;
     expect(auditCss('src/a.css', css).map((f) => [f.line, f.text])).toEqual([
       [3, 'margin-left: 4px'],
@@ -128,6 +133,8 @@ describe('direction guard: the audit rules', () => {
       [5, 'border-top-left-radius: 4px'],
       [5, 'pr-2'],
       [6, 'float: left'],
+      [7, 'padding: 0 4px 0 8px'],
+      [7, 'border-radius: 4px 0 0 4px'],
     ]);
   });
 });

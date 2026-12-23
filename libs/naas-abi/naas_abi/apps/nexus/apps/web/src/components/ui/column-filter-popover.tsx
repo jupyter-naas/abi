@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2, Plus, Search, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isRtlElement } from '@/i18n/bidi'
 import { cn } from '@/lib/utils'
 import {
   LIST_OPERATORS,
@@ -21,8 +22,11 @@ export interface ColumnFilterPopoverProps {
   label: string
   datatype: Datatype
   facetable: boolean
-  /** Viewport coordinates of the trigger (the popover is portalled to escape table clipping). */
-  anchor: { left: number; top: number }
+  /**
+   * Viewport coordinates of the trigger (the popover is portalled to escape table clipping). With
+   * `right`, the popover lines up with the trigger's end in a right-to-left page (#2241).
+   */
+  anchor: { left: number; top: number; right?: number }
   state: ColumnFilterState | undefined
   onChange: (state: ColumnFilterState) => void
   onClear: () => void
@@ -120,8 +124,10 @@ export function ColumnFilterPopover({
   const setCombinator = (cb: 'and' | 'or') => onChange({ ...state, combinator: cb })
 
   if (typeof document === 'undefined') return null
-  // Clamp into the viewport so the popover (and its condition input) is never off-screen.
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - POPOVER_WIDTH - 8))
+  // From the trigger's start (its right edge right to left), clamped into the viewport so the
+  // popover (and its condition input) is never off-screen.
+  const start = anchor.right !== undefined && isRtlElement(document.documentElement) ? anchor.right - POPOVER_WIDTH : anchor.left
+  const left = Math.max(8, Math.min(start, window.innerWidth - POPOVER_WIDTH - 8))
   const maxHeight = Math.max(200, window.innerHeight - anchor.top - 16)
 
   return createPortal(

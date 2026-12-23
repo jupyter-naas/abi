@@ -424,10 +424,11 @@ Plex Sans Arabic (`public/fonts/`, OFL), first in the font stack but limited to 
 7. **Check:** `pnpm test` (the guard below) and the page in the mirrored pseudo-language.
 
 **The guard.** `direction-guard/guard.test.ts` (in `pnpm test`) counts, per file, what is still tied
-to a side: Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations,
+to a side: Tailwind classes in any string and in `@apply`, style properties in code, CSS declarations
+(a shorthand that gives the left and the right different values too: `padding: 4px 10px 4px 30px`),
 and Radix `side="left" | "right"` (`direction-guard/audit.ts` says what counts and what does not; it
 reads the files of the label guard, `guard/audit.ts`, and the `.css` ones). `direction-guard/baseline.json`
-holds the counts when the rule came in (1,109 in 258 files): a file may go down, never up, and a file not in it holds nothing. When a
+holds the counts when the rule came in (1,130 in 257 files): a file may go down, never up, and a file not in it holds nothing. It counts, it does not compare: a file that trades one side for another at the same count passes, which the review of its pull request sees. When a
 count goes down, write the baseline again (the test asks for it):
 
 ```bash
@@ -453,7 +454,8 @@ whose data changes between two runs (an agent list that arrives late) shows as m
 
 **Recipe for an area of the epic (S2 to S8).** On a branch from `2241-nexus-rtl`:
 1. add the area's screens to `ROUTES` in `e2e/rtl.spec.ts`, and take the captures before;
-2. fix its files, by the checklist above, and look at each page in the mirrored pseudo-language;
+2. fix its files, by the checklist above, and look at each page in the mirrored pseudo-language (a
+   column filter opened from a header gets the header's `right` too: `anchor={{ left, top, right }}`);
 3. write the baseline again: its files' counts go down, nobody else's move;
 4. run the captures after: English unchanged, mirrored as it should be; put both in the pull request,
    which goes into `2241-nexus-rtl`.

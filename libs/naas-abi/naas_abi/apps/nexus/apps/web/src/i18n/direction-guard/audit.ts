@@ -9,14 +9,16 @@ import { guardedFiles, textOf } from '../guard/audit';
  * left. Counted:
  *
  * - `class`: a Tailwind class (`ml-2`, `pr-4`, `left-0`, `border-l`, `rounded-r-md`, `text-left`,
- *   `space-x-2`…), in any string of a `.ts` / `.tsx` file or in an `@apply`. A pair that is the same
+ *   `space-x-2`, `translate-x-full`, `origin-left`…), in any string of a `.ts` / `.tsx` file or in an `@apply`. A pair that is the same
  *   on both sides (`left-0 right-0`, `pl-4 pr-4`) is symmetric and not counted, nor is `left-1/2`
  *   (centring), nor a class under `ltr:` or `rtl:`, which says its side on purpose;
  * - `style`: a style property in code (`marginLeft`, `paddingRight`, `left`, `borderLeft…`,
  *   `textAlign: 'left'`), apart from a `left` and a `right` of the same value in one object, and from
  *   a box (`left`, `right`, `top` and `bottom` together: bounds, a rectangle);
  * - `css`: a declaration of a `.css` file (`margin-left`, `padding-right`, `left`, `border-left…`,
- *   `text-align: left`, `float: right`), with the same symmetric exception within a rule;
+ *   `text-align: left`, `float: right`), with the same symmetric exception within a rule, and a
+ *   shorthand that gives the left and the right different values (`padding: 4px 10px 4px 30px`,
+ *   `border-radius: 4px 0 0 4px`);
  * - `side`: a Radix `side="left" | "right"`, which Radix does not mirror (its `align="start"` is).
  *
  * Icons that point a way are not counted: one rule of `app/globals.css` turns them all, by lucide's
@@ -53,12 +55,14 @@ const SIDED_CLASS = new RegExp(
       '(?:float|clear)-(?:left|right)',
       String.raw`(?:space|divide)-x(?:-[^\s]+)?`,
       'bg-gradient-to-(?:[lr]|[tb][lr])',
+      `translate-x-${SPACE}`,
+      'origin-(?:top-|bottom-)?(?:left|right)',
     ].join('|') +
     ')$',
 );
 
-/** A centring class: `left-1/2` with `-translate-x-1/2` is the same in both directions. */
-const CENTRING = /^-?(left|right)-1\/2$/;
+/** A centring class (`left-1/2` with `-translate-x-1/2`), or no move at all: the same in both directions. */
+const CENTRING = /^-?(?:(?:left|right|translate-x)-1\/2|translate-x-0)$/;
 
 /** The class of the other side: `ml-2` ↔ `mr-2`, `left-0` ↔ `right-0`, `rounded-tl-md` ↔ `rounded-tr-md`. */
 function otherSide(core: string): string {
@@ -68,6 +72,9 @@ function otherSide(core: string): string {
     .replace(/^(border-)([lr])\b/, (_, head: string, side: string) => `${head}${side === 'l' ? 'r' : 'l'}`)
     .replace(/^(rounded-[tb]?)([lr])\b/, (_, head: string, side: string) => `${head}${side === 'l' ? 'r' : 'l'}`);
 }
+
+/** Classes with no mirrored twin in the same list to make them symmetric. */
+const UNPAIRED = /^-?(?:(?:space|divide)-x|text-|(?:float|clear)-|bg-gradient|translate-x-|origin-)/;
 
 /** The sided classes of a class list, symmetric pairs and `ltr:` / `rtl:` classes left out. */
 export function sidedClasses(value: string): string[] {
@@ -83,7 +90,7 @@ export function sidedClasses(value: string): string[] {
   const present = new Set(parsed.map(({ variant, core }) => `${variant}|${core}`));
   return parsed
     .filter(({ core, directional }) => !directional && SIDED_CLASS.test(core) && !CENTRING.test(core))
-    .filter(({ core, variant }) => /^(?:space|divide)-x|^text-|^(?:float|clear)-|^bg-gradient/.test(core) || !present.has(`${variant}|${otherSide(core)}`))
+    .filter(({ core, variant }) => UNPAIRED.test(core) || !present.has(`${variant}|${otherSide(core)}`))
     .map(({ token }) => token);
 }
 
@@ -166,6 +173,39 @@ export function auditCode(file: string, source: string): DirectionFinding[] {
 const SIDED_DECLARATION =
   /^(?:margin|padding|scroll-margin|scroll-padding)-(?:left|right)$|^(?:left|right)$|^border-(?:left|right)(?:-(?:width|color|style))?$|^border-(?:top|bottom)-(?:left|right)-radius$/;
 
+/** A value's parts at the top level (`var(--a, 0px) 4px` → two parts). */
+function valueParts(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const char of value.replace(/\s*!important$/, '')) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (/\s/.test(char) && depth === 0) {
+      if (current) parts.push(current);
+      current = '';
+    } else current += char;
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+/** Box shorthands whose second (right) and fourth (left) values differ: `padding: 4px 10px 4px 30px`. */
+const BOX_SHORTHAND = /^(?:margin|padding|inset|scroll-margin|scroll-padding|border-width)$/;
+
+/** Whether a shorthand gives the left and the right different values (a box, or `border-radius`'s corners). */
+function sidedShorthand(property: string, value: string): boolean {
+  if (BOX_SHORTHAND.test(property)) {
+    const parts = valueParts(value);
+    return parts.length === 4 && parts[1] !== parts[3];
+  }
+  if (property === 'border-radius') {
+    const [tl, tr = tl, br = tl, bl = tr] = valueParts(value.split('/')[0]);
+    return tl !== tr || br !== bl;
+  }
+  return false;
+}
+
 /** The findings of one `.css` file: declarations, and `@apply` classes. Comments are left out. */
 export function auditCss(file: string, source: string): DirectionFinding[] {
   const findings: DirectionFinding[] = [];
@@ -186,7 +226,7 @@ export function auditCss(file: string, source: string): DirectionFinding[] {
     for (const { property, value, index } of declarations) {
       const sidedProperty = SIDED_DECLARATION.test(property) && !(symmetric && (property === 'left' || property === 'right'));
       const sidedValue = /^(?:text-align|float|clear)$/.test(property) && /^(?:left|right)\b/.test(value);
-      if (sidedProperty || sidedValue) findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
+      if (sidedProperty || sidedValue || sidedShorthand(property, value)) findings.push({ file, line: lineOf(index), kind: 'css', text: `${property}: ${value}` });
     }
     const apply = /@apply\s+([^;]+)/g;
     for (let a = apply.exec(body); a; a = apply.exec(body)) {
@@ -232,5 +272,6 @@ export function auditDirection(webDir: string): DirectionFinding[] {
 export function countByFile(findings: readonly DirectionFinding[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const finding of findings) counts[finding.file] = (counts[finding.file] ?? 0) + 1;
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+  // A code-point order, the same on every machine.
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
