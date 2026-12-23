@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v8.27.0 (2026-12-23)
+
+### Features
+
+- **nexus**: The Language field says "Language" in English too, whatever the page's language
+  ([`f4cd837`](https://github.com/jupyter-naas/abi/commit/f4cd83758bc62791cd0dfcc63e2ab5478e22159e))
+
+
 ## v8.26.0 (2026-12-23)
 
 ### Bug Fixes
