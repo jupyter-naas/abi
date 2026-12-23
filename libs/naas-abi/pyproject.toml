@@ -102,6 +102,11 @@ naas_abi = [
     "apps/nexus/slides/elements/*",
     "apps/nexus/slides/themes_fixtures/*",
     "apps/nexus/slides/export/base.pptx",
+    # Read at import and at runtime (render check, default theme, the script the
+    # images run Chromium through): scripts/check_package_data.py checks the wheel.
+    "apps/nexus/slides/render_check.js",
+    "apps/nexus/slides/theme/*.json",
+    "apps/nexus/slides/slides-chromium",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",
 ]
