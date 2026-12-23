@@ -136,12 +136,25 @@ colours or logos (`measurement_fingerprint`). `theme_capacities.capacities_for_t
    branding change of fonts or sizes is a new key and a stale entry is never read;
 3. a miss is measured in the pool (`measure_capacities`, about 1 s, 3 s cold) and stored.
 
-The store is `storage/slides/capacities/` on the API's disk (`DirectoryCapacityStore`), not the
-workspace's repository, drive or a table: a measurement is derived data, the same for every
-workspace with the same fonts, recomputed in a second. In git it would be a commit per branding
-change in each workspace's history; in the drive, a copy per workspace under its quotas and rules;
-in a table, a migration for a cache. A replica without the file measures once. Without a browser,
-the specs' capacities apply (the smallest measured on the built-in themes) and the render check
+The store is a port (`port.CapacityStorePort`: `get` and `put` by key). The Nexus API's is the
+platform's object storage (`ObjectStorageCapacityStore`, `naas_abi/nexus/slides/capacities/<key>.json`),
+which every deployment configures, so one replica measures and every other reads it: read-through,
+a memory copy first, then the storage, then a measurement written back. It reads and writes as the
+service account `api`: a measurement is the platform's, whoever's save needed it.
+`DirectoryCapacityStore` (`storage/slides/capacities/` on disk) is for development and tests, and
+for an API started without an engine. Not the workspace's repository, drive or a table: a
+measurement is derived data, the same for every workspace with the same fonts, recomputed in a
+second. In git it would be a commit per branding change in each workspace's history; in the
+drive, a copy per workspace under its quotas and rules; in a table, a migration for a cache.
+
+**No lock.** A key names everything a measurement depends on (the layouts, the element
+stylesheets, the fonts, the type scale), and the image fixes the browser, so the measurement is
+deterministic: two replicas that miss the same key at once both measure it (about a second
+each) and write the same value, and the second write changes nothing. A lock would cost a
+round trip on every miss to save a second on a race. A read that fails is a miss; a write that
+fails is logged, and the process keeps its memory copy.
+
+Without a browser, the specs' capacities apply (the smallest measured on the built-in themes) and the render check
 still refuses what overflows. The Nexus API builds levels 1 to 3 on these capacities
 (`services/slides/deck_check.py`).
 
@@ -168,5 +181,6 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
 - Tests: `slides/render_check_test.py` (no browser), `slides/tests/render_check_test.py` (a fixture
   per rule under `tests/fixtures/render/`, the stress gallery clean on both themes, the latency
   budget), `slides/tests/sealed_render_test.py`, `slides/adapters/secondary/chromium_pool_test.py`,
-  `slides/theme_capacities_test.py`, the API's `services/slides/deck_check_test.py`,
+  `slides/theme_capacities_test.py`,
+  `slides/adapters/secondary/object_storage_capacity_store_test.py`, the API's `services/slides/deck_check_test.py`,
   `tests/unit/test_slides_chromium_image.py`.

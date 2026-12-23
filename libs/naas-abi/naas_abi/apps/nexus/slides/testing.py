@@ -2,7 +2,9 @@
 
 - ``CleanBrowser``: every slide renders clean (nothing overflows, the footer shows);
 - ``MissingBrowser``: there is no browser (``BrowserUnavailable``), as on a server
-  without Chromium.
+  without Chromium;
+- ``MeasuringBrowser``: answers every capacity measurement with the same slots, and
+  counts them.
 
 The render check's own tests measure in Chromium (``tests/render_check_test.py``).
 """
@@ -52,3 +54,15 @@ class MissingBrowser(SealedBrowserPort):
 
     def run(self, task: Callable[[Any], Any]) -> Any:
         raise BrowserUnavailable("no Chromium on this server")
+
+
+class MeasuringBrowser(MissingBrowser):
+    """Answers every ``run`` (a capacity measurement) with ``measured``; counts them."""
+
+    def __init__(self, measured: dict[str, Any]) -> None:
+        self.measured = measured
+        self.runs = 0
+
+    def run(self, task: Callable[[Any], Any]) -> Any:
+        self.runs += 1
+        return self.measured

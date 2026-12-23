@@ -1,7 +1,7 @@
 """The capacities of any theme: committed for the built-in ones, measured once for the
 others (#2205).
 
-    capacities = capacities_for_theme(theme, store=DirectoryCapacityStore(path))
+    capacities = capacities_for_theme(theme, store=ObjectStorageCapacityStore(storage))
     contract = DeckContract(catalog, capacities, renderer=RenderCheck(theme))
 
 Capacities depend on the layouts, the element stylesheets, the fonts and the type
@@ -10,12 +10,17 @@ scale only (``slides.theme.measurement_fingerprint``), never on colours or logos
 1. a theme whose measurement fingerprint is a built-in theme's (an organization that
    kept the default fonts and sizes) reads that theme's committed files
    (``layouts/<id>/capacities/<theme>.json``), as long as they are not stale;
-2. any other is looked up in a store, by the fingerprint of the layouts and of its
-   measurement: two workspaces with the same fonts share one measurement, and a
-   branding change of fonts or sizes is a new key, so a stale entry is never read
-   (``capacities_stale`` is the key changing);
+2. any other is looked up in a store (``port.CapacityStorePort``), by the fingerprint
+   of the layouts and of its measurement: two workspaces with the same fonts share one
+   measurement, and a branding change of fonts or sizes is a new key, so a stale entry
+   is never read (``capacities_stale`` is the key changing);
 3. a miss is measured in the sealed browser (``measure_capacities``, about 1 s) and
    stored.
+
+The Nexus API's store is the platform's object storage
+(``adapters.secondary.object_storage_capacity_store``), so every replica reads what
+one measured; ``DirectoryCapacityStore`` (a folder on disk) is for development and
+tests, ``MemoryCapacityStore`` for one process.
 
 Without a browser, the specs' capacities are used, the smallest measured on the built-in
 themes; the render check (level 3) still refuses whatever overflows.
@@ -27,9 +32,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
-from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -41,7 +46,7 @@ from naas_abi.apps.nexus.slides.capacities import (
     read_measured_capacities,
     resolve_capacities,
 )
-from naas_abi.apps.nexus.slides.port import SealedBrowserPort
+from naas_abi.apps.nexus.slides.port import CapacityStorePort, SealedBrowserPort
 from naas_abi.apps.nexus.slides.render import layout_catalog, stylesheet
 from naas_abi.apps.nexus.slides.spec import LAYOUTS_DIR, LayoutCatalog
 from naas_abi.apps.nexus.slides.theme import measurement_fingerprint
@@ -55,14 +60,24 @@ from naas_abi.apps.nexus.slides.themes import (
 logger = logging.getLogger(__name__)
 
 
-class CapacityStorePort(ABC):
-    """Measured capacities by key: ``{"fingerprint", "slots": {layout: {slot: n}}}``."""
+__all__ = [
+    "CapacityStorePort",
+    "DirectoryCapacityStore",
+    "MemoryCapacityStore",
+    "capacities_for_theme",
+    "capacity_key",
+    "catalog_fingerprint",
+]
 
-    @abstractmethod
-    def get(self, key: str) -> dict[str, Any] | None: ...
+_KEY = re.compile(r"^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$")
 
-    @abstractmethod
-    def put(self, key: str, measured: Mapping[str, Any]) -> None: ...
+
+def capacity_key(key: str) -> str:
+    """``key``, when it is a capacities key (hex fingerprints joined by ``-``): the
+    name of a file or an object, so nothing else is accepted."""
+    if not _KEY.match(key):
+        raise ValueError(f"not a capacities key: {key!r}")
+    return key
 
 
 class MemoryCapacityStore(CapacityStorePort):
@@ -81,16 +96,15 @@ class MemoryCapacityStore(CapacityStorePort):
 
 class DirectoryCapacityStore(CapacityStorePort):
     """One ``<key>.json`` per measurement in ``directory``, written atomically; read
-    through a memory copy."""
+    through a memory copy. Development and tests: on a server, each replica would
+    measure once for itself (the object storage store is shared)."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
         self._memory = MemoryCapacityStore()
 
     def _path(self, key: str) -> Path:
-        if not key.replace("-", "").isalnum():
-            raise ValueError(f"not a capacities key: {key!r}")
-        return self.directory / f"{key}.json"
+        return self.directory / f"{capacity_key(key)}.json"
 
     def get(self, key: str) -> dict[str, Any] | None:
         found = self._memory.get(key)
