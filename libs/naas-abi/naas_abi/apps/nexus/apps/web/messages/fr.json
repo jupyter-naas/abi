@@ -1395,6 +1395,10 @@
     },
     "presence": {
       "online": "{count, plural, one {# personne en ligne} other {# personnes en ligne}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "Accès rapide au panneau de droite",
+      "chatLauncherHint": "Le bouton de chat dans le coin inférieur droit de la page"
     }
   },
   "auth": {
@@ -1880,7 +1884,9 @@
       "wallpaper": "Fond d’écran du bureau…",
       "wallpaperAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent changer le fond d’écran",
       "widgets": "Modifier les widgets…",
-      "widgetsAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent modifier les widgets"
+      "widgetsAdminsOnly": "Seuls les administrateurs de l’espace de travail peuvent modifier les widgets",
+      "addWidgetsButton": "Bouton Ajouter des widgets",
+      "addWidgetsButtonHint": "Le bouton Ajouter des widgets dans le coin inférieur droit de l’accueil"
     },
     "widgets": {
       "label": "Widgets",

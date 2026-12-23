@@ -15,6 +15,7 @@ import { SECTION_HOME_HREF } from './sidebar/section-labels';
 import { useNavText } from './nav-registry';
 import { getWorkspacePath } from './sidebar/utils';
 import { isWorkspaceHome, panelSectionOnPage, panelSectionToOpen } from './home-route';
+import { ShellViewClaimProvider, ShellViewMenu, useShellViewClaims } from './shell-view-menu';
 
 /**
  * The one persistent topnav bar. Mounted once by WorkspaceLayout above the
@@ -31,6 +32,7 @@ export function TopNav() {
   const isMobile = useIsMobile();
   const { nav, actions } = useTopNavContent();
   const [mounted, setMounted] = useState(false);
+  const shellView = useShellViewClaims();
 
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
@@ -110,7 +112,7 @@ export function TopNav() {
               panel is open. Without one, an open panel shows its title. */}
           {mounted && nav ? (
             <div className="ml-1 flex min-w-0 items-center" data-testid="app-menu-bar">
-              {nav}
+              <ShellViewClaimProvider value={shellView.claim}>{nav}</ShellViewClaimProvider>
             </div>
           ) : sectionTitleOpen && panelHref ? (
             <Link
@@ -125,6 +127,10 @@ export function TopNav() {
               {panelTitle}
             </span>
           ) : null}
+
+          {/* View holds the person's own choices on every page: here when the page's
+              menu bar has no View menu to take them (shell-view-menu.tsx). */}
+          {mounted && !shellView.claimed && <ShellViewMenu />}
         </div>
 
         {/* Below xl the bar is too narrow for the centred workspace title to
