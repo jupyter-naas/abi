@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 TOKEN = "per-run-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 HOST = {"Host": "127.0.0.1:7878"}
-UPDATE = "INSERT DATA { <http://example.org/s> <http://example.org/p> \"o\" }"
+UPDATE = 'INSERT DATA { <http://example.org/s> <http://example.org/p> "o" }'
 ASK = "ASK { <http://example.org/s> ?p ?o }"
 
 
@@ -121,3 +121,49 @@ def test_host_names_drop_their_port():
     assert _host_name("[::1]:7878") == "::1"
     assert _host_name("LOCALHOST") == "localhost"
     assert _host_name("::1") == "::1"
+
+
+def test_dev_sparql_server_bulk_loads_into_the_graph_it_is_given(client):
+    """The Graph Store Protocol's ``?graph=<iri>``, which the Oxigraph adapter
+    falls back to for a request refused as too large (#1745)."""
+    headers = {**HOST, **AUTH, "Content-Type": "application/n-triples"}
+    body = '<http://example.org/s> <http://example.org/p> _:b .\n_:b <http://example.org/q> "o" .\n'
+
+    named = client.post(
+        "/store",
+        params={"graph": "http://example.org/g"},
+        content=body,
+        headers=headers,
+    )
+    invalid = client.post(
+        "/store", params={"graph": "not an iri"}, content=body, headers=headers
+    )
+
+    assert (named.status_code, invalid.status_code) == (204, 400)
+    structure = "<http://example.org/s> <http://example.org/p> ?b . ?b <http://example.org/q> 'o' FILTER(isBlank(?b))"
+    asked = {
+        query: client.get(
+            "/query",
+            params={"query": query},
+            headers={**HOST, **AUTH, "Accept": "application/sparql-results+json"},
+        ).json()["boolean"]
+        for query in (
+            f"ASK {{ GRAPH <http://example.org/g> {{ {structure} }} }}",
+            f"ASK {{ {structure} }}",
+        )
+    }
+    assert list(asked.values()) == [True, False]  # in the named graph only
+
+
+def test_dev_sparql_server_refuses_a_bulk_delete_from_a_named_graph(client):
+    """Its bulk delete removes the body's triples from the default graph; a
+    ``?graph=`` it would ignore is refused instead."""
+    deleted = client.request(
+        "DELETE",
+        "/store",
+        params={"graph": "http://example.org/g"},
+        content='<http://example.org/s> <http://example.org/p> "o" .',
+        headers={**HOST, **AUTH, "Content-Type": "application/n-triples"},
+    )
+
+    assert deleted.status_code == 400
