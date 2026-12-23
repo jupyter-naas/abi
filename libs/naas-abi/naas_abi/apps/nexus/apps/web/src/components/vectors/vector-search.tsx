@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
+import { Ltr } from '@/components/ui/ltr';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -173,7 +174,7 @@ export function SearchResults({
                   <td className="text-muted-foreground tabular-nums align-top">{row.rank}</td>
                   {ranked ? (
                     <td className="tabular-nums align-top" data-score="">
-                      {formatScore(row.hit.score)}
+                      <Ltr>{formatScore(row.hit.score)}</Ltr>
                     </td>
                   ) : null}
                   <td className="align-top">

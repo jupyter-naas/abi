@@ -1659,6 +1659,7 @@
 }
 
 .maps-pin-popup {
+  text-align: start;
   font-size: 0.8125rem;
   line-height: 1.35;
 }

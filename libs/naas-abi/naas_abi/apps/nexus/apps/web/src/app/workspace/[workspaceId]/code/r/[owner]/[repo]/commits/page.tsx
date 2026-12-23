@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Copy, GitBranch, GitCommit, Loader2 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
 import { failureText, ownDirection, useTimeAgo } from '../pulls/_components/prkit';
 
@@ -106,7 +107,7 @@ export default function RepoCommitsPage() {
           >
             {branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {ltrText(b.name)}
               </option>
             ))}
           </select>

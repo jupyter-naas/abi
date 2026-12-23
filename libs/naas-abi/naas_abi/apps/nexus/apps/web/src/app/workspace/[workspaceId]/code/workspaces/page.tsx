@@ -21,6 +21,7 @@ import { authFetch } from '@/stores/auth';
 import { useCodeStore, useEnsureSelectedRepo } from '@/stores/code';
 import { cn } from '@/lib/utils';
 import { PrivateGate } from '@/components/view-as/private-to-person';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
 import { failureText, readJson, RequestError } from '../r/[owner]/[repo]/pulls/_components/prkit';
 
@@ -673,7 +674,7 @@ function IdePage() {
                       >
                         {branches.map((b) => (
                           <option key={b.name} value={b.name}>
-                            {b.name}
+                            {ltrText(b.name)}
                           </option>
                         ))}
                       </select>

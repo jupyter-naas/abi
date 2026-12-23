@@ -23,6 +23,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
+import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
 import { cn } from '@/lib/utils';
@@ -307,7 +308,7 @@ export default function RepoCodePage() {
           >
             {branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {ltrText(b.name)}
               </option>
             ))}
           </select>

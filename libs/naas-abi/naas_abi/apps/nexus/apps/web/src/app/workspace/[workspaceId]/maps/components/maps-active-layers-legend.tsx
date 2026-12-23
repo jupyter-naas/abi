@@ -90,7 +90,7 @@ function LayerRow({
             <span className="min-w-0 truncate text-start">{entry.title}</span>
             <ChevronDown
               size={12}
-              className={cn('maps-legend__chevron', collapsed && 'maps-legend__chevron--collapsed')}
+              className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}
               aria-hidden
             />
           </button>
@@ -189,7 +189,7 @@ function FeedRow({
           <span className="min-w-0 truncate text-start">{title}</span>
           <ChevronDown
             size={12}
-            className={cn('maps-legend__chevron', collapsed && 'maps-legend__chevron--collapsed')}
+            className={cn('maps-legend__chevron rtl-mirror', collapsed && 'maps-legend__chevron--collapsed')}
             aria-hidden
           />
         </button>

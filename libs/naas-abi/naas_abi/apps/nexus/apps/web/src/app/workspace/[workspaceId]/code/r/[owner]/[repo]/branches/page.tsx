@@ -22,8 +22,9 @@ import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
 import { useEnsureSelectedRepo } from '@/stores/code';
+import { ltrText } from '@/i18n/bidi';
 import { useText, type Text } from '@/i18n/message';
-import { failureText, readJson } from '../pulls/_components/prkit';
+import { failureText, ownDirection, readJson } from '../pulls/_components/prkit';
 
 interface Branch {
   name: string;
@@ -284,7 +285,7 @@ export default function BranchesPage() {
                 >
                   {branches.map((b) => (
                     <option key={b.name} value={b.name}>
-                      {b.name}
+                      {ltrText(b.name)}
                     </option>
                   ))}
                 </select>
@@ -328,7 +329,7 @@ export default function BranchesPage() {
                       className="flex items-center gap-3 rounded-lg border border-border/60 p-3"
                     >
                       <GitBranch size={16} className="flex-shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{b.name}</span>
+                      <span dir="ltr" className={`min-w-0 flex-1 truncate text-sm font-medium ${ownDirection}`}>{b.name}</span>
                       {b.protected && (
                         <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600">
                           <Lock size={11} />

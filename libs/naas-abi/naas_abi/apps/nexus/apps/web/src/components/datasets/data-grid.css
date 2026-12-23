@@ -64,6 +64,16 @@
   white-space: nowrap;
 }
 
+/* A text in its own direction (dir="auto") is clipped by itself, not by its cell: it lines up with the
+   column and shows its beginning. Chrome and Safari know only the prefixed value. */
+.data-grid-table .data-grid-text {
+  display: block;
+  overflow: hidden;
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+  text-overflow: ellipsis;
+}
+
 .data-grid-table tbody tr:hover td {
   background-color: var(--data-grid-hover);
 }

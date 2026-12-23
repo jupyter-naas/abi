@@ -12,11 +12,11 @@ export function DataGridCell({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === '') {
     return <span className="data-grid-null">null</span>;
   }
-  if (typeof value === 'number') return <span className="data-grid-number">{format.number(value)}</span>;
+  if (typeof value === 'number') return <span dir="ltr" className="data-grid-number">{format.number(value)}</span>;
   if (typeof value === 'boolean') return <span className="data-grid-boolean">{String(value)}</span>;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   return (
-    <span dir="auto" title={text.length > 60 ? text : undefined}>
+    <span dir="auto" className="data-grid-text" title={text.length > 60 ? text : undefined}>
       {text}
     </span>
   );
