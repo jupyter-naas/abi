@@ -23,6 +23,10 @@ const ROUTES: Route[] = [
   { name: 'files', path: (w) => `/workspace/${w}/files` },
   { name: 'account', path: () => '/account/profile' },
   { name: 'workspace-settings', path: (w) => `/workspace/${w}/settings/general`, desktopOnly: true },
+  { name: 'maps', path: (w) => `/workspace/${w}/maps` },
+  { name: 'datasets', path: (w) => `/workspace/${w}/datasets` },
+  { name: 'vectors', path: (w) => `/workspace/${w}/vectors` },
+  { name: 'code', path: (w) => `/workspace/${w}/code` },
 ];
 
 const LOADING = '[aria-busy="true"], .animate-pulse, [role="progressbar"]';
