@@ -124,6 +124,8 @@ make build
 uv build --project libs/naas-abi-core
 ```
 
+Two repository images run the Nexus API: `.deploy/docker/images/Dockerfile`, which the root `docker-compose.yml` builds for `abi stack start` (the API as root), and `docker/images/Dockerfile.linux.x86_64`, which `make build` and the `Build ABI Container` workflow build and publish as `ghcr.io/jupyter-naas/abi/abi` (the API as `abi`). Both carry the headless Chromium of the Slides render check, which is blocking (without it, every Slides create and save answers 503), with the playwright `uv.lock` pins; the root image runs it as the user `chromium` through naas-abi's `slides-chromium`. Rebuild them when the lock moves playwright. See [docs/adr/20261223_nexus_slides_render_check.md](docs/adr/20261223_nexus_slides_render_check.md) (D3, D6) and `tests/unit/test_slides_chromium_image.py`.
+
 ## Lint, Format, Type Check
 
 ```bash
@@ -396,6 +398,7 @@ Decision:
 
 - Every file (wheel and sdist) of every package the Release job publishes (`naas-abi-proto`, `naas-abi-sdk`, `naas-abi-idp`, `naas-abi-core`, `naas-abi-marketplace`, `naas-abi`, `naas-abi-cli`) stays under **10 MiB**.
 - `make check-package-size` (`scripts/check_package_size.sh`) builds the seven packages, prints each file's size and fails, naming the file, when one is over budget. `PACKAGE_SIZE_BUDGET_MIB` overrides the budget. The `package-size` job in `.github/workflows/pull_request.yml` runs it on every pull request to `main`.
+- The same run checks that each wheel holds the data files its code reads (`scripts/check_package_data.py`, folders listed in its `CHECKED`): a file left out of `[tool.setuptools.package-data]` passes every test in a checkout and breaks the package installed from PyPI.
 - Images under `api/public` are sized for display: avatars and organization logos ≤ 256 px, logos ≤ 512 px. The Nexus API serves them as `/avatars`, `/organizations` and `/logos`.
 
 Consequences:

@@ -83,6 +83,15 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
+    # The deck theme (Slides, migration 0089): null is derived from the fields above
+    # (naas_abi/apps/nexus/slides/theme). palette_accents: JSON, six #rrggbb or null.
+    palette_ink = Column(String(16), nullable=True)
+    palette_background = Column(String(16), nullable=True)
+    palette_accents = Column(Text, nullable=True)
+    heading_font = Column(String(64), nullable=True)
+    body_font = Column(String(64), nullable=True)
+    logo_light_url = Column(Text, nullable=True)  # Logo on light backgrounds
+    logo_dark_url = Column(Text, nullable=True)  # Logo on dark backgrounds
     # The web app's language for the people of its workspaces who chose none and whose
     # workspace sets none (migration 0086, ``core/languages.py``). Never empty in the API:
     # null (an organization from before #2186) reads as ``en``.
@@ -324,6 +333,10 @@ class WorkspaceModel(Base):
 
     # Default git repo (owner/name) cloned for new coding workspaces here.
     coding_default_repo_id = Column(String, nullable=True)
+    # The GitHub repository (owner/name) and folder its module is published to by pull
+    # request (#2210, ``services/github_link``); null: not linked. The token is a secret.
+    github_repo = Column(String(200), nullable=True)
+    github_folder = Column(Text, nullable=True)
     # Made by the configuration's seeding (core/org_seed.py): the only rows it updates,
     # and the only ones its graph assignments reach. NULL for a row older than the flag.
     seeded = Column(Boolean, nullable=True, default=False)
@@ -362,12 +375,13 @@ class WorkspaceModel(Base):
 
 
 class CodingEnvironmentModel(Base):
-    """Binds a Coder workspace to the repo (or Slides slug) it was cloned from.
+    """Binds a Coder workspace to the repo (or office item) it was cloned from.
 
     Coder owns the workspace lifecycle; this row records which repo a workspace
-    belongs to so the workspaces list can be scoped per-repo. For Slides,
-    ``label`` is ``slides/<slug>`` and sidecar credentials let the Nexus Abi
-    pane bind workspace filesystem tools (Continue-parity).
+    belongs to so the workspaces list can be scoped per-repo. For a Documents or
+    Sheets item, ``label`` names it and the sidecar credentials let the Nexus Abi
+    pane bind workspace filesystem tools (Continue-parity). A Slides deck has no
+    runtime since #2209: rows labelled ``slides/...`` are no longer read.
     """
 
     __tablename__ = "coding_environments"
@@ -376,8 +390,8 @@ class CodingEnvironmentModel(Base):
     workspace_id = Column(String, nullable=False, index=True)  # Nexus workspace id
     user_id = Column(String, nullable=False, index=True)  # Nexus user id (provisioner)
     repo_id = Column(String, nullable=True)  # "owner/name" of the cloned repo
-    label = Column(String, nullable=True)  # e.g. slides/<slug> for Slides runtimes
-    sidecar_base = Column(String, nullable=True)  # http://coder-<user>-slides-<slug>:8378
+    label = Column(String, nullable=True)  # e.g. documents/<ws>/<slug> for office runtimes
+    sidecar_base = Column(String, nullable=True)  # http://coder-<user>-<name>:8378
     sidecar_secret = Column(String, nullable=True)  # bearer for abi_sidecar
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
@@ -618,7 +632,7 @@ class OntologyIconModel(Base):
 
 
 class OntologyHistoryModel(Base):
-    """The version history of one ontology of a workspace (#2200, migration 0089). One live
+    """The version history of one ontology of a workspace (#2200, migration 0091). One live
     history per IRI; deleting the ontology retires it (``deleted_at``), purged 30 days later."""
 
     __tablename__ = "ontology_histories"

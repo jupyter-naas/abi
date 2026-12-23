@@ -1,5 +1,5 @@
 """The version history of a workspace's ontologies in Nexus's database (#2200, migration
-0089): ``ontology_histories`` (one live per IRI) and ``ontology_versions``.
+0091): ``ontology_histories`` (one live per IRI) and ``ontology_versions``.
 
 A version's triples are gzip N-Triples, blank nodes written as ``_BNODE`` IRIs so that a
 blank node keeps its label from one version to the next (an N-Triples parser gives each

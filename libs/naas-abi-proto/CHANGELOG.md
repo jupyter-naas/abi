@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.15.0 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The moved head travels in error_detail; SDK conditional writes
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`fd22a52`](https://github.com/jupyter-naas/abi/commit/fd22a5201a2442e39a0b679e098698a226acef97))
+
+### Features
+
+- **core**: Source control writes conditional on the branch head
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`2a8f28c`](https://github.com/jupyter-naas/abi/commit/2a8f28cf91817056b1d97ba0604a76f5e4c3ae6a))
+
+
 ## v0.14.0 (2026-12-17)
 
 ### Features

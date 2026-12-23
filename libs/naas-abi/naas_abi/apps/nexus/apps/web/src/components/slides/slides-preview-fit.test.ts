@@ -3,8 +3,6 @@ import {
   computeSlidesPreviewScale,
   slidesPreviewIndexFromScroll,
   slidesPreviewScrollTop,
-  applySlidesTextEdits,
-  collectSlidesTextEdits,
   countSlideSections,
   coverHeroCss,
   deckBufferHasCover,
@@ -14,10 +12,8 @@ import {
   prepareSlidesCoverHtml,
   prepareSlidesPreviewHtml,
   readDeckCoverHtml,
-  sanitizeSlidesEditHtml,
   SLIDES_COVER_FIT_STYLE_ID,
   SLIDES_INDUSTRY_STAGE_SCALE,
-  SLIDES_PDF_EXPORT_ACK_MS,
   SLIDES_PREVIEW_BRIDGE_SCRIPT_ID,
   SLIDES_PREVIEW_FIT_STYLE_ID,
   SLIDES_PREVIEW_MESSAGE_SOURCE,
@@ -29,7 +25,6 @@ import {
   SLIDES_STAGE_WIDTH,
   slidesPreviewStep,
 } from './slides-preview-fit';
-import { SLIDES_PPTX_FROM_DOM_SCRIPT_ID } from './slides-pptx-from-dom';
 
 describe('computeSlidesPreviewScale', () => {
   it('contains a 16:9 stage in a wide pane (letterbox top/bottom)', () => {
@@ -62,8 +57,11 @@ describe('prepareSlidesPreviewHtml', () => {
     const once = prepareSlidesPreviewHtml(src);
     expect(once).toContain(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`);
     expect(once).toContain(`id="${SLIDES_PREVIEW_BRIDGE_SCRIPT_ID}"`);
-    expect(once).toContain(`id="${SLIDES_PPTX_FROM_DOM_SCRIPT_ID}"`);
-    expect(once).toContain('window.buildPptx = buildPptx');
+    // No export in the browser: PPTX and PDF are made on the server (#2208).
+    expect(once).not.toContain('buildPptx');
+    expect(once).not.toContain('pptxgen');
+    expect(once).not.toContain('export-pdf');
+    expect(once).not.toContain('window.print');
     expect(once).toContain(SLIDES_PREVIEW_MESSAGE_SOURCE);
     expect(once).toContain(`${SLIDES_STAGE_WIDTH}px`);
     const fitStart = once.indexOf(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`);
@@ -74,18 +72,17 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(screenCss).toContain('margin-bottom: 0 !important');
     expect(screenCss).toContain('.industry-stage');
     expect(screenCss).toContain(`transform: scale(${SLIDES_INDUSTRY_STAGE_SCALE})`);
-    expect(screenCss).toContain('nexus-slides-manual-edit');
-    expect(once).toContain('set-manual-edit');
-    expect(once).toContain('edit-commit');
-    expect(once).toContain('contenteditable');
-    expect(once).toContain('deck-menubar');
-    expect(once).toContain('export-pdf');
-    expect(once).toContain('window.print');
+    // No free Manual edit of the HTML: a deck is edited in its slots (#2207).
+    expect(once).not.toContain('nexus-slides-manual-edit');
+    expect(once).not.toContain('set-manual-edit');
+    expect(once).not.toContain('edit-commit');
+    expect(once).not.toContain('contenteditable');
+    expect(once).not.toContain('deck-menubar');
     expect(once).toContain('@media print');
     expect(once).toContain(`size: ${SLIDES_PRINT_PAGE_WIDTH_IN} ${SLIDES_PRINT_PAGE_HEIGHT_IN}; margin: 0;`);
     expect(once).not.toMatch(/@page \{[^}]*landscape/);
     expect(once).toContain('display: block !important');
-    expect(once).toContain('.slide-index');
+    expect(once).not.toContain('.slide-index');
     expect(once).toContain('.industry-stage');
     expect(once).toContain(`zoom: ${SLIDES_INDUSTRY_STAGE_SCALE}`);
     expect(once).toContain('print-color-adjust: exact');
@@ -93,15 +90,7 @@ describe('prepareSlidesPreviewHtml', () => {
     expect(once).toContain('page-break-before: always');
     expect(once).toContain('contain: strict');
     expect(once).toContain('beforeprint');
-    const ackAt = once.indexOf("type: 'export-pdf-result', ok: true");
-    const printAt = once.lastIndexOf('window.print()');
-    const timeoutAt = once.indexOf('setTimeout(function ()', ackAt);
-    expect(ackAt).toBeGreaterThan(-1);
-    expect(printAt).toBeGreaterThan(ackAt);
-    expect(timeoutAt).toBeGreaterThan(ackAt);
-    expect(timeoutAt).toBeLessThan(printAt);
     expect(SLIDES_PREVIEW_PRINT_CSS).toContain('@media print');
-    expect(SLIDES_PDF_EXPORT_ACK_MS).toBeGreaterThan(0);
     const twice = prepareSlidesPreviewHtml(once);
     expect(twice).toBe(once);
   });
@@ -142,18 +131,6 @@ describe('prepareSlidesPreviewHtml', () => {
     const onReadyAt = out.indexOf('function onReady()');
     const waitForImagesCallAt = out.indexOf('waitForImages().then');
     expect(waitForImagesCallAt).toBeGreaterThan(onReadyAt);
-  });
-
-  it('overrides a hardcoded seed buildPptx with the DOM walker', () => {
-    const src =
-      '<!doctype html><html><head></head><body><main class="deck"></main>' +
-      '<script>async function buildPptx(){ /* [["1","Context"],["2","Approach"]] */ }</script>' +
-      '</body></html>';
-    const out = prepareSlidesPreviewHtml(src);
-    const walkerAt = out.lastIndexOf('window.buildPptx = buildPptx');
-    const seedAt = out.indexOf('[["1","Context"],["2","Approach"]]');
-    expect(walkerAt).toBeGreaterThan(seedAt);
-    expect(out).toContain(SLIDES_PPTX_FROM_DOM_SCRIPT_ID);
   });
 
   it('prefixes when head is missing', () => {
@@ -254,41 +231,8 @@ describe('countSlideSections', () => {
   });
 });
 
-describe('sanitizeSlidesEditHtml', () => {
-  it('drops script tags, event handlers, and javascript urls', () => {
-    const dirty =
-      'Hello <script>alert(1)</script><img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>';
-    const clean = sanitizeSlidesEditHtml(dirty);
-    expect(clean).toContain('Hello');
-    expect(clean).not.toContain('script');
-    expect(clean).not.toContain('onerror');
-    expect(clean).not.toContain('javascript:');
-    expect(clean).not.toContain('<img');
-  });
-
-  it('keeps bold and safe links', () => {
-    expect(sanitizeSlidesEditHtml('A <strong>B</strong>')).toBe('A <strong>B</strong>');
-    expect(sanitizeSlidesEditHtml('<a href="https://example.com">x</a>')).toContain(
-      'href="https://example.com"',
-    );
-  });
-});
-
 describe('isSlidesPreviewMessage', () => {
-  it('accepts a well-formed edit-commit and rejects a loose payload', () => {
-    expect(
-      isSlidesPreviewMessage({
-        source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-        type: 'edit-commit',
-        edits: [{ path: '0:h1:0', html: 'Hi' }],
-      }),
-    ).toBe(true);
-    expect(
-      isSlidesPreviewMessage({
-        source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-        type: 'edit-commit',
-      }),
-    ).toBe(false);
+  it('accepts a message of the preview and rejects any other', () => {
     expect(
       isSlidesPreviewMessage({
         source: SLIDES_PREVIEW_MESSAGE_SOURCE,
@@ -296,28 +240,8 @@ describe('isSlidesPreviewMessage', () => {
         height: 720,
       }),
     ).toBe(true);
-  });
-});
-
-describe('applySlidesTextEdits', () => {
-  it('writes one heading and leaves the other slide alone', () => {
-    const next = applySlidesTextEdits(TWO_SLIDE_DECK, [
-      { path: '0:h1:0', html: 'New Cover <script>steal()</script>' },
-    ]);
-    expect(next).toContain('New Cover');
-    expect(next).not.toContain('steal()');
-    expect(next).not.toContain('Cover Title');
-    expect(next).toContain('Agenda');
-    expect(collectSlidesTextEdits(TWO_SLIDE_DECK).map((e) => e.path)).toEqual([
-      '0:h1:0',
-      '1:h1:0',
-    ]);
-  });
-
-  it('ignores unknown paths', () => {
-    expect(applySlidesTextEdits(TWO_SLIDE_DECK, [{ path: '9:h1:0', html: 'Nope' }])).toBe(
-      TWO_SLIDE_DECK,
-    );
+    expect(isSlidesPreviewMessage({ source: 'elsewhere', type: 'ready', height: 720 })).toBe(false);
+    expect(isSlidesPreviewMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE })).toBe(false);
   });
 });
 

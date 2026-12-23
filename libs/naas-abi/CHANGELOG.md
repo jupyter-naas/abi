@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.31.0 (2026-12-23)
+
+### Bug Fixes
+
+- **nexus**: Slides editor classes on logical sides for right to left
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`45395a5`](https://github.com/jupyter-naas/abi/commit/45395a571ccf5dc4c34193299d1ddcc059702994))
+
+
 ## v8.30.0 (2026-12-23)
 
 ### Bug Fixes

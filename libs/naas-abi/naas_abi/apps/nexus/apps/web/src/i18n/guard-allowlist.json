@@ -454,11 +454,6 @@
     "reason": "The workbook's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
   },
   {
-    "text": "slides/ /deck.html",
-    "file": "src/app/workspace/[workspaceId]/slides/[slug]/page.tsx",
-    "reason": "The deck's file path in its git project, shown as the header's subtitle while it loads; a path, not words."
-  },
-  {
     "text": "A database schema needs a title property",
     "file": "src/components/database-view/model.ts",
     "reason": "A programming error thrown when a page declares a schema without a title property; it fails the page's tests, no person reads it."

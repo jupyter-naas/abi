@@ -3,7 +3,8 @@
 An app project is a static app (``manifest.json`` plus HTML/CSS/JS, no build)
 that a workspace creates or copies from a module app and edits in Nexus.
 
-* ``AppProjectRepositoryPort``: the durable, versioned copy (a git branch).
+* ``AppProjectRepositoryPort``: the durable, versioned copy (a git branch), the
+  shared git-backed project layer (``services/git_projects``) for app keys.
 * ``AppDraftStorePort``: the live working copy the editor, the preview and
   the Apps agent read and write between saves.
 * ``ModuleAppSourcePort``: the module apps on disk that "Edit" duplicates.
@@ -18,20 +19,30 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
+    ProjectAuthor,
+    ProjectCommit,
+    ProjectError,
+    ProjectExistsError,
+    ProjectNotFoundError,
+    ProjectRepositoryPort,
+    ProjectSubmission,
+)
+
 BRANCH_PREFIX = "apps/"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
-class AppProjectError(Exception):
+class AppProjectError(ProjectError):
     """Base error for app projects."""
 
 
-class AppProjectNotFoundError(AppProjectError):
+class AppProjectNotFoundError(AppProjectError, ProjectNotFoundError):
     pass
 
 
-class AppProjectExistsError(AppProjectError):
+class AppProjectExistsError(AppProjectError, ProjectExistsError):
     pass
 
 
@@ -79,11 +90,7 @@ class AppProjectKey:
         return f"{self.root}.project.json"
 
 
-@dataclass(frozen=True)
-class AppAuthor:
-    user_id: str
-    name: str
-    email: str
+AppAuthor = ProjectAuthor
 
 
 @dataclass(frozen=True)
@@ -92,12 +99,7 @@ class AppFile:
     size: int = 0
 
 
-@dataclass(frozen=True)
-class AppCommit:
-    sha: str
-    message: str
-    author: str
-    date: str | None = None
+AppCommit = ProjectCommit
 
 
 @dataclass(frozen=True)
@@ -117,14 +119,7 @@ class AppOrigin:
     imported_files: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class AppSubmission:
-    branch: str
-    url: str | None
-    commit_sha: str | None
-    pull_request_url: str | None = None
-    target_path: str = ""
-    submitted_at: str | None = None
+AppSubmission = ProjectSubmission
 
 
 @dataclass
@@ -213,40 +208,8 @@ class ModuleAppSource:
     skipped: tuple[str, ...] = ()
 
 
-class AppProjectRepositoryPort(ABC):
-    @abstractmethod
-    def list_projects(self, workspace_id: str) -> list[tuple[str, str]]:
-        """``(slug, head_sha)`` of every project branch of the workspace."""
-
-    @abstractmethod
-    def create(self, key: AppProjectKey) -> None:
-        """Create the project branch. Raises ``AppProjectExistsError``."""
-
-    @abstractmethod
-    def read_meta(self, key: AppProjectKey) -> dict[str, Any] | None: ...
-
-    @abstractmethod
-    def head(self, key: AppProjectKey) -> str | None: ...
-
-    @abstractmethod
-    def read_files(self, key: AppProjectKey) -> dict[str, bytes]:
-        """Every file of the saved app, keyed by path relative to ``key.root``."""
-
-    @abstractmethod
-    def commit(
-        self,
-        key: AppProjectKey,
-        *,
-        writes: dict[str, bytes],
-        deletes: list[str],
-        meta: dict[str, Any] | None,
-        message: str,
-        author: AppAuthor,
-    ) -> str:
-        """One commit on the project branch; returns its sha."""
-
-    @abstractmethod
-    def history(self, key: AppProjectKey, limit: int = 20) -> list[AppCommit]: ...
+class AppProjectRepositoryPort(ProjectRepositoryPort["AppProjectKey"]):
+    """The git-backed project layer, for app projects (``services/git_projects``)."""
 
 
 class AppDraftStorePort(ABC):

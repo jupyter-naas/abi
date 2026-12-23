@@ -13,15 +13,26 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     ValidationError,
 )
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
 
-class TestLocalGitAdapter(GenericSourceControlSecondaryAdapterTest):
+class TestLocalGitAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract):
     @pytest.fixture
     def adapter_class(self):
         return LocalGitAdapter
+
+    @pytest.fixture
+    def writable(self, tmp_path):
+        adapter = LocalGitAdapter(repos_root=str(tmp_path / "git"))
+        adapter.ensure_repo(owner="alice", name="proj")
+        adapter.create_branch(repo_id="alice/proj", name="slides/deck", from_ref="main")
+        return adapter, "alice/proj", "slides/deck"
 
 
 @pytest.fixture
@@ -309,3 +320,186 @@ def test_checkout_refuses_a_ref_that_reads_as_an_option(
         adapter._checkout(tmp_path, branch, env={})
 
     assert calls == []
+
+
+def _head(adapter: LocalGitAdapter, repo_id: str, branch: str) -> str:
+    return adapter.list_commits(repo_id=repo_id, ref=branch, limit=1)[0].sha
+
+
+def test_get_diff_reports_the_files_changed_between_two_commits(
+    adapter: LocalGitAdapter,
+) -> None:
+    """A deck's history diff (``/slides/projects/{slug}/history/diff``) works on
+    the local runtime, as on Forgejo: added, modified, deleted and renamed files,
+    with their line counts and patch."""
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    branch = "slides/q3-review"
+    adapter.create_branch(repo_id=repo_id, name=branch, from_ref="main")
+    adapter.upsert_files(
+        repo_id=repo_id,
+        files=(
+            FileWrite(
+                path="slides/q3-review/deck.json", content='{\n  "slides": []\n}\n'
+            ),
+            FileWrite(path="slides/q3-review/notes.md", content="one\ntwo\n"),
+            FileWrite(path="slides/q3-review/old.txt", content="gone\n"),
+        ),
+        message="feat(slides): create q3-review",
+        branch=branch,
+    )
+    base = _head(adapter, repo_id, branch)
+    adapter.upsert_files(
+        repo_id=repo_id,
+        files=(
+            FileWrite(
+                path="slides/q3-review/deck.json",
+                content='{\n  "slides": [1]\n}\n',
+            ),
+            FileWrite(path="slides/q3-review/old.txt", content="", delete=True),
+            FileWrite(path="slides/q3-review/project.json", content="{}\n"),
+            FileWrite(path="slides/q3-review/notes.md", content="", delete=True),
+            FileWrite(path="slides/q3-review/speaker.md", content="one\ntwo\n"),
+        ),
+        message="feat(slides): edit q3-review",
+        branch=branch,
+    )
+    head = _head(adapter, repo_id, branch)
+
+    diff = adapter.get_diff(repo_id=repo_id, base=base, head=head)
+
+    by_path = {f.path: f for f in diff.files}
+    assert set(by_path) == {
+        "slides/q3-review/deck.json",
+        "slides/q3-review/old.txt",
+        "slides/q3-review/project.json",
+        "slides/q3-review/speaker.md",
+    }
+    changed = by_path["slides/q3-review/deck.json"]
+    assert (changed.status, changed.additions, changed.deletions) == ("modified", 1, 1)
+    assert changed.patch and '+  "slides": [1]' in changed.patch
+    assert by_path["slides/q3-review/old.txt"].status == "removed"
+    assert by_path["slides/q3-review/project.json"].status == "added"
+    renamed = by_path["slides/q3-review/speaker.md"]
+    assert (renamed.status, renamed.old_path) == (
+        "renamed",
+        "slides/q3-review/notes.md",
+    )
+    assert adapter.get_diff(repo_id=repo_id, base=head, head=head).files == ()
+
+
+def test_get_diff_refuses_what_is_not_a_commit_id(adapter: LocalGitAdapter) -> None:
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    head = _head(adapter, repo_id, "main")
+    for bad in ("--output=/tmp/x", "main", "HEAD~1", f"{head}..{head}"):
+        with pytest.raises(ValidationError):
+            adapter.get_diff(repo_id=repo_id, base=bad, head=head)
+    with pytest.raises(RepoNotFoundError):
+        adapter.get_diff(repo_id="abi/missing", base=head, head=head)
+
+
+def test_the_default_branch_stays_main_after_a_write_on_another_branch(
+    adapter: LocalGitAdapter,
+) -> None:
+    """Each write checks its branch out: the default branch is not whatever was
+    written last, or a new deck branch would start from another deck's."""
+    repo = adapter.ensure_repo(owner="abi", name="demo")
+    repo_id = f"{repo.owner}/{repo.name}"
+    adapter.create_branch(repo_id=repo_id, name="slides/one", from_ref="main")
+    adapter.upsert_file(
+        repo_id=repo_id,
+        path="slides/one/deck.json",
+        content="{}\n",
+        message="add deck",
+        branch="slides/one",
+    )
+
+    (listed,) = adapter.list_repos()
+    assert listed.default_branch == "main"
+    assert [e.name for e in adapter.list_contents(repo_id=repo_id)] == ["README.md"]
+
+
+def test_a_write_after_a_conditional_one_keeps_it(adapter: LocalGitAdapter) -> None:
+    """A conditional write swaps the ref without the checkout; the checkout's
+    index must not carry the old tree into the next commit."""
+    adapter.ensure_repo(owner="alice", name="proj")
+    adapter.upsert_file(
+        repo_id="alice/proj", path="a.txt", content="a", message="a", branch="main"
+    )
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("b.txt", "b")],
+        message="b",
+        branch="main",
+        expected_head=_head(adapter, "alice/proj", "main"),
+    )
+
+    adapter.upsert_file(
+        repo_id="alice/proj", path="c.txt", content="c", message="c", branch="main"
+    )
+
+    for path, text in (("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")):
+        assert adapter.get_file(repo_id="alice/proj", path=path).text == text
+
+
+def test_a_conditional_write_deletes_and_keeps_the_rest(adapter: LocalGitAdapter) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("d/a.txt", "a"), FileWrite("d/b.bin", b"\x00\xff")],
+        message="seed",
+        branch="main",
+    )
+
+    adapter.upsert_files(
+        repo_id="alice/proj",
+        files=[FileWrite("d/a.txt", "", delete=True), FileWrite("d/c.txt", "c")],
+        message="change",
+        branch="main",
+        expected_head=_head(adapter, "alice/proj", "main"),
+    )
+
+    listed = [e.path for e in adapter.list_contents(repo_id="alice/proj", path="d")]
+    assert listed == ["d/b.bin", "d/c.txt"]
+    assert adapter.get_file(repo_id="alice/proj", path="d/b.bin").data == b"\x00\xff"
+
+
+def test_a_conditional_write_never_goes_through_a_committed_link(
+    adapter: LocalGitAdapter, tmp_path
+) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    repo = tmp_path / "git" / "alice" / "proj"
+    (repo / "link").symlink_to(tmp_path)
+    subprocess.run(["git", "add", "link"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "link"],
+        cwd=repo,
+        check=True,
+    )
+    for path in ("link", "link/x"):
+        with pytest.raises(ValidationError):
+            adapter.upsert_files(
+                repo_id="alice/proj",
+                files=[FileWrite(path, "x")],
+                message="m",
+                branch="main",
+                expected_head=_head(adapter, "alice/proj", "main"),
+            )
+    assert not (tmp_path / "x").exists()
+
+
+def test_the_service_refuses_an_expected_head_that_is_no_commit_id(
+    adapter: LocalGitAdapter,
+) -> None:
+    adapter.ensure_repo(owner="alice", name="proj")
+    service = SourceControlService(adapter)
+    for bad in ("main", "HEAD~1", "--all"):
+        with pytest.raises(ValidationError):
+            service.upsert_files(
+                repo_id="alice/proj",
+                files=[FileWrite("a.txt", "a")],
+                message="m",
+                branch="main",
+                expected_head=bad,
+            )

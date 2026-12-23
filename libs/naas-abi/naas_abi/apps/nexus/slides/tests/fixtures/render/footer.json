@@ -1,0 +1,42 @@
+{
+  "about": "An element stylesheet that hides the footer of a content slide.",
+  "html": [
+    [
+      "data-chrome=\"footer\" style=\"",
+      "data-chrome=\"footer\" style=\"visibility:hidden;"
+    ]
+  ],
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "body": "Nine customers in ten renewed."
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "footer",
+      "message": "slide s2: the footer of its layout is not shown; pick a layout that leaves the footer row free",
+      "slide": "s2",
+      "slot": null,
+      "item": null,
+      "limit": "shown",
+      "actual": "missing"
+    }
+  ]
+}

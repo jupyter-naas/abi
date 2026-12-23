@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi"
-version = "8.30.0"
+version = "8.31.0"
 description = "Multi-agent orchestrator and knowledge graph management system for AI orchestration, providing comprehensive coordination of specialized AI agents and semantic data management capabilities"
 readme = "README.md"
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
@@ -55,6 +55,17 @@ dependencies = [
     # schema validator passes an empty `referencing.Registry` (schemas come from
     # remote modules).
     "jsonschema>=4.18",
+    # Checks a Slides deck graph against its SHACL structure shapes (level 2 of the
+    # deck contract, docs/adr/20261222_nexus_slides_deck_contract.md).
+    "pyshacl>=0.30,<1",
+    # Drives the headless Chromium the Slides render check measures every save in
+    # (level 3, docs/adr/20261223_nexus_slides_render_check.md), and the capacity
+    # measurement. The browser itself is the API image's (.deploy/docker/images/Dockerfile,
+    # docker/images/Dockerfile.linux.x86_64) or `playwright install chromium`.
+    "playwright>=1.49,<2",
+    # Writes a Slides deck's native PPTX: the master, its layouts and placeholders, the
+    # slides filled by idx (docs/adr/20261223_nexus_slides_exports.md).
+    "python-pptx>=1.0.2,<2",
     # The plural forms and the codes of the world's languages (CLDR, as the browser's
     # Intl): what a translated text of the web app is checked with (Nexus /api/languages).
     "babel>=2.12",
@@ -85,6 +96,16 @@ naas_abi = [
     "apps/nexus/assets/**/*",
     "apps/nexus/languages.json",
     "apps/nexus/apps/web/messages/en.json",
+    "apps/nexus/slides/layouts/**/*",
+    "apps/nexus/slides/generated/*",
+    "apps/nexus/slides/elements/*",
+    "apps/nexus/slides/themes_fixtures/*",
+    "apps/nexus/slides/export/base.pptx",
+    # Read at import and at runtime (render check, default theme, the script the
+    # images run Chromium through): scripts/check_package_data.py checks the wheel.
+    "apps/nexus/slides/render_check.js",
+    "apps/nexus/slides/theme/*.json",
+    "apps/nexus/slides/slides-chromium",
     "ontologies/**/*",
     "apps/nexus/demo/**/*",
 ]

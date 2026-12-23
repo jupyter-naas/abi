@@ -136,7 +136,7 @@ jobs:
 
           # The API reports its version via get_git_tag() -> the VERSION file baked
           # into the image at build time from `git describe --tags`
-          # (see .deploy/docker/images/Dockerfile.linux.x86_64). Use the exact same
+          # (see docker/images/Dockerfile.linux.x86_64). Use the exact same
           # source of truth here so the strings can actually match.
           EXPECTED_VERSION=$(git describe --tags 2>/dev/null || echo "unknown")
           echo "✅ Expected version (git describe --tags): $EXPECTED_VERSION"

@@ -24,7 +24,7 @@ Nexus `AGENTS.md`, "Ontology catalog".
 | `service.py` | `OntologyService`: the catalog, dictionary and overview reads; `create_ontology`, `import_ontology`, `add_class`, `add_object_property`, `update_term`, `term_references`, `delete_term`, `update_ontology`, `delete_ontology`, `export_ontology` |
 | `history.py` | `OntologyHistory`: the per-ontology lock and `base_version` check (`writing`), a version per change (`record`, checkpoints on drift), the baseline, compare, retire and purge |
 | `ontology_versions.py` | Pure: `rebuild` (checkpoint + deltas), `difference`, `compare` (terms added, removed, changed), the version data |
-| `adapters/secondary/ontology_versions_sql.py` | `ontology_histories` and `ontology_versions` in the Nexus database (migration `0089`), triples as gzip N-Triples |
+| `adapters/secondary/ontology_versions_sql.py` | `ontology_histories` and `ontology_versions` in the Nexus database (migration `0091`), triples as gzip N-Triples |
 | `ontology_edit.py` | Pure: the triples a change removes and adds (`set_text`, `set_links`, `axioms_of`), a term's kind and label |
 | `ontology__schema.py` | Domain data (`CreatedOntologyData`, `ImportedOntologyData`, `TermReferenceData`) and errors, each with its HTTP status |
 | `sharing.py` | `share_new_ontology` (a new or imported ontology given to its workspace and the form's targets), `withdraw_ontology` (taken from every workspace before a deletion) |

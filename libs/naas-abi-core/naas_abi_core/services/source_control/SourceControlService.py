@@ -424,12 +424,18 @@ class SourceControlService(ServiceBase):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
+        """See ``ISourceControlAdapter.upsert_files``; ``expected_head`` makes the
+        commit conditional on the branch's head (``HeadMovedError`` otherwise)."""
         for item in files:
             if item.path:  # an empty path is no write: adapters skip it
                 _check_path(item.path)
         _check_ref(branch, "branch")
+        if expected_head is not None:
+            _check_commit(expected_head, "expected_head")
         self._on_branch("UpsertFiles", repo_id, branch)
+        conditional = {} if expected_head is None else {"expected_head": expected_head}
         commit = self._adapter.upsert_files(
             repo_id=repo_id,
             files=files,
@@ -437,6 +443,7 @@ class SourceControlService(ServiceBase):
             branch=branch,
             author_name=author_name,
             author_email=author_email,
+            **conditional,
         )
         self.__files_committed(
             repo_id, branch, commit, sum(1 for item in files if item.path)

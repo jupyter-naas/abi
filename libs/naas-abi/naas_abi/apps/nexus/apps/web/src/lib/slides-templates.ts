@@ -25,6 +25,8 @@ export type SlidesSeedTemplate = {
   preview_ink: string;
   slides: SlidesTemplateSlide[];
   assets: SlidesTemplateAsset[];
+  /** True on the row the server uses for a plain New Presentation click. */
+  is_default?: boolean;
 };
 
 /**
@@ -76,7 +78,21 @@ export type SlidesTemplateMenuRow =
   | { kind: 'heading'; id: string; label: string }
   | { kind: 'template'; id: string; label: string; swatch?: string };
 
-export const SLIDES_HOME_BLANK_TEMPLATE_ID = 'abi/minimal-light-v1';
+/**
+ * The template a New Presentation click uses: the one asked for, else the row the
+ * server flags as its default, else the first row. Undefined lets the server
+ * decide (no catalog yet). No template id is named here: the default is a setting.
+ */
+export function resolveSlidesTemplateId(
+  templates: Array<Pick<SlidesSeedTemplate, 'id'> & { is_default?: boolean }>,
+  explicit?: string | null,
+): string | undefined {
+  const wanted = (explicit || '').trim();
+  if (wanted) return wanted;
+  const flagged = templates.find((row) => row.is_default && (row.id || '').trim());
+  if (flagged) return flagged.id;
+  return templates.map((row) => (row.id || '').trim()).find(Boolean);
+}
 
 export type SlidesHomeTemplateCard = {
   id: string;
@@ -88,18 +104,16 @@ export type SlidesHomeTemplateCard = {
 /**
  * Home-page template strip: Blank first, then the catalog in source order.
  *
- * Blank always creates the default seed, even if that id is missing from the
- * catalog payload. Labels stay human names; no `source/` prefixes.
+ * Blank is the default template (an empty id, the server's default, before the
+ * catalog loads). Labels stay human names; no `source/` prefixes.
  */
 export function slidesHomeTemplateCards(
-  templates: Array<Pick<SlidesSeedTemplate, 'id' | 'name'>>,
+  templates: Array<Pick<SlidesSeedTemplate, 'id' | 'name'> & { is_default?: boolean }>,
 ): SlidesHomeTemplateCard[] {
-  const seen = new Set<string>([
-    SLIDES_HOME_BLANK_TEMPLATE_ID,
-    templateStem(SLIDES_HOME_BLANK_TEMPLATE_ID),
-  ]);
+  const blankId = resolveSlidesTemplateId(templates) ?? '';
+  const seen = new Set<string>([blankId, templateStem(blankId)]);
   const cards: SlidesHomeTemplateCard[] = [
-    { id: SLIDES_HOME_BLANK_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
+    { id: blankId, label: msg('documents.office.templates.blank'), blank: true },
   ];
 
   for (const template of templates) {
@@ -223,7 +237,7 @@ export function templatePreviewColors(
  * Catalog name for a project.json template_id.
  *
  * Returns null when the id is empty or not in the catalog. Never invents a
- * name and never falls back to Minimal Light.
+ * name and never falls back on the default template.
  */
 export function templateDisplayName(
   templateId: string | null | undefined,

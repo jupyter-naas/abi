@@ -59,3 +59,69 @@
   border: 1px dashed var(--border-hex);
   background-color: var(--muted-bg-hex);
 }
+
+/* Presentations (#2203): the deck palette as a row of swatches, the logos on their background. */
+.org-settings-deck-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: var(--space-4);
+}
+
+.org-settings-deck-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
+}
+
+.org-settings-deck-chip {
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border-hex);
+  cursor: pointer;
+}
+
+.org-settings-deck-chip:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.org-settings-deck-swatch-name {
+  font-size: var(--font-size-xs);
+  color: var(--foreground-hex);
+}
+
+.org-settings-deck-swatch-state {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+button.org-settings-deck-swatch-state {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.org-settings-deck-logo {
+  display: flex;
+  min-height: 80px;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  border: 1px solid var(--border-hex);
+  background-color: #ffffff;
+}
+
+.org-settings-deck-logo[data-logo-preview='dark'] {
+  background-color: #1d1d1f;
+}
+
+.org-settings-deck-logo-empty {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}

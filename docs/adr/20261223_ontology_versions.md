@@ -19,7 +19,7 @@ restore of the platform.
 ## Decision
 
 1. **The history is in the Nexus database**, not in the triple store: `ontology_histories` (one per ontology IRI and
-   life) and `ontology_versions` (migration `0089`). The triple store keeps only the current content, so SPARQL,
+   life) and `ontology_versions` (migration `0091`). The triple store keeps only the current content, so SPARQL,
    the dictionary and the exports read one graph as before. Who, when and the paging are a SQL query.
 2. **A version is a delta, with checkpoints.** Each version stores the triples it removed and added (gzip N-Triples,
    blank nodes written as `urn:x-nexus-ontology-version:bnode:<label>` IRIs, the labels the store gives them back

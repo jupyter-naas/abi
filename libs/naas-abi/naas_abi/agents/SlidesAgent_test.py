@@ -21,23 +21,44 @@ def test_slides_agent_prompt_requires_research_then_write() -> None:
     assert "web_search" in prompt
     assert "Research loop" in prompt
     assert "Plan, then write" in prompt
-    assert "write_slides_sections" in prompt
-    assert "resolve_person_portrait" in prompt
-    assert "adapt_deck_images" in prompt
-    assert "all deck photos/images" in prompt
-    assert "named person's photo" in prompt
-    assert "plain visible text" in prompt
-    assert "Never escape the tags" in prompt
     assert "Do not re-read" in prompt
     assert "start writing immediately" not in prompt
-    assert "Context / Approach / Plan" in prompt
-    assert "deck.html" in prompt
     assert SLIDES_GUIDELINES in prompt
+
+
+def test_slides_agent_prompt_is_about_the_layout_catalogue_and_values() -> None:
+    """The agent writes slot values with operation tools, never HTML; a value too
+    long is shortened or moved to a roomier layout, never shrunk."""
+    prompt = SlidesAgent.system_prompt
+    for tool in (
+        "list_layouts",
+        "add_slide",
+        "set_slots",
+        "change_layout",
+        "read_deck",
+    ):
+        assert tool in prompt
+    assert "never HTML or CSS" in prompt
+    assert "shorten it or pick a roomier layout" in prompt
+    assert "Never shrink the text" in prompt
+    assert "tab_label" in prompt
+    assert "cover-image" in prompt
+    assert "resolve_person_portrait" in prompt and "save_image" in prompt
+    assert "slide s4, slot body: 612 characters, capacity 480" in prompt
+    for gone in (
+        "write_slides_sections",
+        "replace_in_slides_deck",
+        "adapt_deck_images",
+        "deck.html",
+        "buildPptx",
+        "data-layout",
+    ):
+        assert gone not in prompt, gone
 
 
 def test_slides_agent_prompt_covers_creating_a_deck_from_the_main_chat() -> None:
     prompt = SlidesAgent.system_prompt
-    assert "create_slides_project" in prompt
+    assert "create_deck" in prompt
     assert "no deck is open" in prompt.lower()
 
 
@@ -56,14 +77,30 @@ def test_slides_agent_default_model_is_the_policy_fallback() -> None:
 
 def test_slides_agent_owns_the_write_and_research_tools() -> None:
     names = {tool.name for tool in SlidesAgent.get_tools()}
-    assert "create_slides_project" in names
-    assert "write_slides_deck" in names
-    assert "write_slides_section" in names
-    assert "write_slides_sections" in names
-    assert "adapt_deck_images" in names
-    assert "resolve_person_portrait" in names
-    assert "replace_slide_image" in names
-    assert "replace_in_slides_deck" in names
+    assert {
+        "create_deck",
+        "list_layouts",
+        "add_slide",
+        "set_slots",
+        "change_layout",
+        "move_slide",
+        "duplicate_slide",
+        "delete_slide",
+        "read_deck",
+        "read_slide",
+        "validate_deck",
+        "export_deck",
+        "publish_deck",
+        "resolve_person_portrait",
+    } <= names
+    assert not names & {
+        "write_slides_deck",
+        "write_slides_section",
+        "write_slides_sections",
+        "replace_in_slides_deck",
+        "replace_slide_image",
+        "adapt_deck_images",
+    }
     assert "web_search" in names
     assert "web_fetch" in names
     source = inspect.getsource(SlidesAgent.get_tools)
@@ -121,7 +158,7 @@ def test_new_loads_the_slides_model_and_keeps_write_tools(monkeypatch) -> None:
 
     assert isinstance(agent, SlidesAgent)
     assert agent.name == "Slides"
-    assert "create_slides_project" in names
+    assert "create_deck" in names
     assert "web_search" in names
 
 
@@ -140,3 +177,69 @@ def test_abi_get_intents_include_slides_handoff() -> None:
     assert "create a presentation" in values
     assert "fais des slides" in values
     assert SlidesAgent.description in {intent.intent_value for intent in slides_intents}
+
+
+def _openrouter_parameters(model_id: str) -> set[str]:
+    """``supported_parameters`` of the OpenRouter registration of ``model_id`` (the
+    catalogue OpenRouter publishes), read from its marketplace file without loading it."""
+    import ast
+    from pathlib import Path
+
+    models = (
+        Path(__file__).resolve().parents[3]
+        / "naas-abi-marketplace"
+        / "naas_abi_marketplace"
+        / "ai"
+        / "openrouter"
+        / "models"
+    )
+    for path in models.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        ids = {
+            node.value.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "MODEL_ID" for t in node.targets
+            )
+            and isinstance(node.value, ast.Constant)
+        }
+        if model_id not in ids:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == "supported_parameters":
+                return set(ast.literal_eval(node.value))
+    raise AssertionError(f"no OpenRouter registration of {model_id}")
+
+
+def test_the_configured_slides_models_take_strict_tool_schemas() -> None:
+    """Model check (#2206): the models a slides turn runs on (``abi_slides_agent_model``,
+    else ``abi_agent_model``: ABI's default, this repository's config, the policy's
+    fallback) take tools with a strict JSON schema (OpenRouter: ``tools`` and
+    ``structured_outputs``). The tool schemas are strict (``slides_tools_test``)."""
+    import re
+    from pathlib import Path
+
+    from naas_abi import ABIModule
+
+    configured = {DEFAULT_SLIDES_MODEL}
+    defaults = ABIModule.Configuration.model_fields
+    configured.add(str(defaults["abi_agent_model"].default))
+    config = (Path(__file__).resolve().parents[4] / "config.yaml").read_text(
+        encoding="utf-8"
+    )
+    configured |= set(
+        re.findall(
+            r'^\s*abi_(?:slides_)?agent_model:\s*"([^"]+)"', config, re.MULTILINE
+        )
+    )
+    vendors = {"claude": "anthropic", "gpt": "openai"}
+    for model_id in sorted(configured):
+        routed = (
+            model_id
+            if "/" in model_id
+            else f"{vendors[model_id.split('-')[0]]}/{model_id}"
+        )
+        assert {"tools", "structured_outputs"} <= _openrouter_parameters(routed), (
+            model_id
+        )
