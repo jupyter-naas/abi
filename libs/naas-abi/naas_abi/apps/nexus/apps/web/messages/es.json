@@ -519,9 +519,6 @@
         "filesTree": "Archivos de ontología",
         "noFiles": "No se encontraron archivos de ontología",
         "loadingOntologies": "Cargando ontologías...",
-        "references": "Referencias ({count})",
-        "referenceCounts": "{classes}c / {properties}p",
-        "moreClasses": "+{count} clases más",
         "unknownModule": "Módulo desconocido",
         "filesLoadFailed": "No se pudieron cargar los archivos del espacio de trabajo. Use Ver → Actualizar para reintentarlo.",
         "noWorkspace": "Seleccione un espacio de trabajo antes de cargar ontologías.",
@@ -592,7 +589,6 @@
           "refreshBucket": "Vaciar la categoría BFO en caché y determinarla de nuevo",
           "termSection": "Término {name}",
           "referencedBadge": "Referenciado",
-          "saveUnavailable": "Todavía no se puede guardar este término",
           "definition": "Definición",
           "definitionsAcross": "Definiciones en los archivos de origen",
           "examples": "Ejemplos",
@@ -1395,6 +1391,10 @@
     },
     "presence": {
       "online": "{count, plural, one {# persona en línea} other {# personas en línea}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "Acceso rápido al panel derecho",
+      "chatLauncherHint": "El botón de chat en la esquina inferior derecha de la página"
     }
   },
   "auth": {
@@ -1564,6 +1564,7 @@
         "description": "Su propio idioma. Si no lo define, se usa el de su espacio de trabajo y, en su defecto, el de su organización.",
         "hint": "Al elegir un idioma, la página se recarga en él. La elección se guarda en su cuenta.",
         "pseudo": "Pseudoidioma (desarrollo)",
+        "pseudoRtl": "Pseudoidioma reflejado, de derecha a izquierda (desarrollo)",
         "saveFailed": "No se pudo guardar el idioma en su cuenta",
         "notSet": "Sin definir"
       }
@@ -1880,7 +1881,9 @@
       "wallpaper": "Fondo de escritorio…",
       "wallpaperAdminsOnly": "Solo los administradores del espacio de trabajo pueden cambiar el fondo de escritorio",
       "widgets": "Editar widgets…",
-      "widgetsAdminsOnly": "Solo los administradores del espacio de trabajo pueden editar los widgets"
+      "widgetsAdminsOnly": "Solo los administradores del espacio de trabajo pueden editar los widgets",
+      "addWidgetsButton": "Botón Añadir widgets",
+      "addWidgetsButtonHint": "El botón Añadir widgets en la esquina inferior derecha de Inicio"
     },
     "widgets": {
       "label": "Widgets",
@@ -4520,7 +4523,6 @@
       "restrictionsTitle": "Declaraciones owl:Restriction distintas hechas en esta ontología. Ábralas en Términos.",
       "figureTitle": "Filtrar la barra lateral y abrir Términos para {kind}",
       "openNetwork": "Abrir Red para {kind}",
-      "saveUnavailable": "Todavía no se puede guardar esta ontología",
       "unreadable": "No se pudo leer esta ontología.",
       "noClassesToDraw": "No hay clases que dibujar.",
       "noRestrictions": "Esta ontología no declara ninguna restricción.",
@@ -4755,9 +4757,7 @@
     "store": {
       "fetchClassesFailed": "No se pudieron obtener las clases: {status}",
       "fetchRelationshipsFailed": "No se pudieron obtener las relaciones: {status}",
-      "fetchViewFailed": "No se pudo obtener {view}: {status}",
-      "apiUnavailable": "API no disponible",
-      "importFailed": "No se pudo importar la ontología"
+      "fetchViewFailed": "No se pudo obtener {view}: {status}"
     },
     "iconPicker": {
       "libraryFailed": "No se pudo cargar la biblioteca de iconos. Inténtelo de nuevo.",
@@ -4863,24 +4863,20 @@
       "note": "Exporta el archivo de definición de la ontología tal cual. La descarga empieza de inmediato."
     },
     "importPage": {
-      "status": {
-        "processing": "En curso"
-      },
       "unsupported": "Formato no admitido. Formatos aceptados: {formats}",
-      "importFailedFallback": "No se pudo importar la ontología",
       "complete": "Importación completada",
       "completeDetail": "«{name}» importada: {classes, plural, one {# clase} other {# clases}}, {properties, plural, one {# propiedad} other {# propiedades}}",
       "failed": "Error en la importación",
       "title": "Importar ontología",
-      "intro": "Suba un archivo Turtle, OWL o RDF para registrarlo como ontología de referencia.",
+      "intro": "Importe un archivo Turtle, OWL, RDF, N-Triples, N3 o JSON-LD en este espacio de trabajo: se guarda con todos sus enunciados y sus miembros lo encuentran entre las ontologías.",
       "drop": "Suelte aquí su archivo de ontología",
-      "browse": "o haga clic para examinar — {formats}",
+      "browse": "o haga clic para examinar — {formats} · hasta {size}",
       "removeFile": "Quitar archivo",
       "importing": "Importando…",
-      "history": "Historial de importaciones",
-      "columns": {
-        "properties": "Propiedades"
-      }
+      "tooLarge": "Este archivo supera {size}.",
+      "limitsFailed": "No se pudieron leer los formatos aceptados",
+      "limitsFailedStatus": "No se pudieron leer los formatos aceptados ({status})",
+      "failedStatus": "Error al importar ({status})"
     },
     "create": {
       "nameRequired": "El nombre es obligatorio.",
@@ -4896,6 +4892,31 @@
       "menuOpenFirst": "Abra una ontología creada en este espacio de trabajo para añadir clases y propiedades.",
       "menuModuleReadOnly": "Las ontologías de los módulos son de solo lectura: cree una ontología para añadir clases y propiedades.",
       "menuReadOnlyHere": "Esta ontología es de solo lectura aquí: solo la modifica su propio espacio de trabajo."
+    },
+    "edit": {
+      "labelRequired": "La etiqueta es obligatoria",
+      "saved": "Cambios guardados",
+      "saveFailed": "No se pudieron guardar los cambios",
+      "saveFailedStatus": "No se pudieron guardar los cambios ({status})",
+      "deleteFailed": "No se pudo eliminar",
+      "deleteFailedStatus": "No se pudo eliminar ({status})",
+      "deleteTermTitle": "¿Eliminar {name}?",
+      "deleteTermDescription": "{name} se quita de {ontology}, con todos los enunciados que lo nombran. Esta acción no se puede deshacer.",
+      "deleteTermReferences": "{count, plural, =1 {También se quita de este término:} other {También se quita de estos # términos:}}",
+      "referencesLoading": "Buscando los términos que lo nombran…",
+      "referencesFailed": "No se pudieron leer los términos que lo nombran",
+      "referencesFailedStatus": "No se pudieron leer los términos que lo nombran ({status})",
+      "termDeleted": "Término eliminado",
+      "addLink": "Añadir a {field}",
+      "addLinkPlaceholder": "Buscar un término o pegar un IRI",
+      "removeLink": "Quitar {name}",
+      "deleteOntology": "Eliminar ontología",
+      "deleteOntologyHint": "La elimina con todos sus términos, para todos los espacios de trabajo que la recibieron.",
+      "deleteOntologyTitle": "¿Eliminar {name}?",
+      "deleteOntologyDescription": "{name} se elimina con todos sus términos, y todos los espacios de trabajo que la recibieron la pierden. Esta acción no se puede deshacer.",
+      "ontologyDeleted": "Ontología eliminada",
+      "nothingChanged": "No hay nada que cambiar aquí",
+      "nothingChangedDetail": "Lo que quitó procede de otra ontología: allí se conserva."
     }
   },
   "maps": {
@@ -10503,6 +10524,10 @@
           "column-filter-popover": {
             "label": "Filtro de columna",
             "use": "El filtro de una columna de tabla, que se abre desde su encabezado: condiciones con operadores, o valores elegidos entre las facetas con sus recuentos."
+          },
+          "ltr": {
+            "label": "De izquierda a derecha",
+            "use": "Una cifra con su unidad, una proporción, un intervalo, una versión, un identificador, una ruta o una URL dentro de un texto que puede leerse de derecha a izquierda: se lee igual en todos los idiomas. ltrText para una cadena."
           }
         },
         "demo": {
@@ -10530,9 +10555,9 @@
           "grid": "Cuadrícula",
           "list": "Lista",
           "archive": "Archivar",
-          "leftPane": "Panel izquierdo · {width}px",
+          "leftPane": "Panel lateral · {width}px",
           "dragToResize": "Arrastre para cambiar el tamaño",
-          "rightPane": "Panel derecho",
+          "rightPane": "Panel principal",
           "rows": {
             "mdHeader": "md (encabezado)",
             "smInline": "sm (en línea)",
@@ -10547,7 +10572,9 @@
             "link": "enlace",
             "sizes": "tamaños",
             "confirm": "confirmación",
-            "tones": "tonos"
+            "tones": "tonos",
+            "ltr": "aislado",
+            "ltrBare": "sin aislar"
           },
           "primary": "Principal",
           "secondary": "Secundario",
