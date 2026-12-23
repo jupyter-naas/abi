@@ -1,3 +1,4 @@
+import os
 import uuid
 
 import pytest
@@ -544,8 +545,11 @@ class TestOxigraphIntegration:
 
     @pytest.fixture
     def oxigraph_adapter(self):
-        """Create an Oxigraph adapter for integration testing."""
-        return Oxigraph(oxigraph_url="http://localhost:7878")
+        """Create an Oxigraph adapter for integration testing (``OXIGRAPH_URL``,
+        else ``http://localhost:7878``)."""
+        return Oxigraph(
+            oxigraph_url=os.environ.get("OXIGRAPH_URL", "http://localhost:7878")
+        )
 
     @pytest.fixture
     def integration_graph(self):
@@ -587,7 +591,8 @@ class TestOxigraphIntegration:
 
             # Verify the data was inserted
             count_query = (
-                f"SELECT (COUNT(*) as ?count) WHERE {{ ?s a <{base_uri}/TestEntity> }}"
+                f"SELECT (COUNT(*) as ?count) WHERE {{ GRAPH <{TEST_GRAPH_NAME}> "
+                f"{{ ?s a <{base_uri}/TestEntity> }} }}"
             )
             result = list(oxigraph_adapter.query(count_query))
             assert len(result) == 1
@@ -922,8 +927,8 @@ class TestOxigraphIntegration:
         except requests.exceptions.ConnectionError:
             pytest.skip("Oxigraph is not running - skipping GROUP BY test")
 
-    def test_blank_nodes_are_filtered(self, oxigraph_adapter):
-        """Test that blank nodes are filtered out during insert."""
+    def test_blank_nodes_are_stored(self, oxigraph_adapter):
+        """Triples with blank nodes are stored, in the graph they are given (#1745)."""
         try:
             domain = uuid.uuid4()
             g = Graph()
@@ -942,24 +947,22 @@ class TestOxigraphIntegration:
                 )
             )
 
-            # Insert graph with blank nodes
             oxigraph_adapter.insert(g, TEST_GRAPH_NAME)
 
-            # Query should only find the person type, not the address relationship
             query = f"""
-            SELECT ?s ?p ?o WHERE {{
-                ?s ?p ?o .
-                FILTER(STRSTARTS(STR(?s), "http://{domain}/"))
+            SELECT ?street WHERE {{
+                GRAPH <{TEST_GRAPH_NAME}> {{
+                    <{person}> <http://{domain}/bnode/hasAddress> ?address .
+                    ?address <http://{domain}/bnode/street> ?street .
+                    FILTER(isBlank(?address))
+                }}
             }}
             """
             results = list(oxigraph_adapter.query(query))
+            assert [str(row[0]) for row in results] == ["123 Main St"]
 
-            # Should only have 1 triple (person rdf:type Person)
-            # The blank node triples should have been filtered out
-            assert len(results) == 1
-
-            # Cleanup
             oxigraph_adapter.remove(g, TEST_GRAPH_NAME)
+            assert list(oxigraph_adapter.query(query)) == []
 
         except requests.exceptions.ConnectionError:
             pytest.skip("Oxigraph is not running")
