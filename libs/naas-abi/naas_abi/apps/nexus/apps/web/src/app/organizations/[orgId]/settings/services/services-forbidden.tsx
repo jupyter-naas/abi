@@ -8,7 +8,7 @@ export function ServicesForbidden() {
       <h2 className="text-lg font-semibold">{t('title')}</h2>
       <p className="max-w-md text-sm text-muted-foreground">
         {t.rich('body', {
-          code: (chunks) => <code className="mx-1 bg-muted px-1 py-0.5">{chunks}</code>,
+          code: (chunks) => <code dir="ltr" className="mx-1 bg-muted px-1 py-0.5">{chunks}</code>,
         })}
       </p>
     </div>

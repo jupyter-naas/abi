@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Brush, Camera, Check, Palette, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import { Field } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
@@ -400,7 +401,7 @@ export default function OrgCreateWorkspacePage() {
               {tc('description')}
             </label>
             <span className="account-profile-bio-count">
-              {description.length} / {DESCRIPTION_MAX_LENGTH}
+              <Ltr>{description.length} / {DESCRIPTION_MAX_LENGTH}</Ltr>
             </span>
           </div>
           <textarea

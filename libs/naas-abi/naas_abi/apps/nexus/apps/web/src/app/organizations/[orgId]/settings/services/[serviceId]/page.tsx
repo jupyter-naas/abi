@@ -82,7 +82,7 @@ export default function ServiceDetailPage() {
               {t.rich('notEmbeddable', {
                 name: service.label,
                 strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
-                code: (chunks) => <code className=" bg-muted px-1 py-0.5">{chunks}</code>,
+                code: (chunks) => <code dir="ltr" className=" bg-muted px-1 py-0.5">{chunks}</code>,
               })}
             </p>
           </div>

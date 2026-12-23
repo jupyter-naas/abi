@@ -1,5 +1,6 @@
 'use client';
 
+import { Ltr } from '@/components/ui/ltr';
 import { StatusLine } from '@/components/ui/status-line';
 import { useEffect, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -257,7 +258,7 @@ export default function SkillsSettingsPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="font-mono text-primary">/{skill.slug}</td>
+                  <td className="font-mono text-primary"><Ltr>/{skill.slug}</Ltr></td>
                   <td>
                     <Badge variant="outline">{t(`scopes.${skill.scope}`)}</Badge>
                   </td>
@@ -271,7 +272,7 @@ export default function SkillsSettingsPage() {
                       title={skill.enabled ? t('disable') : t('enable')}
                     />
                   </td>
-                  <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
+                  <td className="whitespace-nowrap text-end" onClick={(e) => e.stopPropagation()}>
                     {canModify && (
                       <Button
                         variant="destructive-ghost"

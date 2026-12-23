@@ -18,6 +18,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
+import { startPanelDelta } from '@/i18n/bidi';
 import { useText } from '@/i18n/message';
 import { authFetch, useAuthStore } from '@/stores/auth';
 import { useOrganizationStore, type OrganizationMember } from '@/stores/organization';
@@ -177,6 +178,7 @@ export default function OrgUsersPage() {
     id: ColumnId;
     left: number;
     top: number;
+    right: number;
   } | null>(null);
   const isMobile = useIsMobile();
   const [paneHost, setPaneHost] = useState<HTMLElement | null>(null);
@@ -262,7 +264,8 @@ export default function OrgUsersPage() {
   useEffect(() => {
     const onMove = (event: MouseEvent) => {
       if (!isDraggingRef.current) return;
-      const delta = dragStartX.current - event.clientX;
+      // The pane is at the end of the line: it grows as the pointer moves towards the start.
+      const delta = -startPanelDelta(event.clientX - dragStartX.current, document.documentElement);
       setPaneWidth(
         Math.max(
           PANE_WIDTH_MIN,
@@ -660,6 +663,7 @@ export default function OrgUsersPage() {
                                 id: column.id,
                                 left: rect.left,
                                 top: rect.bottom + 4,
+                                right: rect.right,
                               });
                             }}
                           >
@@ -672,7 +676,7 @@ export default function OrgUsersPage() {
                             label={column.label}
                             datatype="string"
                             facetable
-                            anchor={{ left: openFilter.left, top: openFilter.top }}
+                            anchor={openFilter}
                             state={columnFilters[column.id]}
                             onChange={(next) => setFilter(column.id, next)}
                             onClear={() => clearFilter(column.id)}
@@ -735,13 +739,13 @@ export default function OrgUsersPage() {
                           <div className="org-settings-users-identity">
                             <p className="org-settings-users-name">
                               {user.name || 'Unknown'}
-                              <InvitedBadge status={user.status} className="ml-2" />
+                              <InvitedBadge status={user.status} className="ms-2" />
                             </p>
                             <p className="org-settings-users-email">
                               {user.email || user.userId}
                               {canManage && user.status === 'invited' && user.email && (
                                 <ResendButton
-                                  className="ml-2"
+                                  className="ms-2"
                                   email={user.email}
                                   resend={() => peopleApi.resendOrganization(orgId, user.userId)}
                                   onDone={(message) => {
@@ -873,7 +877,7 @@ export default function OrgUsersPage() {
               className={
                 isMobile
                   ? 'fixed inset-0 z-40 flex flex-col bg-background'
-                  : 'flex h-full shrink-0 flex-col border-l border-border/50 bg-background'
+                  : 'flex h-full shrink-0 flex-col border-s border-border/50 bg-background'
               }
               style={isMobile ? undefined : { width: paneWidth }}
               role="complementary"
@@ -886,7 +890,7 @@ export default function OrgUsersPage() {
                 >
                   {pickerUser?.name || pickerUser?.email || tc('workspaces')}
                 </h3>
-                <span className="mr-1 shrink-0 text-[11px] text-muted-foreground">
+                <span className="me-1 shrink-0 text-[11px] text-muted-foreground">
                   {t('pane.selected', { count: draftWorkspaceIds.length })}
                 </span>
                 <button
@@ -905,14 +909,14 @@ export default function OrgUsersPage() {
                   <label className="relative min-w-0 flex-1">
                     <Search
                       size={12}
-                      className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-muted-foreground"
+                      className="pointer-events-none absolute start-0 top-1/2 -translate-y-1/2 text-muted-foreground"
                     />
                     <input
                       type="text"
                       value={sheetQuery}
                       onChange={(event) => setSheetQuery(event.target.value)}
                       placeholder={t('pane.searchPlaceholder')}
-                      className="org-settings-users-pane-search w-full bg-transparent py-1 pl-5 pr-2 text-xs placeholder:text-muted-foreground"
+                      className="org-settings-users-pane-search w-full bg-transparent py-1 ps-5 pe-2 text-xs placeholder:text-muted-foreground"
                       autoFocus
                     />
                   </label>
@@ -948,7 +952,7 @@ export default function OrgUsersPage() {
                         const checked = draftWorkspaceIds.includes(workspace.id);
                         return (
                           <li key={workspace.id}>
-                            <label className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted">
+                            <label className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start text-xs hover:bg-muted">
                               <Checkbox
                                 checked={checked}
                                 onCheckedChange={() =>

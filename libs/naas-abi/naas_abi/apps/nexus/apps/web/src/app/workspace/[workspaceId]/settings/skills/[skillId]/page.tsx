@@ -152,6 +152,7 @@ export default function SkillEditorPage() {
                 value={values.slug}
                 onChange={(e) => set({ slug: e.target.value })}
                 disabled={!canModify}
+                dir="ltr"
                 className="font-mono"
               />
             </Field>

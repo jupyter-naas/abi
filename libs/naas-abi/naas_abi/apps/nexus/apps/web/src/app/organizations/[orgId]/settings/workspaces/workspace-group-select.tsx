@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
 import { OTHERS_GROUP } from '@/lib/workspace-picker';
 import '@/components/shell/sidebar/search-picker.css';
 
@@ -118,9 +119,11 @@ export function WorkspaceGroupSelect({
       const below = roomBelow >= 220 || roomBelow >= roomAbove;
       const maxHeight = Math.max(80, Math.min(448, below ? roomBelow : roomAbove));
       const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
+      // From the field's start: its right edge right to left.
+      const start = isRtlElement(anchor) ? rect.right - width : rect.left;
       setBox({
         top: below ? rect.bottom + 4 : rect.top - maxHeight - 4,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        left: Math.max(8, Math.min(start, window.innerWidth - width - 8)),
         width,
         maxHeight,
       });
@@ -193,7 +196,7 @@ export function WorkspaceGroupSelect({
           }
         }}
         // The field style of the form's text inputs (Name...): same text size, height and border.
-        className="account-profile-field-input flex items-center justify-between gap-2 text-left disabled:cursor-default"
+        className="account-profile-field-input flex items-center justify-between gap-2 text-start disabled:cursor-default"
         data-group-trigger=""
         aria-label={t('triggerLabel', { group: triggerLabel })}
         aria-expanded={open}
@@ -272,7 +275,7 @@ export function WorkspaceGroupSelect({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => pick(index)}
                       className={cn(
-                        'flex w-full items-center gap-2 px-3 py-2 text-left text-sm',
+                        'flex w-full items-center gap-2 px-3 py-2 text-start text-sm',
                         active === index ? 'bg-muted' : 'hover:bg-muted/70',
                         row.kind === 'create' && 'text-workspace-accent'
                       )}

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { FileCog } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { Ltr } from '@/components/ui/ltr';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Card } from '@/components/ui/card';
@@ -100,23 +101,23 @@ export function WorkspaceConfiguration({ workspaceId }: { workspaceId: string })
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 pr-3 font-medium">{tc('type')}</th>
-                  <th className="py-2 pr-3 font-medium">{t('columns.seeded')}</th>
+                <tr className="text-start text-xs text-muted-foreground">
+                  <th className="py-2 pe-3 font-medium">{tc('type')}</th>
+                  <th className="py-2 pe-3 font-medium">{t('columns.seeded')}</th>
                   <th className="py-2 font-medium">{t('columns.path')}</th>
                 </tr>
               </thead>
               <tbody>
                 {config.seeds.map((row) => (
                   <tr key={row.source} className="border-t border-border">
-                    <td className="whitespace-nowrap py-2 pr-3 text-muted-foreground">
+                    <td className="whitespace-nowrap py-2 pe-3 text-muted-foreground">
                       {isSeedKind(row.kind) ? t(`kinds.${row.kind}`) : row.kind}
                     </td>
-                    <td className="break-all py-2 pr-3 font-medium text-foreground">
+                    <td className="break-all py-2 pe-3 font-medium text-foreground">
                       {row.value}
                     </td>
                     <td className="break-all py-2 font-mono text-xs text-muted-foreground">
-                      {row.source}
+                      <Ltr>{row.source}</Ltr>
                     </td>
                   </tr>
                 ))}

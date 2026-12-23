@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
 import { viewFlagActive } from '@/lib/view-flag';
 import { authFetch } from '@/stores/auth';
 import '@/components/shell/sidebar/search-picker.css';
@@ -142,9 +143,11 @@ export function WorkspaceOwnerSelect({
       const below = roomBelow >= 220 || roomBelow >= roomAbove;
       const maxHeight = Math.max(80, Math.min(448, below ? roomBelow : roomAbove));
       const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
+      // From the field's start: its right edge right to left.
+      const start = isRtlElement(anchor) ? rect.right - width : rect.left;
       setBox({
         top: below ? rect.bottom + 4 : rect.top - maxHeight - 4,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        left: Math.max(8, Math.min(start, window.innerWidth - width - 8)),
         width,
         maxHeight,
       });
@@ -291,7 +294,7 @@ export function WorkspaceOwnerSelect({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => pick(index)}
                       className={cn(
-                        'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs',
+                        'flex w-full items-center gap-2 px-3 py-1.5 text-start text-xs',
                         active === index ? 'bg-muted' : 'hover:bg-muted/70'
                       )}
                     >

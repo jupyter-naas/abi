@@ -12,6 +12,7 @@
  * or per feed from the Feed Layers table (built-in and graph layers are
  * one-layer feeds there).
  */
+import { Ltr } from '@/components/ui/ltr';
 import { StatusLine } from '@/components/ui/status-line';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -496,7 +497,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
             />
             <tbody>
               {loading && !feedEntries.length && (
-                <tr><td colSpan={feedColumnList.length + 2} className="text-muted-foreground"><Loader2 size={14} className="mr-2 inline animate-spin" />{tc('loading')}</td></tr>
+                <tr><td colSpan={feedColumnList.length + 2} className="text-muted-foreground"><Loader2 size={14} className="me-2 inline animate-spin" />{tc('loading')}</td></tr>
               )}
               {!loading && feedEntries.length === 0 && (
                 <tr><td colSpan={feedColumnList.length + 2} className="org-settings-users-no-match">{t('feeds.empty')}</td></tr>
@@ -512,7 +513,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                       <td className="max-w-0">
                         <div className="truncate font-medium text-muted-foreground" title={item.title}>{item.title}</div>
                         <div className="truncate text-xs text-muted-foreground">
-                          <span className="font-mono">{item.item_id}</span> · {t('feeds.unavailable')}
+                          <Ltr className="font-mono">{item.item_id}</Ltr> · {t('feeds.unavailable')}
                         </div>
                       </td>
                       <td className="text-muted-foreground">—</td>
@@ -547,7 +548,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
                         <span className="truncate font-medium" title={row.title}>{row.title}</span>
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
-                        <span className="font-mono">{row.id}</span>
+                        <Ltr className="font-mono">{row.id}</Ltr>
                         {' · '}{text(feedSourceLabel(row.source))}
                         {feed?.system ? ` · ${t('seeded')}` : ''}{feed?.shared_from ? ` · ${t('shared')}` : ''}
                       </div>
@@ -814,7 +815,7 @@ function FeedPage({
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate font-medium">{layer.title}</span>
-                            <span className="block truncate font-mono text-xs text-muted-foreground">{layer.id}{layer.system ? ` · ${t('seeded')}` : ''}</span>
+                            <span className="block truncate font-mono text-xs text-muted-foreground"><Ltr>{layer.id}</Ltr>{layer.system ? ` · ${t('seeded')}` : ''}</span>
                           </span>
                         </span>
                       </td>
