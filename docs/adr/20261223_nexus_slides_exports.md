@@ -112,6 +112,11 @@ keeps it (its file is replaced); otherwise it moves on from the last one, **majo
 sequence of slides changed (added, removed, moved), **minor** when the same slides changed
 layout or the theme changed, **patch** when only values changed. On a new version the root's
 files move to `versions/<previous>/` first, so the root holds only the latest version.
+`exports.json` is a drive file any member who writes the deck's folder can edit, so it is used
+only when its version is semver and each entry is the deck's own export at the root
+(`<deck>.<format>`, the PPTX's `<deck>.pptx.parity.json`). Any other manifest is logged and set
+aside, and the versions start again at 1.0.0: an export never reads, moves or deletes a file a
+manifest points at elsewhere.
 
 ### D8: the route and long decks
 

@@ -4,6 +4,7 @@ the Files rules: the latest at the root, the previous versions under ``versions/
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
@@ -188,3 +189,78 @@ async def test_the_export_service_answers_the_stored_path(team, files) -> None:
     path = await service.export("board-review", "pptx")
     assert path == "operations/slides/board-review/board-review.pptx"
     assert read == ["board-review"]
+
+
+async def _plant_manifest(files, store: WorkspaceDeckExports, manifest: dict) -> None:
+    await store._write(
+        "operations/slides/board-review/exports.json",
+        json.dumps(manifest).encode(),
+        "application/json",
+    )
+
+
+def _foreign_manifest(version: str, path: str, report: str | None = None) -> dict:
+    return {
+        "deck": "board-review",
+        "version": version,
+        "state": asdict(DeckState.of(DECK, THEME)),
+        "exports": {"pptx": {"format": "pptx", "path": path, "report_path": report}},
+        "versions": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "report"),
+    [
+        ("operations/finance/salaries.xlsx", None),
+        (
+            "operations/slides/board-review/board-review.pptx",
+            "operations/finance/salaries.xlsx",
+        ),
+        ("operations/slides/other-deck/other-deck.pptx", None),
+        ("operations/slides/board-review/../../finance/salaries.xlsx", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_export_never_moves_a_file_the_manifest_points_at_elsewhere(
+    team, files, tmp_path, path, report
+) -> None:
+    """``exports.json`` is in the drive, writable by any member: an entry that names
+    another file is not archived (read, copied into ``versions/`` and deleted)."""
+    store = _exports(files)
+    foreign = tmp_path / "naas_abi/workspace-drive/ws-1/operations/finance/salaries.xlsx"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_bytes(b"confidential")
+    other = tmp_path / "naas_abi/workspace-drive/ws-1/operations/slides/other-deck/other-deck.pptx"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"another deck")
+    await _plant_manifest(files, store, _foreign_manifest("1.0.0", path, report))
+
+    changed = _deck(("s1", "cover", "Review"), ("s2", "frame", "Figures"))
+    stored = await store.export("board-review", "pptx", deck=changed, theme=THEME, layout_dirs=())
+
+    assert foreign.read_bytes() == b"confidential"
+    assert other.read_bytes() == b"another deck"
+    assert stored.version == "1.0.0"  # the planted manifest is set aside: versions start afresh
+    assert not (tmp_path / ROOT / "versions").exists()
+    manifest = (await store.manifest("board-review")).to_json("board-review")
+    assert manifest["versions"] == []
+    assert manifest["exports"]["pptx"]["path"] == "operations/slides/board-review/board-review.pptx"
+
+
+@pytest.mark.parametrize("version", ["../../finance", "1.0", "1.0.0/../..", "v1.0.0"])
+@pytest.mark.asyncio
+async def test_a_manifest_version_that_is_not_semver_starts_the_versions_afresh(
+    team, files, tmp_path, version
+) -> None:
+    store = _exports(files)
+    await store.export("board-review", "pptx", deck=DECK, theme=THEME, layout_dirs=())
+    own = _foreign_manifest(version, "operations/slides/board-review/board-review.pptx")
+    await _plant_manifest(files, store, own)
+
+    changed = _deck(("s1", "cover", "Review"), ("s2", "frame", "Figures"))
+    stored = await store.export("board-review", "pptx", deck=changed, theme=THEME, layout_dirs=())
+
+    assert stored.version == "1.0.0"
+    assert not (tmp_path / ROOT / "versions").exists()
+    assert not (tmp_path / "naas_abi/workspace-drive/ws-1/operations/finance").exists()

@@ -67,7 +67,9 @@ and #2208. Decision:
   manifest) and `versions/<semver>/` (the previous versions'). A version is a state of the deck,
   shared by its formats: 1.0.0 first; the same deck keeps it; major when the slides' sequence
   changed, minor when a layout or the theme did, patch otherwise. A new version moves the root's
-  files to `versions/<previous>/` first.
+  files to `versions/<previous>/` first. `exports.json` is trusted only as the deck's own
+  (`Manifest.is_own`: a semver version, each entry at `<deck>.<format>` of the deck's folder);
+  another one is logged and set aside, and the versions start afresh.
 - **Routes**: `POST /projects/{slug}/export?workspace_id=&format=html|pptx|pdf` (`ExportProject`,
   a write) answers `{"status": "ready", "export": {path, version, size, sha256, parity, ...}}`;
   a deck of more than `LONG_DECK_SLIDES` (20) slides answers 202 with a `job_id`, the export run in
