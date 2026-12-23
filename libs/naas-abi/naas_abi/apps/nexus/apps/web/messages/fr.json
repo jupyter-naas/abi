@@ -2688,11 +2688,11 @@
       "upload": "Importer",
       "loading": "Chargement des images…",
       "empty": "Cette présentation n’a pas encore d’image : importez-en une.",
-      "alt": "Texte alternatif, obligatoire : ce que montre l’image",
-      "altPlaceholder": "L’équipe au séminaire"
+      "alt": "Décrivez l’image (obligatoire)",
+      "altPlaceholder": "Par exemple : l’équipe au séminaire"
     },
     "bar": {
-      "itemOf": "{index} sur {count}",
+      "itemOf": "Élément {index} sur {count}",
       "moveEarlier": "Déplacer avant",
       "moveLater": "Déplacer après",
       "addItem": "En ajouter un après",

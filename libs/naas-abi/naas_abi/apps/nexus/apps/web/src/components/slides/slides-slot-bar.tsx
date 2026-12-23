@@ -273,7 +273,9 @@ export function SlidesSlotBar({
                 data-testid={`slides-choice-${option}`}
                 className={cn(
                   'h-7 px-2 text-xs',
-                  choiceValue === option ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  choiceValue === option
+                    ? 'bg-muted font-medium text-foreground ring-1 ring-inset ring-border'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {tc.has(option as never) ? tc(option as never) : option}

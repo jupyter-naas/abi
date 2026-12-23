@@ -128,7 +128,7 @@ export function SlidesFilmstrip({
                   )}
                   data-failing={fails ? 'true' : undefined}
                 >
-                  {fails ? <span className="h-1.5 w-1.5 bg-destructive" aria-hidden /> : null}
+                  {fails ? <span className="h-2 w-2 bg-destructive" aria-hidden /> : null}
                   {slide.index + 1}
                 </span>
               </button>

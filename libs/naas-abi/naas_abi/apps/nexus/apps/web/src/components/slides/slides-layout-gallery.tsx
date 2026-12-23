@@ -166,7 +166,7 @@ export function SlidesLayoutGallery({
           {t('loading')}
         </div>
       ) : (
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-5 p-1 pb-2 sm:grid-cols-3 lg:grid-cols-4">
           {items.map(({ layout, sample }) => {
             const label = name(layout);
             const isCurrent = mode === 'change' && layout.id === current;

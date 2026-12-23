@@ -2688,11 +2688,11 @@
       "upload": "Upload",
       "loading": "Loading pictures…",
       "empty": "This deck has no pictures yet: upload one.",
-      "alt": "Alt text, required: what the picture shows",
-      "altPlaceholder": "The team at the offsite"
+      "alt": "Describe the picture (required)",
+      "altPlaceholder": "For example: the team at the offsite"
     },
     "bar": {
-      "itemOf": "{index} of {count}",
+      "itemOf": "Item {index} of {count}",
       "moveEarlier": "Move earlier",
       "moveLater": "Move later",
       "addItem": "Add one after",

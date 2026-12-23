@@ -105,7 +105,7 @@ export const SLIDES_SLOT_EDIT_CSS = `
   html.nexus-slot-edit [data-empty][data-kind="image"] .el-picture__empty { display: flex; }
   .nexus-slot-counter {
     position: absolute; z-index: 20; pointer-events: none;
-    font: 500 17px/1 system-ui, sans-serif; color: rgba(71, 85, 105, 0.9);
+    font: 500 22px/1 system-ui, sans-serif; color: rgba(71, 85, 105, 0.9);
     background: rgba(255, 255, 255, 0.92); padding: 3px 6px; font-variant-numeric: tabular-nums;
   }
   .nexus-slot-counter[data-over] { color: rgb(185, 28, 28); }
@@ -113,8 +113,8 @@ export const SLIDES_SLOT_EDIT_CSS = `
   section.slide[data-nexus-violation] { outline-offset: -2px; }
   .nexus-violation-note {
     position: absolute; z-index: 21; pointer-events: none; box-sizing: border-box;
-    font: 500 19px/1.35 system-ui, sans-serif; color: rgb(153, 27, 27);
-    background: rgb(254, 242, 242); border-left: 3px solid rgb(220, 38, 38); padding: 6px 8px;
+    font: 500 24px/1.35 system-ui, sans-serif; color: rgb(153, 27, 27);
+    background: rgb(254, 242, 242); border-left: 4px solid rgb(220, 38, 38); padding: 8px 12px;
   }
 `;
 

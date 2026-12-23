@@ -886,9 +886,19 @@ export default function SlidesEditorPage() {
 
   const reportLine =
     report && report.violations.length ? (
-      <span className="truncate text-xs text-destructive" data-testid="slides-report-summary">
+      <button
+        type="button"
+        className="truncate text-xs text-destructive hover:underline"
+        data-testid="slides-report-summary"
+        onClick={() => {
+          // The first slide the report flags, in the preview and the filmstrip.
+          const first = failingSlides(report)[0];
+          const index = document?.slides.findIndex((s) => s.id === first) ?? -1;
+          if (index >= 0) setSelectedIndex(index);
+        }}
+      >
         {te('rejected', { count: report.violations.length })}
-      </span>
+      </button>
     ) : null;
 
   return (
