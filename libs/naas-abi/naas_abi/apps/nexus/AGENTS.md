@@ -77,6 +77,7 @@ Per workspace policy: every abstract method on a port must be implemented in ada
 
 **Database sessions never wait while holding a connection (#1785).**
 - `AsyncSessionLocal` (and `get_db`, which uses it) makes `ReleasingAsyncSession`s (`core/released_session.py`). A transaction that has only read is committed right after the read, which gives its connection back to the pool before the route awaits IAM, the engine, NATS or anything else.
+- A read that would begin the transaction runs in autocommit, so PostgreSQL holds no transaction for it at all, and the pooled connections rest in autocommit, so the pre-ping of each checkout begins none either (`ping_outside_a_transaction`, #1840). Under load the round trips of `BEGIN` / `COMMIT` around each read and of asyncpg's `BEGIN` / `;` / `ROLLBACK` ping otherwise left most of the pool "idle in transaction".
 - A transaction that wrote, a `FOR UPDATE`, an explicit `begin()`, a savepoint, `connection()`, `run_sync` or a stream keeps its connection until it commits or rolls back.
 - Two rules follow:
   - Don't hold a write transaction open across an await on another service: commit first.
