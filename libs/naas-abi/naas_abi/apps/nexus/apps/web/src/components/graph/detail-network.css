@@ -103,9 +103,9 @@
 }
 .graph-detail-network-relation {
   position: absolute;
-  right: 110px;
+  inset-inline-end: 110px;
   bottom: 12px;
-  left: 12px;
+  inset-inline-start: 12px;
   z-index: 1;
   display: flex;
   align-items: center;

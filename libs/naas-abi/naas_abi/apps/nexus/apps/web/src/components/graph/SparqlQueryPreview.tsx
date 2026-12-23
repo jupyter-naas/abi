@@ -54,7 +54,7 @@ export function SparqlQueryPreview({
         <button
           type="button"
           onClick={onToggle}
-          className="flex items-center gap-2 text-left hover:text-workspace-accent"
+          className="flex items-center gap-2 text-start hover:text-workspace-accent"
           title={collapsed ? tc('expand') : tc('collapse')}
         >
           {collapsed ? (
@@ -131,7 +131,7 @@ export function SparqlQueryPreview({
                 <button
                   type="button"
                   onClick={() => setFullQueryExpanded((p) => !p)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium hover:bg-muted/50"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-start text-xs font-medium hover:bg-muted/50"
                 >
                   {fullQueryExpanded ? (
                     <ChevronUp size={12} className="text-muted-foreground" />
@@ -140,7 +140,7 @@ export function SparqlQueryPreview({
                   )}
                   <Code size={12} className="text-muted-foreground" />
                   <span>{t('fullQuery')}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">
+                  <span className="ms-auto text-xs text-muted-foreground">
                     {t('stepCount', { count: steps.length })}
                   </span>
                 </button>
@@ -208,9 +208,9 @@ function StepRow({ step, number, isExpanded, onToggle, copied, onCopy, onRemove 
         <button
           type="button"
           onClick={onToggle}
-          className="flex flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-muted/50 min-w-0"
+          className="flex flex-1 items-center gap-2 px-3 py-2 text-start hover:bg-muted/50 min-w-0"
         >
-          <span className="w-5 shrink-0 text-right text-xs font-mono text-muted-foreground">
+          <span className="w-5 shrink-0 text-end text-xs font-mono text-muted-foreground">
             {number}
           </span>
           <span
@@ -232,7 +232,7 @@ function StepRow({ step, number, isExpanded, onToggle, copied, onCopy, onRemove 
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
-          className="mr-2 shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40"
+          className="me-2 shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40"
           title={t('removeStep')}
         >
           <Trash2 size={12} />

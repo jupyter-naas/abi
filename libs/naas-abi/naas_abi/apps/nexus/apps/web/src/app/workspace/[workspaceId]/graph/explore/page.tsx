@@ -2095,7 +2095,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               {/* The graph's quick filter: which nodes it draws. Hidden when there are
                   too many individuals to draw legibly. */}
               {individualsViewAvailable && (
-                <div className="ml-auto flex items-center gap-1" role="group" aria-label={t('draw')}>
+                <div className="ms-auto flex items-center gap-1" role="group" aria-label={t('draw')}>
                   {(['classes', 'individuals'] as const).map((mode) => (
                     <button
                       key={mode}
@@ -2185,7 +2185,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               <span className="text-xs text-muted-foreground">· {t('counts.triples', { count: allTriples.length })}</span>
             )}
             {allTriples.length >= MAX_TRIPLES && (
-              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+              <span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
                 {t('cappedAt', { count: MAX_TRIPLES })}
               </span>
             )}
@@ -2274,7 +2274,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
   return (
     <div className="flex flex-1 overflow-hidden">
       {/* Left: filters + tables, hidden when preview is maximized */}
-      <div className={cn('flex shrink-0 flex-col overflow-hidden border-r', previewSize === 'full' ? 'hidden' : 'w-[60%]')}>
+      <div className={cn('flex shrink-0 flex-col overflow-hidden border-e', previewSize === 'full' ? 'hidden' : 'w-[60%]')}>
         {/* Filter controls */}
         <div className="flex flex-col gap-2 border-b bg-card px-4 py-2">
           <div className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5">
@@ -2375,7 +2375,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               <button
                 type="button"
                 onClick={() => toggleSection('instances')}
-                className="flex items-center gap-2 text-left hover:text-workspace-accent"
+                className="flex items-center gap-2 text-start hover:text-workspace-accent"
                 title={instancesCollapsed ? tc('expand') : tc('collapse')}
               >
                 {instancesCollapsed ? (
@@ -2482,7 +2482,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
               <button
                 type="button"
                 onClick={() => toggleSection('relations')}
-                className="flex items-center gap-2 text-left hover:text-workspace-accent"
+                className="flex items-center gap-2 text-start hover:text-workspace-accent"
                 title={relationsCollapsed ? tc('expand') : tc('collapse')}
               >
                 {relationsCollapsed ? (
@@ -2544,7 +2544,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
 
       {/* Right panel: 3-state Preview drawer (full | middle | collapsed) */}
       {previewSize === 'collapsed' ? (
-        <div className="flex w-8 shrink-0 flex-col items-center border-l bg-card pt-2">
+        <div className="flex w-8 shrink-0 flex-col items-center border-s bg-card pt-2">
           <button
             type="button"
             onClick={() => setPreviewSize('middle')}
@@ -2561,7 +2561,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
           </span>
         </div>
       ) : (
-      <aside className="flex flex-1 min-w-0 flex-col overflow-hidden border-l bg-card">
+      <aside className="flex flex-1 min-w-0 flex-col overflow-hidden border-s bg-card">
           {inspectedInstance ? (
             <InstanceInspector
               instance={inspectedInstance}
@@ -2577,7 +2577,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                     <button
                       type="button"
                       onClick={() => setPreviewSize((s) => s === 'full' ? 'middle' : 'full')}
-                      className={cn('rounded-l p-1 hover:bg-muted hover:text-foreground', previewSize === 'full' ? 'text-foreground' : 'text-muted-foreground')}
+                      className={cn('rounded-s p-1 hover:bg-muted hover:text-foreground', previewSize === 'full' ? 'text-foreground' : 'text-muted-foreground')}
                       title={previewSize === 'full' ? t('restoreSplit') : t('expandFull')}
                     >
                       <ChevronLeft size={14} />
@@ -2585,7 +2585,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                     <button
                       type="button"
                       onClick={() => setPreviewSize((s) => s === 'full' ? 'middle' : 'collapsed')}
-                      className="rounded-r p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="rounded-e p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                       title={previewSize === 'full' ? t('restoreSplit') : t('collapsePreview')}
                     >
                       <ChevronRight size={14} />
@@ -2646,7 +2646,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                         type="button"
                         onClick={() => setPreviewSplitOrientation('vertical')}
                         className={cn(
-                          'border-l px-2 py-1',
+                          'border-s px-2 py-1',
                           previewSplitOrientation === 'vertical'
                             ? 'bg-workspace-accent text-white'
                             : 'text-muted-foreground hover:bg-muted'
@@ -2681,7 +2681,7 @@ function DiscoveryPane(props: DiscoveryPaneProps) {
                       className={cn(
                         'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
                         idx > 0 &&
-                          (previewSplitOrientation === 'vertical' ? 'border-t' : 'border-l')
+                          (previewSplitOrientation === 'vertical' ? 'border-t' : 'border-s')
                       )}
                     >
                       {renderPreviewPane(type)}
@@ -2814,13 +2814,13 @@ function PreviewExportMenu({
         <ChevronDown size={11} />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 w-40 rounded-md border bg-background py-1 shadow-lg">
+        <div className="absolute end-0 top-full z-20 mt-1 w-40 rounded-md border bg-background py-1 shadow-lg">
           {TRIPLE_EXPORT_FORMATS.map(({ id, label }) => (
             <button
               key={id}
               type="button"
               onClick={() => handleExport(id)}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-start text-xs hover:bg-muted"
             >
               {label}
             </button>
@@ -2859,10 +2859,10 @@ function PreviewTable({
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
-                <th className="border-b px-3 py-1.5 text-left font-medium">URI</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('label')}</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('class')}</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.bfoBucketTitle')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">URI</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{tCommon('label')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{tCommon('class')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{t('columns.bfoBucketTitle')}</th>
               </tr>
             </thead>
             <tbody>
@@ -2886,9 +2886,9 @@ function PreviewTable({
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{tCommon('domain')}</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.relation')}</th>
-                <th className="border-b px-3 py-1.5 text-left font-medium">{t('columns.range')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{tCommon('domain')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{t('columns.relation')}</th>
+                <th className="border-b px-3 py-1.5 text-start font-medium">{t('columns.range')}</th>
               </tr>
             </thead>
             <tbody>
@@ -3393,7 +3393,7 @@ function ColumnHeader({
   return (
     <th
       ref={ref}
-      className="relative border-b px-3 py-1.5 text-left text-xs font-medium"
+      className="relative border-b px-3 py-1.5 text-start text-xs font-medium"
     >
       <div className="flex items-center gap-1">
         <button
@@ -3417,7 +3417,7 @@ function ColumnHeader({
         </button>
       </div>
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border bg-background shadow-lg">
+        <div className="absolute start-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b p-2">
             <input
               value={filter.search}
@@ -3724,7 +3724,7 @@ function ColumnVisibilityMenu({
         <ChevronDown size={11} />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-md border bg-background py-1 shadow-lg">
+        <div className="absolute end-0 top-full z-20 mt-1 w-48 rounded-md border bg-background py-1 shadow-lg">
           {columns.map((col) => {
             const isHidden = hidden.has(col.id);
             return (
@@ -3794,7 +3794,7 @@ function TablePagination({
         </select>
       </div>
       <div className="flex items-center gap-1">
-        <span className="mr-2">{t('range', { start, end, total })}</span>
+        <span className="me-2">{t('range', { start, end, total })}</span>
         <button
           onClick={() => onPageChange(page - 1)}
           disabled={page === 0}
@@ -3998,11 +3998,11 @@ function ImportPane({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
-                      <th className="pb-2 text-left text-xs font-medium text-muted-foreground" />
-                      <th className="pb-2 text-right text-xs font-medium text-muted-foreground">
+                      <th className="pb-2 text-start text-xs font-medium text-muted-foreground" />
+                      <th className="pb-2 text-end text-xs font-medium text-muted-foreground">
                         {t('subjects')}
                       </th>
-                      <th className="pb-2 text-right text-xs font-medium text-muted-foreground">
+                      <th className="pb-2 text-end text-xs font-medium text-muted-foreground">
                         {t('triples')}
                       </th>
                     </tr>
@@ -4010,10 +4010,10 @@ function ImportPane({
                   <tbody>
                     <tr className="border-b font-medium">
                       <td className="py-2">{t('total')}</td>
-                      <td className="py-2 text-right font-mono">
+                      <td className="py-2 text-end font-mono">
                         {format.number(analysis.total_subjects)}
                       </td>
-                      <td className="py-2 text-right font-mono">
+                      <td className="py-2 text-end font-mono">
                         {format.number(analysis.total_triples)}
                       </td>
                     </tr>
@@ -4060,7 +4060,7 @@ function ImportPane({
                       <tr key={id} className="border-b last:border-0">
                         <td
                           className={cn(
-                            'py-1.5 pl-3 text-muted-foreground',
+                            'py-1.5 ps-3 text-muted-foreground',
                             highlight && 'font-medium text-foreground'
                           )}
                         >
@@ -4068,7 +4068,7 @@ function ImportPane({
                         </td>
                         <td
                           className={cn(
-                            'py-1.5 text-right font-mono',
+                            'py-1.5 text-end font-mono',
                             highlight && 'font-semibold text-workspace-accent'
                           )}
                         >
@@ -4076,7 +4076,7 @@ function ImportPane({
                         </td>
                         <td
                           className={cn(
-                            'py-1.5 text-right font-mono',
+                            'py-1.5 text-end font-mono',
                             highlight && 'font-semibold text-workspace-accent'
                           )}
                         >
@@ -4098,7 +4098,7 @@ function ImportPane({
                   onClick={handleImport}
                   disabled={analysis.named_individuals_subjects === 0 || importing}
                   className={cn(
-                    'ml-4 flex shrink-0 items-center gap-2 rounded-lg bg-workspace-accent px-4 py-2 text-sm font-medium text-white',
+                    'ms-4 flex shrink-0 items-center gap-2 rounded-lg bg-workspace-accent px-4 py-2 text-sm font-medium text-white',
                     'hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
                   )}
                 >

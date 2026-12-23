@@ -183,7 +183,7 @@ export function GraphIndividualsNetwork({
         singleRow
         flush
         afterViews={
-          <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
+          <div className="ms-2 flex shrink-0 items-center gap-1" role="group" aria-label={tc('graph')}>
             <button type="button" className="ontology-quick-filter" aria-pressed={zones} onClick={() => setZones((on) => !on)}>
               {tc('zone')}
             </button>

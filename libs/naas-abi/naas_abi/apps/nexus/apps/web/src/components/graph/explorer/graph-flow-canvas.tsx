@@ -9,6 +9,7 @@
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { useDirection } from '@radix-ui/react-direction';
 import {
   Controls,
   Handle,
@@ -139,6 +140,8 @@ export function GraphFlowCanvas({
   onOpen?: (id: string) => void;
   ariaLabel: string;
 }) {
+  // The canvas reads left to right (D3); its controls and minimap swap corners with the page.
+  const rtl = useDirection() === 'rtl';
   const flow = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const linked = useMemo(() => {
     if (!selectedId) return null;
@@ -211,7 +214,7 @@ export function GraphFlowCanvas({
   }, [frameSelection, linkedKey]);
 
   return (
-    <div className="graph-flow-canvas" aria-label={ariaLabel}>
+    <div className="graph-flow-canvas" dir="ltr" aria-label={ariaLabel}>
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
@@ -233,8 +236,8 @@ export function GraphFlowCanvas({
         preventScrolling={!ctrlWheelZoom}
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        <Controls showInteractive={false} position={rtl ? 'bottom-right' : 'bottom-left'} />
+        <MiniMap position={rtl ? 'bottom-left' : 'bottom-right'} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
       </ReactFlow>
     </div>
   );

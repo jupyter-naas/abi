@@ -9,6 +9,7 @@ import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters'
 import type { ExploreAction, ExploreState } from '@/lib/graph-query/explore-state'
 import type { Datatype, FacetBucket, GraphQueryResponse } from '@/lib/graph-query/types'
 import { ColumnFilterPopover } from '@/components/ui/column-filter-popover'
+import { isRtlElement } from '@/i18n/bidi'
 import { formatCell } from './format'
 
 import { useGraphTableSizing } from '../table/use-graph-table-sizing'
@@ -43,11 +44,12 @@ export function ResultsTable({
 }: ResultsTableProps) {
   const t = useTranslations('graph.explore.resultsTable')
   const tc = useTranslations('common')
-  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; top: number } | null>(null)
+  const [openFilter, setOpenFilter] = useState<{ id: string; left: number; right: number; top: number } | null>(null)
   // Right-click context menu. `cell` (when set) offers "filter by this value"; `uri` (the row
   // grain IRI, when set) offers the row actions. Either may be present independently.
   const [menu, setMenu] = useState<{
-    x: number
+    /** From the viewport's start edge to the pointer: the menu opens toward the end of the line. */
+    start: number
     y: number
     uri: string | null
     cell: { columnId: string; value: string; label: string } | null
@@ -156,7 +158,8 @@ export function ResultsTable({
                       if (col.id === dragCol) return
                       const rect = e.currentTarget.getBoundingClientRect()
                       setDragOverCol(col.id)
-                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2)
+                      // After: past the middle toward the end of the line (the left half right to left).
+                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget))
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverCol(null)
@@ -164,24 +167,24 @@ export function ResultsTable({
                     onDrop={(e) => {
                       e.preventDefault()
                       const rect = e.currentTarget.getBoundingClientRect()
-                      onColumnDrop(col.id, e.clientX > rect.left + rect.width / 2)
+                      onColumnDrop(col.id, e.clientX > rect.left + rect.width / 2 !== isRtlElement(e.currentTarget))
                     }}
                     onDragEnd={() => {
                       setDragCol(null)
                       setDragOverCol(null)
                     }}
                     className={cn(
-                      'relative cursor-grab select-none whitespace-nowrap border-b border-r p-0 text-left align-middle',
+                      'relative cursor-grab select-none whitespace-nowrap border-b border-e p-0 text-start align-middle',
                       isDragging && 'opacity-40',
-                      isDropTarget && !dragInsertAfter && 'border-l-[3px] border-l-workspace-accent',
-                      isDropTarget && dragInsertAfter && 'border-r-[3px] border-r-workspace-accent',
+                      isDropTarget && !dragInsertAfter && 'border-s-[3px] border-s-workspace-accent',
+                      isDropTarget && dragInsertAfter && 'border-e-[3px] border-e-workspace-accent',
                     )}
                   >
                     <div className="flex items-stretch">
                       <button
                         onClick={() => dispatch({ type: 'toggleSort', columnId: col.id })}
                         className={cn(
-                          'flex min-w-0 flex-1 items-center gap-1 px-2 py-2 text-left font-semibold uppercase tracking-wide transition-colors hover:bg-workspace-accent-10',
+                          'flex min-w-0 flex-1 items-center gap-1 px-2 py-2 text-start font-semibold uppercase tracking-wide transition-colors hover:bg-workspace-accent-10',
                           sorted && 'text-foreground',
                         )}
                         data-testid={`column-sort-${col.id}`}
@@ -199,10 +202,10 @@ export function ResultsTable({
                             return
                           }
                           const r = e.currentTarget.getBoundingClientRect()
-                          setOpenFilter({ id: col.id, left: r.left, top: r.bottom + 4 })
+                          setOpenFilter({ id: col.id, left: r.left, right: r.right, top: r.bottom + 4 })
                         }}
                         className={cn(
-                          'flex shrink-0 items-center border-l border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
+                          'flex shrink-0 items-center border-s border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
                           active ? 'bg-workspace-accent-10 text-workspace-accent' : 'text-muted-foreground hover:text-foreground',
                         )}
                         data-testid={`column-filter-${col.id}`}
@@ -218,7 +221,7 @@ export function ResultsTable({
                         label={col.label || col.id}
                         datatype={(col.datatype as Datatype) ?? 'string'}
                         facetable={facetableById[col.id] ?? false}
-                        anchor={{ left: openFilter.left, top: openFilter.top }}
+                        anchor={{ left: openFilter.left, top: openFilter.top, right: openFilter.right }}
                         state={filterState}
                         onChange={(next) => setFilter(col.id, next)}
                         onClear={() => dispatch({ type: 'clearFilter', columnId: col.id })}
@@ -254,7 +257,7 @@ export function ResultsTable({
                         // max-w-xs only matters in the pre-measure auto-layout frame (keeps initial
                         // widths sane); once table-fixed, the <colgroup> width is the sole authority
                         // so the user can resize a column wider than 20rem.
-                        className={cn('truncate border-b border-r px-3 py-1', !measured && 'max-w-xs')}
+                        className={cn('truncate border-b border-e px-3 py-1', !measured && 'max-w-xs')}
                         title={cell.uri ?? cell.text}
                         onContextMenu={(e) => {
                           // Canonical filter value: the IRI for entity cells, else the literal —
@@ -266,7 +269,9 @@ export function ResultsTable({
                           // Nothing actionable here → let the native menu through.
                           if (!cellCtx && (!rowUri || (!onInspect && !onOpenIndividual))) return
                           e.preventDefault()
-                          setMenu({ x: e.clientX, y: e.clientY, uri: rowUri, cell: cellCtx })
+                          const width = document.documentElement.clientWidth
+                          const start = isRtlElement(e.currentTarget) ? width - e.clientX : e.clientX
+                          setMenu({ start, y: e.clientY, uri: rowUri, cell: cellCtx })
                         }}
                       >
                         {cell.isEmpty ? (
@@ -336,7 +341,7 @@ export function ResultsTable({
         createPortal(
           <div
             className="fixed z-50 min-w-[190px] max-w-[280px] rounded-md border bg-popover p-1 text-xs shadow-lg"
-            style={{ left: menu.x, top: menu.y }}
+            style={{ insetInlineStart: menu.start, top: menu.y }}
             data-testid="explore-row-menu"
             onClick={(e) => e.stopPropagation()}
           >
@@ -349,7 +354,7 @@ export function ResultsTable({
                   setFilter(columnId, { ...current, selected })
                   setMenu(null)
                 }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-accent"
                 data-testid="explore-cell-menu-filter"
                 title={t('filterToHint', { value: menu.cell.label })}
               >
@@ -366,7 +371,7 @@ export function ResultsTable({
                   onInspect(menu.uri!)
                   setMenu(null)
                 }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-accent"
                 data-testid="explore-row-menu-inspect"
               >
                 <PanelRight size={12} /> {tc('inspect')}
@@ -378,7 +383,7 @@ export function ResultsTable({
                   onOpenIndividual(menu.uri!)
                   setMenu(null)
                 }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start hover:bg-accent"
                 data-testid="explore-row-menu-open"
               >
                 <ExternalLink size={12} /> {t('openFull')}

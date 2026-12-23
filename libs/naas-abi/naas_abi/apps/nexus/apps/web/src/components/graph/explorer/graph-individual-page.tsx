@@ -223,7 +223,7 @@ function TypePicker({ id, value, options, onChange }: { id: string; value: strin
     <DropdownMenu.Root onOpenChange={(open) => !open && setQuery('')}>
       <DropdownMenu.Trigger asChild>
         <button type="button" id={id} className={cn(INPUT, 'graph-individual-type-trigger')} data-field="type" title={value || undefined}>
-          <span className="min-w-0 flex-1 truncate text-left">{current ? current.label : value ? localName(value) : t('notTyped')}</span>
+          <span className="min-w-0 flex-1 truncate text-start">{current ? current.label : value ? localName(value) : t('notTyped')}</span>
           {value ? <span className="graph-individual-type-trigger-uri">{curie(value)}</span> : null}
           <ChevronDown size={16} aria-hidden className="shrink-0 text-muted-foreground" />
         </button>
@@ -350,7 +350,7 @@ function FieldNotes({ iri, definition, examples }: { iri: string; definition?: s
 /** A field's property as namespace:id, after its name. */
 function FieldCurie({ iri }: { iri: string }) {
   return (
-    <span className="ml-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
+    <span className="ms-1 font-mono text-xs font-normal text-muted-foreground" data-field-curie>
       {curie(iri)}
     </span>
   );
