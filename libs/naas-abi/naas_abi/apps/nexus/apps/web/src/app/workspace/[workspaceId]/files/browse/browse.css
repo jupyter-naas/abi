@@ -868,14 +868,15 @@
 
 .files-browse-table-head-row {
   border-bottom: 1px solid var(--border-hex);
-  text-align: start;
   font-size: var(--font-size-caption);
   line-height: 16px;
   color: var(--muted-foreground-hex);
 }
 
+/* A header cell takes the start itself: a th centres when it only inherits `start`. */
 .files-browse-table-head-cell {
   padding: var(--files-row-pad-y) 0;
+  text-align: start;
   vertical-align: middle;
   font-weight: var(--font-weight-medium, 500);
 }

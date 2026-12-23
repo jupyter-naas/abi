@@ -1046,6 +1046,10 @@ button.jobs-strip-cell:hover {
   transform: translateX(13px);
 }
 
+.jobs-switch[data-on] .jobs-switch-knob:dir(rtl) {
+  transform: translateX(-13px);
+}
+
 .jobs-switch-label {
   font-size: var(--font-size-xs);
 }
@@ -1521,7 +1525,7 @@ button.jobs-strip-cell:hover {
     inset: 0;
     width: 100%;
     max-width: none;
-    border-inline-start: none;
+    border-inline: none;
     box-shadow: none;
   }
 

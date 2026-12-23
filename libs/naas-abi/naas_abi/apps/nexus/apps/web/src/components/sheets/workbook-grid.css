@@ -16,7 +16,7 @@
 .sheets-grid-cell { padding: 4px 7px; white-space: nowrap; overflow: hidden; cursor: cell; user-select: none; unicode-bidi: plaintext; }
 .sheets-grid-cell.is-selected { background: color-mix(in srgb, var(--grid-accent) 10%, transparent); }
 .sheets-grid-cell.is-active { outline: 2px solid var(--grid-accent); outline-offset: -2px; z-index: 2; }
-.sheets-grid-cell.is-number { text-align: end; font-variant-numeric: tabular-nums; }
+.sheets-grid-cell.is-number { unicode-bidi: normal; text-align: end; font-variant-numeric: tabular-nums; }
 .sheets-grid-cell.is-error { color: var(--destructive-hex); }
 .sheets-grid-cell input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 3px 6px; outline: 2px solid var(--grid-accent); outline-offset: -2px; background: var(--background-hex); color: var(--foreground-hex); user-select: text; }
 .sheets-grid-row, .sheets-grid-column, .sheets-grid-corner { background: var(--muted-bg-hex); color: var(--muted-foreground-hex); text-align: center; line-height: 28px; z-index: 3; user-select: none; }
@@ -24,7 +24,7 @@
 .sheets-grid-corner { z-index: 4; }
 .sheets-grid-bottom { display: flex; align-items: stretch; min-height: 38px; border-top: 1px solid var(--border-hex); background: var(--muted-bg-hex); }
 .sheets-grid-tabs { display: flex; overflow-x: auto; min-width: 0; }
-.sheets-grid-tabs button { padding: 8px 20px; white-space: nowrap; border-inline-end: 1px solid var(--border-hex); border-bottom: 3px solid transparent; }
+.sheets-grid-tabs button { padding: 8px 20px; white-space: nowrap; unicode-bidi: plaintext; border-inline-end: 1px solid var(--border-hex); border-bottom: 3px solid transparent; }
 .sheets-grid-tabs button.is-active { background: var(--background-hex); color: var(--grid-accent); border-bottom-color: var(--grid-accent); font-weight: 600; }
 .sheets-grid-summary { margin-inline-start: auto; align-self: center; padding: 0 16px; white-space: nowrap; color: var(--muted-foreground-hex); }
 .sheets-grid-message, .sheets-grid-empty { padding: 8px 12px; color: var(--muted-foreground-hex); }

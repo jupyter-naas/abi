@@ -247,7 +247,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
       <label><input type="checkbox" checked={showFormulas} onChange={e => setShowFormulas(e.target.checked)} /> {t('showFormulas')}</label>
     </div>
     <div className="sheets-grid-formula-bar">
-      <input aria-label={t('goToCell')} dir="ltr" value={nameBox} onChange={e => setNameBox(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { const p = parseAddress(nameBox); if (p) { navigate(p.row, p.col); viewport.current?.focus(); } else setMessage(msg('sheets.grid.badAddress')); } }} />
+      <input aria-label={t('goToCell')} value={nameBox} onChange={e => setNameBox(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { const p = parseAddress(nameBox); if (p) { navigate(p.row, p.col); viewport.current?.focus(); } else setMessage(msg('sheets.grid.badAddress')); } }} />
       <span aria-hidden="true">ƒx</span>
       <input ref={formulaBar} aria-label={t('cellValue')} dir="auto" value={draft} disabled={disabled} onFocus={() => { cancelBlur.current = false; clearPoint(); setEditSource('bar'); setEditing(true); }} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} placeholder={t('cellPlaceholder')} />
     </div>
@@ -289,7 +289,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
               onPointerDown={e => { if (e.target instanceof HTMLInputElement) return; if (editing && draft.startsWith('=')) { e.preventDefault(); pickCell({ row: r, col: c }); return; } if (editing && current) return; e.preventDefault(); select({ row: r, col: c }, e.shiftKey); dragging.current = true; viewport.current?.focus(); }}
               onPointerEnter={() => { if (dragging.current) setEnd({ row: r, col: c }); }}
               onDoubleClick={() => { if (!disabled) { beginEdit(String(value)); } }}>
-              {current && editing && editSource === 'cell' ? <input ref={editor} aria-label={t('editCell', { cell: address(active) })} value={draft} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} /> : typeof shown === 'number' ? format.number(Number(shown.toPrecision(12)), { maximumFractionDigits: 10 }) : String(shown)}
+              {current && editing && editSource === 'cell' ? <input ref={editor} dir="auto" aria-label={t('editCell', { cell: address(active) })} value={draft} onChange={e => updateDraft(e.target.value)} onBlur={commit} onKeyDown={editKey} /> : typeof shown === 'number' ? format.number(Number(shown.toPrecision(12)), { maximumFractionDigits: 10 }) : String(shown)}
             </div>;
           })}
         </div>)}
@@ -298,7 +298,7 @@ export function WorkbookGrid({ html, workspaceId, selectedIndex, onSelect, onCha
     <div className="sheets-grid-bottom">
       {!readOnly && <button className="sheets-grid-add" aria-label={t('addSheet')} title={t('addSheet')} onClick={() => void changeTab('add')} disabled={disabled}><Plus size={18} /></button>}
       <div className="sheets-grid-tabs" role="tablist" aria-label={t('sheets')}>
-        {model.sheets.map((sheet, i) => <button type="button" role="tab" aria-selected={i === index} key={sheet.name} dir="auto" className={i === index ? 'is-active' : ''} onClick={() => { if (editing) commit(); onSelect(i); }}>{sheet.name}</button>)}
+        {model.sheets.map((sheet, i) => <button type="button" role="tab" aria-selected={i === index} key={sheet.name} className={i === index ? 'is-active' : ''} onClick={() => { if (editing) commit(); onSelect(i); }}>{sheet.name}</button>)}
       </div>
       <output className="sheets-grid-summary">{stats.length ? t('summary', { sum: format.number(stats.reduce((a, b) => a + b, 0)), count: stats.length }) : address(active)}</output>
     </div>

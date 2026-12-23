@@ -158,7 +158,7 @@ function ListRows<R, K extends string, T extends ViewLayout>({
   );
 }
 
-const HEADER_CLASS = 'px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground';
+const HEADER_CLASS = 'px-3 py-2 text-start text-xs font-semibold uppercase tracking-wide text-muted-foreground';
 
 /** A table's header cell: its label, or (with ``onViewChange``) a sort button and a filter
  *  funnel with the column's values, as in Settings' tables. */
@@ -277,7 +277,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           </colgroup>
         ) : null}
         <thead>
-          <tr className="border-b border-border/50 bg-muted/30 text-start">
+          <tr className="border-b border-border/50 bg-muted/30">
             {[schema.titleKey, ...view.visible].map((key) => (
               <HeaderCell
                 key={key}
