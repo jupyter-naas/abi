@@ -121,6 +121,21 @@
 
 <!-- version list -->
 
+## v8.25.0 (2026-12-23)
+
+### Features
+
+- **nexus**: View menu to show or hide the floating chat and Add widgets buttons
+  ([#2232](https://github.com/jupyter-naas/abi/pull/2232),
+  [`81f3e2d`](https://github.com/jupyter-naas/abi/commit/81f3e2d7c264493443a98d3d88651dee38a366e2))
+
+### Refactoring
+
+- **nexus**: Simplify the View menu and the corner buttons
+  ([#2232](https://github.com/jupyter-naas/abi/pull/2232),
+  [`ebb67e7`](https://github.com/jupyter-naas/abi/commit/ebb67e736ee1ef9bbb9337071988296670a12489))
+
+
 ## v8.24.0 (2026-12-23)
 
 ### Features
