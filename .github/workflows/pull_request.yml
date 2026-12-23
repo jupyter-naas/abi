@@ -111,36 +111,23 @@ jobs:
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_types_test.py \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py
-      - name: The coverage report (counts and exemptions by reason)
-        if: always()
-        run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
-
-  # The platform ontology (#2234): its generated part (services, features, built-in
-  # roles) is the code's, its onto2py Python matches its Turtle, and it imports every
-  # event ontology and both action-type files.
-  platform-ontology:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          enable-cache: true
-          python-version: '3.12'
-      - name: Install dependencies
-        run: uv sync --python 3.12
-      - name: The committed catalog is that of the code
-        run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog --check
-      - name: The onto2py Python matches its Turtle
+      # The platform ontology (#2234): its generated part (services, features, built-in
+      # roles) is the code's, its onto2py Python matches its Turtle, and it imports every
+      # event ontology and both action-type files.
+      - name: The platform ontology
         run: |
+          uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog --check
           uv run python -m naas_abi_core.utils.onto2py --check \
             libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology.ttl \
             libs/naas-abi/naas_abi/ontologies/modules/PlatformCatalog.ttl
-      - name: Imports, BFO checks, links to the code
-        run: |
-          uv run pytest --import-mode=importlib -q libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology_test.py
+          uv run pytest --import-mode=importlib -q \
+            libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology_test.py
           uv run pytest -q -o asyncio_mode=auto -c /dev/null \
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/platform_catalog_test.py
+      - name: The coverage report (counts and exemptions by reason)
+        if: always()
+        run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
 
   # The Nexus web app's vitest suite (`pnpm test`): every *.test.ts under src/
   # runs on vitest, none on node:test.

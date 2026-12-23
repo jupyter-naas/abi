@@ -27,6 +27,7 @@ from naas_abi_core.services.iam.action_types import (
     ENGINE_ACTION_TYPES_FILE,
     action_iri,
 )
+from naas_abi_core.services.iam.catalog import LEVELS
 from rdflib import RDF, RDFS, Graph, Literal, URIRef
 
 HAS_ACTION = URIRef(f"{ABI}hasAction")
@@ -92,7 +93,8 @@ def test_every_known_feature_gates_the_actions_that_need_it(graph):
 
 
 def test_every_built_in_role_allows_the_levels_of_roles_py(graph):
-    expected = {**roles.ROLE_LEVELS, roles.PLATFORM_ADMIN: {"list", "read", "write", "admin"}}
+    # roles.py's levels, and every level of the catalogs for the platform admin.
+    expected = {**roles.ROLE_LEVELS, roles.PLATFORM_ADMIN: set(LEVELS)}
     for policy, levels in expected.items():
         role = URIRef(role_iri(policy))
         assert {str(level) for level in graph.objects(role, ALLOWS_LEVEL)} == set(levels), policy

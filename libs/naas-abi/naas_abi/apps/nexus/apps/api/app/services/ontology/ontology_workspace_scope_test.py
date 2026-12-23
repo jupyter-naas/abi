@@ -292,10 +292,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=SimpleNamespace(data={"enabled": []})),
             ) as load,
         ):
-            # Nothing saved but the platform ontology, which every workspace reads (#2234).
-            self.assertEqual(
-                await http._catalog_refs_for_workspace("allowed"), [PLATFORM_ONTOLOGY_REF]
-            )
+            self.assertEqual(await http._catalog_refs_for_workspace("allowed"), [])
             self.assertEqual(load.call_args.args[1:], ("allowed", "ontologies"))
 
     async def test_the_offer_names_the_ontologies_iam_lets_the_caller_use(self) -> None:
@@ -314,7 +311,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_stored_refs", AsyncMock(side_effect=AssertionError)),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(refs, ["bfo:bfo-core.ttl", PLATFORM_ONTOLOGY_REF])
+        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
         self.assertEqual(allowed.call_args.args, ("UseOntology",))
 
     async def test_every_ontology_file_offered_is_each_file_decided_by_iam(self) -> None:
@@ -332,7 +329,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_every_ref", AsyncMock(return_value=every)),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(refs, ["bfo:bfo-core.ttl", PLATFORM_ONTOLOGY_REF])
+        self.assertEqual(refs, ["bfo:bfo-core.ttl"])
         self.assertEqual(allowed.call_args.kwargs["ids"], every)
 
     async def test_every_ontology_file_keeps_the_created_ontologies_beside_it(self) -> None:
@@ -350,9 +347,7 @@ class HttpScopeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(http, "_every_ref", AsyncMock(return_value=["bfo:bfo-core.ttl"])),
         ):
             refs = await http._catalog_refs_for_workspace("ws-1", SimpleNamespace(id="bob"))
-        self.assertEqual(
-            refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide", PLATFORM_ONTOLOGY_REF]
-        )
+        self.assertEqual(refs, ["bfo:bfo-core.ttl", "http://o/Deals", "http://o/OrgWide"])
 
     async def test_every_ref_is_each_file_of_the_catalog_not_a_created_ontology(self) -> None:
         from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
@@ -639,9 +634,11 @@ async def test_a_request_lists_each_catalog_once() -> None:
         await service.list_ontology_files(catalog_refs=["/a.ttl"])
 
     await contextvars.copy_context().run(lambda: asyncio.ensure_future(one_request()))
-    assert parsed == [["x"]]
+    # Each listed with the platform ontology, every workspace's (#2234).
+    x = ["x", PLATFORM_ONTOLOGY_REF]
+    assert parsed == [x]
     await service.list_ontology_files(catalog_refs=["x"])
-    assert parsed == [["x"], ["x"]]
+    assert parsed == [x, x]
 
 
 @pytest.mark.asyncio
@@ -759,7 +756,7 @@ def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
 
     clear_catalog_import_caches()
     root = str(PLATFORM_ONTOLOGY_FILE)
-    graph = load_catalog_import_graph(root, [root], {})
+    graph = ontology._import_graph(root, [root])
     abi = "http://ontology.naas.ai/abi/"
     for term, label in (
         (f"{abi}LogProcess", "log process"),
@@ -769,6 +766,8 @@ def test_the_platform_ontology_reads_its_imports_without_listing_them() -> None:
         (f"{abi}service/keyvalue", "keyvalue"),
     ):
         assert str(graph.value(URIRef(term), RDFS.label)) == label, term
+    # One graph for every workspace, whatever else its catalog holds.
+    assert ontology._import_graph(root, [root, "/elsewhere/Other.ttl"]) is graph
     clear_catalog_import_caches()
 
 
@@ -785,7 +784,7 @@ def test_only_what_the_platform_ontology_imports_resolves_outside_the_catalog(
         + "    <http://ontology.naas.ai/abi/NaasAbiOntology> .\n"
     )
     clear_catalog_import_caches()
-    graph = load_catalog_import_graph(str(mine), [str(mine)], {})
+    graph = ontology._import_graph(str(mine), [str(mine)])
     abi = "http://ontology.naas.ai/abi/"
     assert str(graph.value(URIRef(f"{abi}LogProcess"), RDFS.label)) == "log process"
     assert (URIRef(f"{abi}NaasAbiOntology"), None, None) not in graph

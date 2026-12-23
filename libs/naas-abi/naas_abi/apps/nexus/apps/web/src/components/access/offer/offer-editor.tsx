@@ -612,6 +612,9 @@ export function WorkspaceOfferEditor({
                   <span className="access-offer-name">{row.label}</span>
                   {row.module && <span className="access-offer-note">{row.module}</span>}
                   {!row.available && <span className="access-offer-note">{t('ontologies.unavailable')}</span>}
+                  {row.platform && (
+                    <span className="access-offer-note">{text(msg('settings.workspace.ontologies.notes.platform'))}</span>
+                  )}
                   {!row.editable && row.reason && <span className="access-offer-note">{row.reason}</span>}
                 </li>
               ))}

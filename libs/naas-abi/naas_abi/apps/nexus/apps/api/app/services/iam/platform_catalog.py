@@ -24,8 +24,8 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path
 
+from naas_abi import PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NEXUS_CATALOG
 from naas_abi_core.services.iam import roles
@@ -33,22 +33,20 @@ from naas_abi_core.services.iam.action_types import (
     ABI,
     action_iri,
     engine_catalogs,
+    text_literal,
     write_or_check,
 )
-from naas_abi_core.services.iam.catalog import ActionCatalog
+from naas_abi_core.services.iam.catalog import LEVELS, ActionCatalog, Level
 from rdflib import Literal
 
 NEXUS = "http://ontology.naas.ai/nexus/"
 PLATFORM_CATALOG = f"{ABI}PlatformCatalog"
-PLATFORM_CATALOG_FILE = (
-    Path(__file__).resolve().parents[7] / "ontologies" / "modules" / "PlatformCatalog.ttl"
-)
+PLATFORM_CATALOG_FILE = PLATFORM_ONTOLOGY_FILE.with_name("PlatformCatalog.ttl")
 COMMAND = "python -m naas_abi.apps.nexus.apps.api.app.services.iam.platform_catalog"
 
-LEVELS = ("list", "read", "write", "admin")
 # What each built-in role allows: ``roles.ROLE_LEVELS``, and every level for the
 # platform admin (``Allow *`` on ``*``).
-ROLE_LEVELS: dict[str, tuple[str, ...]] = {
+ROLE_LEVELS: dict[str, tuple[Level, ...]] = {
     **{
         role: tuple(level for level in LEVELS if level in levels)
         for role, levels in roles.ROLE_LEVELS.items()
@@ -85,10 +83,6 @@ def platform_catalogs() -> tuple[ActionCatalog, ...]:
     return tuple(sorted((*engine_catalogs(), NEXUS_CATALOG), key=lambda c: c.service))
 
 
-def _text(value: str) -> str:
-    return Literal(value, lang="en").n3()
-
-
 def _string(value: str) -> str:
     return Literal(value).n3()
 
@@ -97,30 +91,35 @@ def _and(words: Sequence[str]) -> str:
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
 
-def _objects(prop: str, iris: Iterable[str]) -> str:
-    return f"    {prop} " + " ,\n        ".join(f"<{iri}>" for iri in iris)
+def _iris(iris: Iterable[str]) -> str:
+    return " ,\n        ".join(f"<{iri}>" for iri in iris)
+
+
+def _block(subject: str, pairs: Iterable[tuple[str, str]]) -> str:
+    """One Turtle statement: ``subject`` and its ``(predicate, object)`` pairs."""
+    return f"{subject} " + " ;\n    ".join(f"{p} {o}" for p, o in pairs) + " ."
 
 
 def _service(catalog: ActionCatalog) -> str:
-    actions = sorted(a.name for a in catalog.actions)
+    actions = [action_iri(catalog.service, a) for a in sorted(a.name for a in catalog.actions)]
+    service = service_iri(catalog.service)
     kind = "Nexus" if catalog is NEXUS_CATALOG else "a kernel service of the engine"
-    lines = [
-        f"<{service_iri(catalog.service)}> a owl:NamedIndividual , abi:Service ;",
-        f"    rdfs:label {_text(catalog.service)} ;",
-        "    skos:definition "
-        + _text(
-            f"The {catalog.service} service of the ABI platform ({kind}): the "
-            f"publisher of the {catalog.service} IAM action catalog, "
-            f"{len(actions)} action{'' if len(actions) == 1 else 's'}."
-        )
-        + " ;",
-        _objects("abi:hasAction", (action_iri(catalog.service, a) for a in actions)) + " .",
-    ]
-    links = [
-        f"<{action_iri(catalog.service, a)}> abi:isActionOf <{service_iri(catalog.service)}> ."
-        for a in actions
-    ]
-    return "\n".join(lines) + "\n\n" + "\n".join(links) + "\n"
+    count = f"{len(actions)} action{'' if len(actions) == 1 else 's'}"
+    definition = (
+        f"The {catalog.service} service of the ABI platform ({kind}): the publisher of "
+        f"the {catalog.service} IAM action catalog, {count}."
+    )
+    block = _block(
+        f"<{service}>",
+        [
+            ("a", "owl:NamedIndividual , abi:Service"),
+            ("rdfs:label", text_literal(catalog.service)),
+            ("skos:definition", text_literal(definition)),
+            ("abi:hasAction", _iris(actions)),
+        ],
+    )
+    links = "\n".join(f"<{action}> abi:isActionOf <{service}> ." for action in actions)
+    return f"{block}\n\n{links}\n"
 
 
 def _feature(key: str, actions: Sequence[str]) -> str:
@@ -129,30 +128,24 @@ def _feature(key: str, actions: Sequence[str]) -> str:
         if actions
         else "no action needs it besides nexus:UseFeature itself"
     )
-    lines = [
-        f"<{feature_iri(key)}> a owl:NamedIndividual , nexus:Feature ;",
-        f"    rdfs:label {_text(key)} ;",
-        "    skos:definition "
-        + _text(
-            f"The {key} feature of Nexus (IAM resource feature/{key}): whoever uses it "
-            f"needs nexus:UseFeature on it; {gated}."
-        )
-        + " ;",
-        f"    nexus:featureKey {_string(key)}",
+    iris = [action_iri(NEXUS_CATALOG.service, a) for a in actions]
+    pairs = [
+        ("a", "owl:NamedIndividual , nexus:Feature"),
+        ("rdfs:label", text_literal(key)),
+        (
+            "skos:definition",
+            text_literal(
+                f"The {key} feature of Nexus (IAM resource feature/{key}): whoever uses it "
+                f"needs nexus:UseFeature on it; {gated}."
+            ),
+        ),
+        ("nexus:featureKey", _string(key)),
     ]
-    if actions:
-        lines[-1] += " ;"
-        lines.append(
-            _objects("nexus:gatesAction", (action_iri(NEXUS_CATALOG.service, a) for a in actions))
-        )
-    text = "\n".join(lines) + " .\n"
-    if actions:
-        text += "\n" + "\n".join(
-            f"<{action_iri(NEXUS_CATALOG.service, a)}> nexus:requiresFeature <{feature_iri(key)}> ."
-            for a in actions
-        )
-        text += "\n"
-    return text
+    if not iris:
+        return _block(f"<{feature_iri(key)}>", pairs) + "\n"
+    block = _block(f"<{feature_iri(key)}>", [*pairs, ("nexus:gatesAction", _iris(iris))])
+    links = "\n".join(f"<{i}> nexus:requiresFeature <{feature_iri(key)}> ." for i in iris)
+    return f"{block}\n\n{links}\n"
 
 
 def _role(policy: str, levels: Sequence[str], nexus_roles: Sequence[str]) -> str:
@@ -162,25 +155,31 @@ def _role(policy: str, levels: Sequence[str], nexus_roles: Sequence[str]) -> str
         if policy == roles.PLATFORM_ADMIN
         else "wherever it is attached (a workspace or an organization)"
     )
-    lines = [
-        f"<{role_iri(policy)}> a owl:Class ;",
-        "    rdfs:subClassOf abi:BuiltInRole ,",
-        "        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; "
-        "owl:allValuesFrom abi:Person ] ;",
-        f"    rdfs:label {_text(f'built-in {name} role')} ;",
-        "    skos:definition "
-        + _text(
-            f"The role the built-in IAM policy {policy} grants {where}: the {_and(levels)} actions."
-        )
-        + " ;",
-        "    skos:example "
-        + _text(f"{policy} attached as " + _and([f"nexus:{n}" for n in nexus_roles]))
-        + " ;",
-        f"    abi:iamPolicy {_string(policy)} ;",
-        "    abi:allowsActionLevel " + " , ".join(_string(level) for level in levels) + " .",
-    ]
-    lines += [f"nexus:{nexus} rdfs:subClassOf <{role_iri(policy)}> ." for nexus in nexus_roles]
-    return "\n".join(lines) + "\n"
+    example = f"{policy} attached as " + _and([f"nexus:{n}" for n in nexus_roles])
+    block = _block(
+        f"<{role_iri(policy)}>",
+        [
+            ("a", "owl:Class"),
+            (
+                "rdfs:subClassOf",
+                "abi:BuiltInRole ,\n        [ a owl:Restriction ; owl:onProperty abi:inheresIn ; "
+                "owl:allValuesFrom abi:Person ]",
+            ),
+            ("rdfs:label", text_literal(f"built-in {name} role")),
+            (
+                "skos:definition",
+                text_literal(
+                    f"The role the built-in IAM policy {policy} grants {where}: the "
+                    f"{_and(levels)} actions."
+                ),
+            ),
+            ("skos:example", text_literal(example)),
+            ("abi:iamPolicy", _string(policy)),
+            ("abi:allowsActionLevel", " , ".join(_string(level) for level in levels)),
+        ],
+    )
+    subclasses = [f"nexus:{n} rdfs:subClassOf <{role_iri(policy)}> ." for n in nexus_roles]
+    return "\n".join([block, *subclasses]) + "\n"
 
 
 def render_platform_catalog(
@@ -202,9 +201,9 @@ def render_platform_catalog(
 @prefix nexus: <{NEXUS}> .
 
 <{PLATFORM_CATALOG}> a owl:Ontology ;
-  dc:title {_text("Platform Catalog")} ;
+  dc:title {text_literal("Platform Catalog")} ;
   dc:description {
-        _text(
+        text_literal(
             "The services of the ABI platform and their IAM actions, the Nexus "
             "features and the actions they gate, and the built-in roles with the "
             "action levels they allow. Generated from the code; part of abi:PlatformOntology."

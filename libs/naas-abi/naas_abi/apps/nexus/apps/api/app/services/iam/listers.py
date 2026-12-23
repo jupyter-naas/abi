@@ -168,9 +168,6 @@ async def ontologies(query: ListingQuery) -> list[ListedResource]:
     at an organization or the platform (what ``AssignOntology`` brings into its
     workspaces); none in another module's container."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
-        with_platform_ontology,
-    )
     from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
     from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.resource_access_postgres import (  # noqa: E501
         load_resource_policy,
@@ -194,9 +191,6 @@ async def ontologies(query: ListingQuery) -> list[ListedResource]:
             async with AsyncSessionLocal() as db:
                 saved = await load_resource_policy(db, workspace, "ontologies")
             refs = list(saved.data["enabled"])
-    if refs is not None:
-        # Every workspace reads the platform ontology (#2234), whatever its offer.
-        refs = with_platform_ontology(refs)
     files = await ServiceRegistry.instance().ontology.list_ontology_files(catalog_refs=refs)
     return [
         ListedResource(

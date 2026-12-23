@@ -615,7 +615,8 @@ async def test_the_list_says_the_source_and_what_the_caller_may_edit(world, app)
 @pytest.mark.asyncio
 async def test_every_workspace_reads_the_platform_ontology_read_only(world, app, tmp_path):
     """The platform ontology (#2234) is read in every workspace, whatever its offer
-    (ws-2 and ws-9 offer no ontology), lists as a module's file, never editable, and
+    (ws-2 and ws-9 offer no ontology): the service lists it beside any scope, as a
+    module's file, never editable, and
     ``/entity`` and ``/relationship`` answer 409 on it, as for any module ontology."""
     platform = tmp_path / "naas_abi" / "ontologies" / "modules" / PLATFORM_ONTOLOGY_FILE.name
     platform.parent.mkdir(parents=True)
@@ -624,7 +625,7 @@ async def test_every_workspace_reads_the_platform_ontology_read_only(world, app,
     assert world.offer("ws-2").ontologies == frozenset()
     for user, workspace in (("member", "ws-1"), ("member2", "ws-2"), ("other", "ws-9")):
         refs = await world.refs(user, workspace)
-        assert PLATFORM_ONTOLOGY_REF in refs, user
+        assert PLATFORM_ONTOLOGY_REF not in refs, user  # no offer names it
         listed = await world.service.list_ontology_files(catalog_refs=refs)
         assert str(platform) in {item.path for item in listed}, user
     async with client(app, "member2") as http_client:

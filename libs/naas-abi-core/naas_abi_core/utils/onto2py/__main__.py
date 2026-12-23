@@ -29,16 +29,18 @@ from .onto2py import check_continuants_connected_to_process, is_stale, onto2py
 
 
 def check_generated(ttl_files: list[str]) -> int:
-    stale = [ttl_file for ttl_file in ttl_files if is_stale(ttl_file)]
+    failed = False
     for ttl_file in ttl_files:
-        if ttl_file not in stale:
-            print(f"✅ {Path(ttl_file).with_suffix('.py')} is up to date")
-    for ttl_file in stale:
-        print(
-            f"❌ {Path(ttl_file).with_suffix('.py')} is stale: regenerate it with "
-            f"`uv run python -m naas_abi_core.utils.onto2py {ttl_file}`"
-        )
-    return 1 if stale else 0
+        py_file = Path(ttl_file).with_suffix(".py")
+        if is_stale(ttl_file):
+            failed = True
+            print(
+                f"❌ {py_file} is stale: regenerate it with "
+                f"`uv run python -m naas_abi_core.utils.onto2py {ttl_file}`"
+            )
+        else:
+            print(f"✅ {py_file} is up to date")
+    return int(failed)
 
 
 def check_process_connectivity(ttl_files: list[str]) -> int:

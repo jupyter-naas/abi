@@ -9,12 +9,14 @@ import unicodedata
 from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     filter_ontology_catalog,
     ontology_matches_seed,
+    with_platform_ontology,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
@@ -232,6 +234,41 @@ _IMPORTS_GITHUB_RAW_BASE = (
 # service.py lives at: naas_abi/apps/nexus/apps/api/app/services/ontology/service.py
 # parents[7] = naas_abi/ package root.
 _ABI_IMPORTS_DIR = Path(__file__).parents[7] / "ontologies" / "imports"
+
+
+@lru_cache(maxsize=1)
+def _platform_imports() -> tuple[tuple[str, str], ...]:
+    """The platform ontology and what it imports, transitively, by IRI: its file (#2234).
+    Every workspace reads the platform ontology, so these resolve in every one, listed or
+    not; no other file of the platform does."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE, platform_ontology_files
+    from naas_abi_core.utils.onto2py.consolidate import parse_ttl
+
+    parsed = {path: parse_ttl(Path(path)) for path in platform_ontology_files()}
+    by_iri = {p.ontology_iri: path for path, p in parsed.items() if p.ontology_iri}
+    found: dict[str, str] = {}
+    pending = [str(PLATFORM_ONTOLOGY_FILE)]
+    while pending:
+        path = pending.pop()
+        iri = parsed[path].ontology_iri if path in parsed else None
+        if iri is None or iri in found:
+            continue
+        found[iri] = path
+        pending.extend(by_iri[i] for i in parsed[path].imports if i in by_iri)
+    return tuple(sorted(found.items()))
+
+
+def _import_graph(root: str, paths: list[str]) -> Graph:
+    """``root`` and its imports within ``paths``, the bundled BFO/CCO and the platform
+    ontology's files (``load_catalog_import_graph``)."""
+    return load_catalog_import_graph(
+        root,
+        paths,
+        _IMPORT_URI_TO_LOCAL,
+        bundled_dir=str(_ABI_IMPORTS_DIR),
+        extra=_platform_imports(),
+    )
+
 
 # Runtime map: owl:Ontology IRI → absolute local file path.
 # Populated from registered module ontologies so that workspace-specific
@@ -599,9 +636,7 @@ class _ImportResolver:
 
     def graph(self, path: str) -> Graph:
         if path not in self._graphs:
-            self._graphs[path] = load_catalog_import_graph(
-                path, self._paths, _IMPORT_URI_TO_LOCAL, bundled_dir=str(_ABI_IMPORTS_DIR)
-            )
+            self._graphs[path] = _import_graph(path, self._paths)
         return self._graphs[path]
 
     def _ordered(self, preferred: list[str]) -> list[Graph]:
@@ -1360,15 +1395,18 @@ class OntologyService:
     async def list_ontology_files(
         self, catalog_refs: list[str] | None = None
     ) -> list[OntologyFileItemData]:
-        """List ontology files from registered modules, optionally seed-filtered;
-        once per request and catalog refs after ``remember_listings``."""
-        if catalog_refs == []:
-            return []
+        """List ontology files from registered modules, optionally seed-filtered (and the
+        platform ontology, every workspace's); once per request and catalog refs after
+        ``remember_listings``."""
         memo = _listings.get()
         key = None if catalog_refs is None else tuple(catalog_refs)
         if memo is not None and key in memo:
             return list(memo[key])
-        files = await self._list_ontology_files(catalog_refs)
+        # Every workspace reads the platform ontology (#2234), whatever names its scope (an
+        # offer, a stored list, a seed): no scope leaves it out.
+        files = await self._list_ontology_files(
+            None if catalog_refs is None else with_platform_ontology(catalog_refs)
+        )
         if memo is not None:
             memo[key] = list(files)
         return files
@@ -1615,12 +1653,7 @@ class OntologyService:
                     # module-only graph: used for all queries (classes, properties, restrictions)
                     graph = _load_ontology_graph(path)
                     # imports graph: used only for BFO ancestor resolution — not for queries
-                    ancestor_graph = load_catalog_import_graph(
-                        path,
-                        [item.path for item in ontologies],
-                        _IMPORT_URI_TO_LOCAL,
-                        bundled_dir=str(_ABI_IMPORTS_DIR),
-                    )
+                    ancestor_graph = _import_graph(path, [item.path for item in ontologies])
 
                     for prefix, namespace in graph.namespaces():
                         p = str(prefix)
@@ -1974,12 +2007,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # Build equivalence normalisation map: BFO IRI → canonical ABI IRI
         _cp_equiv: dict[str, str] = {}
@@ -2096,12 +2124,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # 1. Collect every (sub, super) edge in the upward closure with one SPARQL query.
         closure_query = f"""

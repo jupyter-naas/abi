@@ -3,10 +3,15 @@ files, passes the BFO checks, and every class it adds is labelled and defined.""
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 
 import pytest
-from naas_abi import NEXUS_ACTION_TYPES_FILE, NEXUS_EVENT_ONTOLOGY_FILES
+from naas_abi import (
+    NEXUS_ACTION_TYPES_FILE,
+    NEXUS_EVENT_ONTOLOGY_FILES,
+    PLATFORM_ONTOLOGY_FILE,
+)
 from naas_abi_core.services.iam.action_types import (
     ENGINE_ACTION_TYPES_FILE,
     event_ontology_files,
@@ -14,13 +19,21 @@ from naas_abi_core.services.iam.action_types import (
 from naas_abi_core.utils import validate_bfo_ontology
 from rdflib import OWL, RDF, RDFS, SKOS, Graph, URIRef
 
-_MODULES = Path(__file__).parent
-PLATFORM_ONTOLOGY_FILE = _MODULES / "PlatformOntology.ttl"
-PLATFORM_CATALOG_FILE = _MODULES / "PlatformCatalog.ttl"
-PLATFORM_ONTOLOGY = URIRef("http://ontology.naas.ai/abi/PlatformOntology")
 ABI = "http://ontology.naas.ai/abi/"
+PLATFORM_ONTOLOGY = URIRef(f"{ABI}PlatformOntology")
+PLATFORM_CATALOG_FILE = PLATFORM_ONTOLOGY_FILE.with_name("PlatformCatalog.ttl")
+# Every file the platform ontology must import.
+IMPORTED = (
+    *event_ontology_files(),
+    *NEXUS_EVENT_ONTOLOGY_FILES,
+    ENGINE_ACTION_TYPES_FILE,
+    NEXUS_ACTION_TYPES_FILE,
+    PLATFORM_ONTOLOGY_FILE.with_name("NexusPlatformOntology.ttl"),
+    PLATFORM_CATALOG_FILE,
+)
 
 
+@cache
 def _ontology_iri(path: Path) -> URIRef:
     graph = Graph().parse(path, format="turtle")
     (iri,) = graph.subjects(RDF.type, OWL.Ontology)
@@ -28,46 +41,25 @@ def _ontology_iri(path: Path) -> URIRef:
     return iri
 
 
-def _imports() -> set[URIRef]:
+@cache
+def _imports() -> frozenset[URIRef]:
     graph = Graph().parse(PLATFORM_ONTOLOGY_FILE, format="turtle")
-    return {
-        i
-        for i in graph.objects(PLATFORM_ONTOLOGY, OWL.imports)
-        if isinstance(i, URIRef)
-    }
+    return frozenset(
+        i for i in graph.objects(PLATFORM_ONTOLOGY, OWL.imports) if isinstance(i, URIRef)
+    )
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        *event_ontology_files(),
-        *NEXUS_EVENT_ONTOLOGY_FILES,
-        ENGINE_ACTION_TYPES_FILE,
-        NEXUS_ACTION_TYPES_FILE,
-        _MODULES / "NexusPlatformOntology.ttl",
-        PLATFORM_CATALOG_FILE,
-    ],
-    ids=lambda path: Path(path).name,
-)
+@pytest.mark.parametrize("path", IMPORTED, ids=lambda path: Path(path).name)
 def test_the_platform_ontology_imports_it(path):
-    assert _ontology_iri(path) in _imports(), (
+    iri = _ontology_iri(path)
+    assert iri in _imports(), (
         f"{Path(path).name} is not imported by PlatformOntology.ttl: add "
-        f"`owl:imports <{_ontology_iri(path)}>` to it"
+        f"`owl:imports <{iri}>` to it"
     )
 
 
 def test_it_imports_only_files_of_the_platform():
-    known = {
-        _ontology_iri(path)
-        for path in (
-            *event_ontology_files(),
-            *NEXUS_EVENT_ONTOLOGY_FILES,
-            ENGINE_ACTION_TYPES_FILE,
-            NEXUS_ACTION_TYPES_FILE,
-            _MODULES / "NexusPlatformOntology.ttl",
-            PLATFORM_CATALOG_FILE,
-        )
-    } | {URIRef(f"{ABI}ActionOntology")}
+    known = {_ontology_iri(path) for path in IMPORTED} | {URIRef(f"{ABI}ActionOntology")}
     assert _imports() - known == set()
 
 

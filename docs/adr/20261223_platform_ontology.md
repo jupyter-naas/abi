@@ -40,24 +40,29 @@ ontology only when its offer named it.
    them to individuals. Event instances stay in the event log, never in the triple store.
 4. **Python classes by onto2py, checked**: `python -m naas_abi_core.utils.onto2py --check <ttl>...`
    fails when a `.py`'s `onto2py-source-sha256` is not the hash of its TTL and its imports as they
-   are now (the `platform-ontology` job runs it on both files). Nothing is regenerated to check.
-5. **Read in every workspace, written by nobody.** A workspace's catalog refs are its offer's (or
-   its stored list's) and the platform ontology's (`with_platform_ontology`, after IAM's
-   `UseOntology`): no offer names it, none takes it out, existing workspaces need no migration.
-   It lists alone, as a module's file, so `/entity` and `/relationship` answer 409 on it; its
-   imports resolve from the platform's files (`platform_ontology_files`) without being listed,
-   read only when imported. Settings › Ontologies shows it offered, read only, with a note. A
-   `GetOntology` Deny on it still hides it, as on any ontology.
+   are now (the `iam-activity-coverage` job runs it on both files). Nothing is regenerated to check.
+5. **Read in every workspace, written by nobody.** `OntologyService.list_ontology_files`,
+   through which every scoped read goes (the routes, the IAM lister, the ontology agent's
+   tools), adds the platform ontology to any scope (`with_platform_ontology`): no offer or
+   stored list names it, none takes it out, existing workspaces need no migration. It lists
+   alone, as a module's file, so `/entity` and `/relationship` answer 409 on it. Its imports
+   resolve from the platform's files outside the catalog (`load_catalog_import_graph`'s
+   `extra`, the closure `service._platform_imports` computes), and its graph is one for every
+   workspace. The catalog entry carries `platform` (`ontology_entries`): Settings ›
+   Ontologies, the offer editors and Features › Ontologies show it on, read only, with a
+   note, and `set_ontologies` never writes it. A `GetOntology` Deny on it still hides it, as
+   on any ontology.
 
 ## Consequences
 
 - An edit to an event ontology, an action type or `NexusPlatformOntology` makes
-  `PlatformOntology.py` stale: regenerate it with onto2py (the CI job says so).
+  `PlatformOntology.py` stale: regenerate it with onto2py (the CI step says so).
 - A new IAM catalog, action, feature or role changes `PlatformCatalog.ttl`: regenerate it.
 - `libs/naas-abi/naas_abi/apps/nexus/ontology/` (64 drafts in another namespace, never loaded) is
   gone, and one `BFO7BucketsProcessOntology.ttl` is left: the ontology engineer module's, which
   `naas_abi`'s `OntologyEngineerAgent` reads too.
 - Tests: `PlatformOntology_test.py`, `services/iam/platform_catalog_test.py`,
   `ontology_create_test.py` (every workspace reads it, 409), `ontology_workspace_scope_test.py`
-  (its imports), `feature_access/service_test.py` (its row, never written), onto2py's
+  (its imports, one shared graph), `feature_access/service_test.py` (its row, never written),
+  `resource-access-model.test.ts`, `ontologies-offer.test.ts`, onto2py's
   `ttl2py_test.py` (`is_stale`).

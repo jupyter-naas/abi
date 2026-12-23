@@ -657,6 +657,7 @@ class TestOntologies:
             "path": "/o/naas_abi/ontologies/modules/PlatformOntology.ttl",
             "name": "Platform Ontology",
             "module": "naas abi",
+            "platform": True,
         }
 
         async def catalog(user, workspace_id: str):
