@@ -4,6 +4,7 @@ theme fonts and scheme colours only, square shapes, alt text, reading order."""
 from __future__ import annotations
 
 import io
+import posixpath
 import re
 import zipfile
 from typing import Any
@@ -260,3 +261,31 @@ def test_the_package_round_trips() -> None:
                 and "_rels" not in name
             ):
                 assert f'PartName="/{name}"' in types, name
+        # Every part parses, every internal relationship lands on a part, and each
+        # slide's shape ids are unique: what PowerPoint repairs otherwise.
+        from lxml import etree
+
+        for name in names:
+            if not name.endswith((".xml", ".rels")):
+                continue
+            root = etree.fromstring(archive.read(name))
+            if name.endswith(".rels"):
+                base = posixpath.dirname(posixpath.dirname(name))
+                for rel in root:
+                    if rel.get("TargetMode") == "External":
+                        continue
+                    target = rel.get("Target")
+                    part = (
+                        target.lstrip("/")
+                        if target.startswith("/")
+                        else posixpath.normpath(posixpath.join(base, target))
+                    )
+                    assert part in names, (name, target)
+            elif re.fullmatch(r"ppt/slides/slide\d+\.xml", name):
+                ids = [
+                    e.get("id")
+                    for e in root.iter(
+                        "{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr"
+                    )
+                ]
+                assert len(ids) == len(set(ids)), name
