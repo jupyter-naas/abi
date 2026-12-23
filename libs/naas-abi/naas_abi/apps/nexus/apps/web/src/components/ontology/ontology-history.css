@@ -128,6 +128,19 @@
   color: var(--muted-foreground-hex);
 }
 
+.ontology-history-select {
+  padding: 2px var(--space-2, 8px);
+  font-size: var(--font-size-sm, 14px);
+  color: var(--foreground-hex);
+  background-color: var(--input-bg-hex, transparent);
+  border: 1px solid var(--border-hex);
+  border-radius: 0;
+}
+
+.ontology-history-select:disabled {
+  opacity: 0.6;
+}
+
 .ontology-history-changes {
   display: flex;
   flex-direction: column;

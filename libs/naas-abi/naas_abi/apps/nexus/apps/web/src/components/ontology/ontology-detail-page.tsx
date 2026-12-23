@@ -34,6 +34,7 @@ import {
   type OntologyTab,
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
+import { refreshOntologies } from '@/stores/ontology';
 import { listVersions, type OntologyVersion } from '@/lib/ontology-history';
 import { CreatedOntologyActions } from './created-ontology-actions';
 import { OntologyDetails } from './ontology-details';
@@ -306,7 +307,7 @@ export function OntologyDetailPage({
         editable={Boolean(meta?.editable)}
         onRestored={() => {
           setHistoryKey((value) => value + 1);
-          onReload();
+          refreshOntologies();
         }}
       />
     );

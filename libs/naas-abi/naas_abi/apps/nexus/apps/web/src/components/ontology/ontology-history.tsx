@@ -245,10 +245,13 @@ function VersionDetail({
           <VersionByline version={target} format={format} />
         </div>
         <div className="ontology-history-actions">
-          <Button size="sm" variant="secondary" onClick={() => void download()} disabled={busy !== null}>
-            {busy === 'download' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
-            {t('download')}
-          </Button>
+          {/* The latest is the ontology itself: the heading downloads it. */}
+          {!latest ? (
+            <Button size="sm" variant="secondary" onClick={() => void download()} disabled={busy !== null}>
+              {busy === 'download' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+              {t('download')}
+            </Button>
+          ) : null}
           {editable && !latest ? (
             <Button size="sm" onClick={() => { setRestoreError(null); setConfirming(true); }} disabled={busy !== null}>
               <RotateCcw size={14} aria-hidden="true" />
@@ -261,7 +264,7 @@ function VersionDetail({
       <label className="ontology-history-base">
         <span>{t('comparedWith')}</span>
         <select
-          className="access-input"
+          className="ontology-history-select"
           value={shownBase ?? ''}
           disabled={others.length === 0}
           onChange={(event) => setBase(event.target.value || null)}
