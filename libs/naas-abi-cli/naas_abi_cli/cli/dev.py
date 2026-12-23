@@ -7,7 +7,9 @@ worktree-local (lives under `./storage`), so there is no cross-worktree state
 collision.
 
 Managed services:
-  - api         (FastAPI, uvicorn)
+  - api         (FastAPI, uvicorn; its Slides render check needs a Chromium:
+                 without a Chrome or Chromium on PATH, Playwright's headless
+                 shell is installed once, see `slides_chromium.py`)
   - dagster     (Dagster dev UI; legacy, needs naas-abi-core[dagster])
   - nexus-web   (Next.js dev server)
 
@@ -65,6 +67,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
+from naas_abi_cli.cli import slides_chromium
 from naas_abi_cli.cli.admin_credentials import (
     ADMIN_ADDRESS_ENV,
     ADMIN_EMAIL,
@@ -858,6 +861,12 @@ def _nats_server_binary() -> str:
             "`abi dev up --without-nats`."
         )
     return binary
+
+
+def _ensure_slides_chromium() -> None:
+    """A Chromium for the API's Slides render check: Playwright's headless shell,
+    installed once when the machine has no Chrome or Chromium."""
+    slides_chromium.ensure_for_dev(_project_root())
 
 
 def _launch_nats(spec: ServiceSpec) -> int:
@@ -2276,6 +2285,9 @@ def dev_up(
         selected.remove("dagster")
     if "nats" in selected:
         _nats_server_binary()  # before anything starts
+    if "api" in selected:
+        # The Slides render check is blocking: no Chromium, every save is a 503.
+        _ensure_slides_chromium()
     # --without-nats on a project whose config enables NATS: turn it off too.
     nats_off = not with_nats and _project_declares_nats()
     instance = _load_or_create_instance()
