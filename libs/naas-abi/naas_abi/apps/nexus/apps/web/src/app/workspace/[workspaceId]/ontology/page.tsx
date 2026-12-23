@@ -7,7 +7,7 @@ import { useText } from '@/i18n/message';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
 import { ontologySpacing } from '@/lib/ontology-spacing';
 import dynamic from 'next/dynamic';
-import { OntologyDictionaryEntry } from '@/components/shell/sidebar/ontology-dictionary-entry';
+import { OntologyDictionaryEntry, OntologyTermHeader } from '@/components/shell/sidebar/ontology-dictionary-entry';
 import { OntologySystemView } from '@/components/ontology/ontology-system-view';
 import { OntologyTermNetwork } from '@/components/ontology/ontology-term-network';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
@@ -16,6 +16,8 @@ import { OntologyTermPage } from '@/components/ontology/ontology-term-page';
 import { NewOntologyDialog, type CreatedOntology } from '@/components/ontology/new-ontology-dialog';
 import { toast } from '@/components/ui/toast';
 import '@/components/ontology/ontology-detail.css';
+import '@/components/ontology/ontology-page.css';
+import '@/components/access/policies/policies.css';
 import { Header } from '@/components/shell/header';
 import { Tabs } from '@/components/ui/tabs';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
@@ -24,6 +26,7 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiParams, ontologyApiQuery } from '@/lib/ontology-query';
 import {
+  ArrowLeft,
   Network,
   X,
   Box,
@@ -83,6 +86,7 @@ export default function OntologyPage() {
   const t = useTranslations('ontology.page');
   const tc = useTranslations('common');
   const tViews = useTranslations('ontology.views');
+  const tDetail = useTranslations('ontology.detail');
   const searchParams = useSearchParams();
   const router = useRouter();
   const query = searchParams?.toString() || '';
@@ -181,6 +185,38 @@ export default function OntologyPage() {
   const tabIds: Array<'details' | 'network' | (typeof termTabs)[number]> = dictionaryMode ? ['details', 'network'] : ['network', ...termTabs];
   const tabs = tabIds.map((id) => ({ id: id as string, label: tViews(id) }));
   const tab = dictionaryMode && kind ? 'details' : view;
+  const toOntologies = () => router.push(`?${dashboardRoute(query)}`, { scroll: false });
+  const dictionaryLoading = dictionary.loading || dictionary.workspaceId !== workspaceId;
+  // A term opened from the dictionary (Details · Network), laid out as an ontology's or a graph's
+  // page: back and close, the term's header, its tabs, then the tab.
+  const termTabsPage = dictionaryMode && !termPage && !showDashboard && Boolean(requestedTermId) && (Boolean(kind) || view === 'network');
+  if (termTabsPage) return <div className="flex h-full flex-col overflow-hidden">
+    <Header title={tc('ontology')} nav={<OntologyMenuBar />} />
+    <div className="ontology-page ontology-page--detail">
+      <div className="ontology-detail-chrome">
+        <div className="ontology-detail-toolbar">
+          <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={toOntologies}>
+            <ArrowLeft size={14} aria-hidden /> {tDetail('allOntologies')}
+          </button>
+          <button type="button" className="ontology-page-close shrink-0" aria-label={tc('close')} onClick={toOntologies}>
+            <X size={18} aria-hidden />
+          </button>
+        </div>
+        {focusTerm && <OntologyTermHeader term={focusTerm} workspaceId={workspaceId} />}
+        <Tabs label={t('views')} items={tabs} value={tab} onChange={navigate} className="ontology-detail-tabs w-full min-w-0" />
+      </div>
+      <main className="ontology-page-body ontology-page-body--detail" aria-label={focusTerm?.name}>
+        {view !== 'network' ? <div className="ontology-page-entry"><OntologyDictionaryEntry layout="page" showBack={false} showHeader={false} /></div>
+          : dictionaryLoading ? <p className="text-sm text-muted-foreground" role="status">{t('loadingConnections')}</p>
+          : dictionary.error ? <p className="text-sm text-destructive" role="alert">{dictionary.error}</p>
+          : focusTerm ? <div className="ontology-page-network flex min-h-0 min-w-0 flex-1 flex-col border border-border">
+            {!!dictionary.errors.length && <p className="border-b px-4 py-2 text-xs text-destructive">{t('partialConnections')}</p>}
+            <OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} />
+          </div>
+          : <p className="text-sm text-muted-foreground">{t('termUnavailable')}</p>}
+      </main>
+    </div>
+  </div>;
   return <div className="flex h-full flex-col overflow-hidden">
     <Header title={tc('ontology')} nav={<OntologyMenuBar />} />
     {view !== 'system' && !showDashboard && !termPage && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">

@@ -71,16 +71,80 @@ function readOnlyText(id: string, label: string, value: string, empty: string, m
   );
 }
 
+/**
+ * A term's header: its picture (changed in place where the workspace may), its name, what kind
+ * of term it is, its IRI; `actions` at the right. The entry shows it above its sections; a page
+ * with tabs shows it above the tabs (`showHeader={false}` on the entry).
+ */
+export function OntologyTermHeader({
+  term,
+  workspaceId,
+  ontology = false,
+  actions,
+}: {
+  term: DictionaryTerm;
+  workspaceId: string | null;
+  /** The term is an ontology's own declaration. */
+  ontology?: boolean;
+  actions?: ReactNode;
+}) {
+  const t = useTranslations('shell.sidebar.ontology.entry');
+  const text = useText();
+  const icons = useOntologyIconsStore();
+  const owlImage = instanceImageValue({
+    relations: (term.relations || []).map(relation => ({
+      predicate_uri: relation.property.id,
+      predicate_label: relation.property.name,
+      other_uri: relation.target.id,
+    })),
+  });
+  const target = iconTarget(term);
+  const override = target && icons.workspaceId === workspaceId ? icons.icons[iconTargetKey(target)] : undefined;
+  const imageValue = !override ? owlImage : isMaterialIconValue(override) ? undefined : override;
+  const kindLabel = text(dictionaryKindLabel(ontology ? 'ontology' : term.type));
+  return (
+    <InstanceHeader
+      name={term.name}
+      id={term.id}
+      showId
+      badge={(
+        <>
+          <span className="platform-users-badge access-policy-badge">{kindLabel}</span>
+          {term.referenced ? <span className="platform-users-badge access-policy-badge">{t('referencedBadge')}</span> : null}
+        </>
+      )}
+      avatar={(
+        <div className="account-profile-avatar-wrapper ontology-term-avatar" data-term-avatar="">
+          <ImageSquare
+            src={imageValue}
+            fallback={<OntologyTopicIcon subject={term} />}
+            label={term.name}
+            currentIcon={override && isMaterialIconValue(override) ? override : null}
+            disabled={!workspaceId || !icons.canEdit}
+            disabledReason={t('imageDisabled')}
+            onCommit={workspaceId && target ? async (value) => { await icons.save(workspaceId, target, value); } : undefined}
+            onUpload={workspaceId ? (file) => uploadObjectImage(workspaceId, file) : undefined}
+          />
+        </div>
+      )}
+      actions={actions}
+    />
+  );
+}
+
 /** `panel`: sidebar dictionary pane (padded). `page`: the term's own page (flush with the page body). */
 export function OntologyDictionaryEntry({
   context,
   layout = 'panel',
   showBack = true,
+  showHeader = true,
 }: {
   context?: { workspaceId: string; termId: string; basePath: string };
   layout?: 'panel' | 'page';
   /** The page chrome owns the back control when this is false. */
   showBack?: boolean;
+  /** The page chrome shows the term's header (`OntologyTermHeader`, above its tabs) when this is false. */
+  showHeader?: boolean;
 } = {}) {
   const t = useTranslations('shell.sidebar.ontology.entry');
   const text = useText();
@@ -90,8 +154,8 @@ export function OntologyDictionaryEntry({
   const routeParams = useSearchParams();
   const currentWorkspaceId = useWorkspaceStore(state => state.currentWorkspaceId);
   const workspaceId = context?.workspaceId || currentWorkspaceId;
-  const icons = useOntologyIconsStore();
-  useEffect(() => { if (workspaceId) void icons.load(workspaceId); }, [workspaceId, icons.load]);
+  const loadIcons = useOntologyIconsStore(state => state.load);
+  useEffect(() => { if (workspaceId) void loadIcons(workspaceId); }, [workspaceId, loadIcons]);
   const params = context ? new URLSearchParams({ browser: 'dictionary', view: 'classes', term: context.termId, termType: 'entity' }) : routeParams;
   const { terms, ontologies, loading, error, workspaceId: loadedWorkspace, errors, refreshBfoBucket } = useOntologyDictionaryStore();
   const resolveBucket = useMemo(() => bfoBucketResolver(terms, { entityFallback: true }), [terms]);
@@ -113,7 +177,8 @@ export function OntologyDictionaryEntry({
     return referencedClasses(terms.filter(item => item.sources?.some(source => source.path === scope)), terms, [scope]).find(item => item.id === termId);
   }, [loadedWorkspace, workspaceId, terms, ontologies, termId, termType, scope, fileScope]);
   // A term of an ontology this workspace made or imported is edited on its own page (#2199).
-  const editableIn = useEditableSource(layout === 'page' && termType !== 'ontology' ? term : undefined);
+  // Its header carries Save: a page that shows the header itself stays read only.
+  const editableIn = useEditableSource(layout === 'page' && showHeader && termType !== 'ontology' ? term : undefined);
   const editor = useTermEditor(term, editableIn);
   const names = useMemo(() => new Map(terms.map((item) => [item.id, item.name])), [terms]);
   const linkedTerm = (id: string, name: string, kind?: DictionaryTerm['type']) => {
@@ -139,16 +204,6 @@ export function OntologyDictionaryEntry({
   const options = editor ? linkOptions(terms, term.type) : { parents: [], classes: [] };
   const restrictions = classRestrictions(term, terms);
   const fileName = (path: string) => path.split('/').pop();
-  const owlImage = instanceImageValue({
-    relations: (term.relations || []).map(relation => ({
-      predicate_uri: relation.property.id,
-      predicate_label: relation.property.name,
-      other_uri: relation.target.id,
-    })),
-  });
-  const target = iconTarget(term);
-  const override = target && icons.workspaceId === workspaceId ? icons.icons[iconTargetKey(target)] : undefined;
-  const imageValue = !override ? owlImage : isMaterialIconValue(override) ? undefined : override;
   const notSpecified = tc('notSpecified');
   const missing = <span className="text-muted-foreground">{notSpecified}</span>;
   const bucket = BFO_BUCKET_BY_URI[resolveBucket(term.id) || ''] || BFO_BUCKET_BY_TYPE.Unknown;
@@ -162,7 +217,6 @@ export function OntologyDictionaryEntry({
   const parentLabel = t('parentLabel', { type: term.type });
   const renderLinks = (links: Array<{id: string; name: string}> | undefined, kind?: DictionaryTerm['type']) => links?.length
     ? <div className="flex flex-wrap gap-x-3 gap-y-1">{links.map(link => <span key={link.id}>{linkedTerm(link.id, link.name, kind)}</span>)}</div> : missing;
-  const kindLabel = text(termType === 'ontology' ? dictionaryKindLabel('ontology') : dictionaryKindLabel(term.type));
   const viewKey = params?.get('view') || 'classes';
   const backLabel = t('backTo', { view: viewKey });
   const goBack = () => {
@@ -171,20 +225,6 @@ export function OntologyDictionaryEntry({
     next.delete('termType');
     router.push(`${context?.basePath || ''}?${next}`);
   };
-  const termAvatar = (
-    <div className="account-profile-avatar-wrapper ontology-term-avatar" data-term-avatar="">
-      <ImageSquare
-        src={imageValue}
-        fallback={<OntologyTopicIcon subject={term} />}
-        label={term.name}
-        currentIcon={override && isMaterialIconValue(override) ? override : null}
-        disabled={!workspaceId || !icons.canEdit}
-        disabledReason={t('imageDisabled')}
-        onCommit={workspaceId && target ? async (value) => { await icons.save(workspaceId, target, value); } : undefined}
-        onUpload={workspaceId ? (file) => uploadObjectImage(workspaceId, file) : undefined}
-      />
-    </div>
-  );
   const bfoField = term.type === 'entity' ? profileField('term-bfo', t('bfoField'), (
     <span className="flex flex-wrap items-center gap-2">
       <span className="h-2.5 w-2.5 shrink-0 rounded-full border" style={{ backgroundColor: bucket.color, borderColor: bucket.border }} aria-hidden />
@@ -205,19 +245,14 @@ export function OntologyDictionaryEntry({
           <ArrowLeft size={14} aria-hidden /> {backLabel}
         </button>}
         <section className="access-policy-editor access-policy-editor-sections" aria-label={t('termSection', { name: term.name })}>
-          <InstanceHeader
-            name={term.name}
-            id={term.id}
-            showId
-            badge={(
-              <>
-                <span className="platform-users-badge access-policy-badge">{kindLabel}</span>
-                {term.referenced ? <span className="platform-users-badge access-policy-badge">{t('referencedBadge')}</span> : null}
-              </>
-            )}
-            avatar={termAvatar}
-            actions={editor ? <TermEditorActions editor={editor} term={term} /> : undefined}
-          />
+          {showHeader && (
+            <OntologyTermHeader
+              term={term}
+              workspaceId={workspaceId}
+              ontology={termType === 'ontology'}
+              actions={editor ? <TermEditorActions editor={editor} term={term} /> : undefined}
+            />
+          )}
           <Card>
             <div className="account-profile-form-grid">
               {editor && (
