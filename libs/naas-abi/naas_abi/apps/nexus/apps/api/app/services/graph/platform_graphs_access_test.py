@@ -1,0 +1,312 @@
+"""The platform's graphs (#2235) from Nexus: who opens which, and that no one changes them.
+
+The whole path is real: the sync writes the graphs, their records and their grants into an
+embedded store under a real IAM, whose kernel then decides every request below."""
+
+from __future__ import annotations
+
+import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from naas_abi import ABIModule
+from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+    catalog_graphs,
+    load_workspace_scope,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
+    ROLES,
+    acting_as_header,
+    client,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_graphs import read_all_names
+from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__catalog import (  # noqa: E501
+    PlatformGraphCatalogSecondaryAdapterTripleStore,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__iam import (  # noqa: E501
+    PlatformGraphAccessSecondaryAdapterIam,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
+    IdentityGraphStoreSecondaryAdapterTripleStore,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
+    PlatformGraphsService,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
+    IdentityOrganization,
+    IdentitySnapshot,
+    IdentityWorkspace,
+    PlatformSnapshot,
+)
+from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
+from naas_abi_core.engine.call_context import as_service_account, use_call_context
+from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
+from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
+    TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
+)
+from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
+from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
+from rdflib import Graph, URIRef
+
+_CONFIG = SimpleNamespace(
+    configuration=SimpleNamespace(
+        nexus_config=SimpleNamespace(ontology_base_uri="http://ontology.naas.ai/nexus/")
+    )
+)
+with patch.object(ABIModule, "get_instance", return_value=_CONFIG):
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.primary import (
+        graph__primary_adapter__FastAPI as api,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.graph.service import GraphService
+
+T0 = datetime.datetime(2026, 5, 1, 9, 30)
+ACME, GLOBEX = organization_graph("acme"), organization_graph("globex")
+OWN = (PLATFORM_GRAPH, ACME, GLOBEX)
+ORGANIZATION = "http://ontology.naas.ai/nexus/Organization"
+PEOPLE = ("root", "alice", "carol", "bob", "dora", "erin", "stranger")
+
+
+class _Bus:
+    def publish_many(self, *_args, **_kwargs) -> None:
+        return None
+
+
+class _Updates:
+    """The store with the update the sync sends by ``query``, which the embedded Oxigraph
+    takes as a call."""
+
+    def __init__(self, store: TripleStoreService) -> None:
+        self._store = store
+
+    def __getattr__(self, name: str):
+        return getattr(self._store, name)
+
+    def query(self, sparql: str):
+        if not sparql.startswith("DROP SILENT GRAPH <"):
+            return self._store.query(sparql)
+        graph = URIRef(sparql.removeprefix("DROP SILENT GRAPH <").rstrip(">"))
+        if graph in set(self._store.list_graphs()):
+            self._store.drop_graph(graph)
+
+
+def _snapshot() -> IdentitySnapshot:
+    return IdentitySnapshot(
+        users=[],
+        organizations=[
+            IdentityOrganization(o, o.title(), o, "root", T0) for o in ("acme", "globex")
+        ],
+        workspaces=[
+            IdentityWorkspace(
+                id=f"{org}-ws",
+                name=f"{org.title()} workspace",
+                slug="ws",
+                owner_id="root",
+                organization_id=org,
+                created_at=T0,
+                settings={},
+            )
+            for org in ("acme", "globex")
+        ],
+        organization_memberships=[],
+        memberships=[],
+        platform=PlatformSnapshot(
+            host="nexus.example.org", applied_at=T0, enabled_features=[], tenant={}, settings={}
+        ),
+    )
+
+
+class World:
+    def __init__(self, nexus: NexusIam, store: TripleStoreService, app: FastAPI) -> None:
+        self.nexus, self.store, self.app = nexus, store, app
+
+    def add(self, user: str, group: str) -> None:
+        # Past the service's check that the person belongs to the container already.
+        self.nexus.iam.store.add_group_member(group, self.nexus.principal(user))
+        self.nexus.iam._changed()
+
+    def remove(self, user: str, group: str) -> None:
+        self.nexus.iam.store.remove_group_member(group, self.nexus.principal(user))
+        self.nexus.iam._changed()
+
+    async def sync(self) -> None:
+        with as_service_account("api"):
+            await PlatformGraphsService(
+                store=IdentityGraphStoreSecondaryAdapterTripleStore(lambda: _Updates(self.store)),
+                access=PlatformGraphAccessSecondaryAdapterIam(),
+                catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(lambda: self.store),
+                vocabulary=Graph,
+            ).sync(_snapshot())
+
+    async def post(self, user: str, path: str, body: dict):
+        async with client(self.app, user) as http:
+            return await http.post(f"/api/graph{path}", json=body)
+
+    async def listed(self, user: str, prefix: str) -> set[str] | int:
+        response = await self.post(user, f"{prefix}/explorer/overview", {"graph_uris": []})
+        if response.status_code != 200:
+            return response.status_code
+        return {tile["uri"] for tile in response.json()["graph_metrics"]}
+
+
+@pytest_asyncio.fixture
+async def world(tmp_path, monkeypatch):
+    """Acme (alice its admin, bob one of its people, dora a member and erin an admin of its
+    workspace, which reads every graph of Acme) and Globex (carol its admin)."""
+    from naas_abi.apps.nexus.apps.api.app.core import database
+
+    class NoSession:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", NoSession())
+    everything = list(KNOWN_FEATURE_KEYS)
+    nexus = NexusIam(
+        FeatureFlagsConfig(
+            enabled_features=everything, role_baseline=dict.fromkeys(ROLES, everything)
+        )
+    )
+    path = str(tmp_path / "ox")
+    store = TripleStoreService(OxigraphEmbedded(path))
+    store.set_services(IEngine.Services(iam=nexus.iam, bus=_Bus()))
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api/graph")
+    app.dependency_overrides[api.get_graph_service] = lambda: GraphService(lambda: store)
+    acting_as_header(app)
+    with nexus.installed():
+        acme, globex = nexus.grouped_org("acme"), nexus.grouped_org("globex")
+        container = nexus.workspace("acme", "acme-ws")
+        workspace = nexus.grouped_workspace(
+            "acme",
+            "acme-ws",
+            offer=Offer.of(features=everything, graphs_all=read_all_names(container)),
+        )
+        found = World(nexus, store, app)
+        nexus.platform_admin("root")
+        nexus.user("stranger")
+        found.add("alice", acme.admins_group_id)
+        found.add("bob", acme.members_group_id)
+        found.add("carol", globex.admins_group_id)
+        found.add("dora", workspace.members_group_id)
+        found.add("erin", workspace.admins_group_id)
+        found.acme = acme
+        await found.sync()
+        yield found
+    OxigraphEmbedded._stores.pop(path, None)
+
+
+@pytest.mark.asyncio
+async def test_platform_settings_lists_the_platform_graph_to_the_platforms_admins(world) -> None:
+    # Not the organizations' graphs: the platform graph holds what each of them says.
+    for user in PEOPLE:
+        listed = await world.listed(user, "/admin")
+        if user == "root":
+            assert PLATFORM_GRAPH in listed and not listed & {ACME, GLOBEX}
+        else:
+            assert listed == 403, user
+
+
+@pytest.mark.asyncio
+async def test_an_organizations_settings_list_its_graph_to_its_admins(world) -> None:
+    acme = {user: await world.listed(user, "/organizations/acme") for user in PEOPLE}
+    globex = {user: await world.listed(user, "/organizations/globex") for user in PEOPLE}
+
+    assert (acme.pop("root"), acme.pop("alice")) == ({ACME}, {ACME})
+    assert (globex.pop("root"), globex.pop("carol")) == ({GLOBEX}, {GLOBEX})
+    # Bob is one of Acme's people, Dora and Erin (its admin) of its workspace.
+    assert set(acme.values()) | set(globex.values()) <= {403, 404}
+
+
+@pytest.mark.asyncio
+async def test_every_read_of_the_explorer_answers_over_the_organizations_graph(world) -> None:
+    async def read(name: str, **body) -> dict:
+        response = await world.post(
+            "alice", f"/organizations/acme/explorer/{name}", {"graph_uris": [ACME], **body}
+        )
+        assert response.status_code == 200, (name, response.text)
+        return response.json()
+
+    catalog = await read("catalog")
+    assert [(g["uri"], g["label"], g["can_write"]) for g in catalog["graphs"]] == [
+        (ACME, "Acme", False)
+    ]
+    found = await read("instances", class_uris=[ORGANIZATION])
+    assert [row["label"] for row in found["items"]] == ["Acme"]
+    await read("network")
+    await read("neighbors", instance_uri=found["items"][0]["uri"])
+    await read("recount", graph_uri=ACME)
+    # Another organization's graph, or the platform's, through one's own organization.
+    for other in (GLOBEX, PLATFORM_GRAPH):
+        response = await world.post(
+            "alice", "/organizations/acme/explorer/instances", {"graph_uris": [other]}
+        )
+        assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_an_admin_removed_loses_the_graph_before_the_next_sync(world) -> None:
+    world.remove("alice", world.acme.admins_group_id)
+    assert await world.listed("alice", "/organizations/acme") in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_is_never_given_the_platforms_graphs(world) -> None:
+    with as_service_account("api"):
+        assert not catalog_graphs(world.store) & set(OWN)
+    # An admin of Acme and the platform's read them, but not as the workspace's.
+    for user in ("root", "alice", "dora", "erin"):
+        with use_call_context(world.nexus.context(user)):
+            scope = await load_workspace_scope(None, world.store, "acme-ws", user)
+        assert not (scope.readable | scope.writable) & set(OWN), user
+
+
+@pytest.mark.asyncio
+async def test_no_one_writes_clears_or_drops_them(world) -> None:
+    size = {uri: _size(world.store, uri) for uri in OWN}
+    assert all(size.values())
+    triple = Graph().parse(data="<urn:a> <urn:b> <urn:c> .", format="turtle")
+    for user in PEOPLE:
+        for uri in OWN:
+            for name in ("clear", "delete"):
+                response = await world.post(
+                    user, f"/{name}", {"workspace_id": "acme-ws", "uri": uri}
+                )
+                assert response.status_code in (403, 404), (user, name, response.text)
+            # The store itself, as an app or an agent acting for the person reaches it.
+            graph = URIRef(uri)
+            for change in (
+                lambda g=graph: world.store.insert(triple, g),
+                lambda g=graph: world.store.remove(triple, g),
+                lambda g=graph: world.store.clear_graph(g),
+                lambda g=graph: world.store.drop_graph(g),
+                lambda u=uri: world.store.query(f"DROP GRAPH <{u}>"),
+            ):
+                with use_call_context(world.nexus.context(user)):
+                    with pytest.raises(
+                        (
+                            PermissionDeniedError,
+                            ResourceNotFoundError,
+                            Exceptions.GraphNotFoundError,
+                        )
+                    ):
+                        change()
+    assert {uri: _size(world.store, uri) for uri in OWN} == size
+
+
+def _size(store: TripleStoreService, uri: str) -> int:
+    with as_service_account("api"):
+        [[count]] = store.query(f"SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH <{uri}> {{ ?s ?p ?o }} }}")
+    return int(count)

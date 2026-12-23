@@ -16,6 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     UnsupportedOperation,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.tests import fixtures
+from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__Filesystem import (
     TripleStoreService__SecondaryAdaptor__Filesystem,
 )
@@ -170,6 +171,19 @@ def test_the_schema_graph_is_read_only(service):
     with pytest.raises(UnsupportedOperation):
         run(resources.delete(str(SCHEMA_GRAPH)))
     assert str(SCHEMA_GRAPH) in {str(g) for g in service.list_graphs()}
+
+
+@pytest.mark.parametrize("name", [PLATFORM_GRAPH, organization_graph("acme")])
+def test_the_platforms_graphs_are_read_only(service, name):
+    service.insert(Graph().parse(data=turtle("x"), format="turtle"), URIRef(name))
+    resources = TripleStoreResources(service)
+
+    assert run(resources.stat(name)).actions == ("read", "download")
+    with pytest.raises(UnsupportedOperation):
+        run(resources.write(name, turtle("y")))
+    with pytest.raises(UnsupportedOperation):
+        run(resources.delete(name))
+    assert run(resources.stat(name)).attributes["triples"] == "1"
 
 
 @pytest.mark.parametrize(

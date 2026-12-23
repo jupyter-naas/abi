@@ -361,17 +361,20 @@ async def _with_owner_workspaces(result: dict[str, Any]) -> dict[str, Any]:
     return with_owners(result, owners, names)
 
 
-# ── Platform Settings › Data › Knowledge graph ────────────────────────────────
-# The same Explorer reads over every graph of the catalog, for platform
-# administrators alone (``require_superadmin``): the scope is the catalog's, read
-# only, never a workspace's. The kernel still decides every call as the caller.
+# ── Knowledge graph, outside a workspace ──────────────────────────────────────
+# The same Explorer reads, over a scope that is no workspace's and is read only:
+# * Platform Settings › Data › Knowledge graph: every graph of the catalog and the platform
+#   graph, for platform administrators alone (``require_superadmin``);
+# * Organization Settings › Knowledge graph: the organization's graph, for its
+#   administrators alone (#2235).
+# The kernel still decides every call as the caller.
 
 
-class PlatformExplorerRequest(BaseModel):
+class ScopedExplorerRequest(BaseModel):
     graph_uris: list[str] = Field(default_factory=list, max_length=500)
 
 
-class PlatformExplorerInstancesRequest(PlatformExplorerRequest):
+class ScopedExplorerInstancesRequest(ScopedExplorerRequest):
     class_uris: list[str] = Field(default_factory=list, max_length=500)
     search: str = Field(default="", max_length=500)
     offset: int = Field(default=0, ge=0)
@@ -380,9 +383,22 @@ class PlatformExplorerInstancesRequest(PlatformExplorerRequest):
     instance_uris: list[str] = Field(default_factory=list, max_length=100)
 
 
-async def _platform_graph_service(graph_service: GraphService) -> GraphService:
-    import asyncio
+class ScopedExplorerRecountRequest(BaseModel):
+    graph_uri: str = Field(max_length=2048)
 
+
+class ScopedExplorerNeighborsRequest(ScopedExplorerRequest):
+    instance_uri: str = Field(min_length=1, max_length=2048)
+    direction: Literal["any", "out", "in"] = "any"
+    predicate: str = Field(default="", max_length=2048)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+async def _platform_graph_service(
+    _admin: User = Depends(require_superadmin),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> GraphService:
     from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
         platform_scope,
     )
@@ -391,8 +407,21 @@ async def _platform_graph_service(graph_service: GraphService) -> GraphService:
     return graph_service.for_scope(scope)
 
 
-async def _platform_read(read: Any) -> Any:
-    """Await a platform Explorer read, its refusals mapped as the workspace routes map them."""
+async def _organization_graph_service(
+    organization_id: str,
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> GraphService:
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        organization_scope,
+    )
+
+    scope = await asyncio.to_thread(organization_scope, organization_id, user=current_user.id)
+    return graph_service.for_scope(scope)
+
+
+async def _scoped_read(read: Any) -> Any:
+    """Await a scoped Explorer read, its refusals mapped as the workspace routes map them."""
     try:
         return await read
     except GraphAccessError as exc:
@@ -401,131 +430,90 @@ async def _platform_read(read: Any) -> Any:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/admin/explorer/catalog")
-async def platform_explorer_catalog(
-    request: PlatformExplorerRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
+def _explorer_routes(prefix: str, scoped: Any, dependencies: list[Any]) -> None:
+    """The Explorer's reads under ``prefix``, over the scope of the service ``scoped``
+    gives (it authorizes the caller, with ``dependencies``)."""
 
-    service = await _platform_graph_service(graph_service)
-    return await _platform_read(service.explorer_catalog(PLATFORM_SCOPE, request.graph_uris))
+    @router.post(f"{prefix}/catalog", dependencies=dependencies)
+    async def scoped_explorer_catalog(
+        request: ScopedExplorerRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        scope = service.access_scope.workspace_id
+        return await _scoped_read(service.explorer_catalog(scope, request.graph_uris))
 
+    @router.post(f"{prefix}/overview", dependencies=dependencies)
+    async def scoped_explorer_overview(
+        request: ScopedExplorerRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        scope = service.access_scope.workspace_id
+        result = await _scoped_read(service.explorer_overview(scope, request.graph_uris))
+        return await _with_owner_workspaces(result)
 
-@router.post("/admin/explorer/overview")
-async def platform_explorer_overview(
-    request: PlatformExplorerRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
+    @router.post(f"{prefix}/recount", dependencies=dependencies)
+    async def scoped_explorer_recount(
+        request: ScopedExplorerRecountRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        scope = service.access_scope.workspace_id
+        return await _scoped_read(service.explorer_recount(scope, request.graph_uri))
 
-    service = await _platform_graph_service(graph_service)
-    result = await _platform_read(service.explorer_overview(PLATFORM_SCOPE, request.graph_uris))
-    return await _with_owner_workspaces(result)
-
-
-class PlatformExplorerRecountRequest(BaseModel):
-    graph_uri: str = Field(max_length=2048)
-
-
-@router.post("/admin/explorer/recount")
-async def platform_explorer_recount(
-    request: PlatformExplorerRecountRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
-
-    service = await _platform_graph_service(graph_service)
-    return await _platform_read(service.explorer_recount(PLATFORM_SCOPE, request.graph_uri))
-
-
-@router.post("/admin/explorer/instances")
-async def platform_explorer_instances(
-    request: PlatformExplorerInstancesRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
-
-    service = await _platform_graph_service(graph_service)
-    return await _platform_read(
-        service.explorer_instances(
-            PLATFORM_SCOPE,
-            request.graph_uris,
-            request.class_uris,
-            request.search,
-            request.offset,
-            request.limit,
-            predicate=request.predicate,
+    @router.post(f"{prefix}/instances", dependencies=dependencies)
+    async def scoped_explorer_instances(
+        request: ScopedExplorerInstancesRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        return await _scoped_read(
+            service.explorer_instances(
+                service.access_scope.workspace_id,
+                request.graph_uris,
+                request.class_uris,
+                request.search,
+                request.offset,
+                request.limit,
+                predicate=request.predicate,
+            )
         )
-    )
 
-
-@router.post("/admin/explorer/network")
-async def platform_explorer_network(
-    request: PlatformExplorerInstancesRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
-
-    service = await _platform_graph_service(graph_service)
-    return await _platform_read(
-        service.explorer_network(
-            PLATFORM_SCOPE,
-            request.graph_uris,
-            request.class_uris,
-            request.search,
-            request.offset,
-            request.limit,
-            instance_uris=request.instance_uris,
+    @router.post(f"{prefix}/network", dependencies=dependencies)
+    async def scoped_explorer_network(
+        request: ScopedExplorerInstancesRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        return await _scoped_read(
+            service.explorer_network(
+                service.access_scope.workspace_id,
+                request.graph_uris,
+                request.class_uris,
+                request.search,
+                request.offset,
+                request.limit,
+                instance_uris=request.instance_uris,
+            )
         )
-    )
 
-
-class PlatformExplorerNeighborsRequest(PlatformExplorerRequest):
-    instance_uri: str = Field(min_length=1, max_length=2048)
-    direction: Literal["any", "out", "in"] = "any"
-    predicate: str = Field(default="", max_length=2048)
-    offset: int = Field(default=0, ge=0)
-    limit: int = Field(default=50, ge=1, le=100)
-
-
-@router.post("/admin/explorer/neighbors")
-async def platform_explorer_neighbors(
-    request: PlatformExplorerNeighborsRequest,
-    _admin: User = Depends(require_superadmin),
-    graph_service: GraphService = Depends(get_graph_service),
-) -> dict[str, Any]:
-    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
-        PLATFORM_SCOPE,
-    )
-
-    service = await _platform_graph_service(graph_service)
-    return await _platform_read(
-        service.explorer_neighbors(
-            PLATFORM_SCOPE,
-            request.graph_uris,
-            request.instance_uri,
-            request.direction,
-            request.predicate,
-            request.offset,
-            request.limit,
+    @router.post(f"{prefix}/neighbors", dependencies=dependencies)
+    async def scoped_explorer_neighbors(
+        request: ScopedExplorerNeighborsRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        return await _scoped_read(
+            service.explorer_neighbors(
+                service.access_scope.workspace_id,
+                request.graph_uris,
+                request.instance_uri,
+                request.direction,
+                request.predicate,
+                request.offset,
+                request.limit,
+            )
         )
-    )
+
+
+_explorer_routes("/admin/explorer", _platform_graph_service, [])
+# IAM's grant on the graph follows the organization's admins at the next sync
+# (``PlatformGraphAccessPort``); this asks for the right now, so an admin removed a
+# second ago is refused at once.
+_explorer_routes(
+    "/organizations/{organization_id}/explorer",
+    _organization_graph_service,
+    [guard("ListOrganizationCatalog", workspace=None, org="organization_id")],
+)
 
 
 # Composer query result cache (page rows + count + column discovery). Prefer the engine's

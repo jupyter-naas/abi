@@ -7,7 +7,8 @@ result form every adapter and the NATS contract carry), ``create_graph``,
 and the first triples as Turtle; a download exports the whole graph as Turtle.
 Writing Turtle replaces the graph's content (clear, then insert: not atomic) or
 creates the graph. The service's own schema graph is read-only: ``load_schema``
-and ``remove_schema`` keep its bookkeeping. Stores without named graphs (the
+and ``remove_schema`` keep its bookkeeping. So are the platform's graphs
+(``graph/platform`` and below), which the identity graph sync rebuilds. Stores without named graphs (the
 filesystem adapter) list nothing and refuse writes.
 
 Listing filters graph IRIs on the server (``query``) and counts the triples of
@@ -40,6 +41,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
+from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
 from naas_abi_core import logger
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from rdflib import BNode, Graph, Literal, URIRef
@@ -47,7 +49,7 @@ from rdflib import BNode, Graph, Literal, URIRef
 SERVICE = "triple_store"
 SCHEMA_GRAPH = URIRef("http://ontology.naas.ai/graph/schema")
 GRAPH_ACTIONS: tuple[Action, ...] = ("read", "download", "write", "delete")
-SCHEMA_ACTIONS: tuple[Action, ...] = ("read", "download")
+READ_ONLY_ACTIONS: tuple[Action, ...] = ("read", "download")
 PREVIEW_TRIPLES = 200
 SUMMARY_TOP = 8
 GENERATED_PREFIXES = 6
@@ -71,6 +73,14 @@ IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:[^\s<>\"{}|\\^`]+")
 
 def _iri(resource_id: str) -> URIRef | None:
     return URIRef(resource_id) if IRI.fullmatch(resource_id) else None
+
+
+def _read_only_role(iri: str) -> str | None:
+    """What a graph only its writer changes is: the schema graph (``load_schema``), or one
+    of the platform's (#2235: the identity graph sync rebuilds them); None for the others."""
+    if iri == str(SCHEMA_GRAPH):
+        return "schema"
+    return "platform" if is_platform_graph(iri) else None
 
 
 def _escape(text: str) -> str:
@@ -157,9 +167,9 @@ class TripleStoreResources:
         return sorted(str(g) for g in self._store.list_graphs())
 
     def _entry(self, iri: str, attributes: dict[str, str] | None = None) -> ResourceEntry:
-        schema = iri == str(SCHEMA_GRAPH)
-        attributes = {**({"role": "schema"} if schema else {}), **(attributes or {})}
-        actions = SCHEMA_ACTIONS if schema else GRAPH_ACTIONS
+        role = _read_only_role(iri)
+        attributes = {**({"role": role} if role else {}), **(attributes or {})}
+        actions = READ_ONLY_ACTIONS if role else GRAPH_ACTIONS
         return ResourceEntry(iri, _name(iri), "item", actions, attributes=attributes)
 
     def _counts(self, graphs: list[str]) -> dict[str, int] | None:
@@ -301,8 +311,8 @@ class TripleStoreResources:
         graph = _iri(resource_id)
         if graph is None:
             raise InvalidResource(SERVICE, f"a graph name must be an absolute IRI: {resource_id!r}")
-        if graph == SCHEMA_GRAPH:
-            raise UnsupportedOperation(SERVICE, "write the schema graph")
+        if role := _read_only_role(resource_id):
+            raise UnsupportedOperation(SERVICE, f"write a {role} graph")
         try:
             triples = Graph().parse(data=content.decode("utf-8"), format="turtle")
         except Exception as exc:  # noqa: BLE001 - any parse failure is the caller's input
@@ -323,8 +333,8 @@ class TripleStoreResources:
 
     def _delete(self, resource_id: str) -> None:
         graph = self._existing(resource_id)
-        if graph == SCHEMA_GRAPH:
-            raise UnsupportedOperation(SERVICE, "drop the schema graph")
+        if role := _read_only_role(resource_id):
+            raise UnsupportedOperation(SERVICE, f"drop a {role} graph")
         try:
             self._store.drop_graph(graph)
         except Exceptions.GraphNotFoundError as exc:
