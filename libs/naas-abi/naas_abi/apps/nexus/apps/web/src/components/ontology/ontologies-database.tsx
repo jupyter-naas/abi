@@ -146,7 +146,7 @@ export function OntologiesDatabase({ workspaceId, records, total, onOpen, emptyH
     <ViewBar api={api} schema={schema} viewTypes={viewTypes} records={records} search={search} onSearchChange={setSearch}
       count={count} countLabel={n => t('count', { count: n })}
       defaultFilterProperty="module" iconOnly singleRow flush
-      afterViews={quick.length > 0 && <div className="ml-2 flex shrink-0 items-center gap-1" role="group" aria-label={t('filterByModule')}>
+      afterViews={quick.length > 0 && <div className="ms-2 flex shrink-0 items-center gap-1" role="group" aria-label={t('filterByModule')}>
         {quick.map((module) => {
           const on = view.filters.some((filter) => filter.property === 'module' && filter.operator === 'is' && filter.value.trim().toLowerCase() === module.value.trim().toLowerCase());
           return <button type="button" key={module.key} className="ontology-quick-filter" aria-pressed={on}

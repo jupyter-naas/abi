@@ -56,7 +56,7 @@ export function SheetsTabStrip({
                   setDragging(null);
                 }}
                 className={cn(
-                  'flex w-full flex-col gap-1 rounded-md border p-1 text-left transition',
+                  'flex w-full flex-col gap-1 rounded-md border p-1 text-start transition',
                   active ? 'border-workspace-accent bg-workspace-accent-10' : 'border-border bg-card',
                   disabled && 'opacity-50',
                   dragging === tab.index && 'opacity-50',

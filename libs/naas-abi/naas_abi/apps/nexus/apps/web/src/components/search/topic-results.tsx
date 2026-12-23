@@ -47,7 +47,7 @@ export function TopicResults({
               ? t('countMatching', { count: countLabel, noun, query })
               : t('count', { count: countLabel, noun })}
         </span>
-        <SparqlDisclosure sparql={sparql} className="text-right" />
+        <SparqlDisclosure sparql={sparql} className="text-end" />
       </div>
 
       {error && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{error}</div>}
@@ -68,7 +68,7 @@ export function TopicResults({
               scroll={false}
               aria-current={selected === item.uri ? 'true' : undefined}
               className={cn(
-                'flex w-full gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-workspace-accent',
+                'flex w-full gap-3 rounded-lg border bg-card p-3 text-start transition-colors hover:border-workspace-accent',
                 selected === item.uri && 'border-workspace-accent',
               )}
             >

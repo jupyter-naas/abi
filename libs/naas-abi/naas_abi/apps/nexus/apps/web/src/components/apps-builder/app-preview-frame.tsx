@@ -76,10 +76,10 @@ export function AppPreviewFrame({ src, version, title, onError, onLoadStart }: P
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1 border-b border-border px-2 py-1">
-        <span className="mr-auto text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <span className="me-auto text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           {tc('preview')}
         </span>
-        {loading && src && <Loader2 size={12} className="mr-1 animate-spin text-muted-foreground" />}
+        {loading && src && <Loader2 size={12} className="me-1 animate-spin text-muted-foreground" />}
         {deviceBtn('desktop', Laptop, t('devices.desktop'))}
         {deviceBtn('tablet', Tablet, t('devices.tablet'))}
         {deviceBtn('phone', Smartphone, t('devices.phone'))}

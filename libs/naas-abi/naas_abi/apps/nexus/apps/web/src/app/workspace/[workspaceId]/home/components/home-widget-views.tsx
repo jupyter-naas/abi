@@ -21,7 +21,7 @@ export interface HomeWidgetData {
 }
 
 const rowClass =
-  'flex w-full min-w-0 items-center gap-2 px-1 py-1 text-left text-[13px] text-white/90 hover:bg-white/10 disabled:hover:bg-transparent';
+  'flex w-full min-w-0 items-center gap-2 px-1 py-1 text-start text-[13px] text-white/90 hover:bg-white/10 disabled:hover:bg-transparent';
 
 function Title({ children }: { children: ReactNode }) {
   return <div className="mb-1.5 truncate text-[11px] font-semibold uppercase tracking-wide text-white/80">{children}</div>;

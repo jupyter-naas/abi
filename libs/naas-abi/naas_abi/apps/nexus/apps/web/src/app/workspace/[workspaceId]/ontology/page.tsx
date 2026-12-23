@@ -202,12 +202,12 @@ export default function OntologyPage() {
         : view === 'network' ? <OntologyNetworkView key={`${workspaceId}:${selectedOntologyPath || 'all'}:${refresh}`} ontologyPath={selectedOntologyPath}
         graphNodes={graph.nodes} graphEdges={graph.edges} graphPrefixes={graph.prefixes} loadingGraph={loadingGraph} graphError={graphError} />
         : kind ? <>
-          {!dictionaryMode && <aside className="w-64 shrink-0 overflow-auto border-r p-3 lg:w-72">
+          {!dictionaryMode && <aside className="w-64 shrink-0 overflow-auto border-e p-3 lg:w-72">
             <input aria-label={t('searchTerms')} placeholder={t('searchTermsPlaceholder')} value={queryText} onChange={event => setQueryText(event.target.value)} className="mb-3 w-full rounded border bg-background px-2 py-2 text-xs" />
             {matches.map(term => <button key={`${term.type}:${term.id}`} type="button" onClick={() => select(term)} title={term.id}
               aria-current={searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type ? 'page' : undefined}
-              className={cn('block w-full truncate rounded px-2 py-1 text-left text-[13px] leading-5 hover:bg-muted', term.referenced && 'text-muted-foreground', searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type && 'bg-workspace-accent-10 text-workspace-accent')}>
-              {term.name}{term.referenced && <span className="ml-1 text-xs" title={t('referencedTitle')}>{t('referenced')}</span>}</button>)}
+              className={cn('block w-full truncate rounded px-2 py-1 text-start text-[13px] leading-5 hover:bg-muted', term.referenced && 'text-muted-foreground', searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type && 'bg-workspace-accent-10 text-workspace-accent')}>
+              {term.name}{term.referenced && <span className="ms-1 text-xs" title={t('referencedTitle')}>{t('referenced')}</span>}</button>)}
             {!dictionary.loading && !dictionary.error && !matches.length && <p className="text-xs text-muted-foreground">{t('noMatchingTerms')}</p>}
           </aside>}
           <OntologyDictionaryEntry />
@@ -799,7 +799,7 @@ function OntologyNetworkView({
     <div className="flex min-h-full flex-1 flex-col overflow-hidden bg-card">
       <div className="flex flex-1 overflow-hidden">
         <div className="relative flex flex-1 flex-col bg-zinc-50 dark:bg-zinc-900">
-          <div className="absolute left-4 top-4 z-10 flex gap-2">
+          <div className="absolute start-4 top-4 z-10 flex gap-2">
             <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 shadow-sm">
               <Search size={14} className="text-muted-foreground" />
               <input
@@ -853,7 +853,7 @@ function OntologyNetworkView({
                       }
                       title={t('hideTopLevel')}
                       disabled={loadingSubclassOfHierarchy || subclassOfHiddenTopLevels >= totalSubclassOfLevels - 1}
-                      className="border-l px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
+                      className="border-s px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
                     >
                       −
                     </button>
@@ -863,7 +863,7 @@ function OntologyNetworkView({
                       onClick={() => setSubclassOfHiddenTopLevels((v) => Math.max(0, v - 1))}
                       title={t('showTopLevel')}
                       disabled={loadingSubclassOfHierarchy || subclassOfHiddenTopLevels === 0}
-                      className="border-l px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="border-s px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       +
                     </button>
@@ -875,7 +875,7 @@ function OntologyNetworkView({
                       onClick={() => setLayoutDirection('TD')}
                       title={t('topDown')}
                       className={cn(
-                        'border-l px-3 py-1.5 text-xs',
+                        'border-s px-3 py-1.5 text-xs',
                         layoutDirection === 'TD'
                           ? 'bg-foreground text-background'
                           : 'text-muted-foreground hover:text-foreground',
@@ -1001,7 +1001,7 @@ function OntologyNetworkView({
         </div>
 
         {(selectedGraphNode || selectedGraphEdge) && (
-          <div className="w-80 flex-shrink-0 border-l bg-card">
+          <div className="w-80 flex-shrink-0 border-s bg-card">
             <div className="flex h-10 items-center justify-between border-b px-4">
               <span className="text-sm font-medium">{tCommon('inspector')}</span>
               <button
