@@ -1,0 +1,3174 @@
+{
+  "common": {
+    "loading": "جارٍ التحميل…",
+    "name": "الاسم",
+    "description": "الوصف",
+    "delete": "حذف",
+    "deleting": "جارٍ الحذف…",
+    "refresh": "تحديث",
+    "reload": "إعادة التحميل",
+    "retry": "إعادة المحاولة",
+    "tryAgain": "إعادة المحاولة",
+    "close": "إغلاق",
+    "cancel": "إلغاء",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ…",
+    "saved": "تم الحفظ",
+    "edit": "تعديل",
+    "create": "إنشاء",
+    "creating": "جارٍ الإنشاء…",
+    "add": "إضافة",
+    "remove": "إزالة",
+    "search": "بحث",
+    "copy": "نسخ",
+    "copied": "تم النسخ",
+    "back": "رجوع",
+    "next": "التالي",
+    "previous": "السابق",
+    "done": "تم",
+    "open": "فتح",
+    "settings": "الإعدادات",
+    "error": "خطأ",
+    "somethingWentWrong": "حدث خطأ ما",
+    "noResults": "لا توجد نتائج",
+    "yes": "نعم",
+    "no": "لا",
+    "confirm": "تأكيد",
+    "apply": "تطبيق",
+    "reset": "إعادة تعيين",
+    "upload": "رفع",
+    "download": "تنزيل",
+    "import": "استيراد",
+    "export": "تصدير",
+    "rename": "إعادة التسمية",
+    "more": "المزيد",
+    "moreActions": "إجراءات إضافية",
+    "showMore": "عرض المزيد",
+    "showLess": "عرض أقل",
+    "loadMore": "تحميل المزيد",
+    "select": "تحديد",
+    "selectAll": "تحديد الكل",
+    "clear": "مسح",
+    "filter": "تصفية",
+    "sort": "فرز",
+    "status": "الحالة",
+    "type": "النوع",
+    "created": "تاريخ الإنشاء",
+    "updated": "تاريخ التحديث",
+    "owner": "المالك",
+    "actions": "الإجراءات",
+    "details": "التفاصيل",
+    "preview": "معاينة",
+    "view": "عرض",
+    "show": "إظهار",
+    "hide": "إخفاء",
+    "expand": "توسيع",
+    "collapse": "طي",
+    "dismiss": "إغلاق",
+    "continue": "متابعة",
+    "submit": "إرسال",
+    "update": "تحديث",
+    "new": "جديد",
+    "untitled": "بلا عنوان",
+    "other": "أخرى",
+    "none": "لا شيء",
+    "all": "الكل",
+    "unknown": "غير معروف",
+    "optional": "اختياري",
+    "required": "مطلوب",
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "active": "نشط",
+    "inactive": "غير نشط",
+    "email": "البريد الإلكتروني",
+    "role": "الدور",
+    "members": "الأعضاء",
+    "user": "المستخدم",
+    "users": "المستخدمون",
+    "workspace": "مساحة العمل",
+    "workspaces": "مساحات العمل",
+    "organization": "المؤسسة",
+    "account": "الحساب",
+    "profile": "الملف الشخصي",
+    "help": "المساعدة",
+    "signIn": "تسجيل الدخول",
+    "signOut": "تسجيل الخروج",
+    "date": "التاريخ",
+    "size": "الحجم",
+    "today": "اليوم",
+    "yesterday": "أمس",
+    "items": "{count, plural, zero {# عنصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}}",
+    "clearSearch": "مسح البحث",
+    "theme": "السمة",
+    "light": "فاتح",
+    "dark": "داكن",
+    "system": "النظام",
+    "searchValues": "البحث في القيم…",
+    "noValues": "لا توجد قيم",
+    "documents": "المستندات",
+    "sheets": "جداول البيانات",
+    "slides": "العروض التقديمية",
+    "code": "الكود",
+    "instanceCount": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}",
+    "graphCount": "{count, plural, zero {# رسم بياني} one {رسم بياني واحد} two {رسمان بيانيان} few {# رسوم بيانية} many {# رسمًا بيانيًا} other {# رسم بياني}}",
+    "classCount": "{count, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}}",
+    "clearAllFilters": "مسح جميع عوامل التصفية",
+    "searching": "جارٍ البحث…",
+    "deleteNamed": "حذف {name}",
+    "folder": "المجلد",
+    "class": "الصنف",
+    "ontology": "الأنطولوجيا",
+    "files": "الملفات",
+    "classes": "الأصناف",
+    "objectProperties": "خصائص الكائنات",
+    "dataProperties": "خصائص البيانات",
+    "individuals": "الأفراد",
+    "notSpecified": "غير محدد",
+    "domain": "المجال",
+    "property": "الخاصية",
+    "restrictions": "القيود",
+    "network": "الشبكة",
+    "zone": "المنطقة",
+    "closeInspector": "إغلاق لوحة الفحص",
+    "processes": "العمليات",
+    "who": "مَن",
+    "process": "العملية",
+    "when": "متى",
+    "types": "الأنواع",
+    "events": "الأحداث",
+    "agents": "الوكلاء",
+    "tools": "الأدوات",
+    "ontologies": "الأنطولوجيات",
+    "workflows": "مهام سير العمل",
+    "pipelines": "خطوط المعالجة",
+    "apps": "التطبيقات",
+    "module": "الوحدة",
+    "tier": "المستوى",
+    "version": "الإصدار",
+    "license": "الترخيص",
+    "openInNewTab": "فتح في علامة تبويب جديدة",
+    "deleteNamedConfirm": "حذف «{name}»؟",
+    "maps": "الخرائط",
+    "datasets": "مجموعات البيانات",
+    "vectors": "قواعد بيانات المتجهات",
+    "activity": "النشاط",
+    "url": "URL",
+    "noWorkspaceSelected": "لم تُحدَّد أي مساحة عمل",
+    "backToWorkspace": "العودة إلى مساحة العمل",
+    "thisWorkspace": "مساحة العمل هذه",
+    "access": "الوصول",
+    "features": "الميزات",
+    "groups": "المجموعات",
+    "graphs": "الرسوم البيانية",
+    "models": "النماذج",
+    "skills": "المهارات",
+    "never": "أبدًا",
+    "key": "المفتاح",
+    "readOnly": "للقراءة فقط",
+    "revoke": "إبطال",
+    "savedBang": "تم الحفظ!",
+    "unsavedChanges": "تغييرات غير محفوظة.",
+    "discardChanges": "تجاهل التغييرات",
+    "viewCount": "{count, plural, zero {# عرض} one {عرض واحد} two {عرضان} few {# عروض} many {# عرضًا} other {# عرض}}",
+    "overview": "نظرة عامة",
+    "conversation": "المحادثة",
+    "pin": "تثبيت",
+    "archive": "أرشفة",
+    "file": "الملف",
+    "title": "العنوان",
+    "label": "التسمية",
+    "imageUrl": "عنوان URL للصورة",
+    "knowledgeGraph": "الرسم البياني المعرفي",
+    "source": "المصدر",
+    "refreshing": "جارٍ التحديث…",
+    "layout": "التخطيط",
+    "list": "قائمة",
+    "spacing": "التباعد",
+    "compact": "مضغوط",
+    "selectNamed": "تحديد {name}",
+    "rowsPerPage": "عدد الصفوف في الصفحة",
+    "restore": "استعادة",
+    "undo": "تراجع",
+    "gallery": "معرض",
+    "table": "جدول",
+    "content": "المحتوى",
+    "section": "القسم",
+    "board": "لوحة كانبان",
+    "off": "متوقف",
+    "savedDot": "تم الحفظ.",
+    "installed": "مثبّت",
+    "instances": "المثيلات",
+    "instance": "المثيل",
+    "inspect": "فحص",
+    "columns": "الأعمدة",
+    "graph": "الرسم البياني",
+    "previousPage": "الصفحة السابقة",
+    "nextPage": "الصفحة التالية",
+    "inspector": "لوحة الفحص",
+    "scope": "النطاق",
+    "saveChanges": "حفظ التغييرات",
+    "readAndWrite": "قراءة وكتابة",
+    "counting": "جارٍ العدّ…",
+    "group": "المجموعة",
+    "clearSearchAndFilters": "مسح البحث وعوامل التصفية",
+    "member": "العضو",
+    "noRole": "بلا دور",
+    "policy": "السياسة",
+    "policies": "السياسات",
+    "platform": "المنصة",
+    "duration": "المدة",
+    "actor": "الجهة الفاعلة",
+    "time": "الوقت",
+    "trace": "التتبّع",
+    "resource": "المورد",
+    "identityProvider": "موفّر الهوية",
+    "denied": "مرفوض",
+    "lastSeen": "آخر ظهور",
+    "namespace": "مساحة الاسم",
+    "runStatus": {
+      "ACCEPTED": "مقبول",
+      "QUEUED": "في قائمة الانتظار",
+      "RUNNING": "قيد التشغيل",
+      "RETRYING": "جارٍ إعادة المحاولة",
+      "CANCELLING": "جارٍ الإلغاء",
+      "SUCCEEDED": "ناجح",
+      "SKIPPED": "متخطّى",
+      "FAILED": "فاشل",
+      "CANCELLED": "ملغى",
+      "TIMED_OUT": "انتهت المهلة"
+    },
+    "zoomIn": "تكبير",
+    "zoomOut": "تصغير"
+  },
+  "ui": {
+    "dialogs": {
+      "nameEmpty": "لا يمكن أن يكون الاسم فارغًا",
+      "typeToConfirm": "يُرجى كتابة <code>{text}</code> للتأكيد"
+    },
+    "toast": {
+      "region": "الإشعارات"
+    },
+    "searchBox": {
+      "placeholder": "بحث…"
+    },
+    "themeToggle": {
+      "label": "السمة",
+      "cycle": "السمة الحالية: {theme}. يمكنك النقر للتبديل.",
+      "themes": {
+        "light": "فاتح",
+        "dark": "داكن",
+        "system": "النظام"
+      }
+    },
+    "globalError": {
+      "title": "خطأ عام في NEXUS",
+      "retry": "إعادة المحاولة"
+    },
+    "columnFilter": {
+      "loadFailed": "تعذّر تحميل القيم",
+      "empty": "فارغ",
+      "match": "مطابقة",
+      "matchAll": "جميعها (و)",
+      "matchAny": "أيٌّ منها (أو)",
+      "removeCondition": "إزالة الشرط",
+      "value": "القيمة…",
+      "from": "من",
+      "to": "إلى",
+      "addCondition": "إضافة شرط",
+      "operators": {
+        "eq": "يساوي",
+        "neq": "لا يساوي",
+        "contains": "يحتوي على",
+        "notContains": "لا يحتوي على",
+        "startsWith": "يبدأ بـ",
+        "endsWith": "ينتهي بـ",
+        "lt": "أقل من",
+        "lte": "على الأكثر",
+        "gt": "أكبر من",
+        "gte": "على الأقل",
+        "between": "بين",
+        "in": "أيٌّ من",
+        "notIn": "ليس أيًّا من",
+        "isEmpty": "فارغ",
+        "isNotEmpty": "غير فارغ",
+        "is": "هو",
+        "isNot": "ليس",
+        "hasRelation": "له علاقة"
+      }
+    },
+    "imageUpload": {
+      "failed": "تعذّر رفع الصورة.",
+      "unreadable": "تعذّرت قراءة الصورة المرفوعة."
+    },
+    "databaseView": {
+      "viewOptions": "خيارات العرض",
+      "duplicate": "تكرار",
+      "deleteView": "حذف العرض",
+      "addView": "إضافة عرض",
+      "newView": "عرض جديد",
+      "copyName": "{name} (نسخة)",
+      "removeFilter": "إزالة عامل التصفية",
+      "selectValue": "تحديد قيمة…",
+      "valuePlaceholder": "القيمة…",
+      "locked": "{name} غير متاح في هذا العرض",
+      "filters": "عوامل التصفية",
+      "noFilters": "لا توجد عوامل تصفية. تُعرض الصفوف بترتيب ورودها.",
+      "addFilter": "إضافة عامل تصفية",
+      "clearAll": "مسح الكل",
+      "sortBy": "الفرز حسب",
+      "ascending": "تصاعدي",
+      "descending": "تنازلي",
+      "resetTo": "إعادة الفرز حسب {property}",
+      "group": "تجميع",
+      "groupBy": "التجميع حسب",
+      "alwaysGrouped": "لوحة كانبان مجمّعة دائمًا.",
+      "properties": "الخصائص",
+      "shown": "معروضة",
+      "onlyTitleShown": "لا يُعرض إلا الحقل {property}.",
+      "moveUp": "نقل لأعلى",
+      "moveDown": "نقل لأسفل",
+      "hideProperty": "إخفاء الخاصية",
+      "hidden": "مخفية",
+      "showProperty": "إظهار الخاصية",
+      "moreViewOptions": "خيارات عرض إضافية",
+      "operators": {
+        "is": "هو",
+        "is_not": "ليس",
+        "contains": "يحتوي على",
+        "not_contains": "لا يحتوي على",
+        "is_empty": "فارغ",
+        "is_not_empty": "غير فارغ"
+      },
+      "emptyGroup": "بلا {property}",
+      "previousMonth": "الشهر السابق",
+      "nextMonth": "الشهر التالي",
+      "undated": "بلا {property} ({count})"
+    },
+    "codeEditor": {
+      "loading": "جارٍ تحميل المحرر…"
+    }
+  },
+  "shell": {
+    "metadata": {
+      "title": "ABI Nexus | naas.ai",
+      "description": "منصة التنسيق التي يلتقي فيها وكلاء الذكاء الاصطناعي والمعرفة والبشر ليصنعوا ذكاءً قابلًا للتنفيذ."
+    },
+    "viewAs": {
+      "banner": "العرض بصفة <strong>{person}</strong> (للقراءة فقط) في <strong>{workspace}</strong> · الوقت المتبقي: {minutes} د{groups, select, missing { · دون مجموعات {provider}} other {}}",
+      "providerFallback": "موفّر الهوية",
+      "stop": "إيقاف",
+      "notifications": "الإشعارات",
+      "privateTitle": "خاص بـ {name}",
+      "privateNote": "لا يظهر منه شيء في العرض.",
+      "privateNoteWhat": "{what}: لا يظهر منه شيء في العرض.",
+      "stopFailed": "تعذّر إيقاف العرض."
+    },
+    "sidebar": {
+      "office": {
+        "archived": "المؤرشفة",
+        "documents": {
+          "label": "المستندات",
+          "description": "المستندات في مساحة العمل هذه",
+          "searchLabel": "البحث في المستندات",
+          "searchPlaceholder": "البحث في المستندات…",
+          "treeView": "المستندات",
+          "detailView": "المخطط التفصيلي",
+          "detailLoading": "جارٍ تحميل الأقسام…",
+          "detailEmpty": "يُرجى فتح مستند لعرض أقسامه."
+        },
+        "sheets": {
+          "label": "جداول البيانات",
+          "description": "جداول البيانات في مساحة العمل هذه",
+          "searchLabel": "البحث في جداول البيانات",
+          "searchPlaceholder": "البحث في جداول البيانات…",
+          "treeView": "الأوراق",
+          "detailView": "شريط المصغّرات",
+          "detailLoading": "جارٍ تحميل الأوراق…",
+          "detailEmpty": "يُرجى فتح مصنّف لعرض أوراقه."
+        },
+        "slides": {
+          "label": "العروض التقديمية",
+          "description": "العروض التقديمية في مساحة العمل هذه",
+          "searchLabel": "البحث في العروض التقديمية",
+          "searchPlaceholder": "البحث في العروض التقديمية…",
+          "treeView": "العروض التقديمية",
+          "detailView": "شريط المصغّرات",
+          "detailLoading": "جارٍ تحميل الشرائح…",
+          "detailEmpty": "يُرجى فتح عرض تقديمي لعرض شرائحه."
+        }
+      },
+      "code": {
+        "description": "المستودعات وبيئات التطوير والمراجعات",
+        "allRepositories": "كل المستودعات",
+        "newRepository": "مستودع جديد",
+        "search": "البحث في المستودعات…",
+        "loading": "جارٍ تحميل المستودعات…",
+        "noRepositories": "لا توجد مستودعات بعد",
+        "noMatch": "لا يوجد مستودع مطابق",
+        "loadFailed": "تعذّر تحميل المستودعات ({status})"
+      },
+      "graph": {
+        "title": "الرسم البياني المعرفي",
+        "description": "استكشاف المثيلات وإنشاء طرق عرض للرسم البياني",
+        "request": {
+          "unavailable": "هذا التحديد للرسوم البيانية غير متاح. يُرجى اختيار «كل الرسوم البيانية» لإعادة التعيين.",
+          "failed": "تعذّر تحميل بيانات الرسم البياني. يُرجى المحاولة مرة أخرى."
+        },
+        "search": {
+          "failed": "تعذّر تحميل البحث. يُرجى المحاولة مرة أخرى.",
+          "failedShort": "تعذّر تحميل البحث."
+        },
+        "listing": {
+          "failed": "تعذّر تحميل المثيلات."
+        },
+        "explorer": {
+          "countingInstances": "جارٍ عدّ المثيلات…",
+          "instances": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}",
+          "instancesOf": "{selected, number} من أصل {count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}}",
+          "allGraphs": "كل الرسوم البيانية",
+          "allClasses": "كل الأصناف",
+          "allGraphsHome": "كل الرسوم البيانية",
+          "graphsNoun": "الرسوم البيانية",
+          "classesNoun": "الأصناف",
+          "collapseNode": "طي {name}",
+          "expandNode": "توسيع {name}",
+          "noMatchingClasses": "لا توجد أصناف مطابقة.",
+          "searchLabel": "البحث في المثيلات والأصناف",
+          "searchPlaceholder": "البحث في المثيلات والأصناف…",
+          "searchResults": "نتائج البحث",
+          "typeTwoCharacters": "يُرجى إدخال حرفين على الأقل.",
+          "noMatchingInstancesOrClasses": "لا توجد مثيلات أو أصناف مطابقة في الرسوم البيانية المحددة.",
+          "listLayout": "تخطيط قائمة الأصناف",
+          "layouts": {
+            "az": "A-Z",
+            "hierarchy": "التسلسل الهرمي",
+            "bfo": "BFO 7B"
+          },
+          "loadingClasses": "جارٍ تحميل الأصناف…",
+          "countWithPending": "{count} · جارٍ عدّ {pending, plural, zero {# رسم بياني إضافي} one {رسم بياني إضافي واحد} two {رسمين بيانيين إضافيين} few {# رسوم بيانية إضافية} many {# رسمًا بيانيًا إضافيًا} other {# رسم بياني إضافي}}…",
+          "classesAndInstances": "الأصناف والمثيلات",
+          "instancesAz": "المثيلات A-Z",
+          "loadingInstances": "جارٍ تحميل المثيلات…",
+          "showMoreInstances": "عرض المزيد من المثيلات",
+          "noInstances": "لا توجد مثيلات في الرسوم البيانية المحددة.",
+          "noClassInstances": "لا توجد مثيلات.",
+          "firstShown": "يُعرض أول {count, number}. يمكنك فتح الصنف لعرض الكل."
+        },
+        "composer": {
+          "loadFailed": "تعذّر تحميل طرق العرض المحفوظة.",
+          "deleteTitle": "حذف طريقة العرض «{name}»؟",
+          "deleteDescription": "سيؤدي هذا إلى إزالة طريقة العرض المحفوظة واستعلامها. لا يمكن التراجع عن هذا الإجراء.",
+          "deleteConfirm": "حذف طريقة العرض",
+          "deleteFailed": "تعذّر حذف طريقة العرض المحفوظة.",
+          "searchLabel": "البحث في طرق العرض المحفوظة",
+          "searchPlaceholder": "البحث في طرق العرض…",
+          "views": "طرق العرض",
+          "newView": "طريقة عرض Composer جديدة",
+          "loading": "جارٍ تحميل طرق العرض…",
+          "noMatching": "لا توجد طرق عرض مطابقة.",
+          "empty": "لا توجد طرق عرض محفوظة بعد."
+        }
+      },
+      "search": {
+        "title": "البحث",
+        "description": "البحث عن الأشخاص والمؤسسات وغير ذلك",
+        "allTopics": "كل المواضيع",
+        "onCount": "⁦{on}/{total}⁩ مفعّلة",
+        "scopeSwitch": "البحث في {name}",
+        "scopeOnTitle": "مُضمَّن في «الكل» — يمكنك النقر لاستبعاد {name}",
+        "scopeOffTitle": "مستبعَد من «الكل» — يمكنك النقر للبحث في {name}",
+        "picker": {
+          "filterNoun": "تصفية {noun}",
+          "triggerLabel": "{name}: {label}",
+          "searchPlaceholder": "البحث في {noun}…",
+          "searchLabel": "البحث في {noun}",
+          "selectedGroup": "العناصر المحددة ({noun})",
+          "selected": "المحددة",
+          "seeLess": "عرض أقل",
+          "seeMore": "عرض المزيد ({count})",
+          "loading": "جارٍ تحميل {noun}…",
+          "noMatching": "لا توجد نتائج ({noun}).",
+          "unavailable": "عناصر محددة غير متاحة ({noun}): {count}.",
+          "unavailableReset": "عناصر محددة غير متاحة ({noun}): {count}. يُرجى اختيار {all} لإعادة التعيين."
+        },
+        "providers": {
+          "requestFailed": "فشل الطلب ({status})",
+          "updated": "آخر تحديث {date}",
+          "untitledChat": "محادثة بلا عنوان",
+          "filesNote": "أسماء الملفات في المجلد الرئيسي لملفات مساحة العمل.",
+          "folder": "المجلد",
+          "datasetSubtitle": "{namespace} · {count, plural, zero {# عمود} one {عمود واحد} two {عمودان} few {# أعمدة} many {# عمودًا} other {# عمود}}",
+          "vectors": "{count, plural, zero {# متجه} one {متجه واحد} two {متجهان} few {# متجهات} many {# متجهًا} other {# متجه}}",
+          "dimensions": "{count, plural, zero {# بُعد} one {بُعد واحد} two {بُعدان} few {# أبعاد} many {# بُعدًا} other {# بُعد}}",
+          "kinds": {
+            "entity": "الصنف",
+            "relationship": "خاصية كائن",
+            "attribute": "خاصية بيانات",
+            "annotation": "توضيح",
+            "individual": "فرد"
+          },
+          "graphNote": "يمكنك الكتابة للبحث عن التسميات في الرسوم البيانية لمساحة العمل.",
+          "webNote": "يمكنك الكتابة للبحث في الويب.",
+          "noWebEngine": "لا يوجد محرك بحث ويب مفعّل.",
+          "notSearchable": "لا يمكن البحث في هذه الميزة بعد."
+        }
+      },
+      "ontology": {
+        "description": "تعريف الأصناف والعلاقات والمخططات",
+        "dashboard": "لوحة المعلومات",
+        "filesTree": "ملفات الأنطولوجيا",
+        "noFiles": "لم يُعثر على ملفات أنطولوجيا",
+        "loadingOntologies": "جارٍ تحميل الأنطولوجيات...",
+        "references": "المراجع ({count})",
+        "referenceCounts": "⁦{classes}c / {properties}p⁩",
+        "moreClasses": "+{count} من الأصناف الأخرى",
+        "unknownModule": "وحدة غير معروفة",
+        "filesLoadFailed": "تعذّر تحميل ملفات مساحة العمل. يُرجى استخدام عرض ← تحديث لإعادة المحاولة.",
+        "noWorkspace": "يُرجى اختيار مساحة عمل قبل تحميل الأنطولوجيات.",
+        "fileDescription": "{module} - {path}",
+        "submoduleFileDescription": "⁦{module} / {submodule} - {path}⁩",
+        "filePicker": {
+          "all": "كل الأنطولوجيات",
+          "selected": "الأنطولوجيات المحددة: {count}",
+          "noun": "الأنطولوجيات"
+        },
+        "systemPicker": {
+          "all": "كل الأنظمة",
+          "selectedOne": "النظام المحدد",
+          "selected": "الأنظمة المحددة: {count}",
+          "noun": "الأنظمة",
+          "processes": "العمليات: {count}"
+        },
+        "dictionary": {
+          "types": {
+            "entity": "الأصناف",
+            "relationship": "خصائص الكائنات",
+            "attribute": "خصائص البيانات",
+            "annotation": "الخصائص التوضيحية",
+            "individual": "الأفراد"
+          },
+          "allTypes": "كل الأنواع",
+          "typesSelected": "الأنواع المحددة: {count}",
+          "typesNoun": "الأنواع",
+          "referencedTitle": "مُعرَّف في مكان آخر؛ ويشير إليه التحديد",
+          "referenced": "(مُشار إليه)",
+          "parent": "(أصل)",
+          "collapseNode": "طي {name}",
+          "expandNode": "توسيع {name}",
+          "referencedNodeTitle": "{name}\n{id}\nيشير إليه التحديد، ومُعرَّف في ملف مستورد",
+          "parentOutside": "أصل مُعرَّف خارج هذا التحديد",
+          "noMatching": "لا توجد مصطلحات مطابقة.",
+          "noClassesToGroup": "لا توجد أصناف للتجميع.",
+          "searchSystem": "البحث في عناصر النظام",
+          "searchSystemPlaceholder": "البحث في عناصر النظام…",
+          "searchTerms": "البحث في الأنواع والتعريفات",
+          "searchTermsPlaceholder": "البحث في الأنواع والتعريفات…",
+          "viewLabel": "عرض الشريط الجانبي",
+          "layouts": {
+            "alphabetical": "A–Z",
+            "hierarchy": "التسلسل الهرمي",
+            "bfo": "BFO 7B",
+            "buckets": "7 فئات"
+          },
+          "loadingTerms": "جارٍ تحميل المصطلحات…",
+          "matchCount": "المصطلحات: {matches} من أصل {total}",
+          "noMatchingInFiles": "لا توجد مصطلحات مطابقة في الملفات المحددة.",
+          "noDeclaredTerms": "لا توجد مصطلحات مُعرَّفة في ملفات الأنطولوجيا لمساحة العمل.",
+          "incomplete": "القاموس غير مكتمل: تعذّرت قراءة {count} من الملفات.",
+          "treeLabel": "مصطلحات الأنطولوجيا",
+          "bfoUnknown": "غير معروف"
+        },
+        "entry": {
+          "loadingDictionary": "جارٍ تحميل قاموس مساحة العمل…",
+          "selectTerm": "تحديد مصطلح",
+          "termUnavailable": "هذا المصطلح غير متاح في التحديد الحالي.",
+          "selectTermHint": "يُرجى تحديد مصطلح من الشريط الجانبي لقراءة تعريفه ومعرفة مكان تعريفه.",
+          "someFilesUnreadable": "تعذّرت قراءة بعض ملفات الأنطولوجيا. التفاصيل في الشريط الجانبي.",
+          "refreshBucketFailed": "تعذّر تحديث فئة BFO.",
+          "parentLabel": "{type, select, entity {صنف فرعي من} individual {مثيل من} other {خاصية فرعية من}}",
+          "dictionary": "القاموس",
+          "imageDisabled": "لا يسمح دورك في مساحة العمل بتغيير هذه الصورة",
+          "bfoField": "فئات BFO السبع",
+          "refreshBucket": "مسح فئة BFO المخزنة مؤقتًا وتحديدها من جديد",
+          "termSection": "المصطلح {name}",
+          "referencedBadge": "مُشار إليه",
+          "saveUnavailable": "حفظ هذا المصطلح غير متاح بعد",
+          "definition": "التعريف",
+          "definitionsAcross": "التعريفات في الملفات المصدرية",
+          "examples": "أمثلة",
+          "aliases": "الأسماء البديلة",
+          "lastModifiedBy": "آخر تعديل بواسطة",
+          "lastModifiedAt": "تاريخ آخر تعديل",
+          "domain": "المجال",
+          "range": "المدى",
+          "inverse": "العكسية",
+          "propertyCount": "{count} لها مجال مُعرَّف على هذا الصنف أو أصوله.",
+          "declaredOn": "مُعرَّفة على",
+          "constraint": "القيد",
+          "filler": "القيمة",
+          "statedIn": "مذكورة في",
+          "noProperties": "{kind, select, relationship {لا توجد خصائص كائنات لها مجال مُسمّى على هذا الصنف أو أصوله.} other {لا توجد خصائص بيانات لها مجال مُسمّى على هذا الصنف أو أصوله.}}",
+          "propertiesIncomplete": "تعذّرت قراءة بعض ملفات مساحة العمل. قد تكون {kind, select, relationship {خصائص الكائنات} other {خصائص البيانات}} غير مكتملة.",
+          "restrictionsDescription": "عبارات owl:Restriction على هذا الصنف أو أصوله.",
+          "thisClass": "هذا الصنف",
+          "noRestrictions": "لا توجد قيود على هذا الصنف أو أصوله.",
+          "definedIn": "مُعرَّف في {count, plural, zero {# ملف مصدري} one {ملف مصدري واحد} two {ملفين مصدريين} few {# ملفات مصدرية} many {# ملفًا مصدريًا} other {# ملف مصدري}}",
+          "backTo": "{view, select, classes {الأصناف} relations {خصائص الكائنات} attributes {خصائص البيانات} annotations {التوضيحات} individuals {الأفراد} other {القاموس}}",
+          "termNetwork": {
+            "referencedTerm": "مصطلح مُشار إليه",
+            "inherited": "{label} · موروث",
+            "inheritsProperty": "يرث الخاصية",
+            "hasDomain": "له المجال",
+            "loading": "جارٍ تحميل الشبكة…",
+            "showsProperty": "خاصية الكائن هذه والأصناف التي تربطها قيودها، موزّعة على فئات BFO السبع.",
+            "showsClass": "هذا الصنف والأصناف التي تشير إليها قيوده، موزّعة على فئات BFO السبع.",
+            "label": "شبكة {name}",
+            "classes": "{count, plural, zero {# صنف} one {صنف واحد} two {صنفان} few {# أصناف} many {# صنفًا} other {# صنف}}",
+            "restrictions": "{count, plural, zero {# قيد} one {قيد واحد} two {قيدان} few {# قيود} many {# قيدًا} other {# قيد}}",
+            "explore": "استكشاف الشبكة",
+            "empty": "لا توجد قيود لعرضها.",
+            "flowLabel": "شبكة الأنطولوجيا",
+            "inspector": {
+              "ledgerEntry": "إدخال السجل",
+              "label": "فاحص {name}",
+              "bucketKind": "{bucket} · {kind}",
+              "definition": "التعريف",
+              "inProcess": "في العملية",
+              "ontologyTerm": "مصطلح الأنطولوجيا",
+              "ledgerConnections": "روابط السجل",
+              "connections": "الروابط في طريقة العرض هذه",
+              "inspect": "فحص {name}",
+              "sources": "{count, plural, zero {المصادر} one {المصدر} two {المصدران} few {المصادر} many {المصادر} other {المصادر}}",
+              "focus": "التركيز على العقدة",
+              "openFullPage": "فتح الصفحة كاملة",
+              "openProcessPage": "فتح صفحة العملية",
+              "explore": "استكشاف الروابط"
+            }
+          },
+          "usedIn": {
+            "title": "مُستخدَم في",
+            "note": "المراجع في تعريفات الأنطولوجيا.",
+            "groups": {
+              "processes": "العمليات",
+              "others": "تعريفات أخرى"
+            },
+            "classRestriction": "قيد الصنف",
+            "empty": "لم يُعثر على مراجع واردة في تعريفات الأنطولوجيا المحمَّلة.",
+            "showFewer": "عرض أقل",
+            "showAll": "عرض كل المراجع",
+            "notConnected": "لم تُربط بعد مطابقات الأسئلة وأدلة التنفيذ."
+          }
+        },
+        "kinds": {
+          "entity": "الصنف",
+          "relationship": "خاصية كائن",
+          "attribute": "خاصية بيانات",
+          "annotation": "توضيح",
+          "individual": "فرد",
+          "ontology": "الأنطولوجيا"
+        },
+        "bfo": {
+          "bucketName": "{name} ({question})",
+          "bucketTag": "{question} · {name}",
+          "material": {
+            "name": "كيان مادي",
+            "question": "مَن",
+            "description": "الأشياء والأشخاص والمؤسسات"
+          },
+          "process": {
+            "name": "العملية",
+            "question": "ماذا",
+            "description": "الأحداث والأنشطة والتغييرات"
+          },
+          "temporal": {
+            "name": "منطقة زمنية",
+            "question": "متى",
+            "description": "الفترات واللحظات الزمنية"
+          },
+          "site": {
+            "name": "الموقع",
+            "question": "أين",
+            "description": "المواقع والأماكن"
+          },
+          "quality": {
+            "name": "الصفة",
+            "question": "كيف يكون",
+            "description": "الخصائص والسمات"
+          },
+          "realizable": {
+            "name": "قابل للتحقق",
+            "question": "لماذا",
+            "description": "الأدوار والاستعدادات"
+          },
+          "information": {
+            "name": "المعلومات",
+            "question": "كيف نعرف",
+            "description": "المستندات والبيانات والخطط"
+          },
+          "entity": {
+            "name": "الكيان",
+            "question": "الكيان",
+            "description": "الكيان"
+          },
+          "unknown": {
+            "name": "غير معروف",
+            "question": "غير معروف",
+            "description": "فئة غير مصنّفة أو غير محسومة"
+          }
+        },
+        "dictionaryStore": {
+          "refreshFailed": "تعذّر تحديث فئة BFO ({status}).",
+          "loadFailedStatus": "تعذّر تحميل قاموس مساحة العمل ({status}).",
+          "invalidResponse": "استجابة القاموس غير صالحة.",
+          "metadataUnavailable": "البيانات الوصفية للأنطولوجيا غير متاحة. يُرجى إعادة التحميل بعد اكتمال تحديث API.",
+          "loadFailed": "تعذّر تحميل قاموس مساحة العمل."
+        },
+        "icons": {
+          "loadFailed": "تعذّر تحميل أيقونات مساحة العمل.",
+          "invalidResponse": "تعذّرت قراءة أيقونات مساحة العمل.",
+          "saveFailed": "تعذّر حفظ الأيقونة. يُرجى المحاولة مرة أخرى."
+        },
+        "systemTree": {
+          "collapse": "طي {name}",
+          "expand": "توسيع {name}",
+          "openNode": "{action}: {name}",
+          "label": "النظام حسب فئة BFO",
+          "heading": "فئات BFO السبع",
+          "noGraph": "لا يوجد رسم بياني للنظام لاستكشافه.",
+          "noMatching": "لا توجد عناصر مطابقة.",
+          "bucketTitle": "{name} · {description}",
+          "emptyBucketTitle": "{name} · {description}\nلا توجد عناصر في هذا الرسم البياني."
+        },
+        "inventory": {
+          "fetchFailed": "تعذّر جلب ملفات الأنطولوجيا: {status}",
+          "unreadable": "تعذّرت قراءة قائمة الأنطولوجيات.",
+          "loadFailed": "تعذّر تحميل أنطولوجيات مساحة العمل."
+        }
+      },
+      "tree": {
+        "expandItem": "توسيع {name}",
+        "collapseItem": "طي {name}",
+        "loading": "جارٍ التحميل"
+      },
+      "newItem": {
+        "noTemplates": "لم تُحمَّل أي قوالب"
+      },
+      "rail": {
+        "failedRuns": "{count, plural, zero {# عملية تشغيل فاشلة منذ آخر زيارة} one {عملية تشغيل فاشلة واحدة منذ آخر زيارة} two {عمليتا تشغيل فاشلتان منذ آخر زيارة} few {# عمليات تشغيل فاشلة منذ آخر زيارة} many {# عملية تشغيل فاشلة منذ آخر زيارة} other {# عملية تشغيل فاشلة منذ آخر زيارة}}",
+        "failedRunsAtLeast": "{count}+ من عمليات التشغيل الفاشلة منذ آخر زيارة",
+        "badgedLabel": "{label}، {badge}"
+      },
+      "panel": {
+        "resizeColumn": "السحب لتغيير عرض العمود"
+      },
+      "orchestrations": {
+        "label": "الأتمتة",
+        "description": "وظائف ومهام سير عمل وحدات مساحة العمل",
+        "dashboard": "لوحة المعلومات",
+        "running": "قيد التشغيل: {count}",
+        "neverRan": "لم تُشغَّل قط",
+        "rowTitle": "{name} · {module} · {status}",
+        "unseenFailures": "{count, plural, zero {# عملية تشغيل فاشلة لم تُشاهَد} one {عملية تشغيل فاشلة واحدة لم تُشاهَد} two {عمليتا تشغيل فاشلتان لم تُشاهَدا} few {# عمليات تشغيل فاشلة لم تُشاهَد} many {# عملية تشغيل فاشلة لم تُشاهَد} other {# عملية تشغيل فاشلة لم تُشاهَد}}",
+        "allModules": "كل الوحدات",
+        "allJobs": "كل الوظائف",
+        "modulesNoun": "الوحدات",
+        "typesNoun": "الأنواع",
+        "searchLabel": "البحث في عمليات الأتمتة",
+        "searchPlaceholder": "البحث في عمليات الأتمتة…",
+        "sidebarView": "عرض الشريط الجانبي",
+        "emptyShared": "لا توجد عمليات أتمتة مشارَكة مع مساحة العمل هذه بعد.",
+        "noMatches": "لا توجد عمليات أتمتة مطابقة.",
+        "count": "{total, plural, zero {# عملية أتمتة} one {عملية أتمتة واحدة} two {عمليتا أتمتة} few {# عمليات أتمتة} many {# عملية أتمتة} other {# عملية أتمتة}}",
+        "countOf": "{shown} من أصل {total, plural, zero {# عملية أتمتة} one {عملية أتمتة واحدة} two {عمليتا أتمتة} few {# عمليات أتمتة} many {# عملية أتمتة} other {# عملية أتمتة}}",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "الوحدات",
+          "types": "الأنواع"
+        },
+        "types": {
+          "automation": "التلقائية",
+          "event": "الأحداث",
+          "manual": "اليدوية"
+        }
+      },
+      "marketplace": {
+        "label": "السوق",
+        "description": "الوكلاء والتطبيقات والأدوات وغير ذلك",
+        "types": {
+          "all": "الكل",
+          "agents": "الوكلاء",
+          "applications": "التطبيقات",
+          "tools": "الأدوات",
+          "ontologies": "الأنطولوجيات",
+          "workflows": "مهام سير العمل",
+          "pipelines": "خطوط المعالجة"
+        }
+      },
+      "tasks": {
+        "label": "المهام",
+        "description": "مهام المشروع في دورات أسبوعية",
+        "newTask": "مهمة جديدة",
+        "newTaskTitle": "مهمة جديدة في تبويب المهام الحالي",
+        "dashboard": "لوحة المعلومات",
+        "justNow": "الآن",
+        "formerMember": "عضو سابق",
+        "memberYou": "{name} (أنت)",
+        "unassigned": "غير مُسنَدة",
+        "noPriority": "بلا أولوية",
+        "noLabel": "بلا تسمية",
+        "anotherIteration": "دورة أخرى",
+        "anotherIterationInline": "دورة أخرى",
+        "pickers": {
+          "assignees": {
+            "all": "كل الأشخاص المُسنَد إليهم",
+            "noun": "الأشخاص المُسنَد إليهم",
+            "count": "{count, plural, zero {# شخص مُسنَد إليه} one {شخص واحد مُسنَد إليه} two {شخصان مُسنَد إليهما} few {# أشخاص مُسنَد إليهم} many {# شخصًا مُسنَدًا إليه} other {# شخص مُسنَد إليه}}"
+          },
+          "priorities": {
+            "all": "كل الأولويات",
+            "noun": "الأولويات",
+            "count": "{count, plural, zero {# أولوية} one {أولوية واحدة} two {أولويتان} few {# أولويات} many {# أولويةً} other {# أولوية}}"
+          },
+          "labels": {
+            "all": "كل التسميات",
+            "noun": "التسميات",
+            "count": "{count, plural, zero {# تسمية} one {تسمية واحدة} two {تسميتان} few {# تسميات} many {# تسميةً} other {# تسمية}}"
+          }
+        },
+        "loadingActivity": "جارٍ تحميل النشاط…",
+        "noActivityMatches": "لا يوجد نشاط مطابق.",
+        "noActivity": "لا يوجد نشاط بعد.",
+        "latestActivity": "أحدث نشاط",
+        "someone": "شخص ما",
+        "loadingTasks": "جارٍ تحميل المهام…",
+        "noTaskMatches": "لا توجد مهام مطابقة.",
+        "noTasks": "لا توجد مهام بعد.",
+        "countNewestFirst": "{count, plural, zero {# مهمة} one {مهمة واحدة} two {مهمتان} few {# مهام} many {# مهمةً} other {# مهمة}}، الأحدث أولًا"
+      },
+      "apps": {
+        "label": "التطبيقات",
+        "description": "تطبيقات الويب من الوحدات المثبّتة",
+        "allApps": "كل التطبيقات",
+        "about": "حول",
+        "demoAccess": "الوصول التجريبي",
+        "login": "اسم المستخدم",
+        "password": "كلمة المرور",
+        "reveal": "إظهار",
+        "conceal": "إخفاء",
+        "meta": {
+          "module": "الوحدة",
+          "maintainer": "المسؤول عن الصيانة",
+          "author": "المؤلف",
+          "keywords": "الكلمات المفتاحية",
+          "modulePath": "مسار الوحدة"
+        },
+        "appDetails": "تفاصيل التطبيق",
+        "facets": {
+          "category": {
+            "all": "كل الفئات",
+            "noun": "الفئات",
+            "count": "{count, plural, zero {# فئة} one {فئة واحدة} two {فئتان} few {# فئات} many {# فئةً} other {# فئة}}"
+          },
+          "module": {
+            "all": "كل الوحدات",
+            "noun": "الوحدات",
+            "count": "{count, plural, zero {# وحدة} one {وحدة واحدة} two {وحدتان} few {# وحدات} many {# وحدةً} other {# وحدة}}"
+          }
+        },
+        "searchLabel": "البحث في التطبيقات",
+        "searchPlaceholder": "البحث في التطبيقات…",
+        "sidebarView": "عرض الشريط الجانبي",
+        "layouts": {
+          "alphabetical": "A–Z",
+          "modules": "الوحدات"
+        },
+        "noMatches": "لا توجد تطبيقات مطابقة."
+      },
+      "workspaces": {
+        "search": "البحث في مساحات العمل",
+        "noMatches": "لا توجد مساحات عمل مطابقة",
+        "personal": "شخصية",
+        "others": "أخرى",
+        "foldOrganization": "طي {name}",
+        "openOrganization": "توسيع {name}",
+        "workspacesOf": "مساحات عمل {name}"
+      },
+      "files": {
+        "recents": {
+          "title": "الأخيرة",
+          "loadFailed": "تعذّر تحميل الملفات الأخيرة",
+          "empty": "لا توجد ملفات أخيرة",
+          "noMatches": "لا توجد ملفات أخيرة مطابقة",
+          "seeMore": "عرض المزيد",
+          "seeLess": "عرض أقل"
+        },
+        "label": "الملفات",
+        "description": "تخزين ملفات مساحة العمل",
+        "loadDirectoryFailed": "تعذّر تحميل المجلد",
+        "renamePrompt": "إعادة تسمية «{name}» إلى:",
+        "invalidName": "اسم غير صالح",
+        "systemNameReadOnly": "الأسماء التي تبدأ بـ «.» هي ملفات نظام للقراءة فقط.",
+        "nameRules": "لا يمكن أن يكون الاسم فارغًا أو أن يحتوي على فواصل مسار (/ أو \\).",
+        "deleteFolderWarning": "سيُحذف هذا المجلد وكل محتوياته نهائيًا.",
+        "deleteFileWarning": "سيُحذف هذا الملف نهائيًا.",
+        "searchLabel": "البحث في مستكشف الملفات",
+        "searchPlaceholder": "البحث في الملفات…",
+        "explorer": "مستكشف الملفات",
+        "starred": "المميّزة بنجمة",
+        "noStarred": "لا توجد عناصر مميّزة بنجمة بعد",
+        "noMatchingStarred": "لا توجد عناصر مميّزة بنجمة مطابقة",
+        "removeFromStarred": "إزالة من المميّزة بنجمة",
+        "noViewOpen": "لا تتوفر هنا أي طريقة لعرض الملفات.",
+        "itemOptions": "خيارات العنصر",
+        "moreOptions": "مزيد من الخيارات",
+        "noMatchingItems": "لا توجد عناصر مطابقة",
+        "noItems": "لا توجد عناصر"
+      },
+      "dock": {
+        "label": "Dock",
+        "moreNeedsLooking": "المزيد، وهناك ما يستدعي الانتباه",
+        "moreDescription": "الأقسام التي لا تتسع في Dock",
+        "moreSections": "مزيد من الأقسام",
+        "resize": "السحب لتغيير حجم Dock"
+      },
+      "activity": {
+        "loadFailed": "تعذّر تحميل النشاط ({status})"
+      },
+      "maps": {
+        "description": "طبقات البيانات على الخريطة",
+        "activeLayers": "الطبقات النشطة",
+        "onCount": "⁦{on}/{total}⁩ معروضة",
+        "noMatch": "لا توجد طبقات تطابق عوامل التصفية هذه.",
+        "dataPoints": "{count, plural, zero {# نقطة بيانات} one {نقطة بيانات واحدة} two {نقطتا بيانات} few {# نقاط بيانات} many {# نقطة بيانات} other {# نقطة بيانات}}",
+        "layerSwitch": {
+          "on": "على الخريطة — يمكنك النقر لإزالة {label}",
+          "off": "ليست على الخريطة — يمكنك النقر لإضافة {label}",
+          "label": "عرض {label} على الخريطة"
+        },
+        "feed": {
+          "hideLayers": "{title}: إخفاء طبقاته",
+          "showLayers": "{title}: إظهار طبقاته",
+          "layersOn": "{title}: المعروض {on} من أصل {count, plural, zero {# طبقة} one {طبقة واحدة} two {طبقتين} few {# طبقات} many {# طبقةً} other {# طبقة}}",
+          "allLayers": "كل طبقات {title}"
+        },
+        "filter": {
+          "feedCount": "{count, plural, zero {# موجز} one {موجز واحد} two {موجزان} few {# موجزات} many {# موجزًا} other {# موجز}}",
+          "feedDetail": "{group} · {count, plural, zero {# طبقة} one {طبقة واحدة} two {طبقتان} few {# طبقات} many {# طبقةً} other {# طبقة}}",
+          "groups": {
+            "noun": "المجموعات",
+            "all": "كل المجموعات",
+            "selected": "{count, plural, zero {# مجموعة محددة} one {مجموعة واحدة محددة} two {مجموعتان محددتان} few {# مجموعات محددة} many {# مجموعةً محددة} other {# مجموعة محددة}}"
+          },
+          "feeds": {
+            "noun": "الموجزات",
+            "all": "كل الموجزات",
+            "selected": "{count, plural, zero {# موجز محدد} one {موجز واحد محدد} two {موجزان محددان} few {# موجزات محددة} many {# موجزًا محددًا} other {# موجز محدد}}"
+          }
+        },
+        "groups": {
+          "public": "عامة",
+          "environment": "البيئة",
+          "sigint": "SIGINT",
+          "situation": "الوضع",
+          "organizationsFacilities": "مرافق المؤسسات",
+          "custom": "مخصصة"
+        },
+        "kindDescription": {
+          "stored": "طبقة مخزّنة",
+          "feed": "طبقة موجز",
+          "workspace": "طبقة مساحة العمل (SPARQL)",
+          "imported": "GeoJSON مستورد (هذا المتصفح)"
+        },
+        "errors": {
+          "loadLayers": "تعذّر تحميل طبقات الخريطة",
+          "loadGraphLayers": "تعذّر تحميل طبقات الخريطة من الرسم البياني"
+        },
+        "layers": {
+          "earthquakes": {
+            "title": "الزلازل",
+            "description": "موجز GeoJSON من USGS (‏M≥2.5، آخر يوم). طبقة عامة مجانية."
+          },
+          "wildfires": {
+            "title": "حرائق الغابات",
+            "description": "حرائق الغابات النشطة المُسمّاة من EONET (7 أيام). WMS اختياري من FIRMS VIIRS لآخر 24 ساعة عند تعيين FIRMS_MAP_KEY."
+          },
+          "temperature": {
+            "title": "درجة الحرارة",
+            "description": "عينات من درجة حرارة الهواء الحالية على ارتفاع 2 م في المدن عبر Open-Meteo (مجانًا، دون مفتاح API)."
+          },
+          "gdacs": {
+            "title": "GDACS",
+            "description": "أحداث متعددة المخاطر من GDACS التابع للأمم المتحدة (زلازل، عواصف، فيضانات، براكين، جفاف، حرائق غابات)."
+          },
+          "eonet-all": {
+            "title": "أحداث EONET",
+            "description": "الأحداث الطبيعية الجارية من EONET التابع لـ NASA (كل الفئات، آخر 30 يومًا). تبقى حرائق الغابات طبقة مستقلة."
+          },
+          "openaq": {
+            "title": "جودة الهواء",
+            "description": "OpenAQ عند تعيين OPENAQ_API_KEY؛ وإلا فعينات PM2.5 للمدن من Open-Meteo."
+          },
+          "nws-alerts": {
+            "title": "تنبيهات NWS",
+            "description": "تنبيهات الطقس النشطة من NWS الأمريكية (دبابيس عند المركز). تمر عبر وكيل مع User-Agent خاص بـ Maps."
+          },
+          "tropical-storms": {
+            "title": "العواصف المدارية",
+            "description": "الأعاصير المدارية النشطة من NHC (متوافقة مع GeoJSON الخاص بـ CurrentStorms)."
+          },
+          "volcanoes": {
+            "title": "البراكين",
+            "description": "أحداث البراكين الجارية من EONET التابع لـ NASA (آخر 90 يومًا)."
+          },
+          "flights": {
+            "title": "الرحلات الجوية",
+            "description": "الطائرات مباشرةً: استعلام عن منطقة العرض عبر adsb.lol، وعينة عالمية عبر airplanes.live."
+          },
+          "conflict": {
+            "title": "مواقع النزاعات",
+            "description": "دبابيس ثابتة ومنتقاة لمواقع النزاعات من OSINT (قائمة خاصة بـ Maps ضمن maps/lib)."
+          },
+          "gulf-strikes": {
+            "title": "ضربات الخليج",
+            "description": "عناوين مباشرة عن الضربات في الخليج / إيران / إسرائيل من RSS، مع ترميز جغرافي لمواقع المسرح عبر /api/maps/gulf-strikes."
+          },
+          "news": {
+            "title": "الأخبار",
+            "description": "عناوين RSS عالمية (BBC / Al Jazeera / Reuters) مُسقَطة على رموز جغرافية تقريبية للمناطق."
+          },
+          "ais": {
+            "title": "سفن AIS",
+            "description": "السفن مباشرةً عبر AISStream عند تعيين AISSTREAM_API_KEY على nexus-web. دون مفتاح تبقى الطبقة فارغة وتُشير إلى ذلك."
+          },
+          "iss": {
+            "title": "ISS",
+            "description": "الموقع الحالي لمحطة الفضاء الدولية (open-notify). بديل خفيف لـ CelesTrak."
+          }
+        }
+      },
+      "vectors": {
+        "noModel": "بلا نموذج",
+        "allModels": "كل النماذج",
+        "allDimensions": "كل الأبعاد",
+        "loading": "جارٍ تحميل المجموعات…",
+        "empty": "لا توجد مجموعات بعد",
+        "noMatch": "لا توجد مجموعة مطابقة",
+        "allCollections": "كل المجموعات",
+        "modelsNoun": "النماذج",
+        "dimensionsNoun": "الأبعاد",
+        "searchLabel": "البحث في المجموعات",
+        "searchPlaceholder": "البحث في المجموعات…",
+        "loadFailed": "تعذّر تحميل المجموعات"
+      },
+      "datasets": {
+        "allNamespaces": "كل مساحات الأسماء",
+        "namespacesSelected": "{count, plural, zero {# مساحة أسماء محددة} one {مساحة أسماء واحدة محددة} two {مساحتا أسماء محددتان} few {# مساحات أسماء محددة} many {# مساحة أسماء محددة} other {# مساحة أسماء محددة}}",
+        "loading": "جارٍ تحميل الجداول…",
+        "empty": "لا توجد مجموعات بيانات بعد",
+        "noMatch": "لا يوجد جدول مطابق",
+        "fold": "طي {namespace}",
+        "unfold": "توسيع {namespace}",
+        "all": "كل مجموعات البيانات",
+        "tables": "{count, plural, zero {# جدول} one {جدول واحد} two {جدولان} few {# جداول} many {# جدولًا} other {# جدول}}",
+        "namespacesNoun": "مساحات الأسماء",
+        "search": "البحث في الجداول",
+        "searchPlaceholder": "البحث في الجداول…",
+        "description": "جداول SQL تنشرها الوحدات"
+      }
+    },
+    "nav": {
+      "items": {
+        "chat": {
+          "label": "الدردشة",
+          "description": "المحادثات مع Abi وفريقك"
+        },
+        "apps": {
+          "label": "التطبيقات",
+          "description": "التطبيقات المثبّتة والمتاحة"
+        },
+        "files": {
+          "label": "الملفات",
+          "description": "تصفّح ملفات مساحة العمل وإدارتها"
+        },
+        "home": {
+          "label": "الرئيسية",
+          "description": "نظرة عامة على مساحة العمل واختصاراتها"
+        },
+        "search": {
+          "label": "البحث",
+          "description": "البحث عن الأشخاص والمؤسسات وغير ذلك"
+        },
+        "documents": {
+          "label": "المستندات",
+          "description": "إنشاء مستندات منسّقة وتحريرها"
+        },
+        "slides": {
+          "label": "العروض التقديمية",
+          "description": "إنشاء العروض التقديمية وتحريرها"
+        },
+        "sheets": {
+          "label": "جداول البيانات",
+          "description": "جداول بيانات بمصدر HTML وتصدير XLSX"
+        },
+        "maps": {
+          "label": "الخرائط",
+          "description": "خرائط جغرافية وخرائط للحضور على الشبكة"
+        },
+        "tasks": {
+          "label": "المهام",
+          "description": "مهام المشروع في دورات أسبوعية"
+        },
+        "orchestrations": {
+          "label": "الأتمتة",
+          "description": "الوظائف ومهام سير العمل: الجداول الزمنية وعمليات التشغيل والإخفاقات"
+        },
+        "marketplace": {
+          "label": "السوق",
+          "description": "اكتشاف تطبيقات جديدة وتثبيتها"
+        },
+        "ontology": {
+          "label": "الأنطولوجيا",
+          "description": "استكشاف أصناف الأنطولوجيا وعلاقاتها"
+        },
+        "graph": {
+          "label": "الرسم البياني المعرفي",
+          "description": "تصفّح الرسم البياني المعرفي"
+        },
+        "datasets": {
+          "label": "مجموعات البيانات",
+          "description": "إدارة مجموعات البيانات المنظَّمة"
+        },
+        "vectors": {
+          "label": "قواعد بيانات المتجهات",
+          "description": "مجموعات المتجهات: فحص التضمينات والبحث فيها"
+        },
+        "code": {
+          "label": "الكود",
+          "description": "محرر الكود والمستودعات"
+        },
+        "settings": {
+          "label": "الإعدادات",
+          "description": "إعدادات الحساب ومساحة العمل والمؤسسة والمنصة"
+        },
+        "verticals": {
+          "label": "القطاعات"
+        }
+      }
+    },
+    "desktopOnly": {
+      "use": "يُرجى فتح Nexus على شاشة أكبر لاستخدام {target}",
+      "edit": "يُرجى فتح Nexus على شاشة أكبر لتحرير {target}",
+      "copyLink": "نسخ الرابط",
+      "linkCopied": "تم نسخ الرابط",
+      "copyFailed": "تعذّر نسخ الرابط"
+    },
+    "mobile": {
+      "primaryNav": "التنقل الرئيسي",
+      "newChat": "دردشة جديدة",
+      "backToChats": "العودة إلى الدردشات"
+    },
+    "loading": {
+      "platformRetrying": "المنصة قيد التشغيل… جارٍ إعادة المحاولة",
+      "workspaces": "جارٍ تحميل مساحات العمل…"
+    },
+    "layout": {
+      "asyncErrorTitle": "تم التقاط خطأ غير متزامن",
+      "crashTitle": "تقرير تعطّل NEXUS",
+      "clearCacheAndSignIn": "مسح ذاكرة التخزين المؤقت وتسجيل الدخول",
+      "backToFiles": "العودة إلى الملفات",
+      "backToMaps": "العودة إلى الخرائط",
+      "backToOffice": "{kind, select, documents {العودة إلى المستندات} slides {العودة إلى العروض التقديمية} sheets {العودة إلى جداول البيانات} other {رجوع}}",
+      "backToOrchestrations": "العودة إلى الأتمتة",
+      "abiPane": "Abi"
+    },
+    "apiStatus": {
+      "labelConnected": "API: متصلة",
+      "labelUnreachable": "API: يتعذّر الوصول إليها؛ يمكنك النقر لفتحها في علامة تبويب جديدة",
+      "labelChecking": "API: جارٍ التحقق…",
+      "short": "API",
+      "shortOffline": "API غير متصلة",
+      "shortChecking": "API…",
+      "inFlightCount": "قيد التنفيذ: {count, number}",
+      "detailsLabel": "تفاصيل حالة API",
+      "title": "حالة API",
+      "stateConnected": "متصلة",
+      "stateUnreachable": "يتعذّر الوصول إليها",
+      "stateChecking": "جارٍ التحقق",
+      "inFlight": "قيد التنفيذ",
+      "shown": "(المعروض: {count, number})",
+      "requests": "الطلبات في هذه الجلسة",
+      "done": "(المكتمل: {count, number})",
+      "sessionUptime": "مدة تشغيل الجلسة",
+      "lastHealthCheck": "آخر فحص للحالة",
+      "never": "أبدًا",
+      "justNow": "الآن",
+      "offlineHint": "يمكنك النقر على المؤشر لفتح عنوان URL الخاص بـ API في علامة تبويب جديدة.",
+      "uptime": {
+        "hoursMinutes": "{hours} س {minutes} د",
+        "minutesSeconds": "{minutes} د {seconds} ث",
+        "seconds": "{seconds} ث"
+      }
+    },
+    "statusFooter": {
+      "runtime": {
+        "ready": "جاهز",
+        "degraded": "متراجع الأداء",
+        "unavailable": "غير متاح",
+        "starting": "جارٍ البدء",
+        "running": "قيد التشغيل",
+        "idle": "خامل"
+      },
+      "dirty": {
+        "slidesBuffer": "المخزن المؤقت المحلي يختلف عن آخر حفظ",
+        "openFiles": "توجد تغييرات غير محفوظة في الملفات المفتوحة",
+        "forgejoSnapshot": "حُفظ محليًا؛ المعاينة لقطة من Forgejo (‏sidecar غير جاهز)",
+        "sidecar": "حُفظ؛ المعاينة تطابق مساحة عمل Coder",
+        "none": "لا توجد تغييرات محلية غير محفوظة"
+      },
+      "repo": "المستودع",
+      "repoTitle": "Forgejo / مستودع git",
+      "branch": "الفرع",
+      "branchTitle": "فرع git للكود أو العروض التقديمية الحالية",
+      "codeWorkspaceOpen": "فتح مساحة البرمجة في Coder: {url}",
+      "codeWorkspaceTitle": "مساحة البرمجة (بيئة تشغيل Coder / بيئة هندسية)",
+      "codeWorkspace": "مساحة البرمجة",
+      "openInCoder": "الفتح في Coder: {url}",
+      "unsavedChanges": "تغييرات غير محفوظة"
+    },
+    "quickOpen": {
+      "newDocument": "مستند جديد",
+      "newPresentation": "عرض تقديمي جديد",
+      "current": "الحالي",
+      "untitledChat": "محادثة بلا عنوان",
+      "close": "إغلاق الفتح السريع",
+      "openFor": "الفتح السريع لـ {workspace}",
+      "searchIn": "البحث في {workspace}",
+      "noMatches": "لا توجد نتائج مطابقة",
+      "empty": "لا يوجد ما يمكن الانتقال إليه بعد",
+      "groups": {
+        "navigate": "التنقل",
+        "workspace": "مساحات العمل",
+        "app": "التطبيقات",
+        "chat": "المحادثات",
+        "file": "الملفات"
+      }
+    },
+    "workspace": {
+      "themePermissionDenied": "تم رفض الإذن",
+      "themeAdminsOnly": "لا يمكن تغيير إعدادات السمة إلا لمسؤولي مساحة العمل.",
+      "themeSaveFailed": "تعذّر حفظ تغييرات السمة",
+      "pleaseTryAgain": "يُرجى المحاولة مرة أخرى.",
+      "noWorkspaceSelected": "لم تُحدَّد أي مساحة عمل"
+    },
+    "accountNav": {
+      "profile": "الملف الشخصي",
+      "appearance": "المظهر",
+      "apiKeys": "مفاتيح API",
+      "usage": "الاستخدام",
+      "backToSettings": "العودة إلى الإعدادات"
+    },
+    "accountMenu": {
+      "trigger": "قائمة الحساب",
+      "triggerNamed": "{name}، قائمة الحساب",
+      "findWorkspace": "البحث عن مساحة عمل",
+      "logOut": "تسجيل الخروج"
+    },
+    "activityPane": {
+      "close": "إغلاق النشاط",
+      "scope": "نطاق النشاط",
+      "thisPage": "هذه الصفحة",
+      "loadFailed": "تعذّر تحميل النشاط",
+      "emptyTitle": "لا توجد تغييرات بعد",
+      "emptyPage": "تظهر هنا التغييرات التي تطرأ على ما تعرضه هذه الصفحة.",
+      "emptyWorkspace": "تظهر هنا التغييرات التي تُجرى في مساحة العمل هذه.",
+      "recentChanges": "التغييرات الأخيرة",
+      "someone": "شخص ما",
+      "row": "<strong>{actor}</strong> {action, select, created {أنشأ} updated {غيّر} deleted {حذف} run {شغّل} paused {أوقف مؤقتًا} resumed {استأنف} other {{action}}} {type, select, graph {رسمًا بيانيًا} ontology {الأنطولوجيا} dataset {جدولًا} slides {عرضًا تقديميًا} documents {مستندًا} sheets {مصنّفًا} task {مهمة} file {ملفًا} app {تطبيقًا} orchestration {عملية أتمتة} other {{type}}} <resource>{label}</resource>"
+    },
+    "aiPane": {
+      "resize": "السحب لتغيير حجم لوحة الدردشة",
+      "openChats": "الدردشات المفتوحة",
+      "newChat": "دردشة جديدة",
+      "untitled": "دردشة",
+      "close": "إغلاق لوحة الدردشة",
+      "closeTab": "إغلاق علامة التبويب",
+      "closeNamed": "إغلاق {title}",
+      "history": "سجل الدردشة",
+      "moreActions": "مزيد من إجراءات الدردشة",
+      "recent": "الأخيرة",
+      "noHistory": "لا يوجد سجل دردشة بعد",
+      "actions": "إجراءات الدردشة",
+      "exportTranscript": "تصدير النص الكامل",
+      "exportText": "تصدير كنص"
+    },
+    "chatLauncher": {
+      "title": "الدردشة مع Abi (⌘K)",
+      "open": "فتح لوحة الدردشة مع Abi"
+    },
+    "contextPanel": {
+      "title": "السياق",
+      "activeContext": "السياق النشط",
+      "noFiles": "لا توجد ملفات مرفقة",
+      "relatedEntities": "الكيانات المرتبطة",
+      "noEntities": "لا توجد كيانات مرتبطة",
+      "recentActivity": "النشاط الأخير",
+      "noActivity": "لا يوجد نشاط حديث"
+    },
+    "drawer": {
+      "closeNamed": "إغلاق {name}"
+    },
+    "topnav": {
+      "showDock": "إظهار شريط الإرساء",
+      "closePanel": "إغلاق اللوحة",
+      "openPanel": "فتح اللوحة",
+      "toggleActivity": "إظهار لوحة النشاط أو إخفاؤها",
+      "toggleChatShortcut": "إظهار لوحة الدردشة مع Abi أو إخفاؤها (⌘K)",
+      "toggleChat": "إظهار لوحة الدردشة مع Abi أو إخفاؤها"
+    },
+    "settingsNav": {
+      "groups": {
+        "general": "عام",
+        "access": "الوصول",
+        "features": "الميزات"
+      },
+      "items": {
+        "general": "عام",
+        "users": "المستخدمون",
+        "groups": "المجموعات",
+        "analytics": "التحليلات",
+        "policies": "السياسات",
+        "features": "الميزات",
+        "coreServices": "الخدمات الأساسية",
+        "modules": "الوحدات",
+        "agents": "الوكلاء",
+        "apps": "التطبيقات",
+        "datasets": "مجموعات البيانات",
+        "orchestrations": "الأتمتة",
+        "files": "الملفات",
+        "graphs": "الرسوم البيانية",
+        "maps": "الخرائط",
+        "models": "النماذج",
+        "ontologies": "الأنطولوجيات",
+        "search": "البحث",
+        "skills": "المهارات",
+        "vectors": "المتجهات"
+      }
+    },
+    "orgPortal": {
+      "notFound": "المؤسسة غير موجودة",
+      "loadFailed": "تعذّر تحميل مساحات العمل",
+      "backToLogin": "العودة إلى تسجيل الدخول",
+      "loading": "جارٍ تحميل مساحات العمل..."
+    },
+    "noWorkspace": {
+      "checking": "جارٍ التحقق من الوصول إلى مساحة العمل...",
+      "title": "لا توجد مساحة عمل بعد",
+      "description": "تم تسجيل الدخول{email, select, other { باسم {email}} none {}}، لكن الحساب ليس عضوًا في أي مساحة عمل. يمكنك أن تطلب من أحد مسؤولي المؤسسة دعوتك، أو إنشاء مساحة عمل أدناه.",
+      "nameLabel": "اسم مساحة العمل",
+      "namePlaceholder": "مساحة العمل الخاصة بي",
+      "slug": "المعرّف المختصر: {slug}",
+      "create": "إنشاء مساحة عمل",
+      "nameRequired": "يُرجى إدخال اسم مساحة العمل",
+      "createFailed": "تعذّر إنشاء مساحة العمل"
+    },
+    "files": {
+      "noViewOpen": "يُرجى فتح عرض أولًا (ملفاتي، ملفات مساحة العمل…)",
+      "noWorkspace": "لم يتم تحديد مساحة عمل",
+      "fetchFailed": "تعذّر جلب الملفات",
+      "fetchLabFailed": "تعذّر جلب ملفات المختبر",
+      "fetchFolderFailed": "تعذّر جلب محتويات المجلد",
+      "createFileFailed": "تعذّر إنشاء الملف",
+      "createFolderFailed": "تعذّر إنشاء المجلد",
+      "deleteFailed": "تعذّر حذف الملف",
+      "renameFailed": "تعذّرت إعادة تسمية الملف",
+      "uploadFailed": "تعذّر رفع الملف",
+      "readFailed": "تعذّرت قراءة الملف",
+      "saveFailed": "تعذّر حفظ الملف"
+    },
+    "graphExport": {
+      "ready": "التصدير جاهز",
+      "readyIndividuals": "{graph} ({format}) — {count, plural, zero {# فرد} one {فرد واحد} two {فردان} few {# أفراد} many {# فردًا} other {# فرد}} جاهزة للتنزيل",
+      "readyDetail": "{graph} ({format}) — التصدير جاهز للتنزيل",
+      "failed": "فشل التصدير",
+      "failedStatus": "فشل التصدير ({status})",
+      "failedDetail": "{graph}: {reason}"
+    },
+    "presence": {
+      "online": "{count, plural, zero {# شخص متصل} one {شخص واحد متصل} two {شخصان متصلان} few {# أشخاص متصلون} many {# شخصًا متصلًا} other {# شخص متصل}}"
+    },
+    "viewMenu": {
+      "chatLauncher": "الوصول السريع إلى اللوحة الجانبية",
+      "chatLauncherHint": "زر الدردشة في الزاوية السفلية من الصفحة"
+    }
+  },
+  "auth": {
+    "login": {
+      "subtitle": "تسجيل الدخول للمتابعة",
+      "emailPlaceholder": "you@example.com",
+      "emailRequired": "البريد الإلكتروني مطلوب",
+      "emailInvalid": "يُرجى إدخال عنوان بريد إلكتروني صالح",
+      "chooseProvider": "يُرجى اختيار طريقة تسجيل الدخول عبر أحد الموفّرين أدناه.",
+      "noProvider": "لم يتم إعداد أي موفّر هوية. يُرجى الطلب من أحد المسؤولين إعداده.",
+      "redirecting": "جارٍ إعادة التوجيه...",
+      "or": "أو",
+      "continueWith": "المتابعة باستخدام {provider}",
+      "terms": "بتسجيل الدخول، يتم قبول <terms>شروط الخدمة</terms> و<privacy>سياسة الخصوصية</privacy>",
+      "poweredBy": "مدعوم من {product}",
+      "ssoErrors": {
+        "email_in_use": "هذا البريد الإلكتروني مرتبط بحساب آخر. يُرجى الطلب من أحد المسؤولين ربط الحسابين.",
+        "suspended": "هذا الحساب معلّق.",
+        "expired_request": "انتهت صلاحية تسجيل الدخول. يُرجى المحاولة مرة أخرى.",
+        "browser_mismatch": "بدأ تسجيل الدخول في متصفح آخر. يُرجى المحاولة مرة أخرى هنا.",
+        "provider_unavailable": "يتعذّر الوصول إلى موفّر الهوية حاليًا.",
+        "no_provider": "لم يتم إعداد أي موفّر هوية.",
+        "unknown_provider": "موفّر الهوية هذا غير مُعدّ.",
+        "token_rejected": "تعذّر التحقق من تسجيل الدخول لدى موفّر الهوية. يُرجى المحاولة مرة أخرى.",
+        "sign_in_failed": "فشل تسجيل الدخول. يُرجى المحاولة مرة أخرى.",
+        "access_denied": "تم إلغاء تسجيل الدخول."
+      }
+    },
+    "orgLogin": {
+      "notFound": "المؤسسة «{slug}» غير موجودة. يتم عرض صفحة تسجيل الدخول الافتراضية.",
+      "signedInAs": "تم تسجيل الدخول باسم {email}",
+      "noAccess": "لا يملك هذا الحساب حق الوصول إلى {organization}. يُرجى تسجيل الخروج ثم تسجيل الدخول بحساب يملك حق الوصول إلى هذه المؤسسة.",
+      "logOutAndRetry": "تسجيل الخروج والمحاولة مرة أخرى",
+      "welcome": "مرحبًا",
+      "metadata": {
+        "title": "تسجيل الدخول",
+        "description": "تسجيل الدخول إلى الحساب"
+      }
+    }
+  },
+  "account": {
+    "apiKeys": {
+      "title": "مفاتيح API",
+      "subtitle": "إدارة مفاتيح API للوصول البرمجي إلى NEXUS",
+      "createKey": "إنشاء مفتاح",
+      "atLimit": "الحد الأقصى هو {max} من المفاتيح النشطة: يُرجى إبطال أحدها أولًا",
+      "loading": "جارٍ تحميل مفاتيح API…",
+      "empty": "لم يتم إنشاء أي مفاتيح API بعد",
+      "revokedOn": "أُبطل في {date}",
+      "columns": {
+        "lastUsed": "آخر استخدام",
+        "expires": "تاريخ الانتهاء"
+      },
+      "status": {
+        "active": "نشط",
+        "revoked": "مُبطل",
+        "expired": "منتهي الصلاحية"
+      },
+      "accessLabels": {
+        "full": "وصول كامل",
+        "read": "قراءة فقط",
+        "custom": "مخصص"
+      },
+      "create": {
+        "title": "إنشاء مفتاح API جديد",
+        "name": "اسم المفتاح",
+        "namePlaceholder": "اسم المفتاح (مثل Production أو CI/CD)",
+        "expiresAfter": "ينتهي بعد",
+        "expiresIn": "ينتهي خلال {days, select, 365 {سنة واحدة} other {{days} يوم}}",
+        "accessFull": "وصول كامل (بصلاحياتك نفسها)",
+        "accessRead": "قراءة فقط (القراءة والعرض)",
+        "accessCustom": "مخصص (بيانات خاصة بك)",
+        "scopeHint": "البيانات التي يقتصر عليها المفتاح: مصفوفة JSON من <code>{shape}</code>. لا يمكن للمفتاح أبدًا تجاوز صلاحياتك."
+      },
+      "secret": {
+        "region": "مفتاح API جديد",
+        "title": "نسخ المفتاح الجديد: «{name}»",
+        "warning": "هذه هي المرة الوحيدة التي يُعرض فيها المفتاح. لا يتم تخزينه: في حال فقدانه، يُرجى إبطاله وإنشاء مفتاح آخر.",
+        "copy": "نسخ المفتاح",
+        "bearer": "استخدامه كرمز Bearer:",
+        "exchange": "أو استبداله برمز وصول قصير الأجل:",
+        "done": "تم النسخ"
+      },
+      "revoke": {
+        "confirm": "إبطال هذا المفتاح؟",
+        "revoking": "جارٍ الإبطال…",
+        "keep": "الاحتفاظ",
+        "label": "إبطال المفتاح {name}"
+      },
+      "usage": {
+        "title": "استخدام مفاتيح API",
+        "description": "يُرسل المفتاح كرمز Bearer على أي مسار API باستثناء الحساب والمفاتيح نفسها، أو يُستبدل برمز قصير الأجل عبر <code>{path}</code>. تنتهي صلاحية المفتاح (بعد سنة على الأكثر)، ويمكن إبطاله في أي وقت، ولا يتجاوز أبدًا صلاحياتك."
+      },
+      "errors": {
+        "tooMany": "يوجد بالفعل {max} من المفاتيح النشطة: يُرجى إبطال أحدها أولًا.",
+        "unavailable": "مفاتيح API غير متاحة على هذا الخادم.",
+        "load": "تعذّر تحميل مفاتيح API.",
+        "create": "تعذّر إنشاء مفتاح API.",
+        "revoke": "تعذّر إبطال مفتاح API."
+      },
+      "scope": {
+        "invalidJson": "البيانات ليست JSON صالحًا.",
+        "empty": "يُرجى تقديم مصفوفة JSON تحتوي على بيان واحد على الأقل.",
+        "notObject": "يجب أن يكون البيان {number} كائنًا.",
+        "effect": "البيان {number}: يجب أن تكون قيمة effect هي \"Allow\" (النطاق يضيّق فقط).",
+        "list": "البيان {number}: يجب أن يكون {field} قائمة من السلاسل النصية غير الفارغة."
+      }
+    },
+    "profile": {
+      "subtitle": "إدارة المعلومات الشخصية",
+      "save": "حفظ التغييرات",
+      "unknownError": "خطأ غير معروف",
+      "saveFailed": "تعذّر حفظ الملف الشخصي",
+      "draft": {
+        "conflicts": "تم تغييرها في مكان آخر منذ بدء التعديل: {fields}. يؤدي الحفظ إلى الاحتفاظ بنسختك."
+      },
+      "fields": {
+        "name": "الاسم الكامل",
+        "organization": "المؤسسة",
+        "job_title": "المسمى الوظيفي",
+        "bio": "نبذة شخصية",
+        "linkedin_url": "الملف الشخصي على LinkedIn",
+        "github_handle": "اسم المستخدم على GitHub"
+      },
+      "placeholders": {
+        "organization": "المؤسسة",
+        "jobTitle": "المسمى الوظيفي",
+        "linkedin": "https://www.linkedin.com/in/your-name",
+        "github": "your-github-username",
+        "bio": "نبذة تعريفية..."
+      },
+      "emailHint": "يدير موفّر الهوية عنوان البريد الإلكتروني، لذا لا يمكن تغييره هنا.",
+      "bioCount": "⁦{count} / {max}⁩",
+      "avatar": {
+        "upload": "رفع الصورة الرمزية",
+        "hint": "يُرجى النقر على أيقونة الكاميرا لرفع صورة رمزية (2 ميغابايت كحد أقصى)",
+        "remove": "إزالة الصورة",
+        "notImage": "ليست صورة",
+        "notImageDetail": "يُرجى رفع ملف PNG أو JPG أو GIF أو WEBP.",
+        "tooLarge": "الصورة كبيرة جدًا",
+        "tooLargeDetail": "يجب أن يكون حجم الملف أقل من 2 ميغابايت.",
+        "uploadFailed": "فشل الرفع",
+        "uploadError": "تعذّر رفع الصورة الرمزية",
+        "removeFailed": "فشلت الإزالة",
+        "removeError": "تعذّرت إزالة الصورة الرمزية"
+      },
+      "deletionNote": "يحذف مسؤول المنصة الحسابات من الإعدادات › المستخدمون. يُرجى الطلب منه حذف هذا الحساب."
+    },
+    "appearance": {
+      "title": "المظهر",
+      "subtitle": "تخصيص مظهر NEXUS على هذا الجهاز",
+      "theme": {
+        "title": "السمة",
+        "description": "اختيار نظام الألوان المفضّل",
+        "hint": "تُطبَّق تغييرات السمة فورًا وتُحفظ في الحساب.",
+        "light": {
+          "label": "فاتح",
+          "description": "سمة ساطعة للأماكن جيدة الإضاءة"
+        },
+        "dark": {
+          "label": "داكن",
+          "description": "سمة داكنة تخفّف إجهاد العين"
+        }
+      },
+      "language": {
+        "title": "اللغة",
+        "description": "لغتك الخاصة. عند عدم تعيينها، تُتّبع لغة مساحة العمل ثم لغة المؤسسة.",
+        "hint": "يؤدي اختيار لغة إلى إعادة تحميل الصفحة بها. يُحفظ الاختيار في الحساب.",
+        "pseudo": "لغة زائفة (للتطوير)",
+        "pseudoRtl": "لغة زائفة معكوسة، من اليمين إلى اليسار (للتطوير)",
+        "saveFailed": "تعذّر حفظ اللغة في الحساب",
+        "notSet": "غير معيّنة"
+      }
+    },
+    "usage": {
+      "title": "الاستخدام",
+      "subtitle": "نشاطك عبر المؤسسات ومساحات العمل.",
+      "periods": {
+        "this_week": "هذا الأسبوع",
+        "this_month": "هذا الشهر",
+        "this_year": "هذا العام"
+      },
+      "loadFailed": "تعذّر تحميل الاستخدام.",
+      "loading": "جارٍ تحميل الاستخدام…",
+      "pageViews": "مشاهدات الصفحات",
+      "topPage": "الصفحة الأكثر زيارة",
+      "overview": "نظرة عامة",
+      "overviewSubtitle": "{count, plural, zero {# حدث} one {حدث واحد} two {حدثان} few {# أحداث} many {# حدثًا} other {# حدث}} في الأيام المميّزة · آخر عام من النشاط{hasNote, select, true { · {note}} other {}}",
+      "historyNote": "النشاط مسجّل منذ {date}",
+      "noActivityYet": "لا يوجد نشاط بعد",
+      "feed": "الموجز",
+      "feedSubtitle": "أحداثك في هذه الفترة، الأحدث أولًا",
+      "noActivity": "لا يوجد نشاط في هذه الفترة",
+      "dayTooltip": "{count, plural, zero {# حدث} one {حدث واحد} two {حدثان} few {# أحداث} many {# حدثًا} other {# حدث}} في {date}",
+      "calendar": {
+        "label": "النشاط اليومي خلال العام الماضي",
+        "intensity": "كثافة النشاط",
+        "less": "أقل"
+      }
+    }
+  },
+  "chat": {
+    "interface": {
+      "slash": {
+        "skills": {},
+        "createSkill": {}
+      },
+      "skillListing": {},
+      "pdf": {},
+      "ingestion": {},
+      "upload": {},
+      "voice": {},
+      "paneRefused": {},
+      "activity": {},
+      "steps": {},
+      "composer": {
+        "placeholder": {}
+      },
+      "readAloud": {},
+      "feedback": {
+        "types": {}
+      }
+    },
+    "emptyState": {
+      "slides": {},
+      "documents": {}
+    },
+    "contextUsage": {
+      "buckets": {}
+    },
+    "composerDisclaimer": {},
+    "exportMenu": {},
+    "transcript": {
+      "md": {},
+      "txt": {}
+    },
+    "providerError": {},
+    "typing": {},
+    "versionInfo": {},
+    "composerBlocks": {},
+    "section": {},
+    "list": {},
+    "menu": {},
+    "agentSelector": {},
+    "agents": {},
+    "secrets": {}
+  },
+  "home": {
+    "menu": {},
+    "widgets": {
+      "kinds": {
+        "clock": {},
+        "note": {},
+        "links": {},
+        "conversations": {},
+        "starred": {},
+        "apps": {}
+      },
+      "sizes": {}
+    },
+    "background": {}
+  },
+  "search": {
+    "scopes": {
+      "chat": {},
+      "apps": {},
+      "slides": {},
+      "documents": {},
+      "sheets": {},
+      "files": {},
+      "datasets": {},
+      "vectors": {},
+      "ontology": {},
+      "graph": {},
+      "maps": {},
+      "agents": {},
+      "web": {}
+    },
+    "menu": {},
+    "sparql": {},
+    "page": {},
+    "topic": {},
+    "period": {},
+    "topicOntology": {},
+    "scopeViews": {},
+    "web": {},
+    "sources": {},
+    "api": {}
+  },
+  "files": {
+    "imageSquare": {
+      "tabs": {}
+    },
+    "views": {},
+    "drives": {},
+    "viewPicker": {},
+    "viewsRoot": {},
+    "toolbar": {},
+    "addSheet": {},
+    "menu": {
+      "spacingOptions": {}
+    },
+    "preview": {},
+    "folderStats": {},
+    "folderDetails": {},
+    "download": {},
+    "archiveJob": {},
+    "prepareArchive": {
+      "actions": {}
+    },
+    "myDownloads": {},
+    "browse": {}
+  },
+  "documents": {
+    "office": {
+      "kinds": {
+        "documents": {},
+        "sheets": {},
+        "slides": {}
+      },
+      "read": {},
+      "statusBar": {},
+      "preview": {},
+      "create": {},
+      "menu": {},
+      "gallery": {},
+      "templates": {},
+      "database": {
+        "properties": {},
+        "status": {},
+        "views": {}
+      },
+      "export": {},
+      "page": {},
+      "myFiles": {}
+    },
+    "templates": {},
+    "menu": {},
+    "paragraphStyles": {},
+    "layouts": {},
+    "outline": {},
+    "preview": {},
+    "page": {},
+    "index": {}
+  },
+  "sheets": {
+    "templates": {},
+    "menu": {},
+    "tabStrip": {},
+    "preview": {},
+    "grid": {},
+    "page": {},
+    "index": {}
+  },
+  "slides": {
+    "templates": {},
+    "menu": {
+      "layouts": {}
+    },
+    "filmstrip": {},
+    "preview": {},
+    "page": {},
+    "index": {}
+  },
+  "tasks": {
+    "scopes": {},
+    "errors": {},
+    "viewTypes": {},
+    "properties": {},
+    "page": {
+      "filterChip": {
+        "clear": {}
+      },
+      "empty": {},
+      "calendar": {}
+    },
+    "drawer": {},
+    "create": {},
+    "iterationBar": {
+      "descriptions": {}
+    },
+    "menu": {},
+    "tabs": {},
+    "githubIssue": {},
+    "markdown": {},
+    "settings": {
+      "colors": {
+        "names": {}
+      },
+      "iterations": {},
+      "stages": {},
+      "newTasks": {},
+      "priorities": {},
+      "labels": {},
+      "feed": {
+        "groups": {},
+        "kinds": {}
+      }
+    },
+    "events": {
+      "summary": {}
+    }
+  },
+  "apps": {
+    "properties": {},
+    "sources": {},
+    "viewTypes": {},
+    "facets": {},
+    "errors": {},
+    "page": {},
+    "menu": {},
+    "newApp": {},
+    "embed": {
+      "editMenu": {}
+    },
+    "empty": {},
+    "projects": {},
+    "editor": {
+      "actions": {},
+      "status": {},
+      "newFile": {},
+      "discard": {},
+      "submit": {},
+      "files": {},
+      "preview": {
+        "devices": {}
+      }
+    }
+  },
+  "marketplace": {
+    "page": {},
+    "types": {},
+    "status": {},
+    "categories": {},
+    "pricing": {
+      "tags": {},
+      "cta": {}
+    },
+    "tco": {
+      "columns": {},
+      "covers": {}
+    },
+    "artifacts": {
+      "docs": {},
+      "slides": {},
+      "sheets": {},
+      "board": {},
+      "calendar": {},
+      "ontologies-community": {},
+      "workflows-templates": {},
+      "pipelines-blueprints": {}
+    },
+    "idCard": {}
+  },
+  "orchestrations": {},
+  "verticals": {
+    "items": {
+      "data-pipeline": {},
+      "ontology-editor": {}
+    },
+    "agent": {}
+  },
+  "help": {
+    "notAvailable": {}
+  },
+  "graph": {
+    "explore": {
+      "composer": {},
+      "breadcrumb": {},
+      "saveViewDialog": {},
+      "searchBar": {},
+      "instanceDrawer": {},
+      "resultsTable": {},
+      "builderPanel": {
+        "collapse": {}
+      },
+      "useExplore": {},
+      "workbench": {},
+      "page": {
+        "previewTypes": {},
+        "steps": {},
+        "columns": {},
+        "counts": {},
+        "drawModes": {},
+        "relationColumns": {},
+        "importPane": {
+          "rows": {}
+        }
+      }
+    },
+    "exploration": {
+      "modes": {
+        "explore": {},
+        "clusters": {},
+        "paths": {},
+        "timeline": {}
+      },
+      "layouts": {
+        "force": {},
+        "radial": {},
+        "zones": {}
+      }
+    },
+    "explorerPage": {
+      "tabs": {},
+      "counts": {}
+    },
+    "explorerStore": {},
+    "exploreMode": {
+      "loading": {},
+      "errors": {}
+    },
+    "facetHead": {},
+    "flowCanvas": {},
+    "logo": {},
+    "recount": {},
+    "export": {
+      "formats": {}
+    },
+    "import": {},
+    "createGraph": {},
+    "sparqlQueryPreview": {
+      "steps": {}
+    },
+    "checkboxFilter": {},
+    "detailNetwork": {},
+    "instanceNetworkCanvas": {},
+    "graphMenuBar": {
+      "file": {},
+      "view": {}
+    },
+    "graphObjectPage": {},
+    "individualsTable": {
+      "columns": {}
+    },
+    "columnResizeHandle": {},
+    "instanceInspector": {},
+    "visNetwork": {},
+    "relationPickers": {},
+    "individualsBrowser": {},
+    "clustersMode": {
+      "groupings": {},
+      "pending": {}
+    },
+    "individualPage": {},
+    "knowledgeGraphPage": {
+      "tabs": {},
+      "figures": {
+        "graphs": {},
+        "classes": {},
+        "instances": {},
+        "triples": {}
+      },
+      "kpis": {
+        "instances": {},
+        "triples": {},
+        "coverage": {},
+        "breakdown": {
+          "classes": {},
+          "named_individuals": {},
+          "predicates": {},
+          "relations": {},
+          "literal_values": {}
+        }
+      },
+      "instances": {}
+    },
+    "networkBar": {},
+    "networkWorkspace": {
+      "paths": {
+        "shows": {},
+        "needs": {}
+      },
+      "timeline": {
+        "shows": {},
+        "needs": {}
+      }
+    },
+    "graphIndividualsDatabase": {
+      "columns": {},
+      "views": {}
+    },
+    "graphIndividualsNetwork": {},
+    "graphsDatabase": {
+      "columns": {},
+      "access": {},
+      "views": {}
+    },
+    "graphTabsPage": {
+      "fields": {},
+      "views": {},
+      "badges": {
+        "triples": {},
+        "instances": {}
+      }
+    },
+    "graphCompositionDetail": {},
+    "graphKnowledgeComposition": {
+      "sets": {}
+    },
+    "graphKnowledgeUniverse": {},
+    "graphsInstancesTable": {
+      "columns": {}
+    },
+    "graphsKnowledge": {},
+    "instancesTable": {
+      "columns": {}
+    },
+    "createIndividual": {},
+    "nodeTable": {
+      "csv": {
+        "encodings": {}
+      }
+    },
+    "instanceEditor": {}
+  },
+  "ontology": {
+    "dashboard": {
+      "kinds": {}
+    },
+    "spacing": {},
+    "model": {
+      "ontologyColumns": {},
+      "viewTypes": {},
+      "figures": {},
+      "metadataDefinitions": {},
+      "termColumns": {}
+    },
+    "views": {},
+    "menu": {},
+    "overview": {},
+    "owl": {
+      "ontologies": {},
+      "classes": {},
+      "objectProperties": {},
+      "dataProperties": {},
+      "annotationProperties": {},
+      "restrictions": {}
+    },
+    "detail": {
+      "tabs": {}
+    },
+    "page": {
+      "network": {}
+    },
+    "details": {},
+    "metadataCoverage": {},
+    "systemView": {},
+    "termNetwork": {
+      "relations": {},
+      "layouts": {}
+    },
+    "fileNetwork": {},
+    "hierarchyQuality": {
+      "gaps": {}
+    },
+    "processGraph": {
+      "buckets": {
+        "what": {},
+        "who": {},
+        "where": {},
+        "when": {},
+        "howItIs": {},
+        "why": {},
+        "howWeKnow": {}
+      }
+    },
+    "iconLibrary": {},
+    "store": {},
+    "iconPicker": {},
+    "newTermDialog": {},
+    "newOntologyDialog": {},
+    "createdOntologyActions": {},
+    "ontologiesDatabase": {
+      "views": {}
+    },
+    "ontologyTermsDatabase": {
+      "views": {}
+    },
+    "exportPage": {},
+    "importPage": {
+      "status": {},
+      "columns": {}
+    },
+    "create": {}
+  },
+  "maps": {
+    "legend": {},
+    "toolbar": {},
+    "feedCanvas": {},
+    "places": {},
+    "temperature": {},
+    "importedLayer": {},
+    "layerEditor": {},
+    "basemapsSettings": {
+      "columns": {},
+      "category": {},
+      "renderer": {}
+    },
+    "newBasemap": {
+      "templates": {
+        "countries": {},
+        "palette": {},
+        "geojson": {},
+        "tile": {}
+      },
+      "palette": {}
+    },
+    "feedLayer": {},
+    "presence": {
+      "map": {}
+    },
+    "errors": {},
+    "access": {
+      "scope": {},
+      "summary": {}
+    },
+    "conflict": {
+      "sites": {
+        "natanz": {},
+        "fordow": {},
+        "isfahan": {},
+        "arak": {},
+        "bushehr": {},
+        "tehran": {},
+        "irgc-aerospace": {},
+        "tel-aviv": {},
+        "dimona": {},
+        "nevatim": {},
+        "ramat-david": {},
+        "haifa": {},
+        "udeid": {},
+        "dhafra": {},
+        "ali-al-salem": {},
+        "carrier-strike": {},
+        "hormuz": {},
+        "beirut": {},
+        "damascus": {},
+        "baghdad": {}
+      }
+    },
+    "api": {
+      "errors": {},
+      "firms": {},
+      "flights": {},
+      "openaq": {},
+      "regions": {}
+    },
+    "feeds": {
+      "ais": {},
+      "eonetAll": {},
+      "flights": {},
+      "news": {},
+      "nwsAlerts": {},
+      "tropicalStorms": {},
+      "volcanoes": {},
+      "gulfStrikes": {},
+      "openaq": {},
+      "gdacs": {},
+      "iss": {},
+      "earthquakes": {},
+      "graph": {},
+      "layout": {},
+      "wildfires": {}
+    },
+    "accessMode": {
+      "layout": {},
+      "basemap": {}
+    },
+    "allLayers": {},
+    "coverage": {},
+    "basemapControl": {},
+    "groupControl": {
+      "feed": {},
+      "layer": {},
+      "off": {}
+    },
+    "countryFilter": {},
+    "regionFilter": {},
+    "pointSearch": {},
+    "recordMedia": {},
+    "menu": {},
+    "locate": {},
+    "geojsonDebug": {},
+    "library": {},
+    "newLayer": {},
+    "mapView": {},
+    "feedLegends": {}
+  },
+  "datasets": {
+    "format": {},
+    "dashboard": {},
+    "cards": {},
+    "namespaces": {
+      "columns": {},
+      "views": {}
+    },
+    "api": {},
+    "history": {},
+    "stats": {},
+    "lineage": {},
+    "schema": {},
+    "sql": {},
+    "table": {
+      "tabs": {}
+    },
+    "freshness": {},
+    "grid": {},
+    "csv": {},
+    "writes": {},
+    "menu": {},
+    "drop": {},
+    "page": {}
+  },
+  "vectors": {
+    "placement": {},
+    "model": {},
+    "search": {
+      "errors": {},
+      "columns": {},
+      "modes": {}
+    },
+    "newCollection": {
+      "errors": {}
+    },
+    "collections": {
+      "columns": {},
+      "views": {}
+    },
+    "dashboard": {
+      "description": {}
+    },
+    "table": {},
+    "collection": {
+      "tabs": {},
+      "info": {},
+      "errors": {},
+      "model": {}
+    },
+    "page": {}
+  },
+  "code": {
+    "layout": {},
+    "errors": {},
+    "repos": {},
+    "new": {
+      "visibilities": {
+        "private": {},
+        "public": {}
+      }
+    },
+    "repo": {
+      "tabs": {},
+      "clone": {}
+    },
+    "branches": {
+      "setup": {}
+    },
+    "commits": {},
+    "actions": {},
+    "pulls": {
+      "filters": {}
+    },
+    "pr": {
+      "tabs": {},
+      "review": {
+        "events": {}
+      },
+      "mergeBox": {
+        "methods": {}
+      },
+      "state": {},
+      "diff": {}
+    },
+    "workspaces": {
+      "new": {}
+    }
+  },
+  "settings": {
+    "workspace": {
+      "layout": {},
+      "features": {
+        "draft": {},
+        "errors": {},
+        "names": {},
+        "columns": {},
+        "search": {},
+        "choices": {
+          "offer": {
+            "everyone": {},
+            "nobody": {}
+          },
+          "grant": {
+            "everyone": {},
+            "nobody": {}
+          }
+        },
+        "notes": {},
+        "descriptions": {}
+      },
+      "general": {
+        "errors": {},
+        "draft": {},
+        "logo": {},
+        "fields": {},
+        "wallpaper": {},
+        "colors": {},
+        "configuration": {
+          "empty": {},
+          "columns": {},
+          "kinds": {}
+        },
+        "move": {
+          "blockers": {},
+          "sections": {}
+        },
+        "language": {}
+      },
+      "maps": {
+        "access": {},
+        "sources": {},
+        "columns": {},
+        "hints": {},
+        "bulk": {},
+        "errors": {},
+        "notice": {},
+        "deleteLayer": {},
+        "deleteFeed": {},
+        "layer": {},
+        "feeds": {},
+        "feed": {},
+        "layers": {}
+      },
+      "search": {
+        "newTopicPrompt": {},
+        "bulk": {},
+        "notice": {},
+        "errors": {},
+        "columns": {},
+        "types": {},
+        "topic": {
+          "reset": {},
+          "delete": {},
+          "fields": {},
+          "graphs": {},
+          "queries": {},
+          "resultRows": {},
+          "detailFacts": {},
+          "sections": {}
+        },
+        "query": {},
+        "sourcesOffer": {
+          "errors": {},
+          "bulk": {},
+          "notice": {},
+          "columns": {}
+        }
+      },
+      "users": {
+        "roles": {},
+        "remove": {},
+        "errors": {},
+        "columns": {}
+      },
+      "workspaceAccess": {
+        "subtitles": {},
+        "profile": {},
+        "remove": {}
+      },
+      "shared": {
+        "accessLevelChoice": {},
+        "colorChoices": {},
+        "instanceForm": {},
+        "models": {
+          "columns": {}
+        },
+        "moduleItems": {},
+        "moduleItemsPage": {
+          "pages": {
+            "agents": {},
+            "apps": {},
+            "orchestrations": {}
+          }
+        },
+        "moduleLink": {},
+        "policyPicker": {},
+        "workspaceOfferPart": {},
+        "noAccess": {},
+        "roles": {},
+        "yamlEditor": {},
+        "resourceAccess": {
+          "columns": {},
+          "access": {},
+          "graphLevels": {},
+          "kinds": {
+            "ontologies": {},
+            "graphs": {}
+          }
+        },
+        "servers": {
+          "types": {},
+          "status": {}
+        },
+        "dockerServices": {},
+        "platformServices": {
+          "model_registry": {},
+          "secret": {},
+          "object_storage": {},
+          "triple_store": {},
+          "vector_store": {},
+          "bus": {},
+          "kv": {},
+          "email": {},
+          "source_control": {},
+          "coding_environment": {},
+          "document": {},
+          "dataset": {},
+          "activity_log": {},
+          "event": {},
+          "cache": {}
+        },
+        "unnarrowed": {}
+      },
+      "agents": {
+        "empty": {},
+        "deleteConfirm": {},
+        "columns": {},
+        "noModel": {},
+        "detail": {
+          "fields": {},
+          "cards": {},
+          "intent": {},
+          "metadata": {}
+        },
+        "new": {}
+      },
+      "skills": {
+        "scopes": {},
+        "scopeOptions": {},
+        "columns": {},
+        "fields": {},
+        "detail": {},
+        "new": {}
+      },
+      "models": {
+        "detail": {}
+      },
+      "modules": {
+        "columns": {},
+        "offer": {},
+        "group": {},
+        "bulk": {},
+        "errors": {}
+      },
+      "apps": {
+        "empty": {},
+        "columns": {}
+      },
+      "coreServices": {
+        "columns": {},
+        "errors": {}
+      },
+      "orchestrations": {
+        "empty": {},
+        "columns": {},
+        "errors": {}
+      },
+      "datasets": {
+        "search": {},
+        "columns": {},
+        "sources": {},
+        "notes": {},
+        "bulk": {},
+        "errors": {},
+        "nouns": {},
+        "plurals": {}
+      },
+      "vectors": {
+        "empty": {},
+        "columns": {},
+        "notes": {},
+        "search": {},
+        "bulk": {},
+        "errors": {}
+      },
+      "ontologies": {
+        "columns": {},
+        "notes": {},
+        "search": {},
+        "bulk": {},
+        "errors": {}
+      },
+      "files": {
+        "columns": {},
+        "workspaceFiles": {},
+        "descriptions": {},
+        "modes": {},
+        "modeHints": {},
+        "myFiles": {},
+        "errors": {},
+        "draft": {}
+      },
+      "notInWorkspace": {}
+    },
+    "organization": {
+      "general": {
+        "language": {},
+        "identity": {
+          "fields": {},
+          "placeholders": {},
+          "hints": {}
+        },
+        "saveError": {},
+        "draft": {},
+        "slug": {},
+        "timezone": {},
+        "domains": {}
+      },
+      "nav": {
+        "sections": {}
+      },
+      "layout": {},
+      "analytics": {},
+      "access": {
+        "subtitle": {}
+      },
+      "servers": {},
+      "userNew": {},
+      "users": {
+        "remove": {},
+        "pane": {}
+      },
+      "domains": {},
+      "services": {
+        "forbidden": {},
+        "error": {},
+        "column": {}
+      },
+      "list": {},
+      "branding": {
+        "upload": {},
+        "square": {},
+        "emoji": {},
+        "wide": {},
+        "colors": {},
+        "font": {},
+        "background": {},
+        "card": {},
+        "theme": {
+          "options": {
+            "light": {},
+            "dark": {},
+            "system": {}
+          }
+        },
+        "footer": {}
+      },
+      "userProfile": {
+        "saveFailed": {},
+        "fields": {
+          "organization": {},
+          "job_title": {},
+          "service_line": {},
+          "country": {},
+          "interest": {}
+        },
+        "picture": {},
+        "draft": {}
+      },
+      "workspaces": {
+        "columns": {},
+        "export": {},
+        "bulk": {
+          "property": {},
+          "propertyLower": {}
+        },
+        "groupSelect": {},
+        "instances": {
+          "kinds": {},
+          "kindsLower": {}
+        },
+        "ownerSelect": {
+          "noun": {},
+          "select": {}
+        },
+        "featureNames": {}
+      },
+      "workspaceNew": {
+        "logo": {},
+        "colors": {}
+      },
+      "billing": {
+        "plans": {
+          "free": {},
+          "pro": {},
+          "enterprise": {}
+        },
+        "features": {}
+      }
+    },
+    "platform": {
+      "system": {
+        "data": {
+          "browser": {},
+          "explorer": {},
+          "dialogs": {},
+          "shortcuts": {
+            "items": {}
+          },
+          "inspector": {
+            "tabs": {}
+          },
+          "recent": {},
+          "nouns": {
+            "actor": {},
+            "checkpoint": {},
+            "collection": {},
+            "container": {},
+            "document": {},
+            "email": {},
+            "entry": {},
+            "environment": {},
+            "eventType": {},
+            "event": {},
+            "file": {},
+            "folder": {},
+            "graph": {},
+            "group": {},
+            "instance": {},
+            "item": {},
+            "key": {},
+            "message": {},
+            "model": {},
+            "module": {},
+            "namespace": {},
+            "owner": {},
+            "repository": {},
+            "request": {},
+            "secret": {},
+            "stream": {},
+            "table": {},
+            "template": {},
+            "vector": {},
+            "write": {}
+          },
+          "columns": {},
+          "services": {
+            "generic": {},
+            "objectStorage": {},
+            "secret": {},
+            "keyvalue": {
+              "familyNotes": {},
+              "deleteWarnings": {}
+            },
+            "cache": {},
+            "document": {
+              "origins": {},
+              "purposes": {},
+              "validation": {}
+            },
+            "bus": {},
+            "email": {
+              "errors": {}
+            },
+            "activityLog": {},
+            "event": {},
+            "discovery": {},
+            "modelRegistry": {},
+            "dataset": {},
+            "tripleStore": {},
+            "sourceControl": {},
+            "vectorStore": {
+              "validation": {}
+            },
+            "codingEnvironment": {},
+            "snapshots": {
+              "unavailable": {}
+            },
+            "readModel": {}
+          },
+          "model": {},
+          "dashboards": {},
+          "viewers": {
+            "checkpoint": {
+              "tabs": {}
+            },
+            "json": {},
+            "email": {},
+            "preview": {},
+            "binary": {},
+            "triples": {},
+            "vector": {}
+          },
+          "failure": {}
+        },
+        "views": {
+          "overview": {},
+          "services": {},
+          "modules": {},
+          "agents": {},
+          "orchestrations": {},
+          "nats": {},
+          "traces": {},
+          "events": {},
+          "requests": {}
+        },
+        "tracesModes": {},
+        "failed": {},
+        "ui": {},
+        "format": {},
+        "sources": {},
+        "overview": {},
+        "services": {
+          "status": {}
+        },
+        "modules": {},
+        "nats": {},
+        "traffic": {},
+        "tracesPage": {},
+        "agents": {
+          "filters": {}
+        },
+        "infrastructure": {
+          "metrics": {}
+        },
+        "events": {
+          "filter": {},
+          "views": {},
+          "params": {
+            "processCount": {},
+            "toolbarLayout": {
+              "options": {}
+            },
+            "physics": {},
+            "clusterBy": {
+              "options": {}
+            },
+            "clusterPull": {},
+            "linkDistance": {},
+            "repulsion": {},
+            "nodeMinGap": {},
+            "settleMs": {},
+            "legend": {},
+            "zoom": {}
+          }
+        },
+        "traces": {
+          "attributeGroups": {},
+          "lookbacks": {},
+          "group": {}
+        },
+        "orchestrations": {
+          "trigger": {},
+          "kind": {},
+          "type": {},
+          "typeFilter": {},
+          "views": {},
+          "viewDescriptions": {},
+          "failures": {},
+          "table": {
+            "columns": {},
+            "state": {},
+            "export": {}
+          },
+          "runsTable": {
+            "columns": {}
+          },
+          "detail": {},
+          "gantt": {},
+          "overview": {},
+          "panel": {
+            "tabs": {}
+          },
+          "schema": {},
+          "fields": {},
+          "dialogs": {},
+          "steps": {},
+          "runsList": {
+            "filters": {}
+          }
+        }
+      },
+      "forbidden": {},
+      "nav": {
+        "groups": {},
+        "items": {}
+      },
+      "access": {
+        "features": {
+          "columns": {},
+          "platform": {},
+          "newOrganizations": {}
+        },
+        "offer": {},
+        "subtitles": {}
+      },
+      "api": {},
+      "drives": {
+        "columns": {},
+        "status": {}
+      },
+      "models": {
+        "setNames": {},
+        "heldBy": {}
+      },
+      "workflows": {
+        "columns": {},
+        "exportColumns": {}
+      },
+      "tables": {
+        "columns": {},
+        "schema": {
+          "columns": {}
+        },
+        "table": {},
+        "row": {}
+      },
+      "organizations": {
+        "columns": {},
+        "exportColumns": {},
+        "new": {}
+      },
+      "users": {
+        "columns": {},
+        "exportColumns": {},
+        "words": {},
+        "deletion": {},
+        "invite": {},
+        "new": {},
+        "person": {}
+      },
+      "analytics": {},
+      "general": {
+        "conflictFields": {},
+        "sections": {},
+        "rows": {}
+      },
+      "theme": {
+        "kit": {
+          "button": {},
+          "copy-button": {},
+          "badge": {},
+          "input": {},
+          "checkbox": {},
+          "field": {},
+          "search-box": {},
+          "notice": {},
+          "empty-state": {},
+          "status-line": {},
+          "spinner": {},
+          "progress": {},
+          "card": {},
+          "page-header": {},
+          "kpi-card": {},
+          "toolbar": {},
+          "tabs": {},
+          "menu": {},
+          "hover-tip": {},
+          "tree-row": {},
+          "split-pane": {},
+          "dialog": {},
+          "dialogs": {},
+          "toast": {},
+          "column-filter-popover": {},
+          "ltr": {}
+        },
+        "demo": {
+          "menu": {},
+          "rows": {}
+        }
+      },
+      "language": {
+        "status": {},
+        "problems": {},
+        "dialog": {},
+        "sections": {
+          "settings": {}
+        }
+      }
+    }
+  },
+  "admin": {},
+  "access": {
+    "roles": {},
+    "searchSources": {
+      "features": {
+        "chat": {},
+        "apps": {},
+        "slides": {},
+        "documents": {},
+        "sheets": {},
+        "files": {},
+        "datasets": {},
+        "vectors": {},
+        "ontology": {},
+        "graph": {},
+        "maps": {},
+        "agents": {}
+      },
+      "engines": {},
+      "web": {},
+      "groups": {}
+    },
+    "levels": {
+      "label": {},
+      "hint": {
+        "cap": {},
+        "grant": {}
+      },
+      "apiErrors": {}
+    },
+    "workspaceOffer": {
+      "kinds": {},
+      "graphs": {},
+      "maps": {
+        "feeds": {},
+        "basemaps": {}
+      }
+    },
+    "offer": {
+      "fileModes": {},
+      "features": {},
+      "files": {},
+      "graphs": {},
+      "maps": {},
+      "models": {},
+      "ontologies": {},
+      "search": {},
+      "kinds": {
+        "agents": {},
+        "apps": {},
+        "workflows": {},
+        "pipelines": {},
+        "jobs": {}
+      },
+      "apiErrors": {}
+    },
+    "groups": {
+      "columns": {},
+      "deleteConfirm": {},
+      "page": {
+        "policies": {},
+        "members": {},
+        "idp": {},
+        "addMembers": {}
+      }
+    },
+    "serviceAccounts": {
+      "columns": {},
+      "deleteConfirm": {},
+      "policies": {},
+      "keys": {},
+      "secret": {}
+    },
+    "people": {
+      "columns": {},
+      "person": {}
+    },
+    "viewAs": {
+      "unavailable": {}
+    },
+    "kit": {
+      "tablePager": {},
+      "settingsTable": {},
+      "settingsUi": {},
+      "settingsReload": {},
+      "bulkAccess": {},
+      "accessLevels": {},
+      "levels": {
+        "groups": {}
+      },
+      "settingsHeader": {},
+      "pageDescriptions": {
+        "workspace": {},
+        "organization": {},
+        "platform": {},
+        "account": {},
+        "scope": {},
+        "other": {}
+      },
+      "scopeSwitcher": {
+        "Organization": {},
+        "Workspace": {}
+      }
+    },
+    "picker": {
+      "levels": {}
+    },
+    "page": {},
+    "sections": {},
+    "scope": {},
+    "directory": {},
+    "instanceHeader": {},
+    "builtins": {},
+    "list": {},
+    "holdings": {
+      "columns": {}
+    },
+    "attachments": {
+      "scope": {},
+      "form": {}
+    },
+    "simulator": {
+      "reason": {},
+      "side": {},
+      "facts": {}
+    },
+    "approvals": {
+      "confirm": {},
+      "declared": {},
+      "summary": {}
+    },
+    "policies": {
+      "columns": {},
+      "text": {},
+      "attachDialog": {},
+      "attachments": {
+        "columns": {}
+      },
+      "suggest": {},
+      "editor": {}
+    },
+    "statements": {},
+    "builder": {
+      "wildcard": {},
+      "note": {}
+    },
+    "levelPolicies": {},
+    "capabilityGroups": {},
+    "groupKinds": {}
+  },
+  "people": {
+    "levels": {},
+    "status": {},
+    "added": {},
+    "resent": {},
+    "api": {},
+    "addPeople": {},
+    "createUser": {
+      "profile": {},
+      "errors": {}
+    },
+    "memberRoles": {
+      "groupsHelp": {},
+      "policiesHelp": {},
+      "managed": {
+        "admins": {},
+        "organization": {},
+        "platform": {}
+      },
+      "leave": {},
+      "detach": {},
+      "removeGroup": {},
+      "ownHint": {},
+      "add": {},
+      "empty": {}
+    },
+    "memberStatus": {},
+    "roleChips": {},
+    "roleEditor": {},
+    "rolePicker": {
+      "hints": {}
+    }
+  },
+  "invitations": {
+    "api": {},
+    "providerHint": {},
+    "success": {},
+    "roles": {},
+    "pending": {},
+    "groupBindings": {},
+    "capabilityGroups": {}
+  },
+  "activity": {
+    "tabs": {
+      "overview": {},
+      "events": {},
+      "types": {}
+    },
+    "denied": {
+      "platform": {},
+      "admin": {}
+    },
+    "header": {},
+    "frame": {},
+    "kpis": {},
+    "timeline": {},
+    "overview": {},
+    "events": {
+      "empty": {
+        "platform": {},
+        "admin": {}
+      },
+      "db": {
+        "properties": {},
+        "viewTypes": {},
+        "views": {}
+      }
+    },
+    "types": {
+      "db": {
+        "properties": {},
+        "viewTypes": {},
+        "views": {},
+        "origins": {}
+      }
+    },
+    "live": {},
+    "graph": {},
+    "emits": {},
+    "authorization": {},
+    "inspector": {
+      "tabs": {}
+    }
+  },
+  "analytics": {
+    "periods": {},
+    "periodControl": {},
+    "tabs": {},
+    "section": {},
+    "activity": {
+      "categories": {},
+      "outcomes": {},
+      "services": {}
+    },
+    "filters": {},
+    "chart": {},
+    "common": {},
+    "overview": {},
+    "chats": {},
+    "chatDetail": {
+      "feedbackTypes": {}
+    },
+    "conversations": {
+      "columns": {}
+    },
+    "userDetail": {},
+    "sessions": {
+      "columns": {}
+    },
+    "users": {
+      "columns": {}
+    },
+    "workspaces": {
+      "figures": {}
+    },
+    "pages": {},
+    "events": {}
+  },
+  "requests": {
+    "tabs": {
+      "overview": {},
+      "requests": {},
+      "actors": {}
+    },
+    "denied": {},
+    "kpis": {},
+    "overview": {},
+    "table": {
+      "columns": {}
+    },
+    "inspector": {
+      "tabs": {}
+    },
+    "actors": {
+      "db": {
+        "properties": {},
+        "viewTypes": {},
+        "views": {}
+      }
+    }
+  }
+}

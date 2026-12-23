@@ -2,7 +2,7 @@
 
 Every label, message and piece of text the web app writes comes from one catalog per language.
 English (`messages/en.json`) is the source; French (`messages/fr.json`) is its translation, kept whole
-by every pull request. Eight more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi;
+by every pull request. Nine more languages may lag behind them (es, de, nl, zh, ru, ja, ko, hi, ar;
 "Languages that may lag", below). The rule
 is kept by a test (the guard, below) that every pull request runs. Decisions: ADR
 `docs/adr/20261221_nexus_i18n.md` (D1 to D8; D4 amended on 2026-12-22, #2186).
@@ -121,13 +121,13 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
 | `guard/audit.ts`, `guard/guard.test.ts`, `guard-allowlist.json` | The guard |
 | `testing.tsx` | Rendering with a catalog in tests |
 
-## Languages that may lag (#2220 to #2227)
+## Languages that may lag (#2220 to #2227, #2250)
 
-Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean and Hindi have a catalog each.
-**A pull request writes English and French, and never touches the other eight.** Nothing fails, and
+Spanish, German, Dutch, Simplified Chinese, Russian, Japanese, Korean, Hindi and Arabic have a catalog
+each. **A pull request writes English and French, and never touches the other nine.** Nothing fails, and
 no command is to be run, whatever it does to a label:
 
-| The pull request | The eight languages, meanwhile |
+| The pull request | The nine languages, meanwhile |
 |---|---|
 | adds a label | show the English |
 | changes its variables, tags or forms | leave their old text aside, show the English |
@@ -138,15 +138,19 @@ no command is to be run, whatever it does to a label:
 translated" in the language's column of Platform settings › Language, where an administrator may
 write it at once.
 
-**The pass** brings the eight up to date, apart from the features (before a release, for instance):
+**The pass** brings the nine up to date, apart from the features (before a release, for instance):
 `pnpm i18n:todo` counts what each language has to write, reworded messages included;
 `pnpm i18n:todo de` lists it with the English, the French and the present text; `pnpm i18n:apply de`
-writes the translations back and refuses one that does not fit; `pnpm i18n:done` closes the pass
+writes the translations back and refuses one that does not fit (`compare.ts`; in Arabic, also a plural
+without its six forms or a range not isolated left to right, `translation-checks.ts`); `pnpm i18n:done` closes the pass
 (`scripts/i18n-translate.ts`). The words come from `glossary.md`.
 
 The first version was written by an AI model, one per language, and read by no native speaker. Tone:
 formal address in Spanish (usted), German (Sie), Dutch (u), Russian (вы) and Hindi (आप); polite forms
-in Japanese (です・ます) and Korean (합니다); neutral in Chinese.
+in Japanese (です・ます) and Korean (합니다); neutral in Chinese. Arabic (#2250, Modern Standard Arabic)
+is neutral and formal, without needless gendered forms (verbal nouns on buttons, `يُرجى` in sentences;
+`glossary.md`, "Arabic"); it was written the same way, and is to be read by a person who reads Arabic
+before the right-to-left epic (#2241) goes into `main`.
 
 ## Texts changed by an administrator (#2193)
 
@@ -462,7 +466,7 @@ whose data changes between two runs (an agent list that arrives late) shows as m
 
 ## Glossary (D7)
 
-Product nouns are decided once, for the eight other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
+Product nouns are decided once, for the nine other languages in `glossary.md`; the French is formal (**vouvoiement**). Nexus, ABI, Abi (the
 assistant) and the names of modules stay as they are.
 
 | English | Français |
@@ -532,6 +536,7 @@ The French was reviewed by Florent (product owner) on 2026-12-21; do not reword 
 - **Shared words** (`common`): a word several areas read with the same meaning and the same French is
   one key in `common`. Words an area reads through a label table (a record of ids, a dynamic key such
   as `columns.${id}`) stay in the area's namespace: moving them means reworking that code.
-- **Right to left:** an added language such as Arabic shows its texts, but the layout stays left to right.
+- **Right to left:** Arabic and any right-to-left language an administrator adds are laid out mirrored
+  ("Right to left", above); their texts are what the catalog or the administrator wrote.
 - `app/global-error.tsx` (the root layout failed) reads the files: no edited text, no added language.
 - **First load:** the shell's namespaces (`common`, `ui`, `shell`) travel with every page.

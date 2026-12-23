@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareMessages, tidyText } from '../src/i18n/compare.ts';
+import { translationGaps } from '../src/i18n/translation-checks.ts';
 
 type Tree = { [key: string]: string | Tree };
 
@@ -80,7 +81,10 @@ if (command === 'todo' && !code) {
     const [key, written = ''] = line.split('\t');
     const message = source.get(key);
     const text = /^\s|\s$/.test(message ?? '') ? unescape(written) : tidyText(unescape(written), code);
-    const problems = message === undefined || !text ? ['no such key, or no text'] : compareMessages(message, text, code);
+    const problems =
+      message === undefined || !text
+        ? ['no such key, or no text']
+        : [...compareMessages(message, text, code), ...translationGaps(text, code)];
     if (problems.length === 0) texts.set(key, text);
     else {
       refused += 1;

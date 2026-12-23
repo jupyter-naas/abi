@@ -10,8 +10,9 @@ describe('the direction of a language (#2241, D1)', () => {
     }
   });
 
-  it('reads every language Nexus has a catalog for left to right', () => {
-    for (const { code } of languages) expect(localeDirection(code), code).toBe('ltr');
+  it('reads Arabic right to left and every other language Nexus has a catalog for left to right (#2250)', () => {
+    for (const { code } of languages) expect(localeDirection(code), code).toBe(code === 'ar' ? 'rtl' : 'ltr');
+    expect(languages.map(({ code }) => code)).toContain('ar');
   });
 
   it('follows a script named in the code', () => {
