@@ -1,0 +1,3 @@
+{#- Agenda: the sections, numbered, one per row. -#}
+{{ slot("title", "title") }}
+{{ slot("items", "entries", value=agenda, rows=spec.slots["items"].max_items) }}

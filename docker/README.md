@@ -11,9 +11,7 @@ docker/
 ├── compose/
 │   └── docker-compose.yml          # Main orchestration configuration
 ├── images/
-│   ├── Dockerfile                  # Primary application container
-│   ├── Dockerfile.linux.x86_64     # Linux x86_64 optimized build
-│   └── Dockerfile.mcp              # MCP server variant
+│   └── Dockerfile.linux.x86_64     # The published API image (make build)
 ├── scripts/
 │   └── cleanup.sh                  # Docker cleanup utilities
 └── README.md                       # This documentation
@@ -26,10 +24,11 @@ Contains Docker Compose configurations for orchestrating multi-container applica
 - **`docker-compose.yml`** - Main service orchestration (Oxigraph, PostgreSQL, Dagster, etc.)
 
 ### **images/**
-Contains all Dockerfile variants for different deployment scenarios:
-- **`Dockerfile`** - Standard application container
-- **`Dockerfile.linux.x86_64`** - Optimized for Linux x86_64 architecture
-- **`Dockerfile.mcp`** - Model Context Protocol server configuration
+- **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check, and LibreOffice for the Files office previews and the Slides PPTX parity gate (`docs/adr/20261223_nexus_slides_exports.md`)
+
+> **Upgrading:** since #2288 the published image carries LibreOffice: it is 487 MB larger uncompressed (2.6 GB to 3.1 GB). Office previews in Files and the parity report of a Slides PPTX export work without any setting. A deployment that isolates the converter further sets `NEXUS_OFFICE_CONVERTER_WRAPPER`.
+
+The image `abi stack start` builds is `.deploy/docker/images/Dockerfile`; the MCP server's is `libs/naas-abi-core/naas_abi_core/apps/mcp/Dockerfile.mcp`.
 
 ### **scripts/**
 Docker-related utility scripts:
@@ -39,14 +38,14 @@ Docker-related utility scripts:
 
 ### Building Images
 ```bash
-# Build standard image
-docker build -f docker/images/Dockerfile -t abi .
+# Build the image of `abi stack start`
+docker build -f .deploy/docker/images/Dockerfile -t abi .
 
-# Build Linux x86_64 optimized
+# Build the published image (make build)
 docker build -f docker/images/Dockerfile.linux.x86_64 -t abi-linux .
 
 # Build MCP server
-docker build -f docker/images/Dockerfile.mcp -t abi-mcp .
+docker build -f libs/naas-abi-core/naas_abi_core/apps/mcp/Dockerfile.mcp -t abi-mcp .
 ```
 
 ### Running Services

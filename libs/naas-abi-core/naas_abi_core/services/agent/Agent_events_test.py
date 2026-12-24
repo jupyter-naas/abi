@@ -332,12 +332,8 @@ def test_every_tool_response_in_a_turn_is_notified() -> None:
     only reloads on ``tool_response``, so a deck written by the second tool of
     a turn never refreshed.
     """
-    first = ToolMessage(
-        content="{}", name="list_slides_sections", tool_call_id="call-1"
-    )
-    second = ToolMessage(
-        content="{}", name="replace_in_slides_deck", tool_call_id="call-2"
-    )
+    first = ToolMessage(content="{}", name="read_deck", tool_call_id="call-1")
+    second = ToolMessage(content="{}", name="set_slots", tool_call_id="call-2")
     assert first.id is None and second.id is None
 
     notified: dict[Any, bool] = {}
@@ -348,7 +344,7 @@ def test_every_tool_response_in_a_turn_is_notified() -> None:
             delivered.append(str(message.name))
             notified[key] = True
 
-    assert delivered == ["list_slides_sections", "replace_in_slides_deck"]
+    assert delivered == ["read_deck", "set_slots"]
 
 
 def test_tool_response_key_still_dedupes_a_replayed_message() -> None:

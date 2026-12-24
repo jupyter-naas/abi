@@ -1,0 +1,7 @@
+/* The slide's title and the display title of the structure slides. */
+.el-title, .el-display {
+  font-family: var(--slide-font-heading); font-weight: 700;
+  line-height: var(--slide-line-title); color: var(--slide-ink);
+}
+.el-title { font-size: var(--slide-size-title); }
+.el-display { font-size: var(--el-size-display); }

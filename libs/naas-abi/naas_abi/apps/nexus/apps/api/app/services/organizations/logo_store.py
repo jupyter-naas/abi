@@ -4,6 +4,7 @@
 
     logo-square.<ext>                     the square logo (sidebar, account menu)
     logo-rectangle.<ext>                  the wide logo (login page, headers)
+    logo-light.<ext>, logo-dark.<ext>     decks: on light and on dark backgrounds (#2203)
     archives/<ts>_logo-<kind>.<ext>       previous logos
 
 An upload identical to the current logo (same SHA-256) changes nothing;
@@ -28,7 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots im
 from naas_abi.apps.nexus.apps.api.app.utils.public_urls import resolve_stored_asset_url
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 
-LOGO_KINDS = ("square", "rectangle")
+LOGO_KINDS = ("square", "rectangle", "light", "dark")
 LOGO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 
 LEGACY_URL_PREFIX = "/uploads/org-logos/"

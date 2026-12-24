@@ -1,0 +1,5 @@
+/* The heading of a box: a column, a cell, a side of a comparison. */
+.el-heading {
+  font-family: var(--slide-font-heading); font-size: var(--slide-size-body);
+  font-weight: 700; line-height: var(--slide-line-body); color: var(--slide-ink);
+}

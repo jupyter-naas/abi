@@ -24,14 +24,12 @@ export type SlidesFilmstripDeck = {
   slug: string;
   html: string;
   disabled: boolean;
+  /** Slides a refused save flags (their ids): the filmstrip marks them (#2207). */
+  failing?: string[];
 };
 
-export type SlidesRuntimeStatus =
-  | 'idle'
-  | 'ensuring'
-  | 'ready'
-  | 'degraded'
-  | 'error';
+/** Where the open deck lives: the workspace's Code repository and the deck's branch. */
+export type SlidesDeckRepo = { repoId: string | null; branch: string | null };
 
 /** Dispatched when Abi (or another client) writes the open deck. */
 export const SLIDES_DECK_UPDATED_EVENT = 'slides-deck-updated';
@@ -41,8 +39,6 @@ export type SlidesDeckUpdatedDetail = {
   source?: string;
   title?: string;
 };
-
-export type SlidesDeckSource = 'sidecar' | 'forgejo' | null;
 
 interface SlidesState {
   selectedSlug: string | null;
@@ -54,17 +50,10 @@ interface SlidesState {
   filmstrip: SlidesFilmstripDeck | null;
   reorderOpenDeck: ((fromIndex: number, toIndex: number) => void) | null;
   editorMode: SlidesEditorMode;
-  runtimeStatus: SlidesRuntimeStatus;
-  runtimeDetail: string | null;
-  forgejoBranch: string | null;
-  coderWorkspace: string | null;
-  coderPhase: string | null;
-  /** Coder dashboard URL for the bound slides workspace (new tab). */
-  coderUiUrl: string | null;
+  /** The open deck's repository and branch, as the API names them (the status footer). */
+  deckRepo: SlidesDeckRepo | null;
   /** Local editor buffer differs from last Save. */
   deckDirty: boolean;
-  /** Where the last loaded preview came from (sidecar vs Forgejo snapshot). */
-  deckSource: SlidesDeckSource;
   /** Monotonic token; editor listens and reloads deck from server. */
   refreshToken: number;
   /** True while Abi is running a slides write/replace tool. */
@@ -77,15 +66,8 @@ interface SlidesState {
   setFilmstrip: (filmstrip: SlidesFilmstripDeck | null) => void;
   setReorderOpenDeck: (fn: ((fromIndex: number, toIndex: number) => void) | null) => void;
   setEditorMode: (mode: SlidesEditorMode) => void;
-  setRuntimeStatus: (status: SlidesRuntimeStatus, detail?: string | null) => void;
-  setRuntimeMeta: (meta: {
-    forgejoBranch?: string | null;
-    coderWorkspace?: string | null;
-    coderPhase?: string | null;
-    coderUiUrl?: string | null;
-  }) => void;
+  setDeckRepo: (repo: SlidesDeckRepo | null) => void;
   setDeckDirty: (dirty: boolean) => void;
-  setDeckSource: (source: SlidesDeckSource) => void;
   requestDeckRefresh: (slug?: string | null) => void;
   setAgentWriting: (writing: boolean) => void;
 }
@@ -101,14 +83,8 @@ export const useSlidesStore = create<SlidesState>()(
       filmstrip: null,
       reorderOpenDeck: null,
       editorMode: 'preview',
-      runtimeStatus: 'idle',
-      runtimeDetail: null,
-      forgejoBranch: null,
-      coderWorkspace: null,
-      coderPhase: null,
-      coderUiUrl: null,
+      deckRepo: null,
       deckDirty: false,
-      deckSource: null,
       refreshToken: 0,
       agentWriting: false,
       setSelectedSlug: (slug) => set({ selectedSlug: slug }),
@@ -119,23 +95,8 @@ export const useSlidesStore = create<SlidesState>()(
       setFilmstrip: (filmstrip) => set({ filmstrip }),
       setReorderOpenDeck: (fn) => set({ reorderOpenDeck: fn }),
       setEditorMode: (mode) => set({ editorMode: mode }),
-      setRuntimeStatus: (status, detail = null) =>
-        set({ runtimeStatus: status, runtimeDetail: detail }),
-      setRuntimeMeta: (meta) =>
-        set({
-          forgejoBranch:
-            meta.forgejoBranch !== undefined ? meta.forgejoBranch : get().forgejoBranch,
-          coderWorkspace:
-            meta.coderWorkspace !== undefined
-              ? meta.coderWorkspace
-              : get().coderWorkspace,
-          coderPhase:
-            meta.coderPhase !== undefined ? meta.coderPhase : get().coderPhase,
-          coderUiUrl:
-            meta.coderUiUrl !== undefined ? meta.coderUiUrl : get().coderUiUrl,
-        }),
+      setDeckRepo: (repo) => set({ deckRepo: repo }),
       setDeckDirty: (dirty) => set({ deckDirty: dirty }),
-      setDeckSource: (source) => set({ deckSource: source }),
       requestDeckRefresh: (slug) => {
         const open = get().selectedSlug;
         if (slug && open && slug !== open) return;
@@ -156,7 +117,7 @@ export const useSlidesStore = create<SlidesState>()(
 
 /**
  * Every backend tool in slides_tools.py that persists a deck change: must
- * stay in sync with that file's `@tool` defs. Missing one here means a real
+ * stay in sync with that file's `slides_tools()` list. Missing one here means a real
  * edit (e.g. insert_slide) never triggers a Files/version refresh: the
  * chat-driven write succeeds, but the composer strip goes stale until the
  * user does something else that happens to match.
@@ -165,21 +126,23 @@ export const useSlidesStore = create<SlidesState>()(
  * (ok + nexus_shipped + slug), so product tools that create/write under the
  * hood still refresh the open preview without a name allowlist.
  */
+const SLIDES_WRITE_TOOLS = new Set([
+  'create_deck',
+  'rename_deck',
+  'add_slide',
+  'set_slots',
+  'change_layout',
+  'move_slide',
+  'duplicate_slide',
+  'delete_slide',
+]);
+
 export function isSlidesWriteTool(
   rawName: string | null | undefined,
   output?: string | null,
 ): boolean {
   const raw = (rawName || '').toLowerCase().replace(/[\s-]+/g, '_');
-  if (
-    raw.includes('write_slides') ||
-    raw.includes('replace_in_slides') ||
-    raw.includes('replace_slide_image') ||
-    raw.includes('insert_slide') ||
-    raw.includes('delete_slide') ||
-    raw.includes('duplicate_slide') ||
-    raw.includes('reorder_slides') ||
-    raw.includes('create_slides_project')
-  ) {
+  if (SLIDES_WRITE_TOOLS.has(raw)) {
     return true;
   }
   if (!output || !output.trim()) return false;

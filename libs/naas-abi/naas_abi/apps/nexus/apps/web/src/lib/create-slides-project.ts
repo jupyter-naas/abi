@@ -7,7 +7,6 @@ import {
   slidesPaneConversationKey,
 } from '@/lib/slides-pane-conversation';
 
-export const DEFAULT_SLIDES_TEMPLATE_ID = 'abi/minimal-light-v1';
 export const DEFAULT_SLIDES_TITLE = 'Untitled presentation';
 
 const REPO_ID_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -96,16 +95,43 @@ export function openSlidesAgentPane(opts?: {
     }
   }
   // An open deck always binds Slides. The workspace default has no
-  // write_slides_* tools; keeping an explicit pick burns the step budget
+  // deck operation tools; keeping an explicit pick burns the step budget
   // on transfers.
   openFeatureAgentPane('slides', { freshChat: opts?.freshChat, resourceId: slug });
 }
 
+/** A slide after the cover of a new deck: a layout of the catalogue and its values. */
+export type StarterSlide = { layout: string; slots: Record<string, unknown> };
+
+/**
+ * The editor's starter sequence after the cover (#2207): agenda, one section, one content slide,
+ * closing, in the person's words. The agenda's entries are the write path's (the sections).
+ */
+export function starterSlides(words: {
+  agenda: string;
+  section: string;
+  content: string;
+  text: string;
+  closing: string;
+}): StarterSlide[] {
+  return [
+    { layout: 'agenda', slots: { title: words.agenda } },
+    { layout: 'section', slots: { title: words.section } },
+    { layout: 'one-column', slots: { title: words.content, body: words.text } },
+    { layout: 'closing', slots: { title: words.closing } },
+  ];
+}
+
+/** A new deck. Without a template id the server starts it on its default template
+ * (`slides_default_template_id`). `slides` follow its cover; a template whose layouts do not
+ * take them gets the cover alone. */
 export async function createUntitledSlidesProject(
   workspaceId: string,
-  templateId: string = DEFAULT_SLIDES_TEMPLATE_ID,
+  templateId?: string,
+  slides: StarterSlide[] = [],
 ): Promise<CreatedSlidesProject> {
   let lastError = 'Failed to create presentation';
+  let starter = slides;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const slug = untitledSlidesSlug(Date.now() + attempt);
     const res = await authFetch('/api/slides/projects', {
@@ -115,7 +141,8 @@ export async function createUntitledSlidesProject(
         workspace_id: workspaceId,
         title: DEFAULT_SLIDES_TITLE,
         slug,
-        template_id: templateId,
+        ...(templateId ? { template_id: templateId } : {}),
+        ...(starter.length ? { slides: starter } : {}),
       }),
     });
     if (res.ok) {
@@ -127,6 +154,8 @@ export async function createUntitledSlidesProject(
     }
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
     lastError = slidesApiErrorMessage(body.detail, `Failed (${res.status})`);
+    // The template's layouts refuse the starter: the cover alone.
+    if (res.status === 422 && starter.length) starter = [];
     if (res.status !== 409 && res.status !== 422) {
       throw new Error(lastError);
     }
@@ -137,7 +166,7 @@ export async function createUntitledSlidesProject(
 /** Open the Slides feature on a deck (Forgejo HTML preview).
 
  * Used for intentional UI actions (New presentation, apply template). Chat
- * publish results (create_slides_project and other deck-shaped tool outputs)
+ * publish results (create_deck and other deck-shaped tool outputs)
  * do not call this: they render a presentation card and the user clicks to open.
  * No-ops navigation when already on that deck route.
  */
@@ -167,13 +196,15 @@ export function jumpToSlidesDeck(opts: {
   }
 }
 
-/** One click: seed a template (default Minimal Light), open the deck, open the pane. */
+/** One click: a deck on a template (the server's default without one), open the
+ * deck, open the pane. */
 export async function startNewPresentation(
   workspaceId: string,
   navigate: (href: string) => void,
-  templateId: string = DEFAULT_SLIDES_TEMPLATE_ID,
+  templateId?: string,
+  slides: StarterSlide[] = [],
 ): Promise<CreatedSlidesProject> {
-  const created = await createUntitledSlidesProject(workspaceId, templateId);
+  const created = await createUntitledSlidesProject(workspaceId, templateId, slides);
   jumpToSlidesDeck({
     workspaceId,
     slug: created.slug,
@@ -183,7 +214,7 @@ export async function startNewPresentation(
   return created;
 }
 
-/** Swap the open deck to a seed, or create a new presentation from that template. */
+/** Put the open deck on a template, or create a new presentation from it. */
 export async function applySlidesTemplate(
   workspaceId: string,
   templateId: string,

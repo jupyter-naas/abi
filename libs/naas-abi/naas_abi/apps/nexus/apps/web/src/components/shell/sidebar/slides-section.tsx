@@ -56,6 +56,7 @@ export function SlidesSection(props: { collapsed: boolean; detailOnly?: boolean;
             slides={slides}
             selectedIndex={clampSlideIndex(selectedIndex, slides.length)}
             disabled={filmstrip.disabled}
+            failing={filmstrip.failing}
             onSelect={setSelectedIndex}
             onReorder={(fromIndex, toIndex) => reorder?.(fromIndex, toIndex)}
           />

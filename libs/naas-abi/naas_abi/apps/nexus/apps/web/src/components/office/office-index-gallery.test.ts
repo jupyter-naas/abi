@@ -198,6 +198,18 @@ describe('OfficeTemplateStrip (slides)', () => {
         kind: SLIDES_KIND,
         templates: [
           {
+            id: 'abi/default',
+            name: 'Default',
+            description: '',
+            preview_bg: '#ffffff',
+            preview_panel: '#f4f4f4',
+            preview_accent: '#1f5fbf',
+            preview_ink: '#1d1d1f',
+            slides: [],
+            assets: [],
+            is_default: true,
+          },
+          {
             id: 'acme/house-style-v1',
             name: 'House style',
             description: '',
@@ -228,7 +240,7 @@ describe('OfficeTemplateStrip (slides)', () => {
     expect(html).toContain('Blank');
     expect(html).toContain('House style');
     expect(html).toContain('Industry');
-    expect(html).toContain('data-template-id="abi/minimal-light-v1"');
+    expect(html).toContain('data-template-id="abi/default"');
     expect(html).toContain('data-testid="slides-template-blank-thumb"');
     expect(html).not.toContain('>abi/');
     expect(html).not.toContain('/api/slides/projects');

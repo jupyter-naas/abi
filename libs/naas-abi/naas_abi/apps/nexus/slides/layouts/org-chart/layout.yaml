@@ -1,0 +1,86 @@
+id: org-chart
+name: Organization chart
+description: 'A title, an optional lead and a tree of up to three levels: a root, two to four under it,
+  and people under them.'
+role: content
+pptx_layout: Organization Chart
+tabs: true
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 95
+    box: {x: 48, y: 72, w: 983, h: 88}
+    pptx: {type: title, idx: 0}
+  lead:
+    kind: lead
+    description: The sentence that introduces the slide
+    capacity: 133
+    box: {x: 48, y: 176, w: 781, h: 64}
+    pptx: {type: body, idx: 13}
+  people:
+    kind: tree
+    description: 'The tree: the root, its children and theirs'
+    required: true
+    box: {x: 48, y: 264, w: 1184, h: 352}
+    fields:
+      name: {kind: heading, required: true, capacity: 14}
+      role: {kind: caption, capacity: 18}
+    presets:
+    - id: levels-2-2
+      children: 2
+      grandchildren: 0
+      boxes:
+        root: {x: 500, y: 304, w: 280, h: 88}
+        '1': {x: 296, y: 480, w: 320, h: 88}
+        '2': {x: 664, y: 480, w: 320, h: 88}
+    - id: levels-2-3
+      children: 3
+      grandchildren: 0
+      boxes:
+        root: {x: 500, y: 304, w: 280, h: 88}
+        '1': {x: 112, y: 480, w: 320, h: 88}
+        '2': {x: 480, y: 480, w: 320, h: 88}
+        '3': {x: 848, y: 480, w: 320, h: 88}
+    - id: levels-2-4
+      children: 4
+      grandchildren: 0
+      boxes:
+        root: {x: 500, y: 304, w: 280, h: 88}
+        '1': {x: 48, y: 480, w: 260, h: 88}
+        '2': {x: 356, y: 480, w: 260, h: 88}
+        '3': {x: 664, y: 480, w: 260, h: 88}
+        '4': {x: 972, y: 480, w: 260, h: 88}
+    - id: levels-3-2
+      children: 2
+      grandchildren: 3
+      boxes:
+        root: {x: 500, y: 264, w: 280, h: 88}
+        '1': {x: 200, y: 396, w: 280, h: 88}
+        '1.1': {x: 48, y: 528, w: 184, h: 88}
+        '1.2': {x: 248, y: 528, w: 184, h: 88}
+        '1.3': {x: 448, y: 528, w: 184, h: 88}
+        '2': {x: 800, y: 396, w: 280, h: 88}
+        '2.1': {x: 648, y: 528, w: 184, h: 88}
+        '2.2': {x: 848, y: 528, w: 184, h: 88}
+        '2.3': {x: 1048, y: 528, w: 184, h: 88}
+    - id: levels-3-3
+      children: 3
+      grandchildren: 2
+      boxes:
+        root: {x: 500, y: 264, w: 280, h: 88}
+        '1': {x: 100, y: 396, w: 280, h: 88}
+        '1.1': {x: 48, y: 528, w: 184, h: 88}
+        '1.2': {x: 248, y: 528, w: 184, h: 88}
+        '2': {x: 500, y: 396, w: 280, h: 88}
+        '2.1': {x: 448, y: 528, w: 184, h: 88}
+        '2.2': {x: 648, y: 528, w: 184, h: 88}
+        '3': {x: 900, y: 396, w: 280, h: 88}
+        '3.1': {x: 848, y: 528, w: 184, h: 88}
+        '3.2': {x: 1048, y: 528, w: 184, h: 88}
+  source:
+    kind: caption
+    description: Where the figures or facts come from
+    capacity: 137
+    box: {x: 48, y: 628, w: 983, h: 20}
+    pptx: {type: body, idx: 14}

@@ -39,7 +39,7 @@ from naas_abi_core.services.event.context import (
 agent_user_id: CallContextField = event_actor_user_id
 # Display identity for the acting user, alongside agent_user_id. Populated at
 # the same request boundary so tools that commit on the user's behalf (e.g.
-# Slides' upsert_file/upsert_files) can attribute the commit's git author to
+# Slides' deck commits) can attribute the commit's git author to
 # the real connected user instead of the service account, without a second
 # lookup back to the auth store.
 agent_user_name: ContextVar[str | None] = ContextVar("agent_user_name", default=None)
@@ -123,7 +123,8 @@ def tool_scope_refused(tool: object) -> tuple[str, str, str] | None:
 # filesystem/terminal tools so a server-side agent acts on the right user's
 # workspace. NOTE: distinct from ``agent_container`` (the container of the
 # call, e.g. a Nexus workspace) — this targets the Coder container
-# ``coder-<user>-<ws>``.
+# ``coder-<user>-<ws>``. Code, Documents and Sheets bind it; a Slides deck has
+# no Coder runtime (#2209).
 coder_workspace_base: ContextVar[str | None] = ContextVar(
     "coder_workspace_base", default=None
 )
@@ -183,9 +184,20 @@ slides_writes_completed: ContextVar[list[str] | None] = ContextVar(
     "slides_writes_completed", default=None
 )
 
-# Per-turn read budget. Qwen ignores "list once, do not read every section"
-# and dumps every slide HTML into the checkpointer. The tools refuse the
-# second list and the fourth unique section read.
+# Per-turn read budget of the Slides tools: a small model reads the whole deck
+# again and every slide one by one, filling the checkpointer. What the tools
+# read this turn: the slides read_slide read (at most three, each once) and a
+# mark for read_deck's outline (once a turn). A list the turn owns, appended to
+# in place, since a tool runs in a copy of the turn's context.
+slides_reads: ContextVar[list[int | str] | None] = ContextVar(
+    "slides_reads", default=None
+)
+# Deprecated: the read budget of Slides v1, replaced by ``slides_reads`` (#2201).
+# Nothing in this release reads them. They stay, with their old types, because a
+# naas-abi from before Slides v2 imports them and only requires
+# ``naas-abi-core>=3.0.0``: without them it fails to import on this core. That
+# naas-abi keeps its own budget with them. Drop them in naas-abi-core's next
+# major release.
 slides_list_calls: ContextVar[int] = ContextVar("slides_list_calls", default=0)
 slides_section_read_indexes: ContextVar[list[int] | None] = ContextVar(
     "slides_section_read_indexes", default=None

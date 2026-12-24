@@ -11,8 +11,7 @@ docker/
 ├── compose/
 │   └── docker-compose.yml          # Main orchestration configuration
 ├── coder_prototype/                # Coder embed harness + workspace templates
-│   ├── template/                   # abi-code-server Coder template
-│   └── slides_template/            # abi-slides Coder template
+│   └── template/                   # abi-code-server Coder template
 ├── images/
 │   ├── Dockerfile                  # Primary application container
 │   └── Dockerfile.linux.x86_64     # Linux x86_64 optimized build
@@ -29,8 +28,8 @@ Contains Docker Compose configurations for orchestrating multi-container applica
 
 ### **images/**
 Contains all Dockerfile variants for different deployment scenarios:
-- **`Dockerfile`** - Standard application container
-- **`Dockerfile.linux.x86_64`** - Optimized for Linux x86_64 architecture
+- **`Dockerfile`** - The image the root `docker-compose.yml` builds for `abi stack start` (the API, the MCP server, Dagster): the API runs as root; it carries LibreOffice and the headless Chromium of the Nexus Slides render check, run as the user `chromium`
+- **`Dockerfile.linux.x86_64`** - Optimized for Linux x86_64 architecture (not built: the published image is `docker/images/Dockerfile.linux.x86_64`)
 
 ### **scripts/**
 Docker-related utility scripts:
@@ -40,8 +39,8 @@ Docker-related utility scripts:
 
 ### Building Images
 ```bash
-# Build standard image
-docker build -f docker/images/Dockerfile -t abi .
+# Build the image of `abi stack start`
+docker build -f .deploy/docker/images/Dockerfile -t abi .
 
 # Build Linux x86_64 optimized
 docker build -f docker/images/Dockerfile.linux.x86_64 -t abi-linux .

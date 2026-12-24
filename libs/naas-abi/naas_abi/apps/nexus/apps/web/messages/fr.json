@@ -1217,8 +1217,6 @@
       "dirty": {
         "slidesBuffer": "Le tampon local diffère du dernier enregistrement",
         "openFiles": "Des fichiers ouverts ont des modifications non enregistrées",
-        "forgejoSnapshot": "Enregistré localement ; l’aperçu est un instantané Forgejo (sidecar pas prêt)",
-        "sidecar": "Enregistré ; l’aperçu correspond à l’espace Coder",
         "none": "Aucune modification locale non enregistrée"
       },
       "repo": "Dépôt",
@@ -2145,7 +2143,7 @@
       "browse": "Parcourir toute la bibliothèque",
       "loadMore": "Charger plus ({shown} sur {total})",
       "uploadHint": "Importez une image carrée. PNG, JPG, GIF, WEBP, SVG ou AVIF. {size} Mo maximum.",
-      "uploading": "Import…",
+      "uploading": "Importation…",
       "choose": "Choisir une image",
       "saveUrl": "Enregistrer l’URL",
       "savePath": "Enregistrer le chemin"
@@ -2610,16 +2608,17 @@
       "exportPptx": "Exporter en PPTX",
       "duplicateSlide": "Dupliquer la diapositive",
       "deleteSlide": "Supprimer la diapositive",
-      "newSlide": "Nouvelle diapositive",
-      "layouts": {
-        "content": "Contenu",
-        "cover": "Couverture",
-        "section-divider": "Section"
-      }
+      "newSlide": "Nouvelle diapositive…",
+      "exportPdf": "Exporter en PDF",
+      "showExports": "Voir les exports dans Fichiers",
+      "changeLayout": "Changer de disposition…",
+      "publish": "Publier",
+      "publishTitle": "Mettre la présentation enregistrée sur la branche principale du dépôt de l’espace de travail"
     },
     "filmstrip": {
       "label": "Pellicule des diapositives",
-      "untitledSlide": "Diapositive {number}"
+      "untitledSlide": "Diapositive {number}",
+      "failing": "{title}, non enregistrée : voir la diapositive"
     },
     "preview": {
       "title": "Aperçu de la présentation",
@@ -2629,19 +2628,156 @@
       "mutation": "{action, select, moved {Diapositive déplacée} inserted {Diapositive insérée} duplicated {Diapositive dupliquée} other {Diapositive supprimée}} ({index}/{count})",
       "deleteConfirm": "Supprimer la diapositive sélectionnée ?",
       "newPresentation": "Nouvelle présentation",
-      "subtitle": "Source HTML · le PPTX est une reconstruction en 1280x720 (rendu au plus proche)",
+      "subtitle": "Fait depuis deck.json · PPTX natif et PDF, rangés dans Fichiers",
       "agentWriting": "Abi met à jour la présentation…",
-      "sidecarWarming": "Le sidecar de modification en direct démarre ; l’aperçu utilise le HTML enregistré.",
-      "liveEditUnavailable": "Modification en direct des présentations indisponible : {detail}",
-      "liveEditUnavailableDefault": "L’aperçu utilise toujours le HTML enregistré.",
-      "liveEditDegraded": "Modification en direct des présentations dégradée : {detail}",
-      "liveEditDegradedDefault": "Sidecar pas prêt ; l’aperçu utilise le HTML enregistré."
+      "exporting": "Export en {format}…",
+      "exported": "Exporté en {format}, version {version}, rangé dans Fichiers",
+      "exportedWithDifferences": "Exporté en {format}, version {version}, rangé dans Fichiers. Sa vérification trouve des écarts avec l’aperçu"
     },
     "index": {
       "badge": "{count, plural, one {# présentation} other {# présentations}}{archived, plural, =0 {} one { · # archivée} other { · # archivées}}",
       "description": "Les présentations de cet espace de travail",
       "new": "Nouvelle présentation",
       "loading": "Chargement des présentations…"
+    },
+    "layouts": {
+      "cover": "Couverture",
+      "cover-image": "Couverture sur une photo",
+      "agenda": "Sommaire",
+      "section": "Section",
+      "title-subtitle": "Titre et sous-titre",
+      "frame": "Cadre",
+      "one-column": "Une colonne",
+      "two-columns": "Deux colonnes",
+      "comparison": "Comparaison",
+      "three-columns": "Trois colonnes",
+      "four-cells": "Quatre cases",
+      "text-picture": "Texte et image",
+      "key-figures": "Chiffres clés",
+      "workflow": "Processus",
+      "graph": "Schéma",
+      "org-chart": "Organigramme",
+      "profile": "Profil",
+      "closing": "Conclusion",
+      "blank": "Vide"
+    },
+    "choices": {
+      "hub": "En étoile",
+      "chain": "En chaîne",
+      "grid": "En grille"
+    },
+    "gallery": {
+      "insertTitle": "Insérer une diapositive",
+      "changeTitle": "Changer de disposition",
+      "changeHint": "Choisissez une disposition pour voir ce que la diapositive garde.",
+      "previewing": "Vérification de ce qui change…",
+      "kept": "Tout le contenu de la diapositive est conservé.",
+      "keptSlots": "{count, plural, =1 {{slots}, conservé} other {{slots}, conservés}}",
+      "movedSlot": "{from} → {to}",
+      "droppedSlots": "{count, plural, =1 {Retiré : {slots}} other {Retirés : {slots}}}",
+      "cancel": "Annuler",
+      "apply": "Changer de disposition",
+      "current": "actuelle",
+      "loading": "Chargement des dispositions…"
+    },
+    "slots": {
+      "title": "Titre",
+      "lead": "Chapeau",
+      "body": "Texte",
+      "left": "Colonne de gauche",
+      "right": "Colonne de droite",
+      "left_header": "Titre de gauche",
+      "left_body": "Texte de gauche",
+      "right_header": "Titre de droite",
+      "right_body": "Texte de droite",
+      "source": "Source",
+      "items": "Entrées de l’agenda",
+      "subtitle": "Sous-titre",
+      "date": "Date",
+      "picture": "Image",
+      "logo": "Logo",
+      "message": "Message",
+      "tab_label": "Libellé de l’onglet",
+      "description": "Description",
+      "arrangement": "Disposition",
+      "nodes": "Blocs",
+      "people": "Personnes",
+      "steps": "Étapes",
+      "role": "Fonction",
+      "photo": "Photo",
+      "skills": "Compétences",
+      "summary": "Résumé",
+      "experiences": "Expériences",
+      "header_n": "Titre {n}",
+      "body_n": "Texte {n}",
+      "figure_n": "Chiffre {n}",
+      "label_n": "Légende du chiffre {n}"
+    },
+    "picture": {
+      "title": "Choisir une image",
+      "cancel": "Annuler",
+      "use": "Utiliser l’image",
+      "upload": "Importer",
+      "loading": "Chargement des images…",
+      "empty": "Cette présentation n’a pas encore d’image : importez-en une.",
+      "alt": "Décrivez l’image (obligatoire)",
+      "altPlaceholder": "Par exemple : l’équipe au séminaire"
+    },
+    "bar": {
+      "itemOf": "Élément {index} sur {count}",
+      "moveEarlier": "Déplacer avant",
+      "moveLater": "Déplacer après",
+      "addItem": "En ajouter un après",
+      "addBeside": "En ajouter un à côté",
+      "addBelow": "En ajouter un en dessous",
+      "removeItem": "Retirer",
+      "choosePicture": "Choisir une image…",
+      "replacePicture": "Remplacer l’image…",
+      "arrangement": "Disposition",
+      "tabLabel": "Libellé d’onglet"
+    },
+    "editor": {
+      "placeholder": {
+        "title": "Ajouter un titre",
+        "subtitle": "Ajouter un sous-titre",
+        "lead": "Ajouter un chapeau",
+        "text": "Ajouter du texte",
+        "bullets": "Ajouter un point",
+        "heading": "Ajouter un intitulé",
+        "figure": "Ajouter un chiffre",
+        "caption": "Ajouter une légende",
+        "image": "Ajouter une image",
+        "items": "Ajouter des éléments",
+        "tree": "Ajouter des personnes",
+        "field": "Ajouter du texte"
+      },
+      "starter": {
+        "title": "Diapositive sans titre {number}",
+        "text": "Votre texte",
+        "heading": "Intitulé",
+        "figure": "0",
+        "caption": "Légende",
+        "item": "Élément {number}",
+        "agenda": "Sommaire",
+        "section": "Introduction",
+        "content": "Message clé",
+        "closing": "Merci"
+      },
+      "saving": "Enregistrement…",
+      "saved": "Enregistré",
+      "rejected": "{count, plural, =1 {Non enregistré : un problème, indiqué sur sa diapositive} other {Non enregistré : # problèmes, indiqués sur leurs diapositives}}",
+      "rejectedElsewhere": "Non enregistré : {messages}",
+      "conflict": "Cette présentation a changé ailleurs : elle a été rechargée dans sa dernière version.",
+      "published": "Publiée sur la branche principale du dépôt de l’espace de travail.",
+      "publishFailed": "La présentation n’a pas pu être publiée.",
+      "layoutsFailed": "Les dispositions n’ont pas pu être lues.",
+      "picturesFailed": "Les images de la présentation n’ont pas pu être lues.",
+      "uploadFailed": "L’image n’a pas pu être importée.",
+      "legacy": "Créée avant les dispositions : cette présentation est en lecture seule. Une nouvelle présentation se modifie sur les dispositions.",
+      "invalidJson": "JSON non valide : {detail}",
+      "codeRejected": "Non enregistré, les vérifications l’ont refusé :",
+      "layoutChanged": "Disposition changée",
+      "pictureNeeded": "Cette disposition demande une image : choisissez-la."
     }
   },
   "tasks": {
@@ -6194,6 +6330,14 @@
         "copyToken": "Copier le jeton d’accès",
         "saveToken": "Enregistrez ce jeton maintenant — il ne sera plus affiché.",
         "tokenStored": "Cette commande enregistre le jeton dans le <code>.git/config</code> du clone et dans l’historique de votre shell — utilisez-la sur une machine de confiance, ou lancez la commande simple ci-dessus et collez le jeton quand il est demandé."
+      },
+      "publish": {
+        "button": "Publier",
+        "hint": "Une pull request en brouillon vers {repo}, dossier {folder}. Publier à nouveau la met à jour.",
+        "done": "Publié sur {repo}",
+        "branchOnly": "Sur la branche {branch} : GitHub n’a ouvert aucune pull request.",
+        "open": "Ouvrir",
+        "failed": "Impossible de publier sur GitHub"
       }
     },
     "branches": {
@@ -6535,6 +6679,24 @@
           "label": "Langue",
           "notSet": "Non définie",
           "hint": "La langue de Nexus dans cet espace de travail, pour les personnes qui n’en ont pas choisi dans Compte › Apparence. Non définie, c’est la langue de l’organisation. L’enregistrement recharge la page."
+        },
+        "github": {
+          "title": "GitHub",
+          "description": "Publiez le module de l’espace de travail (présentations, thème et dispositions) dans un dossier d’un dépôt GitHub, par pull request en brouillon. Le bouton Publier se trouve sur le dépôt de l’espace de travail, dans Code.",
+          "repo": "Dépôt",
+          "repoPlaceholder": "propriétaire/nom",
+          "folder": "Dossier",
+          "folderPlaceholder": "src/equipe",
+          "folderHint": "Le chemin du module dans ce dépôt. Le reste du dossier est laissé tel quel.",
+          "token": "Jeton",
+          "tokenPlaceholder": "Un jeton GitHub",
+          "tokenSaved": "Enregistré. Laissez vide pour le conserver.",
+          "tokenHint": "Conservé comme secret GITHUB_PUBLISH_TOKEN de l’espace de travail et plus jamais affiché. Il doit pouvoir écrire le contenu et les pull requests du dépôt.",
+          "unlink": "Dissocier",
+          "saved": "Dépôt GitHub associé",
+          "unlinked": "Dépôt GitHub dissocié",
+          "saveFailed": "Impossible d’associer le dépôt GitHub.",
+          "unlinkFailed": "Impossible de dissocier le dépôt GitHub."
         }
       },
       "maps": {
@@ -7957,6 +8119,29 @@
           "url": "URL de la police",
           "urlPlaceholder": "https://p.typekit.net/... ou URL CSS Google Fonts",
           "urlHint": "Facultatif : URL de la feuille de style qui charge la police (Typekit, Google Fonts)"
+        },
+        "deck": {
+          "title": "Présentations",
+          "description": "Le thème de chaque présentation. Ce qui reste sur Auto suit les couleurs, la police et les logos de votre marque.",
+          "palette": "Palette",
+          "ink": "Encre",
+          "background": "Fond",
+          "accent": "Accent {n}",
+          "auto": "Auto",
+          "reset": "Réinitialiser",
+          "paletteHint": "Le texte reste lisible : une couleur trop claire pour du texte sur le fond sert d’aplat sous l’encre.",
+          "headingFont": "Police des titres",
+          "bodyFont": "Police du texte",
+          "fontAuto": "Automatique ({font})",
+          "fontHint": "Polices Office uniquement, pour que l’export PowerPoint soit le même sur tous les ordinateurs.",
+          "logoLight": "Logo sur fond clair",
+          "logoDark": "Logo sur fond sombre",
+          "logoNone": "Pas de logo",
+          "logoLightHint": "Tant que vous n’en importez pas : le logo large, sinon le logo carré.",
+          "logoDarkHint": "Les diapositives sombres n’affichent pas de logo tant que vous n’en importez pas.",
+          "upload": "Importer",
+          "uploading": "Importation…",
+          "remove": "Retirer"
         },
         "background": {
           "title": "Arrière-plan de la page de connexion",

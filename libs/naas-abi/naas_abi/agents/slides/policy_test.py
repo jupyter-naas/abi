@@ -1,3 +1,4 @@
+import contextvars
 import logging
 import sys
 from collections.abc import Iterator
@@ -8,19 +9,19 @@ from typing import Any
 import pytest
 from naas_abi.agents.slides.policy import (
     DEFAULT_SLIDES_MODEL,
+    MAX_SLIDE_READS,
     MAX_SLIDES_SEARCHES,
-    MAX_SLIDES_SECTION_READS,
     apply_slides_model_override,
     attach_slides_research_note,
     bind_slides_reasoning,
     bind_slides_research_policy,
     configured_slides_model,
     load_slides_chat_model,
-    note_slides_list,
-    note_slides_section_read,
+    note_slide_read,
+    note_slides_deck_read,
     note_slides_web_search,
-    reject_repeat_list_slides_sections,
-    reject_slides_section_read,
+    reject_repeat_deck_read,
+    reject_slide_read,
     reject_unresearched_slides_write,
     resolve_slides_llm_model,
     slides_brief_requires_research,
@@ -34,12 +35,33 @@ from naas_abi_core.services.agent.context import (
     note_slides_write,
     slides_active_slug,
     slides_brief,
-    slides_list_calls,
+    slides_creation_intent,
+    slides_reads,
     slides_research_queries,
     slides_research_required,
-    slides_section_read_indexes,
     slides_writes_completed,
 )
+
+
+@pytest.fixture(autouse=True)
+def _turn_state() -> Iterator[None]:
+    """The policy arms request-scoped state: put it back, so no test leaves a slides
+    turn behind for the next file (the agent's error messages read it)."""
+    tokens = [
+        (var, var.set(var.get()))
+        for var in (
+            slides_active_slug,
+            slides_brief,
+            slides_creation_intent,
+            slides_research_queries,
+            slides_research_required,
+            slides_reads,
+            slides_writes_completed,
+        )
+    ]
+    yield
+    for var, token in reversed(tokens):
+        var.reset(token)
 
 
 def test_default_slides_model_is_claude_sonnet_5() -> None:
@@ -144,7 +166,9 @@ def test_resolve_slides_llm_model_always_returns_the_configured_model() -> None:
     """
     assert resolve_slides_llm_model("gpt-4.1-mini", slides_default="gpt-5") == "gpt-5"
     assert (
-        resolve_slides_llm_model("google/gemma-4-26b-a4b-it:free", slides_default="gpt-5")
+        resolve_slides_llm_model(
+            "google/gemma-4-26b-a4b-it:free", slides_default="gpt-5"
+        )
         == "gpt-5"
     )
     assert resolve_slides_llm_model("gpt-5.2", slides_default="gpt-5") == "gpt-5"
@@ -202,7 +226,8 @@ def test_apply_slides_model_override_when_deck_open() -> None:
     """
     assert apply_slides_model_override("gpt-4.1-mini", None, None) == "gpt-4.1-mini"
     assert (
-        apply_slides_model_override("gpt-4.1-mini", {"slides": {}}, None) == "gpt-4.1-mini"
+        apply_slides_model_override("gpt-4.1-mini", {"slides": {}}, None)
+        == "gpt-4.1-mini"
     )
     assert (
         apply_slides_model_override(
@@ -283,7 +308,8 @@ def _unimportable(*prefixes: str) -> Iterator[None]:
 
     def blocked(fullname: str) -> bool:
         return any(
-            fullname == prefix or fullname.startswith(f"{prefix}.") for prefix in prefixes
+            fullname == prefix or fullname.startswith(f"{prefix}.")
+            for prefix in prefixes
         )
 
     class _Blocker:
@@ -797,63 +823,61 @@ def test_validate_configured_slides_model_accepts_a_registered_id() -> None:
     validate_configured_slides_model(_registry_with_slides_model(), "claude-sonnet-5")
 
 
-def test_list_slides_sections_is_once_per_turn() -> None:
+def test_read_deck_is_once_per_turn() -> None:
     tokens = (
-        slides_list_calls.set(0),
-        slides_section_read_indexes.set([]),
+        slides_reads.set([]),
         slides_writes_completed.set([]),
     )
     try:
-        assert reject_repeat_list_slides_sections() is None
-        note_slides_list()
-        blocked = reject_repeat_list_slides_sections()
+        assert reject_repeat_deck_read() is None
+        # A tool runs in a copy of the turn's context: what it notes reaches the turn.
+        contextvars.copy_context().run(note_slides_deck_read)
+        blocked = reject_repeat_deck_read()
         assert blocked is not None
         assert "already ran this turn" in blocked["error"]
     finally:
-        slides_list_calls.reset(tokens[0])
-        slides_section_read_indexes.reset(tokens[1])
-        slides_writes_completed.reset(tokens[2])
-
-
-def test_section_read_budget_is_three_unique_slides() -> None:
-    tokens = (
-        slides_section_read_indexes.set([]),
-        slides_writes_completed.set([]),
-    )
-    try:
-        for index in range(MAX_SLIDES_SECTION_READS):
-            assert reject_slides_section_read(index) is None
-            note_slides_section_read(index)
-        blocked = reject_slides_section_read(MAX_SLIDES_SECTION_READS)
-        assert blocked is not None
-        assert "budget reached" in blocked["error"]
-        assert reject_slides_section_read(0) is not None
-        assert "already read" in reject_slides_section_read(0)["error"]
-    finally:
-        slides_section_read_indexes.reset(tokens[0])
+        slides_reads.reset(tokens[0])
         slides_writes_completed.reset(tokens[1])
 
 
-def test_section_read_refuses_a_slide_already_written() -> None:
+def test_read_slide_budget_is_three_unique_slides() -> None:
     tokens = (
-        slides_section_read_indexes.set([]),
+        slides_reads.set([]),
+        slides_writes_completed.set([]),
+    )
+    try:
+        for index in range(MAX_SLIDE_READS):
+            assert reject_slide_read(index) is None
+            note_slide_read(index)
+        blocked = reject_slide_read(MAX_SLIDE_READS)
+        assert blocked is not None
+        assert "budget reached" in blocked["error"]
+        assert reject_slide_read(0) is not None
+        assert "already read" in reject_slide_read(0)["error"]
+    finally:
+        slides_reads.reset(tokens[0])
+        slides_writes_completed.reset(tokens[1])
+
+
+def test_read_slide_refuses_a_slide_already_written() -> None:
+    tokens = (
+        slides_reads.set([]),
         slides_writes_completed.set([]),
     )
     try:
         note_slides_write("slide 18")
-        blocked = reject_slides_section_read(17)
+        blocked = reject_slide_read(17)
         assert blocked is not None
         assert "already wrote" in blocked["error"]
-        assert reject_slides_section_read(0) is None
+        assert reject_slide_read(0) is None
     finally:
-        slides_section_read_indexes.reset(tokens[0])
+        slides_reads.reset(tokens[0])
         slides_writes_completed.reset(tokens[1])
 
 
 def test_bind_slides_research_policy_resets_the_read_budget() -> None:
     tokens = (
-        slides_list_calls.set(4),
-        slides_section_read_indexes.set([0, 1, 2]),
+        slides_reads.set([0, 1, 2, "#outline"]),
         slides_active_slug.set("untitled-mtsqs99k"),
         slides_brief.set(None),
     )
@@ -863,11 +887,9 @@ def test_bind_slides_research_policy_resets_the_read_budget() -> None:
             has_prior_assistant=True,
             client_context={"slides": {"slug": "untitled-mtsqs99k"}},
         )
-        assert slides_list_calls.get() == 0
-        assert slides_section_read_indexes.get() == []
-        assert reject_repeat_list_slides_sections() is None
+        assert slides_reads.get() == []
+        assert reject_repeat_deck_read() is None
     finally:
-        slides_list_calls.reset(tokens[0])
-        slides_section_read_indexes.reset(tokens[1])
-        slides_active_slug.reset(tokens[2])
-        slides_brief.reset(tokens[3])
+        slides_reads.reset(tokens[0])
+        slides_active_slug.reset(tokens[1])
+        slides_brief.reset(tokens[2])

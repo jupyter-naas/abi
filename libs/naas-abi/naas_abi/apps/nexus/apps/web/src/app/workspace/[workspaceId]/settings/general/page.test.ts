@@ -4,7 +4,7 @@ import { CATALOG_LANGUAGES } from '@/i18n/config';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
-// The config preseeding and the group list read the API: not under test here.
+// The config preseeding, the GitHub link and the group list read the API: not under test here.
 // The wallpaper editor stands in: its props are kept, and the page's Save and Discard reach it.
 const wallpaper = vi.hoisted(() => ({
   props: null as null | { control?: { current: unknown }; onDirtyChange?: (dirty: boolean) => void },
@@ -19,6 +19,7 @@ vi.mock('../../home/components/background-image-editor', () => ({
   },
 }));
 vi.mock('./workspace-configuration', () => ({ WorkspaceConfiguration: () => null }));
+vi.mock('./github-link', () => ({ GitHubLinkSettings: () => null }));
 vi.mock('@/lib/home-background', () => ({ fetchCurrentBackgroundImage: vi.fn(async () => undefined) }));
 vi.mock('@/lib/workspace-groups', () => ({ existingWorkspaceGroups: vi.fn(async () => ['Audit']) }));
 // The organizations the Organization field lists: two, the workspace's own among them, with

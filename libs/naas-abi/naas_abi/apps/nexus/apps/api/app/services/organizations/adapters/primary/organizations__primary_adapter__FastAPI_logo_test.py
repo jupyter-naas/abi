@@ -1,4 +1,4 @@
-"""Organization logos (square and rectangle): stored in the organization's drive,
+"""Organization logos (square, rectangle, and the decks' light and dark): stored in the organization's drive,
 served under ``/api`` to ``<img>`` tags without a session (#1970)."""
 
 from __future__ import annotations
@@ -124,6 +124,30 @@ def test_rectangle_upload_is_its_own_logo() -> None:
     # An uploaded SVG never runs script on the API's origin.
     assert "sandbox" in served.headers["content-security-policy"]
     assert client.get("/api/organizations/org-1/logo/square").content == b"square"
+
+
+@pytest.mark.parametrize("kind", ["light", "dark"])
+def test_the_deck_logos_are_their_own(kind: str) -> None:
+    storage = MemoryStorage()
+    client, service, _ = _client(storage=storage)
+
+    resp = _upload(client, kind, b"<svg/>", "image/svg+xml")
+
+    assert resp.status_code == 200, resp.text
+    field = f"logo_{kind}_url"
+    url = resp.json()[field]
+    assert url.startswith(f"/api/organizations/org-1/logo/{kind}?v=")
+    assert storage.paths() == {f"{PREFIX}/logo-{kind}.svg"}
+    updates = service.update_organization.await_args.kwargs["updates"]
+    assert getattr(updates, field) == url
+    assert updates.set_fields == {field, "updated_at"}
+    assert client.get(url).content == b"<svg/>"
+
+
+def test_an_unknown_logo_kind_cannot_be_uploaded() -> None:
+    client, service, _ = _client()
+    assert _upload(client, "banner", b"png").status_code == 404
+    service.update_organization.assert_not_awaited()
 
 
 def test_a_new_logo_archives_the_previous_one_and_changes_the_url() -> None:

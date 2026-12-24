@@ -1,0 +1,103 @@
+{
+  "description": "A workflow has fewer steps than its layout's minimum (no arrangement places two).",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review",
+          "subtitle": "Where we stand and what comes next",
+          "date": "October 2026",
+          "picture": {
+            "src": "operations/slides/quarterly-review/assets/team.jpg",
+            "alt": "The team at the offsite"
+          }
+        },
+        "notes": "Welcome everyone."
+      },
+      {
+        "id": "s2",
+        "layout": "agenda",
+        "slots": {
+          "title": "Agenda",
+          "items": [
+            "Results",
+            "Customers"
+          ]
+        }
+      },
+      {
+        "id": "s3",
+        "layout": "section",
+        "slots": {
+          "title": "Results"
+        }
+      },
+      {
+        "id": "s4",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "lead": "A **strong** quarter, led by renewals.",
+          "body": "Three drivers:\n\n- renewals up *12 %*\n- two new partners\n- see the [dashboard](https://example.org/q3)"
+        }
+      },
+      {
+        "id": "s5",
+        "layout": "section",
+        "slots": {
+          "title": "Customers",
+          "description": "Who bought, and why."
+        }
+      },
+      {
+        "id": "s6",
+        "layout": "one-column",
+        "slots": {
+          "title": "Retention is the story",
+          "body": "Nine customers in ten renewed."
+        }
+      },
+      {
+        "id": "s7",
+        "layout": "workflow",
+        "slots": {
+          "title": "How we ship",
+          "steps": [
+            {
+              "label": "Plan"
+            },
+            {
+              "label": "Ship"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "structure",
+      "rule": "arrangement",
+      "message": "slide s7, slot steps: no arrangement of layout workflow places this value: it places 3 to 6 items",
+      "slide": "s7",
+      "slot": "steps",
+      "item": null,
+      "limit": null,
+      "actual": null
+    },
+    {
+      "level": "structure",
+      "rule": "min-items",
+      "message": "slide s7, slot steps: 2 items, at least 3",
+      "slide": "s7",
+      "slot": "steps",
+      "item": null,
+      "limit": 3,
+      "actual": 2
+    }
+  ]
+}

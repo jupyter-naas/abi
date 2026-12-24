@@ -84,7 +84,7 @@ def _sanitize_workspace_read(path: str, result: dict[str, Any]) -> dict[str, Any
     if "slides/" in normalized and normalized.endswith("deck.html"):
         notes.append(
             "This is a slides deck. Call transfer_to_Slides, or use "
-            "list_slides_sections / read_slides_section / write_slides_sections. "
+            "read_deck / read_slide / set_slots. "
             "Do not read_file this path again."
         )
     out["warning"] = " ".join(notes)

@@ -5,10 +5,9 @@ import { testText } from '@/i18n/testing';
 /** A label in English: a message of the catalog translated, a name as it is. */
 const en = testText();
 
-import { DEFAULT_SLIDES_TEMPLATE_ID } from './create-slides-project';
 import {
   DEFAULT_TEMPLATE_PREVIEW,
-  SLIDES_HOME_BLANK_TEMPLATE_ID,
+  resolveSlidesTemplateId,
   slidesHomeTemplateCards,
   slidesTemplateMenuRows,
   templateAssetLabel,
@@ -92,27 +91,32 @@ describe('templateNamespaceLabel', () => {
 });
 
 describe('slidesHomeTemplateCards', () => {
-  it('pins Blank to the default seed even when the catalog is empty', () => {
+  it('leaves Blank to the server default while the catalog is empty', () => {
     expect(slidesHomeTemplateCards([])).toEqual([
-      { id: DEFAULT_SLIDES_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true },
+      { id: '', label: msg('documents.office.templates.blank'), blank: true },
     ]);
-    expect(SLIDES_HOME_BLANK_TEMPLATE_ID).toBe(DEFAULT_SLIDES_TEMPLATE_ID);
   });
 
-  it('puts Blank first, then catalog names in source order', () => {
+  it('puts Blank (the flagged default) first, then catalog names in source order', () => {
     const cards = slidesHomeTemplateCards([
       { id: 'acme/industry-v2', name: 'Industry' },
-      { id: 'abi/minimal-light-v1', name: 'Minimal Light' },
-      { id: 'abi/pitch-dark-v1', name: 'Pitch Dark' },
+      { id: 'abi/default', name: 'Default', is_default: true },
+      { id: 'acme/house', name: 'House' },
     ]);
-    expect(cards.map((card) => en(card.label))).toEqual([
-      'Blank',
-      'Industry',
-      'Pitch Dark',
-    ]);
-    expect(cards[0]?.id).toBe('abi/minimal-light-v1');
+    expect(cards.map((card) => en(card.label))).toEqual(['Blank', 'Industry', 'House']);
+    expect(cards[0]?.id).toBe('abi/default');
     expect(cards[1]?.id).toBe('acme/industry-v2');
     expect(cards.every((card) => !en(card.label).includes('/'))).toBe(true);
+  });
+});
+
+describe('resolveSlidesTemplateId', () => {
+  it('prefers the asked id, then the flagged default, then the first row', () => {
+    const rows = [{ id: 'acme/house' }, { id: 'abi/default', is_default: true }];
+    expect(resolveSlidesTemplateId(rows, 'acme/other')).toBe('acme/other');
+    expect(resolveSlidesTemplateId(rows)).toBe('abi/default');
+    expect(resolveSlidesTemplateId([{ id: 'acme/house' }])).toBe('acme/house');
+    expect(resolveSlidesTemplateId([])).toBeUndefined();
   });
 });
 

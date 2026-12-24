@@ -449,6 +449,16 @@ async def stream_chat_response(
 
                 bind_feature_context(client_ctx)
 
+                # The Slides tools write through the deck's one write path, for this
+                # user in the turn's workspace (#2206).
+                from naas_abi.apps.nexus.apps.api.app.services.slides.agent import (
+                    bind_agent_slides,
+                )
+
+                bind_agent_slides(
+                    None, current_user, str(turn_workspace) if turn_workspace else None
+                )
+
                 sheets_ctx = client_ctx.get("sheets") if isinstance(client_ctx, dict) else None
                 open_sheet_slug = ""
                 if isinstance(sheets_ctx, dict):
@@ -488,27 +498,19 @@ async def stream_chat_response(
                     client_ctx,
                 )
 
-                sidecar_slug = open_sheet_slug or open_slug
-                if sidecar_slug and request.workspace_id:
+                # A Slides deck has no Coder runtime (#2209): its tools work on the
+                # deck's repository. Sheets and Documents still bind theirs.
+                if open_sheet_slug and request.workspace_id:
                     try:
-                        if open_sheet_slug:
-                            from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary.sheets__primary_adapter__FastAPI import (
-                                lookup_slides_sidecar as lookup_sheets_sidecar,
-                            )
+                        from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary.sheets__primary_adapter__FastAPI import (
+                            lookup_slides_sidecar as lookup_sheets_sidecar,
+                        )
 
-                            lookup_fn = lookup_sheets_sidecar
-                        else:
-                            from naas_abi.apps.nexus.apps.api.app.services.slides.adapters.primary.slides__primary_adapter__FastAPI import (
-                                lookup_slides_sidecar,
-                            )
-
-                            lookup_fn = lookup_slides_sidecar
-
-                        ws_base, ws_secret = await lookup_fn(
+                        ws_base, ws_secret = await lookup_sheets_sidecar(
                             db,
                             workspace_id=str(request.workspace_id),
                             user_id=str(current_user.id),
-                            slug=sidecar_slug,
+                            slug=open_sheet_slug,
                         )
                         if ws_base and ws_secret:
                             coder_workspace_base.set(ws_base)
@@ -516,7 +518,7 @@ async def stream_chat_response(
                     except Exception:
                         logger.warning(
                             "Failed to bind office sidecar for %s",
-                            sidecar_slug,
+                            open_sheet_slug,
                             exc_info=True,
                         )
                 elif open_document_slug and request.workspace_id:

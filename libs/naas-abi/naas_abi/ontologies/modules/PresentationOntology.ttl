@@ -1,0 +1,465 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix dc11: <http://purl.org/dc/elements/1.1/> .
+@prefix bfo: <http://purl.obolibrary.org/obo/> .
+@prefix cco: <https://www.commoncoreontologies.org/> .
+@prefix abi: <http://ontology.naas.ai/abi/> .
+@prefix pres: <http://ontology.naas.ai/presentation/> .
+
+abi:PresentationOntology a owl:Ontology ;
+  # One owl:imports statement per IRI - onto2py's codegen pre-scan only matches
+  # an IRI directly after the `owl:imports` keyword.
+  owl:imports <http://ontology.naas.ai/abi/Ontology> ;
+  owl:imports <http://ontology.naas.ai/abi/DocumentContentEntityOntology> ;
+  owl:imports <https://www.commoncoreontologies.org/InformationEntityOntology> ;
+  dc:title "Presentation Ontology"@en ;
+  dc:description "The deck contract of Nexus Slides: a deck and its slides as document content, the layouts and slots that prescribe them, and the theme that styles them."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  rdfs:comment "HOW WE KNOW: a deck is content, the same whether deck.json, the HTML render, the PPTX or the PDF carries it. A file's slide (ppt:Slide in the marketplace PowerPoint module) is the bearer of a pres:Slide. Decision: docs/adr/20261222_nexus_slides_deck_contract.md."@en ;
+  rdfs:seeAlso <https://raw.githubusercontent.com/jupyter-naas/abi/refs/heads/main/libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology.ttl> ;
+  abi:pythonPackage "naas_abi" ;
+  abi:ontologyResource "ontologies/modules/PresentationOntology.ttl" ;
+  abi:pythonResource "ontologies/modules/PresentationOntology.py" ;
+  dc11:contributor "Florent Ravenel" ;
+  dc11:date "2026-12-22"^^xsd:date .
+
+#################################################################
+# Object properties
+#################################################################
+
+# HOW WE KNOW - a deck has its slides as parts
+pres:hasSlide a owl:ObjectProperty ;
+    rdfs:subPropertyOf bfo:BFO_0000178 ;
+    owl:inverseOf pres:isSlideOf ;
+    rdfs:label "has slide"@en ;
+    skos:definition "Relates a deck to a slide that is one of its parts."@en ;
+    rdfs:domain pres:Deck ;
+    rdfs:range pres:Slide .
+
+pres:isSlideOf a owl:ObjectProperty ;
+    rdfs:subPropertyOf bfo:BFO_0000176 ;
+    owl:inverseOf pres:hasSlide ;
+    rdfs:label "is slide of"@en ;
+    skos:definition "Relates a slide to the deck it is part of."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range pres:Deck .
+
+# HOW WE KNOW - a slide has the values of its slots as parts
+pres:hasSlotContent a owl:ObjectProperty ;
+    rdfs:subPropertyOf bfo:BFO_0000178 ;
+    rdfs:label "has slot content"@en ;
+    skos:definition "Relates a slide to the content it puts in one slot of its layout. Each slot name is a sub-property (http://ontology.naas.ai/presentation/slot/<name>)."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range pres:SlotContent .
+
+# HOW WE KNOW - a layout has its slots as parts
+pres:hasSlot a owl:ObjectProperty ;
+    rdfs:subPropertyOf bfo:BFO_0000178 ;
+    rdfs:label "has slot"@en ;
+    skos:definition "Relates a layout to one of the slots it places on the slide."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range pres:Slot .
+
+# HOW WE KNOW - a layout prescribes the slides that use it
+pres:usesLayout a owl:ObjectProperty ;
+    rdfs:subPropertyOf cco:ont00001920 ;
+    rdfs:label "uses layout"@en ;
+    skos:definition "Relates a slide to the layout that prescribes where its content goes."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range pres:Layout .
+
+# HOW WE KNOW - a theme prescribes the look of a deck
+pres:usesTheme a owl:ObjectProperty ;
+    rdfs:subPropertyOf cco:ont00001920 ;
+    rdfs:label "uses theme"@en ;
+    skos:definition "Relates a deck to the theme that prescribes its colours, fonts and type scale."@en ;
+    rdfs:domain pres:Deck ;
+    rdfs:range pres:Theme .
+
+#################################################################
+# Annotation properties
+#################################################################
+
+pres:slotPredicate a owl:AnnotationProperty ;
+    rdfs:label "slot predicate"@en ;
+    skos:definition "The property of a deck graph that relates a slide to the content of this slot."@en .
+
+#################################################################
+# Datatype properties
+#################################################################
+
+pres:themeId a owl:DatatypeProperty ;
+    rdfs:label "theme id"@en ;
+    skos:definition "Identifier of the theme a deck uses, as deck.json names it."@en ;
+    rdfs:domain pres:Deck ;
+    rdfs:range xsd:string .
+
+pres:slideId a owl:DatatypeProperty ;
+    rdfs:label "slide id"@en ;
+    skos:definition "Stable identifier of a slide in its deck: moving, editing or changing the layout of the slide keeps it."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range xsd:string .
+
+pres:child a owl:ObjectProperty ;
+    rdfs:label "child"@en ;
+    skos:definition "Relates a box of a tree slot (a person of an organization chart) to a box under it."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range pres:SlotContent .
+
+pres:arrangement a owl:DatatypeProperty ;
+    rdfs:label "arrangement"@en ;
+    skos:definition "The preset of the layout that places a structured slot of the slide, as <slot>@<preset>."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range xsd:string .
+
+pres:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en ;
+    skos:definition "Rank of a slide in its deck, or of an item in its slot, from 0."@en ;
+    rdfs:range xsd:integer .
+
+pres:notes a owl:DatatypeProperty ;
+    rdfs:label "notes"@en ;
+    skos:definition "Speaker notes of a slide."@en ;
+    rdfs:domain pres:Slide ;
+    rdfs:range xsd:string .
+
+pres:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en ;
+    skos:definition "What a reader sees of a slot content: its Markdown without markup or link targets."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range xsd:string .
+
+pres:markdown a owl:DatatypeProperty ;
+    rdfs:label "markdown"@en ;
+    skos:definition "A slot content as written: bold, italic, links and, in a text slot, bullets."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range xsd:string .
+
+pres:cell a owl:DatatypeProperty ;
+    rdfs:label "cell"@en ;
+    skos:definition "The text of one cell of a table row."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range xsd:string .
+
+pres:src a owl:DatatypeProperty ;
+    rdfs:label "source"@en ;
+    skos:definition "Path of an image in the workspace drive."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range xsd:string .
+
+pres:alt a owl:DatatypeProperty ;
+    rdfs:label "alt text"@en ;
+    skos:definition "Text that replaces an image for a reader who cannot see it."@en ;
+    rdfs:domain pres:SlotContent ;
+    rdfs:range xsd:string .
+
+pres:layoutId a owl:DatatypeProperty ;
+    rdfs:label "layout id"@en ;
+    skos:definition "Identifier of a layout, as deck.json names it."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range xsd:string .
+
+pres:layoutRole a owl:DatatypeProperty ;
+    rdfs:label "layout role"@en ;
+    skos:definition "The part a layout plays in a deck: cover, agenda, section, content or closing."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range xsd:string .
+
+pres:pptxLayoutName a owl:DatatypeProperty ;
+    rdfs:label "PPTX layout name"@en ;
+    skos:definition "Name of the slide layout of the PowerPoint master that renders this layout."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range xsd:string .
+
+pres:slotName a owl:DatatypeProperty ;
+    rdfs:label "slot name"@en ;
+    skos:definition "Name of a slot in its layout, the key of its value in deck.json."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:readingOrder a owl:DatatypeProperty ;
+    rdfs:label "reading order"@en ;
+    skos:definition "Rank of a slot in its layout's reading order, from 0."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:required a owl:DatatypeProperty ;
+    rdfs:label "required"@en ;
+    skos:definition "Whether every slide on the layout must fill the slot."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:boolean .
+
+pres:minItems a owl:DatatypeProperty ;
+    rdfs:label "min items"@en ;
+    skos:definition "Fewest items a list slot takes."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:maxItems a owl:DatatypeProperty ;
+    rdfs:label "max items"@en ;
+    skos:definition "Most items a list slot takes."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:hasTabBar a owl:DatatypeProperty ;
+    rdfs:label "has tab bar"@en ;
+    skos:definition "Whether the master's tab bar, the deck's sections as tabs, tops the slides of the layout."@en ;
+    rdfs:domain pres:Layout ;
+    rdfs:range xsd:boolean .
+
+pres:shownIn a owl:DatatypeProperty ;
+    rdfs:label "shown in"@en ;
+    skos:definition "Where a slot shows when not in its own box on its slide: tabs, the tab bar of the content slides."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:choiceValue a owl:DatatypeProperty ;
+    rdfs:label "choice value"@en ;
+    skos:definition "One of the values a choice slot takes; the first is the default."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:arrangementId a owl:DatatypeProperty ;
+    rdfs:label "arrangement id"@en ;
+    skos:definition "The id of a preset that places the items or boxes of a structured slot."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:fieldName a owl:DatatypeProperty ;
+    rdfs:label "field name"@en ;
+    skos:definition "The name of a field of the items or boxes of a structured slot, a predicate of the deck graph."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:capacity a owl:DatatypeProperty ;
+    rdfs:label "capacity"@en ;
+    skos:definition "Characters that fit in the slot, per item for a list slot, measured for a theme."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:boxX a owl:DatatypeProperty ;
+    rdfs:label "box x"@en ;
+    skos:definition "Left edge of the slot's box on the 1280x720 canvas, in CSS pixels."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:boxY a owl:DatatypeProperty ;
+    rdfs:label "box y"@en ;
+    skos:definition "Top edge of the slot's box on the 1280x720 canvas, in CSS pixels."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:boxWidth a owl:DatatypeProperty ;
+    rdfs:label "box width"@en ;
+    skos:definition "Width of the slot's box, in CSS pixels."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:boxHeight a owl:DatatypeProperty ;
+    rdfs:label "box height"@en ;
+    skos:definition "Height of the slot's box, in CSS pixels."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+pres:pptxPlaceholderType a owl:DatatypeProperty ;
+    rdfs:label "PPTX placeholder type"@en ;
+    skos:definition "OOXML type of the placeholder that carries the slot in the PowerPoint layout (title, body, pic, ...)."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:string .
+
+pres:pptxPlaceholderIdx a owl:DatatypeProperty ;
+    rdfs:label "PPTX placeholder idx"@en ;
+    skos:definition "Index of the placeholder that carries the slot in the PowerPoint layout."@en ;
+    rdfs:domain pres:Slot ;
+    rdfs:range xsd:integer .
+
+# HOW WE KNOW - the render check measures each slide in headless Chromium (#2205)
+pres:overflowPx a owl:DatatypeProperty ;
+    rdfs:label "overflow (px)"@en ;
+    skos:definition "How far, in CSS px, the text of a box reaches past its top or its bottom edge, its scroll height against its client height included."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:clippedPx a owl:DatatypeProperty ;
+    rdfs:label "clipped (px)"@en ;
+    skos:definition "How far, in CSS px, the text of a box reaches past one of its sides, where the box cuts it off, its scroll width against its client width included."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:fontSizePt a owl:DatatypeProperty ;
+    rdfs:label "font size (pt)"@en ;
+    skos:definition "The smallest computed font size of the text a box holds, in points of the 1280x720 slide."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:floorPt a owl:DatatypeProperty ;
+    rdfs:label "floor (pt)"@en ;
+    skos:definition "The smallest font size the deck's theme allows in a slot, in points."@en ;
+    rdfs:domain pres:BoxMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:outsidePx a owl:DatatypeProperty ;
+    rdfs:label "outside the body area (px)"@en ;
+    skos:definition "How far, in CSS px, the area of a slot reaches outside the body area of the slide: between the side margins, under the tab bar and above the footer row."@en ;
+    rdfs:domain pres:AreaMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:overlapPx a owl:DatatypeProperty ;
+    rdfs:label "overlap (px)"@en ;
+    skos:definition "How deep, in CSS px, two areas of a slide overlap: the smaller side of their intersection."@en ;
+    rdfs:domain pres:OverlapMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:pixelRatio a owl:DatatypeProperty ;
+    rdfs:label "pixel ratio"@en ;
+    skos:definition "The pixels of a picture per CSS px it is shown at, along its more enlarged side."@en ;
+    rdfs:domain pres:PictureMeasurement ;
+    rdfs:range xsd:decimal .
+
+pres:footerShown a owl:DatatypeProperty ;
+    rdfs:label "footer shown"@en ;
+    skos:definition "Whether the footer of the slide's layout is shown on the slide."@en ;
+    rdfs:domain pres:FooterMeasurement ;
+    rdfs:range xsd:boolean .
+
+#################################################################
+# Classes
+#################################################################
+
+pres:Deck a owl:Class ;
+    rdfs:subClassOf abi:DocumentContentEntity ;
+    rdfs:label "Deck"@en ;
+    skos:altLabel "Presentation"@en , "Slide deck"@en ;
+    skos:definition "A document content entity made of an ordered series of slides, meant to be shown to an audience."@en ;
+    skos:example "The quarterly review deck, whether read from its deck.json, its HTML render or its PPTX export."@en .
+
+pres:Slide a owl:Class ;
+    rdfs:subClassOf abi:DocumentContentEntity ;
+    rdfs:label "Slide"@en ;
+    skos:definition "A document content entity that is one page of a deck: a layout and the content of its slots."@en ;
+    skos:example "The third slide of the quarterly review: a one-column slide titled 'Revenue grew in every region'."@en ;
+    rdfs:comment "Content, not the part of a file that carries it: a slide of a .pptx file is its bearer."@en .
+
+pres:SlotContent a owl:Class ;
+    rdfs:subClassOf cco:ont00000958 ;
+    rdfs:label "Slot Content"@en ;
+    skos:definition "An information content entity that is the part of a slide filling one slot of its layout: a title, a paragraph, a bullet, an image reference."@en .
+
+pres:Layout a owl:Class ;
+    rdfs:subClassOf cco:ont00000965 ;
+    rdfs:label "Layout"@en ;
+    skos:definition "A prescriptive information content entity that prescribes where the content of a slide goes: fixed boxes on a 1280x720 canvas, each a slot."@en ;
+    skos:example "The two-columns layout: a title, a lead and two bodies side by side."@en .
+
+pres:Theme a owl:Class ;
+    rdfs:subClassOf cco:ont00000965 ;
+    rdfs:label "Theme"@en ;
+    skos:definition "A prescriptive information content entity that prescribes the colours, fonts and type scale of a deck, derived from an organization's branding."@en .
+
+pres:Slot a owl:Class ;
+    rdfs:subClassOf cco:ont00000965 ;
+    rdfs:label "Slot"@en ;
+    skos:definition "A prescriptive information content entity, part of a layout, that prescribes one box of the slide: what kind of content it takes, how much, and which placeholder of the PowerPoint layout carries it."@en .
+
+pres:TitleSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Title Slot"@en ;
+    skos:definition "A slot that takes the title of the slide."@en .
+
+pres:SubtitleSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Subtitle Slot"@en ;
+    skos:definition "A slot that takes one line under a title."@en .
+
+pres:LeadSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Lead Slot"@en ;
+    skos:definition "A slot that takes the sentence introducing the slide's content."@en .
+
+pres:HeadingSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Heading Slot"@en ;
+    skos:definition "A slot that takes the one-line heading of a box: a column, a cell or a side of a comparison."@en .
+
+pres:TextSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Text Slot"@en ;
+    skos:definition "A slot that takes paragraphs and bullets."@en .
+
+pres:BulletsSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Bullets Slot"@en ;
+    skos:definition "A slot that takes a list of short items."@en .
+
+pres:ImageSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Image Slot"@en ;
+    skos:definition "A slot that takes a picture from the workspace drive, with its alt text."@en .
+
+pres:FigureSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Figure Slot"@en ;
+    skos:definition "A slot that takes a key figure: a number or a short value set large."@en .
+
+pres:CaptionSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Caption Slot"@en ;
+    skos:definition "A slot that takes a short line of small text: a caption, a date, a source."@en .
+
+pres:ItemsSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Items Slot"@en ;
+    skos:definition "A slot that takes a list of items with named fields (workflow steps, graph boxes, experiences), placed by a preset of the layout for their count."@en .
+
+pres:TreeSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Tree Slot"@en ;
+    skos:definition "A slot that takes a tree of boxes with named fields (an organization chart), placed by a preset of the layout for its shape."@en .
+
+pres:ChoiceSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Choice Slot"@en ;
+    skos:definition "A slot that takes one of a fixed set of values, such as the arrangement of a graph."@en .
+
+pres:TablePlaceholderSlot a owl:Class ;
+    rdfs:subClassOf pres:Slot ;
+    rdfs:label "Table Placeholder Slot"@en ;
+    skos:definition "A slot that takes the rows of a table."@en .
+
+[] a owl:AllDisjointClasses ;
+    owl:members ( pres:TitleSlot pres:SubtitleSlot pres:LeadSlot pres:HeadingSlot pres:TextSlot pres:BulletsSlot pres:ImageSlot pres:FigureSlot pres:CaptionSlot pres:TablePlaceholderSlot pres:ItemsSlot pres:TreeSlot pres:ChoiceSlot ) .
+
+# HOW WE KNOW - a render measurement is about a slide as Chromium draws it (#2205)
+pres:RenderMeasurement a owl:Class ;
+    rdfs:subClassOf cco:ont00001163 ;
+    rdfs:label "Render Measurement"@en ;
+    skos:definition "A measurement information content entity that is a measurement of a slide as headless Chromium draws it at 1280x720: what the render check of a save holds against the render shapes."@en .
+
+pres:BoxMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Box Measurement"@en ;
+    skos:definition "A render measurement of one box that holds text: a slot, an agenda row, a tab, an item of a structured slot or one of its fields."@en .
+
+pres:AreaMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Area Measurement"@en ;
+    skos:definition "A render measurement of where the area of a slot, or of an item of a structured slot, lies against the body area of the slide."@en .
+
+pres:OverlapMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Overlap Measurement"@en ;
+    skos:definition "A render measurement of two areas of a slide that meet: two slots, two items, or a slot and a piece of the chrome."@en .
+
+pres:PictureMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Picture Measurement"@en ;
+    skos:definition "A render measurement of a picture of a slot: its pixels against the box it fills."@en .
+
+pres:FooterMeasurement a owl:Class ;
+    rdfs:subClassOf pres:RenderMeasurement ;
+    rdfs:label "Footer Measurement"@en ;
+    skos:definition "A render measurement of whether a slide whose layout has a footer shows it."@en .
