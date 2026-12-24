@@ -80,17 +80,20 @@ def test_the_profile_is_dockers_default_and_the_additions_after_it() -> None:
     assert UPSTREAM_URL in profile["comment"] and "2026-12-23" in profile["comment"]
 
 
-def test_the_additions_are_clone_and_unshare_for_chromiums_namespaces_only() -> None:
-    """Nothing else: clone3 keeps Docker's ENOSYS (pinned by the digest), setns and
-    mount stay CAP_SYS_ADMIN's."""
+def test_the_additions_are_what_chromiums_namespace_sandbox_needs_only() -> None:
+    """clone and unshare for its namespaces, chroot where the container dropped
+    CAP_SYS_CHROOT. Nothing else: clone3 keeps Docker's ENOSYS (pinned by the digest),
+    setns and mount stay CAP_SYS_ADMIN's."""
     added = _added(_profile())
-    assert [rule["names"] for rule in added] == [["clone"], ["clone"], ["unshare"]]
+    names = [rule["names"] for rule in added]
+    assert names == [["clone"], ["clone"], ["unshare"], ["chroot"]]
     for rule in added:
         assert rule["action"] == "SCMP_ACT_ALLOW"
+        assert len(rule["comment"]) > len(MARKER) + 40, "say why the rule is there"
+    clone, clone_s390, unshare, chroot = added
+    for rule in (clone, clone_s390, unshare):
         # With CAP_SYS_ADMIN, Docker's own rules already allow them.
         assert rule["excludes"]["caps"] == ["CAP_SYS_ADMIN"]
-        assert len(rule["comment"]) > len(MARKER) + 40, "say why the rule is there"
-    clone, clone_s390, unshare = added
     # clone(flags, ...): flags is the first argument, the second on s390.
     assert _masked(clone) == (0, OTHER_NAMESPACES)
     assert clone["excludes"]["arches"] == ["s390", "s390x"]
@@ -98,6 +101,13 @@ def test_the_additions_are_clone_and_unshare_for_chromiums_namespaces_only() -> 
     assert clone_s390["includes"]["arches"] == ["s390", "s390x"]
     # unshare(flags) can also ask for a time namespace, which Chromium never does.
     assert _masked(unshare) == (0, OTHER_NAMESPACES | CLONE_NEWTIME)
+    # With CAP_SYS_CHROOT in the container's set, Docker's own rule allows it.
+    assert chroot == {
+        "names": ["chroot"],
+        "action": "SCMP_ACT_ALLOW",
+        "comment": chroot["comment"],
+        "excludes": {"caps": ["CAP_SYS_CHROOT"]},
+    }
 
 
 def test_the_root_stack_runs_the_api_with_the_profile() -> None:

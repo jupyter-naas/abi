@@ -271,7 +271,7 @@ Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`
   (`libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/`): it is a setting of the
   container, read by Docker, never by the API. It is Docker's default profile unchanged
   (`github.com/moby/profiles` `seccomp/v0.3.0`, the one Docker Engine 29.10.2 vendors, copied on
-  2026-12-23; the file's `comment` names it), then three rules, each with its reason:
+  2026-12-23; the file's `comment` names it), then four rules, each with its reason:
   1. `clone` whose flags hold no mount, UTS, IPC or cgroup namespace flag. Chromium clones its
      zygote into new user, PID and network namespaces, then each renderer into a new PID
      namespace from inside them, without `CLONE_NEWUSER`: a rule that required it crashed every
@@ -280,6 +280,12 @@ Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`
   2. The same on s390, where the flags are `clone`'s second argument.
   3. `unshare` with the same mask, plus the time namespace: `unshare(CLONE_NEWUSER)`, which
      Chromium and `browser.user_namespaces()` call.
+  4. `chroot` in a container without `CAP_SYS_CHROOT` (`cap_drop: [ALL]`), where Docker's rule
+     leaves it out: the sandbox chroots into an empty directory from inside its user namespace.
+     Without it the zygote dies (`Zygote process exited prematurely (namespace sandbox)`), and
+     since user namespaces are allowed the launch is refused (`NO_SANDBOX`): every save would
+     answer 503 (measured). Outside a user namespace the kernel still refuses it to a process
+     without the capability (measured, root included).
 
   Nothing else: `clone3` keeps Docker's `ENOSYS` (seccomp cannot read its flags; glibc falls
   back to `clone`); `setns`, `mount` and the other namespaces stay `CAP_SYS_ADMIN`'s. Without
@@ -304,9 +310,11 @@ Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`
   nothing changes: as `chromium`, unsandboxed, `AS_USER_UNSANDBOXED` logged, the page renders.
   `slides/tests/sealed_render_test.py` and `chromium_pool_test.py` pass in both. The same image
   run as an unprivileged uid (the path of `Dockerfile.linux.x86_64`, user `abi`) behaves the
-  same way.
+  same way, also hardened as a deployment may run it (`cap_drop: [ALL]`,
+  `no-new-privileges`): sandboxed with the profile (the sealed-render and pool tests pass),
+  unsandboxed and logged without.
 - **Tests:** `tests/unit/test_slides_seccomp_profile.py` (the base is Docker's, by digest; the
-  three rules; the root compose), the CLI's `deploy/local_test.py` and `deploy/dokploy_test.py`
+  four rules; the root compose), the CLI's `deploy/local_test.py` and `deploy/dokploy_test.py`
   (the copy, `security_opt` on `abi` only).
 - **Upgrading a deployment made before #2281** (Bob, zen, a Dokploy install, any compose that
   runs the API): put the file next to the compose file (`abi deploy local --regenerate` or `abi
@@ -323,7 +331,7 @@ Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`
   seccomp=<file>` takes it too. It is in Docker's format, which containerd does not read
   (`includes` and `excludes` would be dropped): it is not a Kubernetes `Localhost` profile.
 - **Moving to a newer Docker profile:** replace the base with the new `default.json`, keep the
-  three rules at the end, update the `comment` and the digest in the test.
+  four rules at the end, update the `comment` and the digest in the test.
 
 ## Consequences
 

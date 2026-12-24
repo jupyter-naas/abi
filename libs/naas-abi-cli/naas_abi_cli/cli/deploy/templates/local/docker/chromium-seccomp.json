@@ -1,5 +1,5 @@
 {
-	"comment": "Seccomp profile of the container that runs the Nexus API (#2281): Docker's default profile, github.com/moby/profiles seccomp/v0.3.0 (the one Docker Engine 29.10.2 vendors), copied unchanged from https://github.com/moby/profiles/blob/seccomp/v0.3.0/seccomp/default.json on 2026-12-23, then the three rules marked 'Nexus Slides (#2281)' at the end of syscalls, so the Slides render check's Chromium can sandbox itself. Why each rule, and nothing else: docs/adr/20261223_nexus_slides_render_check.md, D9.",
+	"comment": "Seccomp profile of the container that runs the Nexus API (#2281): Docker's default profile, github.com/moby/profiles seccomp/v0.3.0 (the one Docker Engine 29.10.2 vendors), copied unchanged from https://github.com/moby/profiles/blob/seccomp/v0.3.0/seccomp/default.json on 2026-12-23, then the four rules marked 'Nexus Slides (#2281)' at the end of syscalls, so the Slides render check's Chromium can sandbox itself. Why each rule, and nothing else: docs/adr/20261223_nexus_slides_render_check.md, D9.",
 	"defaultAction": "SCMP_ACT_ERRNO",
 	"defaultErrnoRet": 1,
 	"archMap": [
@@ -1287,6 +1287,18 @@
 			"excludes": {
 				"caps": [
 					"CAP_SYS_ADMIN"
+				]
+			}
+		},
+		{
+			"names": [
+				"chroot"
+			],
+			"action": "SCMP_ACT_ALLOW",
+			"comment": "Nexus Slides (#2281): chroot in a container that dropped CAP_SYS_CHROOT (cap_drop: [ALL]), where Docker's rule above leaves it out: Chromium's namespace sandbox chroots into an empty directory from inside its user namespace, where it holds that capability; without it the sandbox crashes and the launch is refused. Outside a user namespace it made, the kernel still refuses it to a process without the capability.",
+			"excludes": {
+				"caps": [
+					"CAP_SYS_CHROOT"
 				]
 			}
 		}
