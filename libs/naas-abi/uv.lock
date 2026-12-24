@@ -2103,7 +2103,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.31.0"
+version = "8.32.0"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },

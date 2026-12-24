@@ -121,6 +121,67 @@
 
 <!-- version list -->
 
+## v8.32.0 (2026-12-24)
+
+### Bug Fixes
+
+- **nexus**: Ontology History panel stays in view, compares past loaded versions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`4260d5b`](https://github.com/jupyter-naas/abi/commit/4260d5b163f8d2ca99d5af2a92264cc67b940f09))
+
+- **nexus**: Ontology History tab refreshes in place, one download per version
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`de0bdc1`](https://github.com/jupyter-naas/abi/commit/de0bdc1d0038d7d06d4e893efdffa776e338b6c8))
+
+### Chores
+
+- **nexus**: Regenerate the IAM ontology with the ontology version actions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`a5b6f3c`](https://github.com/jupyter-naas/abi/commit/a5b6f3c0c8ce2e7e491e2a20997bb8d35abb62dc))
+
+- **nexus**: Regenerate the platform and IAM ontology modules
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`f51ccc5`](https://github.com/jupyter-naas/abi/commit/f51ccc5d128135a5654a9b13a2b5c79a67b52ad6))
+
+### Documentation
+
+- **nexus**: ADR and AGENTS.md for ontology versions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`f703085`](https://github.com/jupyter-naas/abi/commit/f703085d49645a9da84ae708076be76e4d8ed695))
+
+### Features
+
+- **nexus**: Hold ontology saves across API processes and announce versions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`5db2885`](https://github.com/jupyter-naas/abi/commit/5db28854ccd578067933833a5d55f21796f64eca))
+
+- **nexus**: Keep a version history of workspace ontologies
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`2b75d91`](https://github.com/jupyter-naas/abi/commit/2b75d91e520dfd684f5664b2ca219db070bcf611))
+
+- **nexus**: Live version history on the ontology page
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`db0f8e3`](https://github.com/jupyter-naas/abi/commit/db0f8e3c2de4826d806066059814c7340dfad002))
+
+- **nexus**: Ontology History tab, compare, download and restore versions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`3e6b6c3`](https://github.com/jupyter-naas/abi/commit/3e6b6c3dafd756e5c7dad7a1e67ef5fdb8d3cd8b))
+
+- **nexus**: Tell every workspace that reads an ontology of its new versions
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`1bc6de1`](https://github.com/jupyter-naas/abi/commit/1bc6de1c7f9b7a54cd826438933b74a9ae394a56))
+
+- **nexus**: Toast and side-list dot for ontology changes made by others
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`d2c0fd3`](https://github.com/jupyter-naas/abi/commit/d2c0fd3f2e2e678bec2f3b9d813b947ed21e6e8f))
+
+### Refactoring
+
+- **nexus**: Simplify the ontology version history
+  ([#2200](https://github.com/jupyter-naas/abi/pull/2200),
+  [`f4b722e`](https://github.com/jupyter-naas/abi/commit/f4b722e25a21e85528832def77908ad212546780))
+
+
 ## v8.31.0 (2026-12-23)
 
 ### Bug Fixes
