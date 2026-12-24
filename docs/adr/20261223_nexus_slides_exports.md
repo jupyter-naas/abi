@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-23
-- **Issues:** epic #2201, #2208 (this one); #2206 calls it from the `export_deck` agent tool
+- **Issues:** epic #2201, #2208 (this one); #2206 calls it from the `export_deck` agent tool;
+  #2288 (LibreOffice in the published image)
 - **Builds on:** `20261222_nexus_slides_deck_contract.md` (deck.json is the source),
   `20261222_nexus_slides_theme.md` (theme1.xml, the colour map, theme fonts),
   `20261222_nexus_slides_base_layouts.md` (boxes on 1280×720, the master chrome, the stress gallery),
@@ -146,9 +147,14 @@ kept; File → Show exports in Files opens the deck's folder. Documents' own bro
 
 ## Consequences
 
-- `python-pptx` is a dependency of naas-abi; LibreOffice Impress is in the image for the gate
-  (it was already there for the Files previews), and the gate is skipped without it, never
-  failing an export.
+- `python-pptx` is a dependency of naas-abi. LibreOffice (Writer, Calc, Impress) and the faces
+  the gate measures against (Liberation, DejaVu) are in both images that run the Nexus API,
+  `.deploy/docker/images/Dockerfile` and, since #2288, the published
+  `docker/images/Dockerfile.linux.x86_64`, from one block that
+  `tests/unit/test_api_image_libreoffice.py` keeps identical. The published image runs the API as
+  `abi`, which needs no LibreOffice home: each conversion gets a profile, a home and a temporary
+  folder of its own. It grows by 487 MB uncompressed. The gate is skipped without LibreOffice,
+  never failing an export.
 - An export needs Chromium (the render's facts, the PDF, SVG pictures): without it the route
   answers 503, as a save does.
 - PowerPoint opening the file without repair is checked by hand (structural checks and a
