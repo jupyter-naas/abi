@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.read_
 from naas_abi.apps.nexus.apps.api.app.services.ontology.factory import (
     engine_triple_store,
     projected_ontology_registry,
+    socket_version_announcer,
     sql_ontology_versions,
     triple_store_ontology_ports,
 )
@@ -85,6 +86,7 @@ def initialize_nexus_service_registry() -> ServiceRegistry:
         read_model=read_model,
         # Each saved change a version (#2200), in Nexus's database.
         versions=sql_ontology_versions(),
+        announce_versions=socket_version_announcer(),
     )
     read_model.bind_sources(
         TripleStoreGraphSource(graph_service._get_catalog_store, graph_iam.owners),

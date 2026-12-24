@@ -14,16 +14,21 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
+from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_slots import (  # noqa: E501
+    MemorySlots,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import client
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+from naas_abi.apps.nexus.apps.api.app.services.ontology import history as history_module
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_sql import (  # noqa: E501
     decode,
     encode,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.history import utc_now
+from naas_abi.apps.nexus.apps.api.app.services.ontology.history import OntologyHistory, utc_now
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyChangedError,
     OntologyVersionNotFoundError,
@@ -217,6 +222,118 @@ async def test_another_process_saving_the_same_number_first_is_refused(world):
         await store.append(ZOO, "ws-1", claim)
 
 
+def _process(world: World, slots: MemorySlots) -> OntologyHistory:
+    """The history as another API process sees it: the same database, the same
+    coordination store (``slots``), its own memory."""
+    store = history(world)._versions
+    return OntologyHistory(store, history(world)._read, slots=lambda: slots)
+
+
+@pytest.mark.asyncio
+async def test_saves_from_two_api_processes_apply_one_after_the_other(world):
+    await imported(world)
+    target = await editable(world)
+    shared = MemorySlots()
+    order: list[str] = []
+
+    async def save(process: OntologyHistory, name: str, hold: float) -> None:
+        async with process.writing(target):
+            order.append(f"{name} in")
+            await asyncio.sleep(hold)
+            order.append(f"{name} out")
+
+    await asyncio.gather(
+        save(_process(world, shared), "a", 0.2), save(_process(world, shared), "b", 0)
+    )
+    assert order == ["a in", "a out", "b in", "b out"]
+    # Given back: a later save holds it at once.
+    await save(_process(world, shared), "c", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_save_waiting_too_long_for_another_is_refused(world, monkeypatch):
+    await imported(world)
+    target = await editable(world)
+    shared = MemorySlots()
+    monkeypatch.setattr(history_module, "WAIT_SECONDS", 0.1)
+    held = asyncio.Event()
+
+    async def long_save() -> None:
+        async with _process(world, shared).writing(target):
+            held.set()
+            await asyncio.sleep(0.5)
+
+    saving = asyncio.create_task(long_save())
+    await held.wait()
+    with pytest.raises(OntologyChangedError, match="being saved by someone else"):
+        async with _process(world, shared).writing(target):
+            pass
+    await saving
+
+
+@pytest.mark.asyncio
+async def test_a_save_goes_on_when_the_coordination_store_cannot_be_reached(world):
+    await imported(world)
+    target = await editable(world)
+
+    class Unreachable(MemorySlots):
+        def acquire(self, pool, size, ttl_seconds):
+            raise ConnectionError("key-value store down")
+
+    process = OntologyHistory(
+        history(world)._versions, history(world)._read, slots=lambda: Unreachable()
+    )
+    async with process.writing(target):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_a_save_answers_its_own_version_never_a_later_one(world):
+    """What the caller names next is what it saved, even when another save lands before
+    it answers; a save that changes nothing answers the version it found."""
+    await imported(world)
+    target = await editable(world)
+
+    async def save(iri: str, label: str, wait: float) -> int | None:
+        await world.service.update_term(target, iri, label=label)
+        await asyncio.sleep(wait)
+        return world.service.saved_version(target)
+
+    mine, theirs = await asyncio.gather(
+        save(str(ex("Cat")), "Kitten", 0.2), save(str(ex("Keeper")), "Zookeeper", 0)
+    )
+    assert (mine, theirs) == (2, 3)
+
+    async def unchanged() -> int | None:
+        await world.service.update_term(target, str(ex("Cat")), label="Kitten")
+        return world.service.saved_version(target)
+
+    assert await asyncio.create_task(unchanged()) == 3
+
+
+@pytest.mark.asyncio
+async def test_each_saved_version_is_told_to_the_ontologys_workspace(world, monkeypatch):
+    await imported(world)
+    target = await editable(world)
+    told: list[tuple[str, str, int]] = []
+
+    async def announce(ontology, version) -> None:
+        told.append((ontology.workspace_id, ontology.iri, version.number))
+
+    monkeypatch.setattr(history(world), "_announce", announce)
+    await world.service.update_term(target, str(ex("Cat")), label="Kitten")
+    await world.service.update_term(target, str(ex("Cat")), label="Kitten")
+    assert told == [("ws-1", ZOO, 2)]
+
+    async def broken(ontology, version) -> None:
+        raise RuntimeError("no socket")
+
+    # Telling never undoes a save.
+    monkeypatch.setattr(history(world), "_announce", broken)
+    await world.service.update_term(target, str(ex("Cat")), label="Lion")
+    assert [v.number for v in await versions(world)][0] == 3
+
+
 @pytest.mark.asyncio
 async def test_a_change_made_outside_nexus_is_held_whole_by_the_next_version(world):
     await imported(world)
@@ -376,6 +493,12 @@ async def test_a_thousand_versions_list_by_pages_and_each_rebuilds_from_a_checkp
     chain = await store.contents(iri, 999)
     assert len(chain) <= CHECKPOINT_EVERY and chain[0].checkpoint
     assert len(rebuild(chain)) == 1 + 999
+    # Compared with the version before (read with it), and with one before its checkpoint.
+    long = SimpleNamespace(iri=iri, label="Long")
+    target, before, early = [await store.numbered(iri, n) for n in (999, 998, 10)]
+    assert (await history(world).compare(long, target.id)).base.number == 998
+    assert len((await history(world).compare(long, target.id, before.id)).added) == 1
+    assert len((await history(world).compare(long, target.id, early.id)).added) == 989
 
 
 def test_stored_triples_keep_their_blank_nodes_from_one_version_to_the_next():
@@ -423,11 +546,16 @@ async def test_the_history_routes_list_compare_download_and_restore(world, route
             json={"ontology": ZOO, "iri": str(ex("Cat")), "label": "Lion", "base_version": 4},
         )
         assert (saved.status_code, saved.json()["version"]) == (200, 5)
+        # A term added answers its version too: the next change names it.
+        added = await http_client.post(
+            _url("/entity"), json={"ontology": ZOO, "name": "Bird", "base_version": 5}
+        )
+        assert (added.status_code, added.json()["version"]) == (200, 6), added.text
         restored = await http_client.post(
-            _url("/versions/restore", ontology=ZOO, version=first), json={"base_version": 5}
+            _url("/versions/restore", ontology=ZOO, version=first), json={"base_version": 6}
         )
         assert restored.status_code == 200, restored.text
-        assert (restored.json()["changed"], restored.json()["version"]) == (True, 6)
+        assert (restored.json()["changed"], restored.json()["version"]) == (True, 7)
         missing = await http_client.get(_url("/versions/export", ontology=ZOO, version="nope"))
         assert missing.status_code == 404
         module = await http_client.get(_url("/versions", ontology=world.module))

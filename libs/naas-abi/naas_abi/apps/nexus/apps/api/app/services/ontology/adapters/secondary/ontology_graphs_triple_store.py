@@ -17,7 +17,6 @@ node ``graph`` gave is the same IRI when ``change`` removes it.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -27,7 +26,10 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     CreatedOntologyData,
     ontology_entry_name,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import date_literal
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import (
+    bind_prefixes,
+    date_literal,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyGraphs
 from naas_abi_core.engine.call_context import as_service_account
 from rdflib import BNode, Graph, Literal, URIRef
@@ -36,8 +38,6 @@ from rdflib.term import Node
 
 # Where a stored blank node's IRI starts (``/.well-known/genid/``, RDF 1.1 skolem IRIs).
 SKOLEM_BASE = "https://ontology.naas.ai/.well-known/genid/nexus/"
-# A prefix the store's Turtle may bind for the ontology's own namespace.
-_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 
 
 def _date(value: Any) -> datetime | None:
@@ -90,13 +90,7 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
         with as_service_account("api"):
             for s, p, o in self._getter().query(query):  # type: ignore[misc]
                 graph.add((_read(s), p, _read(o)))
-        graph.bind("owl", OWL)
-        graph.bind("rdfs", RDFS)
-        graph.bind("dcterms", DCTERMS)
-        prefix = iri.rstrip("/").rsplit("/", 1)[-1].lower()
-        if _PREFIX.match(prefix):
-            graph.bind(prefix, iri.rstrip("/") + "/")
-        return graph
+        return bind_prefixes(graph, iri)
 
     def write_header(self, entry: CreatedOntologyData) -> None:
         subject = URIRef(entry.iri)

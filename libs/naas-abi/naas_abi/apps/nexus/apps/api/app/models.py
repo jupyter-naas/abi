@@ -8,7 +8,7 @@ These replace raw SQL strings throughout the codebase.
 from datetime import datetime
 
 from naas_abi.apps.nexus.apps.api.app.core.database import Base
-from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC, utc_now
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -27,9 +27,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+# Naive UTC, as every date of the database.
+_utcnow = utc_now
 
 
 # ============================================

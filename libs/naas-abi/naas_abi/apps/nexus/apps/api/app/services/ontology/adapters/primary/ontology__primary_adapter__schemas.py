@@ -153,6 +153,11 @@ class TermUpdate(BaseModel):
     base_version: int | None = Field(None, ge=1)
 
 
+class AddedTerm(OntologyItem):
+    # The version the term's addition made (#2200), for the next change to name.
+    version: int | None = None
+
+
 class UpdatedTerm(OntologyItem):
     changed: bool
     version: int | None = None

@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     get_ontology_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
+    AddedTerm,
     CreatedOntology,
     DeletedTerm,
     EntityCreate,
@@ -716,7 +717,7 @@ async def create_entity(
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
-) -> OntologyItem:
+) -> AddedTerm:
     """Add a class to an ontology created in this workspace (``ontology``: its IRI),
     saved in its named graph. A module ontology is read-only (409)."""
     target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
@@ -731,7 +732,9 @@ async def create_entity(
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
-    return _item_to_schema(item)
+    return AddedTerm(
+        **_item_to_schema(item).model_dump(), version=ontology_service.saved_version(target)
+    )
 
 
 @router.post("/relationship", dependencies=[guard("CreateOntologyEntity", literal="-")])
@@ -740,7 +743,7 @@ async def create_relationship(
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
-) -> OntologyItem:
+) -> AddedTerm:
     """Add an object property to an ontology created in this workspace, saved in its
     named graph. A module ontology is read-only (409)."""
     target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
@@ -757,7 +760,9 @@ async def create_relationship(
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
-    return _item_to_schema(item)
+    return AddedTerm(
+        **_item_to_schema(item).model_dump(), version=ontology_service.saved_version(target)
+    )
 
 
 def _references(found: list[TermReferenceData]) -> list[TermReference]:
@@ -793,7 +798,7 @@ async def update_term(
     return UpdatedTerm(
         **_item_to_schema(item).model_dump(),
         changed=changed,
-        version=await _latest(target, ontology_service),
+        version=ontology_service.saved_version(target),
     )
 
 
@@ -833,7 +838,7 @@ async def delete_term(
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "deleted", "ontology", iri)
     return DeletedTerm(
-        iri=iri, references=_references(found), version=await _latest(target, ontology_service)
+        iri=iri, references=_references(found), version=ontology_service.saved_version(target)
     )
 
 
@@ -864,7 +869,7 @@ async def update_ontology(
     return UpdatedOntology(
         **_created_fields(updated),
         changed=changed,
-        version=await _latest(updated, ontology_service),
+        version=ontology_service.saved_version(updated),
     )
 
 
@@ -896,7 +901,7 @@ async def delete_ontology(
 
 
 async def _latest(ontology: CreatedOntologyData, ontology_service: OntologyService) -> int | None:
-    """The latest version's number, for the next change to name (``base_version``)."""
+    """The latest version's number (a listing's ``latest``)."""
     head = await ontology_service.head_version(ontology)
     return head.number if head is not None else None
 
@@ -1021,7 +1026,7 @@ async def restore_ontology_version(
     return UpdatedOntology(
         **_created_fields(restored),
         changed=changed,
-        version=await _latest(restored, ontology_service),
+        version=ontology_service.saved_version(restored),
     )
 
 

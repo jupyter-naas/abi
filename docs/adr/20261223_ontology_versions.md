@@ -22,18 +22,30 @@ restore of the platform.
    life) and `ontology_versions` (migration `0091`). The triple store keeps only the current content, so SPARQL,
    the dictionary and the exports read one graph as before. Who, when and the paging are a SQL query.
 2. **A version is a delta, with checkpoints.** Each version stores the triples it removed and added (gzip N-Triples,
-   blank nodes skolemized as the triple store keeps them, so each keeps its label from one version to the next). Version 1, every 50th (`CHECKPOINT_EVERY`), and any version made on content changed outside Nexus store
-   the whole content instead (`checkpoint`). A version's content is the nearest checkpoint at or before it, then the
+   blank nodes skolemized as the triple store keeps them, so each keeps its label from one version to the next).
+   Version 1, every 50th (`CHECKPOINT_EVERY`), and any version made on content changed outside Nexus store the whole
+   content instead (`checkpoint`). A version's content is the nearest checkpoint at or before it, then the
    deltas after it (`ontology_versions.rebuild`). A saved version is never changed.
 3. **Every change is a version, and only a change.** `_change` records the version before it writes the store, with
    the action (`created`, `imported`, `added`, `updated`, `deleted`, `renamed`, `restored`), the term it named and
    its label, the author (`call_subject()`) and the date (UTC). A change with nothing in it writes nothing and makes
    no version. A same-second `dcterms:modified` stamp is neither removed nor added. A failed store write discards the
    version it recorded.
-4. **No change is lost silently.** Within a process a per-ontology lock covers read, compute and write. Across
-   processes the unique `(history_id, number)` claims the next number: the loser answers 409. A writer may name the
-   version it read (`base_version` on every change and on restore); a later one answers 409 with "changed since you
-   opened it", and the web app forgets the version it knew so the next read takes the new one.
+4. **No change is lost silently.** A save holds the ontology's slot of the Nexus coordination
+   (`coordination.slots`, a pool of one per ontology) while it reads, computes and writes: on the engine's key-value
+   store (Redis in production, over NATS in `abi dev`) once the lifespan starts it, so saves taken by different API
+   processes apply one after the other. The slot is renewed while held (`HOLD_SECONDS`) and lapses when a process
+   dies; a save that waits more than `WAIT_SECONDS` answers 409. The unique `(history_id, number)` is the last
+   guard: a second save of a number answers 409. A writer may name the version it read (`base_version` on every
+   change, term additions and restore); a later one answers 409 with "changed since you opened it", and the web app
+   forgets the version it knew.
+10. **A save answers its own version.** Each write route answers the version its save made, or found when nothing
+    changed (`OntologyService.saved_version`, a context variable of the call set inside the held slot), never a
+    version another save made after it: what the web app names next matches the content it shows.
+11. **Each saved version is told to the ontology's workspace**: the event `ontology.version` (`{ontology,
+    version}`) on its Socket.IO room, which spans the API processes through the engine's bus. The page open on the
+    ontology updates its last change and its History list as it arrives; it remembers the version it named only
+    when it opened the ontology, so a version told later never hides a conflict. Reads of the history take no slot.
 5. **An ontology older than the history** gets version 1 (`baseline`) holding its current content the first time its
    history is read or written: author its creator, date its last change. Drift (the store's triple count differs from
    the latest version's, as after a triple-store restore or a SPARQL update) makes the next version a checkpoint, so
@@ -62,5 +74,8 @@ restore of the platform.
   operator, and is gone after.
 - Out of scope: branches, merges and change proposals (#865, #879), SPARQL on past versions, versions of module
   ontologies.
-- Tests: `services/ontology/ontology_versions_test.py` (service, adapter and routes on SQLite, denied access),
-  `apps/web/src/lib/ontology-history.test.ts`.
+- Two API processes that do not share a key-value store (none configured), or a store that cannot be reached at a
+  save (logged), fall back to the unique version number: the second save answers 409 instead of waiting.
+- A workspace that reads an ontology given by another is not told of its versions live: it reads them as it opens it.
+- Tests: `services/ontology/ontology_versions_test.py` (service, adapter and routes on SQLite, saves from two
+  processes, denied access), `apps/web/src/lib/ontology-history.test.ts`.

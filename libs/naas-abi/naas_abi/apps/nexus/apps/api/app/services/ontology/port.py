@@ -117,6 +117,10 @@ class OntologyVersions(ABC):
         """The version ``version_id`` of ``iri``'s live history, else None."""
 
     @abstractmethod
+    async def numbered(self, iri: str, number: int) -> OntologyVersionData | None:
+        """The version numbered ``number`` of ``iri``'s live history, else None."""
+
+    @abstractmethod
     async def contents(self, iri: str, number: int) -> list[VersionContent]:
         """What rebuilds version ``number``: the nearest checkpoint at or before it, then
         each version after it up to ``number``, oldest first."""

@@ -72,8 +72,13 @@ Every workspace reads `abi:PlatformOntology`, read only, whatever its offer. `li
 | `POST /versions/restore?ontology=&version=` | `RestoreOntologyVersion` | A new version with that content; the later ones kept; 409 like any change |
 
 - Every change of `_change` is a version, recorded before the store write and discarded if the write fails; a
-  change with nothing in it is none. Each write route takes an optional `base_version` (body, or query for
-  `DELETE /terms`) and answers `version`: a stale one is 409 (`OntologyChangedError`).
+  change with nothing in it is none. Each write route (term additions included) takes an optional `base_version`
+  (body, or query for `DELETE /terms`) and answers `version`, the one its own save left
+  (`OntologyService.saved_version`): a stale one is 409 (`OntologyChangedError`, mapped in `EXCEPTION_TO_HTTP`).
+- A save holds the ontology's coordination slot (`history.OntologyHistory.writing`, `coordination.slots`: the
+  engine's key-value store once the lifespan started), so saves from several API processes apply one at a time.
+- Each version saved is told to the ontology's workspace: `ontology.version` on its Socket.IO room
+  (`adapters/secondary/ontology_versions_socket.py`); the detail page listens for it.
 - An ontology without history gets version 1 (`baseline`) at its first read or write. A module's ontology has none
   (404).
 - Deleting an ontology retires its history (`deleted_at`); `purge_histories` removes it after 30 days, at each

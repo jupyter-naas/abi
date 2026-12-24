@@ -16,6 +16,7 @@ it names and nothing else:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -189,6 +190,22 @@ def axioms_of(graph: Graph, term: URIRef) -> tuple[Graph, list[URIRef]]:
     return out, others
 
 
+# A prefix an export may bind for the ontology's own namespace.
+_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+
+
+def bind_prefixes(graph: Graph, iri: str) -> Graph:
+    """``graph`` with the prefixes an export of the ontology ``iri`` reads with: ``owl``,
+    ``rdfs``, ``dcterms``, and its own namespace by its last segment."""
+    graph.bind("owl", OWL)
+    graph.bind("rdfs", RDFS)
+    graph.bind("dcterms", DCTERMS)
+    prefix = iri.rstrip("/").rsplit("/", 1)[-1].lower()
+    if _PREFIX.match(prefix):
+        graph.bind(prefix, iri.rstrip("/") + "/")
+    return graph
+
+
 __all__ = [
     "DEFINITION",
     "LABEL",
@@ -197,6 +214,7 @@ __all__ = [
     "PROPERTY_KINDS",
     "TERM_KINDS",
     "axioms_of",
+    "bind_prefixes",
     "date_literal",
     "set_links",
     "set_text",

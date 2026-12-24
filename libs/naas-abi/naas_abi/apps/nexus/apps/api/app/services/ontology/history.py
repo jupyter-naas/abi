@@ -1,10 +1,16 @@
 """The version history of a workspace's ontologies (#2200), over the ``OntologyVersions``
 port: what ``OntologyService`` calls around each write, and the history's reads.
 
-- **One save at a time per ontology.** ``writing`` holds the ontology's lock while a write
-  reads the content, works out its change and saves it, so two saves in this process apply
-  one after the other. Across processes the version number is the claim: the second save
-  of number *n* is refused (``OntologyChangedError``) before it writes anything.
+- **One save at a time per ontology, across API processes.** ``writing`` holds the
+  ontology's slot of the coordination (``coordination.slots``: the engine's key-value store,
+  Redis in production; one process's memory before the lifespan starts it) while a write
+  reads the content, works out its change and saves it, so two saves apply one after the
+  other whichever process takes them. The slot is renewed while it is held and lapses on its
+  own when a process dies. The version number is a claim too: a second save of number *n*
+  is refused (``OntologyChangedError``) before it writes anything.
+- **The version a save leaves.** ``saved_version`` is the version this call's last save of
+  an ontology made (or found, when nothing changed): what the caller names next, never a
+  version someone else saved after it.
 - **Saved against what was read.** A write that names the version it was made from
   (``base_version``) is refused when another version came since: nobody overwrites a change
   they have not seen.
@@ -15,15 +21,22 @@ port: what ``OntologyService`` calls around each write, and the history's reads.
   that finds the content's size not the one the history says (changed outside Nexus, a
   triple store restored from a snapshot) is a checkpoint too, so every version rebuilds to
   what was saved.
+- **Who is told.** Each version saved is announced (``announce``) to the ontology's
+  workspace, so the pages open on it show it without asking again.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import utc_now
+from naas_abi.apps.nexus.apps.api.app.services.coordination import runtime as coordination
+from naas_abi.apps.nexus.apps.api.app.services.coordination.port import Lease, SlotsPort
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
     OntologyChangedError,
@@ -44,10 +57,16 @@ from naas_abi_core import logger
 from naas_abi_core.engine.call_context import call_subject
 from rdflib import Graph
 
+# How long a save's slot is held without renewal, and renewed every third of it.
+HOLD_SECONDS = 60
+# How long a save waits for another one's slot before it is refused, and how often it asks.
+WAIT_SECONDS = 30.0
+_POLL_SECONDS = 0.05
 
-def utc_now() -> datetime:
-    """Now, naive UTC: how the history's dates are kept."""
-    return datetime.now(UTC).replace(tzinfo=None)
+# The version this call's last save of an ontology left it at: (IRI, number).
+_SAVED: ContextVar[tuple[str, int] | None] = ContextVar("ontology_saved_version", default=None)
+
+Announce = Callable[[CreatedOntologyData, OntologyVersionData], Awaitable[None]]
 
 
 def _utc(when: datetime) -> datetime:
@@ -81,10 +100,19 @@ def _author() -> str | None:
 class OntologyHistory:
     """The history of the ontologies whose content ``read`` gives (``OntologyGraphs.graph``)."""
 
-    def __init__(self, versions: OntologyVersions, read: Callable[[str], Awaitable[Graph]]):
+    def __init__(
+        self,
+        versions: OntologyVersions,
+        read: Callable[[str], Awaitable[Graph]],
+        *,
+        announce: Announce | None = None,
+        slots: Callable[[], SlotsPort] = coordination.slots,
+    ):
         self._versions = versions
         self._read = read
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._announce = announce
+        # Read at each save: the lifespan moves the coordination onto the shared store.
+        self._slots = slots
 
     # ── Around a write ─────────────────────────────────────────────────────────────────
 
@@ -93,15 +121,70 @@ class OntologyHistory:
         self, ontology: CreatedOntologyData, base_version: int | None = None
     ) -> AsyncIterator[None]:
         """Hold ``ontology`` for one save; ``OntologyChangedError`` when ``base_version`` is
-        no longer its latest version."""
-        async with self._lock(ontology.iri):
+        no longer its latest version, or another save holds it past ``WAIT_SECONDS``."""
+        async with self._held(ontology):
             head = await self._head(ontology)
             if base_version is not None and head.number != base_version:
                 raise OntologyChangedError(
                     f"{ontology.label} changed since you opened it (version {head.number}, "
                     f"you had version {base_version}): reload it to see the change, then save again."
                 )
+            _SAVED.set((ontology.iri, head.number))
             yield
+
+    @asynccontextmanager
+    async def _held(self, ontology: CreatedOntologyData) -> AsyncIterator[None]:
+        """The ontology's slot of the coordination, renewed until the block ends."""
+        slots = self._slots()
+        pool = f"ontology.save/{sha256(ontology.iri.encode('utf-8')).hexdigest()}"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + WAIT_SECONDS
+        lease: Lease | None = None
+        while lease is None:
+            try:
+                lease = await asyncio.to_thread(slots.acquire, pool, 1, HOLD_SECONDS)
+            except Exception as exc:  # noqa: BLE001 - the version number still guards
+                # The store unreachable: saved unheld, as before the coordination; a second
+                # save of the same number is still refused (409).
+                logger.warning(f"Ontology {ontology.iri}: saved without its slot: {exc!r}")
+                break
+            if lease is None:
+                if loop.time() >= deadline:
+                    raise OntologyChangedError(
+                        f"{ontology.label} is being saved by someone else: try again in a moment."
+                    )
+                await asyncio.sleep(_POLL_SECONDS)
+        if lease is None:
+            yield
+            return
+        renewing = asyncio.create_task(self._renew(slots, lease))
+        try:
+            yield
+        finally:
+            renewing.cancel()
+            with suppress(asyncio.CancelledError):
+                await renewing
+            try:
+                await asyncio.to_thread(slots.release, lease)
+            except Exception as exc:  # noqa: BLE001 - the slot lapses on its own
+                logger.warning(
+                    f"Ontology {ontology.iri}: its save slot was not given back: {exc!r}"
+                )
+
+    @staticmethod
+    async def _renew(slots: SlotsPort, lease: Lease) -> None:
+        while True:
+            await asyncio.sleep(HOLD_SECONDS / 3)
+            try:
+                await asyncio.to_thread(slots.renew, lease, HOLD_SECONDS)
+            except Exception as exc:  # noqa: BLE001 - the next renewal tries again
+                logger.warning(f"Ontology save slot {lease.pool} not renewed: {exc!r}")
+
+    @staticmethod
+    def saved_version(ontology: CreatedOntologyData) -> int | None:
+        """The version this call's last save of ``ontology`` left it at (None: none yet)."""
+        saved = _SAVED.get()
+        return saved[1] if saved is not None and saved[0] == ontology.iri else None
 
     async def record(
         self,
@@ -135,7 +218,7 @@ class OntologyHistory:
             after -= removed
             after += added
             removed, added = Graph(), after
-        return await self._versions.append(
+        version = await self._versions.append(
             ontology.iri,
             ontology.workspace_id,
             NewVersion(
@@ -152,9 +235,21 @@ class OntologyHistory:
                 restored_from=restored_from,
             ),
         )
+        _SAVED.set((ontology.iri, version.number))
+        return version
 
     async def discard(self, ontology: CreatedOntologyData, version: OntologyVersionData) -> None:
         await self._versions.discard(ontology.iri, version.id)
+        _SAVED.set((ontology.iri, version.number - 1))
+
+    async def saved(self, ontology: CreatedOntologyData, version: OntologyVersionData) -> None:
+        """``version`` is written: the ontology's workspace is told (a failure is logged)."""
+        if self._announce is None:
+            return
+        try:
+            await self._announce(ontology, version)
+        except Exception as exc:  # noqa: BLE001 - telling never undoes a save
+            logger.warning(f"Version {version.number} of {ontology.iri} was not announced: {exc!r}")
 
     async def first(self, entry: CreatedOntologyData, content: Graph, action: str) -> None:
         """Version 1 of an ontology just made (``created``) or imported (``imported``). A
@@ -200,13 +295,11 @@ class OntologyHistory:
 
     # ── Reads ─────────────────────────────────────────────────────────────────────────
 
-    def _lock(self, iri: str) -> asyncio.Lock:
-        return self._locks.get(iri) or self._locks.setdefault(iri, asyncio.Lock())
-
     async def head(self, ontology: CreatedOntologyData) -> OntologyVersionData:
-        """Held like a save: a version still being written (and maybe taken back) is not read."""
-        async with self._lock(ontology.iri):
-            return await self._head(ontology)
+        """Not held: a save's version may show a moment before its content is written (and
+        rarely be taken back, when the write fails). A save from it is then refused (409),
+        never lost."""
+        return await self._head(ontology)
 
     async def page(
         self, ontology: CreatedOntologyData, *, before: int | None = None, limit: int = 50
@@ -231,22 +324,37 @@ class OntologyHistory:
     async def previous(
         self, ontology: CreatedOntologyData, version: OntologyVersionData
     ) -> OntologyVersionData | None:
-        found, _total = await self._versions.page(ontology.iri, before=version.number, limit=1)
-        return found[0] if found else None
+        return await self._versions.numbered(ontology.iri, version.number - 1)
 
     async def compare(
         self, ontology: CreatedOntologyData, target_id: str, base_id: str | None = None
     ) -> VersionComparison:
-        """What changed from ``base_id`` (default: the version before) to ``target_id``."""
+        """What changed from ``base_id`` (default: the version before) to ``target_id``. A
+        base rebuilt from the same checkpoint as the target is read with it, once."""
         target = await self.version(ontology, target_id)
         base = (
             await self.version(ontology, base_id)
             if base_id
             else await self.previous(ontology, target)
         )
-        before = await self.content(ontology, base) if base is not None else None
-        after = await self.content(ontology, target)
-        return await asyncio.to_thread(compare, before, after, base, target)
+        rows = await self._versions.contents(ontology.iri, target.number)
+        shared = base is not None and bool(rows) and rows[0].number <= base.number < target.number
+        older = (
+            await self._versions.contents(ontology.iri, base.number)
+            if base is not None and not shared
+            else None
+        )
+
+        def compared() -> VersionComparison:
+            if base is None:
+                before = None
+            elif shared:
+                before = rebuild([row for row in rows if row.number <= base.number])
+            else:
+                before = rebuild(older or [])
+            return compare(before, rebuild(rows), base, target)
+
+        return await asyncio.to_thread(compared)
 
 
-__all__ = ["OntologyHistory", "utc_now"]
+__all__ = ["Announce", "OntologyHistory", "utc_now"]

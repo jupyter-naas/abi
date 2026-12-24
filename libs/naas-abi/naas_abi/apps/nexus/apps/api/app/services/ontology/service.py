@@ -29,7 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     IGraphReadModelReader,
     OntologyRecord,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.history import OntologyHistory
+from naas_abi.apps.nexus.apps.api.app.services.ontology.history import Announce, OntologyHistory
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     ONTOLOGY_IMPORT_EXTENSIONS,
     CreatedOntologyData,
@@ -63,6 +63,7 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import (
     ONTOLOGY_LABEL,
     PROPERTY_KINDS,
     axioms_of,
+    bind_prefixes,
     date_literal,
     set_links,
     set_text,
@@ -1026,6 +1027,7 @@ class OntologyService:
         graphs: OntologyGraphs | None = None,
         read_model: IGraphReadModelReader | None = None,
         versions: OntologyVersions | None = None,
+        announce_versions: Announce | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
         # The graph read model (#1737): the ontologies' list and stats, read from Nexus's
@@ -1054,7 +1056,11 @@ class OntologyService:
         # The version history of each (#2200), in Nexus's database. None: no history kept
         # (tests of other things).
         self.history: OntologyHistory | None = (
-            OntologyHistory(versions, partial(asyncio.to_thread, self._graphs.graph))
+            OntologyHistory(
+                versions,
+                partial(asyncio.to_thread, self._graphs.graph),
+                announce=announce_versions,
+            )
             if versions is not None
             else None
         )
@@ -2588,6 +2594,8 @@ class OntologyService:
             if version is not None:
                 await self.history.discard(ontology, version)
             raise
+        if version is not None:
+            await self.history.saved(ontology, version)
         await asyncio.to_thread(self._registry.touch, ontology.iri, when)
         # What the workspace's dictionary and imports read of it is read again.
         clear_catalog_import_caches()
@@ -2794,15 +2802,18 @@ class OntologyService:
         """The latest version of ``ontology`` (None: no history kept)."""
         return await self.history.head(ontology) if self.history is not None else None
 
+    def saved_version(self, ontology: CreatedOntologyData) -> int | None:
+        """The version this call's last save of ``ontology`` left it at, made or found
+        unchanged: what the caller names next (``base_version``), never a later save's."""
+        return self.history.saved_version(ontology) if self.history is not None else None
+
     async def version_turtle(
         self, ontology: CreatedOntologyData, version_id: str
     ) -> OntologyExportData:
         """A version of ``ontology`` as Turtle: ``<Name>-v<number>.ttl``."""
         history = self._kept_history()
         version = await history.version(ontology, version_id)
-        graph = await history.content(ontology, version)
-        for prefix, namespace in (await self.ontology_graph(ontology)).namespaces():
-            graph.bind(prefix, namespace, override=False)
+        graph = bind_prefixes(await history.content(ontology, version), ontology.iri)
         content = await asyncio.to_thread(graph.serialize, format="turtle")
         return OntologyExportData(
             filename=f"{ontology.name}-v{version.number}.ttl", content=content.encode("utf-8")

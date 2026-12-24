@@ -68,9 +68,19 @@ def sql_ontology_versions() -> Any:
     return SqlOntologyVersions(lambda: database.async_engine)
 
 
+def socket_version_announcer() -> Any:
+    """Each saved version told to the ontology's workspace (``ontology.version``)."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_socket import (  # noqa: E501
+        announce_to_workspace,
+    )
+
+    return announce_to_workspace
+
+
 __all__ = [
     "engine_triple_store",
     "projected_ontology_registry",
+    "socket_version_announcer",
     "sql_ontology_versions",
     "triple_store_ontology_ports",
 ]

@@ -18,6 +18,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import naive_utc
 from naas_abi.apps.nexus.apps.api.app.models import (
     OntologyHistoryModel,
     OntologyVersionModel,
@@ -51,13 +52,6 @@ def _key(iri: str) -> str:
     return sha256(iri.encode("utf-8")).hexdigest()
 
 
-def _naive(value: Any) -> datetime:
-    """Rows are naive UTC; SQLite may hand them back as strings."""
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    return value.replace(tzinfo=None) if value.tzinfo else value
-
-
 def encode(graph: Graph) -> bytes:
     """``graph`` as stored: gzip N-Triples, blank nodes by label."""
     text = skolemized(graph).serialize(format="nt") if len(graph) else ""
@@ -76,7 +70,7 @@ def _version(row: Any) -> OntologyVersionData:
         id=row.id,
         number=row.number,
         author_id=row.author_id,
-        created_at=_naive(row.created_at),
+        created_at=naive_utc(row.created_at),
         action=row.action,
         subject=row.subject,
         subject_label=row.subject_label or "",
@@ -131,6 +125,12 @@ class SqlOntologyVersions(OntologyVersions):
 
     async def get(self, iri: str, version_id: str) -> OntologyVersionData | None:
         query = self._listing(iri).where(_V.c.id == version_id)
+        async with self._engine().connect() as conn:
+            row = (await conn.execute(query)).first()
+        return _version(row) if row is not None else None
+
+    async def numbered(self, iri: str, number: int) -> OntologyVersionData | None:
+        query = self._listing(iri).where(_V.c.number == number)
         async with self._engine().connect() as conn:
             row = (await conn.execute(query)).first()
         return _version(row) if row is not None else None
