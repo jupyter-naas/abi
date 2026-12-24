@@ -59,9 +59,8 @@ RUN --mount=type=bind,source=uv.lock,target=/tmp/uv.lock \
 # user chromium (no home, no login) and runs the headless shell, linked as
 # /usr/local/bin/chrome-headless-shell. Chromium sandboxes itself with user
 # namespaces where the container allows them; Docker's default seccomp profile does
-# not, and it then runs as chromium without its sandbox, logged. The compose file
-# runs the API with chromium-seccomp.json, which allows them
-# (docs/adr/20261223_nexus_slides_render_check.md, D3 and D9).
+# not, and it then runs as chromium without its sandbox, logged
+# (docs/adr/20261223_nexus_slides_render_check.md, D3).
 COPY libs/naas-abi/naas_abi/apps/nexus/slides/slides-chromium /usr/local/bin/slides-chromium
 RUN useradd --system --user-group --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin chromium \

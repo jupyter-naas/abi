@@ -265,63 +265,64 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
 
 Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`, `unshare` and
 `setns` to a container without `CAP_SYS_ADMIN`, so Chromium cannot sandbox itself there (D3).
-`--security-opt seccomp=unconfined` gives the sandbox, and lifts every other rule with it.
+`seccomp=unconfined` gives the sandbox and lifts every other rule with it.
 
-- **The profile:** `naas_abi/apps/nexus/slides/chromium-seccomp.json`, next to
-  `slides-chromium`, the one copy. It is Docker's default profile unchanged
+- **The profile:** `chromium-seccomp.json`, one copy, among the files `abi deploy local` ships
+  (`libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/`): it is a setting of the
+  container, read by Docker, never by the API. It is Docker's default profile unchanged
   (`github.com/moby/profiles` `seccomp/v0.3.0`, the one Docker Engine 29.10.2 vendors, copied on
-  2026-12-23; the file's `comment` names its source), then three rules, each with its reason in
-  its `comment`:
-  1. `clone` whose flags hold no mount, UTS, IPC or cgroup namespace flag: Chromium clones its
+  2026-12-23; the file's `comment` names it), then three rules, each with its reason:
+  1. `clone` whose flags hold no mount, UTS, IPC or cgroup namespace flag. Chromium clones its
      zygote into new user, PID and network namespaces, then each renderer into a new PID
-     namespace from inside them, without `CLONE_NEWUSER`; a rule that required
-     `CLONE_NEWUSER` crashes every renderer (measured). Outside a user namespace it made, no
-     process of the container has `CAP_SYS_ADMIN`, so the kernel still refuses it a PID or
-     network namespace.
+     namespace from inside them, without `CLONE_NEWUSER`: a rule that required it crashed every
+     renderer (measured). Outside a user namespace it made, no process of the container has
+     `CAP_SYS_ADMIN`, so the kernel still refuses it a PID or network namespace.
   2. The same on s390, where the flags are `clone`'s second argument.
-  3. `unshare` with the same mask, plus the time namespace: Chromium moves itself into a new
-     user namespace with `unshare(CLONE_NEWUSER)`, and `browser.user_namespaces()` probes it.
-  Nothing else: `clone3` keeps Docker's `ENOSYS` (seccomp cannot read its flags, a pointer;
-  glibc falls back to `clone`), `setns`, `mount` and the other namespaces stay
-  `CAP_SYS_ADMIN`'s. Without the `clone` rule or the `unshare` rule, Chromium does not
-  sandbox (measured). The rules exclude `CAP_SYS_ADMIN`, for which Docker's own allow all.
-- **Where:** every compose file that runs the Nexus API sets it on the `abi` service,
-  `security_opt: ["seccomp=<path>"]`, which Compose reads from the compose file's folder: the
-  repository's `docker-compose.yml` (`abi stack start`) points at the package's file; `abi
-  deploy local` and `abi deploy dokploy` copy the installed naas-abi's into
-  `.deploy/docker/chromium-seccomp.json` (`slides_chromium.install_profile`, written on every
-  Dokploy run) and their templates point there. `docs/perf/compose.api-workers.yml` extends the
-  stack's `abi` service, so it inherits it. No other service runs a browser.
+  3. `unshare` with the same mask, plus the time namespace: `unshare(CLONE_NEWUSER)`, which
+     Chromium and `browser.user_namespaces()` call.
+
+  Nothing else: `clone3` keeps Docker's `ENOSYS` (seccomp cannot read its flags; glibc falls
+  back to `clone`); `setns`, `mount` and the other namespaces stay `CAP_SYS_ADMIN`'s. Without
+  the `clone` rule or the `unshare` rule, Chromium does not sandbox (measured).
+- **The trade-off:** every process of the API container, not only Chromium (the agents, the
+  tools it runs), may now create a user namespace and a network namespace in it, where it holds
+  `CAP_NET_ADMIN`: the kernel's network configuration (nf_tables among it, a recurring source of
+  privilege-escalation CVEs) becomes reachable from the container. Mount namespaces, and the
+  attacks that need them, stay refused. A host kernel kept patched is the mitigation; the
+  browser's sandbox is worth it for a process that renders what people and agents write.
+- **Where:** the `abi` service of every compose file that runs the Nexus API sets
+  `security_opt: ["seccomp=<path>"]`, read from the compose file's folder. The repository's
+  `docker-compose.yml` (`abi stack start`) points at the template's copy; `abi deploy local`
+  copies it with its other templates, `abi deploy dokploy` with the `.deploy/docker` files it
+  writes on every run (`_LOCAL_FILES`), and their compose files point at
+  `.deploy/docker/chromium-seccomp.json`. `docs/perf/compose.api-workers.yml` extends the
+  stack's `abi` service and inherits it. No other service runs a browser.
 - **Verified** on Docker 29.10.2 (Ubuntu 24.04 host, kernel 6.8) in the image built from
-  `.deploy/docker/images/Dockerfile`, the API as root: with the profile,
-  `browser.user_namespaces()` is True, the launch logs nothing, every Chromium process runs as
-  `chromium`, the zygotes in their own user namespace (`uid_map` `999 999 1`) and PID namespace,
-  each renderer in a PID namespace of its own (`NSpid` three deep) under a second seccomp
-  filter, Chromium's; without it (Docker's default), nothing changes: every process as
-  `chromium`, no namespace, `AS_USER_UNSANDBOXED` logged, the page renders.
-  `slides/tests/sealed_render_test.py` and `chromium_pool_test.py` pass in both (11 tests, as
-  root, `SLIDES_REQUIRE_CHROMIUM=1`). The same image run as an unprivileged uid (the path of
-  `docker/images/Dockerfile.linux.x86_64`, user `abi`) is sandboxed the same way with the
-  profile and unsandboxed, logged, without.
+  `.deploy/docker/images/Dockerfile`, the API as root. With the profile, every Chromium process
+  runs as `chromium`, the zygotes in their own user and PID namespaces, each renderer in a PID
+  namespace of its own under Chromium's seccomp filter, and nothing is logged. Without it,
+  nothing changes: as `chromium`, unsandboxed, `AS_USER_UNSANDBOXED` logged, the page renders.
+  `slides/tests/sealed_render_test.py` and `chromium_pool_test.py` pass in both. The same image
+  run as an unprivileged uid (the path of `Dockerfile.linux.x86_64`, user `abi`) behaves the
+  same way.
 - **Tests:** `tests/unit/test_slides_seccomp_profile.py` (the base is Docker's, by digest; the
-  three rules and nothing else; the root compose), the CLI's `slides_chromium_test.py`
-  (`abi deploy local`) and `deploy/dokploy_test.py`.
+  three rules; the root compose), the CLI's `deploy/local_test.py` and `deploy/dokploy_test.py`
+  (the copy, `security_opt` on `abi` only).
 - **Upgrading a deployment made before #2281** (Bob, zen, a Dokploy install, any compose that
-  runs the API): add to the `abi` service
+  runs the API): put the file next to the compose file (`abi deploy local --regenerate` or `abi
+  deploy dokploy` writes it, or copy it from the abi CLI's templates; a workspace with the
+  repository as a submodule can point into `.abi/` instead), add to the `abi` service
 
   ```yaml
   security_opt:
     - seccomp=./.deploy/docker/chromium-seccomp.json
   ```
 
-  with the file next to it: `abi deploy local --regenerate` or `abi deploy dokploy` writes it, or
-  copy `naas_abi/apps/nexus/slides/chromium-seccomp.json` from the installed naas-abi (a
-  workspace with the repository as a submodule can point at `.abi/libs/naas-abi/...` instead).
-  Then recreate the container (`docker compose up -d abi`); the image is unchanged. Until then,
-  the browser runs unsandboxed and logs it, and saves work. A runtime without the Compose
-  option takes the same file (`docker run --security-opt seccomp=<file>`, a Kubernetes
-  `seccompProfile` of type `Localhost`).
-- **Moving to a newer Docker profile:** copy the new `default.json` in place of the base, keep the
+  and recreate the container (`docker compose up -d abi`); the image is unchanged. Until then,
+  the browser runs unsandboxed, logged, and saves work. `docker run --security-opt
+  seccomp=<file>` takes it too. It is in Docker's format, which containerd does not read
+  (`includes` and `excludes` would be dropped): it is not a Kubernetes `Localhost` profile.
+- **Moving to a newer Docker profile:** replace the base with the new `default.json`, keep the
   three rules at the end, update the `comment` and the digest in the test.
 
 ## Consequences

@@ -26,7 +26,6 @@ from ..admin_credentials import (
     is_placeholder_address,
 )
 from ..private_dir import keep_out_of_git, private_directory, private_file
-from ..slides_chromium import install_profile as install_seccomp_profile
 from ..slides_chromium import install_script as install_slides_chromium
 from ..utils.Copier import Copier
 
@@ -847,8 +846,6 @@ def setup_local_deploy(
         # The script the abi image starts Chromium through, from the naas-abi
         # package (its one copy): the image is built before the venv exists.
         install_slides_chromium(Path(deploy_path) / "docker" / "images")
-        # The abi service's seccomp profile, from the same package (#2281).
-        install_seccomp_profile(Path(deploy_path) / "docker")
 
     if os.path.exists(docker_compose_template_path):
         if regenerate and os.path.exists(docker_compose_target_path):

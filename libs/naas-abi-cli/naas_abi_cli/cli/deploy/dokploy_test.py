@@ -15,7 +15,6 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_SecretService
     SecretServiceConfiguration,
 )
 
-from naas_abi_cli.cli import slides_chromium
 from naas_abi_cli.cli.deploy.deploy import deploy
 from naas_abi_cli.cli.deploy.dokploy import (
     CODING_SECRETS_FILE,
@@ -61,6 +60,9 @@ nats:
     nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@nats:4222"
     issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
 """
+
+# The API container's seccomp profile, from the compose file's folder.
+SECCOMP = ".deploy/docker/chromium-seccomp.json"
 
 # Off the Dokploy stack: Caddy is replaced by Traefik, the rest is dropped.
 _DROPPED = ("caddy", "yasgui", "redis-commander", "service-portal", "graph-explorer")
@@ -455,23 +457,6 @@ def test_the_env_and_the_build_context_keep_secrets_out_of_git_and_images(
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
-def test_the_api_runs_with_the_seccomp_profile_it_ships(
-    tmp_path: Path, nats: bool, coding: bool
-) -> None:
-    """Docker's default profile plus the user namespaces of the Slides render check's
-    Chromium sandbox (#2281): naas-abi's copy, written on every run."""
-    project = _project(tmp_path, nats=nats)
-    compose = _deploy(project, include_coding=coding)
-    options = compose["services"]["abi"]["security_opt"]
-    assert options == [f"seccomp=./{slides_chromium.PROFILE_IN_DEPLOY}"]
-    shipped = project / slides_chromium.PROFILE_IN_DEPLOY
-    assert shipped.read_bytes() == slides_chromium.packaged_profile().read_bytes()
-    # Only the API runs the render check.
-    others = [name for name, s in compose["services"].items() if "security_opt" in s]
-    assert others == ["abi"]
-
-
-@pytest.mark.parametrize("nats, coding", MODES)
 def test_the_deploy_files_the_compose_mounts_are_rendered(
     tmp_path: Path, nats: bool, coding: bool
 ) -> None:
@@ -489,6 +474,12 @@ def test_the_deploy_files_the_compose_mounts_are_rendered(
     if coding:
         script = (project / ".deploy/docker/bootstrap-coding.sh").read_text()
         assert 'ENV_FILE="${CODING_SECRETS_FILE:-/host/.env}"' in script
+    # The API runs with the seccomp profile of the render check's sandbox (#2281),
+    # shipped as `abi deploy local` ships it; no other service runs a browser.
+    assert compose["services"]["abi"]["security_opt"] == [f"seccomp=./{SECCOMP}"]
+    template = Path(_templates("local")) / "docker/chromium-seccomp.json"
+    assert (project / SECCOMP).read_bytes() == template.read_bytes()
+    assert [n for n, s in compose["services"].items() if "security_opt" in s] == ["abi"]
 
 
 # The telemetry block `abi new project` writes into config.local.yaml.

@@ -70,8 +70,7 @@ COPY --from=builder --chown=abi:abi /app/.python-version /app/.python-version
 # system libraries, installed by the venv's playwright (the project's uv.lock), the
 # build it drives. The API runs as abi, not root, so Chromium runs as abi too, in its
 # sandbox where the container allows user namespaces; Docker's default seccomp profile
-# does not, and it then runs without its sandbox, sealed, logged at each launch. Run
-# it with naas-abi's chromium-seccomp.json, which allows them (#2281).
+# does not, and it then runs without its sandbox, sealed, logged at each launch.
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN /app/.venv/bin/playwright install --with-deps --only-shell chromium \

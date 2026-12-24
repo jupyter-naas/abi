@@ -493,12 +493,12 @@ Decision:
   (`naas_abi/apps/nexus/slides/slides-chromium`): the project image takes it from its venv, and `abi deploy local` copies the CLI's naas-abi one into
   `.deploy/docker/images/` (`slides_chromium.install_script`).
 - The API's container runs with `chromium-seccomp.json` (#2281): Docker's default
-  seccomp profile plus the user namespaces Chromium's sandbox needs, nothing else
-  (`docs/adr/20261223_nexus_slides_render_check.md`, D9). One copy, in the naas-abi
-  package next to `slides-chromium`: `abi deploy local` (`install_profile`) and `abi
-  deploy dokploy` (on every run) copy it to `.deploy/docker/chromium-seccomp.json`, and
-  the `abi` service of both templates sets `security_opt:
-  ["seccomp=./.deploy/docker/chromium-seccomp.json"]`.
+  seccomp profile plus the user namespaces Chromium's sandbox needs, nothing else. One
+  copy, `deploy/templates/local/docker/chromium-seccomp.json`: `abi deploy local` ships
+  it with its templates, `abi deploy dokploy` with its `.deploy/docker` files
+  (`_LOCAL_FILES`), and the `abi` service of both compose templates sets `security_opt:
+  ["seccomp=./.deploy/docker/chromium-seccomp.json"]`. Rules, trade-off and upgrade of
+  older deployments: `docs/adr/20261223_nexus_slides_render_check.md`, D9.
 - `abi dev up`, when it starts the api on a machine with no Chrome or Chromium
   (`SLIDES_CHROMIUM` or one on `PATH`) and no headless shell for the project's
   playwright, runs `uv run python -m playwright install --only-shell chromium` once, and
@@ -517,14 +517,9 @@ Consequences:
   must be the build the venv's playwright drives.
 - With the profile, the browser runs in its sandbox: as `chromium` in the root images,
   as `abi` in `Dockerfile.linux.x86_64`, whose API is not root. Without it (Docker's
-  default profile) it runs unsandboxed, sealed, logged at each launch; saves never fail
-  for it.
-- Upgrading a deployment made before #2281 (Bob, zen, a Dokploy install): add
-  `security_opt: ["seccomp=./.deploy/docker/chromium-seccomp.json"]` to its `abi`
-  service, with the file (`abi deploy local --regenerate`, `abi deploy dokploy`, or a
-  copy of naas-abi's), then `docker compose up -d abi`. The image does not change.
+  default profile, a deployment made before #2281) it runs unsandboxed, sealed, logged
+  at each launch; saves never fail for it.
 - Tests: `slides_chromium_test.py` (the templates against the repository image's rules,
-  the shell lookup under either name, the copies of the script and the profile, `abi
-  deploy local`'s `security_opt`, `abi dev up`), `deploy/dokploy_test.py` (the
-  profile and its `security_opt`), `dev_test.py`; the CLI's tests stub the install
+  the shell lookup under either name, the copy, `abi dev up`), `deploy/local_test.py`
+  and `deploy/dokploy_test.py` (the profile and `security_opt`), `dev_test.py`; the CLI's tests stub the install
   (`naas_abi_cli/cli/conftest.py`).

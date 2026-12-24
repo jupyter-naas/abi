@@ -13,11 +13,6 @@ answers 503. So:
   (``naas_abi/apps/nexus/slides/slides-chromium``): the project's image installs it
   from its own venv, and `abi deploy local` copies the CLI's into ``.deploy``
   (``install_script``), since that image is built before the project's venv exists;
-- the API's container runs with ``chromium-seccomp.json`` (#2281), Docker's default
-  seccomp profile plus the user namespaces Chromium's sandbox needs: one copy too, in
-  the naas-abi package, which `abi deploy local` and `abi deploy dokploy` copy to
-  ``.deploy/docker/`` (``PROFILE_IN_DEPLOY``) for their compose files'
-  ``security_opt``;
 - `abi dev up` installs the headless shell once when the machine has no Chrome or
   Chromium (``ensure_for_dev``), or fails with the command to run.
 """
@@ -36,11 +31,6 @@ import click
 # Where the script is in the naas-abi package, and its name in the images.
 SCRIPT_IN_PACKAGE = Path("apps/nexus/slides/slides-chromium")
 SCRIPT_NAME = "slides-chromium"
-# The API container's seccomp profile in the naas-abi package, and where a
-# deployment's compose file reads it, from the project's root.
-PROFILE_IN_PACKAGE = Path("apps/nexus/slides/chromium-seccomp.json")
-PROFILE_NAME = PROFILE_IN_PACKAGE.name
-PROFILE_IN_DEPLOY = f".deploy/docker/{PROFILE_NAME}"
 # What naas_abi.apps.nexus.slides.browser.chromium_executable looks for before
 # Playwright's own browser (its CHROMIUM_ENV and _CANDIDATES; the tests keep them
 # equal).
@@ -52,9 +42,8 @@ SHELL = ("--only-shell", "chromium")
 INSTALL_COMMAND = " ".join((*INSTALL, *SHELL))
 
 NO_PACKAGE = (
-    "naas-abi is not installed next to the abi CLI, so its slides-chromium and"
-    " seccomp profile cannot be copied into the deployment: install naas-abi-cli"
-    " with its dependencies."
+    "naas-abi is not installed next to the abi CLI, so its slides-chromium cannot be"
+    " copied into the image: install naas-abi-cli with its dependencies."
 )
 INSTALL_FAILED = (
     "Installing the Chromium the Nexus Slides render check needs failed (exit"
@@ -64,25 +53,15 @@ INSTALL_FAILED = (
 )
 
 
-def _packaged(relative: Path) -> Path:
-    """A file of the installed naas-abi, found without importing it."""
+def packaged_script() -> Path:
+    """``slides-chromium`` of the installed naas-abi, found without importing it."""
     spec = importlib.util.find_spec("naas_abi")
     locations = list(spec.submodule_search_locations or []) if spec else []
     for location in locations:
-        found = Path(location) / relative
-        if found.is_file():
-            return found
+        script = Path(location) / SCRIPT_IN_PACKAGE
+        if script.is_file():
+            return script
     raise click.ClickException(NO_PACKAGE)
-
-
-def packaged_script() -> Path:
-    """``slides-chromium`` of the installed naas-abi."""
-    return _packaged(SCRIPT_IN_PACKAGE)
-
-
-def packaged_profile() -> Path:
-    """``chromium-seccomp.json`` of the installed naas-abi."""
-    return _packaged(PROFILE_IN_PACKAGE)
 
 
 def install_script(images_dir: Path) -> Path:
@@ -91,14 +70,6 @@ def install_script(images_dir: Path) -> Path:
     target = images_dir / SCRIPT_NAME
     shutil.copyfile(packaged_script(), target)
     target.chmod(0o755)
-    return target
-
-
-def install_profile(docker_dir: Path) -> Path:
-    """Copy the API container's seccomp profile into ``docker_dir`` (a deployment's
-    ``.deploy/docker``), where its compose file's ``security_opt`` reads it."""
-    target = docker_dir / PROFILE_NAME
-    shutil.copyfile(packaged_profile(), target)
     return target
 
 

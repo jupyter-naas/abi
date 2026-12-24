@@ -24,7 +24,7 @@ Contains Docker Compose configurations for orchestrating multi-container applica
 - **`docker-compose.yml`** - Main service orchestration (Oxigraph, PostgreSQL, Dagster, etc.)
 
 ### **images/**
-- **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check. Run it with `--security-opt seccomp=libs/naas-abi/naas_abi/apps/nexus/slides/chromium-seccomp.json` (Compose: `security_opt`) so that browser runs in its sandbox (`docs/adr/20261223_nexus_slides_render_check.md`, D9)
+- **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check. Run it with `--security-opt seccomp=libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/chromium-seccomp.json` (Compose: `security_opt`) so that browser runs in its sandbox (`docs/adr/20261223_nexus_slides_render_check.md`, D9)
 
 The image `abi stack start` builds is `.deploy/docker/images/Dockerfile`; the MCP server's is `libs/naas-abi-core/naas_abi_core/apps/mcp/Dockerfile.mcp`.
 

@@ -7,7 +7,6 @@ repository's root API image, .deploy/docker/images/Dockerfile
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import re
 import subprocess
@@ -17,7 +16,6 @@ from types import SimpleNamespace
 
 import click
 import pytest
-import yaml
 
 import naas_abi_cli
 from naas_abi_cli.cli import slides_chromium
@@ -225,34 +223,6 @@ def test_without_naas_abi_the_copy_says_what_is_missing(monkeypatch) -> None:
     monkeypatch.setattr(slides_chromium.importlib.util, "find_spec", lambda _: None)
     with pytest.raises(click.ClickException, match="naas-abi is not installed"):
         slides_chromium.packaged_script()
-
-
-# -- the seccomp profile (#2281) ---------------------------------------------------
-
-
-def test_the_seccomp_profile_is_naas_abis_one_copy() -> None:
-    profile = slides_chromium.packaged_profile()
-    assert profile == _naas_abi() / "apps/nexus/slides/chromium-seccomp.json"
-    assert json.loads(profile.read_text(encoding="utf-8"))["defaultAction"]
-    copies = [path for path in CLI.rglob("*seccomp*.json") if path.is_file()]
-    assert copies == []
-
-
-def test_install_profile_copies_it(tmp_path: Path) -> None:
-    target = slides_chromium.install_profile(tmp_path)
-    assert target == tmp_path / slides_chromium.PROFILE_NAME
-    assert target.read_bytes() == slides_chromium.packaged_profile().read_bytes()
-
-
-def test_abi_deploy_local_runs_the_api_with_the_profile(tmp_path: Path) -> None:
-    """The project's compose points at the copy `abi deploy local` ships in
-    .deploy/docker, read from the compose file's folder, the project's root."""
-    setup_local_deploy(str(tmp_path), base_domain="localhost")
-    shipped = tmp_path / slides_chromium.PROFILE_IN_DEPLOY
-    assert shipped.read_bytes() == slides_chromium.packaged_profile().read_bytes()
-    compose = yaml.safe_load((tmp_path / "docker-compose.yml").read_text("utf-8"))
-    options = compose["services"]["abi"]["security_opt"]
-    assert options == [f"seccomp=./{slides_chromium.PROFILE_IN_DEPLOY}"]
 
 
 # -- abi dev up ------------------------------------------------------------------
