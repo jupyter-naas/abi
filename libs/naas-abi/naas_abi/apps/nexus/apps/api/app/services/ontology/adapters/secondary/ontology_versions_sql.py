@@ -129,6 +129,18 @@ class SqlOntologyVersions(OntologyVersions):
             row = (await conn.execute(query)).first()
         return _version(row) if row is not None else None
 
+    async def latest(self, iris: list[str]) -> dict[str, int]:
+        keys = {_key(iri): iri for iri in iris}
+        query = (
+            select(_H.c.iri_key, func.max(_V.c.number))
+            .select_from(_H.join(_V, _V.c.history_id == _H.c.id))
+            .where(_H.c.iri_key.in_(list(keys)), _H.c.deleted_at.is_(None))
+            .group_by(_H.c.iri_key)
+        )
+        async with self._engine().connect() as conn:
+            rows = (await conn.execute(query)).all()
+        return {keys[key]: int(number) for key, number in rows}
+
     async def numbered(self, iri: str, number: int) -> OntologyVersionData | None:
         query = self._listing(iri).where(_V.c.number == number)
         async with self._engine().connect() as conn:

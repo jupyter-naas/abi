@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.coordination.adapters.secondary.memory_slots import (  # noqa: E501
@@ -24,6 +25,9 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.testing import client
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.ontology import history as history_module
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__socket import (  # noqa: E501
+    followed_ontologies,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_sql import (  # noqa: E501
     decode,
     encode,
@@ -312,18 +316,29 @@ async def test_a_save_answers_its_own_version_never_a_later_one(world):
 
 
 @pytest.mark.asyncio
-async def test_each_saved_version_is_told_to_the_ontologys_workspace(world, monkeypatch):
-    await imported(world)
+async def test_each_saved_version_is_told_to_the_ontologys_readers(world, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary import (
+        ontology_versions_socket as socket,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime
+
+    with world.acting("member"):
+        await imported(world)
     target = await editable(world)
-    told: list[tuple[str, str, int]] = []
-
-    async def announce(ontology, version) -> None:
-        told.append((ontology.workspace_id, ontology.iri, version.number))
-
-    monkeypatch.setattr(history(world), "_announce", announce)
-    await world.service.update_term(target, str(ex("Cat")), label="Kitten")
-    await world.service.update_term(target, str(ex("Cat")), label="Kitten")
-    assert told == [("ws-1", ZOO, 2)]
+    emit = AsyncMock()
+    monkeypatch.setattr(runtime.sio, "emit", emit)
+    monkeypatch.setattr(history(world), "_announce", socket.announce_to_readers)
+    with world.acting("member"):
+        await world.service.update_term(target, str(ex("Cat")), label="Kitten")
+        await world.service.update_term(target, str(ex("Cat")), label="Kitten")
+    emit.assert_awaited_once()
+    event, data = emit.await_args.args
+    assert event == "ontology.version"
+    assert emit.await_args.kwargs == {"room": socket.ontology_room(ZOO)}
+    assert data["ontology"] == ZOO and data["version"] == 2 and data["action"] == "updated"
+    # Who saved it, as the history lists it.
+    listed = (await versions(world))[0]
+    assert (data["author_id"], data["author_name"]) == ("member", listed.author_name)
 
     async def broken(ontology, version) -> None:
         raise RuntimeError("no socket")
@@ -332,6 +347,8 @@ async def test_each_saved_version_is_told_to_the_ontologys_workspace(world, monk
     monkeypatch.setattr(history(world), "_announce", broken)
     await world.service.update_term(target, str(ex("Cat")), label="Lion")
     assert [v.number for v in await versions(world)][0] == 3
+    # What a page that was away compares with (``follow_ontologies``).
+    assert await history(world).latest([ZOO, "https://example.org/none"]) == {ZOO: 3}
 
 
 @pytest.mark.asyncio
@@ -437,6 +454,7 @@ async def test_deleting_an_ontology_retires_its_history_purged_30_days_later(wor
     await world.service.delete_ontology(await editable(world))
     store = history(world)._versions
     assert await store.head(ZOO) is None
+    assert await history(world).latest([ZOO]) == {}
     # Imported again: a history of its own.
     await imported(world)
     assert [(v.number, v.action) for v in await versions(world)] == [(1, "imported")]
@@ -591,6 +609,9 @@ async def test_the_history_follows_the_ontologys_access(world, routes):
 
     # A workspace given it to read reads its history, and restores nothing.
     assert await answers("member2", "ws-2") == [200, 200, 200, 409]
+    # Its pages follow the ontology's new versions; a workspace that does not read it, not.
+    assert await followed_ontologies(world.service, "member2", "ws-2") == [ZOO]
+    assert await followed_ontologies(world.service, "other", "ws-9") == []
     # A reader of the workspace that made it may not restore (IAM).
     assert (await answers("viewer", "ws-1"))[3] == 403
     # A workspace that does not read it: not found there.
@@ -599,4 +620,5 @@ async def test_the_history_follows_the_ontologys_access(world, routes):
     await world.offers.take_ontology(_user("member"), "ws-2", ZOO)
     AUTHZ.forget_offers()
     assert await answers("member2", "ws-2") == [404, 404, 404, 404]
+    assert await followed_ontologies(world.service, "member2", "ws-2") == []
     assert [v.number for v in await versions(world)] == [1]

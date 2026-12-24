@@ -42,10 +42,16 @@ restore of the platform.
 10. **A save answers its own version.** Each write route answers the version its save made, or found when nothing
     changed (`OntologyService.saved_version`, a context variable of the call set inside the held slot), never a
     version another save made after it: what the web app names next matches the content it shows.
-11. **Each saved version is told to the ontology's workspace**: the event `ontology.version` (`{ontology,
-    version}`) on its Socket.IO room, which spans the API processes through the engine's bus. The page open on the
-    ontology updates its last change and its History list as it arrives; it remembers the version it named only
-    when it opened the ontology, so a version told later never hides a conflict. Reads of the history take no slot.
+11. **Each saved version is told to every workspace that reads the ontology**: the event `ontology.version`
+    (`{ontology, label, version, action, author_id, author_name}`) on the ontology's own Socket.IO room, which spans
+    the API processes through the engine's bus. A workspace page joins the rooms with `follow_ontologies`: the
+    server decides the list as the routes do (the workspace's catalog, then `GetOntology` and
+    `ListOntologyVersions` on each), the creating workspace and the ones it was given to alike, and answers each
+    one's latest version number. The page open on the ontology updates its last change and its History list as it
+    arrives, and a save by someone else shows a toast that offers to reload it; it remembers the version it named
+    only when it opened the ontology or reloaded it, so a version told later never hides a conflict. The side list
+    marks with a dot each ontology with a version this browser has not opened (the versions seen are kept in the
+    browser). Reads of the history take no slot.
 5. **An ontology older than the history** gets version 1 (`baseline`) holding its current content the first time its
    history is read or written: author its creator, date its last change. Drift (the store's triple count differs from
    the latest version's, as after a triple-store restore or a SPARQL update) makes the next version a checkpoint, so
@@ -76,6 +82,9 @@ restore of the platform.
   ontologies.
 - Two API processes that do not share a key-value store (none configured), or a store that cannot be reached at a
   save (logged), fall back to the unique version number: the second save answers 409 instead of waiting.
-- A workspace that reads an ontology given by another is not told of its versions live: it reads them as it opens it.
+- Rooms are joined when a page follows its workspace, so a reader whose access is taken away keeps hearing the
+  ontology's version numbers until the page follows again (a reload, a reconnection, or a change to the list).
+- Sharing stays read-only: only the creating workspace's writers save; the others are told.
 - Tests: `services/ontology/ontology_versions_test.py` (service, adapter and routes on SQLite, saves from two
-  processes, denied access), `apps/web/src/lib/ontology-history.test.ts`.
+  processes, denied access), `adapters/primary/ontology__primary_adapter__socket_test.py` (who follows what),
+  `apps/web/src/lib/ontology-history.test.ts`, `apps/web/src/stores/ontology-versions.test.ts`.

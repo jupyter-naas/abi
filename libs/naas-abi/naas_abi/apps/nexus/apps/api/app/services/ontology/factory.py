@@ -69,12 +69,12 @@ def sql_ontology_versions() -> Any:
 
 
 def socket_version_announcer() -> Any:
-    """Each saved version told to the ontology's workspace (``ontology.version``)."""
+    """Each saved version told to whoever reads the ontology (``ontology.version``)."""
     from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_socket import (  # noqa: E501
-        announce_to_workspace,
+        announce_to_readers,
     )
 
-    return announce_to_workspace
+    return announce_to_readers
 
 
 __all__ = [

@@ -117,6 +117,10 @@ class OntologyVersions(ABC):
         """The version ``version_id`` of ``iri``'s live history, else None."""
 
     @abstractmethod
+    async def latest(self, iris: list[str]) -> dict[str, int]:
+        """The latest version number of each of ``iris`` with a live history."""
+
+    @abstractmethod
     async def numbered(self, iri: str, number: int) -> OntologyVersionData | None:
         """The version numbered ``number`` of ``iri``'s live history, else None."""
 

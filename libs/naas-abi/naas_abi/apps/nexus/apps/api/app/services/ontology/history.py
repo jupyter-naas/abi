@@ -243,11 +243,13 @@ class OntologyHistory:
         _SAVED.set((ontology.iri, version.number - 1))
 
     async def saved(self, ontology: CreatedOntologyData, version: OntologyVersionData) -> None:
-        """``version`` is written: the ontology's workspace is told (a failure is logged)."""
+        """``version`` is written: whoever reads the ontology is told, by whom (its listed
+        row names its author); a failure is logged."""
         if self._announce is None:
             return
         try:
-            await self._announce(ontology, version)
+            listed = await self._versions.numbered(ontology.iri, version.number)
+            await self._announce(ontology, listed or version)
         except Exception as exc:  # noqa: BLE001 - telling never undoes a save
             logger.warning(f"Version {version.number} of {ontology.iri} was not announced: {exc!r}")
 
@@ -294,6 +296,10 @@ class OntologyHistory:
             return head
 
     # ── Reads ─────────────────────────────────────────────────────────────────────────
+
+    async def latest(self, iris: list[str]) -> dict[str, int]:
+        """The latest version number of each of ``iris`` that has a history."""
+        return await self._versions.latest(iris) if iris else {}
 
     async def head(self, ontology: CreatedOntologyData) -> OntologyVersionData:
         """Not held: a save's version may show a moment before its content is written (and

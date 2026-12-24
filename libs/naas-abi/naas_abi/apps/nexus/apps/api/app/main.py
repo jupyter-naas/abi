@@ -1623,6 +1623,12 @@ def create_app(app: FastAPI | None = None):
         app.state._nexus_api_patched = True
 
     # Wrap app with WebSocket support (must be LAST, after all middleware)
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import (
+        ontology__primary_adapter__socket as ontology_socket,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime as websocket_runtime
+
+    ontology_socket.register(websocket_runtime.sio)
     asgi_app = init_websocket(app)
     app.state._nexus_asgi_app = asgi_app
     return asgi_app

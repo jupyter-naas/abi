@@ -30,6 +30,7 @@ Nexus `AGENTS.md`, "Ontology catalog".
 | `sharing.py` | `share_new_ontology` (a new or imported ontology given to its workspace and the form's targets), `withdraw_ontology` (taken from every workspace before a deletion) |
 | `ontology_access.py`, `ontology_source.py`, `ontology_imports.py`, `ontology_dictionary.py`, `dictionary_cache.py` | Access, remote ids, imports resolution, the dictionary and its cache |
 | `adapters/primary/ontology__primary_adapter__FastAPI.py` | The `/api/ontology` routes |
+| `adapters/primary/ontology__primary_adapter__socket.py` | `follow_ontologies`: a page joins the rooms of the created ontologies its workspace reads (registered in `main.py`) |
 | `adapters/secondary/ontology_graphs_triple_store.py` | Content in the engine's triple store, blank nodes skolemized |
 | `adapters/secondary/ontology_registry_triple_store.py` | The registry as `nexus:Ontology` entries of the Nexus graph |
 | `adapters/secondary/ontology_registry_memory.py`, `ontology_registry_projecting.py` | In memory (tests); the read model told after each write (#1737) |
@@ -77,8 +78,10 @@ Every workspace reads `abi:PlatformOntology`, read only, whatever its offer. `li
   (`OntologyService.saved_version`): a stale one is 409 (`OntologyChangedError`, mapped in `EXCEPTION_TO_HTTP`).
 - A save holds the ontology's coordination slot (`history.OntologyHistory.writing`, `coordination.slots`: the
   engine's key-value store once the lifespan started), so saves from several API processes apply one at a time.
-- Each version saved is told to the ontology's workspace: `ontology.version` on its Socket.IO room
-  (`adapters/secondary/ontology_versions_socket.py`); the detail page listens for it.
+- Each version saved is told to every workspace that reads the ontology: `ontology.version` on the ontology's
+  Socket.IO room (`adapters/secondary/ontology_versions_socket.py`), joined by `follow_ontologies`. The web app's
+  `OntologyVersionsFollower` follows on every workspace page; the side list marks ontologies changed since they
+  were last opened, and the open one shows a toast for someone else's save.
 - An ontology without history gets version 1 (`baseline`) at its first read or write. A module's ontology has none
   (404).
 - Deleting an ontology retires its history (`deleted_at`); `purge_histories` removes it after 30 days, at each
