@@ -36,7 +36,7 @@ export function forgetVersion(ontology: string): void {
 }
 
 /** A change's answer: the version it made remembered; a refusal forgets the stale one. */
-async function versioned<T extends { version?: number | null }>(ontology: string, res: Response, fallback: MessageKey): Promise<T> {
+export async function versioned<T extends { version?: number | null }>(ontology: string, res: Response, fallback: MessageKey): Promise<T> {
   if (!res.ok) {
     if (res.status === 409) forgetVersion(ontology);
     throw await apiFailure(res, fallback);

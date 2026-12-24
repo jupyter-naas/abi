@@ -9,11 +9,13 @@
  */
 import { msg, type Message } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
-import { apiFailure, forgetVersion, knownVersion, rememberVersion } from '@/lib/ontology-edit';
+import { apiFailure, knownVersion, rememberVersion, versioned } from '@/lib/ontology-edit';
 import { ontologyApiQuery } from '@/lib/ontology-query';
 import { authFetch, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 
-export type VersionAction = 'created' | 'imported' | 'baseline' | 'added' | 'updated' | 'deleted' | 'renamed' | 'restored';
+const VERSION_ACTIONS = ['created', 'imported', 'baseline', 'added', 'updated', 'deleted', 'renamed', 'restored'] as const;
+
+export type VersionAction = (typeof VERSION_ACTIONS)[number];
 
 export type OntologyVersion = {
   id: string;
@@ -46,7 +48,7 @@ export type VersionComparison = {
 
 // ── What a version did, in a sentence ──────────────────────────────────────────────
 
-const ACTIONS: ReadonlySet<string> = new Set(['created', 'imported', 'baseline', 'added', 'updated', 'deleted', 'renamed', 'restored']);
+const ACTIONS: ReadonlySet<string> = new Set(VERSION_ACTIONS);
 
 /** What `version` did, for its row: "Changed Cat", "Restored version 3". */
 export function versionSummary(version: Pick<OntologyVersion, 'action' | 'subject_label' | 'restored_from'>): Message {
@@ -111,11 +113,5 @@ export async function restoreVersion(ontology: string, version: string): Promise
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ base_version: knownVersion(ontology) ?? null }),
   });
-  if (!res.ok) {
-    if (res.status === 409) forgetVersion(ontology);
-    throw await apiFailure(res, 'ontology.history.restoreFailedStatus');
-  }
-  const body = (await res.json()) as { changed: boolean; version: number | null; label: string };
-  rememberVersion(ontology, body.version);
-  return body;
+  return versioned<{ changed: boolean; version: number | null; label: string }>(ontology, res, 'ontology.history.restoreFailedStatus');
 }

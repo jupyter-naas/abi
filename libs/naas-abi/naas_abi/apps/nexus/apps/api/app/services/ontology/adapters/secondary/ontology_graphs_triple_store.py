@@ -65,6 +65,14 @@ def skolemized(graph: Graph) -> Graph:
     return out
 
 
+def unskolemized(graph: Graph) -> Graph:
+    """``graph`` with each skolem IRI a blank node again, its label the IRI's ``id``."""
+    out = Graph()
+    for s, p, o in graph:
+        out.add((_read(s), p, _read(o)))
+    return out
+
+
 class TripleStoreOntologyGraphs(OntologyGraphs):
     """Named graphs of the engine's triple store (``getter``)."""
 
@@ -146,4 +154,4 @@ class TripleStoreOntologyGraphs(OntologyGraphs):
             self._getter().drop_graph(URIRef(iri))
 
 
-__all__ = ["SKOLEM_BASE", "TripleStoreOntologyGraphs", "skolemized"]
+__all__ = ["SKOLEM_BASE", "TripleStoreOntologyGraphs", "skolemized", "unskolemized"]

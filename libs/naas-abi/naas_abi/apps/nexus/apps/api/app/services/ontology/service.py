@@ -6,12 +6,12 @@ import shutil
 import traceback
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -1054,7 +1054,7 @@ class OntologyService:
         # The version history of each (#2200), in Nexus's database. None: no history kept
         # (tests of other things).
         self.history: OntologyHistory | None = (
-            OntologyHistory(versions, lambda iri: asyncio.to_thread(self._graphs.graph, iri))
+            OntologyHistory(versions, partial(asyncio.to_thread, self._graphs.graph))
             if versions is not None
             else None
         )
@@ -2523,17 +2523,14 @@ class OntologyService:
                 ontology, graph, Graph(), triples, action="added", subject=iri, label=label.strip()
             )
 
-    @asynccontextmanager
-    async def _writing(
+    def _writing(
         self, ontology: CreatedOntologyData, base_version: int | None
-    ) -> AsyncIterator[None]:
+    ) -> AbstractAsyncContextManager[None]:
         """One save of ``ontology`` at a time, refused when ``base_version`` is not its
         latest version (``OntologyChangedError``); no history kept, nothing held."""
         if self.history is None:
-            yield
-            return
-        async with self.history.writing(ontology, base_version):
-            yield
+            return nullcontext()
+        return self.history.writing(ontology, base_version)
 
     async def _change(
         self,
@@ -2588,7 +2585,7 @@ class OntologyService:
         try:
             await asyncio.to_thread(self._graphs.change, ontology.iri, removed, added)
         except Exception:
-            if version is not None and self.history is not None:
+            if version is not None:
                 await self.history.discard(ontology, version)
             raise
         await asyncio.to_thread(self._registry.touch, ontology.iri, when)
@@ -2632,69 +2629,50 @@ class OntologyService:
         range on what is not a property, parents of an individual.
         ``OntologyChangedError`` (409) when ``base_version`` is no longer the latest."""
         async with self._writing(ontology, base_version):
-            return await self._update_term(
-                ontology,
-                iri,
-                label=label,
-                definition=definition,
-                parents=parents,
-                domain=domain,
-                range_=range_,
+            graph = await self.ontology_graph(ontology)
+            subject, kind = self._declared(graph, ontology, iri)
+            removed, added = Graph(), Graph()
+            if label is not None:
+                if not label.strip():
+                    raise OntologyQueryError("A term's label cannot be empty.")
+                set_text(graph, subject, LABEL, label, removed, added)
+            if definition is not None:
+                set_text(graph, subject, DEFINITION, definition, removed, added)
+            parent = RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
+            if parents is not None:
+                if kind == "individual":
+                    raise OntologyQueryError("An individual's classes are not changed here.")
+                checked = [_checked_iri(value) for value in parents]
+                if str(subject) in checked:
+                    raise OntologyQueryError("A term cannot be its own parent.")
+                set_links(graph, subject, parent, checked, removed, added)
+            for predicate, values in ((RDFS.domain, domain), (RDFS.range, range_)):
+                if values is None:
+                    continue
+                if kind not in PROPERTY_KINDS:
+                    raise OntologyQueryError("Only a property has a domain and a range.")
+                checked = [_checked_iri(value) for value in values]
+                set_links(graph, subject, predicate, checked, removed, added)
+            # The term as it is now: its own triples only, the change applied.
+            after = Graph()
+            for triple in graph.triples((subject, None, None)):
+                after.add(triple)
+            after -= removed
+            after += added
+            changed = await self._change(
+                ontology, graph, removed, added, subject=subject, label=term_label(after, subject)
             )
-
-    async def _update_term(
-        self,
-        ontology: CreatedOntologyData,
-        iri: str,
-        *,
-        label: str | None,
-        definition: str | None,
-        parents: list[str] | None,
-        domain: list[str] | None,
-        range_: list[str] | None,
-    ) -> tuple[OntologyItemData, bool]:
-        graph = await self.ontology_graph(ontology)
-        subject, kind = self._declared(graph, ontology, iri)
-        removed, added = Graph(), Graph()
-        if label is not None:
-            if not label.strip():
-                raise OntologyQueryError("A term's label cannot be empty.")
-            set_text(graph, subject, LABEL, label, removed, added)
-        if definition is not None:
-            set_text(graph, subject, DEFINITION, definition, removed, added)
-        parent = RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
-        if parents is not None:
-            if kind == "individual":
-                raise OntologyQueryError("An individual's classes are not changed here.")
-            checked = [_checked_iri(value) for value in parents]
-            if str(subject) in checked:
-                raise OntologyQueryError("A term cannot be its own parent.")
-            set_links(graph, subject, parent, checked, removed, added)
-        for predicate, values in ((RDFS.domain, domain), (RDFS.range, range_)):
-            if values is None:
-                continue
-            if kind not in PROPERTY_KINDS:
-                raise OntologyQueryError("Only a property has a domain and a range.")
-            checked = [_checked_iri(value) for value in values]
-            set_links(graph, subject, predicate, checked, removed, added)
-        # The term as it is now: its own triples only, the change applied.
-        after = Graph()
-        for triple in graph.triples((subject, None, None)):
-            after.add(triple)
-        after -= removed
-        after += added
-        changed = await self._change(
-            ontology, graph, removed, added, subject=subject, label=term_label(after, subject)
-        )
-        parent_ids = sorted(str(o) for o in after.objects(subject, parent) if isinstance(o, URIRef))
-        item = OntologyItemData(
-            id=str(subject),
-            name=term_label(after, subject),
-            type=kind,
-            description=shown_text(after, subject, DEFINITION),
-            parent_id=parent_ids[0] if parent_ids else None,
-        )
-        return item, changed
+            parent_ids = sorted(
+                str(o) for o in after.objects(subject, parent) if isinstance(o, URIRef)
+            )
+            item = OntologyItemData(
+                id=str(subject),
+                name=term_label(after, subject),
+                type=kind,
+                description=shown_text(after, subject, DEFINITION),
+                parent_id=parent_ids[0] if parent_ids else None,
+            )
+            return item, changed
 
     async def term_references(
         self, ontology: CreatedOntologyData, iri: str
@@ -2753,30 +2731,25 @@ class OntologyService:
         if label is not None and not label.strip():
             raise OntologyQueryError("An ontology's label cannot be empty.")
         async with self._writing(ontology, base_version):
-            return await self._update_ontology(ontology, label, description)
-
-    async def _update_ontology(
-        self, ontology: CreatedOntologyData, label: str | None, description: str | None
-    ) -> tuple[CreatedOntologyData, bool]:
-        graph = await self.ontology_graph(ontology)
-        subject = URIRef(ontology.iri)
-        removed, added = Graph(), Graph()
-        if label is not None:
-            set_text(graph, subject, ONTOLOGY_LABEL, label, removed, added, new_on=RDFS.label)
-        if description is not None:
-            set_text(graph, subject, ONTOLOGY_DESCRIPTION, description, removed, added)
-        new_label = label.strip() if label is not None else ontology.label
-        new_description = (
-            (description.strip() or None) if description is not None else ontology.description
-        )
-        entry_changed = (new_label, new_description) != (ontology.label, ontology.description)
-        changed = await self._change(
-            ontology, graph, removed, added, action="renamed", subject=subject, label=new_label
-        )
-        updated = replace(ontology, label=new_label, description=new_description)
-        if entry_changed:
-            await asyncio.to_thread(self._registry.update, updated)
-        return updated, changed or entry_changed
+            graph = await self.ontology_graph(ontology)
+            subject = URIRef(ontology.iri)
+            removed, added = Graph(), Graph()
+            if label is not None:
+                set_text(graph, subject, ONTOLOGY_LABEL, label, removed, added, new_on=RDFS.label)
+            if description is not None:
+                set_text(graph, subject, ONTOLOGY_DESCRIPTION, description, removed, added)
+            new_label = label.strip() if label is not None else ontology.label
+            new_description = (
+                (description.strip() or None) if description is not None else ontology.description
+            )
+            entry_changed = (new_label, new_description) != (ontology.label, ontology.description)
+            changed = await self._change(
+                ontology, graph, removed, added, action="renamed", subject=subject, label=new_label
+            )
+            updated = replace(ontology, label=new_label, description=new_description)
+            if entry_changed:
+                await asyncio.to_thread(self._registry.update, updated)
+            return updated, changed or entry_changed
 
     async def lost_ontologies(self) -> list[CreatedOntologyData]:
         """The ontologies made in Nexus whose content is still there but whose registry
@@ -2821,12 +2794,6 @@ class OntologyService:
         """The latest version of ``ontology`` (None: no history kept)."""
         return await self.history.head(ontology) if self.history is not None else None
 
-    async def ontology_version(
-        self, ontology: CreatedOntologyData, version_id: str
-    ) -> OntologyVersionData:
-        """``OntologyVersionNotFoundError`` when its history has no ``version_id``."""
-        return await self._kept_history().version(ontology, version_id)
-
     async def version_turtle(
         self, ontology: CreatedOntologyData, version_id: str
     ) -> OntologyExportData:
@@ -2836,7 +2803,7 @@ class OntologyService:
         graph = await history.content(ontology, version)
         for prefix, namespace in (await self.ontology_graph(ontology)).namespaces():
             graph.bind(prefix, namespace, override=False)
-        content = graph.serialize(format="turtle")
+        content = await asyncio.to_thread(graph.serialize, format="turtle")
         return OntologyExportData(
             filename=f"{ontology.name}-v{version.number}.ttl", content=content.encode("utf-8")
         )

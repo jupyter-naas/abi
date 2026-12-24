@@ -22,6 +22,7 @@ from naas_abi import PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
+from naas_abi.apps.nexus.apps.api.app.services.exceptions import register_service_exception_handlers
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import runtime as offers_runtime
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
@@ -520,6 +521,7 @@ async def app(world, monkeypatch):
     )
     drive = _Drive()
     found = FastAPI()
+    register_service_exception_handlers(found)
     found.include_router(http.router, prefix="/api/ontology")
     found.dependency_overrides[get_ontology_service] = lambda: world.service
     found.dependency_overrides[http.get_files_service] = lambda: drive

@@ -33,8 +33,6 @@ CHECKPOINT_EVERY = 50
 RETIRED_HISTORY_DAYS = 30
 # The most versions one page lists.
 MAX_PAGE = 200
-# What a version records it did.
-ACTIONS = ("created", "imported", "baseline", "added", "updated", "deleted", "renamed", "restored")
 # Never a change of its own: Nexus's header says when an ontology changed at each save.
 _IGNORED = frozenset({DCTERMS.modified})
 
@@ -216,7 +214,6 @@ def compare(
 
 
 __all__ = [
-    "ACTIONS",
     "CHECKPOINT_EVERY",
     "MAX_PAGE",
     "RETIRED_HISTORY_DAYS",

@@ -57,6 +57,20 @@ def _utc(when: datetime) -> datetime:
     return when.astimezone(UTC).replace(tzinfo=None)
 
 
+def _first(entry: CreatedOntologyData, content: Graph, action: str, when: datetime) -> NewVersion:
+    """Version 1 of ``entry``: its whole ``content``, by its creator."""
+    return NewVersion(
+        number=1,
+        author_id=entry.creator,
+        created_at=_utc(when),
+        action=action,
+        triples=len(content),
+        removed=Graph(),
+        added=content,
+        checkpoint=True,
+    )
+
+
 def _author() -> str | None:
     try:
         return call_subject()
@@ -80,8 +94,7 @@ class OntologyHistory:
     ) -> AsyncIterator[None]:
         """Hold ``ontology`` for one save; ``OntologyChangedError`` when ``base_version`` is
         no longer its latest version."""
-        lock = self._locks.setdefault(ontology.iri, asyncio.Lock())
-        async with lock:
+        async with self._lock(ontology.iri):
             head = await self._head(ontology)
             if base_version is not None and head.number != base_version:
                 raise OntologyChangedError(
@@ -148,18 +161,7 @@ class OntologyHistory:
         failure is logged: its first read or save records it then (``baseline``)."""
         try:
             await self._versions.append(
-                entry.iri,
-                entry.workspace_id,
-                NewVersion(
-                    number=1,
-                    author_id=entry.creator,
-                    created_at=_utc(entry.created),
-                    action=action,
-                    triples=len(content),
-                    removed=Graph(),
-                    added=content,
-                    checkpoint=True,
-                ),
+                entry.iri, entry.workspace_id, _first(entry, content, action, entry.created)
             )
         except Exception:  # noqa: BLE001 - the baseline records it later
             logger.exception(f"Version 1 of ontology {entry.iri} was not recorded")
@@ -187,16 +189,7 @@ class OntologyHistory:
             return await self._versions.append(
                 ontology.iri,
                 ontology.workspace_id,
-                NewVersion(
-                    number=1,
-                    author_id=ontology.creator,
-                    created_at=_utc(ontology.updated or ontology.created),
-                    action="baseline",
-                    triples=len(content),
-                    removed=Graph(),
-                    added=content,
-                    checkpoint=True,
-                ),
+                _first(ontology, content, "baseline", ontology.updated or ontology.created),
             )
         except OntologyChangedError:
             # Another process recorded it first.
@@ -207,8 +200,12 @@ class OntologyHistory:
 
     # ── Reads ─────────────────────────────────────────────────────────────────────────
 
+    def _lock(self, iri: str) -> asyncio.Lock:
+        return self._locks.get(iri) or self._locks.setdefault(iri, asyncio.Lock())
+
     async def head(self, ontology: CreatedOntologyData) -> OntologyVersionData:
-        async with self._locks.setdefault(ontology.iri, asyncio.Lock()):
+        """Held like a save: a version still being written (and maybe taken back) is not read."""
+        async with self._lock(ontology.iri):
             return await self._head(ontology)
 
     async def page(
@@ -227,7 +224,9 @@ class OntologyHistory:
 
     async def content(self, ontology: CreatedOntologyData, version: OntologyVersionData) -> Graph:
         """The content of ``version``, as it was saved."""
-        return rebuild(await self._versions.contents(ontology.iri, version.number))
+        return await asyncio.to_thread(
+            rebuild, await self._versions.contents(ontology.iri, version.number)
+        )
 
     async def previous(
         self, ontology: CreatedOntologyData, version: OntologyVersionData
@@ -246,7 +245,8 @@ class OntologyHistory:
             else await self.previous(ontology, target)
         )
         before = await self.content(ontology, base) if base is not None else None
-        return compare(before, await self.content(ontology, target), base, target)
+        after = await self.content(ontology, target)
+        return await asyncio.to_thread(compare, before, after, base, target)
 
 
 __all__ = ["OntologyHistory", "utc_now"]

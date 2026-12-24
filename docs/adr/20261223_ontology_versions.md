@@ -22,8 +22,7 @@ restore of the platform.
    life) and `ontology_versions` (migration `0091`). The triple store keeps only the current content, so SPARQL,
    the dictionary and the exports read one graph as before. Who, when and the paging are a SQL query.
 2. **A version is a delta, with checkpoints.** Each version stores the triples it removed and added (gzip N-Triples,
-   blank nodes written as `urn:x-nexus-ontology-version:bnode:<label>` IRIs, the labels the store gives them back
-   with). Version 1, every 50th (`CHECKPOINT_EVERY`), and any version made on content changed outside Nexus store
+   blank nodes skolemized as the triple store keeps them, so each keeps its label from one version to the next). Version 1, every 50th (`CHECKPOINT_EVERY`), and any version made on content changed outside Nexus store
    the whole content instead (`checkpoint`). A version's content is the nearest checkpoint at or before it, then the
    deltas after it (`ontology_versions.rebuild`). A saved version is never changed.
 3. **Every change is a version, and only a change.** `_change` records the version before it writes the store, with

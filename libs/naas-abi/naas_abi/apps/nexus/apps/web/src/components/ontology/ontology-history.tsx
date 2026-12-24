@@ -6,15 +6,16 @@
  * changed), downloaded as Turtle, or restored by a writer as a new version. The list and
  * its rows follow the datasets History tab (#1687).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Download, History, Loader2, RotateCcw } from 'lucide-react';
-import { UserError, msg, useText, type Text } from '@/i18n/message';
+import { UserError, errorText, msg, useText, type Message } from '@/i18n/message';
 import { dateTime, relativeTime } from '@/i18n/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Select } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
@@ -29,14 +30,13 @@ import {
   type VersionComparison,
   type VersionTermChange,
 } from '@/lib/ontology-history';
+import { dictionaryKindLabel } from '@/lib/ontology-dictionary-tree';
+import { saveBlob } from '@/app/workspace/[workspaceId]/files/lib/archive-jobs';
 import { attachmentName } from './created-ontology-actions';
 import './ontology-history.css';
 
 const PAGE = 50;
-const KINDS = new Set(['ontology', 'entity', 'relationship', 'attribute', 'annotation', 'individual']);
-
-const failureText = (error: unknown, fallback: Text): Text =>
-  error instanceof UserError ? error.text : fallback;
+const KINDS: ReadonlySet<string> = new Set(['ontology', 'entity', 'relationship', 'attribute', 'annotation', 'individual']);
 
 export function OntologyHistory({
   path,
@@ -55,7 +55,7 @@ export function OntologyHistory({
   const format = useFormatter();
   const [versions, setVersions] = useState<OntologyVersion[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
-  const [error, setError] = useState<Text | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [more, setMore] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -70,7 +70,7 @@ export function OntologyHistory({
         setNext(page.next_before);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(failureText(failure, msg('ontology.history.loadFailed')));
+        if (!controller.signal.aborted) setError(errorText(failure, msg('ontology.history.loadFailed')));
       });
     return () => controller.abort();
   }, [path, reload]);
@@ -83,7 +83,7 @@ export function OntologyHistory({
       setVersions((current) => [...(current ?? []), ...page.items]);
       setNext(page.next_before);
     } catch (failure) {
-      setError(failureText(failure, msg('ontology.history.loadFailed')));
+      setError(errorText(failure, msg('ontology.history.loadFailed')));
     } finally {
       setMore(false);
     }
@@ -183,10 +183,10 @@ function VersionDetail({
   // Past the versions loaded, the one before is still the server's default ('').
   const shownBase = base ?? before ?? '';
   const [comparison, setComparison] = useState<VersionComparison | null>(null);
-  const [failed, setFailed] = useState<Text | null>(null);
+  const [failed, setFailed] = useState<Message | null>(null);
   const [busy, setBusy] = useState<'download' | 'restore' | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [restoreError, setRestoreError] = useState<Text | null>(null);
+  const [restoreError, setRestoreError] = useState<Message | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -197,7 +197,7 @@ function VersionDetail({
         if (!controller.signal.aborted) setComparison(result);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setFailed(failureText(failure, msg('ontology.history.compareFailed')));
+        if (!controller.signal.aborted) setFailed(errorText(failure, msg('ontology.history.compareFailed')));
       });
     return () => controller.abort();
   }, [path, target.id, base]);
@@ -206,12 +206,7 @@ function VersionDetail({
     setBusy('download');
     try {
       const { blob, disposition } = await versionFile(path, target.id);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = attachmentName(disposition, `${name}-v${target.number}.ttl`);
-      link.click();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, attachmentName(disposition, `${name}-v${target.number}.ttl`));
     } catch (failure) {
       toast.error(msg('ontology.history.downloadFailed'), failure instanceof UserError ? failure.text : undefined);
     } finally {
@@ -229,13 +224,13 @@ function VersionDetail({
       else toast.success(msg('ontology.history.unchanged', { name }));
       onRestored();
     } catch (failure) {
-      setRestoreError(failureText(failure, msg('ontology.history.restoreFailed')));
+      setRestoreError(errorText(failure, msg('ontology.history.restoreFailed')));
     } finally {
       setBusy(null);
     }
   };
 
-  const others = useMemo(() => versions.filter((version) => version.number < target.number), [versions, target.number]);
+  const others = versions.filter((version) => version.number < target.number);
 
   return (
     <section className="ontology-history-detail" aria-label={t('version', { number: target.number })}>
@@ -264,8 +259,8 @@ function VersionDetail({
 
       <label className="ontology-history-base">
         <span>{t('comparedWith')}</span>
-        <select
-          className="ontology-history-select"
+        <Select
+          className="w-auto"
           value={shownBase}
           disabled={target.number === 1}
           onChange={(event) => setBase(event.target.value || null)}
@@ -277,7 +272,7 @@ function VersionDetail({
               {t('version', { number: version.number })}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
 
       {failed ? (
@@ -305,9 +300,8 @@ function VersionDetail({
 
 function Changes({ comparison }: { comparison: VersionComparison }) {
   const t = useTranslations('ontology.history');
-  const kinds = useTranslations('ontology.dashboard.kinds');
   const text = useText();
-  const kindOf = useCallback((type: string) => (KINDS.has(type) ? kinds(type as 'entity') : type), [kinds]);
+  const kindOf = (type: string) => (KINDS.has(type) ? text(dictionaryKindLabel(type as 'entity')) : type);
   const groups: { id: 'added' | 'removed' | 'changed'; items: VersionTermChange[] }[] = [
     { id: 'added', items: comparison.added },
     { id: 'removed', items: comparison.removed },

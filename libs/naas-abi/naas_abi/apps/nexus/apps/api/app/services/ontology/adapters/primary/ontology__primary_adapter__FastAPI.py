@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from collections.abc import AsyncIterator
+from dataclasses import asdict
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,6 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontol
 from naas_abi.apps.nexus.apps.api.app.services.ontology.dictionary_cache import DICTIONARY_CACHE
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
-    OntologyChangedError,
     OntologyFileNotFoundError,
     OntologyImportError,
     OntologyNameInvalidError,
@@ -81,7 +81,6 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyServiceUnavailableError,
     OntologyTermNotFoundError,
     OntologyTooLargeError,
-    OntologyVersionNotFoundError,
     TermReferenceData,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import readable_paths
@@ -701,11 +700,12 @@ async def _editable(
 
 
 def _term_errors(exc: Exception) -> HTTPException:
-    """A term refused: taken, or the ontology changed since the caller read it (409);
-    unknown in the ontology (404), else not one (400)."""
-    if isinstance(exc, (OntologyNameTakenError, OntologyChangedError)):
+    """A term refused: taken (409), unknown in the ontology (404), else not one (400).
+    A save refused because the ontology changed since (409) and a version its history does
+    not hold (404) are the app's handlers' (``EXCEPTION_TO_HTTP``)."""
+    if isinstance(exc, OntologyNameTakenError):
         return HTTPException(status_code=409, detail=str(exc))
-    if isinstance(exc, (OntologyTermNotFoundError, OntologyVersionNotFoundError)):
+    if isinstance(exc, OntologyTermNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 
@@ -728,12 +728,7 @@ async def create_entity(
             base_class=data.base_class,
             base_version=data.base_version,
         )
-    except (
-        OntologyNameInvalidError,
-        OntologyNameTakenError,
-        OntologyQueryError,
-        OntologyChangedError,
-    ) as exc:
+    except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
@@ -759,12 +754,7 @@ async def create_relationship(
             range_=data.range,
             base_version=data.base_version,
         )
-    except (
-        OntologyNameInvalidError,
-        OntologyNameTakenError,
-        OntologyQueryError,
-        OntologyChangedError,
-    ) as exc:
+    except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
     return _item_to_schema(item)
@@ -796,7 +786,7 @@ async def update_term(
             range_=data.range,
             base_version=data.base_version,
         )
-    except (OntologyTermNotFoundError, OntologyQueryError, OntologyChangedError) as exc:
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     if changed:
         await record_activity(workspace_id, "updated", "ontology", item.id, item.name)
@@ -839,7 +829,7 @@ async def delete_term(
     target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
     try:
         found = await ontology_service.delete_term(target, iri, base_version=base_version)
-    except (OntologyTermNotFoundError, OntologyQueryError, OntologyChangedError) as exc:
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "deleted", "ontology", iri)
     return DeletedTerm(
@@ -865,7 +855,7 @@ async def update_ontology(
             description=payload.description,
             base_version=payload.base_version,
         )
-    except (OntologyQueryError, OntologyChangedError) as exc:
+    except OntologyQueryError as exc:
         raise _term_errors(exc) from exc
     if changed:
         await record_activity(
@@ -932,26 +922,12 @@ async def _versioned(
 
 def _version(version: OntologyVersionData) -> OntologyVersion:
     return OntologyVersion(
-        id=version.id,
-        number=version.number,
-        author_id=version.author_id,
-        author_name=version.author_name,
-        created_at=version.created_at.replace(tzinfo=UTC),
-        action=version.action,
-        subject=version.subject,
-        subject_label=version.subject_label,
-        restored_from=version.restored_from,
-        triples=version.triples,
-        removed_count=version.removed_count,
-        added_count=version.added_count,
+        **{**asdict(version), "created_at": version.created_at.replace(tzinfo=UTC)}
     )
 
 
 def _term_changes(found: list[TermChange]) -> list[VersionTermChange]:
-    return [
-        VersionTermChange(iri=t.iri, label=t.label, type=t.type, properties=list(t.properties))
-        for t in found
-    ]
+    return [VersionTermChange(**asdict(term)) for term in found]
 
 
 @router.get("/versions", dependencies=[guard("ListOntologyVersions", id="ontology")])
@@ -968,7 +944,7 @@ async def list_ontology_versions(
     gets its first version now: its content."""
     entry = await _versioned(ontology, catalog_refs, ontology_service)
     items, total = await ontology_service.list_versions(entry, before=before, limit=limit)
-    latest = await _latest(entry, ontology_service)
+    latest = items[0].number if before is None and items else await _latest(entry, ontology_service)
     last = items[-1].number if items else None
     return OntologyVersionPage(
         items=[_version(v) for v in items],
@@ -990,10 +966,7 @@ async def compare_ontology_versions(
     """The terms added, removed and changed from ``base`` (default: the version before)
     to ``target``. 404 for a version the ontology's history does not hold."""
     entry = await _versioned(ontology, catalog_refs, ontology_service)
-    try:
-        found = await ontology_service.compare_versions(entry, target, base)
-    except OntologyVersionNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    found = await ontology_service.compare_versions(entry, target, base)
     return OntologyVersionComparison(
         base=_version(found.base) if found.base is not None else None,
         target=_version(found.target),
@@ -1016,10 +989,7 @@ async def export_ontology_version(
     """A version of the ontology as Turtle, ``<Name>-v<number>.ttl``: what it held when it
     was saved."""
     entry = await _versioned(ontology, catalog_refs, ontology_service)
-    try:
-        export = await ontology_service.version_turtle(entry, version)
-    except OntologyVersionNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    export = await ontology_service.version_turtle(entry, version)
     return Response(
         content=export.content or b"",
         media_type="text/turtle; charset=utf-8",
@@ -1041,12 +1011,9 @@ async def restore_ontology_version(
     already). 409 for a module's, one given here to read, or a ``base_version`` that is
     no longer the latest; 404 for a version its history does not hold."""
     target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
-    try:
-        restored, changed = await ontology_service.restore_version(
-            target, version, base_version=payload.base_version
-        )
-    except (OntologyVersionNotFoundError, OntologyChangedError) as exc:
-        raise _term_errors(exc) from exc
+    restored, changed = await ontology_service.restore_version(
+        target, version, base_version=payload.base_version
+    )
     if changed:
         await record_activity(
             workspace_id, "updated", "ontology", restored.iri, restored.label, label=restored.label

@@ -1,25 +1,31 @@
 """The version history of a workspace's ontologies in Nexus's database (#2200, migration
 0091): ``ontology_histories`` (one live per IRI) and ``ontology_versions``.
 
-A version's triples are gzip N-Triples, blank nodes written as ``_BNODE`` IRIs so that a
-blank node keeps its label from one version to the next (an N-Triples parser gives each
-``_:label`` a fresh node). Nexus's database is what the platform's backup dumps, so the
-history is restored with it.
+A version's triples are gzip N-Triples, blank nodes skolemized as the triple store keeps
+them (``skolemized``) so that a blank node keeps its label from one version to the next (an
+N-Triples parser gives each ``_:label`` a fresh node). Nexus's database is what the
+platform's backup dumps, so the history is restored with it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import uuid
 from collections.abc import Callable
 from datetime import datetime
 from hashlib import sha256
+from types import SimpleNamespace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.models import (
     OntologyHistoryModel,
     OntologyVersionModel,
     UserModel,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_graphs_triple_store import (  # noqa: E501
+    skolemized,
+    unskolemized,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyChangedError,
@@ -30,16 +36,13 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_versions import
     VersionContent,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyVersions
-from rdflib import BNode, Graph, URIRef
-from rdflib.term import Node
+from rdflib import Graph
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 _H = OntologyHistoryModel.__table__
 _V = OntologyVersionModel.__table__
 _U = UserModel.__table__
-# A blank node in a stored version, by its label (never written to the triple store).
-_BNODE = "urn:x-nexus-ontology-version:bnode:"
 # The columns a listing reads: never the content.
 _LISTED = [c for c in _V.c if c.name not in ("removed", "added")]
 
@@ -55,36 +58,17 @@ def _naive(value: Any) -> datetime:
     return value.replace(tzinfo=None) if value.tzinfo else value
 
 
-def _out(node: Node) -> Node:
-    return URIRef(_BNODE + str(node)) if isinstance(node, BNode) else node
-
-
-def _in(node: Node) -> Node:
-    if isinstance(node, URIRef) and str(node).startswith(_BNODE):
-        return BNode(str(node)[len(_BNODE) :])
-    return node
-
-
 def encode(graph: Graph) -> bytes:
     """``graph`` as stored: gzip N-Triples, blank nodes by label."""
-    out = Graph()
-    for s, p, o in graph:
-        out.add((_out(s), p, _out(o)))
-    text = out.serialize(format="nt") if len(out) else ""
+    text = skolemized(graph).serialize(format="nt") if len(graph) else ""
     return gzip.compress(text.encode("utf-8"))
 
 
 def decode(data: bytes | None) -> Graph:
-    graph = Graph()
-    if not data:
-        return graph
-    text = gzip.decompress(data).decode("utf-8")
+    text = gzip.decompress(data).decode("utf-8") if data else ""
     if not text.strip():
-        return graph
-    parsed = Graph().parse(data=text, format="nt")
-    for s, p, o in parsed:
-        graph.add((_in(s), p, _in(o)))
-    return graph
+        return Graph()
+    return unskolemized(Graph().parse(data=text, format="nt"))
 
 
 def _version(row: Any) -> OntologyVersionData:
@@ -165,12 +149,19 @@ class SqlOntologyVersions(OntologyVersions):
         )
         async with self._engine().connect() as conn:
             rows = (await conn.execute(query)).all()
-        return [
-            VersionContent(row.number, bool(row.checkpoint), decode(row.removed), decode(row.added))
-            for row in rows
-        ]
+        return await asyncio.to_thread(
+            lambda: [
+                VersionContent(
+                    row.number, bool(row.checkpoint), decode(row.removed), decode(row.added)
+                )
+                for row in rows
+            ]
+        )
 
     async def append(self, iri: str, workspace_id: str, version: NewVersion) -> OntologyVersionData:
+        # Serializing a whole ontology is CPU work: off the event loop.
+        removed = None if version.checkpoint else await asyncio.to_thread(encode, version.removed)
+        added = await asyncio.to_thread(encode, version.added)
         values = {
             "id": str(uuid.uuid4()),
             "number": version.number,
@@ -184,8 +175,8 @@ class SqlOntologyVersions(OntologyVersions):
             "removed_count": 0 if version.checkpoint else len(version.removed),
             "added_count": len(version.added),
             "checkpoint": version.checkpoint,
-            "removed": None if version.checkpoint else encode(version.removed),
-            "added": encode(version.added),
+            "removed": removed,
+            "added": added,
         }
         try:
             async with self._engine().begin() as conn:
@@ -208,20 +199,7 @@ class SqlOntologyVersions(OntologyVersions):
             raise OntologyChangedError(
                 f"Version {version.number} of {iri} was saved by someone else first."
             ) from exc
-        return OntologyVersionData(
-            id=values["id"],
-            number=version.number,
-            author_id=version.author_id,
-            created_at=version.created_at,
-            action=version.action,
-            subject=version.subject,
-            subject_label=values["subject_label"],
-            restored_from=version.restored_from,
-            triples=version.triples,
-            removed_count=values["removed_count"],
-            added_count=values["added_count"],
-            checkpoint=version.checkpoint,
-        )
+        return _version(SimpleNamespace(**values))
 
     async def discard(self, iri: str, version_id: str) -> None:
         async with self._engine().begin() as conn:
