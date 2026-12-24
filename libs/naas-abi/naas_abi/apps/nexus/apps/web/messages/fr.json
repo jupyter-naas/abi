@@ -739,7 +739,8 @@
           "fetchFailed": "Impossible de récupérer les fichiers d’ontologie : {status}",
           "unreadable": "La liste des ontologies n’a pas pu être lue.",
           "loadFailed": "Impossible de charger les ontologies de l’espace de travail."
-        }
+        },
+        "changed": "Modifiée depuis votre dernière ouverture"
       },
       "tree": {
         "expandItem": "Développer {name}",
@@ -4665,7 +4666,10 @@
       "noRestrictions": "Cette ontologie n’énonce aucune restriction.",
       "noTypesOfKind": "Aucun type du genre choisi dans cette ontologie.",
       "noTypes": "Aucun type n’est déclaré dans cette ontologie.",
-      "section": "Ontologie {name}"
+      "section": "Ontologie {name}",
+      "changedBy": "{label} a été modifiée par {author}",
+      "changed": "{label} a été modifiée",
+      "reloadChanged": "Recharger"
     },
     "page": {
       "loadingGraph": "Chargement du graphe...",

@@ -5,10 +5,10 @@
  * name, description; Save on Details), then tabs (Overview · Network · Terms · Details).
  * A term is a separate page.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
-import { useText } from '@/i18n/message';
+import { msg, useText } from '@/i18n/message';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -34,7 +34,11 @@ import {
   type OntologyTab,
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
+import { rememberVersion } from '@/lib/ontology-edit';
 import { refreshOntologies } from '@/stores/ontology';
+import { useAuthStore } from '@/stores/auth';
+import { useOntologyVersions } from '@/stores/ontology-versions';
+import { dismissToast, toast } from '@/components/ui/toast';
 import { useWebSocket } from '@/contexts/websocket-context';
 import {
   listVersions,
@@ -157,6 +161,14 @@ export function OntologyDetailPage({
   const [told, setTold] = useState<number | null>(null);
   const versionedPath = versioned && tile ? tile.path : null;
   const { socket } = useWebSocket();
+  const me = useAuthStore((state) => state.user?.id ?? null);
+  const reload = useRef(onReload);
+  reload.current = onReload;
+  useEffect(() => {
+    const versions = useOntologyVersions.getState();
+    versions.opened(versionedPath);
+    return () => versions.opened(null);
+  }, [versionedPath]);
   useEffect(() => {
     setLatest(null);
     setTold(null);
@@ -169,12 +181,33 @@ export function OntologyDetailPage({
   }, [versionedPath]);
   useEffect(() => {
     if (!socket || !versionedPath) return;
+    // Someone else's save: the page offers to read it again (one toast, the latest version).
+    let shown: number | null = null;
     const heard = (event: OntologyVersionEvent) => {
-      if (event?.ontology === versionedPath && typeof event.version === 'number') setTold(event.version);
+      const version = event?.version;
+      if (event?.ontology !== versionedPath || typeof version !== 'number') return;
+      setTold(version);
+      if (me && event.author_id === me) return;
+      if (shown !== null) dismissToast(shown);
+      const label = event.label || versionedPath;
+      shown = toast({
+        tone: 'info',
+        title: event.author_name
+          ? msg('ontology.detail.changedBy', { label, author: event.author_name })
+          : msg('ontology.detail.changed', { label }),
+        duration: 0,
+        action: {
+          label: msg('ontology.detail.reloadChanged'),
+          onClick: () => { shown = null; rememberVersion(versionedPath, version); reload.current(); },
+        },
+      });
     };
     socket.on(ONTOLOGY_VERSION_EVENT, heard);
-    return () => { socket.off(ONTOLOGY_VERSION_EVENT, heard); };
-  }, [socket, versionedPath]);
+    return () => {
+      socket.off(ONTOLOGY_VERSION_EVENT, heard);
+      if (shown !== null) dismissToast(shown);
+    };
+  }, [socket, versionedPath, me]);
   useEffect(() => {
     if (!versionedPath || (told === null && historyKey === 0)) return;
     const controller = new AbortController();

@@ -81,9 +81,20 @@ export function propertyName(iri: string): Message | string {
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────
 
-/** The event a saved version is told by: `{ ontology, version }`. */
+/** The event a saved version is told by, to every page that follows the ontology. */
 export const ONTOLOGY_VERSION_EVENT = 'ontology.version';
-export type OntologyVersionEvent = { ontology?: string; version?: number };
+export type OntologyVersionEvent = {
+  ontology?: string;
+  label?: string;
+  version?: number;
+  action?: string;
+  author_id?: string | null;
+  author_name?: string;
+};
+/** Asked by a page with its workspace: the server follows each ontology the workspace reads,
+ *  and answers their latest version numbers (`versions`). */
+export const FOLLOW_ONTOLOGIES_EVENT = 'follow_ontologies';
+export type FollowedOntologies = { versions?: Record<string, number>; error?: string };
 
 const api = (route: string, params: Record<string, string | null | undefined> = {}) =>
   `${getApiUrl()}/api/ontology${route}${ontologyApiQuery(params)}`;

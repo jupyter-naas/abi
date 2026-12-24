@@ -739,7 +739,8 @@
           "fetchFailed": "Failed to fetch ontology files: {status}",
           "unreadable": "The ontology list could not be read.",
           "loadFailed": "Could not load the workspace ontologies."
-        }
+        },
+        "changed": "Changed since you last opened it"
       },
       "tree": {
         "expandItem": "Expand {name}",
@@ -4665,7 +4666,10 @@
       "noRestrictions": "This ontology states no restrictions.",
       "noTypesOfKind": "No types of the picked kind in this ontology.",
       "noTypes": "No types are declared in this ontology.",
-      "section": "Ontology {name}"
+      "section": "Ontology {name}",
+      "changedBy": "{label} was changed by {author}",
+      "changed": "{label} was changed",
+      "reloadChanged": "Reload"
     },
     "page": {
       "loadingGraph": "Loading graph...",
