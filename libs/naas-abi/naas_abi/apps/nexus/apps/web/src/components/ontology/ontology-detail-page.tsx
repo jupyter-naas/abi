@@ -35,7 +35,14 @@ import {
 } from '@/lib/ontology-page';
 import { isCreatedOntology } from '@/lib/ontology-create';
 import { refreshOntologies } from '@/stores/ontology';
-import { listVersions, type OntologyVersion } from '@/lib/ontology-history';
+import { useWebSocket } from '@/contexts/websocket-context';
+import {
+  listVersions,
+  ONTOLOGY_VERSION_EVENT,
+  openedVersion,
+  type OntologyVersion,
+  type OntologyVersionEvent,
+} from '@/lib/ontology-history';
 import { CreatedOntologyActions } from './created-ontology-actions';
 import { OntologyDetails } from './ontology-details';
 import { OntologySaveButton, useOntologyEditor } from './ontology-editor';
@@ -143,19 +150,39 @@ export function OntologyDetailPage({
     label: tile?.name || '',
     description: tile?.description,
   });
-  // The latest version: who changed the ontology last, and the version the next save names.
+  // The latest version: who changed the ontology last. Opening it remembers the version the
+  // next save names; later ones (told by the server, or a restore here) only update the page.
   const [latest, setLatest] = useState<OntologyVersion | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
+  const [told, setTold] = useState<number | null>(null);
   const versionedPath = versioned && tile ? tile.path : null;
+  const { socket } = useWebSocket();
   useEffect(() => {
     setLatest(null);
+    setTold(null);
     if (!versionedPath) return;
+    const controller = new AbortController();
+    openedVersion(versionedPath, controller.signal)
+      .then((version) => { if (!controller.signal.aborted) setLatest(version); })
+      .catch(() => { /* The Details tab shows no last change; the History tab says why. */ });
+    return () => controller.abort();
+  }, [versionedPath]);
+  useEffect(() => {
+    if (!socket || !versionedPath) return;
+    const heard = (event: OntologyVersionEvent) => {
+      if (event?.ontology === versionedPath && typeof event.version === 'number') setTold(event.version);
+    };
+    socket.on(ONTOLOGY_VERSION_EVENT, heard);
+    return () => { socket.off(ONTOLOGY_VERSION_EVENT, heard); };
+  }, [socket, versionedPath]);
+  useEffect(() => {
+    if (!versionedPath || (told === null && historyKey === 0)) return;
     const controller = new AbortController();
     listVersions(versionedPath, { limit: 1 }, controller.signal)
       .then((page) => { if (!controller.signal.aborted) setLatest(page.items[0] ?? null); })
-      .catch(() => { /* The Details tab shows no last change; the History tab says why. */ });
+      .catch(() => { /* The last change shown stays the one read before. */ });
     return () => controller.abort();
-  }, [versionedPath, tab, historyKey]);
+  }, [versionedPath, told, historyKey]);
   const kinds = dictionaryFilters(query);
   const dashboardType = params.get('dashboardType');
   const typed = termsKind(query);
@@ -305,6 +332,7 @@ export function OntologyDetailPage({
         path={tile.path}
         name={tile.name}
         editable={Boolean(meta?.editable)}
+        latest={told}
         onRestored={() => {
           setHistoryKey((value) => value + 1);
           refreshOntologies();

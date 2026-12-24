@@ -42,12 +42,15 @@ export function OntologyHistory({
   path,
   name,
   editable,
+  latest: told = null,
   onRestored,
 }: {
   path: string;
   name: string;
   /** The caller may change the ontology: it restores a version. */
   editable: boolean;
+  /** The latest version the server told of since the page opened: the list is read again. */
+  latest?: number | null;
   onRestored: () => void;
 }) {
   const t = useTranslations('ontology.history');
@@ -73,7 +76,7 @@ export function OntologyHistory({
         if (!controller.signal.aborted) setError(errorText(failure, msg('ontology.history.loadFailed')));
       });
     return () => controller.abort();
-  }, [path, reload]);
+  }, [path, reload, told]);
 
   const showMore = async () => {
     if (!next) return;

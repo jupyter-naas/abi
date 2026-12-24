@@ -30,16 +30,21 @@ export function knownVersion(ontology: string): number | undefined {
   return known.get(ontology);
 }
 
-/** After a change that answers no version (a term added), or one refused: the next names none. */
+/** After a change refused, or the ontology deleted: the next change names none. */
 export function forgetVersion(ontology: string): void {
   known.delete(ontology);
 }
 
 /** A change's answer: the version it made remembered; a refusal forgets the stale one. */
-export async function versioned<T extends { version?: number | null }>(ontology: string, res: Response, fallback: MessageKey): Promise<T> {
+export async function versioned<T extends { version?: number | null }>(
+  ontology: string,
+  res: Response,
+  fallback: MessageKey,
+  values: Record<string, string | number> = {},
+): Promise<T> {
   if (!res.ok) {
     if (res.status === 409) forgetVersion(ontology);
-    throw await apiFailure(res, fallback);
+    throw await apiFailure(res, fallback, values);
   }
   const body = (await res.json()) as T;
   rememberVersion(ontology, body.version);
@@ -106,9 +111,9 @@ export function termDraftError(draft: TermDraft): MessageKey | null {
 }
 
 /** What the API said, as received; else the catalog's message with the status. */
-export async function apiFailure(res: Response, fallback: MessageKey): Promise<Error> {
+export async function apiFailure(res: Response, fallback: MessageKey, values: Record<string, string | number> = {}): Promise<Error> {
   const payload = await res.json().catch(() => ({}));
-  return typeof payload?.detail === 'string' ? new Error(payload.detail) : new UserError(msg(fallback, { status: res.status }));
+  return typeof payload?.detail === 'string' ? new Error(payload.detail) : new UserError(msg(fallback, { ...values, status: res.status }));
 }
 
 const api = (route: string, params: Record<string, string> = {}) => `${getApiUrl()}/api/ontology${route}${ontologyApiQuery(params)}`;
@@ -117,6 +122,15 @@ const json = (method: string, body: unknown): RequestInit => ({
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 });
+
+/** Add a class (`POST /entity`) or an object property (`/relationship`) to `ontology`. */
+export async function addTerm(ontology: string, kind: 'class' | 'property', name: string, description: string | null): Promise<void> {
+  const res = await authFetch(
+    api(kind === 'class' ? '/entity' : '/relationship'),
+    json('POST', { ontology, name, description, base_version: knownVersion(ontology) ?? null }),
+  );
+  await versioned<{ version?: number | null }>(ontology, res, 'ontology.newTermDialog.failedStatus', { kind });
+}
 
 export async function updateTerm(ontology: string, iri: string, changes: TermChanges): Promise<{ changed: boolean }> {
   const res = await authFetch(api('/terms'), json('PATCH', { ontology, iri, ...changes, base_version: knownVersion(ontology) ?? null }));

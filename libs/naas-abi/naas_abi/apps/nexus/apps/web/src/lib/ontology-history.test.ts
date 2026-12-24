@@ -5,8 +5,8 @@ vi.mock('@/stores/auth', () => ({ authFetch, LONG_READ_TIMEOUT_MS: 1 }));
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.test' }));
 vi.mock('@/stores/workspace', () => ({ useWorkspaceStore: { getState: () => ({ currentWorkspaceId: 'ws-1' }) } }));
 
-import { deleteTerm, forgetVersion, knownVersion, updateOntology, updateTerm } from './ontology-edit';
-import { listVersions, propertyName, restoreVersion, versionSummary } from './ontology-history';
+import { addTerm, deleteTerm, forgetVersion, knownVersion, updateOntology, updateTerm } from './ontology-edit';
+import { listVersions, openedVersion, propertyName, restoreVersion, versionSummary } from './ontology-history';
 
 const ONTOLOGY = 'https://example.org/zoo';
 const json = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body }) as Response;
@@ -46,9 +46,9 @@ describe('a change names the version it was made on', () => {
     expect(knownVersion(ONTOLOGY)).toBe(5);
   });
 
-  it('names the latest the history listed, and the one each change answered', async () => {
+  it('names the latest read as the page opened, and the one each change answered', async () => {
     authFetch.mockResolvedValueOnce(json(200, page(4)));
-    await listVersions(ONTOLOGY, { limit: 1 });
+    await openedVersion(ONTOLOGY);
     expect(authFetch.mock.calls[0][0]).toBe(`https://api.test/api/ontology/versions?ontology=${encodeURIComponent(ONTOLOGY)}&limit=1&workspace_id=ws-1`);
     authFetch.mockResolvedValueOnce(json(200, { label: 'Zoo', changed: true, version: 5 }));
     await updateOntology(ONTOLOGY, { label: 'Zoo' });
@@ -59,9 +59,31 @@ describe('a change names the version it was made on', () => {
     expect(knownVersion(ONTOLOGY)).toBe(6);
   });
 
+  it('remembers nothing from a later listing: the page still shows what it opened', async () => {
+    authFetch.mockResolvedValueOnce(json(200, page(4)));
+    await openedVersion(ONTOLOGY);
+    authFetch.mockResolvedValueOnce(json(200, page(7)));
+    await listVersions(ONTOLOGY);
+    expect(knownVersion(ONTOLOGY)).toBe(4);
+  });
+
+  it('adds a term from the version read, and names the one it made next', async () => {
+    authFetch.mockResolvedValueOnce(json(200, page(4)));
+    await openedVersion(ONTOLOGY);
+    authFetch.mockResolvedValueOnce(json(200, { id: `${ONTOLOGY}/Bird`, version: 5 }));
+    await addTerm(ONTOLOGY, 'class', 'Bird', null);
+    expect(authFetch.mock.calls[1][0]).toBe('https://api.test/api/ontology/entity?workspace_id=ws-1');
+    expect(JSON.parse(authFetch.mock.calls[1][1].body)).toEqual({ ontology: ONTOLOGY, name: 'Bird', description: null, base_version: 4 });
+    expect(knownVersion(ONTOLOGY)).toBe(5);
+    authFetch.mockResolvedValueOnce(json(500, {}));
+    await expect(addTerm(ONTOLOGY, 'property', 'eats', null)).rejects.toMatchObject({
+      text: { key: 'ontology.newTermDialog.failedStatus', values: { kind: 'property', status: 500 } },
+    });
+  });
+
   it('forgets a stale version when the save is refused, and says why', async () => {
     authFetch.mockResolvedValueOnce(json(200, page(4)));
-    await listVersions(ONTOLOGY);
+    await openedVersion(ONTOLOGY);
     authFetch.mockResolvedValueOnce(json(409, { detail: 'Zoo changed since you opened it' }));
     await expect(restoreVersion(ONTOLOGY, 'v2')).rejects.toThrow('changed since you opened it');
     expect(JSON.parse(authFetch.mock.calls[1][1].body)).toEqual({ base_version: 4 });

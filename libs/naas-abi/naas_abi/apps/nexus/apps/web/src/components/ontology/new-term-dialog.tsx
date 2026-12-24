@@ -14,11 +14,9 @@ import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
-import { getApiUrl } from '@/lib/config';
+import { UserError, useText } from '@/i18n/message';
 import { termLocalName } from '@/lib/ontology-create';
-import { forgetVersion } from '@/lib/ontology-edit';
-import { ontologyApiQuery } from '@/lib/ontology-query';
-import { authFetch } from '@/stores/auth';
+import { addTerm } from '@/lib/ontology-edit';
 
 export type NewTermKind = 'class' | 'property';
 
@@ -36,6 +34,7 @@ export function NewTermDialog({
 }) {
   const t = useTranslations('ontology.newTermDialog');
   const tc = useTranslations('common');
+  const text = useText();
   const ids = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -48,22 +47,12 @@ export function NewTermDialog({
     setSaving(true);
     setError(null);
     try {
-      const route = kind === 'class' ? 'entity' : 'relationship';
-      const res = await authFetch(`${getApiUrl()}/api/ontology/${route}${ontologyApiQuery()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), description: description.trim() || null, ontology }),
-      });
-      if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
-        throw new Error(typeof payload?.detail === 'string' ? payload.detail : t('failedStatus', { kind, status: res.status }));
-      }
-      // Its answer names no version (#2200): the next change names none.
-      forgetVersion(ontology);
+      // Named from the version the page read, and the next change names the one it made (#2200).
+      await addTerm(ontology, kind, name.trim(), description.trim() || null);
       toast.success(t('added', { kind }), t('addedName', { name: name.trim() }));
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('failed', { kind }));
+      setError(err instanceof UserError ? text(err.text) : err instanceof Error ? err.message : t('failed', { kind }));
     } finally {
       setSaving(false);
     }

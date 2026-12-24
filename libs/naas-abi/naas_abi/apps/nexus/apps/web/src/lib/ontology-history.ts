@@ -4,8 +4,11 @@
  * Turtle and restored as a new version. What the History tab decides without the server,
  * and the calls.
  *
- * Listing remembers the latest version (`rememberVersion`, in `ontology-edit`): the next
- * change names it, and is refused when someone saved in between.
+ * Opening an ontology remembers its latest version (`openedVersion`, `rememberVersion` in
+ * `ontology-edit`): the next change names it, and is refused when someone saved in between.
+ * A listing afterwards remembers nothing: the content on the page is still the one opened.
+ * Each version saved is told to the ontology's workspace (`ONTOLOGY_VERSION_EVENT`, its
+ * Socket.IO room), so an open page shows it without asking.
  */
 import { msg, type Message } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
@@ -78,6 +81,10 @@ export function propertyName(iri: string): Message | string {
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────
 
+/** The event a saved version is told by: `{ ontology, version }`. */
+export const ONTOLOGY_VERSION_EVENT = 'ontology.version';
+export type OntologyVersionEvent = { ontology?: string; version?: number };
+
 const api = (route: string, params: Record<string, string | null | undefined> = {}) =>
   `${getApiUrl()}/api/ontology${route}${ontologyApiQuery(params)}`;
 
@@ -87,9 +94,14 @@ export async function listVersions(ontology: string, opts: { before?: number | n
   if (opts.before) params.before = String(opts.before);
   const res = await authFetch(api('/versions', params), { signal });
   if (!res.ok) throw await apiFailure(res, 'ontology.history.loadFailedStatus');
-  const page = (await res.json()) as VersionPage;
+  return (await res.json()) as VersionPage;
+}
+
+/** Its latest version as the page opens it: what the next change names. */
+export async function openedVersion(ontology: string, signal?: AbortSignal): Promise<OntologyVersion | null> {
+  const page = await listVersions(ontology, { limit: 1 }, signal);
   rememberVersion(ontology, page.latest);
-  return page;
+  return page.items[0] ?? null;
 }
 
 /** What changed from `base` (default: the version before) to `target`. */
