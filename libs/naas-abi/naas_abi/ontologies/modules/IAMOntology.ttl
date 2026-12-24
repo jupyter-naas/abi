@@ -405,7 +405,7 @@
 
 <http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
     rdfs:label "nexus"@en ;
-    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 226 actions."@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 229 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
         <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
@@ -477,6 +477,7 @@
         <http://ontology.naas.ai/abi/action/nexus/GetMyFile> ,
         <http://ontology.naas.ai/abi/action/nexus/GetObjectStoreFile> ,
         <http://ontology.naas.ai/abi/action/nexus/GetOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> ,
         <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> ,
         <http://ontology.naas.ai/abi/action/nexus/GetOrganization> ,
         <http://ontology.naas.ai/abi/action/nexus/GetPlatformFile> ,
@@ -520,6 +521,7 @@
         <http://ontology.naas.ai/abi/action/nexus/ListMyFiles> ,
         <http://ontology.naas.ai/abi/action/nexus/ListObjectStoreFiles> ,
         <http://ontology.naas.ai/abi/action/nexus/ListOntologies> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> ,
         <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> ,
         <http://ontology.naas.ai/abi/action/nexus/ListOrganizationCatalog> ,
         <http://ontology.naas.ai/abi/action/nexus/ListOrganizationDomains> ,
@@ -571,6 +573,7 @@
         <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember> ,
         <http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember> ,
+        <http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> ,
         <http://ontology.naas.ai/abi/action/nexus/ResumeUser> ,
         <http://ontology.naas.ai/abi/action/nexus/SaveProject> ,
         <http://ontology.naas.ai/abi/action/nexus/Search> ,
@@ -704,6 +707,7 @@
 <http://ontology.naas.ai/abi/action/nexus/GetMyFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetObjectStoreFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetOntology> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetOrganization> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/GetPlatformFile> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -747,6 +751,7 @@
 <http://ontology.naas.ai/abi/action/nexus/ListMyFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListObjectStoreFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListOntologies> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListOrganizationCatalog> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListOrganizationDomains> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -798,6 +803,7 @@
 <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationDomain> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/RemoveOrganizationMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/RemoveWorkspaceMember> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ResumeUser> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/SaveProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/Search> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
@@ -1225,7 +1231,7 @@
 
 <http://ontology.naas.ai/nexus/feature/ontology> a owl:NamedIndividual , nexus:Feature ;
     rdfs:label "ontology"@en ;
-    skos:definition "The ontology feature of Nexus (IAM resource feature/ontology): whoever uses it needs nexus:UseFeature on it; actions that also need it: 14."@en ;
+    skos:definition "The ontology feature of Nexus (IAM resource feature/ontology): whoever uses it needs nexus:UseFeature on it; actions that also need it: 17."@en ;
     nexus:featureKey "ontology" ;
     nexus:gatesAction <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/CreateOntologyEntity> ,
@@ -1233,10 +1239,13 @@
         <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> ,
         <http://ontology.naas.ai/abi/action/nexus/ExportOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/GetOntology> ,
+        <http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> ,
         <http://ontology.naas.ai/abi/action/nexus/ImportOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/ListIcons> ,
         <http://ontology.naas.ai/abi/action/nexus/ListOntologies> ,
+        <http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> ,
         <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> ,
+        <http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> ,
         <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> ,
@@ -1248,10 +1257,13 @@
 <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/ExportOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/GetOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/ImportOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/ListIcons> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/ListOntologies> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/RefreshOntologyCache> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
+<http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateIcons> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOntology> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .
 <http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> nexus:requiresFeature <http://ontology.naas.ai/nexus/feature/ontology> .

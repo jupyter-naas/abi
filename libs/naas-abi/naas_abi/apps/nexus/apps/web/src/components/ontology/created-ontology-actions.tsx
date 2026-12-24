@@ -10,6 +10,7 @@ import { Download, HardDriveUpload, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { msg, UserError, type Text } from '@/i18n/message';
 import { apiFailure } from '@/lib/ontology-edit';
+import { saveBlob } from '@/app/workspace/[workspaceId]/files/lib/archive-jobs';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { getApiUrl } from '@/lib/config';
@@ -60,12 +61,7 @@ export function CreatedOntologyActions({ path, name }: { path: string; name: str
       // An export: a long read, under its own bound (#2065).
       const res = await authFetch(`${getApiUrl()}/api/ontology/export${ontologyApiQuery({ ontology_path: path })}`, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
       if (!res.ok) throw await apiFailure(res, 'ontology.createdOntologyActions.downloadFailedStatus');
-      const url = URL.createObjectURL(await res.blob());
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = attachmentName(res.headers.get('content-disposition'), fallback);
-      link.click();
-      URL.revokeObjectURL(url);
+      saveBlob(await res.blob(), attachmentName(res.headers.get('content-disposition'), fallback));
     } catch (error) {
       toast.error(msg('ontology.createdOntologyActions.downloadFailed'), detailOf(error));
     } finally {

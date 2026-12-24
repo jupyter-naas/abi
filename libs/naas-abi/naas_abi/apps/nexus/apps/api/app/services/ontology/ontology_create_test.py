@@ -8,7 +8,7 @@ another (``org-2``: ``ws-9``), the ontology feature on, the real kernel triple s
 (embedded Oxigraph), the real ontology service and offers. ``oadmin`` is an admin of
 ``org-1``; ``admin`` of ``ws-1``, ``admin2`` of ``ws-2``. A module ontology,
 ``Reports``, is a file offered to ``ws-1``. Nothing is mocked but the database session
-and the drive's storage."""
+and the drive's storage; the version history is in a SQLite Nexus database."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from naas_abi import PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
+from naas_abi.apps.nexus.apps.api.app.services.exceptions import register_service_exception_handlers
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import runtime as offers_runtime
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
@@ -52,6 +53,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontol
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_registry_memory import (  # noqa: E501
     InMemoryOntologyRegistry,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_sql import (  # noqa: E501
+    SqlOntologyVersions,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyNameInvalidError,
@@ -201,7 +205,7 @@ def team():
 
 
 @pytest_asyncio.fixture
-async def world(team, tmp_path):
+async def world(team, tmp_path, nexus_db):
     for suffix, workspace in (("", "ws-1"), ("2", "ws-2")):
         for level in ("viewer", "member", "admin"):
             await MEMBERSHIPS.grant(f"{level}{suffix}", level, team.containers[workspace])
@@ -224,7 +228,11 @@ async def world(team, tmp_path):
     module_file.parent.mkdir(parents=True)
     module_file.write_text(MODULE, encoding="utf-8")
     abi = SimpleNamespace(ontologies=[str(module_file)], engine=SimpleNamespace(modules={}))
-    service = OntologyService(triple_store_getter=lambda: store, abi_module_getter=lambda: abi)
+    # The version history (#2200) in a SQLite Nexus database, as ``abi dev`` keeps it.
+    versions = SqlOntologyVersions(lambda: nexus_db.kw["bind"])
+    service = OntologyService(
+        triple_store_getter=lambda: store, abi_module_getter=lambda: abi, versions=versions
+    )
     previous = offers_runtime.configure(lambda: offers)
     clear_catalog_import_caches()
     AUTHZ.forget_offers()
@@ -513,6 +521,7 @@ async def app(world, monkeypatch):
     )
     drive = _Drive()
     found = FastAPI()
+    register_service_exception_handlers(found)
     found.include_router(http.router, prefix="/api/ontology")
     found.dependency_overrides[get_ontology_service] = lambda: world.service
     found.dependency_overrides[http.get_files_service] = lambda: drive
