@@ -8,8 +8,8 @@ so in an organization whose access names no ontology (any made since ``ontologie
 from "Default organization access") nobody but the platform's administrators read it.
 Giving one now opens it in the organization too (``container_defaults.open_ontologies``);
 this does the same for the ones given before: each created ontology a workspace offers
-(``OfferOntologies``, ``OfferOntologiesOrg``), and nothing else, is added to the policies
-above its access. Module files stay as each organization chose.
+(``OfferOntologies``, ``OfferOntologiesOrg``), and nothing else, is added to its
+organization's access. Module files stay as each organization chose.
 
 Recorded in ``iam_migrations`` once nothing failed. As ``api``. Idempotent: an IRI already
 allowed is not written again.
@@ -18,7 +18,7 @@ allowed is not written again.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam import offer_moves
@@ -40,13 +40,10 @@ class Report:
     opened: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {"opened": self.opened, "failed": self.failed}
-
 
 def apply(iam: Any, policies: dict[str, str]) -> Report:
     """For each workspace of ``policies`` (``{container: access policy id}``), the created
-    ontologies it offers opened in the policies above its access, one write per
+    ontologies it offers opened in its organization's access, one write per
     organization. As ``api``."""
     from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import (
         is_created_id,
@@ -88,8 +85,8 @@ async def migrate(db: AsyncSession, iam: Any) -> Report | None:
             report.failed,
         )
         return report
-    await offer_moves.record(db, MIGRATION_NAME, report.to_dict())
-    logger.info("Created ontologies opened in their organizations: %s", report.to_dict())
+    await offer_moves.record(db, MIGRATION_NAME, asdict(report))
+    logger.info("Created ontologies opened in their organizations: %s", asdict(report))
     return report
 
 

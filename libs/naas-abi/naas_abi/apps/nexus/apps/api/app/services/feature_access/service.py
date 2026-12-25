@@ -2940,8 +2940,7 @@ class FeatureAccessService:
 
         def write(iam: Any) -> None:
             policy = iam.get_policy(access_id)
-            if policy.parent_id:
-                open_ontologies(iam, str(policy.parent_id), {ref})
+            open_ontologies(iam, policy.parent_id, {ref})
             offer = offer_of(policy.document)
             if ref in offer.ontologies:
                 return
