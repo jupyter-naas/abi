@@ -5,6 +5,10 @@
  *
  * Only an ontology made or imported in this workspace changes here (`editable` in the
  * list): a module's, or one given to the workspace to read, is read-only.
+ *
+ * Each change names the version it was made from (`base_version`, #2200): the server
+ * refuses it (409) when someone saved in between, so nobody overwrites a change they have
+ * not seen. The page remembers the latest version it read; each change answers the next.
  */
 import { msg, UserError, type MessageKey } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
@@ -12,6 +16,40 @@ import { ontologyApiQuery } from '@/lib/ontology-query';
 import { authFetch } from '@/stores/auth';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { OntologyFileMeta } from './ontology-page';
+
+const known = new Map<string, number>();
+
+/** The latest version of `ontology` the page read, or the one a change answered. */
+export function rememberVersion(ontology: string, version: number | null | undefined): void {
+  if (typeof version === 'number') known.set(ontology, version);
+  else known.delete(ontology);
+}
+
+/** What a change to `ontology` names as its `base_version`; undefined: none known. */
+export function knownVersion(ontology: string): number | undefined {
+  return known.get(ontology);
+}
+
+/** After a change refused, or the ontology deleted: the next change names none. */
+export function forgetVersion(ontology: string): void {
+  known.delete(ontology);
+}
+
+/** A change's answer: the version it made remembered; a refusal forgets the stale one. */
+export async function versioned<T extends { version?: number | null }>(
+  ontology: string,
+  res: Response,
+  fallback: MessageKey,
+  values: Record<string, string | number> = {},
+): Promise<T> {
+  if (!res.ok) {
+    if (res.status === 409) forgetVersion(ontology);
+    throw await apiFailure(res, fallback, values);
+  }
+  const body = (await res.json()) as T;
+  rememberVersion(ontology, body.version);
+  return body;
+}
 
 /** The kinds of term with a domain and a range. */
 const PROPERTY_KINDS: ReadonlyArray<DictionaryTerm['type']> = ['relationship', 'attribute', 'annotation'];
@@ -73,9 +111,9 @@ export function termDraftError(draft: TermDraft): MessageKey | null {
 }
 
 /** What the API said, as received; else the catalog's message with the status. */
-export async function apiFailure(res: Response, fallback: MessageKey): Promise<Error> {
+export async function apiFailure(res: Response, fallback: MessageKey, values: Record<string, string | number> = {}): Promise<Error> {
   const payload = await res.json().catch(() => ({}));
-  return typeof payload?.detail === 'string' ? new Error(payload.detail) : new UserError(msg(fallback, { status: res.status }));
+  return typeof payload?.detail === 'string' ? new Error(payload.detail) : new UserError(msg(fallback, { ...values, status: res.status }));
 }
 
 const api = (route: string, params: Record<string, string> = {}) => `${getApiUrl()}/api/ontology${route}${ontologyApiQuery(params)}`;
@@ -85,10 +123,18 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** Add a class (`POST /entity`) or an object property (`/relationship`) to `ontology`. */
+export async function addTerm(ontology: string, kind: 'class' | 'property', name: string, description: string | null): Promise<void> {
+  const res = await authFetch(
+    api(kind === 'class' ? '/entity' : '/relationship'),
+    json('POST', { ontology, name, description, base_version: knownVersion(ontology) ?? null }),
+  );
+  await versioned<{ version?: number | null }>(ontology, res, 'ontology.newTermDialog.failedStatus', { kind });
+}
+
 export async function updateTerm(ontology: string, iri: string, changes: TermChanges): Promise<{ changed: boolean }> {
-  const res = await authFetch(api('/terms'), json('PATCH', { ontology, iri, ...changes }));
-  if (!res.ok) throw await apiFailure(res, 'ontology.edit.saveFailedStatus');
-  return res.json();
+  const res = await authFetch(api('/terms'), json('PATCH', { ontology, iri, ...changes, base_version: knownVersion(ontology) ?? null }));
+  return versioned<{ changed: boolean; version?: number | null }>(ontology, res, 'ontology.edit.saveFailedStatus');
 }
 
 /** A term that names another: what deleting the other takes from it. */
@@ -101,9 +147,11 @@ export async function termReferences(ontology: string, iri: string): Promise<Ter
 }
 
 export async function deleteTerm(ontology: string, iri: string): Promise<TermReference[]> {
-  const res = await authFetch(api('/terms', { ontology, iri }), { method: 'DELETE' });
-  if (!res.ok) throw await apiFailure(res, 'ontology.edit.deleteFailedStatus');
-  return ((await res.json()) as { references: TermReference[] }).references;
+  const base = knownVersion(ontology);
+  const params: Record<string, string> = { ontology, iri };
+  if (base !== undefined) params.base_version = String(base);
+  const res = await authFetch(api('/terms', params), { method: 'DELETE' });
+  return (await versioned<{ references: TermReference[]; version?: number | null }>(ontology, res, 'ontology.edit.deleteFailedStatus')).references;
 }
 
 export type OntologyChanges = Partial<{ label: string; description: string }>;
@@ -120,14 +168,14 @@ export function ontologyChanges(
 }
 
 export async function updateOntology(ontology: string, changes: OntologyChanges): Promise<{ label: string; changed: boolean }> {
-  const res = await authFetch(api('/ontologies', { ontology }), json('PATCH', changes));
-  if (!res.ok) throw await apiFailure(res, 'ontology.edit.saveFailedStatus');
-  return res.json();
+  const res = await authFetch(api('/ontologies', { ontology }), json('PATCH', { ...changes, base_version: knownVersion(ontology) ?? null }));
+  return versioned<{ label: string; changed: boolean; version?: number | null }>(ontology, res, 'ontology.edit.saveFailedStatus');
 }
 
 export async function deleteOntology(ontology: string): Promise<void> {
   const res = await authFetch(api('/ontologies', { ontology }), { method: 'DELETE' });
   if (!res.ok) throw await apiFailure(res, 'ontology.edit.deleteFailedStatus');
+  forgetVersion(ontology);
 }
 
 /** What an import accepts, from the server. */

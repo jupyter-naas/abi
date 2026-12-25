@@ -12,6 +12,7 @@ import { msg, UserError } from '@/i18n/message';
 import { OntologyDictionary } from './ontology-dictionary';
 import { cn } from '@/lib/utils';
 import { useOntologyStore } from '@/stores/ontology';
+import { changedSince, useOntologyVersions } from '@/stores/ontology-versions';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { ontologyBrowser } from '@/lib/ontology-navigation';
 import { dashboardRoute } from '@/lib/ontology-dashboard';
@@ -46,8 +47,26 @@ type ModuleSubmoduleGroup = {
   submodules: Array<[string, OntologyFile[]]>;
 };
 
+/** A file's icon; a dot on its corner when it has a version not opened in this browser. */
+function OntologyFileIcon({ changed, label }: { changed: boolean; label: string }) {
+  return (
+    <span className="relative flex-shrink-0 text-workspace-accent">
+      <FileCode size={12} aria-hidden="true" />
+      {changed && (
+        <>
+          <span className="absolute -end-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-workspace-accent ring-2 ring-background" aria-hidden="true" />
+          <span className="sr-only">{label}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
   const t = useTranslations('shell.sidebar.ontology');
+  const seen = useOntologyVersions((state) => state.seen);
+  const latest = useOntologyVersions((state) => state.latest);
+  const versions = { seen, latest };
   const tc = useTranslations('common');
   const keyboard = useOntologyTreeKeyboard();
   const router = useRouter();
@@ -285,7 +304,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                           onMouseLeave={() => setOntologyTooltip(null)}
                           aria-current={isSelected ? 'page' : undefined}
                         >
-                          <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
+                          <OntologyFileIcon changed={changedSince(versions, ontologyFile.path)} label={t('changed')} />
                           <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                         </button>
                       );
@@ -336,7 +355,7 @@ export function OntologySection({ collapsed, detailOnly }: { collapsed: boolean;
                                     onMouseLeave={() => setOntologyTooltip(null)}
                                     aria-current={isSelected ? 'page' : undefined}
                                   >
-                                    <FileCode size={12} className="flex-shrink-0 text-workspace-accent" />
+                                    <OntologyFileIcon changed={changedSince(versions, ontologyFile.path)} label={t('changed')} />
                                     <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs leading-[18px]">{ontologyFile.path.split(/[\\/]/).pop()}</span><span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{ontologyFile.name}</span></span>
                                   </button>
                                 );

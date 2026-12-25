@@ -99,7 +99,9 @@ SERVICE = "nexus"
 #     ``UpdatePlatformLanguages``, Platform Settings > Language), no role's.
 # 29: a workspace's ontologies maintained (#2199): ``UpdateOntologyEntity``,
 #     ``UpdateOntology`` and ``DeleteOntology``, ``write`` (its members).
-VERSION = 29
+# 30: a workspace's ontologies versioned (#2200): ``ListOntologyVersions`` and
+#     ``GetOntologyVersion``, ``read``; ``RestoreOntologyVersion``, ``write``.
+VERSION = 30
 
 _MODULES = (
     organizations,

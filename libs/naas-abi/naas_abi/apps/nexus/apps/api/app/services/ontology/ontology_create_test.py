@@ -8,11 +8,12 @@ another (``org-2``: ``ws-9``), the ontology feature on, the real kernel triple s
 (embedded Oxigraph), the real ontology service and offers. ``oadmin`` is an admin of
 ``org-1``; ``admin`` of ``ws-1``, ``admin2`` of ``ws-2``. A module ontology,
 ``Reports``, is a file offered to ``ws-1``. Nothing is mocked but the database session
-and the drive's storage."""
+and the drive's storage; the version history is in a SQLite Nexus database."""
 
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,7 @@ from naas_abi import PLATFORM_ONTOLOGY_FILE
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import PLATFORM_ONTOLOGY_REF
+from naas_abi.apps.nexus.apps.api.app.services.exceptions import register_service_exception_handlers
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import runtime as offers_runtime
 from naas_abi.apps.nexus.apps.api.app.services.feature_access.service import (
     FeatureAccessService,
@@ -36,7 +38,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import CON
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
-from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer, offer_of
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    Offer,
+    offer_of,
+    with_offer,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.adapters.secondary.engine import (
     EngineIamGateway,
 )
@@ -52,6 +58,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontol
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_registry_memory import (  # noqa: E501
     InMemoryOntologyRegistry,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_versions_sql import (  # noqa: E501
+    SqlOntologyVersions,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     OntologyNameInvalidError,
@@ -201,7 +210,7 @@ def team():
 
 
 @pytest_asyncio.fixture
-async def world(team, tmp_path):
+async def world(team, tmp_path, nexus_db):
     for suffix, workspace in (("", "ws-1"), ("2", "ws-2")):
         for level in ("viewer", "member", "admin"):
             await MEMBERSHIPS.grant(f"{level}{suffix}", level, team.containers[workspace])
@@ -224,7 +233,11 @@ async def world(team, tmp_path):
     module_file.parent.mkdir(parents=True)
     module_file.write_text(MODULE, encoding="utf-8")
     abi = SimpleNamespace(ontologies=[str(module_file)], engine=SimpleNamespace(modules={}))
-    service = OntologyService(triple_store_getter=lambda: store, abi_module_getter=lambda: abi)
+    # The version history (#2200) in a SQLite Nexus database, as ``abi dev`` keeps it.
+    versions = SqlOntologyVersions(lambda: nexus_db.kw["bind"])
+    service = OntologyService(
+        triple_store_getter=lambda: store, abi_module_getter=lambda: abi, versions=versions
+    )
     previous = offers_runtime.configure(lambda: offers)
     clear_catalog_import_caches()
     AUTHZ.forget_offers()
@@ -375,6 +388,70 @@ async def test_every_ontology_file_keeps_the_created_and_the_shared_ontologies(w
     assert await paths() == {own.iri, shared.iri}
 
 
+# -- an organization whose access names no ontology (#2295) -------------------------------------
+
+
+def org_access(org: str) -> str:
+    return CONTAINER_DEFAULTS._known[org_container(org)].access_policy_id
+
+
+def close_ontologies(world: World, *orgs: str) -> None:
+    """Each organization's access as one made since ``ontologies_offer`` has it: no file
+    allowed, not every one, none by name."""
+    with as_service_account("api"):
+        for org in orgs:
+            policy = world.nexus.iam.get_policy(org_access(org))
+            document = ontologies_offer.with_every_file(policy.document, False)
+            world.nexus.iam.update_policy(
+                policy.id,
+                expected_revision=policy.revision,
+                document=with_offer(document, replace(offer_of(document), ontologies=frozenset())),
+            )
+    AUTHZ.forget_offers()
+
+
+def org_offer(world: World, org: str) -> Offer:
+    with as_service_account("api"):
+        return offer_of(world.nexus.iam.get_policy(org_access(org)).document)
+
+
+@pytest.mark.asyncio
+async def test_an_ontology_given_in_a_closed_organization_is_opened_there(world):
+    close_ontologies(world, "org-1", "org-2")
+    await MEMBERSHIPS.grant("admin", "admin", world.nexus.containers["ws-2"])
+    own = await world.create("member", "ws-1", "Sales")
+    given = await world.create("admin", "ws-1", "Given", AccessTarget("workspace", "ws-2"))
+    shared = await world.create("oadmin", "ws-1", "OrgWide", AccessTarget("organization", "org-1"))
+    # Its people read it where it was made, given or shared.
+    assert {own.iri, given.iri, shared.iri} <= set(await world.refs("member", "ws-1"))
+    assert {given.iri, shared.iri} <= set(await world.refs("member2", "ws-2"))
+    assert own.iri not in await world.refs("member2", "ws-2")
+    # The organization opens those IRIs and nothing else: the module file stays closed.
+    assert org_offer(world, "org-1").ontologies == {own.iri, given.iri, shared.iri}
+    assert MODULE_REF not in await world.refs("member", "ws-1")
+    assert org_offer(world, "org-2").ontologies == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_the_start_opens_the_ontologies_given_before_in_their_organization(world):
+    from naas_abi.apps.nexus.apps.api.app.services.iam import created_ontologies_bound
+
+    made = await world.create("member", "ws-1", "Sales")
+    shared = await world.create("oadmin", "ws-2", "OrgWide", AccessTarget("organization", "org-1"))
+    close_ontologies(world, "org-1")  # as before #2295: offered, closed above
+    assert made.iri not in await world.refs("member", "ws-1")
+    policies = {container: r.access_policy_id for container, r in CONTAINER_DEFAULTS._known.items()}
+
+    report = created_ontologies_bound.apply(world.nexus.iam, policies)
+
+    assert report.opened == [org_access("org-1")] and not report.failed
+    assert made.iri in await world.refs("member", "ws-1")
+    assert shared.iri in await world.refs("member", "ws-1")
+    assert org_offer(world, "org-1").ontologies == {made.iri, shared.iri}
+    # Once open, nothing more to write.
+    assert created_ontologies_bound.apply(world.nexus.iam, policies).opened == []
+
+
 class _Store:
     """``container_defaults``' table, as the records IAM's test world remembers."""
 
@@ -513,6 +590,7 @@ async def app(world, monkeypatch):
     )
     drive = _Drive()
     found = FastAPI()
+    register_service_exception_handlers(found)
     found.include_router(http.router, prefix="/api/ontology")
     found.dependency_overrides[get_ontology_service] = lambda: world.service
     found.dependency_overrides[http.get_files_service] = lambda: drive

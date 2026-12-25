@@ -4,11 +4,14 @@
  * One ontology's Details tab: its fields (the page heading above the tabs names it and holds
  * Save). An ontology made or imported in this workspace that the caller may change has its
  * label and description as fields, and Delete at the end (#2199); the others are read-only.
+ * Its last change (who, when) is its latest version (#2200).
  */
 import { useFormatter, useTranslations } from 'next-intl';
 import { Card } from '@/components/ui/card';
 import { dashboardOntologies, type DashboardTile, type OntologyDeclaration } from '@/lib/ontology-dashboard';
 import { isCreatedOntology } from '@/lib/ontology-create';
+import type { OntologyVersion } from '@/lib/ontology-history';
+import { dateTime } from '@/i18n/format';
 import { DeleteOntologyCard, type OntologyEditor } from './ontology-editor';
 import type { OntologyFileMeta, OntologyRecord } from '@/lib/ontology-page';
 import { cn } from '@/lib/utils';
@@ -42,6 +45,7 @@ export function OntologyDetails({
   meta,
   ontologies,
   editor,
+  latest,
   onDeleted,
 }: {
   tile: DashboardTile;
@@ -50,6 +54,8 @@ export function OntologyDetails({
   ontologies: OntologyDeclaration[];
   /** The form of an ontology the caller may change here; null: read-only. */
   editor?: OntologyEditor | null;
+  /** The ontology's latest version, where it keeps a history. */
+  latest?: OntologyVersion | null;
   onDeleted?: () => void;
 }) {
   const t = useTranslations('ontology.details');
@@ -102,8 +108,8 @@ export function OntologyDetails({
               {readOnlyText('ontology-license', tc('license'), meta?.license || '', empty)}
               {readOnlyText('ontology-contributors', t('contributors'), format.list(meta?.contributors || []), empty)}
               {readOnlyText('ontology-date', tc('date'), meta?.date || '', empty)}
-              {readOnlyText('ontology-modified-by', t('lastModifiedBy'), '', empty)}
-              {readOnlyText('ontology-modified-at', t('lastModifiedAt'), '', empty)}
+              {readOnlyText('ontology-modified-by', t('lastModifiedBy'), latest?.author_name || '', empty)}
+              {readOnlyText('ontology-modified-at', t('lastModifiedAt'), dateTime(format, latest?.created_at), empty)}
             </div>
           </Card>
           {editor && onDeleted && <DeleteOntologyCard path={tile.path} name={tile.name} onDeleted={onDeleted} />}

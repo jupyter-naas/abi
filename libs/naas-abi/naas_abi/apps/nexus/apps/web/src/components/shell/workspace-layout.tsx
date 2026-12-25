@@ -29,6 +29,7 @@ import { parseOrchestrationsRoute } from '@/lib/orchestrations-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
+import { OntologyVersionsFollower } from '@/components/ontology/ontology-versions-follower';
 import { getWorkspacePath } from './sidebar/utils';
 import { isWorkspacePathAllowed, pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
@@ -381,6 +382,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           style={showMobileDetail ? PHONE_BOTTOM_INSET : undefined}
         >
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
           <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {showMobileChatList ? (
@@ -459,6 +461,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               beside a per-page-scoped header. */}
           <main className="flex flex-1 flex-col overflow-hidden">
             {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
             <ArchiveJobsWatcher />
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}

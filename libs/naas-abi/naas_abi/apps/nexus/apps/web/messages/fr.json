@@ -739,7 +739,8 @@
           "fetchFailed": "Impossible de récupérer les fichiers d’ontologie : {status}",
           "unreadable": "La liste des ontologies n’a pas pu être lue.",
           "loadFailed": "Impossible de charger les ontologies de l’espace de travail."
-        }
+        },
+        "changed": "Modifiée depuis votre dernière ouverture"
       },
       "tree": {
         "expandItem": "Développer {name}",
@@ -4649,7 +4650,8 @@
         "overview": "Vue d’ensemble",
         "types": "Réseau",
         "terms": "Termes",
-        "details": "Détails"
+        "details": "Détails",
+        "history": "Historique"
       },
       "allOntologies": "Toutes les ontologies",
       "close": "Fermer l’ontologie",
@@ -4664,7 +4666,10 @@
       "noRestrictions": "Cette ontologie n’énonce aucune restriction.",
       "noTypesOfKind": "Aucun type du genre choisi dans cette ontologie.",
       "noTypes": "Aucun type n’est déclaré dans cette ontologie.",
-      "section": "Ontologie {name}"
+      "section": "Ontologie {name}",
+      "changedBy": "{label} a été modifiée par {author}",
+      "changed": "{label} a été modifiée",
+      "reloadChanged": "Recharger"
     },
     "page": {
       "loadingGraph": "Chargement du graphe...",
@@ -5049,10 +5054,60 @@
       "deleteOntology": "Supprimer l’ontologie",
       "deleteOntologyHint": "La supprime avec tous ses termes, pour chaque espace de travail qui l’a reçue.",
       "deleteOntologyTitle": "Supprimer {name} ?",
-      "deleteOntologyDescription": "{name} est supprimée avec tous ses termes, et chaque espace de travail qui l’a reçue la perd. Cette action est irréversible.",
+      "deleteOntologyDescription": "{name} est supprimée avec tous ses termes et son historique, et chaque espace de travail qui l’a reçue la perd. Cette action est irréversible.",
       "ontologyDeleted": "Ontologie supprimée",
       "nothingChanged": "Rien à modifier ici",
       "nothingChangedDetail": "Ce que vous avez retiré vient d’une autre ontologie : il y reste."
+    },
+    "history": {
+      "versions": "Versions",
+      "loading": "Chargement de l’historique…",
+      "loadFailed": "L’historique n’a pas pu être chargé",
+      "loadFailedStatus": "L’historique n’a pas pu être chargé ({status})",
+      "compareFailed": "Les versions n’ont pas pu être comparées",
+      "compareFailedStatus": "Les versions n’ont pas pu être comparées ({status})",
+      "downloadFailed": "La version n’a pas pu être téléchargée",
+      "downloadFailedStatus": "La version n’a pas pu être téléchargée ({status})",
+      "restoreFailed": "La version n’a pas pu être restaurée",
+      "restoreFailedStatus": "La version n’a pas pu être restaurée ({status})",
+      "version": "Version {number}",
+      "latest": "Dernière",
+      "showMore": "Afficher plus",
+      "unknownAuthor": "Inconnu",
+      "byOn": "{author} · {date}",
+      "actions": {
+        "created": "Création",
+        "imported": "Import",
+        "baseline": "Contenu antérieur à l’historique",
+        "added": "Ajout de {name}",
+        "updated": "Modification de {name}",
+        "deleted": "Suppression de {name}",
+        "renamed": "Modification des détails",
+        "restored": "Restauration de la version {number}"
+      },
+      "comparedWith": "Comparée à",
+      "nothingBefore": "Rien avant",
+      "added": "Ajoutés",
+      "removed": "Supprimés",
+      "changed": "Modifiés",
+      "noTermChanged": "Aucun terme modifié.",
+      "triples": "{added, plural, =0 {# triplet ajouté} =1 {# triplet ajouté} other {# triplets ajoutés}}, {removed, plural, =0 {# supprimé} =1 {# supprimé} other {# supprimés}}",
+      "comparing": "Comparaison…",
+      "download": "Télécharger cette version",
+      "restore": "Restaurer cette version",
+      "restoreTitle": "Restaurer la version {number} ?",
+      "restoreDescription": "{name} reprend le contenu de la version {number}, enregistré comme une nouvelle version. Les versions suivantes sont conservées.",
+      "restoreConfirm": "Restaurer",
+      "restored": "Version {number} restaurée",
+      "unchanged": "{name} a déjà ce contenu",
+      "properties": {
+        "label": "libellé",
+        "definition": "définition",
+        "parents": "parents",
+        "domain": "domaine",
+        "range": "portée",
+        "type": "type"
+      }
     }
   },
   "maps": {
