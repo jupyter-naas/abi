@@ -150,6 +150,13 @@ def routes(g: str) -> dict[str, tuple]:
             {**ws, "graph_uris": [g], "instance_uri": THING},
             None,
         ),
+        "explorer-paths": (
+            "POST",
+            "/explorer/paths",
+            None,
+            {**ws, "graph_uris": [g], "source_uri": THING, "target_uri": "urn:other"},
+            None,
+        ),
         "relation-targets": ("POST", "/discovery/relation-targets", None, body, None),
         "properties": ("POST", "/discovery/properties", None, body, None),
         "instances": ("POST", "/discovery/instances", None, body, None),
@@ -433,6 +440,7 @@ PLATFORM_ROUTES = {
     "instances": "/admin/explorer/instances",
     "network": "/admin/explorer/network",
     "neighbors": "/admin/explorer/neighbors",
+    "paths": "/admin/explorer/paths",
     "recount": "/admin/explorer/recount",
 }
 
@@ -447,6 +455,8 @@ async def test_only_the_platform_admin_reads_the_platform_explorer(stack) -> Non
                 body: dict[str, object] = {"graph_uris": [g]}
                 if name == "neighbors":
                     body["instance_uri"] = "urn:a"
+                if name == "paths":
+                    body |= {"source_uri": "urn:a", "target_uri": "urn:b"}
                 if name == "recount":
                     body = {"graph_uri": g}
                 response = await http.post("/api/graph" + path, json=body)

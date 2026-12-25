@@ -535,6 +535,37 @@
 .graph-workspace-layout-section { margin-top:auto; padding-top:10px; border-top:1px solid var(--border-hex); }
 .graph-clear-picked { margin-top:2px; color:var(--muted-foreground-hex); text-decoration:underline; text-underline-offset:2px; }
 
+/* Paths (#2027): the two ends and the options, the graph, the list. */
+.graph-paths-ends { display: flex; flex-direction: column; gap: 4px; }
+.graph-paths-ends > .graph-icon-button { align-self: center; }
+.graph-paths-ends > .graph-icon-button:disabled { opacity: .4; }
+.graph-paths-end { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.graph-paths-end-label { font-weight: 600; }
+.graph-paths-end .graph-workspace-hits { position: static; width: auto; max-height: 220px; box-shadow: none; }
+.graph-paths-picked { display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding-inline-start: 8px; border: 1px solid var(--border-hex); font-weight: 600; }
+.graph-paths-empty { text-align: center; }
+.graph-paths-list { display: flex; flex-direction: column; margin: 0 -12px; }
+.graph-paths-row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; text-align: start; border-top: 1px solid var(--border-hex); }
+.graph-paths-row:hover { background: var(--muted-bg-hex); }
+.graph-paths-row[aria-pressed='true'] { background: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent); }
+.graph-paths-hops { font-size: var(--font-size-caption); color: var(--muted-foreground-hex); }
+.graph-paths-step { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.graph-paths-node, .graph-paths-triple { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.graph-paths-node { font-weight: 600; }
+.graph-paths-triple { color: var(--muted-foreground-hex); }
+.graph-paths-triple > svg { width: 9px; flex-shrink: 0; }
+/* Not enough room for three columns: the list goes under the graph; on a phone, everything stacks. */
+@media (max-width: 1279px) {
+  .graph-workspace-body[data-mode='paths'] { flex-wrap: wrap; flex-shrink: 0; height: auto; }
+  .graph-workspace-body[data-mode='paths'] .graph-workspace-centre { height: 560px; }
+  .graph-workspace-body[data-mode='paths'] .graph-workspace-left { max-height: 560px; }
+  .graph-workspace-body[data-mode='paths'] .graph-workspace-right { width: 100%; border-inline-start: 0; border-top: 1px solid var(--border-hex); }
+}
+@media (max-width: 767px) {
+  .graph-workspace-body[data-mode='paths'] .graph-workspace-left { width: 100%; max-height: none; border-inline-end: 0; border-bottom: 1px solid var(--border-hex); }
+  .graph-workspace-body[data-mode='paths'] .graph-workspace-centre { flex-basis: 100%; height: 420px; }
+}
+
 .graph-workspace-hint { margin:0 0 8px; color:var(--muted-foreground-hex); font-size:var(--font-size-caption); line-height:1.45; }
 .graph-facet-head h4 { margin-bottom:2px; }
 .graph-facet-toggle { display:flex; gap:6px; margin-bottom:8px; font-size:var(--font-size-caption); color:var(--muted-foreground-hex); white-space:nowrap; }

@@ -20,6 +20,7 @@ document that says what a workspace shares.
 | `adapters/secondary/graph_iam.py` | What Nexus asks IAM beyond the kernel's own checks: `allowed` (filter graphs by an action, as the user), `may_create`, `owned_by`, `owners`, `within` (the graphs a `read_all` may reach) |
 | `adapters/secondary/graph_placements.py` | `placement_source`: graphs that still carry a `graphWorkspaceId` triple in Nexus's application graph are placed in that workspace at startup |
 | `adapters/secondary/scoped_store.py` | Narrows every graph data query to the workspace's SPARQL dataset (its view), on top of the kernel's own checks |
+| `paths.py` | `find_paths`: the paths between two individuals, by a bounded search (#2027, below) |
 | `service.py`, `explorer.py`, `query/` | The use cases; routes in `adapters/primary/` declare the kernel action they perform (`declares("triple_store:...")`) |
 
 ## Decision: a workspace's graphs are IAM placements, and what it shares is an Allow statement
@@ -122,6 +123,15 @@ rule of its own.
   engine's `NexusPlatformPipeline` writing `graph/nexus`, a broadcast lost while the
   bus restarts) after at most `CATALOG_TTL_SECONDS` (30 s). Who may see a graph is
   never cached here: the view comes from IAM per request.
+- **Paths are a bounded search** (#2027, ADR `20261216_graph_exploration_workspace`, decision 7).
+  `POST /explorer/paths` and `/admin/explorer/paths` run `paths.find_paths` over the scope's
+  graphs: a breadth-first search from both ends, whose every query carries a `LIMIT` and whose
+  whole is bounded by a time and a link budget. An end is always read, even when it is a hub.
+  The answer names what cut it (`limits`: `paths`, `neighbors`, `links`, `timeout`; `hubs`);
+  a store that hangs past the time given answers 503. Keep its `VALUES (?g ?node)` pairs: with
+  graphs and individuals in two `VALUES`, Oxigraph scans the whole graph. Tests:
+  `paths_test.py`, and `graph_authorization_test.py` (no path through a graph the workspace
+  does not read).
 
 ## Tests
 

@@ -122,7 +122,10 @@ export function GraphFlowCanvas({
   onOpen,
   ariaLabel,
   ctrlWheelZoom = false,
+  minimap = true,
 }: {
+  /** The small map in a corner: left out where the graph always fits (Paths). */
+  minimap?: boolean;
   /** The wheel scrolls the page; Ctrl + wheel (or a pinch) zooms the canvas. */
   ctrlWheelZoom?: boolean;
   nodes: CanvasNode[];
@@ -236,7 +239,7 @@ export function GraphFlowCanvas({
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
         <Controls showInteractive={false} position={corners.controls} />
-        <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        {minimap ? <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} /> : null}
       </ReactFlow>
     </div>
   );

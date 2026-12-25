@@ -66,6 +66,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     NetworkSchemaEdgeData,
     NetworkSchemaNodeData,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.paths import PathSearch, find_paths
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
     sparql_string_literal,
@@ -106,6 +107,8 @@ _cache = CacheFactory.CacheFS_find_storage(subpath="nexus/graph")
 # Uploads (``/analyze``, ``/import``): size cap at the route, time cap here.
 GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 GRAPH_UPLOAD_PARSE_SECONDS = 60.0
+# What a path search has past its own time limit, to end its last read and name what it found.
+PATHS_GRACE_SECONDS = 5.0
 
 # New graphs are named ``<namespace>graph/<slug>`` (``ontology_iri``); the system
 # graphs below and the graphs already made keep their IRIs.
@@ -2664,6 +2667,25 @@ class GraphService:
                 limit=limit,
             ),
         )
+
+    @workspace_graph_operation()
+    async def explorer_paths(
+        self, workspace_id: str, graph_uris: list[str], search: PathSearch
+    ) -> dict[str, Any]:
+        """The paths between two individuals in the readable graphs asked for (#2027)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+
+        packs = await self._explorer_packs(workspace_id)
+        selected = resolve_graphs(packs, graph_uris) if graph_uris else []
+        reads = asyncio.to_thread(
+            lambda: find_paths(self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI))
+        )
+        try:
+            # The search stops itself between two reads; the store has no limit per query,
+            # so one that hangs is answered here (its thread ends with that read).
+            return await asyncio.wait_for(reads, search.timeout_seconds + PATHS_GRACE_SECONDS)
+        except TimeoutError as exc:
+            raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
 
     @workspace_graph_operation()
     async def clear_cache(self, workspace_id: str) -> None:

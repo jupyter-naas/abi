@@ -4173,18 +4173,6 @@
       "plannedFor": "Planned for {when}"
     },
     "networkWorkspace": {
-      "paths": {
-        "title": "Paths",
-        "shows": {
-          "chains": "The chains of asserted relations between a source and a target instance, as a graph and as a list",
-          "details": "Their intermediate instances, predicates, hops and the graph each triple comes from",
-          "options": "Depth (3 by default), direction, predicates allowed or excluded, generic hubs left out"
-        },
-        "needs": {
-          "search": "A bounded path search on the server (depth, neighbour cap per step, timeout, at most 10 paths), limited to the graphs you may read",
-          "today": "Today the server reads one instance's neighbours at a time (Explore): a path search built on it in the browser would be unbounded"
-        }
-      },
       "timeline": {
         "title": "Timeline",
         "shows": {
@@ -4197,6 +4185,49 @@
           "dates": "Keeping event dates apart from import and assertion dates, which the graph does not record yet"
         }
       }
+    },
+    "pathsMode": {
+      "options": "Search options",
+      "from": "From",
+      "to": "To",
+      "swap": "Swap the two ends",
+      "change": "Change {name}",
+      "sameEnds": "Pick two different instances.",
+      "find": "Find paths",
+      "depth": "Hops at most",
+      "direction": {
+        "title": "Direction",
+        "any": "Either way",
+        "out": "From the first to the second",
+        "in": "From the second to the first"
+      },
+      "hubs": "Hubs",
+      "skipHubs": "Leave hubs out",
+      "skipHubsTitle": "An instance with more than {limit, number} links connects almost anything: paths do not go through it",
+      "relationships": "Relationships",
+      "searching": "Searching for paths…",
+      "failed": "The search failed.",
+      "start": "Pick two instances to see how they are connected.",
+      "none": "{depth, plural, =1 {No path of # hop connects them with these options.} other {No path of # hops or fewer connects them with these options.}}",
+      "noneWithinLimits": "No path was found, but the search did not read everything: one may exist.",
+      "count": "{count, plural, =1 {# path} other {# paths}}",
+      "hops": "{count, plural, =1 {# hop} other {# hops}}",
+      "canvasLabel": "The paths as a graph",
+      "graph": "Paths graph",
+      "list": "Paths found",
+      "backToPaths": "Back to the paths",
+      "showAlone": "Draw this path alone",
+      "showAll": "Draw every path",
+      "forward": "towards the next",
+      "backward": "towards the previous",
+      "fromGraph": "Every relation comes from {graph}.",
+      "hubsSkipped": "{count, plural, =1 {# hub of more than {limit, number} links was not crossed: {names}.} other {# hubs of more than {limit, number} links were not crossed, such as {names}.}}",
+      "limits": {
+        "paths": "Only the first {count, number} paths are shown: narrow the options to see others.",
+        "neighbors": "An instance has too many links to follow them all: some paths may be missing.",
+        "stopped": "The search stopped at its limit: longer paths may be missing."
+      },
+      "notCausal": "A path is a chain of relations asserted in the graph. It does not mean that one instance causes or influences another."
     },
     "graphIndividualsDatabase": {
       "columns": {

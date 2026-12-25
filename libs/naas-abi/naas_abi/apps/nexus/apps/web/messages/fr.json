@@ -4173,18 +4173,6 @@
       "plannedFor": "Prévu pour {when}"
     },
     "networkWorkspace": {
-      "paths": {
-        "title": "Chemins",
-        "shows": {
-          "chains": "Les chaînes de relations affirmées entre une instance source et une instance cible, en graphe et en liste",
-          "details": "Leurs instances intermédiaires, prédicats, sauts et le graphe d’où vient chaque triplet",
-          "options": "Profondeur (3 par défaut), sens, prédicats autorisés ou exclus, nœuds génériques écartés"
-        },
-        "needs": {
-          "search": "Une recherche de chemins bornée sur le serveur (profondeur, plafond de voisins par étape, délai, 10 chemins au plus), limitée aux graphes que vous pouvez lire",
-          "today": "Aujourd’hui, le serveur lit les voisins d’une instance à la fois (Explorer) : une recherche de chemins construite dessus dans le navigateur serait illimitée"
-        }
-      },
       "timeline": {
         "title": "Chronologie",
         "shows": {
@@ -4197,6 +4185,49 @@
           "dates": "Distinguer les dates d’événements des dates d’import et d’assertion, que le graphe n’enregistre pas encore"
         }
       }
+    },
+    "pathsMode": {
+      "options": "Options de recherche",
+      "from": "De",
+      "to": "À",
+      "swap": "Inverser les deux extrémités",
+      "change": "Changer {name}",
+      "sameEnds": "Choisissez deux instances différentes.",
+      "find": "Trouver les chemins",
+      "depth": "Sauts au plus",
+      "direction": {
+        "title": "Sens",
+        "any": "Dans les deux sens",
+        "out": "De la première vers la seconde",
+        "in": "De la seconde vers la première"
+      },
+      "hubs": "Nœuds génériques",
+      "skipHubs": "Écarter les nœuds génériques",
+      "skipHubsTitle": "Une instance de plus de {limit, number} liens relie presque tout : les chemins ne passent pas par elle",
+      "relationships": "Relations",
+      "searching": "Recherche des chemins…",
+      "failed": "La recherche a échoué.",
+      "start": "Choisissez deux instances pour voir comment elles sont reliées.",
+      "none": "{depth, plural, =1 {Aucun chemin de # saut ne les relie avec ces options.} other {Aucun chemin de # sauts au plus ne les relie avec ces options.}}",
+      "noneWithinLimits": "Aucun chemin trouvé, mais la recherche n’a pas tout lu : il peut en exister un.",
+      "count": "{count, plural, =1 {# chemin} other {# chemins}}",
+      "hops": "{count, plural, =1 {# saut} other {# sauts}}",
+      "canvasLabel": "Les chemins en graphe",
+      "graph": "Graphe des chemins",
+      "list": "Chemins trouvés",
+      "backToPaths": "Revenir aux chemins",
+      "showAlone": "Afficher ce chemin seul",
+      "showAll": "Afficher tous les chemins",
+      "forward": "vers la suivante",
+      "backward": "vers la précédente",
+      "fromGraph": "Toutes les relations viennent de {graph}.",
+      "hubsSkipped": "{count, plural, =1 {# nœud générique de plus de {limit, number} liens n’a pas été traversé : {names}.} other {# nœuds génériques de plus de {limit, number} liens n’ont pas été traversés, dont {names}.}}",
+      "limits": {
+        "paths": "Seuls les {count, number} premiers chemins sont affichés : resserrez les options pour en voir d’autres.",
+        "neighbors": "Une instance a trop de liens pour les suivre tous : des chemins peuvent manquer.",
+        "stopped": "La recherche s’est arrêtée à sa limite : des chemins plus longs peuvent manquer."
+      },
+      "notCausal": "Un chemin est une chaîne de relations affirmées dans le graphe. Il ne signifie pas qu’une instance en cause ou en influence une autre."
     },
     "graphIndividualsDatabase": {
       "columns": {
