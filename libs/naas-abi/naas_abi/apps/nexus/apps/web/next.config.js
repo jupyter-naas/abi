@@ -13,6 +13,11 @@ const RETIRED_WORKSPACE_PAGES = [
   ['graph/network', 'graph/explorer'],
 ];
 
+// Next 16's dev server refuses the pages of any host but localhost, which then stay blank: name
+// the Docker stack's domain (docker-compose.yml) and the host `abi dev up` is opened at.
+const { NEXT_PUBLIC_SITE_URL: siteUrl = '', ABI_DEV_BROWSER_HOST: browserHost } = process.env;
+const DEV_HOSTS = [URL.canParse(siteUrl) && new URL(siteUrl).hostname, browserHost].filter(Boolean);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -26,6 +31,7 @@ const nextConfig = {
     maxInactiveAge: 60 * 60 * 1000,
     pagesBufferLength: 25,
   },
+  allowedDevOrigins: DEV_HOSTS,
   // next dev would write an AGENTS.md of its own here, and again each time it is deleted:
   // this repository's are written by hand (apps/nexus/AGENTS.md).
   agentRules: false,

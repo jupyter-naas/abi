@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
 
@@ -45,5 +45,26 @@ describe('next.config.js retired workspace routes', () => {
     );
     expect(to['/account/notifications']).toBe('/account/profile');
     expect(to['/account/security']).toBe('/account/profile');
+  });
+});
+
+describe('next.config.js hosts the dev server answers (#2212)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  // The hosts are read when the file loads: a fresh copy each time.
+  const allowed = (siteUrl: string, browserHost: string): string[] => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', siteUrl);
+    vi.stubEnv('ABI_DEV_BROWSER_HOST', browserHost);
+    delete require.cache[require.resolve('../next.config.js')];
+    return require('../next.config.js').allowedDevOrigins;
+  };
+
+  it('allows the domain of the Docker stack and the host `abi dev up` is opened at', () => {
+    expect(allowed('https://nexus.example.com', '172.20.0.5')).toEqual(['nexus.example.com', '172.20.0.5']);
+  });
+
+  it('allows nothing more when neither is set, or the domain is empty', () => {
+    expect(allowed('', '')).toEqual([]);
+    expect(allowed('https://', '')).toEqual([]);
   });
 });
