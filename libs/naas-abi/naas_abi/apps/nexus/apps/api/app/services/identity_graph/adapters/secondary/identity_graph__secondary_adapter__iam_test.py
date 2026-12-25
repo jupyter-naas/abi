@@ -10,7 +10,11 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
     PlatformGraphAccessSecondaryAdapterIam,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import PlatformGraph
-from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
+from naas_abi.apps.nexus.graph_policy_config import (
+    PLATFORM_GRAPH,
+    organization_graph,
+    workspace_graph,
+)
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.triple_store.iam_catalog import SERVICE
 from rdflib import URIRef
@@ -22,7 +26,8 @@ def _graph(org: str | None, label: str = "") -> PlatformGraph:
 
 
 PLATFORM, ACME, GLOBEX = _graph(None), _graph("acme"), _graph("globex")
-EVERY = [str(g.uri) for g in (PLATFORM, ACME, GLOBEX)]
+WS = PlatformGraph(URIRef(workspace_graph("ws")), "Ws", "", "acme", "ws")
+EVERY = [str(g.uri) for g in (PLATFORM, ACME, GLOBEX, WS)]
 
 
 @pytest.fixture
@@ -66,7 +71,7 @@ def _policies(nexus_iam) -> list:
 
 
 @pytest.mark.asyncio
-async def test_an_organizations_admins_read_its_graph_and_no_one_else(iam) -> None:
+async def test_the_admins_read_the_graph_about_what_they_administer_and_no_one_else(iam) -> None:
     from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import CONTAINER_DEFAULTS
     from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
         org_container,
@@ -83,23 +88,27 @@ async def test_an_organizations_admins_read_its_graph_and_no_one_else(iam) -> No
     _join(iam, "erin", workspace.admins_group_id)
     access = PlatformGraphAccessSecondaryAdapterIam()
 
-    await access.allow([PLATFORM, ACME, GLOBEX])
+    await access.allow([PLATFORM, ACME, GLOBEX, WS])
 
-    assert _readable("alice") == {str(ACME.uri)}
+    # Its organization's admins administer the workspace too.
+    assert _readable("alice") == {str(ACME.uri), str(WS.uri)}
+    assert _readable("erin") == {str(WS.uri)}
     assert _readable("carol") == {str(GLOBEX.uri)}
     assert _readable("root") == set(EVERY)
-    # A member of Acme, one of a workspace reading every graph of Acme, and its admin.
-    for user in ("bob", "dora", "erin", "stranger"):
+    # A member of Acme, one of a workspace reading every graph of Acme.
+    for user in ("bob", "dora", "stranger"):
         assert _readable(user) == set()
     for action in ("Insert", "Remove", "ClearGraph", "DropGraph"):
-        for user in ("alice", "root"):
+        for user in ("alice", "erin", "root"):
             assert graph_iam.allowed(action, EVERY, user=user) == set()
 
-    # Alice is no longer an admin of Acme, Bob is.
+    # Alice is no longer an admin of Acme, Bob is; Erin no longer one of the workspace.
+    _leave(iam, "erin", workspace.admins_group_id)
     _leave(iam, "alice", acme.admins_group_id)
     _join(iam, "bob", acme.admins_group_id)
-    await access.allow([PLATFORM, ACME, GLOBEX])
-    assert (_readable("alice"), _readable("bob")) == (set(), {str(ACME.uri)})
+    await access.allow([PLATFORM, ACME, GLOBEX, WS])
+    assert _readable("alice") == _readable("erin") == set()
+    assert _readable("bob") == {str(ACME.uri), str(WS.uri)}
 
 
 @pytest.mark.asyncio

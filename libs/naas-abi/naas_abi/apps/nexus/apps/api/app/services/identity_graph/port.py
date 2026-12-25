@@ -182,13 +182,15 @@ class IdentityGraphStorePort(ABC):
 
 @dataclass(frozen=True)
 class PlatformGraph:
-    """One of the platform's graphs (#2235): the platform's own, or an organization's."""
+    """One of the platform's graphs (#2235): the platform's own, an organization's or a
+    workspace's."""
 
     uri: URIRef
     label: str
     description: str
-    # None: the platform's, for its administrators.
+    # The organization it is about, or the one its workspace is in.
     organization_id: str | None = None
+    workspace_id: str | None = None
 
 
 class PlatformGraphAccessPort(ABC):
@@ -202,8 +204,9 @@ class PlatformGraphAccessPort(ABC):
 
     @abstractmethod
     async def allow(self, graphs: Sequence[PlatformGraph]) -> None:
-        """Let each organization's admins read their organization's graph, and take away
-        the right to read any other one (a deleted organization's)."""
+        """Let the admins of an organization read its graph and those of its workspaces,
+        the admins of a workspace read its own, and take away the right to read any other
+        (a deleted organization's or workspace's)."""
         raise NotImplementedError
 
 

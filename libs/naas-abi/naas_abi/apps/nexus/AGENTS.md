@@ -550,7 +550,7 @@ Organization settings open for the caller (their tab, `/organizations`) exactly 
 
 ### Knowledge graph (#2235)
 
-`knowledge-graph/` shows `graph/platform/organization/<id>`: the organization, its workspaces, their people and roles, what each offers and what its roles allow. It renders the platform page's `KnowledgeGraphPage` with the target `{ scope: 'organization', orgId }` (`lib/graph-explorer.ts`), read only, for the organization's admins. The platform administrators' own, `graph/platform`, is in Settings › Knowledge graph. Nexus rebuilds both after a change of people, role or offer (`api/app/services/identity_graph/platform_graphs.py`). ADR: [docs/adr/20261223_platform_graphs.md](../../../../../docs/adr/20261223_platform_graphs.md).
+`knowledge-graph/` shows `graph/platform/organization/<id>`: the organization, its workspaces, their people and roles, what each offers and what its roles allow. It renders the platform page's `KnowledgeGraphPage` with the target `{ scope: 'organization', orgId }` (`lib/graph-explorer.ts`), read only, for the organization's admins. The platform administrators' own, `graph/platform`, is in Settings › Knowledge graph; a workspace's, `graph/platform/workspace/<id>`, is among the graphs of its Graph pages, for its admins and its organization's only (`workspace_policy.load_workspace_scope`). Nexus rebuilds them after a change of people, role or offer (`api/app/services/identity_graph/platform_graphs.py`). ADR: [docs/adr/20261223_platform_graphs.md](../../../../../docs/adr/20261223_platform_graphs.md).
 
 ### Responsive layout
 

@@ -3841,7 +3841,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.30.0"
+version = "8.33.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3935,7 +3935,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-cli"
-version = "6.2.1"
+version = "6.4.0"
 source = { editable = "libs/naas-abi-cli" }
 dependencies = [
     { name = "naas-abi" },
@@ -3961,7 +3961,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.9.0"
+version = "7.10.0"
 source = { editable = "libs/naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -4140,7 +4140,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-marketplace"
-version = "6.3.0"
+version = "6.3.1"
 source = { editable = "libs/naas-abi-marketplace" }
 dependencies = [
     { name = "ijson" },
@@ -4227,7 +4227,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-proto"
-version = "0.14.0"
+version = "0.15.0"
 source = { editable = "libs/naas-abi-proto" }
 dependencies = [
     { name = "protobuf" },
@@ -4244,7 +4244,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.16.0"
+version = "0.16.1"
 source = { editable = "libs/naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },

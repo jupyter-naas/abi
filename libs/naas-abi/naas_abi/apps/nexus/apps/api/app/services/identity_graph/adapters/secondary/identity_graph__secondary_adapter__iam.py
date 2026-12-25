@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from functools import cache
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
@@ -11,7 +12,10 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     _as_api,
     _pages,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
+    org_container,
+    workspace_container,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PlatformGraph,
     PlatformGraphAccessPort,
@@ -24,8 +28,17 @@ from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
-# The statement that names an organization's graph: what finds the policy again.
-SID = "ReadOrganizationGraph"
+# The statement that names a graph for its admins: what finds the policy again.
+SID = "ReadPlatformGraph"
+
+
+def _containers(graph: PlatformGraph) -> list[str]:
+    """Whose admins read ``graph``: its organization's, and its workspace's."""
+    organization, workspace = graph.organization_id, graph.workspace_id
+    found = [org_container(organization)] if organization is not None else []
+    if workspace is not None:
+        found.append(workspace_container(organization, workspace))
+    return found
 
 
 def _resource(graph: PlatformGraph) -> str:
@@ -44,12 +57,13 @@ def _document(graph: PlatformGraph) -> dict[str, Any]:
 
 class PlatformGraphAccessSecondaryAdapterIam(PlatformGraphAccessPort):
     """The platform's graphs are placed nowhere, so they are the platform's: its
-    administrators read them, no role does. An organization's admins (the members of "<O>
-    admins") read their organization's by a policy of the platform naming that one graph,
-    attached to each of them: IAM attaches nothing of the platform to a group of an
-    organization, whose own policies stop at the organization.
+    administrators read them, no role does. The admins of an organization (the members of
+    "<O> admins") read its graph and those of its workspaces, and a workspace's admins its
+    own, by a policy of the platform naming that one graph, attached to each of them: IAM
+    attaches nothing of the platform to a group of an organization or a workspace, whose
+    own policies stop there.
 
-    The graph is not placed in the organization: "read all graphs" of its workspaces would
+    A graph is not placed in what it is about: "read all graphs" of the workspaces would
     then open it to their members."""
 
     async def foreign(self, graph_uris: Sequence[URIRef]) -> set[URIRef]:
@@ -63,19 +77,23 @@ class PlatformGraphAccessSecondaryAdapterIam(PlatformGraphAccessPort):
         return await run_in_threadpool(lambda: _as_api(read))
 
     async def allow(self, graphs: Sequence[PlatformGraph]) -> None:
-        admins: dict[str, tuple[PlatformGraph, str]] = {}
+        admins: dict[str, tuple[PlatformGraph, list[str]]] = {}
         for graph in graphs:
-            if graph.organization_id is None:
-                continue
-            record = await CONTAINER_DEFAULTS.record_of(org_container(graph.organization_id))
-            if record is None or not record.admins_group_id:
-                logger.warning("No admins group for organization %s yet", graph.organization_id)
-                continue
-            admins[_resource(graph)] = (graph, record.admins_group_id)
+            groups = []
+            for container in _containers(graph):
+                record = await CONTAINER_DEFAULTS.record_of(container)
+                if record is not None and record.admins_group_id:
+                    groups.append(record.admins_group_id)
+                else:
+                    logger.warning("No admins group for %s yet", container)
+            if groups:
+                admins[_resource(graph)] = (graph, groups)
         await run_in_threadpool(lambda: _as_api(lambda iam: self._attach(iam, admins)))
 
     @staticmethod
-    def _attach(iam: Any, admins: dict[str, tuple[PlatformGraph, str]]) -> None:
+    def _attach(iam: Any, admins: dict[str, tuple[PlatformGraph, list[str]]]) -> None:
+        # An organization's admins read as many graphs as it has workspaces.
+        members = cache(lambda group: frozenset(iam.list_group_members(group)))
         made: dict[str, Any] = {}
         for policy in _pages(iam.list_policies):
             statements = policy.document.statements
@@ -88,9 +106,9 @@ class PlatformGraphAccessSecondaryAdapterIam(PlatformGraphAccessPort):
             for attachment in iam.list_attachments(policy_id=policy.id):
                 iam.detach_policy(policy.id, attachment.principal_id, attachment.scope)
             iam.delete_policy(policy.id)
-        for resource, (graph, group) in admins.items():
+        for resource, (graph, groups) in admins.items():
             name = f"{graph.label} knowledge graph"
-            description = f"The admins of {graph.label} read their organization's graph."
+            description = f"The admins of {graph.label} read the graph about it."
             policy = made.get(resource)
             if policy is None:
                 policy = iam.create_policy(name, _document(graph), description=description)
@@ -101,7 +119,7 @@ class PlatformGraphAccessSecondaryAdapterIam(PlatformGraphAccessPort):
                     name=name,
                     description=description,
                 )
-            wanted = set(iam.list_group_members(group))
+            wanted = {principal for group in groups for principal in members(group)}
             held = {a.principal_id for a in iam.list_attachments(policy_id=policy.id)}
             for principal in sorted(held - wanted):
                 iam.detach_policy(policy.id, principal)

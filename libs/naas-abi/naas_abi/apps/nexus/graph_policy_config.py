@@ -12,14 +12,20 @@ SCHEMA_GRAPH = "http://ontology.naas.ai/graph/schema"
 # Nexus's own graph of every organization's people, workspaces and memberships.
 NEXUS_IDENTITY_GRAPH = "http://ontology.naas.ai/graph/nexus-identity"
 # What the platform is made of (#2235), for its administrators (``PLATFORM_GRAPH``), and
-# one graph below it per organization, for that organization's admins. The identity graph
-# sync writes them; no one else does (core ``triple_store/iam_catalog.SEALS``).
+# below it one graph per organization and one per workspace, for the admins of each. The
+# identity graph sync writes them; no one else does (core ``triple_store/iam_catalog.SEALS``).
 ORGANIZATION_GRAPHS = f"{PLATFORM_GRAPH}/organization/"
+WORKSPACE_GRAPHS = f"{PLATFORM_GRAPH}/workspace/"
 
 
 def organization_graph(organization_id: str) -> str:
     """The platform's graph of one organization."""
     return f"{ORGANIZATION_GRAPHS}{quote(organization_id, safe='')}"
+
+
+def workspace_graph(workspace_id: str) -> str:
+    """The platform's graph of one workspace."""
+    return f"{WORKSPACE_GRAPHS}{quote(workspace_id, safe='')}"
 
 
 def is_platform_graph(iri: str) -> bool:
@@ -29,8 +35,8 @@ def is_platform_graph(iri: str) -> bool:
 
 def is_nexus_system_graph(iri: str) -> bool:
     """Nexus's own graphs (``graph/nexus``, ``graph/nexus-<name>``, and the platform's:
-    ``is_platform_graph``): the platform's records, never a workspace's to read, share or
-    be given."""
+    ``is_platform_graph``): the platform's records, never a workspace's to share or
+    be given. Its admins read the one about it (``workspace_graph``)."""
     return (
         iri == NEXUS_GRAPH
         or iri.startswith(f"{NEXUS_GRAPH}-")

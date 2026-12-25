@@ -139,6 +139,10 @@ def _acme(snapshot: IdentitySnapshot) -> Graph:
     return build_platform_graph(snapshot, "org-acme")
 
 
+def _sales(snapshot: IdentitySnapshot) -> Graph:
+    return build_platform_graph(snapshot, "org-acme", "ws-sales")
+
+
 def _labels(graph: Graph, cls: URIRef) -> set[str]:
     return {str(graph.value(s, RDFS.label)) for s in graph.subjects(RDF.type, cls)}
 
@@ -267,9 +271,40 @@ def test_an_organization_graph_holds_that_organization_only(snapshot) -> None:
     assert not list(graph.subjects(RDF.type, NEXUS.PlatformSuperadminRole))
 
 
-def test_every_link_of_an_organization_graph_stays_in_it(snapshot) -> None:
+def test_a_workspace_graph_holds_that_workspace_only(snapshot) -> None:
+    snapshot.memberships.append(_in_ws("ops", "dan", "admin"))
+    snapshot.users.append(_user("dan"))
+    graph = _sales(snapshot)
+
+    assert _labels(graph, NEXUS.Workspace) == {"Sales"}
+    assert _labels(graph, NEXUS.Organization) == {"Acme"}
+    assert _labels(graph, ABI.Person) == {"Alice", "Bob"}
+    assert set(graph.subjects(RDF.type, NEXUS.WorkspaceMembership)) == {
+        iris.workspace_membership_iri("ws-sales", f"usr-{who}") for who in ("alice", "bob")
+    }
+    # Who holds which role in the organization is not the workspace's to know.
+    assert not list(graph.subjects(RDF.type, NEXUS.OrganizationMembership))
+    assert not list(graph.subjects(RDF.type, NEXUS.PlatformSuperadminRole))
+    text = graph.serialize(format="nt").lower()
+    for other in ("ws-ops", "usr-dan", "globex", "carol", "usr-root", "root@"):
+        assert other not in text
+    assert _allowed(graph, "ws-sales", "usr-bob") == _allowed(
+        _platform(snapshot), "ws-sales", "usr-bob"
+    )
+
+
+def test_a_workspace_in_no_organization_has_its_graph(snapshot) -> None:
+    snapshot.workspaces[0] = replace(snapshot.workspaces[0], organization_id=None)
+    graph = build_platform_graph(snapshot, None, "ws-sales")
+
+    assert _labels(graph, NEXUS.Workspace) == {"Sales"}
+    assert not _labels(graph, NEXUS.Organization)
+
+
+@pytest.mark.parametrize("build", [_acme, _sales])
+def test_every_link_of_a_graph_stays_in_it(snapshot, build) -> None:
     """No individual is named that the graph does not describe."""
-    graph = _acme(snapshot)
+    graph = build(snapshot)
     described = set(graph.subjects(RDF.type))
 
     dangling = {
@@ -280,10 +315,11 @@ def test_every_link_of_an_organization_graph_stays_in_it(snapshot) -> None:
     assert dangling <= {NEXUS[c] for c in ("PlatformSuperadminRole",)}
 
 
-def test_an_organization_graph_is_part_of_the_platform_graph(snapshot) -> None:
+@pytest.mark.parametrize(("part", "whole"), [(_acme, _platform), (_sales, _acme)])
+def test_a_graph_is_part_of_the_one_above(snapshot, part, whole) -> None:
     missing = {
         triple
-        for triple in set(_acme(snapshot)) - set(_platform(snapshot))
+        for triple in set(part(snapshot)) - set(whole(snapshot))
         if not isinstance(triple[0], BNode)
     }
     assert not missing
@@ -300,7 +336,7 @@ BUCKET_OF = {
 }
 
 
-@pytest.mark.parametrize("build", [_platform, _acme])
+@pytest.mark.parametrize("build", [_platform, _acme, _sales])
 def test_every_process_fills_its_buckets(snapshot, build) -> None:
     graph = build(snapshot)
     # The graph defines its own terms: nothing else is needed to know their buckets.
@@ -335,13 +371,18 @@ def test_every_process_fills_its_buckets(snapshot, build) -> None:
 # --- the graphs of an install ---------------------------------------------------------
 
 
-def test_one_graph_for_the_platform_and_one_per_organization(snapshot) -> None:
+def test_one_graph_for_the_platform_each_organization_and_each_workspace(snapshot) -> None:
     graphs = platform_graphs(snapshot)
 
-    assert [(str(g.uri), g.label, g.organization_id) for g in graphs] == [
-        ("http://ontology.naas.ai/graph/platform", "Platform", None),
-        ("http://ontology.naas.ai/graph/platform/organization/org-acme", "Acme", "org-acme"),
-        ("http://ontology.naas.ai/graph/platform/organization/org-globex", "Globex", "org-globex"),
+    assert [
+        (g.uri.removeprefix(PLATFORM), g.label, g.organization_id, g.workspace_id) for g in graphs
+    ] == [
+        ("", "Platform", None, None),
+        ("/organization/org-acme", "Acme", "org-acme", None),
+        ("/organization/org-globex", "Globex", "org-globex", None),
+        ("/workspace/ws-sales", "Sales", "org-acme", "ws-sales"),
+        ("/workspace/ws-ops", "Ops", "org-acme", "ws-ops"),
+        ("/workspace/ws-lab", "Lab", "org-globex", "ws-lab"),
     ]
 
 
@@ -377,6 +418,7 @@ def test_a_large_install_stays_small() -> None:
     assert len(of_agents) == 100 * 200
     assert len(whole) < 70_000
     assert len(build_platform_graph(snapshot, "org-o0")) < 20_000
+    assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 5_000
 
 
 def test_the_vocabulary_is_types_only() -> None:
@@ -397,6 +439,8 @@ def test_the_vocabulary_is_types_only() -> None:
 PLATFORM = URIRef("http://ontology.naas.ai/graph/platform")
 ACME = URIRef(f"{PLATFORM}/organization/org-acme")
 GLOBEX = URIRef(f"{PLATFORM}/organization/org-globex")
+SALES, OPS, LAB = (URIRef(f"{PLATFORM}/workspace/ws-{name}") for name in ("sales", "ops", "lab"))
+EVERY_GRAPH = {PLATFORM, ACME, GLOBEX, SALES, OPS, LAB}
 
 
 class _Store(IdentityGraphStorePort):
@@ -454,9 +498,9 @@ class _World:
 async def test_a_sync_writes_the_graphs_then_only_those_that_change(snapshot) -> None:
     world = _World()
 
-    assert await world.sync(snapshot) == {PLATFORM, ACME, GLOBEX}
-    assert {g.uri for g in world.access.allowed} == {PLATFORM, ACME, GLOBEX}
-    assert {g.uri for g in world.catalog.recorded} == {PLATFORM, ACME, GLOBEX}
+    assert await world.sync(snapshot) == EVERY_GRAPH
+    assert {g.uri for g in world.access.allowed} == EVERY_GRAPH
+    assert {g.uri for g in world.catalog.recorded} == EVERY_GRAPH
     assert await world.sync(snapshot) == set()
 
     # Nor the same rows in another order, or what the graphs do not say.
@@ -467,11 +511,11 @@ async def test_a_sync_writes_the_graphs_then_only_those_that_change(snapshot) ->
 
     # An agent taken from one of Globex's workspaces.
     snapshot.offers[2] = replace(snapshot.offers[2], agents=())
-    assert await world.sync(snapshot) == {PLATFORM, GLOBEX}
-    # A role changed in Acme.
+    assert await world.sync(snapshot) == {PLATFORM, GLOBEX, LAB}
+    # A role changed in one of Acme's workspaces.
     [i] = [i for i, m in enumerate(snapshot.memberships) if m.id == "m-sales-bob"]
     snapshot.memberships[i] = replace(snapshot.memberships[i], role="viewer")
-    assert await world.sync(snapshot) == {PLATFORM, ACME}
+    assert await world.sync(snapshot) == {PLATFORM, ACME, SALES}
     graph, _ = world.store.graphs[ACME]
     role = iris.workspace_role_iri("ws-sales", "usr-bob")
     assert (role, RDF.type, NEXUS.WorkspaceViewerRole) in graph
@@ -495,8 +539,8 @@ async def test_the_graph_of_a_deleted_organization_goes(snapshot) -> None:
 
     await world.sync(snapshot)
 
-    assert set(world.store.graphs) == {PLATFORM, ACME}
-    assert GLOBEX not in {g.uri for g in world.access.allowed}
+    assert set(world.store.graphs) == {PLATFORM, ACME, SALES, OPS}
+    assert not {GLOBEX, LAB} & {g.uri for g in world.access.allowed}
 
 
 @pytest.mark.asyncio
@@ -507,13 +551,13 @@ async def test_a_graph_a_workspace_owns_under_that_name_is_left_alone(snapshot) 
     world.store.graphs |= {PLATFORM: (theirs, None), old: (theirs, None)}
     world.access.taken = {PLATFORM, old}
 
-    assert await world.sync(snapshot) == {ACME, GLOBEX}
+    assert await world.sync(snapshot) == EVERY_GRAPH - {PLATFORM}
 
     assert world.store.graphs[PLATFORM][0] is theirs and old in world.store.graphs
     assert PLATFORM not in {g.uri for g in (*world.access.allowed, *world.catalog.recorded)}
 
 
-@pytest.mark.parametrize("build", [_platform, _acme])
+@pytest.mark.parametrize("build", [_platform, _acme, _sales])
 def test_every_thing_is_a_named_individual(snapshot, build) -> None:
     """The pages count the instances of a graph by it."""
     graph = build(snapshot)

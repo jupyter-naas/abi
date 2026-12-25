@@ -2,7 +2,9 @@
 allowed, for its administrators to read.
 
 - ``PLATFORM_GRAPH``: every organization, for the platform's administrators;
-- ``organization_graph(id)``: one organization, for its admins. Nothing of another.
+- ``organization_graph(id)``: one organization, for its admins. Nothing of another;
+- ``workspace_graph(id)``: one workspace, for its admins and its organization's. Nothing of
+  another workspace.
 
 Built from the identity graph's snapshot, with its builder, and rebuilt by the same sync.
 They add to it what each workspace offers (its features, agents, apps, ontologies, models
@@ -47,7 +49,11 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.service import IdentityGraphBuilder
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import graph_version
-from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
+from naas_abi.apps.nexus.graph_policy_config import (
+    PLATFORM_GRAPH,
+    organization_graph,
+    workspace_graph,
+)
 from naas_abi.ontologies.modules.NexusPlatformOntology import (
     AddUserToOrganization,
     AddUserToWorkspace,
@@ -67,25 +73,36 @@ logger = logging.getLogger(__name__)
 EVERY = "*"
 
 
-def scoped(snapshot: IdentitySnapshot, organization_id: str | None = None) -> IdentitySnapshot:
+def scoped(
+    snapshot: IdentitySnapshot,
+    organization_id: str | None = None,
+    workspace_id: str | None = None,
+) -> IdentitySnapshot:
     """What of ``snapshot`` a graph says: people and access, not the deployment's settings.
 
     With an organization, as its admins may read it: it, its workspaces, the people of
     either and what the workspaces offer. No one else is named, not even the account that
     made a workspace when it does not belong to the organization, and no one's platform
-    role."""
+    role. With a workspace, the same of it alone: its organization is named, not the
+    people or roles there."""
     if snapshot.platform is not None:
         platform = replace(snapshot.platform, tenant={}, settings={}, workspace_seeds={})
         snapshot = replace(snapshot, platform=platform)
     snapshot = replace(snapshot, app_configs=[], agent_configs=[])
-    if organization_id is None:
+    if organization_id is None and workspace_id is None:
         return snapshot
     organizations = [o for o in snapshot.organizations if o.id == organization_id]
-    workspaces = [w for w in snapshot.workspaces if w.organization_id == organization_id]
+    workspaces = [
+        w
+        for w in snapshot.workspaces
+        if (w.id == workspace_id if workspace_id else w.organization_id == organization_id)
+    ]
     inside = {w.id for w in workspaces}
     memberships = [m for m in snapshot.memberships if m.workspace_id in inside]
     organization_memberships = [
-        m for m in snapshot.organization_memberships if m.organization_id == organization_id
+        m
+        for m in snapshot.organization_memberships
+        if m.organization_id == organization_id and workspace_id is None
     ]
     people = {m.user_id for m in (*memberships, *organization_memberships)}
     return replace(
@@ -212,13 +229,18 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
         return self._thing(AIModel, iris.ai_model_iri(model), label, model_id=model)
 
 
-def build_platform_graph(snapshot: IdentitySnapshot, organization_id: str | None = None) -> Graph:
-    """The platform's graph, or an organization's."""
-    return PlatformGraphBuilder(scoped(snapshot, organization_id)).build()
+def build_platform_graph(
+    snapshot: IdentitySnapshot,
+    organization_id: str | None = None,
+    workspace_id: str | None = None,
+) -> Graph:
+    """The platform's graph, an organization's, or a workspace's (in ``organization_id``)."""
+    return PlatformGraphBuilder(scoped(snapshot, organization_id, workspace_id)).build()
 
 
 def platform_graphs(snapshot: IdentitySnapshot) -> list[PlatformGraph]:
-    """The graphs ``snapshot`` calls for: the platform's, then one per organization."""
+    """The graphs ``snapshot`` calls for: the platform's, one per organization, one per
+    workspace."""
     return [
         PlatformGraph(
             uri=URIRef(PLATFORM_GRAPH),
@@ -241,6 +263,20 @@ def platform_graphs(snapshot: IdentitySnapshot) -> list[PlatformGraph]:
             )
             for organization in snapshot.organizations
         ),
+        *(
+            PlatformGraph(
+                uri=URIRef(workspace_graph(workspace.id)),
+                label=workspace.name,
+                description=(
+                    f"The workspace {workspace.name}: its people, their roles, what it "
+                    "offers and what its roles allow. For its admins, read only, kept by "
+                    "Nexus."
+                ),
+                organization_id=workspace.organization_id,
+                workspace_id=workspace.id,
+            )
+            for workspace in snapshot.workspaces
+        ),
     ]
 
 
@@ -251,8 +287,8 @@ def _vocabulary_version() -> tuple[int, int]:
 
 class PlatformGraphsService:
     """Keeps the platform's graphs from the identity graph's snapshot. A graph built from
-    the same is not built again: a change in one organization builds and writes its graph
-    and the platform's, whatever the number of the others."""
+    the same is not built again: a change in one workspace builds and writes its graph, its
+    organization's and the platform's, whatever the number of the others."""
 
     def __init__(
         self,
@@ -272,7 +308,7 @@ class PlatformGraphsService:
         foreign = await self._access.foreign([*wanted, *gone])
         for uri in sorted(foreign):
             logger.error(
-                "The graph %s belongs to a workspace: the platform's graph of that name is "
+                "The graph %s was made in a workspace: the platform's graph of that name is "
                 "not written. Move or delete it.",
                 uri,
             )
@@ -291,7 +327,7 @@ class PlatformGraphsService:
 
     def _written(self, graph: PlatformGraph, snapshot: IdentitySnapshot, was: str | None) -> bool:
         """Write ``graph`` unless it was built (``was``) from the same inputs."""
-        says = scoped(snapshot, graph.organization_id)
+        says = scoped(snapshot, graph.organization_id, graph.workspace_id)
         digest = inputs_digest(says, _vocabulary_version(), ontologies_digest())
         if digest == was:
             return False

@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from naas_abi import ABIModule
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
+from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import graph_iam
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
     catalog_graphs,
     load_workspace_scope,
@@ -45,7 +46,11 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityWorkspace,
     PlatformSnapshot,
 )
-from naas_abi.apps.nexus.graph_policy_config import PLATFORM_GRAPH, organization_graph
+from naas_abi.apps.nexus.graph_policy_config import (
+    PLATFORM_GRAPH,
+    organization_graph,
+    workspace_graph,
+)
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.cache.adapters.secondary.CacheFSAdapter import CacheFSAdapter
@@ -72,7 +77,8 @@ with patch.object(ABIModule, "get_instance", return_value=_CONFIG):
 
 T0 = datetime.datetime(2026, 5, 1, 9, 30)
 ACME, GLOBEX = organization_graph("acme"), organization_graph("globex")
-OWN = (PLATFORM_GRAPH, ACME, GLOBEX)
+ACME_WS, GLOBEX_WS = workspace_graph("acme-ws"), workspace_graph("globex-ws")
+OWN = (PLATFORM_GRAPH, ACME, GLOBEX, ACME_WS, GLOBEX_WS)
 ORGANIZATION = "http://ontology.naas.ai/nexus/Organization"
 MATERIAL_ENTITY = "http://purl.obolibrary.org/obo/BFO_0000040"
 PEOPLE = ("root", "alice", "carol", "bob", "dora", "erin", "stranger")
@@ -207,8 +213,9 @@ async def world(tmp_path, monkeypatch):
         found.add("bob", acme.members_group_id)
         found.add("carol", globex.admins_group_id)
         found.add("dora", workspace.members_group_id)
+        nexus.grant("dora", "member", container)
         found.add("erin", workspace.admins_group_id)
-        found.acme = acme
+        found.acme, found.workspace = acme, workspace
         await found.sync()
         yield found
     OxigraphEmbedded._stores.pop(path, None)
@@ -216,11 +223,11 @@ async def world(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_platform_settings_lists_the_platform_graph_to_the_platforms_admins(world) -> None:
-    # Not the organizations' graphs: the platform graph holds what each of them says.
+    # Not the graphs below it: the platform graph holds what each of them says.
     for user in PEOPLE:
         listed = await world.listed(user, "/admin")
         if user == "root":
-            assert PLATFORM_GRAPH in listed and not listed & {ACME, GLOBEX}
+            assert PLATFORM_GRAPH in listed and not listed & set(OWN[1:])
         else:
             assert listed == 403, user
 
@@ -279,15 +286,57 @@ async def test_an_admin_removed_loses_the_graph_before_the_next_sync(world) -> N
     assert await world.listed("alice", "/organizations/acme") in (403, 404)
 
 
+async def _of_workspace(world, user: str) -> tuple[set[str], set[str]]:
+    """The platform's graphs the workspace shows ``user``: to read, to write."""
+    with use_call_context(world.nexus.context(user)):
+        scope = await load_workspace_scope(None, world.store, "acme-ws", user)
+    return scope.readable & set(OWN), scope.writable & set(OWN)
+
+
 @pytest.mark.asyncio
-async def test_a_workspace_is_never_given_the_platforms_graphs(world) -> None:
+async def test_a_workspace_shows_its_graph_to_its_admins_alone(world) -> None:
     with as_service_account("api"):
+        # None is the workspace's to be given or to share.
         assert not catalog_graphs(world.store) & set(OWN)
-    # An admin of Acme and the platform's read them, but not as the workspace's.
-    for user in ("root", "alice", "dora", "erin"):
-        with use_call_context(world.nexus.context(user)):
-            scope = await load_workspace_scope(None, world.store, "acme-ws", user)
-        assert not (scope.readable | scope.writable) & set(OWN), user
+    # Erin administers the workspace, Alice its organization, Root the platform. None of
+    # the graphs they read elsewhere is listed there.
+    for user in ("erin", "alice", "root"):
+        assert await _of_workspace(world, user) == ({ACME_WS}, set()), user
+    # Dora belongs to the workspace, which reads every graph of Acme.
+    for user in ("dora", "bob", "carol", "stranger"):
+        assert await _of_workspace(world, user) == (set(), set()), user
+
+
+@pytest.mark.asyncio
+async def test_the_graph_page_of_a_workspace_reads_its_graph(world) -> None:
+    async def read(user: str, name: str, **body):
+        return await world.post(user, f"/explorer/{name}", {"workspace_id": "acme-ws", **body})
+
+    for user, shown in (("erin", True), ("dora", False)):
+        response = await read(user, "catalog")
+        assert response.status_code == 200, response.text
+        graphs = {g["uri"]: g for g in response.json()["graphs"]}
+        assert (ACME_WS in graphs, not graphs.keys() & (set(OWN) - {ACME_WS})) == (shown, True)
+        response = await read(user, "instances", graph_uris=[ACME_WS])
+        assert (response.status_code == 200) is shown, response.text
+    # Erin does not read the schema graph: the names come from the graph.
+    catalog = (await read("erin", "catalog", graph_uris=[ACME_WS])).json()
+    [record] = [g for g in catalog["graphs"] if g["uri"] == ACME_WS]
+    assert (record["label"], record["can_write"]) == ("Acme workspace", False)
+    assert "Nexus Organization" in {c["label"] for c in catalog["classes"]}
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_admin_removed_loses_its_graph_before_the_next_sync(world) -> None:
+    world.remove("erin", world.workspace.admins_group_id)
+    world.add("erin", world.workspace.members_group_id)
+    assert await _of_workspace(world, "erin") == (set(), set())
+
+
+@pytest.mark.asyncio
+async def test_a_deny_on_its_graph_wins_over_the_admins_grant(world) -> None:
+    world.nexus.deny("erin", ["triple_store:*"], [graph_iam.graph_name(ACME_WS)], None)
+    assert await _of_workspace(world, "erin") == (set(), set())
 
 
 @pytest.mark.asyncio
