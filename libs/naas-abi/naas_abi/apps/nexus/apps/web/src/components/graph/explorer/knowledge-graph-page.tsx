@@ -611,7 +611,7 @@ export function ClassInstances({
         </>
       }
     >
-      <GraphsInstancesTable listing={instances} showGraph={graphs.length !== 1} onOpen={onOpen ? (row) => onOpen(row.uri, row.graphUri) : undefined} />
+      <GraphsInstancesTable listing={instances} showGraph={graphs.length !== 1 && catalog.length > 1} onOpen={onOpen ? (row) => onOpen(row.uri, row.graphUri) : undefined} />
     </GraphDetail>
   );
 }
