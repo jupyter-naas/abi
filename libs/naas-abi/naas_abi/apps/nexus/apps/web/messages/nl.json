@@ -4012,7 +4012,6 @@
       },
       "overview": "Overzicht",
       "breakdown": "Uitsplitsing",
-      "acrossGraphs": "De instanties in de geselecteerde grafen",
       "instances": {
         "classInstances": "Instanties van de klasse",
         "selectedGraph": "Geselecteerde graaf",

@@ -96,6 +96,24 @@ describe('the A-Z listing', () => {
     expect(mounted.host.textContent).toBe('Instance 0');
   });
 
+  it('starts again from the first page when the pages before were forgotten by a save', async () => {
+    mounted = await mount(Listing, { target: { scope: 'organization', orgId: 'org-2' } });
+    await mounted.flush();
+    window.dispatchEvent(new Event('graph-cache-revalidate'));
+    await mounted.flush();
+    expect(mounted.host.textContent).toBe('Instance 0');
+    await mounted.click(mounted.host.querySelector('button'));
+    await mounted.flush();
+    await mounted.flush();
+    expect(mounted.host.textContent).toBe('Instance 0');
+    // A graph made or deleted reads the one on screen again.
+    const before = calls.length;
+    window.dispatchEvent(new Event('graph-list-update'));
+    await mounted.flush();
+    await mounted.flush();
+    expect(calls).toHaveLength(before + 1);
+  });
+
   it("a workspace's come from the term index, those of a class from the store", async () => {
     mounted = await mount(Listing, { target: { scope: 'workspace', workspaceId: 'ws-1' } });
     await mounted.flush();

@@ -108,7 +108,8 @@ def scoped(
     return replace(
         snapshot,
         users=[replace(u, is_superadmin=False) for u in snapshot.users if u.id in people],
-        organizations=[_known_owner(o, people) for o in organizations],
+        # Who made the organization is not the workspace's to know either.
+        organizations=[_known_owner(o, set() if workspace_id else people) for o in organizations],
         workspaces=[_known_owner(w, people) for w in workspaces],
         memberships=memberships,
         organization_memberships=organization_memberships,
@@ -234,7 +235,8 @@ def build_platform_graph(
     organization_id: str | None = None,
     workspace_id: str | None = None,
 ) -> Graph:
-    """The platform's graph, an organization's, or a workspace's (in ``organization_id``)."""
+    """The platform's graph; an organization's; or, with both, that of a workspace of the
+    organization (a workspace in none has no ``organization_id``)."""
     return PlatformGraphBuilder(scoped(snapshot, organization_id, workspace_id)).build()
 
 

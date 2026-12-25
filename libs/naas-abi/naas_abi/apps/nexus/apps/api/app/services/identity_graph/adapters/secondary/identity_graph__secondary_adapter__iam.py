@@ -78,14 +78,15 @@ class PlatformGraphAccessSecondaryAdapterIam(PlatformGraphAccessPort):
 
     async def allow(self, graphs: Sequence[PlatformGraph]) -> None:
         admins: dict[str, tuple[PlatformGraph, list[str]]] = {}
+        group_of: dict[str, str] = {}
+        for container in dict.fromkeys(c for graph in graphs for c in _containers(graph)):
+            record = await CONTAINER_DEFAULTS.record_of(container)
+            if record is not None and record.admins_group_id:
+                group_of[container] = record.admins_group_id
+            else:
+                logger.warning("No admins group for %s yet", container)
         for graph in graphs:
-            groups = []
-            for container in _containers(graph):
-                record = await CONTAINER_DEFAULTS.record_of(container)
-                if record is not None and record.admins_group_id:
-                    groups.append(record.admins_group_id)
-                else:
-                    logger.warning("No admins group for %s yet", container)
+            groups = [group_of[c] for c in _containers(graph) if c in group_of]
             if groups:
                 admins[_resource(graph)] = (graph, groups)
         await run_in_threadpool(lambda: _as_api(lambda iam: self._attach(iam, admins)))

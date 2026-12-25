@@ -4012,7 +4012,6 @@
       },
       "overview": "Обзор",
       "breakdown": "Разбивка",
-      "acrossGraphs": "Экземпляры выбранных графов",
       "instances": {
         "classInstances": "Экземпляры класса",
         "selectedGraph": "Выбранный граф",

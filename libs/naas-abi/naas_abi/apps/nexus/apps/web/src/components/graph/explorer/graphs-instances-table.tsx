@@ -115,14 +115,23 @@ export function GraphsInstancesTable({
   const tc = useTranslations('common');
   const text = useText();
   const schema = useMemo(() => instancesSchema(text), [text]);
-  const [view, setView] = useState(() => (showGraph ? TABLE : { ...TABLE, visible: TABLE.visible.filter((key) => key !== 'graph') }));
+  const [kept, setView] = useState(TABLE);
+  // Whether there are several graphs may be known after the first render.
+  const view = useMemo(() => (showGraph ? kept : { ...kept, visible: kept.visible.filter((key) => key !== 'graph') }), [kept, showGraph]);
   const groups = useMemo(() => {
     const { applyFilters, applySort, groupRecords } = schema;
     return groupRecords(applySort(applyFilters(listing.rows, view.filters, view.columnFilters), view.sort), view.groupBy);
   }, [schema, listing.rows, view]);
   const open = onOpen ?? (() => undefined);
-  if (listing.error)
-    return <Notice tone="error">{listing.error}</Notice>;
+  const failed = listing.error ? (
+    <Notice tone="error">
+      <span className="flex flex-wrap items-center gap-3">
+        {listing.error}
+        <button type="button" className="underline" onClick={listing.retry}>{tc('retry')}</button>
+      </span>
+    </Notice>
+  ) : null;
+  if (failed && listing.rows.length === 0) return failed;
   if (listing.loading && listing.rows.length === 0) return <Loading label={t('loading')} />;
   if (listing.unindexed && listing.rows.length === 0)
     return <p className="graph-database-empty">{t('indexing')}</p>;
@@ -144,7 +153,8 @@ export function GraphsInstancesTable({
         )}
         renderValue={(record, key) => <Value schema={schema} record={record} propertyKey={key} />}
       />
-      {listing.more ? (
+      {failed}
+      {listing.more && !failed ? (
         <button type="button" className="ontology-dashboard-more" disabled={listing.loading} onClick={listing.loadMore}>
           {listing.loading ? tc('loading') : t('showMore', { count: listing.rows.length })}
         </button>

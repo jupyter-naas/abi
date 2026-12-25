@@ -453,7 +453,7 @@ export function KnowledgeGraphPage({
   /** The page's path: its query (graph, class, view) is the page's state. */
   basePath: string;
   /** The graphs and classes of the selection (labels, the Details tab). */
-  catalog: { data: ExplorerCatalog | null; revision: number };
+  catalog: { data: ExplorerCatalog | null };
   onNewGraph?: () => void;
   actions?: ReactNode;
 }) {

@@ -4012,7 +4012,6 @@
       },
       "overview": "Übersicht",
       "breakdown": "Aufschlüsselung",
-      "acrossGraphs": "Die Instanzen in den ausgewählten Graphen",
       "instances": {
         "classInstances": "Instanzen der Klasse",
         "selectedGraph": "Ausgewählter Graph",

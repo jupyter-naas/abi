@@ -4012,7 +4012,6 @@
       },
       "overview": "概要",
       "breakdown": "内訳",
-      "acrossGraphs": "選択したグラフ全体のインスタンス",
       "instances": {
         "classInstances": "クラスのインスタンス",
         "selectedGraph": "選択したグラフ",

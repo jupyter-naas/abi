@@ -72,9 +72,10 @@ type Listing = { items: GraphSearchHit[]; more: boolean; unindexed: boolean; cou
 const listings = new Map<string, Listing>();
 const reading = new Map<string, Promise<ListingPage>>();
 if (typeof window !== 'undefined') {
-  window.addEventListener('graph-cache-refresh', () => { listings.clear(); reading.clear(); });
-  // An instance saved: the next search reads it again, the one on screen stays.
-  window.addEventListener('graph-cache-revalidate', () => { listings.clear(); reading.clear(); });
+  // Refresh, a graph or an individual made or deleted (`graph-list-update`), an instance saved:
+  // the next listing is read again (after a save, the one on screen stays).
+  for (const event of ['graph-cache-refresh', 'graph-list-update', 'graph-cache-revalidate'])
+    window.addEventListener(event, () => { listings.clear(); reading.clear(); });
 }
 
 /** One page of the listing. The term index is a workspace's, and keeps one class per
@@ -126,7 +127,7 @@ export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: stri
   });
   const [pages, setPages] = useState(() => ({ key, count: listings.get(key)?.count ?? 1 }));
   const count = pages.key === key ? pages.count : listings.get(key)?.count ?? 1;
-  // Refresh reads the first page again (the pages read were forgotten above).
+  // The first page is read again (the pages read were forgotten above).
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const refresh = () => {
@@ -134,13 +135,22 @@ export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: stri
       setAttempt((value) => value + 1);
     };
     window.addEventListener('graph-cache-refresh', refresh);
-    return () => window.removeEventListener('graph-cache-refresh', refresh);
+    window.addEventListener('graph-list-update', refresh);
+    return () => {
+      window.removeEventListener('graph-cache-refresh', refresh);
+      window.removeEventListener('graph-list-update', refresh);
+    };
   }, [key]);
   useEffect(() => {
     if (!enabled) return;
     const saved = listings.get(key);
     if (saved && saved.count >= count) {
       setState({ key, items: saved.items, more: saved.more, loading: false, error: null, unindexed: saved.unindexed });
+      return;
+    }
+    // The pages before were forgotten (an instance saved): from the first again.
+    if (count > 1 && !saved) {
+      setPages({ key, count: 1 });
       return;
     }
     const controller = new AbortController();
@@ -162,5 +172,5 @@ export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: stri
     return () => controller.abort();
   }, [key, count, enabled, attempt]);
   const current = state.key === key ? state : { key, items: [], more: false, loading: enabled, error: null, unindexed: false };
-  return { ...current, error: current.error ? text(current.error) : null, loadMore: () => setPages({ key, count: count + 1 }) };
+  return { ...current, error: current.error ? text(current.error) : null, loadMore: () => setPages({ key, count: count + 1 }), retry: () => setAttempt((value) => value + 1) };
 }

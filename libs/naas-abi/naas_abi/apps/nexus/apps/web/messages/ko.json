@@ -4012,7 +4012,6 @@
       },
       "overview": "개요",
       "breakdown": "상세 내역",
-      "acrossGraphs": "선택한 그래프 전체의 인스턴스",
       "instances": {
         "classInstances": "클래스 인스턴스",
         "selectedGraph": "선택한 그래프",

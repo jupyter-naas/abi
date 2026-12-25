@@ -170,8 +170,8 @@ def _enrich_catalog_classes(
     graphs: list[str],
     schema_uri: str,
 ) -> bool:
-    """Label ``classes``, link them to their superclasses and describe them. False when the
-    hierarchy could not be read: the classes are then of no known bucket."""
+    """Label ``classes``, link them to their superclasses and describe them. False when a
+    label or the hierarchy could not be read: they are then of no known name or bucket."""
     ranked = sorted(
         classes.values(),
         key=lambda c: (-int(c["count"]), c["label"].lower(), c["uri"]),
@@ -223,15 +223,20 @@ def _enrich_catalog_classes(
     for offset in range(0, len(uris), _CATALOG_LABEL_BATCH):
         batch = uris[offset : offset + _CATALOG_LABEL_BATCH]
         label_values = " ".join(map(sparql_iri, batch))
-        for row in _try_rows(
-            store,
-            f"""
+        try:
+            labels = rows(
+                store,
+                f"""
           SELECT ?cls (MIN(STR(?rawLabel)) AS ?label) WHERE {{
             VALUES ?cls {{ {label_values} }} {label_scope}
             GRAPH ?g {{ ?cls rdfs:label ?rawLabel . FILTER(isLiteral(?rawLabel)) }}
           }} GROUP BY ?cls
         """,
-        ):
+            )
+        except Exception as exc:  # noqa: BLE001 - the page still lists the classes
+            logger.warning("The labels of the graphs' classes were not read: %r", exc)
+            labels, complete = [], False
+        for row in labels:
             classes[str(row["cls"])]["label"] = str(row["label"])
     # Their description, where the schema graph gives one: what a class picker shows.
     for uri, description in term_definitions(store, uris, *defining).items():
@@ -324,7 +329,7 @@ def catalog(
     ``class_counts`` (class URI -> instances) lets the caller supply counts from
     per-graph snapshots instead of scanning every selected graph again here.
     ``classes`` (a previous answer's, kept by the caller) skips the store entirely.
-    ``complete`` is False when the classes are not to be kept: their hierarchy was not read.
+    ``complete`` is False when the classes are not to be kept: a label or their hierarchy was not read.
     """
     graph_catalog = {
         g.uri: {
@@ -941,6 +946,12 @@ def _instance_search_filter(search: str) -> str:
                 FILTER(CONTAINS(LCASE(STR(?searchLabel)), {needle})) }})"""
 
 
+# A page of individuals is A-Z, as the term index's. The labels are joined outside the
+# selection: inside it, 100,000 individuals took over a minute instead of half a second.
+_NAME = "(MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name)"
+_LABEL = '?s rdfs:label ?label . FILTER(STR(?label) != "")'
+
+
 def _instance_pairs_one_graph(
     store: QueryStore,
     graph_uri: str,
@@ -966,11 +977,14 @@ def _instance_pairs_one_graph(
     batch = rows(
         store,
         f"""
-      SELECT DISTINCT ?s WHERE {{
-        GRAPH {sparql_iri(graph_uri)} {{
-          {class_filter} {INSTANCE} {search_filter}
-        }}
-      }} ORDER BY ?s LIMIT {limit} OFFSET {offset}
+      SELECT ?s {_NAME} WHERE {{
+        {{ SELECT DISTINCT ?s WHERE {{
+          GRAPH {sparql_iri(graph_uri)} {{
+            {class_filter} {INSTANCE} {search_filter}
+          }}
+        }} }}
+        OPTIONAL {{ GRAPH {sparql_iri(graph_uri)} {{ {_LABEL} }} }}
+      }} GROUP BY ?s ORDER BY ?name ?s LIMIT {limit} OFFSET {offset}
     """,
     )
     return [(graph_uri, str(row["s"])) for row in batch]
@@ -1014,12 +1028,15 @@ def _instance_page_pairs(
     batch = rows(
         store,
         f"""
-      SELECT DISTINCT ?g ?s WHERE {{
-        VALUES ?g {{ {named} }}
-        GRAPH ?g {{
-          {class_filter} {INSTANCE} {search_filter}
-        }}
-      }} ORDER BY ?s ?g LIMIT {need} OFFSET {offset}
+      SELECT ?g ?s {_NAME} WHERE {{
+        {{ SELECT DISTINCT ?g ?s WHERE {{
+          VALUES ?g {{ {named} }}
+          GRAPH ?g {{
+            {class_filter} {INSTANCE} {search_filter}
+          }}
+        }} }}
+        OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
+      }} GROUP BY ?g ?s ORDER BY ?name ?s ?g LIMIT {need} OFFSET {offset}
     """,
     )
     pairs = [(str(row["g"]), str(row["s"])) for row in batch]

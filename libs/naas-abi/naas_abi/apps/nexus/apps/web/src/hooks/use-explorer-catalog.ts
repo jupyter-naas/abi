@@ -9,5 +9,5 @@ export function useExplorerCatalog(target: KnowledgeGraphTarget) {
   const scope = explorerScope(useSearchParams().toString());
   const read = explorerRequest(target, 'catalog', { graph_uris: scope.graphs });
   const { data } = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
-  return useMemo(() => ({ data, revision: 0 }), [data]);
+  return useMemo(() => ({ data }), [data]);
 }

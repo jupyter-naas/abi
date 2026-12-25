@@ -4012,7 +4012,6 @@
       },
       "overview": "अवलोकन",
       "breakdown": "ब्योरा",
-      "acrossGraphs": "चुने गए सभी ग्राफ़ के इंस्टेंस",
       "instances": {
         "classInstances": "क्लास के इंस्टेंस",
         "selectedGraph": "चुना गया ग्राफ़",

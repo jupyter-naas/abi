@@ -274,6 +274,8 @@ def test_an_organization_graph_holds_that_organization_only(snapshot) -> None:
 def test_a_workspace_graph_holds_that_workspace_only(snapshot) -> None:
     snapshot.memberships.append(_in_ws("ops", "dan", "admin"))
     snapshot.users.append(_user("dan"))
+    # Bob owns the organization: a member of Sales, whose admins may not know it.
+    snapshot.organizations[0] = replace(snapshot.organizations[0], owner_id="usr-bob")
     graph = _sales(snapshot)
 
     assert _labels(graph, NEXUS.Workspace) == {"Sales"}
@@ -282,6 +284,9 @@ def test_a_workspace_graph_holds_that_workspace_only(snapshot) -> None:
     assert set(graph.subjects(RDF.type, NEXUS.WorkspaceMembership)) == {
         iris.workspace_membership_iri("ws-sales", f"usr-{who}") for who in ("alice", "bob")
     }
+    assert not list(
+        graph.objects(iris.process_iri("create-organization", "org-acme"), NEXUS.createdBy)
+    )
     # Who holds which role in the organization is not the workspace's to know.
     assert not list(graph.subjects(RDF.type, NEXUS.OrganizationMembership))
     assert not list(graph.subjects(RDF.type, NEXUS.PlatformSuperadminRole))

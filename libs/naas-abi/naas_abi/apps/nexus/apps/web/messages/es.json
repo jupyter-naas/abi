@@ -4012,7 +4012,6 @@
       },
       "overview": "Resumen",
       "breakdown": "Desglose",
-      "acrossGraphs": "Las instancias de los grafos seleccionados",
       "instances": {
         "classInstances": "Instancias de la clase",
         "selectedGraph": "Grafo seleccionado",

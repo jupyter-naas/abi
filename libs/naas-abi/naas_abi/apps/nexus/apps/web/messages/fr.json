@@ -4151,7 +4151,6 @@
       },
       "overview": "Vue d’ensemble",
       "breakdown": "Détail",
-      "acrossGraphs": "Les instances des graphes sélectionnés",
       "instances": {
         "classInstances": "Instances de la classe",
         "selectedGraph": "Graphe sélectionné",

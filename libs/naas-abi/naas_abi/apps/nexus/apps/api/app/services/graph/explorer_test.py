@@ -78,6 +78,26 @@ class ExplorerProjectionTest(unittest.TestCase):
             self.store, graphs or [G1, G2], classes or [], search, offset, limit, SCHEMA
         )
 
+    def test_a_page_of_instances_is_a_to_z_by_name(self) -> None:
+        store = Dataset()
+        for graph, name, label in (
+            (G1, "urn:1", "zoe"),
+            (G1, "urn:2", "Bob"),
+            (G2, "urn:3", "alice"),
+            (G1, "urn:unnamed", None),
+        ):
+            store.graph(URIRef(graph)).add((URIRef(name), RDF.type, PERSON))
+            if label:
+                store.graph(URIRef(graph)).add((URIRef(name), RDFS.label, Literal(label)))
+
+        def listed(graphs: list[str], offset: int = 0) -> list[str]:
+            page = instances(store, graphs, [str(PERSON)], "", offset, 2, SCHEMA)
+            return [item["uri"] for item in page["items"]]
+
+        assert listed([G1]) == ["urn:2", "urn:unnamed"]
+        assert listed([G1], 2) == ["urn:1"]
+        assert listed([G1, G2]) == ["urn:3", "urn:2"]
+
     def test_overview_lists_graph_tiles_when_no_graphs_selected(self) -> None:
         data = overview(self.store, self.packs, [], SCHEMA)
         self.assertEqual({g["uri"] for g in data["graph_metrics"]}, {G1, G2, EMPTY})
