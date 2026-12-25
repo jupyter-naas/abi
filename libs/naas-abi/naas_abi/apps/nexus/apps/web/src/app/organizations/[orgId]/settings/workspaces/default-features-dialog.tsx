@@ -78,7 +78,9 @@ export function DefaultFeaturesDialog({ orgId, onClose }: { orgId: string; onClo
 
   const keys = data?.features.map((feature) => feature.key) ?? [];
   const all = keys.length > 0 && selected.size === keys.length;
-  const changed = !!data && data.features.some((feature) => feature.selected !== selected.has(feature.key));
+  // Without a choice of its own, the organization can take the features shown as its choice.
+  const canSave =
+    !!data && (!data.custom || data.features.some((feature) => feature.selected !== selected.has(feature.key)));
 
   const toggle = (key: string, checked: boolean) =>
     setSelected((current) => {
@@ -110,7 +112,7 @@ export function DefaultFeaturesDialog({ orgId, onClose }: { orgId: string; onClo
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {tc('cancel')}
           </Button>
-          <Button onClick={() => void save([...selected])} disabled={saving || !changed}>
+          <Button onClick={() => void save([...selected])} disabled={saving || !canSave}>
             {saving ? tc('saving') : tc('save')}
           </Button>
         </>

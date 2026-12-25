@@ -16,7 +16,11 @@ from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offer_choices, offered_features
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
+    PINNED_FEATURES,
+    offer_choices,
+    offered_features,
+)
 from naas_abi.apps.nexus.apps.api.app.core.languages import (
     DEFAULT_LANGUAGE,
     LanguageResponse,
@@ -1112,7 +1116,9 @@ async def _org_workspace_payloads(
     workspaces: list[OrganizationWorkspaceRecord],
 ) -> list[dict]:
     org = await service.get_organization(org_id=org_id)
-    enabled = offered_features(settings.feature_flags)
+    # Within what the organization allows now. The pinned ones are in no offer: always on.
+    allowed = {*await _offerable_features(org_id), *PINNED_FEATURES}
+    enabled = [key for key in offered_features(settings.feature_flags) if key in allowed]
     offers = await asyncio.gather(
         *(authz.AUTHZ.offer_of(workspace_container(org_id, ws.id)) for ws in workspaces)
     )
@@ -1122,7 +1128,11 @@ async def _org_workspace_payloads(
             org_logo_url=org.logo_url if org else None,
             org_logo_rect_url=org.logo_rectangle_url if org else None,
             # No offer to read yet: nothing narrows the deployment's.
-            features=enabled if offer is None else [k for k in enabled if k in offer.features],
+            features=[
+                key
+                for key in enabled
+                if offer is None or key in offer.features or key in PINNED_FEATURES
+            ],
         )
         for ws, offer in zip(workspaces, offers, strict=True)
     ]
@@ -1187,7 +1197,7 @@ async def bulk_update_org_workspaces(
     }
 
 
-async def _new_workspace_feature_choices(org_id: str) -> list[str]:
+async def _offerable_features(org_id: str) -> list[str]:
     """The features the organization may offer its workspaces, Settings aside (always on)."""
     choices = offer_choices(settings.feature_flags)
     offer = await authz.AUTHZ.offer_of(org_container(org_id))
@@ -1226,7 +1236,7 @@ async def get_new_workspace_features(
     row = await service.get_organization(org_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return _new_workspace_features_view(row, await _new_workspace_feature_choices(org_id))
+    return _new_workspace_features_view(row, await _offerable_features(org_id))
 
 
 @router.put(
@@ -1246,7 +1256,7 @@ async def set_new_workspace_features(
     service: OrganizationService = Depends(get_organization_service),
 ) -> NewWorkspaceFeatures:
     """Choose them. The workspaces already made do not change."""
-    choices = await _new_workspace_feature_choices(org_id)
+    choices = await _offerable_features(org_id)
     unknown = sorted(set(body.features or ()) - set(choices))
     if unknown:
         raise HTTPException(

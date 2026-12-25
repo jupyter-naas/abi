@@ -219,20 +219,21 @@ a catalog, run the route matrix.
   (`authz.feature_exists`).
 - **What a new workspace starts with** (issue #1936). A list of features, and no map of the platform. The first that
   says it (`new_workspace_features.starting_features`): the organization's admins, in Organization settings ›
-  Workspaces › Default features (`organizations.new_workspace_features`, migration 0092;
-  `GET|PUT /api/organizations/{id}/new-workspace-features`, only features the organization offers, null to go back to
-  the configuration); `nexus_config.organizations[].new_workspace_features`;
+  Workspaces › Default features (`organizations.new_workspace_features`, migration 0092; `GET|PUT
+  /api/organizations/{id}/new-workspace-features`, only features the organization offers, null to go back to the
+  configuration); `nexus_config.organizations[].new_workspace_features`;
   `nexus_config.feature_flags.new_workspace_features`. The configuration is read, never copied, so a start never
-  takes an admin's choice back. Nobody says it: every feature the platform offers and every map. One rule, `container_defaults.starting_offer`, on the three paths that make one: a
-  route (`workspace_created` through `new_workspace_offer`), one in no organization (which offers no feature either
-  way) and a configured one made at start (`migrate`, `plan_and_apply(starts=)`). A key the platform does not offer
-  gives nothing, Settings always stays (`PINNED_FEATURES`), and an unknown key is refused when the configuration
-  loads, as in `enabled_features`. The seed's agents, apps and modules are kept, its organization still bounds it
-  (`within_its_organization`), and the organization of a configured workspace still takes every enabled feature, so
-  one can be turned on there later. A workspace already made never changes. One a snapshot import makes
-  (`core/workspaces_import`) goes through none of these: it offers nothing until someone widens it. The maps a
-  configured workspace lists (`workspaces[].maps`) are display defaults, not gifts: with the setting, give them in
-  Settings › Maps › Access.
+  takes an admin's choice back. Nobody says it: every feature the platform offers and every map. One rule,
+  `container_defaults.starting_offer`, on the three paths that make one: a route (`workspace_created` through
+  `new_workspace_offer`), one in no organization (which offers no feature either way) and a configured one made at
+  start (`migrate`, `plan_and_apply(starts=)`). A key the platform does not offer gives nothing, Settings is on
+  whatever the offer says (`PINNED_FEATURES`, `user_features.ALWAYS_SHOWN`), and an unknown key is refused when the
+  configuration loads, as in `enabled_features`. The seed's agents, apps and modules are kept, its organization
+  still bounds it (`within_its_organization`), and the organization of a configured workspace still takes every
+  enabled feature, so one can be turned on there later. A workspace already made never changes. One a snapshot
+  import makes (`core/workspaces_import`) goes through none of these: it offers nothing until someone widens it. The
+  maps a configured workspace lists (`workspaces[].maps`) are display defaults, not gifts: with the setting, give
+  them in Settings › Maps › Access.
 - **The move of the role features** (`role_features.migrate_role_features`, at start after the overrides' move
   and the org-wide roles, recorded in `iam_migrations` as `role_features_v1`). It reads what IAM has in force,
   never the configuration: the stored `builtin.features.<key>` an older version made (from `role_baseline`,

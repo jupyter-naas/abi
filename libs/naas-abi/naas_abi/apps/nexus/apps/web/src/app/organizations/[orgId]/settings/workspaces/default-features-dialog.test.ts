@@ -79,6 +79,13 @@ describe('Default features of new workspaces', () => {
     expect(API.sent).toEqual([[]]);
   });
 
+  it('lets an organization take the configuration\'s features as its own choice', async () => {
+    API.custom = false;
+    await open();
+    await press(button('Save'));
+    expect(API.sent).toEqual([['chat']]);
+  });
+
   it('resets to the configuration, shown before closing; nothing to reset without a choice', async () => {
     await open();
     await press(button('Reset'));

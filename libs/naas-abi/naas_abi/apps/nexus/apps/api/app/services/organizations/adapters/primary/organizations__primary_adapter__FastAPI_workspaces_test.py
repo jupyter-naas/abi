@@ -240,9 +240,13 @@ def test_a_member_neither_reads_nor_chooses_them() -> None:
 
 def test_the_listing_shows_what_each_workspace_offers(monkeypatch) -> None:
     async def _offer_of(container):
-        return Offer.of(features=["chat"]) if str(container).endswith("ws-1") else None
+        # The organization allows chat and files; ws-1 offers a feature refused since.
+        if str(container).endswith("ws-1"):
+            return Offer.of(features=["chat", "graph"])
+        return None if str(container).endswith("ws-2") else Offer.of(features=["chat", "files"])
 
     monkeypatch.setattr(org_api.authz.AUTHZ, "offer_of", _offer_of)
     resp = _client(role="admin", store=_store()).get("/organizations/org-1/workspaces")
     features = {ws["id"]: ws["features"] for ws in resp.json()}
-    assert features["ws-1"] == ["chat"] and len(features["ws-2"]) > 1
+    # Settings is in no offer and always on.
+    assert features == {"ws-1": ["chat", "settings"], "ws-2": ["chat", "files", "settings"]}
