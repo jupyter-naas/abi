@@ -413,14 +413,16 @@ export default function OrganizationWorkspacesPage() {
                   {t('edit', { count: selectedVisible.length })}
                 </button>
               )}
-              {canManage && (
+              {/* Gives its place to the bulk edit; its icon alone where the header is short of room. */}
+              {canManage && selectedVisible.length === 0 && (
                 <button
                   type="button"
                   className="org-settings-users-secondary-button"
                   onClick={() => setDefaultsOpen(true)}
+                  title={t('defaultFeatures.title')}
                 >
                   <SlidersHorizontal size={16} />
-                  {t('defaultFeatures.title')}
+                  <span className="max-xl:sr-only">{t('defaultFeatures.title')}</span>
                 </button>
               )}
               <DropdownMenu.Root>
