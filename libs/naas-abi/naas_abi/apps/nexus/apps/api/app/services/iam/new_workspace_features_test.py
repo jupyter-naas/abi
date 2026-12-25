@@ -17,15 +17,14 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     platform_maps,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults_test import (
+    ALPHA,
     _acme,
     _fresh_defaults,  # noqa: F401 - autouse
     _moves_recorded,
     _unrecorded_org,
+    _widen_org,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
-    org_container,
-    workspace_container,
-)
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
@@ -36,7 +35,6 @@ from naas_abi_core.engine.call_context import as_service_account
 
 ENABLED = ["chat", "files", "maps", "graph", "settings"]
 MINIMUM = {"chat", "files", "settings"}
-ALPHA, BETA = workspace_container("acme", "alpha"), workspace_container("acme", "beta")
 
 
 @pytest.fixture
@@ -78,15 +76,6 @@ def _offer(nexus: NexusIam, policy_id: str) -> Offer:
         return offer_of(nexus.iam.get_policy(policy_id).document)
 
 
-def _set_offer(nexus: NexusIam, policy_id: str, offer: Offer) -> None:
-    with as_service_account("api"):
-        nexus.iam.update_policy(
-            policy_id,
-            expected_revision=nexus.iam.get_policy(policy_id).revision,
-            document=offer_document(offer),
-        )
-
-
 async def _beta(nexus_db, org_id: str | None = "acme"):
     async with nexus_db() as db:
         record = await CONTAINER_DEFAULTS.workspace_created(
@@ -115,6 +104,13 @@ def test_a_seed_keeps_its_agents_and_modules_within_the_minimum(world, configure
     assert offer.features == MINIMUM and offer.maps == frozenset()
 
 
+@pytest.mark.parametrize("minimum", [["chat", "vectors"], []])
+def test_a_feature_the_platform_does_not_offer_gives_nothing_and_settings_stays(world, minimum):
+    offer = container_defaults.new_workspace_offer(None, None)
+    assert offer.features == {"settings", *minimum} - {"vectors"}
+    assert offer.maps == frozenset()
+
+
 @pytest.mark.parametrize("minimum", [None])
 def test_without_the_setting_it_offers_every_enabled_feature_and_map(world):
     offer = container_defaults.new_workspace_offer(None, None)
@@ -129,7 +125,8 @@ def test_without_the_setting_it_offers_every_enabled_feature_and_map(world):
 async def test_a_workspace_created_starts_with_the_minimum_within_its_organization(world, nexus_db):
     _org, _ws, org_record, _record = await _acme(nexus_db)
     world.workspace("acme", "beta")
-    _set_offer(world, org_record.access_policy_id, Offer.of(features=ENABLED))
+    with as_service_account("api"):
+        _widen_org(world, org_record, offer_document(Offer.of(features=ENABLED)))
     assert _offer(world, (await _beta(nexus_db)).access_policy_id).features == MINIMUM
 
 
@@ -137,7 +134,8 @@ async def test_a_workspace_created_starts_with_the_minimum_within_its_organizati
 async def test_the_minimum_stays_within_what_the_organization_allows(world, nexus_db):
     _org, _ws, org_record, _record = await _acme(nexus_db)
     world.workspace("acme", "beta")
-    _set_offer(world, org_record.access_policy_id, Offer.of(features=["chat", "graph"]))
+    with as_service_account("api"):
+        _widen_org(world, org_record, offer_document(Offer.of(features=["chat", "graph"])))
     offer = _offer(world, (await _beta(nexus_db)).access_policy_id)
     assert offer.features == {"chat"} and offer.maps == frozenset()
 

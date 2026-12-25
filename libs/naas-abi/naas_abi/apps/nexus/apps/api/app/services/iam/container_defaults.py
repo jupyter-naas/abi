@@ -392,16 +392,17 @@ def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -
 def starting_offer(offer: Offer) -> Offer:
     """``offer``, a workspace's made now, as the deployment starts it: with every map of
     the platform (``platform_maps``), or, when it sets
-    ``feature_flags.new_workspace_features``, with those features alone and no map (issue
-    #1936): the platform admin gives it the maps it uses. Never applied to a workspace
-    already made."""
-    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import new_workspace_features
+    ``feature_flags.new_workspace_features``, with those of its features alone, the
+    pinned ones kept, and no map (issue #1936): the platform admin gives it the maps it
+    uses. Never applied to a workspace already made."""
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import PINNED_FEATURES
     from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
 
-    features = new_workspace_features(live_settings().feature_flags)
-    if features is None:
+    chosen = live_settings().feature_flags.new_workspace_features
+    if chosen is None:
         return offer.merged(platform_maps())
-    return replace(offer, features=offer.features & frozenset(features))
+    # ``offer`` has only features the platform offers: one it does not is not added here.
+    return replace(offer, features=offer.features & {*chosen, *PINNED_FEATURES})
 
 
 def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
@@ -1187,8 +1188,9 @@ class ContainerDefaults:
         # always write it again. One in none has no parent to bound it: it offers
         # nothing until the platform administrators widen it, as before; only the
         # platform's maps are given to it, as to any workspace (``starting_offer``).
-        offer = starting_offer(Offer())
-        if org_id:
+        if not org_id:
+            offer = starting_offer(Offer())
+        else:
             seed_of = getattr(store, "workspace_seed", None)
             seed = await seed_of(workspace_id) if callable(seed_of) else None
             offer = new_workspace_offer(*(seed or (None, None)))
@@ -1572,7 +1574,7 @@ def plan_and_apply(
     its ``offers``), and its seed added to its organization's and its own
     (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
-    starts = {**offers, **(starts or {})}
+    starts = starts or {}
     report = Report(notes=list(NOTES))
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
@@ -1622,7 +1624,7 @@ def plan_and_apply(
                 if org_id and org_record is None:
                     raise RuntimeError(f"its organization {org_id} has no access policy")
                 parent = org_record.access_policy_id if org_record is not None else None
-                offer = starts.get(workspace_id)
+                offer = starts.get(workspace_id, offers.get(workspace_id))
                 record = make_workspace(
                     iam,
                     org_id,

@@ -225,8 +225,10 @@ a catalog, run the route matrix.
   gives nothing, Settings always stays (`PINNED_FEATURES`), and an unknown key is refused when the configuration
   loads, as in `enabled_features`. The seed's agents, apps and modules are kept, its organization still bounds it
   (`within_its_organization`), and the organization of a configured workspace still takes every enabled feature, so
-  one can be turned on there later. A workspace already made never changes. The maps a configured workspace lists
-  (`workspaces[].maps`) are display defaults, not gifts: with the setting, give them in Settings › Maps › Access.
+  one can be turned on there later. A workspace already made never changes. One a snapshot import makes
+  (`core/workspaces_import`) goes through none of these: it offers nothing until someone widens it. The maps a
+  configured workspace lists (`workspaces[].maps`) are display defaults, not gifts: with the setting, give them in
+  Settings › Maps › Access.
 - **The move of the role features** (`role_features.migrate_role_features`, at start after the overrides' move
   and the org-wide roles, recorded in `iam_migrations` as `role_features_v1`). It reads what IAM has in force,
   never the configuration: the stored `builtin.features.<key>` an older version made (from `role_baseline`,
@@ -592,9 +594,8 @@ lock; it waits for `container_defaults_v1`. Built from what IAM holds now with S
   given by whoever holds it in V, a workspace admin closes a deployment item and never reopens it. A change a
   workspace with no allow-list would need is refused (409) before anything is written; the writes are one per
   workspace. `read_offer` says `maps` (`given_maps.summary`), which the offer editor shows.
-- **New workspaces** are given every deployment feed and basemap (`container_defaults.starting_offer`, in
-  `new_workspace_offer` and for a configured workspace made by `migrate`), or none when the deployment sets
-  `feature_flags.new_workspace_features`; their organization's offer never takes it.
+- **New workspaces** are given every deployment feed and basemap, or none ("What a new workspace starts with");
+  their organization's offer never takes it.
 - **The move** `maps_offer_v1` (`maps_offer.py`, `main._offer_moves` after `graphs_offer`): each workspace gets every
   deployment item, each one a `maps_grants` row narrowed away from it closed, and each item another workspace
   shared with it (by list or with every workspace) by its name there. Its other sections are kept; idempotent.

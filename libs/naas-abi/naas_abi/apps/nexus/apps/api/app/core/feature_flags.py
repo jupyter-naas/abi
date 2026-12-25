@@ -92,20 +92,6 @@ def enabled_feature_catalog(feature_flags_config: FeatureFlagsConfig) -> list[st
     return [key for key in KNOWN_FEATURE_KEYS if key in catalog]
 
 
-def new_workspace_features(feature_flags_config: FeatureFlagsConfig) -> list[str] | None:
-    """The features a new workspace starts with when the deployment says it
-    (``new_workspace_features``), in catalog order: those the platform offers, and always
-    the pinned ones. None when it does not: every one the platform offers."""
-    chosen = feature_flags_config.new_workspace_features
-    if chosen is None:
-        return None
-    return [
-        key
-        for key in deployment_catalog(feature_flags_config)
-        if key in chosen or key in PINNED_FEATURES
-    ]
-
-
 def parse_feature_overrides(raw: str | None) -> dict[str, bool] | None:
     """``workspaces.feature_overrides`` (JSON text) to a dict; ``None`` when unset.
 
