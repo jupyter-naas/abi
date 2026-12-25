@@ -217,9 +217,13 @@ a catalog, run the route matrix.
   that had features there, to attach to newcomers. A feature outside `enabled_features` exists nowhere: it is
   offered nowhere and refused to everyone, the platform admin included, before IAM is asked
   (`authz.feature_exists`).
-- **What a new workspace starts with** (issue #1936). `nexus_config.feature_flags.new_workspace_features` names the
-  features its offer has when it is made, and gives it no map of the platform; unset, it has every feature the
-  platform offers and every map. One rule, `container_defaults.starting_offer`, on the three paths that make one: a
+- **What a new workspace starts with** (issue #1936). A list of features, and no map of the platform. The first that
+  says it (`new_workspace_features.starting_features`): the organization's admins, in Organization settings ›
+  Workspaces › Default features (`organizations.new_workspace_features`, migration 0092;
+  `GET|PUT /api/organizations/{id}/new-workspace-features`, only features the organization offers, null to go back to
+  the configuration); `nexus_config.organizations[].new_workspace_features`;
+  `nexus_config.feature_flags.new_workspace_features`. The configuration is read, never copied, so a start never
+  takes an admin's choice back. Nobody says it: every feature the platform offers and every map. One rule, `container_defaults.starting_offer`, on the three paths that make one: a
   route (`workspace_created` through `new_workspace_offer`), one in no organization (which offers no feature either
   way) and a configured one made at start (`migrate`, `plan_and_apply(starts=)`). A key the platform does not offer
   gives nothing, Settings always stays (`PINNED_FEATURES`), and an unknown key is refused when the configuration

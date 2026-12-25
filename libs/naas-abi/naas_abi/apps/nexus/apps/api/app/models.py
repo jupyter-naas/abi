@@ -110,6 +110,9 @@ class OrganizationModel(Base):
     # IANA time zone (``Europe/Paris``) the organization's analytics periods follow
     # (migration 0073); its workspaces use it too.
     timezone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
+    # The features its new workspaces start with, a JSON list (migration 0092); null: the
+    # configuration's (``services/iam/new_workspace_features``).
+    new_workspace_features = Column(Text, nullable=True)
     # Made by the configuration's seeding (core/org_seed.py): the only rows it updates.
     # False for what people create; NULL for a row older than the flag.
     seeded = Column(Boolean, nullable=True, default=False)

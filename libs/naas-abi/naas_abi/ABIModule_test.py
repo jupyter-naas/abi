@@ -89,6 +89,24 @@ def test_the_new_workspace_features_survive_the_trip_into_nexus_settings() -> No
         NexusConfig(feature_flags={"new_workspace_features": ["nope"]})
 
 
+def test_an_organizations_new_workspace_features_survive_the_trip_into_nexus_settings() -> (
+    None
+):
+    """The same for one organization of the configuration."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    def trip(**says) -> list[str] | None:
+        organization = {"name": "Acme", "slug": "acme", **says}
+        dumped = NexusConfig(organizations=[organization]).model_dump(exclude_none=True)
+        return Settings(**dumped).organizations[0].new_workspace_features
+
+    assert trip(new_workspace_features=["chat"]) == ["chat"]
+    assert trip(new_workspace_features=[]) == []
+    assert trip() is None
+    with pytest.raises(ValidationError):
+        trip(new_workspace_features=["nope"])
+
+
 def test_documents_picker_overrides_survive_the_trip_into_nexus_settings() -> None:
     """Default and hidden ids in config.yaml have to reach the Documents API.
 

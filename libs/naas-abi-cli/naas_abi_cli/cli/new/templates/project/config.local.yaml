@@ -115,8 +115,9 @@ modules:
             - settings
 {% if include_coding %}            - code
 {% endif %}{% raw %}          # The features a new workspace starts with, among those above, and then no
-          # map of the platform: its organization's admins turn on the others in its
-          # settings, the platform's give it maps. Unset, a new workspace has them
+          # map of the platform, until the organization's admins choose them in
+          # Organization settings > Workspaces. An organization may have its own list
+          # (`organizations[].new_workspace_features`). Unset, a new workspace has them
           # all, and every map.
           # Workspaces already made do not change.
           # new_workspace_features:

@@ -8332,7 +8332,15 @@
         "noMatch": "Aucun espace de travail ne correspond à la recherche et aux filtres",
         "select": "Sélectionner {name}",
         "noFeatures": "Aucune fonctionnalité",
-        "footnote": "Membres compte les membres de l’espace de travail ; les propriétaires et administrateurs de l’organisation accèdent de toute façon à chaque espace de travail. Les espaces de travail héritent de l’image de marque de l’organisation, sauf s’ils définissent leur propre logo. Fonctionnalités liste les fonctionnalités activées par le déploiement ; qui peut utiliser chaque module et chaque fonctionnalité dans un espace de travail est décidé par les permissions, dans Rôles et autorisations.",
+        "footnote": "Membres compte les membres de l’espace de travail ; les propriétaires et administrateurs de l’organisation accèdent de toute façon à chaque espace de travail. Les espaces de travail héritent de l’image de marque de l’organisation, sauf s’ils définissent leur propre logo. Fonctionnalités liste celles que propose chaque espace de travail ; qui peut utiliser chaque module et chaque fonctionnalité dans un espace de travail est décidé par les permissions, dans Rôles et autorisations.",
+        "defaultFeatures": {
+          "title": "Fonctionnalités par défaut",
+          "description": "Les fonctionnalités avec lesquelles démarre un nouvel espace de travail. Les espaces existants ne changent pas.",
+          "mapsHint": "Dès que vous choisissez, un nouvel espace démarre sans aucune carte de la plateforme : un administrateur de la plateforme lui donne celles qu’il utilise.",
+          "resetHint": "Revenir aux fonctionnalités par défaut de la plateforme",
+          "loadFailed": "Échec du chargement des fonctionnalités par défaut.",
+          "saveFailed": "Échec de l’enregistrement des fonctionnalités par défaut."
+        },
         "bulk": {
           "property": {
             "workspace_group": "Groupe"

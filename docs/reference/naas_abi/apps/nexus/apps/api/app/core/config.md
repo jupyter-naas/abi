@@ -42,7 +42,7 @@
 - `FeatureFlagsConfig`
   - Feature access policy exposed to the frontend:
     - `enabled_features`
-    - `new_workspace_features` (the features a new workspace starts with, and no platform map; unset, every enabled feature and every map)
+    - `new_workspace_features` (the features a new workspace starts with, and no platform map, until its organization's admins choose them in Organization settings › Workspaces; `organizations[].new_workspace_features` says it for one organization; unset, every enabled feature and every map)
     - `level_features` (`viewer` / `member` → the features that level uses, within each workspace's offer)
     - `role_baseline` (role → allowed features)
     - `workspace_overrides` (workspace → per-feature enable/disable)

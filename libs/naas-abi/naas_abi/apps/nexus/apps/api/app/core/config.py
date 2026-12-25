@@ -321,10 +321,10 @@ class FeatureFlagsConfig(BaseModel):
             "vectors",
         ]
     )
-    # The features a workspace made from now on starts with
-    # (``container_defaults.starting_offer``), within ``enabled_features`` and what its
-    # organization allows; it is then given no map of the platform either. Unset: every
-    # enabled feature and every map. The workspaces already made are left as they are.
+    # The features a workspace made from now on starts with, for the organizations that do
+    # not say it (services/iam/new_workspace_features.py), within ``enabled_features`` and
+    # what its organization allows; it is then given no map of the platform either. Unset:
+    # every enabled feature and every map. The workspaces already made are left as they are.
     new_workspace_features: list[FeatureKey] | None = None
     # The features each level uses, within each workspace's offer
     # (services/iam/levels.py): a level left out keeps its default
@@ -499,6 +499,9 @@ class OrganizationSeedConfig(BaseModel):
     # Deprecated and ignored by the seed (kept so older configs still load).
     members: list[OrganizationMemberSeedConfig] = Field(default_factory=list)
     workspaces: list[WorkspaceSeedConfig] = Field(default_factory=list)
+    # The features its new workspaces start with, until someone chooses them in
+    # Organization settings › Workspaces: unset, feature_flags.new_workspace_features.
+    new_workspace_features: list[FeatureKey] | None = None
 
     logo_url: str | None = None
     logo_rectangle_url: str | None = None

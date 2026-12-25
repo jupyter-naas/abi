@@ -455,6 +455,9 @@ class OrganizationSeedConfig(BaseModel):
     owner_email: EmailStr | None = None
     members: list[OrganizationMemberSeedConfig] = Field(default_factory=list)
     workspaces: list[WorkspaceSeedConfig] = Field(default_factory=list)
+    # The features its new workspaces start with, until someone chooses them in
+    # Organization settings › Workspaces: unset, feature_flags.new_workspace_features.
+    new_workspace_features: list[FeatureKey] | None = None
 
     # Branding
     logo_url: str | None = None

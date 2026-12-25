@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from datetime import datetime
@@ -15,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offer_choices, offered_features
 from naas_abi.apps.nexus.apps.api.app.core.languages import (
     DEFAULT_LANGUAGE,
     LanguageResponse,
@@ -36,7 +37,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     is_safe_drive_id,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz, new_workspace_features
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
@@ -47,6 +48,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
     org_container,
+    workspace_container,
     workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
@@ -404,6 +406,26 @@ class OrganizationUpdate(OrganizationIdentityFields):
         if value is None or not valid_timezone(value):
             raise ValueError("timezone is an IANA time zone, such as Europe/Paris or UTC")
         return value
+
+
+class NewWorkspaceFeature(BaseModel):
+    key: str
+    selected: bool
+
+
+class NewWorkspaceFeatures(BaseModel):
+    """The features the organization's new workspaces start with: each one the organization
+    may offer, and whether it is among them."""
+
+    features: list[NewWorkspaceFeature]
+    # The organization chose them; false: the configuration's, or every one.
+    custom: bool
+
+
+class NewWorkspaceFeaturesUpdate(BaseModel):
+    """``features``: the ones to start with; null goes back to the configuration's."""
+
+    features: list[str] | None
 
 
 class OrganizationMember(BaseModel):
@@ -1064,6 +1086,7 @@ def _workspace_payload(
     *,
     org_logo_url: str | None,
     org_logo_rect_url: str | None,
+    features: list[str],
 ) -> dict:
     return {
         "id": ws.id,
@@ -1078,8 +1101,8 @@ def _workspace_payload(
         "workspace_group": ws.workspace_group,
         "organization_logo_url": logo_store.public_logo_url(org_logo_url),
         "organization_logo_rectangle_url": logo_store.public_logo_url(org_logo_rect_url),
-        # The deployment's enabled features: a policy gives each.
-        "features": offered_features(settings.feature_flags),
+        # What it offers its people: a policy gives each.
+        "features": features,
     }
 
 
@@ -1089,13 +1112,19 @@ async def _org_workspace_payloads(
     workspaces: list[OrganizationWorkspaceRecord],
 ) -> list[dict]:
     org = await service.get_organization(org_id=org_id)
+    enabled = offered_features(settings.feature_flags)
+    offers = await asyncio.gather(
+        *(authz.AUTHZ.offer_of(workspace_container(org_id, ws.id)) for ws in workspaces)
+    )
     return [
         _workspace_payload(
             ws,
             org_logo_url=org.logo_url if org else None,
             org_logo_rect_url=org.logo_rectangle_url if org else None,
+            # No offer to read yet: nothing narrows the deployment's.
+            features=enabled if offer is None else [k for k in enabled if k in offer.features],
         )
-        for ws in workspaces
+        for ws, offer in zip(workspaces, offers, strict=True)
     ]
 
 
@@ -1156,6 +1185,87 @@ async def bulk_update_org_workspaces(
         "updated": len(requested),
         "workspaces": await _org_workspace_payloads(org_id, service, refreshed),
     }
+
+
+async def _new_workspace_feature_choices(org_id: str) -> list[str]:
+    """The features the organization may offer its workspaces, Settings aside (always on)."""
+    choices = offer_choices(settings.feature_flags)
+    offer = await authz.AUTHZ.offer_of(org_container(org_id))
+    return choices if offer is None else [key for key in choices if key in offer.features]
+
+
+def _new_workspace_features_view(
+    row: OrganizationRecord, choices: list[str]
+) -> NewWorkspaceFeatures:
+    starting = new_workspace_features.starting_features(row.slug, row.new_workspace_features)
+    return NewWorkspaceFeatures(
+        features=[
+            NewWorkspaceFeature(key=key, selected=starting is None or key in starting)
+            for key in choices
+        ],
+        custom=row.new_workspace_features is not None,
+    )
+
+
+@router.get(
+    "/{org_id}/new-workspace-features",
+    dependencies=[
+        guard(
+            "ListOrganizationCatalog",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can view the features of new workspaces",
+        )
+    ],
+)
+async def get_new_workspace_features(
+    org_id: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> NewWorkspaceFeatures:
+    """The features a new workspace of the organization starts with (#1936)."""
+    row = await service.get_organization(org_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return _new_workspace_features_view(row, await _new_workspace_feature_choices(org_id))
+
+
+@router.put(
+    "/{org_id}/new-workspace-features",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can choose the features of new workspaces",
+        )
+    ],
+)
+async def set_new_workspace_features(
+    org_id: str,
+    body: NewWorkspaceFeaturesUpdate,
+    service: OrganizationService = Depends(get_organization_service),
+) -> NewWorkspaceFeatures:
+    """Choose them. The workspaces already made do not change."""
+    choices = await _new_workspace_feature_choices(org_id)
+    unknown = sorted(set(body.features or ()) - set(choices))
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Features this organization does not offer: {', '.join(unknown)}",
+        )
+    row = await service.update_organization(
+        org_id=org_id,
+        updates=OrganizationUpdateInput(
+            new_workspace_features=(
+                None if body.features is None else [k for k in choices if k in body.features]
+            ),
+            updated_at=datetime.now(UTC).replace(tzinfo=None),
+            set_fields={"new_workspace_features", "updated_at"},
+        ),
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return _new_workspace_features_view(row, choices)
 
 
 @router.get(
