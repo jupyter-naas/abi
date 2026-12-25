@@ -309,7 +309,7 @@ describe('ClassInstances', () => {
     ...overrides,
   });
 
-  it('is the header, then the table: no second title, no search', async () => {
+  it('is the header, then the table with its bar: no second title', async () => {
     serve(120);
     mounted = await mount(ClassInstances, props());
     await mounted.flush();
@@ -318,10 +318,29 @@ describe('ClassInstances', () => {
     expect(q('[data-action="open-class"]')?.getAttribute('href')).toContain('/workspace/ws-1/ontology');
     expect(lastRead().body).toEqual({ workspace_id: 'ws-1', graph_uris: [SALES], class_uris: [PERSON], search: '', offset: 0, limit: 50 });
     expect(mounted.host.querySelectorAll('h3')).toHaveLength(0);
-    expect(q('input[type="search"]')).toBeNull();
     expect([...mounted.host.querySelectorAll('thead th')].map((th) => th.textContent)).not.toContain('Graph');
     expect(text(mounted)).toContain('Person 050');
     expect(text(mounted)).not.toContain('Person 051');
+  });
+
+  it('searches every instance, not only the ones loaded', async () => {
+    serve(120);
+    mounted = await mount(ClassInstances, props());
+    await mounted.flush();
+    const field = q('[data-view-bar] input') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'person 7');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await mounted.flush();
+    expect(lastRead().body).toMatchObject({ search: 'person 7', offset: 0 });
+  });
+
+  it('does not look clickable where an instance has no page', async () => {
+    serve(3);
+    mounted = await mount(ClassInstances, props({ onOpen: undefined }));
+    await mounted.flush();
+    expect(q('tbody tr')?.hasAttribute('tabindex')).toBe(false);
+    expect(q('tbody tr')?.className).not.toContain('cursor-pointer');
   });
 
   it('shows more, and opens an instance on its page', async () => {

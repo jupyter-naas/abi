@@ -79,11 +79,11 @@ if (typeof window !== 'undefined') {
 }
 
 /** One page of the listing. The term index is a workspace's, and keeps one class per
- *  individual: the platform's graphs, an organization's and a class's individuals are the
- *  Explorer's to page. */
-async function fetchListingPage(target: KnowledgeGraphTarget, graphs: string[], classes: string[], offset: number): Promise<ListingPage> {
-  if (target.scope !== 'workspace' || classes.length > 0) {
-    const read = explorerRequest(target, 'instances', { graph_uris: graphs, class_uris: classes, search: '', offset, limit: INDIVIDUALS_PAGE });
+ *  individual: the platform's graphs, an organization's, a class's individuals and those a search
+ *  finds are the Explorer's to page. */
+async function fetchListingPage(target: KnowledgeGraphTarget, graphs: string[], classes: string[], search: string, offset: number): Promise<ListingPage> {
+  if (target.scope !== 'workspace' || classes.length > 0 || search) {
+    const read = explorerRequest(target, 'instances', { graph_uris: graphs, class_uris: classes, search, offset, limit: INDIVIDUALS_PAGE });
     const page = await readGraph<{ items: Omit<GraphSearchHit, 'kind' | 'instance_count'>[]; has_more: boolean }>(
       read.endpoint, JSON.stringify(read.body), new AbortController().signal,
     );
@@ -97,12 +97,12 @@ async function fetchListingPage(target: KnowledgeGraphTarget, graphs: string[], 
   return { ...data, more: data.results.length === INDIVIDUALS_PAGE };
 }
 
-function readListingPage(target: KnowledgeGraphTarget, graphs: string[], classes: string[], offset: number, signal: AbortSignal): Promise<ListingPage> {
-  const id = JSON.stringify([target, graphs, classes, offset]);
+function readListingPage(target: KnowledgeGraphTarget, graphs: string[], classes: string[], search: string, offset: number, signal: AbortSignal): Promise<ListingPage> {
+  const id = JSON.stringify([target, graphs, classes, search, offset]);
   let pending = reading.get(id);
   if (!pending) {
     // Shared by every reader of the page: no one reader's abort cancels it.
-    pending = fetchListingPage(target, graphs, classes, offset);
+    pending = fetchListingPage(target, graphs, classes, search, offset);
     reading.set(id, pending);
     pending.finally(() => reading.delete(id)).catch(() => undefined);
   }
@@ -117,10 +117,10 @@ function readListingPage(target: KnowledgeGraphTarget, graphs: string[], classes
  * (#1737) or the Explorer: the sidebar's A-Z preview and the Knowledge graph's Instances
  * tables. `unindexed` when the index cannot list them yet.
  */
-export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: string[], classes: string[], enabled: boolean) {
+export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: string[], classes: string[], enabled: boolean, search = '') {
   const text = useText();
   const userId = useAuthStore((s) => s.user?.id);
-  const key = JSON.stringify([target, graphs, classes, userId]);
+  const key = JSON.stringify([target, graphs, classes, search, userId]);
   const [state, setState] = useState<{ key: string; items: GraphSearchHit[]; more: boolean; loading: boolean; error: Message | null; unindexed: boolean }>(() => {
     const saved = listings.get(key);
     return saved ? { key, items: saved.items, more: saved.more, loading: false, error: null, unindexed: saved.unindexed } : { key: '', items: [], more: false, loading: false, error: null, unindexed: false };
@@ -154,10 +154,10 @@ export function useIndividualsListing(target: KnowledgeGraphTarget, graphs: stri
       return;
     }
     const controller = new AbortController();
-    const [scope, picked, types] = JSON.parse(key) as [KnowledgeGraphTarget, string[], string[]];
+    const [scope, picked, types, words] = JSON.parse(key) as [KnowledgeGraphTarget, string[], string[], string];
     const offset = (count - 1) * INDIVIDUALS_PAGE;
     setState((current) => (current.key === key ? { ...current, loading: true, error: null } : { key, items: [], more: false, loading: true, error: null, unindexed: false }));
-    readListingPage(scope, picked, types, offset, controller.signal)
+    readListingPage(scope, picked, types, words, offset, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
         const before = offset ? listings.get(key)?.items ?? [] : [];

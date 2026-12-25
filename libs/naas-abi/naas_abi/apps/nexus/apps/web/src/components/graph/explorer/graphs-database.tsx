@@ -13,7 +13,7 @@ import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type DatabaseSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
-import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
+import { ViewBar, ViewTabs, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import type { ExplorerGraphMetrics, KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { msg, translate, useText, type Text } from '@/i18n/message';
@@ -276,8 +276,8 @@ export interface GraphsPageTab {
   onLeave: () => void;
   /** What the tab shows under the bar. */
   content: ReactNode;
-  /** The bar's tools on the tab (Export). */
-  actions?: ReactNode;
+  /** The tab's own bar, given the tabs to draw on its left; without one, the tabs alone. */
+  bar?: (tabs: ReactNode) => ReactNode;
 }
 
 export function GraphsDatabase({
@@ -309,10 +309,11 @@ export function GraphsDatabase({
   const shown = useMemo(() => graphGroups(schema, records, view, search), [schema, records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
   const pageTab = tabs.find((tab) => tab.active);
+  const pinned = tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }));
 
   return (
     <div className="graph-database">
-      <ViewBar
+      {pageTab?.bar ? pageTab.bar(<ViewTabs api={api} viewTypes={viewTypes} pinned={pinned} flush />) : <ViewBar
         api={api}
         schema={schema}
         viewTypes={viewTypes}
@@ -323,10 +324,9 @@ export function GraphsDatabase({
         iconOnly
         singleRow
         flush
-        pinnedTab={tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }))}
+        pinnedTab={pinned}
         toolsHidden={!!pageTab}
-        actions={pageTab?.actions}
-      />
+      />}
       {pageTab ? (
         pageTab.content
       ) : api.hydrated || !workspaceId ? (

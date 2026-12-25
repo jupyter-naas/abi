@@ -65,10 +65,12 @@ export interface PinnedTab {
   at?: 'first' | 'last';
 }
 
-function ViewTabs<K extends string, T extends string>({
+/** The saved views' tabs. A page whose pinned tab has a bar of its own gives them to it
+ *  (`ViewBar`'s `tabs`). */
+export function ViewTabs<K extends string, T extends string>({
   api,
   viewTypes,
-  groupByForType,
+  groupByForType = (_, current) => current,
   flush = false,
   pinned = [],
   leading,
@@ -81,7 +83,7 @@ function ViewTabs<K extends string, T extends string>({
   pinned?: PinnedTab[];
   api: DatabaseViewsApi<K, T>;
   viewTypes: ViewTypeDef<T>[];
-  groupByForType: (type: T, current: K | null) => K | null;
+  groupByForType?: (type: T, current: K | null) => K | null;
 }) {
   const t = useTranslations('ui.databaseView');
   const tc = useTranslations('common');

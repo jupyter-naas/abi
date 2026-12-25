@@ -23,7 +23,8 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   view: ViewConfig<K, T>;
   groups: RecordGroup<R>[];
   getId: (record: R) => string;
-  onOpen: (record: R) => void;
+  /** Left out, the rows open nothing: a table's do not look as if they did. */
+  onOpen?: (record: R) => void;
   /** Card used by gallery and board layouts. */
   renderCard: (record: R, visible: K[]) => ReactNode;
   /** One property value of a row (list and table cells). */
@@ -139,8 +140,8 @@ function ListRows<R, K extends string, T extends ViewLayout>({
           tabIndex={0}
           draggable={draggableRows}
           onDragStart={draggableRows ? (e) => startRowDrag(e, getId(record)) : undefined}
-          onClick={() => onOpen(record)}
-          onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
+          onClick={() => onOpen?.(record)}
+          onKeyDown={(e) => e.key === 'Enter' && onOpen?.(record)}
           className="flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/40 focus:outline-none focus-visible:bg-muted/40"
         >
           {renderLeading?.(record)}
@@ -295,12 +296,15 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           {records.map((record) => (
             <tr
               key={getId(record)}
-              tabIndex={0}
+              tabIndex={onOpen ? 0 : undefined}
               draggable={draggableRows}
               onDragStart={draggableRows ? (e) => startRowDrag(e, getId(record)) : undefined}
-              onClick={() => onOpen(record)}
-              onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
-              className="cursor-pointer border-b border-border/30 transition-colors last:border-0 hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
+              onClick={() => onOpen?.(record)}
+              onKeyDown={(e) => e.key === 'Enter' && onOpen?.(record)}
+              className={cn(
+                'border-b border-border/30 last:border-0',
+                onOpen && 'cursor-pointer transition-colors hover:bg-muted/40 focus:bg-muted/40 focus:outline-none',
+              )}
             >
               <td className={cn('database-view-title px-3 py-2', titleWidth && 'max-w-0')}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
@@ -429,7 +433,7 @@ export function DatabaseBody<R, K extends string, T extends ViewLayout>(props: D
         getId={getId}
         getDate={calendar.getDate}
         dateLabel={calendar.dateLabel}
-        onOpen={onOpen}
+        onOpen={(record) => onOpen?.(record)}
         draggable={draggableRows || !!calendar.onMoveToDate}
         onMoveToDate={calendar.onMoveToDate}
         renderItem={(record) => (

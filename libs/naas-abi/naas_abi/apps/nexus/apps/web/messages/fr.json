@@ -4353,7 +4353,9 @@
       "loading": "Chargement des instances…",
       "indexing": "Ces graphes sont encore en cours d’indexation : leurs instances s’affichent une fois leurs comptes calculés.",
       "empty": "Aucune instance dans ces graphes.",
-      "showMore": "Afficher plus d’instances ({count, number} affichées)"
+      "showMore": "Afficher plus d’instances ({count, number} affichées)",
+      "noMatch": "Aucune instance ne correspond à cette recherche.",
+      "loadedOnly": "Les filtres, le tri et les groupes portent sur les {count, number} instances chargées. La recherche porte sur toutes."
     },
     "graphsKnowledge": {
       "loadingUniverse": "Chargement de l’univers de connaissances…",

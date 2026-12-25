@@ -4353,7 +4353,9 @@
       "loading": "Loading instances…",
       "indexing": "These graphs are still being indexed: their instances list once their counts are computed.",
       "empty": "No instances in these graphs.",
-      "showMore": "Show more instances ({count, number} shown)"
+      "showMore": "Show more instances ({count, number} shown)",
+      "noMatch": "No instance matches this search.",
+      "loadedOnly": "Filters, sort and groups apply to the {count, number} instances loaded. Search looks through all of them."
     },
     "graphsKnowledge": {
       "loadingUniverse": "Loading the knowledge universe…",

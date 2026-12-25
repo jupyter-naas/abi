@@ -148,7 +148,7 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     const instances = reads.filter((r) => r.endpoint === 'admin/explorer/instances');
     expect(instances.at(-1)?.body.class_uris).toEqual([company]);
     expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
-    expect(mounted.host.querySelector('.knowledge-graph-detail')?.firstElementChild?.querySelector('[data-action="export"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-view-bar] [data-action="export"]')).not.toBeNull();
   });
 
   it('opens Instances on Explore, and Details', async () => {

@@ -29,7 +29,6 @@ import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Loading } from '@/components/ui/spinner';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -49,7 +48,7 @@ import {
   type KnowledgeGraphTarget,
 } from '@/lib/graph-explorer';
 import { GraphIndividualPage } from './graph-individual-page';
-import { exportInstances, GraphsInstancesTable, useGraphsInstances } from './graphs-instances-table';
+import { GraphsInstancesTable, InstancesBar, useGraphsInstances } from './graphs-instances-table';
 import { GraphTabsPage } from './graph-tabs-page';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord, type GraphsPageTab } from './graphs-database';
 import { GraphsKnowledge } from './graphs-knowledge';
@@ -144,7 +143,6 @@ export function KnowledgeGraphList({
   const t = useTranslations('graph.knowledgeGraphPage');
   const tc = useTranslations('common');
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
-  const text = useText();
   const { bucketOf } = useClassBuckets(target.scope === 'workspace' ? target.workspaceId : null, classes);
   // The Instances tab's rows: the sidebar's A-Z preview (read once for both), then 50 more at a time.
   const graphLabels = useMemo(() => Object.fromEntries(records.map((record) => [record.uri, record.label])), [records]);
@@ -152,7 +150,7 @@ export function KnowledgeGraphList({
   // takes; a workspace's index lists its own without naming them.
   const instanceGraphs =
     filters.length > 0 || target.scope === 'workspace' || records.length > MAX_READ_GRAPHS ? filters : records.map((record) => record.uri);
-  const instances = useGraphsInstances(target, instanceGraphs, [], tab === 'instances' && !!overview, bucketOf, graphLabels);
+  const instances = useGraphsInstances(target, instanceGraphs, [], tab === 'instances' && !!overview, bucketOf, graphLabels, records.length > 1);
   const pageTabs: GraphsPageTab[] = onTab
     ? [
         {
@@ -187,14 +185,11 @@ export function KnowledgeGraphList({
           onLeave: () => onTab(null),
           content: (
             <GraphsInstancesTable
-              listing={instances}
-              showGraph={records.length > 1}
+              instances={instances}
               onOpen={onOpenInstance ? (row) => onOpenInstance(row.uri, row.graphUri) : undefined}
             />
           ),
-          actions: (
-            <UsersExportMenu onExport={(format) => exportInstances(instances.rows, format, text)} disabled={!instances.rows.length} iconOnly />
-          ),
+          bar: (tabs) => <InstancesBar instances={instances} tabs={tabs} />,
         },
       ]
     : [];
@@ -579,11 +574,10 @@ export function ClassInstances({
 }) {
   const t = useTranslations('graph.knowledgeGraphPage.instances');
   const tc = useTranslations('common');
-  const text = useText();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
   const { bucketOf } = useClassBuckets(workspaceId, allClasses);
   const labels = useMemo(() => Object.fromEntries(catalog.map((g) => [g.uri, g.label])), [catalog]);
-  const instances = useGraphsInstances(target, graphs, classes, true, bucketOf, labels);
+  const instances = useGraphsInstances(target, graphs, classes, true, bucketOf, labels, graphs.length !== 1 && catalog.length > 1);
   const only = classes.length === 1 ? classes[0] : null;
   const known = only ? allClasses.find((c) => c.uri === only) : undefined;
   return (
@@ -604,14 +598,10 @@ export function ClassInstances({
       }
       badge={known ? tc('instanceCount', { count: known.count }) : undefined}
       onBack={onBack}
-      actions={
-        <>
-          {actions}
-          <UsersExportMenu onExport={(format) => exportInstances(instances.rows, format, text)} disabled={!instances.rows.length} iconOnly />
-        </>
-      }
+      actions={actions}
     >
-      <GraphsInstancesTable listing={instances} showGraph={graphs.length !== 1 && catalog.length > 1} onOpen={onOpen ? (row) => onOpen(row.uri, row.graphUri) : undefined} />
+      <InstancesBar instances={instances} />
+      <GraphsInstancesTable instances={instances} onOpen={onOpen ? (row) => onOpen(row.uri, row.graphUri) : undefined} />
     </GraphDetail>
   );
 }
