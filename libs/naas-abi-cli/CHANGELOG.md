@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v6.5.0 (2026-12-25)
+
+### Features
+
+- **nexus**: A manifest says how its app opens, and /login.html is for portals alone
+  ([#2297](https://github.com/jupyter-naas/abi/pull/2297),
+  [`493ab49`](https://github.com/jupyter-naas/abi/commit/493ab49b333559232fa84eb593d295bbabbb86fb))
+
+
 ## v6.4.0 (2026-12-25)
 
 ### Bug Fixes
