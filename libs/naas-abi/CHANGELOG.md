@@ -121,6 +121,25 @@
 
 <!-- version list -->
 
+## v8.32.1 (2026-12-25)
+
+### Bug Fixes
+
+- **nexus**: A moved workspace keeps the created ontologies it reads
+  ([#2295](https://github.com/jupyter-naas/abi/pull/2295),
+  [`4231bda`](https://github.com/jupyter-naas/abi/commit/4231bda9ced590a1311033292a782d9acf889a7c))
+
+- **nexus**: Open a created ontology in its organization's access when it is given
+  ([#2295](https://github.com/jupyter-naas/abi/pull/2295),
+  [`320e695`](https://github.com/jupyter-naas/abi/commit/320e69574f71c85b551afdf287b3b6eae7134820))
+
+### Refactoring
+
+- **nexus**: Open created ontologies in the organization access directly
+  ([#2295](https://github.com/jupyter-naas/abi/pull/2295),
+  [`04a4dec`](https://github.com/jupyter-naas/abi/commit/04a4deca3f133c97ee471576075b821f3f0e8aef))
+
+
 ## v8.32.0 (2026-12-24)
 
 ### Bug Fixes
