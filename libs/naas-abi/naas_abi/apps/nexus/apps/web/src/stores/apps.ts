@@ -18,6 +18,7 @@ export interface AppItem {
   name: string;
   description: string;
   url?: string | null;
+  open_in?: 'embed' | 'new_tab';
   avatar_url?: string | null;
   icon_emoji?: string | null;
   demo_login?: string | null;
@@ -30,6 +31,7 @@ export interface AppItem {
   maintainer?: string | null;
   agent?: string | null;
   installed: boolean;
+  portal_sign_in?: boolean;
   enabled?: boolean;
 }
 
