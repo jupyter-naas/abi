@@ -7,7 +7,7 @@ export interface PersistedAuthSnapshot {
   isAuthenticated?: boolean;
 }
 
-/** Set the lightweight auth flag cookie used by proxy. */
+/** Set the lightweight auth flag cookie used by the proxy. */
 export function setAuthFlagCookie(): void {
   if (typeof document === 'undefined') return;
   document.cookie = 'nexus-auth-flag=true; path=/; max-age=2592000; SameSite=Lax';

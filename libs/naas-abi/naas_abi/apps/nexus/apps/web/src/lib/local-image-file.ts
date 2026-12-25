@@ -22,7 +22,7 @@ const MIME: Record<string, string> = {
  */
 export function findRepoRoot(start = process.cwd()): string | null {
   const candidates: string[] = [];
-  let dir = path.resolve(start);
+  let dir = path.resolve(/*turbopackIgnore: true*/ start);
   for (let i = 0; i < 16; i++) {
     const hasGit = existsSync(path.join(dir, '.git'));
     const hasSrcHandbook = existsSync(path.join(dir, 'src')) && existsSync(path.join(dir, 'AGENTS.md'));
@@ -66,7 +66,7 @@ export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): s
     return null;
   }
 
-  const resolved = path.resolve(candidate);
+  const resolved = path.resolve(/*turbopackIgnore: true*/ candidate);
   if (!underRoot(resolved, repoRoot)) return null;
   if (!IMAGE_EXT.has(path.extname(resolved).toLowerCase())) return null;
   if (!existsSync(/*turbopackIgnore: true*/ resolved)) return null;
