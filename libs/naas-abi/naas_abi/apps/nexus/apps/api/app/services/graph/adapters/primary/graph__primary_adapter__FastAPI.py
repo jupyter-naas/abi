@@ -201,14 +201,14 @@ class PathsOptions(BaseModel):
 
     source_uri: str = Field(min_length=1, max_length=2048)
     target_uri: str = Field(min_length=1, max_length=2048)
-    max_depth: int = Field(default=3, ge=1, le=MAX_DEPTH)
-    max_paths: int = Field(default=10, ge=1, le=MAX_PATHS)
+    max_depth: int = Field(default=PathSearch.max_depth, ge=1, le=MAX_DEPTH)
+    max_paths: int = Field(default=PathSearch.max_paths, ge=1, le=MAX_PATHS)
     direction: Literal["any", "out", "in"] = "any"
     predicates: list[str] = Field(default_factory=list, max_length=100)
     excluded_predicates: list[str] = Field(default_factory=list, max_length=100)
     # An individual with more links is not crossed; 0 crosses them all.
-    hub_limit: int = Field(default=200, ge=0, le=MAX_HUB_LIMIT)
-    neighbor_cap: int = Field(default=200, ge=1, le=MAX_NEIGHBOR_CAP)
+    hub_limit: int = Field(default=PathSearch.hub_limit, ge=0, le=MAX_HUB_LIMIT)
+    neighbor_cap: int = Field(default=PathSearch.neighbor_cap, ge=1, le=MAX_NEIGHBOR_CAP)
     timeout_seconds: int = Field(default=10, ge=1, le=MAX_TIMEOUT_SECONDS)
 
     def search(self) -> PathSearch:
@@ -369,16 +369,9 @@ async def explorer_paths(
 ) -> dict[str, Any]:
     """The paths between two individuals, by a bounded search: chains of asserted triples."""
     graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
-    try:
-        return await graph_service.explorer_paths(
-            request.workspace_id, request.graph_uris, request.search()
-        )
-    except GraphAccessError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except GraphQuerySpecError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except GraphServiceUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return await _explorer_read(
+        graph_service.explorer_paths(request.workspace_id, request.graph_uris, request.search())
+    )
 
 
 async def _workspace_names(workspace_ids: set[str]) -> dict[str, str]:
@@ -453,7 +446,7 @@ async def _platform_graph_service(graph_service: GraphService) -> GraphService:
     return graph_service.for_scope(scope)
 
 
-async def _platform_read(read: Any) -> Any:
+async def _explorer_read(read: Any) -> Any:
     """Await a platform Explorer read, its refusals mapped as the workspace routes map them."""
     try:
         return await read
@@ -476,7 +469,7 @@ async def platform_explorer_catalog(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(service.explorer_catalog(PLATFORM_SCOPE, request.graph_uris))
+    return await _explorer_read(service.explorer_catalog(PLATFORM_SCOPE, request.graph_uris))
 
 
 @router.post("/admin/explorer/overview")
@@ -490,7 +483,7 @@ async def platform_explorer_overview(
     )
 
     service = await _platform_graph_service(graph_service)
-    result = await _platform_read(service.explorer_overview(PLATFORM_SCOPE, request.graph_uris))
+    result = await _explorer_read(service.explorer_overview(PLATFORM_SCOPE, request.graph_uris))
     return await _with_owner_workspaces(result)
 
 
@@ -509,7 +502,7 @@ async def platform_explorer_recount(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(service.explorer_recount(PLATFORM_SCOPE, request.graph_uri))
+    return await _explorer_read(service.explorer_recount(PLATFORM_SCOPE, request.graph_uri))
 
 
 @router.post("/admin/explorer/instances")
@@ -523,7 +516,7 @@ async def platform_explorer_instances(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(
+    return await _explorer_read(
         service.explorer_instances(
             PLATFORM_SCOPE,
             request.graph_uris,
@@ -547,7 +540,7 @@ async def platform_explorer_network(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(
+    return await _explorer_read(
         service.explorer_network(
             PLATFORM_SCOPE,
             request.graph_uris,
@@ -579,7 +572,7 @@ async def platform_explorer_neighbors(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(
+    return await _explorer_read(
         service.explorer_neighbors(
             PLATFORM_SCOPE,
             request.graph_uris,
@@ -607,7 +600,7 @@ async def platform_explorer_paths(
     )
 
     service = await _platform_graph_service(graph_service)
-    return await _platform_read(
+    return await _explorer_read(
         service.explorer_paths(PLATFORM_SCOPE, request.graph_uris, request.search())
     )
 

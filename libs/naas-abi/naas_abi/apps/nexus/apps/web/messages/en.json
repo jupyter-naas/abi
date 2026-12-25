@@ -4215,8 +4215,6 @@
       "canvasLabel": "The paths as a graph",
       "graph": "Paths graph",
       "list": "Paths found",
-      "selectedInstance": "Selected instance",
-      "openPage": "Open its page",
       "backToPaths": "Back to the paths",
       "showAlone": "Draw this path alone",
       "showAll": "Draw every path",

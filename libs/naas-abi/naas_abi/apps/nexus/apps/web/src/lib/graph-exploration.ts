@@ -464,6 +464,9 @@ export function forceLayout(
 /** A radial ring's height to its width. */
 const RING_FLATTEN = 0.5;
 
+/** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
+export const CARD_BOX = { width: 200, height: 66 };
+
 /** Moves apart, a little at a time, the cards (`box`, their size plus a margin) that overlap. */
 export function separateBoxes(positions: Record<string, Point>, box: { width: number; height: number }, rounds = 60): Record<string, Point> {
   const ids = Object.keys(positions);

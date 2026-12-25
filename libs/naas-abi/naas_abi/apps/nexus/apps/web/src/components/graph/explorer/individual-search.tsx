@@ -3,11 +3,8 @@
 /** Find an individual of the graph by its label or IRI (the server's search, 10 at a time). */
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import type { ExplorerRead } from '@/lib/graph-explorer';
 import type { ReadIndividual } from '@/lib/graph-exploration';
-
-/** One Explorer read of the graph on screen. */
-export type ReadExplorer = <T>(kind: ExplorerRead, body: Record<string, unknown>, signal: AbortSignal) => Promise<T>;
+import type { ReadExplorer } from './use-explorer-read';
 
 /** The individuals matching `text`; null until two characters are typed. */
 export function useIndividualHits(read: ReadExplorer, text: string): { hits: ReadIndividual[] | null; busy: boolean } {

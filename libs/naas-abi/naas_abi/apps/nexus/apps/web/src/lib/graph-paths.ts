@@ -2,7 +2,7 @@
  * Network › Paths (#2027): what the screen asks of the server's bounded path search, and how
  * it draws the answer. A path is a chain of asserted triples, never a cause.
  */
-import { separateBoxes, type Point, type ReadIndividual, type ReadRelation } from './graph-exploration';
+import { CARD_BOX, separateBoxes, type Point, type ReadIndividual, type ReadRelation } from './graph-exploration';
 
 export type PathDirection = 'any' | 'out' | 'in';
 export const PATH_DIRECTIONS: PathDirection[] = ['any', 'out', 'in'];
@@ -93,7 +93,6 @@ export function pathEdges(paths: FoundPath[]): PathEdge[] {
 /** Room between two cards along a path (their relation is named there), and between two paths. */
 const ACROSS = { hop: 300, row: 96 };
 const DOWN = { hop: 120, row: 210 };
-const CARD = { width: 200, height: 66 };
 
 /**
  * The source at one end, the target at the other, each path along its own row: from top to
@@ -110,11 +109,11 @@ export function pathLayout(paths: FoundPath[]): Record<string, Point> {
     }),
   );
   const place = (room: { hop: number; row: number }, at: (along: number, row: number) => Point) =>
-    separateBoxes(Object.fromEntries([...seen].map(([id, { along, row, count }]) => [id, at((along / count) * longest * room.hop, (row / count) * room.row)])), CARD);
+    separateBoxes(Object.fromEntries([...seen].map(([id, { along, row, count }]) => [id, at((along / count) * longest * room.hop, (row / count) * room.row)])), CARD_BOX);
   const extent = (positions: Record<string, Point>) => {
     const points = Object.values(positions);
     const span = (values: number[]) => Math.max(...values) - Math.min(...values);
-    return Math.max(span(points.map((point) => point.x)) + CARD.width, span(points.map((point) => point.y)) + CARD.height);
+    return Math.max(span(points.map((point) => point.x)) + CARD_BOX.width, span(points.map((point) => point.y)) + CARD_BOX.height);
   };
   const down = place(DOWN, (along, row) => ({ x: row, y: along }));
   const across = place(ACROSS, (along, row) => ({ x: along, y: row }));

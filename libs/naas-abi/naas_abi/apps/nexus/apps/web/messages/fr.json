@@ -4215,8 +4215,6 @@
       "canvasLabel": "Les chemins en graphe",
       "graph": "Graphe des chemins",
       "list": "Chemins trouvés",
-      "selectedInstance": "Instance sélectionnée",
-      "openPage": "Ouvrir sa page",
       "backToPaths": "Revenir aux chemins",
       "showAlone": "Afficher ce chemin seul",
       "showAll": "Afficher tous les chemins",

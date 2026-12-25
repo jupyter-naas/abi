@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import itertools
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -77,9 +77,9 @@ class Triple(NamedTuple):
 
 @dataclass
 class _Side:
-    """What one end reached: ``frontier`` is what its next hop reads."""
+    """What one end reached: ``frontier`` is what its next hop reads, ``ways`` how."""
 
-    forward: bool
+    ways: tuple[str, ...]
     frontier: set[str]
     seen: set[str] = field(default_factory=set)
 
@@ -162,7 +162,7 @@ class _Finder:
         """How many links each individual has, counted no further than ``enough``."""
         enough = max(self.search.hub_limit, self.search.neighbor_cap) + 1
         for batch in self._batches(set(nodes) - self.degrees.keys()):
-            while batch:
+            while batch and not self._stopped():
                 limit = enough * len(batch)
                 counted = {
                     str(row["node"]): int(row["n"])
@@ -219,9 +219,6 @@ class _Finder:
 
     def _expand(self, side: _Side) -> None:
         """One hop further on this side: the links of its frontier, hubs left out."""
-        wanted = {"any": ("out", "in"), "out": ("out",), "in": ("in",)}[self.search.direction]
-        if not side.forward and self.search.direction != "any":
-            wanted = ("in",) if wanted == ("out",) else ("out",)
         cap = self.search.neighbor_cap
         side.seen |= side.frontier
         reached: set[str] = set()
@@ -235,7 +232,9 @@ class _Finder:
                 if self._stopped():
                     break
                 limit = cap * len(nodes)
-                found = rows(self.store, self._links_of(nodes, wanted, limit + 1, self._narrow()))
+                found = rows(
+                    self.store, self._links_of(nodes, side.ways, limit + 1, self._narrow())
+                )
                 if len(found) > limit:
                     self.limits.add("neighbors")
                 for row in found[:limit]:
@@ -306,6 +305,8 @@ class _Finder:
                 for node, hops in from_source.items()
                 if node not in self.ends and hops + to_target.get(node, length) <= length
             )
+        # Each individual's next ones that still lead to the target, sorted once.
+        leads: dict[str, list[str]] = {}
         found: list[tuple[str, ...]] = []
         budget = WALK_BUDGET
         pending = [(source,)]
@@ -316,23 +317,34 @@ class _Finder:
                 break
             path = pending.pop()
             left = length - len(path) + 1
-            for node in sorted(self.after.get(path[-1], ()), reverse=True):
+            last = path[-1]
+            if last not in leads:
+                leads[last] = sorted(
+                    (
+                        node
+                        for node in self.after.get(last, ())
+                        if node == target or (node in to_target and self._crossable(node))
+                    ),
+                    reverse=True,
+                )
+            for node in leads[last]:
                 if node == target:
                     if left == 1:
                         found.append((*path, node))
-                elif (
-                    to_target.get(node, length) < left
-                    and node not in path
-                    and self._crossable(node)
-                ):
+                elif to_target[node] < left and node not in path:
                     pending.append((*path, node))
-        return found[:wanted]
+        return found
 
     def run(self) -> list[tuple[str, ...]]:
         """The paths, shortest first, one more than asked for when there are more."""
         self._direct()
-        one = _Side(True, {self.search.source})
-        two = _Side(False, {self.search.target})
+        ways = {
+            "any": (("out", "in"), ("out", "in")),
+            "out": (("out",), ("in",)),
+            "in": (("in",), ("out",)),
+        }[self.search.direction]
+        one = _Side(ways[0], {self.search.source})
+        two = _Side(ways[1], {self.search.target})
         found: list[tuple[str, ...]] = []
         for depth in range(1, self.search.max_depth + 1):
             # An end with nothing further to read: every path from it was read.
@@ -417,11 +429,10 @@ def find_paths(
         schema_uri,
     )
 
-    def described(nodes: Collection[str]) -> list[dict[str, str]]:
-        # A hub was reached by a link, a path's individual lies on one: each has its graph.
-        keys = [(finder.graph_of[node], node) for node in nodes]
-        return list(describe_resources(store, keys).values())
-
+    # A hub was reached by a link, a path's individual lies on one: each has its graph.
+    on_paths = sorted({node for path in paths for node in path})
+    met = [(finder.graph_of[node], node) for node in (*on_paths, *hubs[:HUBS_NAMED])]
+    described = list(describe_resources(store, met).values())
     result["paths"] = [
         {
             "nodes": list(path),
@@ -441,8 +452,8 @@ def find_paths(
         }
         for path, path_hops in zip(paths, hops, strict=True)
     ]
-    result["individuals"] = described(sorted({node for path in paths for node in path}))
-    result["hubs"] = described(hubs[:HUBS_NAMED])
+    result["individuals"] = described[: len(on_paths)]
+    result["hubs"] = described[len(on_paths) :]
     result["hub_count"] = len(hubs)
     result["limits"] = sorted(finder.limits)
     return result

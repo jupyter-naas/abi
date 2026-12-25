@@ -14,12 +14,12 @@ import { ArrowUpRight, ChevronRight, Crosshair, EyeOff, Maximize2, PanelRight, P
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { readGraph } from '@/hooks/use-graph-request';
 import { useFormatter, useTranslations } from 'next-intl';
 import { msg, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { explorerRequest, type ExplorerRead, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import {
+  CARD_BOX,
   EXPLORE_BUDGET,
   EXPLORE_LAYOUTS,
   addToExploration,
@@ -47,7 +47,9 @@ import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
 import { ViewBarSearch } from '@/components/database-view/view-bar-search';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
-import { IndividualHits, useIndividualHits, type ReadExplorer } from './individual-search';
+import { IndividualHits, useIndividualHits } from './individual-search';
+import { SelectedInstanceHead } from './selected-instance-head';
+import { useExplorerRead, type ReadExplorer } from './use-explorer-read';
 
 const OntologyFileNetworkFlow = dynamic(
   () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
@@ -59,8 +61,6 @@ function NetworkLoading() {
   return <Loading label={t('loadingNetwork')} />;
 }
 
-/** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
-const EXPLORE_CARD_BOX = { width: 200, height: 66 };
 /** Classes listed in the filters before "Show all". */
 const CLASSES_SHOWN = 12;
 
@@ -141,13 +141,7 @@ export function GraphExploreMode({
   const [fitKey, setFitKey] = useState(0);
   const root = useRef<HTMLDivElement | null>(null);
 
-  const read = useCallback(
-    async <T,>(kind: ExplorerRead, body: Record<string, unknown>, signal: AbortSignal) => {
-      const request = explorerRequest(target, kind, { graph_uris: [graphUri], ...body });
-      return readGraph<T>(request.endpoint, JSON.stringify(request.body), signal);
-    },
-    [target, graphUri],
-  );
+  const read = useExplorerRead(target, graphUri);
 
   // Seed the canvas when the page asks for another seed, or when it is empty.
   const seeded = state.seed === seed && Object.keys(state.nodes).length > 0;
@@ -291,7 +285,7 @@ export function GraphExploreMode({
   const positions = useMemo(() => {
     if (state.layout === 'radial') return radialLayout(ids, links, centre);
     // Linked cards pull close, then any that overlap are moved apart.
-    if (state.layout === 'force') return separateBoxes(forceLayout(ids, links, { spacing: 120 }), EXPLORE_CARD_BOX);
+    if (state.layout === 'force') return separateBoxes(forceLayout(ids, links, { spacing: 120 }), CARD_BOX);
     return {};
     // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
   }, [state.layout, ids.join('|'), links.map((link) => link.id).join('|'), state.layout === 'radial' ? centre : null]);
@@ -635,18 +629,12 @@ export function GraphExploreMode({
 
       {selected && right ? (
         <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
-          <div className="graph-workspace-panel-head">
-            <strong dir="auto" className="truncate own-direction" title={selected.label}>{selected.label}</strong>
-            {onOpenIndividual ? (
-              <button type="button" className="graph-icon-button" aria-label={t('openPageOf', { name: selected.label })} title={t('openPage')} onClick={() => onOpenIndividual(selected.id)}>
-                <ArrowUpRight size={14} aria-hidden />
-              </button>
-            ) : null}
-            <span className="flex-1" />
-            <button type="button" className="graph-icon-button" aria-label={t('closeInspector')} onClick={() => setRight(false)}>
-              <X size={14} aria-hidden />
-            </button>
-          </div>
+          <SelectedInstanceHead
+            label={selected.label}
+            onOpen={onOpenIndividual ? () => onOpenIndividual(selected.id) : undefined}
+            closeLabel={t('closeInspector')}
+            onClose={() => setRight(false)}
+          />
           <p className="graph-workspace-meta">
             <span className="graph-check-swatch" style={{ background: bucketOf(selected.classUri).color }} />
             {selected.classLabel || t('noClass')} · {bfoBucketName(bucketOf(selected.classUri), text)}

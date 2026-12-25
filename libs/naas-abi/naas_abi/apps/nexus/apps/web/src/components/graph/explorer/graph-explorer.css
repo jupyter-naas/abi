@@ -543,7 +543,7 @@
 .graph-paths-end-label { font-weight: 600; }
 .graph-paths-end .graph-workspace-hits { position: static; width: auto; max-height: 220px; box-shadow: none; }
 .graph-paths-picked { display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding-inline-start: 8px; border: 1px solid var(--border-hex); font-weight: 600; }
-.graph-paths-empty { display: flex; align-items: center; justify-content: center; padding: 24px; font-size: 13px; text-align: center; color: var(--muted-foreground-hex); }
+.graph-paths-empty { text-align: center; }
 .graph-paths-list { display: flex; flex-direction: column; margin: 0 -12px; }
 .graph-paths-row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; text-align: start; border-top: 1px solid var(--border-hex); }
 .graph-paths-row:hover { background: var(--muted-bg-hex); }

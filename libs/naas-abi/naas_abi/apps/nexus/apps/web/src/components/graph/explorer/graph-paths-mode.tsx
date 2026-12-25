@@ -7,15 +7,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useTranslations } from 'next-intl';
-import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
+import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
-import { readGraph } from '@/hooks/use-graph-request';
 import { failureText, msg, useText, type Text } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { explorerRequest, type ExplorerRead, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { toggleIn, type ExplorationState, type ReadIndividual } from '@/lib/graph-exploration';
 import {
   HUB_LIMIT,
@@ -35,7 +35,9 @@ import { InstanceInspector } from '../instance-inspector';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasNode } from './graph-flow-canvas';
 import type { NetworkBarSlots } from './graph-network-bar';
-import { IndividualHits, useIndividualHits, type ReadExplorer } from './individual-search';
+import { IndividualHits, useIndividualHits } from './individual-search';
+import { SelectedInstanceHead } from './selected-instance-head';
+import { useExplorerRead, type ReadExplorer } from './use-explorer-read';
 
 export function GraphPathsMode({
   bar,
@@ -60,7 +62,7 @@ export function GraphPathsMode({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.pathsMode');
-  const tc = useTranslations('common');
+  const te = useTranslations('graph.exploreMode');
   const text = useText();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
   // The individual selected in Explore is the first end offered.
@@ -78,13 +80,7 @@ export function GraphPathsMode({
   const [shown, setShown] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
 
-  const read = useCallback<ReadExplorer>(
-    <T,>(kind: ExplorerRead, body: Record<string, unknown>, signal: AbortSignal) => {
-      const request = explorerRequest(target, kind, { graph_uris: [graphUri], ...body });
-      return readGraph<T>(request.endpoint, JSON.stringify(request.body), signal);
-    },
-    [target, graphUri],
-  );
+  const read = useExplorerRead(target, graphUri);
 
   const running = useRef<AbortController | null>(null);
   const search = useCallback(
@@ -98,8 +94,7 @@ export function GraphPathsMode({
       setShown(null);
       setSelected(null);
       try {
-        const request = explorerRequest(target, 'paths', { graph_uris: [graphUri], ...pathsBody(wanted) });
-        const found = await readGraph<PathsAnswer>(request.endpoint, JSON.stringify(request.body), controller.signal, force);
+        const found = await read<PathsAnswer>('paths', pathsBody(wanted), controller.signal, force);
         if (!controller.signal.aborted) setAnswer(found);
       } catch (reason) {
         if (!controller.signal.aborted) setError(failureText(reason, msg('graph.pathsMode.failed')));
@@ -107,7 +102,7 @@ export function GraphPathsMode({
         if (!controller.signal.aborted) setLoading(false);
       }
     },
-    [target, graphUri],
+    [read],
   );
   // Back on the tab: the paths of the last search again (from the page's cache when it still holds them).
   useEffect(() => {
@@ -156,8 +151,8 @@ export function GraphPathsMode({
   let canvas;
   if (error) canvas = <Notice tone="error">{text(error)}</Notice>;
   else if (loading) canvas = <Loading label={t('searching')} />;
-  else if (!answer) canvas = <p className="graph-paths-empty">{t('start')}</p>;
-  else if (!answer.paths.length) canvas = <p className="graph-paths-empty">{incomplete ? t('noneWithinLimits') : t('none', { depth: asked?.depth ?? draft.depth })}</p>;
+  else if (!answer) canvas = <p className="ontology-dashboard-state graph-paths-empty">{t('start')}</p>;
+  else if (!answer.paths.length) canvas = <p className="ontology-dashboard-state graph-paths-empty">{incomplete ? t('noneWithinLimits') : t('none', { depth: asked?.depth ?? draft.depth })}</p>;
   else
     canvas = (
       <GraphFlowCanvas
@@ -265,21 +260,16 @@ export function GraphPathsMode({
         </section>
 
         {inspected ? (
-          <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('selectedInstance')}>
-            <div className="graph-workspace-panel-head">
-              <strong dir="auto" className="truncate own-direction" title={inspected.label}>{inspected.label}</strong>
-              {onOpenIndividual ? (
-                <button type="button" className="graph-icon-button" aria-label={t('openPage')} title={t('openPage')} onClick={() => onOpenIndividual(inspected.uri)}>
-                  <ArrowUpRight size={14} aria-hidden />
-                </button>
-              ) : null}
-              <button type="button" className="graph-icon-button" aria-label={t('backToPaths')} title={t('backToPaths')} onClick={() => setSelected(null)}>
-                <X size={14} aria-hidden />
-              </button>
-            </div>
+          <aside className="graph-workspace-panel graph-workspace-right" aria-label={te('selectedInstance')}>
+            <SelectedInstanceHead
+              label={inspected.label || inspected.uri}
+              onOpen={onOpenIndividual ? () => onOpenIndividual(inspected.uri) : undefined}
+              closeLabel={t('backToPaths')}
+              onClose={() => setSelected(null)}
+            />
             <p className="graph-workspace-meta">
               <span className="graph-check-swatch" style={{ background: bucketOf(inspected.class_uri ?? '').color }} />
-              {[inspected.class_label, bfoBucketName(bucketOf(inspected.class_uri ?? ''), text)].filter(Boolean).join(' · ')}
+              {[inspected.class_label || te('noClass'), bfoBucketName(bucketOf(inspected.class_uri ?? ''), text)].join(' · ')}
             </p>
             {workspaceId ? (
               <div className="graph-workspace-inspector">
@@ -375,14 +365,7 @@ function EndPicker({
         </span>
       ) : (
         <>
-          <input
-            type="search"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={te('findInstance')}
-            aria-label={`${label}: ${te('findInstance')}`}
-            className="h-8 w-full border bg-background px-2 text-xs focus:outline-none"
-          />
+          <SearchBox size="sm" value={text} onChange={setText} placeholder={te('findInstance')} label={`${label}: ${te('findInstance')}`} />
           {hits ? (
             <IndividualHits
               hits={hits}
