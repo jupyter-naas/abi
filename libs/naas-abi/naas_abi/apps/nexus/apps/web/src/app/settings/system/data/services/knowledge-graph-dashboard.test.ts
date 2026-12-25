@@ -130,10 +130,10 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     // The platform reads only: the table, Export above it, no individual page to open.
     expect(mounted.host.querySelector('tbody tr')?.textContent).toContain('Acme');
-    // One bar: the graph's views lead, then the database's (Paths and Timeline hidden until #2027, #2028).
+    // One bar: the graph's views lead, then the database's (Timeline hidden until #2028).
     const viewTabs = [...mounted.host.querySelectorAll('[data-testid^="view-tab-"]')].map((tab) => tab.getAttribute('data-testid'));
-    expect(viewTabs).toEqual(expect.arrayContaining(['view-tab-explore', 'view-tab-clusters']));
-    expect(viewTabs).not.toContain('view-tab-paths');
+    expect(viewTabs).toEqual(expect.arrayContaining(['view-tab-explore', 'view-tab-clusters', 'view-tab-paths']));
+    expect(viewTabs).not.toContain('view-tab-timeline');
     expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
     expect(mounted.host.querySelector('.graph-tabs-page .ontology-page-heading [data-action="export"]')).toBeNull();
   });
@@ -155,10 +155,11 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=individuals`;
     mounted = await mount(PlatformKnowledgeGraph, {});
     expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Instances');
-    // The graph's views shown (Paths and Timeline wait for #2027, #2028), then the database's.
+    // The graph's views shown (Timeline waits for #2028), then the database's.
     expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual([
       'Explore',
       'Clusters',
+      'Paths',
       'Table',
       'Gallery',
     ]);

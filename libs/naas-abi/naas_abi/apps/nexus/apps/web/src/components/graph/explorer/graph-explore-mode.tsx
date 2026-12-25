@@ -18,7 +18,7 @@ import { readGraph } from '@/hooks/use-graph-request';
 import { useFormatter, useTranslations } from 'next-intl';
 import { msg, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { explorerRequest, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { explorerRequest, type ExplorerRead, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import {
   EXPLORE_BUDGET,
   EXPLORE_LAYOUTS,
@@ -47,6 +47,7 @@ import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
 import { ViewBarSearch } from '@/components/database-view/view-bar-search';
 import { NETWORK_SEARCH_INPUT, type NetworkBarSlots } from './graph-network-bar';
+import { IndividualHits, useIndividualHits, type ReadExplorer } from './individual-search';
 
 const OntologyFileNetworkFlow = dynamic(
   () => import('@/components/ontology/ontology-file-network-flow').then((mod) => mod.OntologyFileNetworkFlow),
@@ -141,7 +142,7 @@ export function GraphExploreMode({
   const root = useRef<HTMLDivElement | null>(null);
 
   const read = useCallback(
-    async <T,>(kind: 'network' | 'neighbors' | 'instances', body: Record<string, unknown>, signal: AbortSignal) => {
+    async <T,>(kind: ExplorerRead, body: Record<string, unknown>, signal: AbortSignal) => {
       const request = explorerRequest(target, kind, { graph_uris: [graphUri], ...body });
       return readGraph<T>(request.endpoint, JSON.stringify(request.body), signal);
     },
@@ -731,42 +732,11 @@ export function GraphExploreMode({
   );
 }
 
-/** Find an individual of the graph by its label or IRI (the server's search, 10 at a time). */
-function IndividualSearch({
-  read,
-  onPick,
-}: {
-  read: <T>(kind: 'network' | 'neighbors' | 'instances', body: Record<string, unknown>, signal: AbortSignal) => Promise<T>;
-  onPick: (item: ReadIndividual) => void;
-}) {
+/** The bar's search: picks an individual to draw. */
+function IndividualSearch({ read, onPick }: { read: ReadExplorer; onPick: (item: ReadIndividual) => void }) {
   const t = useTranslations('graph.exploreMode');
-  const tCommon = useTranslations('common');
   const [text, setText] = useState('');
-  const [hits, setHits] = useState<ReadIndividual[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const needle = text.trim();
-    if (needle.length < 2) {
-      setHits(null);
-      return;
-    }
-    const controller = new AbortController();
-    const id = window.setTimeout(() => {
-      setBusy(true);
-      read<{ items: ReadIndividual[] }>('instances', { class_uris: [], search: needle, offset: 0, limit: 10 }, controller.signal)
-        .then((page) => setHits(page.items))
-        .catch(() => {
-          if (!controller.signal.aborted) setHits([]);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setBusy(false);
-        });
-    }, 300);
-    return () => {
-      controller.abort();
-      window.clearTimeout(id);
-    };
-  }, [text, read]);
+  const { hits, busy } = useIndividualHits(read, text);
   return (
     <ViewBarSearch
       value={text}
@@ -777,27 +747,14 @@ function IndividualSearch({
       className="graph-workspace-search"
     >
       {hits ? (
-        <ul className="graph-workspace-hits" role="listbox" aria-label={t('instancesFound')}>
-          {busy && !hits.length ? <li className="graph-browser-muted">{tCommon('searching')}</li> : null}
-          {!busy && !hits.length ? <li className="graph-browser-muted">{t('noMatch')}</li> : null}
-          {hits.map((item) => (
-            <li key={item.uri}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={false}
-                onClick={() => {
-                  onPick(item);
-                  setText('');
-                  setHits(null);
-                }}
-              >
-                <strong>{item.label || item.uri}</strong>
-                <span>{item.class_label}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <IndividualHits
+          hits={hits}
+          busy={busy}
+          onPick={(item) => {
+            onPick(item);
+            setText('');
+          }}
+        />
       ) : null}
     </ViewBarSearch>
   );

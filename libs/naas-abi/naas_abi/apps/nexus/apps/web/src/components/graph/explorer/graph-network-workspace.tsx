@@ -13,9 +13,10 @@ import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from 
 import { SHOWN_EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
 import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
+import { GraphPathsMode } from './graph-paths-mode';
 import { NetworkBar, type BarTab, type NetworkBarSlots } from './graph-network-bar';
 
-/** When Paths and Timeline are planned: January 2027. */
+/** When Timeline is planned: January 2027. */
 const PLANNED = new Date(Date.UTC(2027, 0, 15));
 
 export function networkMode(query: string): ExplorationMode {
@@ -98,13 +99,16 @@ export function GraphNetworkWorkspace({
     );
   else if (mode === 'paths')
     body = (
-      <GraphModePending
-        bar={bar()}
-        title={t('paths.title')}
-        issue={2027}
-        planned={planned}
-        shows={[t('paths.shows.chains'), t('paths.shows.details'), t('paths.shows.options')]}
-        needs={[t('paths.needs.search'), t('paths.needs.today')]}
+      <GraphPathsMode
+        bar={bar}
+        target={target}
+        graphUri={graphUri}
+        graphLabel={graphLabel}
+        bucketOf={bucketOf}
+        relationTypes={overview?.relation_types ?? []}
+        state={state}
+        setState={setState}
+        onOpenIndividual={onOpenIndividual}
       />
     );
   else if (mode === 'timeline')

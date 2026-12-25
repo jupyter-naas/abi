@@ -27,16 +27,26 @@ loading the whole graph, and with nothing simulated when the data is not there.
    (`mode`, `seedClass`, `focus`, `within`).
 4. **Clusters are real groups**: BFO categories, then classes, sized by their individuals and linked
    by the summed class links. No community detection runs.
-5. **Paths and Timeline say what they wait for** (#2027: a bounded path search on the server;
-   #2028: an inventory of temporal properties) instead of drawing anything.
+5. **Timeline says what it waits for** (#2028: an inventory of temporal properties) instead of
+   drawing anything.
 6. **No new dependency.** React Flow draws the 2D canvases; three.js (already a dependency) draws the
    3D universe, loaded with its own chunk when the Overview shows it, with a 2D view without WebGL.
    Positions come from deterministic force layouts and are labelled as such.
+7. **Paths are searched on the server, within bounds** (#2027). `POST /explorer/paths` (and its
+   platform twin) grows from both ends, one hop at a time, always on the side that costs less to
+   read, in the graphs the caller may read. The caller sets the depth (3, at most 5), the number
+   of paths (10, at most 50), the direction, the predicates, the links above which an individual
+   is a hub and is not crossed (200, 0 crosses them all), the links followed from one individual
+   (200) and the time (10 s, at most 30); one search reads 50,000 links at most. SPARQL property
+   paths were set aside: they return neither the individuals nor the triples between the ends,
+   and stores do not bound them. What cut a search is in the answer (`limits`, `hubs`) and on the
+   screen: no path found within limits is not said to be no path. A path is a chain of asserted
+   triples, and the screen says that it is not a causal link.
 
 ## Consequences
 
 - Class links and relation types appear for a graph at its next count refresh; until then the
   Overview and Clusters say so.
 - The aggregates cost one extra grouped query per graph refresh; the class pairs are capped.
-- A path search, a timeline and other scopes (connected knowledge, workspace) need server work
+- A timeline and other scopes (connected knowledge, workspace) need server work
   before their modes can open.
