@@ -175,7 +175,7 @@ jobs:
             libs/naas-abi/naas_abi/apps/nexus/slides \
             libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
 
-  # The Nexus web app's vitest suite (`pnpm test`): every *.test.ts under src/
+  # The Nexus web app's lint (`pnpm lint`) and vitest suite (`pnpm test`): every *.test.ts under src/
   # runs on vitest, none on node:test.
   nexus-web-tests:
     runs-on: ubuntu-latest
@@ -192,6 +192,9 @@ jobs:
       - name: Install dependencies
         working-directory: libs/naas-abi/naas_abi/apps/nexus
         run: pnpm install --frozen-lockfile
+      - name: Lint the web app
+        working-directory: libs/naas-abi/naas_abi/apps/nexus/apps/web
+        run: pnpm lint
       - name: Run the web test suite
         working-directory: libs/naas-abi/naas_abi/apps/nexus/apps/web
         run: pnpm test

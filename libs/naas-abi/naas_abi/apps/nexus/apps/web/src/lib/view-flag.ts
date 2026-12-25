@@ -1,11 +1,11 @@
 /**
  * The browser's hint that a view ("View as") is running: a cookie that lives as long as the view
- * and holds nothing of the person. It exists because the stores and the edge middleware must know,
+ * and holds nothing of the person. It exists because the stores and the proxy must know,
  * before the first request is answered, that nothing is to be read or written; the server stays the
  * authority (`GET /api/auth/oidc/session`, `view`), and a browser that disagrees with it reloads once.
  *
  * It holds the viewed workspace (where `/` lands in a view) and the page Start was pressed on (where
- * Stop returns): both the viewer's own choices. No import here: the edge middleware reads it too.
+ * Stop returns): both the viewer's own choices. No import here: the proxy reads it too.
  */
 
 export const VIEW_FLAG_COOKIE = 'nexus-view-as';

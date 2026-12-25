@@ -1,4 +1,3 @@
-const path = require('path');
 const createNextIntlPlugin = require('next-intl/plugin');
 
 // The language of a request and its catalog (#2138): no language in the URL, see src/i18n/README.md.
@@ -27,24 +26,20 @@ const nextConfig = {
     maxInactiveAge: 60 * 60 * 1000,
     pagesBufferLength: 25,
   },
+  // next dev would write an AGENTS.md of its own here, and again each time it is deleted:
+  // this repository's are written by hand (apps/nexus/AGENTS.md).
+  agentRules: false,
   experimental: {
+    agentUpgrade: false,
     optimizePackageImports: ['lucide-react'],
   },
   // pnpm's strict package isolation stops the bundler from resolving this
   // ESM-only package through normal module lookup; point it directly to the
-  // bundle file. Next 16 builds with Turbopack, Next 15 with webpack: both
-  // carry the alias.
+  // bundle file.
   turbopack: {
     resolveAlias: {
       '@embedpdf/snippet': './node_modules/@embedpdf/snippet/dist/embedpdf.js',
     },
-  },
-  webpack(config) {
-    config.resolve.alias['@embedpdf/snippet'] = path.resolve(
-      __dirname,
-      'node_modules/@embedpdf/snippet/dist/embedpdf.js'
-    );
-    return config;
   },
   async redirects() {
     return [
@@ -55,7 +50,7 @@ const nextConfig = {
         permanent: true,
       },
       // Retired pages, kept for bookmarks (the query string is carried over), at both
-      // workspace prefixes: middleware rewrites `/org/:orgSlug/workspace/...` after
+      // workspace prefixes: src/proxy.ts rewrites `/org/:orgSlug/workspace/...` after
       // redirects run, so that prefix needs its own.
       ...RETIRED_WORKSPACE_PAGES.flatMap(([from, to]) =>
         ['/workspace/:workspaceId', '/org/:orgSlug/workspace/:workspaceId'].map((prefix) => ({

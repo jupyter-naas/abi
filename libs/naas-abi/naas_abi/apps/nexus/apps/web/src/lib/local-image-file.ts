@@ -61,7 +61,7 @@ export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): s
   } else if (!trimmed.includes('://') && !path.isAbsolute(trimmed)) {
     const rel = trimmed.replace(/^\/+/, '');
     if (!rel || rel.split(/[\\/]/).includes('..')) return null;
-    candidate = path.join(repoRoot, rel);
+    candidate = path.join(/*turbopackIgnore: true*/ repoRoot, rel);
   } else {
     return null;
   }
@@ -69,7 +69,7 @@ export function resolveLocalImageFile(url: string, repoRoot = findRepoRoot()): s
   const resolved = path.resolve(candidate);
   if (!underRoot(resolved, repoRoot)) return null;
   if (!IMAGE_EXT.has(path.extname(resolved).toLowerCase())) return null;
-  if (!existsSync(resolved)) return null;
+  if (!existsSync(/*turbopackIgnore: true*/ resolved)) return null;
   return resolved;
 }
 
@@ -77,7 +77,7 @@ export function readLocalImage(url: string): { bytes: Buffer; contentType: strin
   const file = resolveLocalImageFile(url);
   if (!file) return null;
   return {
-    bytes: readFileSync(file),
+    bytes: readFileSync(/*turbopackIgnore: true*/ file),
     contentType: MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
   };
 }
