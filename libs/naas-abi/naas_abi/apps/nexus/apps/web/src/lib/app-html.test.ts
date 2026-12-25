@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appBaseEmbedUrl,
   appIframeSandbox,
   applyDevAppUrl,
   isBundledAppHtmlUrl,
@@ -150,9 +151,10 @@ describe('local dev catalog URLs', () => {
 
 describe('the portal SSO request of an opened app', () => {
   const appId = 'acme.portal:site';
+  const portal = { id: appId, portalSignIn: true };
 
   it('names the app and the host actually framed', () => {
-    expect(portalSsoTokenRequest(appId, 'https://Portal.Example.com/login?x=1', 'ws-1')).toEqual({
+    expect(portalSsoTokenRequest(portal, 'https://Portal.Example.com/login?x=1', 'ws-1')).toEqual({
       workspace_id: 'ws-1',
       audience: 'portal.example.com',
       app_id: appId,
@@ -161,19 +163,49 @@ describe('the portal SSO request of an opened app', () => {
       env: 'local',
       overrides: { [appId]: 'http://localhost:9/' },
     });
-    expect(portalSsoTokenRequest(appId, framed, 'ws-1')?.audience).toBe('localhost');
+    expect(portalSsoTokenRequest(portal, framed, 'ws-1')?.audience).toBe('localhost');
   });
 
   it('asks nothing for a bundled or remote app, or a URL that is no web origin', () => {
-    expect(portalSsoTokenRequest('acme.ops:map', '/app-html/acme/ops/map/index.html', 'ws-1')).toBeNull();
+    expect(portalSsoTokenRequest({ id: 'acme.ops:map', portalSignIn: true }, '/app-html/acme/ops/map/index.html', 'ws-1')).toBeNull();
     expect(
-      portalSsoTokenRequest('remote/acme.research:console', '/app-html/remote/acme.research/console/', 'ws-1'),
+      portalSsoTokenRequest({ id: 'remote/acme.research:console', portalSignIn: true }, '/app-html/remote/acme.research/console/', 'ws-1'),
     ).toBeNull();
     expect(
-      portalSsoTokenRequest('remote/acme.research:console', 'https://nexus.example.com/app-html/remote/acme.research/console/', 'ws-1'),
+      portalSsoTokenRequest({ id: 'remote/acme.research:console', portalSignIn: true }, 'https://nexus.example.com/app-html/remote/acme.research/console/', 'ws-1'),
     ).toBeNull();
-    expect(portalSsoTokenRequest(appId, 'mailto:someone@example.com', 'ws-1')).toBeNull();
-    expect(portalSsoTokenRequest(appId, 'not a url', 'ws-1')).toBeNull();
+    expect(portalSsoTokenRequest(portal, 'mailto:someone@example.com', 'ws-1')).toBeNull();
+    expect(portalSsoTokenRequest(portal, 'not a url', 'ws-1')).toBeNull();
+  });
+
+  it('asks nothing for an app without a portal sign-in', () => {
+    const tool = { id: 'acme.tools:tool', portalSignIn: false };
+    expect(portalSsoTokenRequest(tool, 'https://tool.example.com', 'ws-1')).toBeNull();
+  });
+});
+
+describe('where an app opens', () => {
+  const portal = { id: 'acme.portal:site', portalSignIn: true };
+  const tool = { id: 'acme.tools:tool', portalSignIn: false };
+
+  it('opens the login page of a portal with a sign-in, a dev origin included', () => {
+    expect(appBaseEmbedUrl(portal, 'https://portal.example.com')).toBe('https://portal.example.com/login.html');
+    expect(appBaseEmbedUrl(portal, 'http://localhost:9/')).toBe('http://localhost:9/login.html');
+    expect(appBaseEmbedUrl(portal, 'https://portal.example.com/app')).toBe('https://portal.example.com/app');
+  });
+
+  it('opens any other external app at its exact address', () => {
+    for (const url of ['https://tool.example.com', 'https://tool.example.com/', 'https://tool.example.com/?q=1#top']) {
+      expect(appBaseEmbedUrl(tool, url)).toBe(url);
+    }
+  });
+
+  it('keeps a bundled app on this origin, with or without a sign-in', () => {
+    for (const app of [portal, tool]) {
+      expect(appBaseEmbedUrl(app, 'https://nexus.example.com/app-html/acme/ops/map/index.html')).toBe(
+        '/app-html/acme/ops/map/index.html',
+      );
+    }
   });
 });
 

@@ -33,6 +33,9 @@ export {
 // Raw API shapes
 // ---------------------------------------------------------------------------
 
+/** How an app opens: framed in Nexus, or in its own browser tab (a site that refuses the frame). */
+export type AppOpenIn = 'embed' | 'new_tab';
+
 export interface AppInfo {
   module_path: string;
   module_name?: string;
@@ -42,6 +45,7 @@ export interface AppInfo {
   name: string;
   description: string;
   url?: string | null;
+  open_in?: AppOpenIn;
   avatar_url?: string | null;
   icon_emoji?: string | null;
   demo_login?: string | null;
@@ -54,6 +58,7 @@ export interface AppInfo {
   maintainer?: string | null;
   agent?: string | null;
   installed: boolean;
+  portal_sign_in?: boolean;
   enabled: boolean;
 }
 
@@ -81,6 +86,9 @@ export interface AppRecord {
   name: string;
   description: string;
   url: string;
+  openIn: AppOpenIn;
+  /** Its portal signs people in from Nexus (a secret in `pages_sso_secrets`). */
+  portalSignIn: boolean;
   category: string;
   module: string;
   modulePath: string;
@@ -111,6 +119,8 @@ export function toRecord(app: AppInfo): AppRecord {
     name: app.name,
     description: app.description ?? '',
     url: app.url ?? '',
+    openIn: app.open_in === 'new_tab' ? 'new_tab' : 'embed',
+    portalSignIn: app.portal_sign_in === true,
     category: app.category ?? '',
     module: app.module_name || moduleNameFromPath(app.module_path),
     modulePath: app.module_path,
@@ -135,6 +145,8 @@ export function toTenantRecord(app: TenantApp): AppRecord {
     name: app.name,
     description: app.description ?? '',
     url: app.url,
+    openIn: 'embed',
+    portalSignIn: false,
     category: 'external',
     module: '',
     modulePath: '',
