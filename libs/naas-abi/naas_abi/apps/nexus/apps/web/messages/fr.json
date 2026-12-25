@@ -3080,8 +3080,7 @@
       "hideDetails": "Masquer les détails",
       "showDetails": "Afficher les détails",
       "errorTitle": "Impossible d’ouvrir l’application",
-      "blockedTitle": "Intégration bloquée",
-      "blocked": "Ce site a désactivé l’intégration via <code>{header}</code>. Ouvrez-le plutôt dans un nouvel onglet.",
+      "opensInNewTab": "Cette application s’ouvre dans son propre onglet",
       "open": "Ouvrir {name}",
       "preparing": "Préparation d’une session sécurisée…"
     },

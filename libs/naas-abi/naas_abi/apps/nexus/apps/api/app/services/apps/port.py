@@ -4,13 +4,17 @@ no state of its own about an app."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 # ---------------------------------------------------------------------------
 # HTTP schemas (pydantic) — consumed by the FastAPI primary adapter
 # ---------------------------------------------------------------------------
+
+
+# How an app opens: framed in Nexus, or in its own browser tab.
+AppOpenIn = Literal["embed", "new_tab"]
 
 
 class AppPricing(BaseModel):
@@ -32,6 +36,8 @@ class AppInfo(BaseModel):
     name: str
     description: str = ""
     url: str | None = None
+    # "new_tab" is for a site that refuses to be framed: the browser never tells the page.
+    open_in: AppOpenIn = "embed"
     avatar_url: str | None = None  # image URL for the app icon
     icon_emoji: str | None = None  # emoji fallback when no avatar_url is set
 
@@ -53,6 +59,9 @@ class AppInfo(BaseModel):
 
     # Runtime: a loaded module's app, or one a READY remote module serves.
     installed: bool = False
+    # Runtime: the app has a secret in ``pages_sso_secrets``, so its portal signs people
+    # in from Nexus. Only the fact is told, never the secret.
+    portal_sign_in: bool = False
 
 
 class AppsResponse(BaseModel):

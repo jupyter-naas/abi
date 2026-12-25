@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
@@ -9,10 +9,10 @@ import { errorText, msg, useText, UserError, type Text } from '@/i18n/message';
 import { PageHeader } from '@/components/ui/page-header';
 import { appsPath } from './lib/apps-route';
 import {
-  AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
+  AppWindow, ExternalLink, RefreshCw, Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, portalPagesSsoEmbedUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
+import { appBaseEmbedUrl, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { useAppsStore } from '@/stores/apps';
@@ -27,6 +27,7 @@ import type { MenuEntry } from '@/components/ui/menu';
 import { ViewBar } from './components/view-bar';
 import { parseAppsFacets, withAppsFacets } from './lib/apps-facets';
 import { visibleAppCount, visibleAppGroups } from './lib/apps-count';
+import { EmbedBody } from './components/embed-body';
 import { useAppsSchema } from './components/use-apps-schema';
 import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
@@ -71,13 +72,12 @@ function EmbedView({
     env: getEnvironment(),
     overrides: getDevAppUrlOverrides(),
   });
-  const baseEmbedUrl = useMemo(() => {
-    const resolved = resolveAppEmbedUrl(catalogUrl);
-    if (portalSsoTokenRequest(record.id, resolved, workspaceId)) {
-      return portalPagesSsoEmbedUrl(resolved);
-    }
-    return resolved;
-  }, [catalogUrl, record.id, workspaceId]);
+  // Kept across a refresh of the list, which makes new records: an open app is not reloaded.
+  const portalApp = useMemo(
+    () => ({ id: record.id, portalSignIn: record.portalSignIn }),
+    [record.id, record.portalSignIn],
+  );
+  const baseEmbedUrl = useMemo(() => appBaseEmbedUrl(portalApp, catalogUrl), [portalApp, catalogUrl]);
   const [embedUrl, setEmbedUrl] = useState<string | null>(
     isBundledAppHtmlUrl(catalogUrl) ? null : baseEmbedUrl,
   );
@@ -85,8 +85,6 @@ function EmbedView({
   const t = useTranslations('apps.embed');
   const tc = useTranslations('common');
   const tShell = useTranslations('shell.sidebar.apps');
-  const text = useText();
-  const [blocked, setBlocked] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ssoChildMinting = useRef(false);
@@ -108,7 +106,7 @@ function EmbedView({
       if (data?.type !== 'nexus:pages-sso-request') return;
       const now = Date.now();
       if (ssoChildMinting.current || now - ssoChildMintAt.current < 2500) return;
-      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      const ssoRequest = portalSsoTokenRequest(portalApp, baseEmbedUrl, workspaceId);
       if (!ssoRequest) return;
       ssoChildMinting.current = true;
       (async () => {
@@ -138,7 +136,7 @@ function EmbedView({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [baseEmbedUrl, workspaceId, record.id]);
+  }, [baseEmbedUrl, workspaceId, portalApp]);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,7 +144,7 @@ function EmbedView({
 
     if (!isBundledAppHtmlUrl(catalogUrl)) {
       // The proof is for the origin actually framed. OpenApp on this app is enough.
-      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      const ssoRequest = portalSsoTokenRequest(portalApp, baseEmbedUrl, workspaceId);
       if (!ssoRequest) {
         setEmbedUrl(baseEmbedUrl);
         return () => {
@@ -253,30 +251,9 @@ function EmbedView({
     return () => {
       cancelled = true;
     };
-  }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id]);
+  }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id, portalApp]);
 
-  const handleLoad = useCallback(() => {
-    // Same-origin bundled apps are proxied via /app-html/ — never flag them blocked.
-    if (isBundledAppHtmlUrl(catalogUrl)) {
-      setBlocked(false);
-      return;
-    }
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      if (doc && (!doc.body || doc.body.innerHTML === '')) {
-        setBlocked(true);
-        return;
-      }
-    } catch {
-      // SecurityError = cross-origin page loaded successfully.
-    }
-    setBlocked(false);
-  }, [catalogUrl]);
-
-  const handleReload = () => {
-    setBlocked(false);
-    setReloadKey((k) => k + 1);
-  };
+  const handleReload = () => setReloadKey((k) => k + 1);
 
   // Metadata is opt-in: the panel only shows it when the user asks for it here.
   const detailShown = activePanelSection === 'apps' && appDetailOpen;
@@ -380,62 +357,16 @@ function EmbedView({
         }
       />
 
-      {/* Body: full-width iframe. Detail lives in the left section panel. */}
+      {/* Body: full-width iframe, or the "Open" button of a new-tab app. Detail lives in the left section panel. */}
       <div className="relative flex-1 overflow-hidden bg-muted/20">
-        {embedError ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-            <AlertTriangle size={36} className="text-amber-500" />
-            <div>
-              <p className="font-semibold text-foreground">{t('errorTitle')}</p>
-              <p className="mt-1 max-w-xs text-sm text-muted-foreground">{text(embedError)}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleReload}
-              className="flex items-center gap-2 bg-workspace-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-workspace-accent/90"
-            >
-              <RefreshCw size={14} />
-              {tc('retry')}
-            </button>
-          </div>
-        ) : blocked ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-            <AlertTriangle size={36} className="text-amber-500" />
-            <div>
-              <p className="font-semibold text-foreground">{t('blockedTitle')}</p>
-              <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-                {t.rich('blocked', {
-                  header: 'X-Frame-Options',
-                  code: (chunks) => <code className="rounded bg-muted px-1 py-0.5 text-xs">{chunks}</code>,
-                })}
-              </p>
-            </div>
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 bg-workspace-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-workspace-accent/90"
-            >
-              <ExternalLink size={14} />
-              {t('open', { name: record.name })}
-            </a>
-          </div>
-        ) : !embedUrl ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            {t('preparing')}
-          </div>
-        ) : (
-          <iframe
-            key={`${reloadKey}:${embedUrl}`}
-            ref={iframeRef}
-            src={embedUrl}
-            title={record.name}
-            onLoad={handleLoad}
-            className="h-full w-full border-0"
-            sandbox={appIframeSandbox(url)}
-            allow="fullscreen"
-          />
-        )}
+        <EmbedBody
+          record={record}
+          embedUrl={embedUrl}
+          error={embedError}
+          onRetry={handleReload}
+          reloadKey={reloadKey}
+          iframeRef={iframeRef}
+        />
       </div>
     </div>
   );
