@@ -9,6 +9,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -51,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     Offer,
     OrgFiles,
     offer_of,
+    with_offer,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.adapters.secondary.sql import VIEWS
 from naas_abi.apps.nexus.apps.api.app.services.workspace_move.adapters.secondary.iam import (
@@ -152,6 +154,7 @@ class World:
             widen_org(iam, o1, Offer.of(modules=["acme", "shared"], features=["chat", "files"]))
             widen_org(iam, o2, Offer.of(modules=["acme"], features=["chat"]))
         # "<O2> access": a moved workspace goes under it.
+        self.o2 = o2
         self.o2_access = o2.access_policy_id
         self.record = nexus.grouped_workspace(
             O1,
@@ -604,6 +607,55 @@ async def test_a_failure_at_any_step_leaves_everything_as_it_was(world, sessions
     record = await CONTAINER_DEFAULTS.record_of(world.before)
     assert record is not None and record.container == world.before
     assert log.events == []
+
+
+CREATED = "http://ontology.naas.ai/Pricing"
+
+
+def _reads_ontologies(world: World, refs: set[str]) -> None:
+    """org-2 names one module file; ws-1 reads ``refs``. As ``api``, as Nexus gives."""
+    iam = world.iam
+    with as_service_account("api"):
+        widen_org(iam, world.o2, Offer(ontologies=frozenset({"core:bfo.ttl"})))
+        policy = iam.get_policy(world.record.access_policy_id)
+        offer = replace(offer_of(policy.document), ontologies=frozenset(refs))
+        iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document=with_offer(policy.document, offer),
+        )
+
+
+def _ontologies(world: World, policy_id: str) -> frozenset[str]:
+    with as_service_account("api"):
+        return offer_of(world.iam.get_policy(policy_id).document).ontologies
+
+
+async def test_the_created_ontologies_it_reads_follow_it_into_the_new_organization(world, sessions):
+    """A created ontology (an IRI) is opened in org-2's access, as giving one does
+    (#2295); a module file org-2 does not name is trimmed."""
+    await world.rows(sessions)
+    _reads_ontologies(world, {CREATED, "core:iao.ttl"})
+    async with _service(sessions) as (service, _db):
+        plan = await service.plan(WS, O2, "boss")
+    assert OfferItem("ontologies", "core:iao.ttl") in plan.trimmed
+    assert all(item.item != CREATED for item in plan.trimmed)
+    async with _service(sessions) as (service, _db):
+        await service.move(WS, O2, "boss")
+    assert _ontologies(world, world.record.access_policy_id) == {CREATED}
+    assert _ontologies(world, world.o2_access) == {"core:bfo.ttl", CREATED}
+
+
+async def test_a_failed_move_closes_again_what_it_opened_in_the_new_organization(world, sessions):
+    await world.rows(sessions)
+    _reads_ontologies(world, {CREATED})
+    access = WorkspaceMoveAccessIam()
+    _failing(access, "drop_grants", before=False)
+    async with _service(sessions, access=access) as (service, _db):
+        with pytest.raises(WorkspaceMoveRefused):
+            await service.move(WS, O2, "boss")
+    assert _ontologies(world, world.o2_access) == {"core:bfo.ttl"}
+    assert _ontologies(world, world.record.access_policy_id) == {CREATED}
 
 
 async def test_a_workspace_in_no_organization_is_moved_by_the_platform_admin_only(world, sessions):

@@ -667,11 +667,13 @@ async def _offer_moves() -> None:
     carries what the moves above wrote), and, last, what its organization's access denies
     taken out of each workspace's offer (``organization_refusals``, issue #2052), then each
     organization's access still in an older form made an allow-list
-    (``organization_allow_lists``, issue #2137). Not while IAM's moves wait: the next start
-    does it."""
+    (``organization_allow_lists``, issue #2137), and the created ontologies the workspaces
+    offer opened in their organizations' (``created_ontologies_bound``, issue #2295). Not
+    while IAM's moves wait: the next start does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
+        created_ontologies_bound,
         files_offer,
         given_data_offer,
         graphs_offer,
@@ -700,6 +702,7 @@ async def _offer_moves() -> None:
         organization_access,
         organization_refusals,
         organization_allow_lists,
+        created_ontologies_bound,
     ):
         try:
             async with AsyncSessionLocal() as db:
