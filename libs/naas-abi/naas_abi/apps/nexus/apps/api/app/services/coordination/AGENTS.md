@@ -13,7 +13,8 @@ service is how they work together, behind three ports:
   (`services/websocket/broadcast_manager.py`) uses the same broadcast, so a room spans every process.
 - **Slots** (`SlotsPort`): bounded pools of leases (`acquire`, `renew`, `release`, `held`) that hold across processes
   (the folder archive slots, `files.archive.max_concurrent` / `max_per_user`). A lease lapses after its TTL unless
-  renewed, so a dead process gives its slots back.
+  renewed, so a dead process gives its slots back. A pool of one is a lock across processes: each workspace
+  ontology's saves (`ontology.save/<sha256 of its IRI>`, `services/ontology/history.py`).
 - **Job claims** (`JobClaimsPort`): a job one process runs for all, once per period (`claim(name, every_seconds)`).
   `leader.run_claimed` runs it once at start; `leader.periodically` once a period. Unreadable claims run the job
   anyway: the jobs given to it are idempotent.

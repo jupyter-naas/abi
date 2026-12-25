@@ -1,0 +1,209 @@
+/* The ontology's History tab (#2200): versions on the start side, the one picked beside them.
+   Square corners, logical properties (the page mirrors right to left). */
+
+.ontology-history {
+  display: grid;
+  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+  gap: var(--space-4, 16px);
+  align-items: start;
+}
+
+@media (max-width: 768px) {
+  .ontology-history {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ontology-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.ontology-history-versions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.ontology-history-versions > li + li {
+  border-block-start: 1px solid var(--border-hex);
+}
+
+.ontology-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: 100%;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.ontology-history-row:hover {
+  background: var(--muted-bg-hex);
+}
+
+.ontology-history-row[aria-current] {
+  background: var(--muted-bg-hex);
+  border-inline-start-color: hsl(var(--primary));
+}
+
+.ontology-history-row:focus-visible {
+  outline: 2px solid hsl(var(--primary) / 0.4);
+  outline-offset: -2px;
+}
+
+.ontology-history-row-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.ontology-history-number {
+  font-size: var(--font-size-sm, 14px);
+  font-weight: 600;
+  color: var(--foreground-hex);
+}
+
+.ontology-history-summary {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm, 14px);
+  color: var(--foreground-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ontology-history-byline {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.ontology-history-more {
+  align-self: flex-start;
+}
+
+.ontology-history-detail {
+  /* Stays in view while the list scrolls: its actions too. */
+  position: sticky;
+  inset-block-start: 0;
+  max-block-size: calc(100dvh - 16rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--border-hex);
+}
+
+.ontology-history-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.ontology-history-detail-title {
+  margin: 0;
+  font-size: var(--font-size-md, 16px);
+  font-weight: 600;
+  color: var(--foreground-hex);
+}
+
+.ontology-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+}
+
+.ontology-history-base {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: var(--font-size-sm, 14px);
+  color: var(--muted-foreground-hex);
+}
+
+.ontology-history-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.ontology-history-group-title {
+  margin: 0 0 var(--space-1, 4px);
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted-foreground-hex);
+}
+
+.ontology-history-count {
+  font-weight: 400;
+}
+
+.ontology-history-terms {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hex);
+}
+
+.ontology-history-term {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2, 8px);
+  padding: 6px var(--space-3, 12px);
+  font-size: var(--font-size-sm, 14px);
+}
+
+.ontology-history-term + .ontology-history-term {
+  border-block-start: 1px solid var(--border-hex);
+}
+
+.ontology-history-term-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ontology-history-term-kind,
+.ontology-history-term-properties {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}
+
+.ontology-history-term-properties {
+  margin-inline-start: auto;
+}
+
+.ontology-history-group[data-change='added'] .ontology-history-term {
+  border-inline-start: 2px solid hsl(var(--primary));
+}
+
+.ontology-history-group[data-change='removed'] .ontology-history-term {
+  border-inline-start: 2px solid hsl(var(--destructive));
+}
+
+.ontology-history-group[data-change='changed'] .ontology-history-term {
+  border-inline-start: 2px solid hsl(var(--muted-foreground));
+}
+
+.ontology-history-quiet {
+  margin: 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--muted-foreground-hex);
+}

@@ -55,6 +55,15 @@ class OntologyReadOnlyError(Exception):
     created one given to this workspace to read (HTTP 409)."""
 
 
+class OntologyVersionNotFoundError(LookupError):
+    """A version the ontology's history does not hold (HTTP 404)."""
+
+
+class OntologyChangedError(Exception):
+    """A change made from a version that is no longer the latest: someone saved the
+    ontology in between (HTTP 409). Nothing was written."""
+
+
 # ── Domain data ───────────────────────────────────────────────────────────────
 
 

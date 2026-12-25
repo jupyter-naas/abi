@@ -39,10 +39,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import LastOrgAdminError
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    OntologyChangedError,
     OntologyFileNotFoundError,
     OntologyParseError,
     OntologyPathNotFoundError,
     OntologyServiceUnavailableError,
+    OntologyVersionNotFoundError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
     OrganizationDomainAlreadyExistsError,
@@ -108,6 +110,9 @@ EXCEPTION_TO_HTTP: dict[type[Exception], tuple[int, DetailResolver]] = {
     OntologyServiceUnavailableError: (500, _default_detail),
     OntologyParseError: (500, lambda _: "Failed to parse ontology file"),
     OntologyFileNotFoundError: (404, lambda _: "Ontology file does not exist"),
+    # Saved by someone else since the caller read it (#2200): reload, then save again.
+    OntologyChangedError: (409, _default_detail),
+    OntologyVersionNotFoundError: (404, _default_detail),
     # Grant only what you hold: the refusal names what the caller does not hold.
     GrantNotHeldError: (403, _default_detail),
     # The engine's IAM said no to what a request asked of it (a key's own limit

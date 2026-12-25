@@ -655,11 +655,13 @@ async def _offer_moves() -> None:
     carries what the moves above wrote), and, last, what its organization's access denies
     taken out of each workspace's offer (``organization_refusals``, issue #2052), then each
     organization's access still in an older form made an allow-list
-    (``organization_allow_lists``, issue #2137). Not while IAM's moves wait: the next start
-    does it."""
+    (``organization_allow_lists``, issue #2137), and the created ontologies the workspaces
+    offer opened in their organizations' (``created_ontologies_bound``, issue #2295). Not
+    while IAM's moves wait: the next start does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
+        created_ontologies_bound,
         files_offer,
         given_data_offer,
         graphs_offer,
@@ -688,6 +690,7 @@ async def _offer_moves() -> None:
         organization_access,
         organization_refusals,
         organization_allow_lists,
+        created_ontologies_bound,
     ):
         try:
             async with AsyncSessionLocal() as db:
@@ -728,8 +731,9 @@ async def _copy_audit_history() -> None:
 
 async def _restore_lost_ontologies() -> None:
     """The ontologies made in workspaces whose catalog entry a platform rebuild removed
-    before #2199, given back to the workspace that made them (``ontology/sharing``).
-    Retried at the next start when it cannot run."""
+    before #2199, given back to the workspace that made them (``ontology/sharing``); then
+    the version histories of ontologies deleted long ago, purged (#2200). Retried at the
+    next start when it cannot run."""
     from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import (
         restore_lost_ontologies,
     )
@@ -741,6 +745,11 @@ async def _restore_lost_ontologies() -> None:
         logging.getLogger(__name__).exception(
             "Lost ontologies were not restored: the next start retries"
         )
+    try:
+        # The histories of ontologies deleted 30 days ago (#2200); a deletion purges too.
+        await ServiceRegistry.instance().ontology.purge_histories()
+    except Exception:  # noqa: BLE001 - retried at the next start or deletion
+        logging.getLogger(__name__).exception("Old ontology histories were not purged")
 
 
 async def _place_workspace_resources() -> None:
@@ -1606,6 +1615,12 @@ def create_app(app: FastAPI | None = None):
         app.state._nexus_api_patched = True
 
     # Wrap app with WebSocket support (must be LAST, after all middleware)
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import (
+        ontology__primary_adapter__socket as ontology_socket,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime as websocket_runtime
+
+    ontology_socket.register(websocket_runtime.sio)
     asgi_app = init_websocket(app)
     app.state._nexus_asgi_app = asgi_app
     return asgi_app

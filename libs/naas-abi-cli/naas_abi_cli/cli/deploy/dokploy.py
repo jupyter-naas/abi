@@ -77,6 +77,7 @@ _LOCAL_FILES = (
     "docker/nats/nats.conf",
     "docker/dagster/dagster.yaml",
     "docker/jaeger/jaeger.yaml",
+    "docker/chromium-seccomp.json",
 )
 _CODING_FILES = (
     "docker/postgres/initdb/003-create-coder-db.sql",

@@ -61,6 +61,9 @@ nats:
     issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
 """
 
+# The API container's seccomp profile, from the compose file's folder.
+SECCOMP = ".deploy/docker/chromium-seccomp.json"
+
 # Off the Dokploy stack: Caddy is replaced by Traefik, the rest is dropped.
 _DROPPED = ("caddy", "yasgui", "redis-commander", "service-portal", "graph-explorer")
 
@@ -471,6 +474,12 @@ def test_the_deploy_files_the_compose_mounts_are_rendered(
     if coding:
         script = (project / ".deploy/docker/bootstrap-coding.sh").read_text()
         assert 'ENV_FILE="${CODING_SECRETS_FILE:-/host/.env}"' in script
+    # The API runs with the seccomp profile of the render check's sandbox (#2281),
+    # shipped as `abi deploy local` ships it; no other service runs a browser.
+    assert compose["services"]["abi"]["security_opt"] == [f"seccomp=./{SECCOMP}"]
+    template = Path(_templates("local")) / "docker/chromium-seccomp.json"
+    assert (project / SECCOMP).read_bytes() == template.read_bytes()
+    assert [n for n, s in compose["services"].items() if "security_opt" in s] == ["abi"]
 
 
 # The telemetry block `abi new project` writes into config.local.yaml.

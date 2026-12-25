@@ -54,6 +54,11 @@ ACTIONS = (
     action("DeleteOntologyEntity", "write", "ontology", feature="ontology"),
     action("UpdateOntology", "write", "ontology", feature="ontology"),
     action("DeleteOntology", "write", "ontology", feature="ontology"),
+    # Its version history (#2200): read by whoever reads the ontology, restored by those
+    # who change it (a restore is a new version).
+    action("ListOntologyVersions", "read", "ontology", feature="ontology"),
+    action("GetOntologyVersion", "read", "ontology", feature="ontology"),
+    action("RestoreOntologyVersion", "write", "ontology", feature="ontology"),
     action("ListIcons", "list", "icon", feature="ontology"),
     action("UpdateIcons", "write", "icon", feature="ontology"),
     action("RefreshOntologyCache", "admin", "ontology", feature="ontology"),

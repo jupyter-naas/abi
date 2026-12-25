@@ -98,6 +98,7 @@ actions:
     RefreshGraphCache: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
     RefreshOntologyCache: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
     RefreshTopics: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    RestoreOntologyVersion: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
     SaveProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
     SendMessage: "high volume: chat traffic (each message, model call, file read into a conversation or skill marked used); the generic ActionPerformed records each run"
     SetBasemapVisibility: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"

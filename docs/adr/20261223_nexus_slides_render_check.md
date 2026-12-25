@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-23 (amended the same day, #2201 follow-up: Chromium as its own user, D3;
-  the capacities store in object storage, D7)
+  the capacities store in object storage, D7; #2281: the API container's seccomp profile, D9)
 - **Issues:** epic #2201, #2205 (this check); #2206 calls it from the single write path
 - **Builds on:** `20261222_nexus_slides_deck_contract.md` (D4: three levels, one report),
   `20261222_nexus_slides_base_layouts.md` (D3: one sealed render, D4: capacities measured in Chromium)
@@ -106,7 +106,8 @@ browser does not:
   without its sandbox, and every launch logs it (`AS_USER_UNSANDBOXED`, with Chromium's own
   error). A container whose seccomp profile allows user namespaces gets the sandbox with no
   change to the image: each renderer runs in its own PID namespace, under seccomp-bpf. Either way
-  no Chromium process runs as root.
+  no Chromium process runs as root. The deployments run the API's container with
+  `chromium-seccomp.json`, Docker's default profile plus these user namespaces only (D9).
 - **Verified** in an image built from the Dockerfile's lines (`python:3.11`, headless shell 160),
   as root: with the default profile, every Chromium process runs as `chromium` and the launch
   logs the missing sandbox; with user namespaces allowed (`--security-opt seccomp=unconfined`),
@@ -125,7 +126,7 @@ browser does not:
   launches Chromium in its sandbox first. When that fails and this process may not create user
   namespaces, it launches it without the sandbox, as its own user, sealed, and logs it at every
   launch (`AS_USER_UNSANDBOXED`): a save never fails for the missing sandbox, and the seccomp
-  follow-up (#2281) turns it on. Whether user namespaces are available is read before, never
+  profile (D9) turns it on. Whether user namespaces are available is read before, never
   from a crash: `browser.user_namespaces()` is False when a kernel switch is off
   (`/proc/sys/kernel/unprivileged_userns_clone`, `/proc/sys/user/max_user_namespaces`) or when a
   probe that does what Chromium does first (a user namespace with the process's uid mapped:
@@ -205,6 +206,8 @@ the same way.
 - This supersedes "Playwright is a dev dependency" in the base layouts ADR (D4).
 - An image whose API is not root runs the browser as that user, in its sandbox when the container
   allows user namespaces, else without, logged (D3): no 503 for the missing sandbox.
+- The image does not open user namespaces: the container's seccomp profile does, and the
+  deployment sets it (D9). The same image runs sandboxed or not, by `security_opt` alone.
 - The check is blocking everywhere, so every image that runs the Nexus API has the browser: the
   CLI's templates too (`abi new project`'s `Dockerfile`, which Dokploy builds, and `abi deploy
   local`'s), with the project's locked playwright, the user `chromium` and `slides-chromium`
@@ -258,6 +261,78 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
 - `PUT /projects/{slug}/deck` saves the editor's `deck.html`, not `deck.json`: nothing to check
   until #2207 moves the editor to `deck.json`. Legacy `deck.html` decks are never checked.
 
+### D9: the API container's seccomp profile (#2281)
+
+Docker's default seccomp profile refuses `clone` with a namespace flag, `clone3`, `unshare` and
+`setns` to a container without `CAP_SYS_ADMIN`, so Chromium cannot sandbox itself there (D3).
+`seccomp=unconfined` gives the sandbox and lifts every other rule with it.
+
+- **The profile:** `chromium-seccomp.json`, one copy, among the files `abi deploy local` ships
+  (`libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/`): it is a setting of the
+  container, read by Docker, never by the API. It is Docker's default profile unchanged
+  (`github.com/moby/profiles` `seccomp/v0.3.0`, the one Docker Engine 29.10.2 vendors, copied on
+  2026-12-23; the file's `comment` names it), then four rules, each with its reason:
+  1. `clone` whose flags hold no mount, UTS, IPC or cgroup namespace flag. Chromium clones its
+     zygote into new user, PID and network namespaces, then each renderer into a new PID
+     namespace from inside them, without `CLONE_NEWUSER`: a rule that required it crashed every
+     renderer (measured). Outside a user namespace it made, no process of the container has
+     `CAP_SYS_ADMIN`, so the kernel still refuses it a PID or network namespace.
+  2. The same on s390, where the flags are `clone`'s second argument.
+  3. `unshare` with the same mask, plus the time namespace: `unshare(CLONE_NEWUSER)`, which
+     Chromium and `browser.user_namespaces()` call.
+  4. `chroot` in a container without `CAP_SYS_CHROOT` (`cap_drop: [ALL]`), where Docker's rule
+     leaves it out: the sandbox chroots into an empty directory from inside its user namespace.
+     Without it the zygote dies (`Zygote process exited prematurely (namespace sandbox)`), and
+     since user namespaces are allowed the launch is refused (`NO_SANDBOX`): every save would
+     answer 503 (measured). Outside a user namespace the kernel still refuses it to a process
+     without the capability (measured, root included).
+
+  Nothing else: `clone3` keeps Docker's `ENOSYS` (seccomp cannot read its flags; glibc falls
+  back to `clone`); `setns`, `mount` and the other namespaces stay `CAP_SYS_ADMIN`'s. Without
+  the `clone` rule or the `unshare` rule, Chromium does not sandbox (measured).
+- **The trade-off:** every process of the API container, not only Chromium (the agents, the
+  tools it runs), may now create a user namespace and a network namespace in it, where it holds
+  `CAP_NET_ADMIN`: the kernel's network configuration (nf_tables among it, a recurring source of
+  privilege-escalation CVEs) becomes reachable from the container. Mount namespaces, and the
+  attacks that need them, stay refused. A host kernel kept patched is the mitigation; the
+  browser's sandbox is worth it for a process that renders what people and agents write.
+- **Where:** the `abi` service of every compose file that runs the Nexus API sets
+  `security_opt: ["seccomp=<path>"]`, read from the compose file's folder. The repository's
+  `docker-compose.yml` (`abi stack start`) points at the template's copy; `abi deploy local`
+  copies it with its other templates, `abi deploy dokploy` with the `.deploy/docker` files it
+  writes on every run (`_LOCAL_FILES`), and their compose files point at
+  `.deploy/docker/chromium-seccomp.json`. `docs/perf/compose.api-workers.yml` extends the
+  stack's `abi` service and inherits it. No other service runs a browser.
+- **Verified** on Docker 29.10.2 (Ubuntu 24.04 host, kernel 6.8) in the image built from
+  `.deploy/docker/images/Dockerfile`, the API as root. With the profile, every Chromium process
+  runs as `chromium`, the zygotes in their own user and PID namespaces, each renderer in a PID
+  namespace of its own under Chromium's seccomp filter, and nothing is logged. Without it,
+  nothing changes: as `chromium`, unsandboxed, `AS_USER_UNSANDBOXED` logged, the page renders.
+  `slides/tests/sealed_render_test.py` and `chromium_pool_test.py` pass in both. The same image
+  run as an unprivileged uid (the path of `Dockerfile.linux.x86_64`, user `abi`) behaves the
+  same way, also hardened as a deployment may run it (`cap_drop: [ALL]`,
+  `no-new-privileges`): sandboxed with the profile (the sealed-render and pool tests pass),
+  unsandboxed and logged without.
+- **Tests:** `tests/unit/test_slides_seccomp_profile.py` (the base is Docker's, by digest; the
+  four rules; the root compose), the CLI's `deploy/local_test.py` and `deploy/dokploy_test.py`
+  (the copy, `security_opt` on `abi` only).
+- **Upgrading a deployment made before #2281** (Bob, zen, a Dokploy install, any compose that
+  runs the API): put the file next to the compose file (`abi deploy local --regenerate` or `abi
+  deploy dokploy` writes it, or copy it from the abi CLI's templates; a workspace with the
+  repository as a submodule can point into `.abi/` instead), add to the `abi` service
+
+  ```yaml
+  security_opt:
+    - seccomp=./.deploy/docker/chromium-seccomp.json
+  ```
+
+  and recreate the container (`docker compose up -d abi`); the image is unchanged. Until then,
+  the browser runs unsandboxed, logged, and saves work. `docker run --security-opt
+  seccomp=<file>` takes it too. It is in Docker's format, which containerd does not read
+  (`includes` and `excludes` would be dropped): it is not a Kubernetes `Localhost` profile.
+- **Moving to a newer Docker profile:** replace the base with the new `default.json`, keep the
+  four rules at the end, update the `comment` and the digest in the test.
+
 ## Consequences
 
 - A save can now fail on the render alone; the report says which slide, slot, item and value.
@@ -270,12 +345,12 @@ still refuses what overflows. The Nexus API builds levels 1 to 3 on these capaci
   grows by 469 MB more for LibreOffice and its fonts.
 - Open: the pictures are rendered as `deck_files` renders them today (`sealed_assets`: drive
   images are empty tiles), so `image-resolution` fires only once #2206 resolves drive images to
-  `data:` URIs; the image runs the browser as `chromium`, but in its sandbox only where the
-  container allows user namespaces, which Docker's default seccomp profile does not (D3): turning
-  the sandbox on everywhere is a deployment's seccomp profile, not an image change.
+  `data:` URIs; the image runs the browser as `chromium`, in its sandbox where the container runs
+  with `chromium-seccomp.json` (D9): every template the CLI renders and the repository's stack
+  do; a deployment made before #2281 adds the `security_opt` line (D9, upgrading).
 - Tests: `slides/render_check_test.py` (no browser), `slides/tests/render_check_test.py` (a fixture
   per rule under `tests/fixtures/render/`, the stress gallery clean on both themes, the latency
   budget), `slides/tests/sealed_render_test.py`, `slides/adapters/secondary/chromium_pool_test.py`,
   `slides/theme_capacities_test.py`, `slides/adapters/secondary/object_storage_capacity_store_test.py`,
   `slides/browser_test.py`, the API's `services/slides/deck_check_test.py`,
-  `tests/unit/test_slides_chromium_image.py`.
+  `tests/unit/test_slides_chromium_image.py`, `tests/unit/test_slides_seccomp_profile.py`.

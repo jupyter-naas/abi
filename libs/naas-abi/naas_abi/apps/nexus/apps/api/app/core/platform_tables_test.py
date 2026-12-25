@@ -125,6 +125,8 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Graph", "graph_terms"),
         ("Ontology", "ontology_catalog"),
         ("Ontology", "ontology_icons"),
+        ("Ontology", "ontology_histories"),
+        ("Ontology", "ontology_versions"),
         ("Analytics", "analytics_events"),
         ("Analytics", "analytics_hourly"),
         ("Analytics", "analytics_user_hourly"),
@@ -194,6 +196,7 @@ _LOOKS_SECRET = re.compile(r"token|secret|password|key|hash|enc|verifier|nonce|c
 _NOT_SECRET: dict[tuple[str, str], str] = {
     ("secrets", "key"): "the secret's name, not its value",
     ("ontology_icons", "target_key"): "the class or resource an icon is for",
+    ("ontology_histories", "iri_key"): "a sha256 of the ontology's IRI",
     ("file_archive_jobs", "storage_key"): "where a prepared archive's zip is kept in storage",
     ("analytics_events", "event_key"): "a sha256 of the user and the tracker's event id",
     ("analytics_legacy_replayed", "event_key"): "analytics_events.event_key, a sha256",

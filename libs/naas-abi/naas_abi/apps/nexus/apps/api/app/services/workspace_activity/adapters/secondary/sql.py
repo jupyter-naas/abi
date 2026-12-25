@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import naive_utc as _naive
 from naas_abi.apps.nexus.apps.api.app.models import UserModel, WorkspaceActivityModel
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.port import (
     ActivityEntry,
@@ -15,13 +16,6 @@ from sqlalchemy import and_, func, insert, or_, select, update
 
 _T = WorkspaceActivityModel.__table__
 _U = UserModel.__table__
-
-
-def _naive(value: Any) -> datetime:
-    """Rows are written as naive UTC; SQLite may hand them back as strings."""
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    return value.replace(tzinfo=None) if value.tzinfo else value
 
 
 def _entry(row: Any) -> ActivityEntry:

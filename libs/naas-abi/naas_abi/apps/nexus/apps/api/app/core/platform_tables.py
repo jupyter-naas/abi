@@ -292,6 +292,18 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Ontology icons",
             "Icons chosen for ontology classes and resources.",
         ),
+        (
+            "ontology_histories",
+            "Ontology histories",
+            "The version history of each ontology made or imported in a workspace; a "
+            "deleted ontology's is kept 30 days.",
+        ),
+        (
+            "ontology_versions",
+            "Ontology versions",
+            "Each saved change to a workspace's ontology: who, when, and the triples it "
+            "removed and added (or the whole content at a checkpoint).",
+        ),
     ),
     *_section(
         "Analytics",

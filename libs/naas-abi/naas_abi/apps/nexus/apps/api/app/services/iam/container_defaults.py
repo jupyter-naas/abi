@@ -49,7 +49,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
@@ -551,6 +551,15 @@ def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
 
     AUTHZ.forget_offers()  # what the lists show (``filter_scopes``)
     return True
+
+
+def open_ontologies(iam: Any, organization_access: str | None, refs: Iterable[str]) -> bool:
+    """The created ontologies ``refs`` (their IRIs) allowed by an organization's "<O>
+    access" (``widen_offer``; it has no parent): it bounds what its workspaces offer, so an
+    ontology Nexus gives a workspace is opened there first (issue #2295), as a configured
+    seed is (``widen_configured_orgs``). Only those IRIs: what else the organization closes
+    stays closed. As ``api``; whether it changed."""
+    return widen_offer(iam, organization_access, Offer(ontologies=frozenset(refs)))
 
 
 def defaults_store_of(adapter: Any) -> DefaultsStore | None:
@@ -1823,6 +1832,7 @@ __all__ = [
     "effective_offer",
     "effective_offers",
     "ensure_default_org_offer",
+    "open_ontologies",
     "ADMIN_ROLES",
     "CONTAINER_DEFAULTS",
     "ContainerDefaults",

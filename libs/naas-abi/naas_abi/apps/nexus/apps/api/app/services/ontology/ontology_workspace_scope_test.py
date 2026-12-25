@@ -734,6 +734,7 @@ def test_ontology_writes_are_the_workspaces_activity(workspace_activity):
         editable_ontology=AsyncMock(return_value=SimpleNamespace(iri="https://example.org/Sales")),
         add_class=AsyncMock(return_value=item),
         delete_term=AsyncMock(return_value=[]),
+        saved_version=lambda _ontology: None,
         list_ontology_files=AsyncMock(
             return_value=[SimpleNamespace(path="https://example.org/Sales")]
         ),
