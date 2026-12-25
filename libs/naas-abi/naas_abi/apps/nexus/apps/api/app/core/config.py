@@ -321,6 +321,11 @@ class FeatureFlagsConfig(BaseModel):
             "vectors",
         ]
     )
+    # The features a workspace made from now on starts with (feature_flags.py,
+    # ``new_workspace_features``), within ``enabled_features`` and what its organization
+    # allows; it is then given no map of the platform either. Unset: every enabled feature
+    # and every map. The workspaces already made are left as they are.
+    new_workspace_features: list[FeatureKey] | None = None
     # The features each level uses, within each workspace's offer
     # (services/iam/levels.py): a level left out keeps its default
     # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``,

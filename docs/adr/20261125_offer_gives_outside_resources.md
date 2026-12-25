@@ -78,6 +78,9 @@ The reason they are not in the offer is the bound rule (#1585). What a membershi
   item, the platform admin's (IAM's held check). What the workspace uses is unchanged either way; a feed the
   deployment adds later reaches only the workspaces given every one. **Not migrated**: every workspace keeps `*`
   until someone names its items, and new workspaces are still given every item.
+- **None at first, on request (2026-12-25, #1936).** A deployment that sets `feature_flags.new_workspace_features`
+  starts a new workspace with those features and no deployment item: the platform admin gives it the ones it uses,
+  as above. Without the setting, a new workspace is still given every item.
 
 ## Datasets (decided on implementation, 2026-11-27)
 

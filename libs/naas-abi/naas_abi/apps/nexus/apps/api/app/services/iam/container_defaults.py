@@ -326,7 +326,8 @@ def _parsed_seed(raw: Any) -> dict[str, Any] | None:
 
 def enabled_features() -> list[str]:
     """The deployment's enabled features: what a new workspace offers until its
-    Features setting turns one off."""
+    Features setting turns one off, unless the deployment starts it with fewer
+    (``starting_offer``)."""
     from naas_abi.apps.nexus.apps.api.app.core.feature_flags import deployment_catalog
     from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
 
@@ -361,8 +362,8 @@ def ensure_default_org_offer(iam: Any) -> str:
 
 def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -> Offer:
     """What a new workspace offers: its seed's agents, apps and shared modules
-    (``workspace_offer.seeded_offer``), every enabled feature, and every map of the
-    platform (``platform_maps``). The unresolved seed refs are logged."""
+    (``workspace_offer.seeded_offer``), with the features and the maps a workspace starts
+    with (``starting_offer``). The unresolved seed refs are logged."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import seeded_offer
 
     features = enabled_features()
@@ -373,17 +374,34 @@ def new_workspace_offer(slug: str | None, catalog_seed: dict[str, Any] | None) -
             default_search_sources,
         )
 
-        return Offer(
-            features=frozenset(features),
-            search_sources=default_search_sources(),
-            models=frozenset({EVERY_MODEL}),
-        ).merged(platform_maps())
+        return starting_offer(
+            Offer(
+                features=frozenset(features),
+                search_sources=default_search_sources(),
+                models=frozenset({EVERY_MODEL}),
+            )
+        )
     offer, unresolved = seeded
     if unresolved:
         logger.warning(
             f"Workspace {slug}: not offered, its module is not loaded: {', '.join(unresolved)}"
         )
-    return offer.merged(platform_maps())
+    return starting_offer(offer)
+
+
+def starting_offer(offer: Offer) -> Offer:
+    """``offer``, a workspace's made now, as the deployment starts it: with every map of
+    the platform (``platform_maps``), or, when it sets
+    ``feature_flags.new_workspace_features``, with those features alone and no map (issue
+    #1936): the platform admin gives it the maps it uses. Never applied to a workspace
+    already made."""
+    from naas_abi.apps.nexus.apps.api.app.core.feature_flags import new_workspace_features
+    from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
+
+    features = new_workspace_features(live_settings().feature_flags)
+    if features is None:
+        return offer.merged(platform_maps())
+    return replace(offer, features=offer.features & frozenset(features))
 
 
 def organization_chain(iam: Any, policy_id: str | None) -> list[Any]:
@@ -1168,8 +1186,8 @@ class ContainerDefaults:
         # allow-list or a Deny (issue #2052), so whoever holds the organization's can
         # always write it again. One in none has no parent to bound it: it offers
         # nothing until the platform administrators widen it, as before; only the
-        # platform's maps are given to it, as to any workspace (``platform_maps``).
-        offer = platform_maps()
+        # platform's maps are given to it, as to any workspace (``starting_offer``).
+        offer = starting_offer(Offer())
         if org_id:
             seed_of = getattr(store, "workspace_seed", None)
             seed = await seed_of(workspace_id) if callable(seed_of) else None
@@ -1544,14 +1562,17 @@ def plan_and_apply(
     workspaces: Mapping[str, tuple[str | None, str]],
     known: Mapping[str, DefaultsRecord],
     offers: Mapping[str, Offer] | None = None,
+    starts: Mapping[str, Offer] | None = None,
 ) -> tuple[list[DefaultsRecord], Report]:
     """For each organization (``{id: name}``) and workspace (``{id: (org, name)}``)
     with no record yet, adopt what the sets' move made or make new defaults (what an
     earlier attempt made and did not record is found again, never made twice), then
     put the groups in step with the roles. A configured workspace (``offers``) is
-    made with its seed's allow-list, and its seed added to its organization's and
-    its own (``apply_seeded_offers``). As ``api``; pure of the database."""
+    made with its seed's allow-list (``starts``, what it starts with, where that is not
+    its ``offers``), and its seed added to its organization's and its own
+    (``apply_seeded_offers``). As ``api``; pure of the database."""
     offers = offers or {}
+    starts = {**offers, **(starts or {})}
     report = Report(notes=list(NOTES))
     missing_orgs = [o for o in sorted(orgs) if org_container(o) not in known]
     missing_workspaces = [
@@ -1601,7 +1622,7 @@ def plan_and_apply(
                 if org_id and org_record is None:
                     raise RuntimeError(f"its organization {org_id} has no access policy")
                 parent = org_record.access_policy_id if org_record is not None else None
-                offer = offers.get(workspace_id)
+                offer = starts.get(workspace_id)
                 record = make_workspace(
                     iam,
                     org_id,
@@ -1750,15 +1771,18 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
         for w in offers
         if w in workspaces and workspace_container(workspaces[w][0], w) not in known
     }
+    starts: dict[str, Offer] = {}
     if missing:
         from naas_abi.apps.nexus.apps.api.app.services.iam.graphs_offer import configured_graphs
 
         graphs = await configured_graphs(db, missing)
         offers = {w: o.merged(graphs[w]) if w in graphs else o for w, o in offers.items()}
-        # And every map of the platform, as any new workspace (``new_workspace_offer``).
-        offers = {w: o.merged(platform_maps()) if w in missing else o for w, o in offers.items()}
+        # And the features and maps any new workspace starts with (``new_workspace_offer``).
+        # Its organization still takes every feature of ``offers``: the deployment chose
+        # what the workspace starts with, not what may be turned on there later.
+        starts = {w: starting_offer(offers[w]) for w in missing}
     made, report = await run_in_threadpool(
-        lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers))
+        lambda: _as_api(lambda iam: plan_and_apply(iam, orgs, workspaces, known, offers, starts))
     )
     for record in made:
         await store.put(record)
@@ -1833,6 +1857,7 @@ __all__ = [
     "migrate",
     "moves_pending",
     "new_workspace_offer",
+    "starting_offer",
     "nothing_document",
     "organization_graphs",
     "organization_ontologies",

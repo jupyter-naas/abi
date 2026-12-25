@@ -317,6 +317,10 @@ class FeatureFlagsConfig(BaseModel):
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
     )
+    # The features a new workspace starts with, and no map of the platform (the Nexus
+    # Settings' feature_flags.new_workspace_features): unset, every enabled feature and
+    # every map.
+    new_workspace_features: list[FeatureKey] | None = None
     # The features each level uses, within each workspace's offer (the Nexus
     # Settings' feature_flags.level_features): unset, every level its default.
     level_features: dict[Literal["viewer", "member"], list[FeatureKey]] | None = None

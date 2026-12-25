@@ -114,7 +114,15 @@ modules:
             - graph
             - settings
 {% if include_coding %}            - code
-{% endif %}{% raw %}        # Nexus has no login of its own: people sign in at the built-in identity
+{% endif %}{% raw %}          # The features a new workspace starts with, among those above, and then no
+          # map of the platform: its organization's admins turn on the others in its
+          # settings, the platform's give it maps. Unset, a new workspace has them
+          # all, and every map.
+          # Workspaces already made do not change.
+          # new_workspace_features:
+          #   - chat
+          #   - files
+        # Nexus has no login of its own: people sign in at the built-in identity
         # provider (the `idp` service), which emails a sign-in code. The `users:`
         # below are made there when the API starts, and keep the roles configured here.
         # The name the emails Nexus sends (invitations) call the application:

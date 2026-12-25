@@ -1,12 +1,15 @@
+import pytest
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     KNOWN_FEATURE_KEYS,
     enabled_feature_catalog,
     feature_enabled,
+    new_workspace_features,
     offer_choices,
     offered_features,
     parse_feature_overrides,
 )
+from pydantic import ValidationError
 
 
 class TestEnabledFeatures:
@@ -52,3 +55,28 @@ class TestOfferedFeatures:
         assert parse_feature_overrides('{"nope": true, "chat": "yes"}') == {}
         assert parse_feature_overrides(None) is None
         assert parse_feature_overrides("not json") is None
+
+
+class TestNewWorkspaceFeatures:
+    def test_unset_says_nothing(self) -> None:
+        assert new_workspace_features(FeatureFlagsConfig()) is None
+
+    def test_the_features_named_in_catalog_order_with_the_pinned_ones(self) -> None:
+        config = FeatureFlagsConfig(new_workspace_features=["files", "chat"])
+
+        assert new_workspace_features(config) == ["chat", "files", "settings"]
+
+    def test_only_what_the_platform_offers(self) -> None:
+        config = FeatureFlagsConfig(
+            enabled_features=["chat", "files"], new_workspace_features=["chat", "graph"]
+        )
+
+        assert new_workspace_features(config) == ["chat"]
+
+    def test_an_empty_list_is_no_feature_but_the_pinned_ones(self) -> None:
+        assert new_workspace_features(FeatureFlagsConfig(new_workspace_features=[])) == ["settings"]
+
+    def test_an_unknown_feature_is_refused_as_in_enabled_features(self) -> None:
+        for field in ("enabled_features", "new_workspace_features"):
+            with pytest.raises(ValidationError):
+                FeatureFlagsConfig(**{field: ["chat", "nope"]})
