@@ -21,6 +21,9 @@ from naas_abi_cli.cli.deploy.local import (
     setup_local_deploy,
 )
 
+# The templates `abi deploy local` renders into .deploy.
+TEMPLATES = Path(local.__file__).parent / "templates" / "local"
+
 
 def _services(compose: Path) -> dict:
     return yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
@@ -57,6 +60,18 @@ def test_a_generated_stack_runs_on_nats_by_default(tmp_path: Path) -> None:
     env = _env_values(tmp_path / ".env")
     assert env["NATS_AUTH_CALLOUT_SEED"].startswith("SA")
     assert "NATS_JWT_SECRET" not in env
+
+
+def test_the_api_runs_with_the_seccomp_profile_the_stack_ships(tmp_path: Path) -> None:
+    """Docker's default profile plus the user namespaces of the Slides render check's
+    sandbox (#2281), read from the compose file's folder; no other service has it."""
+    setup_local_deploy(str(tmp_path), base_domain="localhost")
+    services = _services(tmp_path / "docker-compose.yml")
+    profile = ".deploy/docker/chromium-seccomp.json"
+    assert services["abi"]["security_opt"] == [f"seccomp=./{profile}"]
+    assert [name for name, s in services.items() if "security_opt" in s] == ["abi"]
+    template = TEMPLATES / "docker/chromium-seccomp.json"
+    assert (tmp_path / profile).read_bytes() == template.read_bytes()
 
 
 def test_a_generated_nats_stack_runs_the_idp_in_its_own_container(

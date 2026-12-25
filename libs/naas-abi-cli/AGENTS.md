@@ -492,6 +492,13 @@ Decision:
   exactly one. The script has one copy, in the naas-abi package
   (`naas_abi/apps/nexus/slides/slides-chromium`): the project image takes it from its venv, and `abi deploy local` copies the CLI's naas-abi one into
   `.deploy/docker/images/` (`slides_chromium.install_script`).
+- The API's container runs with `chromium-seccomp.json` (#2281): Docker's default
+  seccomp profile plus the user namespaces Chromium's sandbox needs, nothing else. One
+  copy, `deploy/templates/local/docker/chromium-seccomp.json`: `abi deploy local` ships
+  it with its templates, `abi deploy dokploy` with its `.deploy/docker` files
+  (`_LOCAL_FILES`), and the `abi` service of both compose templates sets `security_opt:
+  ["seccomp=./.deploy/docker/chromium-seccomp.json"]`. Rules, trade-off and upgrade of
+  older deployments: `docs/adr/20261223_nexus_slides_render_check.md`, D9.
 - `abi dev up`, when it starts the api on a machine with no Chrome or Chromium
   (`SLIDES_CHROMIUM` or one on `PATH`) and no headless shell for the project's
   playwright, runs `uv run python -m playwright install --only-shell chromium` once, and
@@ -508,10 +515,11 @@ Consequences:
 - The images grow by the headless shell and its libraries (about 440 MB, measured on
   the local image). Rebuild the local image when the lock moves playwright: its shell
   must be the build the venv's playwright drives.
-- Under Docker's default seccomp profile the browser runs without its sandbox, sealed,
-  logged at each launch: as `chromium` in the root images, as `abi` in
-  `Dockerfile.linux.x86_64`, whose API is not root. Saves never fail for it; a container
-  that allows user namespaces gets the sandbox (the seccomp follow-up, #2281).
+- With the profile, the browser runs in its sandbox: as `chromium` in the root images,
+  as `abi` in `Dockerfile.linux.x86_64`, whose API is not root. Without it (Docker's
+  default profile, a deployment made before #2281) it runs unsandboxed, sealed, logged
+  at each launch; saves never fail for it.
 - Tests: `slides_chromium_test.py` (the templates against the repository image's rules,
-  the shell lookup under either name, the copy, `abi dev up`), `dev_test.py`; the CLI's tests stub the install
+  the shell lookup under either name, the copy, `abi dev up`), `deploy/local_test.py`
+  and `deploy/dokploy_test.py` (the profile and `security_opt`), `dev_test.py`; the CLI's tests stub the install
   (`naas_abi_cli/cli/conftest.py`).
