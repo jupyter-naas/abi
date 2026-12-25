@@ -4015,20 +4015,9 @@
       "acrossGraphs": "所选图谱中的实例",
       "instances": {
         "classInstances": "类的实例",
-        "allInstances": "所有实例",
         "selectedGraph": "所选图谱",
         "allGraphs": "所有图谱",
-        "loading": "正在加载实例…",
-        "noMatchTitle": "没有与此搜索匹配的实例。",
-        "noMatchDescription": "{graph} 中没有与“{search}”匹配的内容。",
-        "none": "所选范围中没有实例。",
-        "rowNote": "每个图谱中的每个实例一行",
-        "inSelectedGraphs": "所选图谱中有 {count, plural, other {# 个实例}}",
-        "selectToInspect": "选择实例以查看详情",
-        "readOnly": "只读",
-        "openInOntology": "在本体中打开",
-        "search": "搜索实例",
-        "searchPlaceholder": "搜索实例，按 Enter…"
+        "openInOntology": "在本体中打开"
       }
     },
     "networkBar": {
@@ -4235,23 +4224,6 @@
       "universe": "知识宇宙",
       "composition": "知识构成",
       "loading": "正在加载这些图谱的知识…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "标签",
-        "class": "类",
-        "graph": "图谱",
-        "uri": "URI",
-        "bucket": "类别",
-        "outgoing": "传出",
-        "incoming": "传入",
-        "properties": "属性"
-      },
-      "onPage": "{count, plural, other {本页有 # 个实例}}",
-      "pagingTitle": "实例由服务器分页；表头仅对当前页进行排序和筛选。",
-      "paging": "表头对本页进行排序和筛选",
-      "label": "实例",
-      "noun": "实例"
     },
     "createIndividual": {
       "classOption": "{label}（{count}）",

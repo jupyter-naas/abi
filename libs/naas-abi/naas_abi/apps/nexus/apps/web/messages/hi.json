@@ -4015,20 +4015,9 @@
       "acrossGraphs": "चुने गए सभी ग्राफ़ के इंस्टेंस",
       "instances": {
         "classInstances": "क्लास के इंस्टेंस",
-        "allInstances": "सभी इंस्टेंस",
         "selectedGraph": "चुना गया ग्राफ़",
         "allGraphs": "सभी ग्राफ़",
-        "loading": "इंस्टेंस लोड हो रहे हैं…",
-        "noMatchTitle": "इस खोज से कोई इंस्टेंस मेल नहीं खाता।",
-        "noMatchDescription": "{graph} में “{search}” से कुछ भी मेल नहीं खाता।",
-        "none": "इस चयन में कोई इंस्टेंस नहीं।",
-        "rowNote": "हर ग्राफ़ के हर इंस्टेंस की एक पंक्ति",
-        "inSelectedGraphs": "चुने गए ग्राफ़ में {count, plural, one {# इंस्टेंस} other {# इंस्टेंस}}",
-        "selectToInspect": "जाँच के लिए कोई इंस्टेंस चुनें",
-        "readOnly": "सिर्फ़ पढ़ने के लिए",
-        "openInOntology": "ऑन्टोलॉजी में खोलें",
-        "search": "इंस्टेंस खोजें",
-        "searchPlaceholder": "इंस्टेंस खोजें, Enter दबाएँ…"
+        "openInOntology": "ऑन्टोलॉजी में खोलें"
       }
     },
     "networkBar": {
@@ -4235,23 +4224,6 @@
       "universe": "ज्ञान का ब्रह्मांड",
       "composition": "ज्ञान की संरचना",
       "loading": "इन ग्राफ़ का ज्ञान लोड हो रहा है…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "लेबल",
-        "class": "क्लास",
-        "graph": "ग्राफ़",
-        "uri": "URI",
-        "bucket": "श्रेणी",
-        "outgoing": "बाहर जाने वाले",
-        "incoming": "अंदर आने वाले",
-        "properties": "प्रॉपर्टी"
-      },
-      "onPage": "{count, plural, one {इस पेज पर # इंस्टेंस} other {इस पेज पर # इंस्टेंस}}",
-      "pagingTitle": "इंस्टेंस के पेज सर्वर बनाता है; हेडर सिर्फ़ दिख रहे पेज को क्रम में लगाता और फ़िल्टर करता है।",
-      "paging": "हेडर इस पेज को क्रम में लगाते और फ़िल्टर करते हैं",
-      "label": "इंस्टेंस",
-      "noun": "इंस्टेंस"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",

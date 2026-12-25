@@ -4015,20 +4015,9 @@
       "acrossGraphs": "선택한 그래프 전체의 인스턴스",
       "instances": {
         "classInstances": "클래스 인스턴스",
-        "allInstances": "모든 인스턴스",
         "selectedGraph": "선택한 그래프",
         "allGraphs": "모든 그래프",
-        "loading": "인스턴스를 불러오는 중…",
-        "noMatchTitle": "검색어와 일치하는 인스턴스가 없습니다.",
-        "noMatchDescription": "{graph}에 “{search}”와(과) 일치하는 항목이 없습니다.",
-        "none": "이 선택 항목에 인스턴스가 없습니다.",
-        "rowNote": "그래프마다 인스턴스당 한 행",
-        "inSelectedGraphs": "선택한 그래프에 {count, plural, other {인스턴스 #개}}",
-        "selectToInspect": "검사할 인스턴스를 선택하세요",
-        "readOnly": "읽기 전용",
-        "openInOntology": "온톨로지에서 열기",
-        "search": "인스턴스 검색",
-        "searchPlaceholder": "인스턴스 검색, Enter 키를 누르세요…"
+        "openInOntology": "온톨로지에서 열기"
       }
     },
     "networkBar": {
@@ -4235,23 +4224,6 @@
       "universe": "지식 유니버스",
       "composition": "지식 구성",
       "loading": "그래프의 지식을 불러오는 중…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "라벨",
-        "class": "클래스",
-        "graph": "그래프",
-        "uri": "URI",
-        "bucket": "범주",
-        "outgoing": "나가는 관계",
-        "incoming": "들어오는 관계",
-        "properties": "속성"
-      },
-      "onPage": "{count, plural, other {이 페이지에 인스턴스 #개}}",
-      "pagingTitle": "인스턴스는 서버에서 페이지로 나뉘며, 머리글은 표시된 페이지를 정렬하고 필터링합니다.",
-      "paging": "머리글로 이 페이지를 정렬 및 필터링",
-      "label": "인스턴스",
-      "noun": "인스턴스"
     },
     "createIndividual": {
       "classOption": "{label}({count})",

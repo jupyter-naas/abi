@@ -4015,20 +4015,9 @@
       "acrossGraphs": "Die Instanzen in den ausgewählten Graphen",
       "instances": {
         "classInstances": "Instanzen der Klasse",
-        "allInstances": "Alle Instanzen",
         "selectedGraph": "Ausgewählter Graph",
         "allGraphs": "Alle Graphen",
-        "loading": "Instanzen werden geladen…",
-        "noMatchTitle": "Keine Instanzen entsprechen dieser Suche.",
-        "noMatchDescription": "Keine Treffer in {graph} für „{search}“.",
-        "none": "Keine Instanzen in dieser Auswahl.",
-        "rowNote": "eine Zeile pro Instanz und Graph",
-        "inSelectedGraphs": "{count, plural, one {# Instanz} other {# Instanzen}} in den ausgewählten Graphen",
-        "selectToInspect": "Instanz auswählen, um sie zu untersuchen",
-        "readOnly": "schreibgeschützt",
-        "openInOntology": "In Ontologie öffnen",
-        "search": "Instanzen suchen",
-        "searchPlaceholder": "Instanzen suchen, Enter drücken…"
+        "openInOntology": "In Ontologie öffnen"
       }
     },
     "networkBar": {
@@ -4235,23 +4224,6 @@
       "universe": "Wissensuniversum",
       "composition": "Zusammensetzung des Wissens",
       "loading": "Das Wissen dieser Graphen wird geladen…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Bezeichnung",
-        "class": "Klasse",
-        "graph": "Graph",
-        "uri": "URI",
-        "bucket": "Kategorie",
-        "outgoing": "Ausgehend",
-        "incoming": "Eingehend",
-        "properties": "Eigenschaften"
-      },
-      "onPage": "{count, plural, one {# Instanz auf dieser Seite} other {# Instanzen auf dieser Seite}}",
-      "pagingTitle": "Der Server liefert die Instanzen seitenweise; ein Spaltenkopf sortiert und filtert die angezeigte Seite.",
-      "paging": "Spaltenköpfe sortieren und filtern diese Seite",
-      "label": "Instanzen",
-      "noun": "Instanzen"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",

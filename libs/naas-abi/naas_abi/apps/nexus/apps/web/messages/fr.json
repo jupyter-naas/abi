@@ -4154,20 +4154,9 @@
       "acrossGraphs": "Les instances des graphes sélectionnés",
       "instances": {
         "classInstances": "Instances de la classe",
-        "allInstances": "Toutes les instances",
         "selectedGraph": "Graphe sélectionné",
         "allGraphs": "Tous les graphes",
-        "loading": "Chargement des instances…",
-        "noMatchTitle": "Aucune instance ne correspond à cette recherche.",
-        "noMatchDescription": "Rien dans {graph} ne correspond à « {search} ».",
-        "none": "Aucune instance dans cette sélection.",
-        "rowNote": "une ligne par instance et par graphe",
-        "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} dans les graphes sélectionnés",
-        "selectToInspect": "sélectionnez une instance pour l’inspecter",
-        "readOnly": "lecture seule",
-        "openInOntology": "Ouvrir dans Ontologie",
-        "search": "Rechercher des instances",
-        "searchPlaceholder": "Rechercher des instances, appuyez sur Entrée…"
+        "openInOntology": "Ouvrir dans Ontologie"
       }
     },
     "networkBar": {
@@ -4374,23 +4363,6 @@
       "universe": "Univers de connaissances",
       "composition": "Composition des connaissances",
       "loading": "Chargement des connaissances de ces graphes…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Libellé",
-        "class": "Classe",
-        "graph": "Graphe",
-        "uri": "URI",
-        "bucket": "Catégorie",
-        "outgoing": "Sortantes",
-        "incoming": "Entrantes",
-        "properties": "Propriétés"
-      },
-      "onPage": "{count, plural, one {# instance sur cette page} other {# instances sur cette page}}",
-      "pagingTitle": "Le serveur pagine les instances ; un en-tête trie et filtre la page affichée.",
-      "paging": "les en-têtes trient et filtrent cette page",
-      "label": "Instances",
-      "noun": "instances"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",

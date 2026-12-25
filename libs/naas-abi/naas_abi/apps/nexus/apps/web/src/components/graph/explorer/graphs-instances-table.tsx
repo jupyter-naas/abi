@@ -1,22 +1,23 @@
 'use client';
 
 /**
- * The Knowledge graph's Instances tab: the instances of the graphs listed, A-Z, as the Graphs
- * table (database-view). Its first 50 are the sidebar's A-Z preview, read once for both;
- * the next come 50 at a time. A row opens the instance's page.
+ * The instances of several graphs or of a class, A-Z, as the Graphs table (database-view):
+ * the Knowledge graph's Instances tab (a workspace's, an organization's, the platform's) and
+ * the sidebar's class picks. In a workspace its first 50 are the sidebar's A-Z preview, read
+ * once for both; the next come 50 at a time. A row opens the instance's page.
  */
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { createSchema, type DatabaseSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { DatabaseBody } from '@/components/database-view/views';
 import { OntologyTopicIcon } from '@/components/ontology/ontology-topic-icon';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { useIndividualsListing } from '@/hooks/use-graph-search';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import { msg, translate, useText, type Text } from '@/i18n/message';
+import { msg, useText, type Text } from '@/i18n/message';
+import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { individualRecords, type IndividualRecord } from '@/lib/graph-explorer-page';
 
 export interface InstanceRow extends IndividualRecord {
@@ -75,8 +76,8 @@ function Value({ schema, record, propertyKey }: { schema: InstancesSchema; recor
   return <span className={value ? 'truncate' : 'text-muted-foreground'} title={propertyKey === 'graph' ? record.graphUri : undefined}>{value || '—'}</span>;
 }
 
-/** The rows' export: the table's columns, every row read so far. A component passes its `useText()`. */
-export function exportInstances(rows: InstanceRow[], format: UsersExportFormat, text: (value: Text) => string = translate) {
+/** The rows' export: the table's columns, every row read so far, in the page's language (`text`: its `useText()`). */
+export function exportInstances(rows: InstanceRow[], format: UsersExportFormat, text: (value: Text) => string) {
   const { properties } = instancesSchema(text);
   downloadTableExport(
     properties.map((property) => property.label),
@@ -87,24 +88,34 @@ export function exportInstances(rows: InstanceRow[], format: UsersExportFormat, 
   );
 }
 
-export function useGraphsInstances(workspaceId: string, graphs: string[], enabled: boolean, bucketOf: (classUri: string) => BfoBucketDef, graphLabels: Record<string, string>) {
-  const listing = useIndividualsListing(workspaceId, graphs, [], enabled);
+export function useGraphsInstances(
+  target: KnowledgeGraphTarget,
+  graphs: string[],
+  classes: string[],
+  enabled: boolean,
+  bucketOf: (classUri: string) => BfoBucketDef,
+  graphLabels: Record<string, string>,
+) {
+  const listing = useIndividualsListing(target, graphs, classes, enabled);
   const rows = useMemo(() => instanceRows(listing.items, bucketOf, graphLabels), [listing.items, bucketOf, graphLabels]);
   return { ...listing, rows };
 }
 
 export function GraphsInstancesTable({
   listing,
+  showGraph,
   onOpen,
 }: {
   listing: ReturnType<typeof useGraphsInstances>;
+  /** The Graph column: the rows may come from several graphs. */
+  showGraph: boolean;
   onOpen?: (row: InstanceRow) => void;
 }) {
   const t = useTranslations('graph.graphsInstancesTable');
   const tc = useTranslations('common');
   const text = useText();
   const schema = useMemo(() => instancesSchema(text), [text]);
-  const [view, setView] = useState(TABLE);
+  const [view, setView] = useState(() => (showGraph ? TABLE : { ...TABLE, visible: TABLE.visible.filter((key) => key !== 'graph') }));
   const groups = useMemo(() => {
     const { applyFilters, applySort, groupRecords } = schema;
     return groupRecords(applySort(applyFilters(listing.rows, view.filters, view.columnFilters), view.sort), view.groupBy);

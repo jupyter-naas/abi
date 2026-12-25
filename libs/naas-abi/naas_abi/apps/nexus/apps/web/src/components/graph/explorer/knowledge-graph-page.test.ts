@@ -9,10 +9,6 @@ import { createFormatter } from 'next-intl';
 const english = testText();
 const format = createFormatter({ locale: 'en' });
 
-// The inspector reads the workspace's routes: not what these tests look at.
-vi.mock('../instance-inspector', () => ({
-  InstanceInspector: ({ instance }: { instance: { uri: string } }) => `inspecting ${instance.uri}`,
-}));
 vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 /** The instance reads: what was asked, and what the server answers (`respond`). */
@@ -26,13 +22,18 @@ const server = vi.hoisted(() => ({
   retry: () => undefined as void,
 }));
 vi.mock('@/hooks/use-graph-request', () => ({
+  readGraph: async (endpoint: string, payload: string) => {
+    const body = JSON.parse(payload) as Record<string, unknown>;
+    server.reads.push({ endpoint, body });
+    return server.respond(body).data ?? { items: [], has_more: false };
+  },
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) server.reads.push({ endpoint, body });
     return { ...server.respond(body), retry: server.retry, refresh: () => undefined };
   },
 }));
 
-const { GraphDetail, InstancePanel, KnowledgeGraphList, graphKpis } = await import('./knowledge-graph-page');
+const { ClassInstances, GraphDetail, KnowledgeGraphList, graphKpis } = await import('./knowledge-graph-page');
 type KnowledgeGraphListProps = Parameters<typeof KnowledgeGraphList>[0];
 
 const KPIS = {
@@ -290,144 +291,49 @@ function serve(total: number, graph = SALES) {
   };
 }
 
-const panelProps = (overrides: Partial<Parameters<typeof InstancePanel>[0]> = {}): Parameters<typeof InstancePanel>[0] => ({
-  target: { scope: 'workspace', workspaceId: 'ws-1' },
-  graphs: [SALES],
-  classes: [],
-  catalog: [
-    { id: 'sales', uri: SALES, label: 'Sales', role_label: 'data' },
-    { id: 'leads', uri: LEADS, label: 'Leads', role_label: 'data' },
-  ],
-  allClasses: [{ uri: PERSON, label: 'Person', count: 120 }] as ExplorerOverview['classes'],
-  revision: 0,
-  ...overrides,
-});
 const lastRead = () => server.reads[server.reads.length - 1];
 const q = (selector: string) => mounted!.host.querySelector<HTMLElement>(selector);
-const firstLabel = () => q('tbody tr td')?.textContent;
 
-describe('InstancePanel', () => {
-  it('renders the instances as the settings table: sortable headers, the pager, Export', async () => {
-    serve(120);
-    mounted = await mount(InstancePanel, panelProps());
-    expect(lastRead()).toEqual({
-      endpoint: 'explorer/instances',
-      body: { workspace_id: 'ws-1', graph_uris: [SALES], class_uris: [], search: '', offset: 0, limit: 50 },
-    });
-    expect(q('[data-instances-table] table.org-settings-users-table')).not.toBeNull();
-    expect(q('[data-sort="label"]')).not.toBeNull();
-    expect(q('[data-filter-trigger="class"]')).not.toBeNull();
-    expect(q('[data-action="export"]')).not.toBeNull();
-    expect(q('[data-pager] [data-field="rows-shown"]')?.textContent).toBe('Rows 1–50');
-    // One graph: no Graph column; one table, one pager (the table pages nothing itself).
-    expect([...mounted.host.querySelectorAll('thead th')].map((th) => th.textContent)).not.toContain('Graph');
-    expect(mounted.host.querySelectorAll('tbody tr')).toHaveLength(50);
-    expect(mounted.host.querySelectorAll('[data-pager]')).toHaveLength(1);
-    // The search box is the kit's.
-    expect(q('input[type="search"][aria-label="Search instances"]')).not.toBeNull();
+describe('ClassInstances', () => {
+  const props = (overrides: Partial<Parameters<typeof ClassInstances>[0]> = {}): Parameters<typeof ClassInstances>[0] => ({
+    target: { scope: 'workspace', workspaceId: 'ws-1' },
+    graphs: [SALES],
+    classes: [PERSON],
+    catalog: [
+      { id: 'sales', uri: SALES, label: 'Sales', role_label: 'data' },
+      { id: 'leads', uri: LEADS, label: 'Leads', role_label: 'data' },
+    ],
+    allClasses: [{ uri: PERSON, label: 'Person', count: 120, parents: [] }] as ExplorerOverview['classes'],
+    onBack: vi.fn(),
+    onOpen: vi.fn(),
+    ...overrides,
   });
 
-  it('pages through the server: Next asks for the next offset, a page size for a new limit', async () => {
+  it('is the header, then the table: no second title, no search', async () => {
     serve(120);
-    mounted = await mount(InstancePanel, panelProps());
-    await mounted.click(q('[data-action="next-page"]'));
-    expect(lastRead().body).toMatchObject({ offset: 50, limit: 50 });
-    expect(q('[data-field="rows-shown"]')?.textContent).toBe('Rows 51–100');
-    expect(firstLabel()).toBe('Person 051');
-    await mounted.click(q('[data-action="next-page"]'));
-    expect(q('[data-field="rows-shown"]')?.textContent).toBe('Rows 101–120');
-    expect((q('[data-action="next-page"]') as HTMLButtonElement).disabled).toBe(true);
-    await mounted.select(q('[data-field="page-size"]'), '100');
-    expect(lastRead().body).toMatchObject({ offset: 100, limit: 100 });
-    await mounted.click(q('[data-action="previous-page"]'));
-    expect(lastRead().body).toMatchObject({ offset: 0, limit: 100 });
-    expect(mounted.host.querySelectorAll('tbody tr')).toHaveLength(100);
-  });
-
-  it('searches on Enter, from the first page, and clears with the box', async () => {
-    serve(120);
-    mounted = await mount(InstancePanel, panelProps());
-    await mounted.click(q('[data-action="next-page"]'));
-    const input = q('input[aria-label="Search instances"]');
-    await mounted.type(input, 'Person 07');
-    // Typing reads nothing: Enter (the form's submit) does.
-    expect(lastRead().body.search).toBe('');
-    const form = q('form[role="search"]') as HTMLFormElement;
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    mounted = await mount(ClassInstances, props());
     await mounted.flush();
-    expect(lastRead().body).toMatchObject({ search: 'Person 07', offset: 0, limit: 50 });
-    expect(mounted.host.querySelectorAll('tbody tr')).toHaveLength(10);
-    expect(q('[data-pager]')).toBeNull();
-    await mounted.type(input, '');
-    expect(lastRead().body).toMatchObject({ search: '', offset: 0 });
-  });
-
-  it('opens an instance in the inspector from its row (the workspace)', async () => {
-    serve(3);
-    mounted = await mount(InstancePanel, panelProps());
-    expect(text(mounted)).toContain('select an instance to inspect');
-    await mounted.click(q('tbody tr:nth-child(2) td:nth-child(2)'));
-    expect(q('aside.graph-instance-panel')?.textContent).toBe('inspecting https://ontology.example.org/id/person-2');
-    expect(q('tbody tr[data-selected]')?.textContent).toContain('Person 002');
-  });
-
-  it('reads only on the platform: the admin routes, no inspector', async () => {
-    serve(3);
-    mounted = await mount(InstancePanel, panelProps({ target: { scope: 'platform' } }));
-    expect(lastRead().endpoint).toBe('admin/explorer/instances');
-    expect('workspace_id' in lastRead().body).toBe(false);
-    expect(text(mounted)).toContain('read only');
-    expect(q('[data-action="open-instance"]')).toBeNull();
-    await mounted.click(q('tbody tr td'));
-    expect(q('aside')).toBeNull();
-  });
-
-  it('shows a Graph column across several graphs', async () => {
-    serve(4, LEADS);
-    mounted = await mount(InstancePanel, panelProps({ graphs: [] }));
-    expect(text(mounted)).toContain('All graphs');
-    const heads = [...mounted.host.querySelectorAll('thead th')].map((th) => th.textContent);
-    expect(heads).toEqual(['Label', 'Class', 'Graph', 'URI', 'Bucket', 'Outgoing', 'Incoming', 'Properties']);
-    expect([...mounted.host.querySelectorAll('tbody tr td:nth-child(3)')].map((td) => td.textContent)).toEqual([
-      'Leads',
-      'Leads',
-      'Leads',
-      'Leads',
-    ]);
-  });
-
-  it('says what one class is, with its count and its definition (what Details showed)', async () => {
-    serve(3);
-    mounted = await mount(InstancePanel, panelProps({ classes: [PERSON] }));
-    expect(q('.knowledge-graph-instances-heading h3')?.textContent).toBe('Person');
-    expect(text(mounted)).toContain('120 instances in the selected graphs');
+    expect(q('h2')?.textContent).toBe('Person');
+    expect(text(mounted)).toContain('120 instances');
     expect(q('[data-action="open-class"]')?.getAttribute('href')).toContain('/workspace/ws-1/ontology');
-    expect(lastRead().body.class_uris).toEqual([PERSON]);
+    expect(lastRead().body).toEqual({ workspace_id: 'ws-1', graph_uris: [SALES], class_uris: [PERSON], search: '', offset: 0, limit: 50 });
+    expect(mounted.host.querySelectorAll('h3')).toHaveLength(0);
+    expect(q('input[type="search"]')).toBeNull();
+    expect([...mounted.host.querySelectorAll('thead th')].map((th) => th.textContent)).not.toContain('Graph');
+    expect(text(mounted)).toContain('Person 050');
+    expect(text(mounted)).not.toContain('Person 051');
   });
 
-  it('says when it loads, fails, or finds no instance', async () => {
-    mounted = await mount(InstancePanel, panelProps());
-    expect(q('[aria-busy="true"]')).not.toBeNull();
-    expect(text(mounted)).toContain('Loading instances');
-    await mounted.unmount();
-    const retry = vi.fn();
-    server.retry = retry;
-    server.respond = () => ({ data: null, error: 'Could not load graph data. Please try again.', loading: false });
-    mounted = await mount(InstancePanel, panelProps());
-    expect(text(mounted)).toContain('Could not load graph data.');
-    await mounted.click([...mounted.host.querySelectorAll('button')].find((b) => b.textContent === 'Retry') ?? null);
-    expect(retry).toHaveBeenCalled();
-    await mounted.unmount();
-    serve(0);
-    mounted = await mount(InstancePanel, panelProps());
-    expect(text(mounted)).toContain('No instances in this selection.');
-    expect(q('[data-instances-table]')).toBeNull();
-    await mounted.unmount();
-    serve(3);
-    mounted = await mount(InstancePanel, panelProps());
-    await mounted.type(q('input[aria-label="Search instances"]'), 'nobody');
-    (q('form[role="search"]') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  it('shows more, and opens an instance on its page', async () => {
+    serve(70, LEADS);
+    const onOpen = vi.fn();
+    mounted = await mount(ClassInstances, props({ graphs: [SALES, LEADS], onOpen }));
     await mounted.flush();
-    expect(text(mounted)).toContain('No instances match this search.');
+    await mounted.click(q('.ontology-dashboard-more'));
+    await mounted.flush();
+    expect(lastRead().body.offset).toBe(50);
+    expect(text(mounted)).toContain('Person 070');
+    await mounted.click(q('tbody tr'));
+    expect(onOpen).toHaveBeenCalledWith('https://ontology.example.org/id/person-1', LEADS);
   });
 });

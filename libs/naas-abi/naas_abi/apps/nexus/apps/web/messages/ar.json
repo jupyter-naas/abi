@@ -4015,20 +4015,9 @@
       "acrossGraphs": "المثيلات في الرسوم البيانية المحدّدة",
       "instances": {
         "classInstances": "مثيلات الصنف",
-        "allInstances": "كل المثيلات",
         "selectedGraph": "الرسم البياني المحدّد",
         "allGraphs": "كل الرسوم البيانية",
-        "loading": "جارٍ تحميل المثيلات…",
-        "noMatchTitle": "لا تطابق أي مثيلات هذا البحث.",
-        "noMatchDescription": "لا شيء في {graph} يطابق «{search}».",
-        "none": "لا توجد مثيلات في هذا التحديد.",
-        "rowNote": "صف واحد لكل مثيل في كل رسم بياني",
-        "inSelectedGraphs": "{count, plural, zero {# مثيل} one {مثيل واحد} two {مثيلان} few {# مثيلات} many {# مثيلًا} other {# مثيل}} في الرسوم البيانية المحدّدة",
-        "selectToInspect": "يُرجى تحديد مثيل لفحصه",
-        "readOnly": "للقراءة فقط",
-        "openInOntology": "فتح في الأنطولوجيا",
-        "search": "البحث في المثيلات",
-        "searchPlaceholder": "البحث في المثيلات، ثم الضغط على Enter…"
+        "openInOntology": "فتح في الأنطولوجيا"
       }
     },
     "networkBar": {
@@ -4235,23 +4224,6 @@
       "universe": "عالم المعرفة",
       "composition": "تكوين المعرفة",
       "loading": "جارٍ تحميل معرفة هذه الرسوم البيانية…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "التسمية",
-        "class": "الصنف",
-        "graph": "الرسم البياني",
-        "uri": "URI",
-        "bucket": "الفئة",
-        "outgoing": "الصادرة",
-        "incoming": "الواردة",
-        "properties": "الخصائص"
-      },
-      "onPage": "{count, plural, zero {# مثيل في هذه الصفحة} one {مثيل واحد في هذه الصفحة} two {مثيلان في هذه الصفحة} few {# مثيلات في هذه الصفحة} many {# مثيلًا في هذه الصفحة} other {# مثيل في هذه الصفحة}}",
-      "pagingTitle": "يقسّم الخادم المثيلات إلى صفحات؛ ويفرز العنوان الصفحة المعروضة ويصفّيها.",
-      "paging": "العناوين تفرز هذه الصفحة وتصفّيها",
-      "label": "المثيلات",
-      "noun": "مثيلات"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",

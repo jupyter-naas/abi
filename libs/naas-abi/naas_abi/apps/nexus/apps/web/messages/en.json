@@ -4154,20 +4154,9 @@
       "acrossGraphs": "The instances across the selected graphs",
       "instances": {
         "classInstances": "Class instances",
-        "allInstances": "All instances",
         "selectedGraph": "Selected graph",
         "allGraphs": "All graphs",
-        "loading": "Loading instances…",
-        "noMatchTitle": "No instances match this search.",
-        "noMatchDescription": "Nothing in {graph} matches “{search}”.",
-        "none": "No instances in this selection.",
-        "rowNote": "one row per instance per graph",
-        "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} in the selected graphs",
-        "selectToInspect": "select an instance to inspect",
-        "readOnly": "read only",
-        "openInOntology": "Open in Ontology",
-        "search": "Search instances",
-        "searchPlaceholder": "Search instances, press Enter…"
+        "openInOntology": "Open in Ontology"
       }
     },
     "networkBar": {
@@ -4374,23 +4363,6 @@
       "universe": "Knowledge universe",
       "composition": "Knowledge composition",
       "loading": "Loading the knowledge of these graphs…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Label",
-        "class": "Class",
-        "graph": "Graph",
-        "uri": "URI",
-        "bucket": "Bucket",
-        "outgoing": "Outgoing",
-        "incoming": "Incoming",
-        "properties": "Properties"
-      },
-      "onPage": "{count, plural, one {# instance on this page} other {# instances on this page}}",
-      "pagingTitle": "The server pages the instances; a header sorts and filters the page shown.",
-      "paging": "headers sort and filter this page",
-      "label": "Instances",
-      "noun": "instances"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",
