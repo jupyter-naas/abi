@@ -18,12 +18,16 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
+from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions as TripleStoreErrors
 
 logger = logging.getLogger(__name__)
 
 # Fuseki rejects very large VALUES blocks (HTTP 400); hierarchy is best-effort only.
 _CATALOG_ENRICH_CLASS_LIMIT = 250
 _CATALOG_LABEL_BATCH = 80
+# A graph that does not exist, or that the caller does not read.
+_NOT_THERE = (TripleStoreErrors.GraphNotFoundError, PermissionDeniedError, ResourceNotFoundError)
 
 PREFIXES = """
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -165,32 +169,45 @@ def _enrich_catalog_classes(
     classes: dict[str, dict[str, Any]],
     graphs: list[str],
     schema_uri: str,
-) -> None:
+) -> bool:
+    """Label ``classes``, link them to their superclasses and describe them. False when the
+    hierarchy could not be read: the classes are then of no known bucket."""
     ranked = sorted(
         classes.values(),
         key=lambda c: (-int(c["count"]), c["label"].lower(), c["uri"]),
     )[:_CATALOG_ENRICH_CLASS_LIMIT]
     if not ranked:
-        return
+        return True
     class_values = " ".join(map(sparql_iri, (c["uri"] for c in ranked)))
     defining = _defining_graphs(graphs, schema_uri)
-    schema_scope = values(defining)
     # Up the hierarchy through superclasses and equivalent classes alike (either way
     # round): `abi:Quality owl:equivalentClass bfo:BFO_0000019` is how many reach BFO.
     step = "(rdfs:subClassOf|owl:equivalentClass|^owl:equivalentClass)"
-    for row in _try_rows(
-        store,
-        f"""
+    hierarchy: list[dict[str, Any]] = []
+    complete = True
+    # One graph at a time: over two, the store walks the path from every class of both and
+    # runs out of time. The same by ``VALUES ?g``, even over one.
+    for graph in defining:
+        try:
+            hierarchy += rows(
+                store,
+                f"""
           SELECT DISTINCT ?child ?kind ?parent WHERE {{
-            VALUES ?cls {{ {class_values} }} {schema_scope}
-            GRAPH ?g {{ ?cls {step}* ?child .
+            VALUES ?cls {{ {class_values} }}
+            GRAPH {sparql_iri(graph)} {{ ?cls {step}* ?child .
               {{ ?child rdfs:subClassOf ?parent . BIND("sub" AS ?kind) }}
               UNION {{ ?child owl:equivalentClass ?parent . BIND("eq" AS ?kind) }}
               UNION {{ ?parent owl:equivalentClass ?child . BIND("eq" AS ?kind) }}
               FILTER(isIRI(?child) && isIRI(?parent) && ?child != ?parent) }}
           }}
         """,
-    ):
+            )
+        except _NOT_THERE:
+            continue
+        except Exception as exc:  # noqa: BLE001 - the page still lists the classes
+            logger.warning("The hierarchy of the classes of %s was not read: %r", graph, exc)
+            complete = False
+    for row in hierarchy:
         child, parent = str(row["child"]), str(row["parent"])
         for uri in (child, parent):
             classes.setdefault(
@@ -219,6 +236,7 @@ def _enrich_catalog_classes(
     # Their description, where the schema graph gives one: what a class picker shows.
     for uri, description in term_definitions(store, uris, *defining).items():
         classes[uri]["description"] = description
+    return complete
 
 
 _DEFINITION_PREDICATES = (
@@ -306,6 +324,7 @@ def catalog(
     ``class_counts`` (class URI -> instances) lets the caller supply counts from
     per-graph snapshots instead of scanning every selected graph again here.
     ``classes`` (a previous answer's, kept by the caller) skips the store entirely.
+    ``complete`` is False when the classes are not to be kept: their hierarchy was not read.
     """
     graph_catalog = {
         g.uri: {
@@ -323,12 +342,14 @@ def catalog(
             "graphs": list(graph_catalog.values()),
             "selected_graphs": [],
             "classes": [],
+            "complete": True,
         }
     if classes is not None:
         return {
             "graphs": list(graph_catalog.values()),
             "selected_graphs": graphs,
             "classes": classes,
+            "complete": True,
         }
     if class_counts is None:
         found = _catalog_class_counts(store, graphs)
@@ -337,12 +358,12 @@ def catalog(
             uri: {"uri": uri, "label": local_name(uri), "count": count, "parents": []}
             for uri, count in class_counts.items()
         }
-    if found:
-        _enrich_catalog_classes(store, found, graphs, schema_uri)
+    complete = _enrich_catalog_classes(store, found, graphs, schema_uri)
     return {
         "graphs": list(graph_catalog.values()),
         "selected_graphs": graphs,
         "classes": sorted(found.values(), key=lambda c: (c["label"].lower(), c["uri"])),
+        "complete": complete,
     }
 
 
