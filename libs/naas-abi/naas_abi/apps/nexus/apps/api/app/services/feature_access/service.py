@@ -2930,11 +2930,18 @@ class FeatureAccessService:
 
     async def give_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
         """Offer the created ontology ``ref`` in the workspace (``OfferOntologies``), to
-        read within each person's level. Nexus decided it already (see above)."""
+        read within each person's level. Nexus decided it already (see above). Opened in
+        the workspace's organization first: its "<O> access" bounds the offer (#2295)."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+            open_ontologies,
+        )
+
         access_id = await self._access_policy_id(workspace_id)
 
         def write(iam: Any) -> None:
             policy = iam.get_policy(access_id)
+            if policy.parent_id:
+                open_ontologies(iam, str(policy.parent_id), {ref})
             offer = offer_of(policy.document)
             if ref in offer.ontologies:
                 return
@@ -2977,8 +2984,13 @@ class FeatureAccessService:
         """Share the created ontology ``ref`` with every workspace of the organization, to
         read, or stop sharing it (``shared=False``): ``OfferOntologiesOrg`` of each of
         their access policies. A workspace made later starts with it
-        (``container_defaults.organization_ontologies``). Answers the containers of the
-        workspaces written."""
+        (``container_defaults.organization_ontologies``). Sharing opens it in the
+        organization's own access first, which bounds them (#2295); stopping leaves that
+        alone. Answers the containers of the workspaces written."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+            open_ontologies,
+        )
+
         record = await self._defaults_of(org_container(org_id))
         parent = getattr(record, "access_policy_id", None)
         if not parent:
@@ -2986,6 +2998,8 @@ class FeatureAccessService:
 
         def write(iam: Any) -> list[str]:
             written: list[str] = []
+            if shared:
+                open_ontologies(iam, parent, {ref})
             for sub in iam.list_sub_policies(parent):
                 owner = str(getattr(sub, "owner_scope", ""))
                 if not is_workspace_container(owner):

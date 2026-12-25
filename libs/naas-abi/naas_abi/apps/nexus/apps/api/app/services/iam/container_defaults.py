@@ -49,7 +49,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
@@ -551,6 +551,25 @@ def widen_offer(iam: Any, policy_id: str | None, offer: Offer) -> bool:
 
     AUTHZ.forget_offers()  # what the lists show (``filter_scopes``)
     return True
+
+
+def open_ontologies(iam: Any, policy_id: str | None, refs: Iterable[str]) -> bool:
+    """The created ontologies ``refs`` (their IRIs) allowed by ``policy_id`` and every
+    policy above it, the farthest first (``widen_offer``): an organization's "<O> access"
+    bounds what its workspaces offer, so an ontology Nexus gives a workspace is opened
+    there first (issue #2295), as a configured seed is (``widen_configured_orgs``). Only
+    those IRIs: what else the organization closes stays closed. As ``api``; whether
+    anything changed."""
+    wanted = frozenset(refs)
+    if not policy_id or not wanted:
+        return False
+    chain = [policy_id]
+    while (parent := iam.get_policy(chain[-1]).parent_id) is not None:
+        chain.append(str(parent))
+    changed = False
+    for above in reversed(chain):
+        changed = widen_offer(iam, above, Offer(ontologies=wanted)) or changed
+    return changed
 
 
 def defaults_store_of(adapter: Any) -> DefaultsStore | None:
@@ -1790,6 +1809,7 @@ async def migrate(db: AsyncSession, defaults: ContainerDefaults = CONTAINER_DEFA
 __all__ = [
     "OfferSourceNotFoundError",
     "ensure_default_org_offer",
+    "open_ontologies",
     "ADMIN_ROLES",
     "CONTAINER_DEFAULTS",
     "ContainerDefaults",

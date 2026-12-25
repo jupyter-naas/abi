@@ -5,8 +5,9 @@
 The Ontology pages of a workspace: the ontologies it reads (modules' files, remote modules' texts, and the ones
 made or imported in a workspace), their dictionary, overview and exports, and the maintenance of a workspace's own:
 create (#1718), import, change and delete terms, rename and delete (#2199), and their version history (#2200). Who reads an ontology is the workspace's
-offer (`OfferOntologies`, `OfferOntologiesOrg`) and IAM (`UseOntology`, `GetOntology`); who changes one is a member
-of the workspace that made or imported it.
+offer (`OfferOntologies`, `OfferOntologiesOrg`) and IAM (`UseOntology`, `GetOntology`), within its organization's access:
+giving a created ontology opens its IRI there too (`container_defaults.open_ontologies`, #2295); who changes one is a
+member of the workspace that made or imported it.
 
 Decisions: `docs/adr/20261202_ontology_created_as_named_graph.md` (created ontologies, a named graph each, given at
 creation) and `docs/adr/20261222_ontology_import_and_maintenance.md` (import saved whole, blank nodes skolemized,
