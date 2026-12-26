@@ -7,8 +7,8 @@ import hashlib
 import json
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Generator, Sequence
+from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, NamedTuple, cast
@@ -61,6 +61,8 @@ DOCUMENT_OVERHEAD = 64
 INDEX_TEXT_PREFIX = 256
 # The rows SQLite joins in one answer of an aggregate: a few milliseconds each.
 JOINED_ROWS = 2_000
+# The same for whole documents, whose size has no bound: SQLite's strings have.
+JOINED_DOCUMENTS = 100
 
 
 class SortParts(NamedTuple):
@@ -952,26 +954,37 @@ class DocumentSQL(ABC):
             if limit is not None:
                 statement += f" ORDER BY {ordering} LIMIT {self.p}"
                 params.append(limit + 1)
-            rows = self.json_rows(connection, statement, params)
-            if projected is None:
-                rows = ([_at(data, path) for path in paths] for data in rows)
-            return fold(rows, groupings, limit, decode=_figure)
+            # Closed before the connection goes back: a limit stops the read early.
+            with closing(
+                self.json_rows(
+                    connection,
+                    statement,
+                    params,
+                    JOINED_ROWS if projected else JOINED_DOCUMENTS,
+                )
+            ) as rows:
+                values = (
+                    rows
+                    if projected
+                    else ([_at(data, path) for path in paths] for data in rows)
+                )
+                return fold(values, groupings, limit, decode=_figure)
 
     def json_rows(
-        self, connection: Any, statement: str, params: Sequence[Any]
-    ) -> Iterator[Any]:
+        self, connection: Any, statement: str, params: Sequence[Any], joined_rows: int
+    ) -> Generator[Any]:
         """The one JSON column of ``statement``, row after row. SQLite hands
         the interpreter over at each row it returns, and waits for it back:
         two reads at once took four times as long as one (#2312). It joins
-        ``JOINED_ROWS`` of them itself, and returns that many times fewer."""
+        ``joined_rows`` of them itself, and returns that many times fewer."""
         if self.pg:
             # A server-side cursor: a plain one holds every row before the first.
             with connection.cursor(name="figures") as cursor:
-                cursor.itersize = JOINED_ROWS
+                cursor.itersize = joined_rows
                 for (row,) in cursor.execute(statement, params):
                     yield json.loads(row) if isinstance(row, str) else row
             return
-        joined = f"SELECT '[' || group_concat(fields, ',') || ']' FROM (SELECT fields, (row_number() OVER () - 1) / {JOINED_ROWS} AS part FROM ({statement})) GROUP BY part ORDER BY part"  # nosec B608
+        joined = f"SELECT '[' || group_concat(fields, ',') || ']' FROM (SELECT fields, (row_number() OVER () - 1) / {joined_rows} AS part FROM ({statement})) GROUP BY part ORDER BY part"  # nosec B608
         for (rows,) in connection.execute(joined, params):
             yield from json.loads(rows)
 

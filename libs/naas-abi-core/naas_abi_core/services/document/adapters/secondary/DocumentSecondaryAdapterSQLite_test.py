@@ -4,7 +4,7 @@ import sqlite3
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 from unittest.mock import Mock, patch
@@ -494,5 +494,44 @@ def test_an_aggregate_over_a_range_of_dates_calls_no_python_per_row(tmp_path):
             )
             assert figures.groupings[0][0].count == (limit or total)
             assert len(calls) < 50, Counter(calls)
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("field", ["n", "é"])  # projected, or read from the document
+def test_an_aggregate_its_limit_cuts_closes_its_rows_in_the_transaction(
+    tmp_path, field
+):
+    """Closed later, a PostgreSQL cursor would be closed on a pooled connection
+    another caller may hold by then."""
+    store = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    steps: list[str] = []
+    transaction, json_rows = store.transaction, store.json_rows
+
+    @contextmanager
+    def watched_transaction(**options):
+        with transaction(**options) as connection:
+            yield connection
+        steps.append("transaction ended")
+
+    def watched_rows(*args):
+        try:
+            yield from json_rows(*args)
+        finally:
+            steps.append("rows closed")
+
+    try:
+        store.ensure_collection("module", CollectionSpec(name="records"))
+        for n in range(4):
+            store.put("module", "records", f"d{n}", {field: n}, None)
+        with (
+            patch.object(store, "transaction", watched_transaction),
+            patch.object(store, "json_rows", watched_rows),
+        ):
+            figures = store.aggregate(
+                "module", "records", (), (Grouping(quantile_of=(field,)),), None, 2
+            )
+        assert figures.truncated
+        assert steps == ["rows closed", "transaction ended"]
     finally:
         store.close()
