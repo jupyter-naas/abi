@@ -121,6 +121,14 @@
 
 <!-- version list -->
 
+## v8.34.2 (2026-12-26)
+
+### Bug Fixes
+
+- **nexus-web**: One spacing on every settings page
+  ([`1f5a3dc`](https://github.com/jupyter-naas/abi/commit/1f5a3dca1f3f4c8acac969ab575b8ce75629bf13))
+
+
 ## v8.34.1 (2026-12-26)
 
 ### Bug Fixes
