@@ -143,23 +143,26 @@ export function pagesSsoAudience(url: string): string | null {
   }
 }
 
+/** What the page knows of an app's portal: whether it has a sign-in (`portal_sign_in`). */
+export type PortalApp = { id: string; portalSignIn: boolean };
+
 /** The body of `POST /api/apps/sso-token` for an app framed from `url`. */
 export type PortalSsoTokenRequest = { workspace_id: string; audience: string; app_id: string };
 
 /**
  * What to ask for the app framed from `url` (after any dev rewrite), or null when it
- * needs no portal sign-in: a bundled or remote app (`/app-html/…`, opened with a link
- * or a grant) or a URL that is no web origin. The audience is the host framed.
+ * needs no portal sign-in: an app whose portal has none, a bundled or remote app
+ * (`/app-html/…`, opened with a link or a grant) or a URL that is no web origin. The audience is the host framed.
  */
 export function portalSsoTokenRequest(
-  appId: string,
+  app: PortalApp,
   url: string,
   workspaceId: string,
 ): PortalSsoTokenRequest | null {
-  if (isBundledAppHtmlUrl(url)) return null;
+  if (!app.portalSignIn || isBundledAppHtmlUrl(url)) return null;
   const audience = pagesSsoAudience(url);
   if (!audience) return null;
-  return { workspace_id: workspaceId, audience, app_id: appId };
+  return { workspace_id: workspaceId, audience, app_id: app.id };
 }
 
 /** `id=url` pairs, comma-separated. The first `=` separates the catalog id from the URL. */
@@ -216,6 +219,15 @@ export function portalPagesSsoEmbedUrl(url: string): string {
   } catch {
     return url;
   }
+}
+
+/**
+ * Where an app opens, before any token: the sign-in page of a portal that has one,
+ * else the exact address (`url` after any dev rewrite).
+ */
+export function appBaseEmbedUrl(app: PortalApp, url: string): string {
+  const resolved = resolveAppEmbedUrl(url);
+  return portalSsoTokenRequest(app, resolved, '') ? portalPagesSsoEmbedUrl(resolved) : resolved;
 }
 
 /** Attach ``?sso=`` for a Cloudflare Pages portal handshake. */

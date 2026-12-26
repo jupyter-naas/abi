@@ -54,9 +54,16 @@ on/off state of its own for an app.
   - **The dev origin.** On a local Nexus on loopback, the setting `nexus_dev_app_urls` (`NEXUS_DEV_APP_URLS`:
     `id=url`, comma-separated) may add the host of that app's dev origin (`pages_sso.dev_app_url`). The map has no
     built-in entries.
-  - **The web app needs nothing.** The Apps page always sends `app_id` (`portalSsoTokenRequest`), and on any error
-    (an app without a secret included) it frames the app without `?sso=`.
+  - **The web app is told who has one.** `GET /api/apps/` sets `portal_sign_in` on an app with a secret (the fact,
+    never the secret). For that app alone the Apps page opens a root address at `/login.html`
+    (`appBaseEmbedUrl`) and asks for a token (`portalSsoTokenRequest`, always with `app_id`); on any error it opens
+    the app without `?sso=`. Every other external app opens at the exact `url` of its manifest.
   - A view refuses the route.
+- **How an app opens** is its manifest's `open_in`: `embed` (default, framed) or `new_tab`, for a site that refuses to
+  be framed (`X-Frame-Options`, `frame-ancestors`): the Apps page makes no iframe and shows an "Open" button. The
+  module says it because the page cannot find out: for any cross-origin frame, refused or loaded, `load` fires and
+  `contentDocument` is `null`. An unknown value is logged and read as `embed`. A remote module's app is always
+  `embed`: Nexus serves its page itself.
 - **A remote app is installed while a READY module serves it** (`_remote_app_info`): the Apps pages and the
   workspace settings list only installed apps, as for a loaded module's.
 - **No per-workspace switch.** The app-config routes (`GET|POST /api/apps/{ws}`, `GET|PATCH|DELETE

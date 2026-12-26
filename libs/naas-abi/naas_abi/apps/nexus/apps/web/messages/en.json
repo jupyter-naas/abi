@@ -3080,8 +3080,7 @@
       "hideDetails": "Hide details",
       "showDetails": "Show details",
       "errorTitle": "Could not open app",
-      "blockedTitle": "Embedding blocked",
-      "blocked": "This site has disabled embedding via <code>{header}</code>. Open it in a new tab instead.",
+      "opensInNewTab": "This app opens in its own tab",
       "open": "Open {name}",
       "preparing": "Preparing secure app session…"
     },
