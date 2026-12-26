@@ -10,9 +10,12 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     UserModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer, offer_document
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__postgres import (  # noqa: E501
     IdentitySourceSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import IdentityOffer
+from naas_abi_core.engine.call_context import as_service_account
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 T0 = datetime.datetime(2026, 5, 1, 9, 30)
@@ -35,6 +38,29 @@ async def test_load_snapshot_reads_every_identity_table(tmp_path, nexus_iam) -> 
     # A role in one of the org's workspaces only: linked to the org, no org role.
     nexus_iam.grant("usr-3", "viewer", nexus_iam.workspace("org-1", "ws-1"))
     nexus_iam.platform_admin("usr-1")
+    # An organization that allows its workspaces everything but one feature.
+    allowed = Offer.of(
+        features=["files", "chat"], modules=["bob", "acme.crm"], ontologies=["*"], models=["*"]
+    )
+    policy_id = nexus_iam.grouped_org("org-1").access_policy_id
+    with as_service_account("api"):
+        policy = nexus_iam.iam.get_policy(policy_id)
+        nexus_iam.iam.update_policy(
+            policy_id, expected_revision=policy.revision, document=offer_document(allowed)
+        )
+    nexus_iam.grouped_workspace(
+        "org-1",
+        "ws-1",
+        offer=Offer.of(
+            features=["files", "chat", "maps"],
+            agents=[("bob", "BobAgent")],
+            modules=["acme.crm"],
+            ontologies=["naas_abi:BFO7Buckets.ttl"],
+            ontologies_org=["http://ontology.naas.ai/Fleet"],
+            models=["*"],
+            graphs_read=["abi:triple_store:graph/http%3A%2F%2Fex.org%2Fg"],
+        ),
+    )
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}")
     async with engine.begin() as conn:
         for model in _TABLES:
@@ -131,3 +157,15 @@ async def test_load_snapshot_reads_every_identity_table(tmp_path, nexus_iam) -> 
     # the graph scale with workspaces x agents (25k rows on 115 workspaces).
     [agent] = snapshot.agent_configs
     assert (agent.id, agent.class_name, agent.is_default) == ("agc-1", "BobAgent", True)
+
+    assert snapshot.offers == [
+        IdentityOffer(
+            workspace_id="ws-1",
+            features=("chat", "files"),
+            agents=(("acme.crm", "*"), ("bob", "BobAgent")),
+            apps=(("acme.crm", "*"),),
+            ontologies=("http://ontology.naas.ai/Fleet", "naas_abi:BFO7Buckets.ttl"),
+            models=("*",),
+            graphs=("http://ex.org/g",),
+        )
+    ]

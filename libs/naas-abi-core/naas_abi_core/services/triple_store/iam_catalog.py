@@ -16,6 +16,8 @@ from naas_abi_core.services.iam.catalog import (
     service_action,
     stream_subjects,
 )
+from naas_abi_core.services.iam.IAMPorts import Seal
+from naas_abi_core.services.iam.names import encode_id, resource_name
 
 SERVICE = "triple_store"
 SUBJECT_PREFIX = "abi.svc.triple_store.v1"
@@ -152,4 +154,23 @@ CATALOG = ActionCatalog(
             events=event_types(EVENTS, "SchemaRemoved", "TripleStoreError"),
         ),
     ),
+)
+
+# The graph of the platform itself (its organizations, workspaces, people, roles and
+# offers) and those below it, one per organization (#2235). Nexus derives them.
+PLATFORM_GRAPH = "http://ontology.naas.ai/graph/platform"
+GRAPH_WRITES = ("Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph")
+
+# Written by Nexus (``api``) alone, and by the engine, which restores snapshots: no
+# policy, the platform admin's included, writes, clears or drops one. Reading them
+# stays IAM's to give. At the platform only: a graph of the same IRI that a workspace
+# made before is that workspace's, and stays writable there.
+SEALS: tuple[Seal, ...] = tuple(
+    Seal(
+        resource_name(SERVICE, GRAPH, PLATFORM_GRAPH, kind="opaque") + rest,
+        "api",
+        co_owners=("engine",),
+        actions=tuple(CATALOG.qualified(action) for action in GRAPH_WRITES),
+    )
+    for rest in ("", encode_id("/", "opaque") + "*")
 )

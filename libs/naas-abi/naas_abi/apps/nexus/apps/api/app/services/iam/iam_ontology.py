@@ -53,10 +53,12 @@ ROLE_LEVELS: dict[str, tuple[Level, ...]] = {
     roles.PLATFORM_ADMIN: LEVELS,
 }
 # The Nexus access roles (NexusPlatformOntology) a built-in role is attached as: at a
-# workspace, at an organization (which has no viewers), or at the platform.
+# workspace, at an organization (which has no viewers), or at the platform. Not
+# ``nexus:OrganizationMemberRole``: an organization's Member holds "Organization view"
+# there (``levels.ORG_VIEW``), never ``builtin.member`` (#2235).
 NEXUS_ROLES: dict[str, tuple[str, ...]] = {
     roles.VIEWER: ("WorkspaceViewerRole",),
-    roles.MEMBER: ("WorkspaceMemberRole", "OrganizationMemberRole"),
+    roles.MEMBER: ("WorkspaceMemberRole",),
     roles.ADMIN: ("WorkspaceAdminRole", "OrganizationAdminRole"),
     roles.OWNER: ("WorkspaceOwnerRole", "OrganizationOwnerRole"),
     roles.PLATFORM_ADMIN: ("PlatformSuperadminRole",),

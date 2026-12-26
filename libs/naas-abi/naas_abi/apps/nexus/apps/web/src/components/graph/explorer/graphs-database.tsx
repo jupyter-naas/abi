@@ -13,7 +13,7 @@ import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { createSchema, type DatabaseSchema, type PropertyDef, type ViewConfig } from '@/components/database-view/model';
 import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/database-view/use-database-views';
-import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
+import { ViewBar, ViewTabs, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import type { ExplorerGraphMetrics, KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { msg, translate, useText, type Text } from '@/i18n/message';
@@ -75,7 +75,7 @@ export function graphRecords(metrics: ExplorerGraphMetrics[], target: KnowledgeG
       instances: graph.pending ? null : graph.named_individuals ?? null,
       classes: graph.pending ? null : graph.classes ?? null,
       owner,
-      access: target.scope === 'platform' ? null : graph.can_write ? 'write' : 'read',
+      access: target.scope !== 'workspace' ? null : graph.can_write ? 'write' : 'read',
       updatedAt: graph.updated_at ?? null,
       description: graph.description?.trim() || null,
       pending: !!graph.pending,
@@ -148,7 +148,8 @@ const DEFAULT_VISIBLE: Record<GraphViewType, GraphKey[]> = {
 /** The properties a card shows as badges; the others are its facts. */
 const BADGE_KEYS: GraphKey[] = ['role', 'access', 'owner'];
 
-/** The views of a scope. The platform shows no access: its administrators read every graph. */
+/** The views of a scope. Only a workspace's graphs say an access (the others are read only),
+ *  and an organization's graph no owner workspace. */
 export function graphViews(scope: KnowledgeGraphTarget['scope'], text: (value: Text) => string = translate): DatabaseViewsOptions<GraphKey, GraphViewType> {
   const types: Record<GraphViewType, string> = {
     gallery: text(msg('graph.graphsDatabase.views.gallery')),
@@ -157,7 +158,7 @@ export function graphViews(scope: KnowledgeGraphTarget['scope'], text: (value: T
   // The default views' names: the table lists the graphs (the Instances tab lists their instances).
   const names: Record<GraphViewType, string> = { gallery: types.gallery, table: text(msg('graph.graphsDatabase.views.graphs')) };
   const visible = (type: GraphViewType) =>
-    DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || key !== 'access');
+    DEFAULT_VISIBLE[type].filter((key) => scope === 'workspace' || (key !== 'access' && (scope === 'platform' || key !== 'owner')));
   const options: DatabaseViewsOptions<GraphKey, GraphViewType> = {
     // v3 dropped Board; v4 names the table "Graphs". Views saved before are not read back.
     storagePrefix: 'nexus.graph.graphs.views.v4',
@@ -275,8 +276,8 @@ export interface GraphsPageTab {
   onLeave: () => void;
   /** What the tab shows under the bar. */
   content: ReactNode;
-  /** The bar's tools on the tab (Export). */
-  actions?: ReactNode;
+  /** The tab's own bar, given the tabs to draw on its left; without one, the tabs alone. */
+  bar?: (tabs: ReactNode) => ReactNode;
 }
 
 export function GraphsDatabase({
@@ -308,10 +309,11 @@ export function GraphsDatabase({
   const shown = useMemo(() => graphGroups(schema, records, view, search), [schema, records, view, search]);
   const count = shown.reduce((n, group) => n + group.records.length, 0);
   const pageTab = tabs.find((tab) => tab.active);
+  const pinned = tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }));
 
   return (
     <div className="graph-database">
-      <ViewBar
+      {pageTab?.bar ? pageTab.bar(<ViewTabs api={api} viewTypes={viewTypes} pinned={pinned} flush />) : <ViewBar
         api={api}
         schema={schema}
         viewTypes={viewTypes}
@@ -322,10 +324,9 @@ export function GraphsDatabase({
         iconOnly
         singleRow
         flush
-        pinnedTab={tabs.map(({ id, label, icon, at, active, onSelect, onLeave }) => ({ id, label, icon, at, active, onSelect, onLeave }))}
+        pinnedTab={pinned}
         toolsHidden={!!pageTab}
-        actions={pageTab?.actions}
-      />
+      />}
       {pageTab ? (
         pageTab.content
       ) : api.hydrated || !workspaceId ? (

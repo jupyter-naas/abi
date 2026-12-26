@@ -4,6 +4,7 @@ from enum import Enum
 from typing import cast
 
 from langchain_core.tools import BaseTool
+from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
 from naas_abi.ontologies.modules.NexusPlatformOntology import (
     Agent,
     AgentIntent,
@@ -179,7 +180,11 @@ class NexusPlatformPipeline(Pipeline):
             # signature that will never match.
             return "unavailable"
 
-        graph_uris = sorted(str(g) for g in self.__triple_store.list_graphs())
+        graph_uris = sorted(
+            uri
+            for uri in map(str, self.__triple_store.list_graphs())
+            if not is_platform_graph(uri)
+        )
 
         parts = [
             f"v:{_SIGNATURE_VERSION}",
@@ -371,7 +376,12 @@ class NexusPlatformPipeline(Pipeline):
         logger.debug(f"Nexus graph URIs: {nexus_graph_uris}")
         # Some triple-store adapters do not list empty named graphs after clear_graph().
         # Ensure the Nexus graph itself is always considered for registration.
-        graph_uris = {URIRef(uri) for uri in self.__triple_store.list_graphs()}
+        # The platform's graphs (#2235) are the identity graph sync's to list.
+        graph_uris = {
+            URIRef(uri)
+            for uri in self.__triple_store.list_graphs()
+            if not is_platform_graph(str(uri))
+        }
         graph_uris.add(self.__nexus_graph_uri)
         # A workspace's ontology is a named graph too, but not a knowledge graph: its
         # entry is the ontology registry's (#1718, #2199).

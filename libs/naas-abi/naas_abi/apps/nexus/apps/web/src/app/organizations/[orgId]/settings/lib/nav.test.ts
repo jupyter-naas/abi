@@ -59,6 +59,7 @@ describe('org settings nav', () => {
       'workspaces',
       'users',
       'groups',
+      'knowledge-graph',
       'policies',
       'features',
       'core-services',
@@ -156,6 +157,7 @@ describe('org settings nav › Analytics', () => {
       'users',
       'groups',
       'analytics',
+      'knowledge-graph',
       'policies',
       'features',
       'core-services',
@@ -236,5 +238,12 @@ describe('orgSettingsRedirect', () => {
   it('leaves Modules, a page again (Access › Modules), where it is', () => {
     expect(orgSettingsRedirect('/organizations/org-1/settings/modules')).toBeNull();
     expect(orgSettingsRedirect('/organizations/org-1/settings/constructor')).toBeNull();
+  });
+});
+
+describe('org settings nav › Knowledge graph (#2235)', () => {
+  it("opens the organization's graph to its owners and admins, and to no one else", () => {
+    for (const role of ['owner', 'admin']) expect(slugs(role)).toContain('knowledge-graph');
+    for (const role of ['member', null]) expect(slugs(role, BOTH)).not.toContain('knowledge-graph');
   });
 });

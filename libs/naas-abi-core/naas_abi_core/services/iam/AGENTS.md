@@ -737,7 +737,8 @@ resource.
 ```text
 decide(ctx, action, resource):
   1. if P.status != active, or U set and U.status != active:  DENY (suspended)
-  2. if resource is sealed and its owner != P:                DENY (sealed)
+  2. if a seal closes action on resource, and P is not its
+     owner or U is set:                                       DENY (sealed)
   3. d_P = principal_decision(P)
      d_U = principal_decision(U) if U set else ALLOW
   4. if d_P == EXPLICIT_DENY or d_U == EXPLICIT_DENY:         DENY (explicit_deny)
@@ -1250,16 +1251,21 @@ one it ruled out. Nothing appears that the caller may not grant.
 
 ## Sealed resources
 
-A sealed resource is a resource pattern bound to one principal. No other principal
-is ever allowed on it, whatever its policies say, `engine`, `api` and the platform
-admin included, and acting on behalf of a user never opens one. Seals are declared
+A sealed resource is a resource pattern bound to its owner (`Seal.owner`, and any
+`co_owners`). No other principal is ever allowed on it, whatever its policies say,
+`engine`, `api` and the platform admin included, and acting on behalf of a user never
+opens one. A seal may close only some actions (`Seal.actions`): the others stay IAM's
+to give. Seals are declared
 in code by the service that owns them (`iam_catalog.py`, next to each service's
 catalog) and loaded at boot; no API changes them, so editing policies cannot open
 them. The seals: the built-in IdP's document namespace `idp` (namespace, collections
 and documents) and secrets `idp%2F*`, sealed to `idp` (and to the module id `idp`,
-`Seal.module_id`); `secret/iam%2F*`, sealed to `engine`. Seals match at any placement:
-each is written for the platform and for any container (`names.anywhere`,
-`abi:document:namespace/idp` and `abi:*/document:namespace/idp`). An operator who needs the IdP's data back uses the IdP's own admin API
+`Seal.module_id`); `secret/iam%2F*`, sealed to `engine`; and the writes of the
+platform's own graphs (`graph/platform` and below, #2235: insert, remove, create,
+clear, drop), sealed to `api`, which rebuilds them, and `engine`, which restores
+snapshots. The first two match at any placement: each is written for the platform and
+for any container (`names.anywhere`, `abi:document:namespace/idp` and
+`abi:*/document:namespace/idp`). The graphs' are the platform's alone. An operator who needs the IdP's data back uses the IdP's own admin API
 or the database directly, outside ABI's authorization by design.
 
 ## Built-in policies

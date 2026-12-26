@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from rdflib import Namespace, URIRef
 
+ABI = Namespace("http://ontology.naas.ai/abi/")
 NEXUS = Namespace("http://ontology.naas.ai/nexus/")
 
 
@@ -66,6 +67,29 @@ def workspace_app_iri(workspace_id: str, app_id: str) -> URIRef:
 
 def workspace_agent_iri(agent_config_id: str) -> URIRef:
     return _iri("workspace-agent", agent_config_id)
+
+
+def agent_iri(module: str, name: str) -> URIRef:
+    """An agent of the deployment, whichever workspaces offer it (``*``: all of the
+    module's)."""
+    return _iri("agent", module, name)
+
+
+def app_iri(module: str, name: str) -> URIRef:
+    return _iri("app", module, name)
+
+
+def ai_model_iri(model: str) -> URIRef:
+    return _iri("ai-model", model)
+
+
+def ontology_module_iri(ref: str) -> URIRef:
+    return _iri("ontology-module", ref)
+
+
+def organization_graphs_iri(organization_id: str) -> URIRef:
+    """Every graph of an organization, those made later too (an offer's ``read_all``)."""
+    return _iri("organization-graphs", organization_id)
 
 
 def deployment_site_iri(host: str) -> URIRef:

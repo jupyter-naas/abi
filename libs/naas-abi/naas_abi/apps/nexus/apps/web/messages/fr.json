@@ -4072,7 +4072,8 @@
     },
     "knowledgeGraphPage": {
       "descriptionWorkspace": "Les graphes nommés que lit cet espace de travail : ouvrez-en un pour explorer ses instances",
-      "descriptionPlatform": "Chaque graphe nommé du triple store, par rôle",
+      "descriptionPlatform": "De quoi est faite la plateforme, et les graphes de ses espaces de travail",
+      "descriptionOrganization": "De quoi est faite cette organisation : ses espaces de travail, ses personnes et leurs rôles, et ce que propose chaque espace de travail",
       "tabs": {
         "knowledge": "Connaissances"
       },
@@ -4080,6 +4081,7 @@
       "noGraphs": "Aucun graphe pour l’instant",
       "noGraphsWorkspace": "Créez un graphe, ou demandez à un administrateur d’en partager un avec cet espace de travail.",
       "noGraphsPlatform": "Le triple store ne contient encore aucun graphe nommé.",
+      "noGraphsOrganization": "Le graphe de cette organisation est écrit quelques secondes après un changement. Rechargez la page dans un instant.",
       "newGraph": "Nouveau graphe",
       "filtered": "Filtré :",
       "figuresLabel": "Chiffres des graphes",
@@ -4148,24 +4150,14 @@
       },
       "overview": "Vue d’ensemble",
       "breakdown": "Détail",
-      "acrossGraphs": "Les instances des graphes sélectionnés",
       "instances": {
         "classInstances": "Instances de la classe",
-        "allInstances": "Toutes les instances",
         "selectedGraph": "Graphe sélectionné",
         "allGraphs": "Tous les graphes",
-        "loading": "Chargement des instances…",
-        "noMatchTitle": "Aucune instance ne correspond à cette recherche.",
-        "noMatchDescription": "Rien dans {graph} ne correspond à « {search} ».",
-        "none": "Aucune instance dans cette sélection.",
-        "rowNote": "une ligne par instance et par graphe",
-        "inSelectedGraphs": "{count, plural, one {# instance} other {# instances}} dans les graphes sélectionnés",
-        "selectToInspect": "sélectionnez une instance pour l’inspecter",
-        "readOnly": "lecture seule",
-        "openInOntology": "Ouvrir dans Ontologie",
-        "search": "Rechercher des instances",
-        "searchPlaceholder": "Rechercher des instances, appuyez sur Entrée…"
-      }
+        "openInOntology": "Ouvrir dans Ontologie"
+      },
+      "unavailable": "Ce graphe n’est pas disponible",
+      "unavailableDescription": "Il n’existe pas, ou vous n’y avez pas accès."
     },
     "networkBar": {
       "modes": "Modes du réseau",
@@ -4362,7 +4354,9 @@
       "loading": "Chargement des instances…",
       "indexing": "Ces graphes sont encore en cours d’indexation : leurs instances s’affichent une fois leurs comptes calculés.",
       "empty": "Aucune instance dans ces graphes.",
-      "showMore": "Afficher plus d’instances ({count, number} affichées)"
+      "showMore": "Afficher plus d’instances ({count, number} affichées)",
+      "noMatch": "Aucune instance ne correspond à cette recherche.",
+      "loadedOnly": "Les filtres, le tri et les groupes portent sur les {count, number} instances chargées. La recherche porte sur toutes."
     },
     "graphsKnowledge": {
       "loadingUniverse": "Chargement de l’univers de connaissances…",
@@ -4371,23 +4365,6 @@
       "universe": "Univers de connaissances",
       "composition": "Composition des connaissances",
       "loading": "Chargement des connaissances de ces graphes…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Libellé",
-        "class": "Classe",
-        "graph": "Graphe",
-        "uri": "URI",
-        "bucket": "Catégorie",
-        "outgoing": "Sortantes",
-        "incoming": "Entrantes",
-        "properties": "Propriétés"
-      },
-      "onPage": "{count, plural, one {# instance sur cette page} other {# instances sur cette page}}",
-      "pagingTitle": "Le serveur pagine les instances ; un en-tête trie et filtre la page affichée.",
-      "paging": "les en-têtes trient et filtrent cette page",
-      "label": "Instances",
-      "noun": "instances"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",
@@ -7989,6 +7966,7 @@
           "users": "Utilisateurs",
           "groups": "Groupes",
           "analytics": "Analytique",
+          "knowledge-graph": "Graphe de connaissances",
           "policies": "Permissions",
           "features": "Fonctionnalités",
           "core-services": "Services principaux",
@@ -9106,6 +9084,7 @@
               "copySparql": "Copier une requête SPARQL",
               "description": "Graphes RDF nommés : ontologies, schéma et données d’instances.",
               "schemaReadOnly": "Schéma · lecture seule",
+              "platformReadOnly": "Plateforme · lecture seule",
               "empty": "Vide",
               "emptyTitle": "Aucun graphe nommé",
               "emptyText": "Créez-en un en Turtle, ou laissez un module charger ses ontologies.",
@@ -11526,6 +11505,7 @@
           "users": "Les membres de l’organisation et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
           "analytics": "Comment les membres utilisent les espaces de travail de l’organisation",
+          "knowledge-graph": "De quoi est faite l’organisation : espaces de travail, personnes, rôles, offres",
           "policies": "Les permissions qui décident qui peut faire quoi, ici et dans ses espaces de travail",
           "features": "Les fonctionnalités de Nexus que ses espaces de travail peuvent proposer, et jusqu’à quel niveau",
           "core-services": "Jusqu’où vont les personnes avec chaque service du moteur, dans chaque espace de travail",

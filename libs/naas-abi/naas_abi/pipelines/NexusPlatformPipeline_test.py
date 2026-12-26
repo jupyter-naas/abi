@@ -1,6 +1,8 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from naas_abi import ABIModule
 from naas_abi.pipelines.NexusPlatformPipeline import (
     NexusPlatformPipeline,
     NexusPlatformPipelineConfiguration,
@@ -115,3 +117,21 @@ def test_a_workspace_ontology_is_an_ontology_not_a_knowledge_graph():
     assert set(catalog.objects(zoo, RDFS.label)) == {Literal('Zoo')}
     assert (other, RDF.type, kg) in catalog
     assert (placed, RDF.type, kg) in catalog and (placed, has_role, role) in catalog
+
+
+def test_the_platforms_graphs_are_the_identity_graph_syncs_to_list(monkeypatch):
+    """One more organization is one more graph (#2235): no reason to rebuild the catalog
+    at the next start, nor to list the graph a second way."""
+    engine = SimpleNamespace(engine=SimpleNamespace(modules={}))
+    monkeypatch.setattr(ABIModule, 'get_instance', lambda: engine)
+    store = CatalogStore()
+    pipeline = NexusPlatformPipeline(NexusPlatformPipelineConfiguration(
+        triple_store=store, object_storage=MagicMock(), force_update=True))
+    before = pipeline._compute_signature()
+    acme = URIRef('http://ontology.naas.ai/graph/platform/organization/org-acme')
+    store.dataset.graph(acme).add((acme, RDFS.label, Literal('content')))
+
+    assert before != 'unavailable'
+    assert pipeline._compute_signature() == before
+    pipeline.initialize_nexus_graphs()
+    assert (acme, RDF.type, URIRef(NEXUS + 'KnowledgeGraph')) not in store.dataset.graph(CATALOG)

@@ -303,8 +303,9 @@ async def test_every_route_is_covered_by_the_tables(stack) -> None:
         (method, "/api/graph" + route.path)
         for route in api.router.routes
         for method in route.methods
-        # Platform administrators' routes: ``require_superadmin``, tested below.
-        if not route.path.startswith("/admin/")
+        # Platform administrators' routes (``require_superadmin``, tested below), and the
+        # organizations' admins' (``platform_graphs_access_test``).
+        if not route.path.startswith(("/admin/", "/organizations/"))
     }
     assert declared == covered
 

@@ -78,6 +78,28 @@ class ExplorerProjectionTest(unittest.TestCase):
             self.store, graphs or [G1, G2], classes or [], search, offset, limit, SCHEMA
         )
 
+    def test_a_page_of_instances_is_a_to_z_by_name(self) -> None:
+        store = Dataset()
+        for graph, name, label in (
+            (G1, "urn:1", "zoe"),
+            (G1, "urn:2", "Bob"),
+            (G2, "urn:3", "alice"),
+            (G1, "urn:unnamed", None),
+            (G1, "urn:instant", "2026-12-23T21:21:29"),
+        ):
+            store.graph(URIRef(graph)).add((URIRef(name), RDF.type, PERSON))
+            if label:
+                store.graph(URIRef(graph)).add((URIRef(name), RDFS.label, Literal(label)))
+
+        def listed(graphs: list[str], offset: int = 0) -> list[str]:
+            page = instances(store, graphs, [str(PERSON)], "", offset, 2, SCHEMA)
+            return [item["uri"] for item in page["items"]]
+
+        assert listed([G1]) == ["urn:2", "urn:unnamed"]
+        # An instant is named by its date: after the names.
+        assert listed([G1], 2) == ["urn:1", "urn:instant"]
+        assert listed([G1, G2]) == ["urn:3", "urn:2"]
+
     def test_overview_lists_graph_tiles_when_no_graphs_selected(self) -> None:
         data = overview(self.store, self.packs, [], SCHEMA)
         self.assertEqual({g["uri"] for g in data["graph_metrics"]}, {G1, G2, EMPTY})
@@ -322,6 +344,28 @@ class ExplorerProjectionTest(unittest.TestCase):
             next(item["label"] for item in data["neighbors"] if item["uri"] == str(car)),
             "Car one",
         )
+
+    def test_network_links_instances_not_the_classes_they_name(self) -> None:
+        action = URIRef("urn:action/Get")
+        self.g1.add((ALICE, URIRef("urn:mayDo"), action))
+        self.g1.add((action, RDF.type, OWL.Class))
+        data = network(self.store, [G1], [str(EMPLOYEE)], "", 0, 50, SCHEMA)
+        self.assertEqual({item["uri"] for item in data["neighbors"]}, {str(CAROL)})
+        self.assertNotIn("urn:mayDo", [row["predicate"] for row in data["relations"]])
+        # The individual's own page still says it.
+        page = neighbors(self.store, [G1], str(ALICE), SCHEMA)
+        self.assertIn(str(action), {item["uri"] for item in page["items"]})
+
+    def test_a_neighbour_s_class_is_named_as_a_page_of_instances_names_it(self) -> None:
+        instant, kind = URIRef("urn:instant/1"), URIRef("urn:onto/TemporalInstant")
+        self.g1.add((ALICE, URIRef("urn:since"), instant))
+        self.g1.add((instant, RDF.type, kind))
+        self.store.graph(URIRef(SCHEMA)).add((kind, RDFS.label, Literal("temporal instant")))
+        linked = network(self.store, [G1], [str(EMPLOYEE)], "", 0, 50, SCHEMA)["neighbors"]
+        listed = neighbors(self.store, [G1], str(ALICE), SCHEMA)["items"]
+        for found in (linked, listed):
+            labels = {item["uri"]: item["class_label"] for item in found}
+            self.assertEqual(labels[str(instant)], "temporal instant")
 
     def test_network_carries_logos_and_portraits(self) -> None:
         car = URIRef("urn:Car1")

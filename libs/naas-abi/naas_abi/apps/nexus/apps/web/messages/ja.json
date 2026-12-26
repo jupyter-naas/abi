@@ -4012,23 +4012,11 @@
       },
       "overview": "概要",
       "breakdown": "内訳",
-      "acrossGraphs": "選択したグラフ全体のインスタンス",
       "instances": {
         "classInstances": "クラスのインスタンス",
-        "allInstances": "すべてのインスタンス",
         "selectedGraph": "選択したグラフ",
         "allGraphs": "すべてのグラフ",
-        "loading": "インスタンスを読み込み中…",
-        "noMatchTitle": "この検索に一致するインスタンスがありません。",
-        "noMatchDescription": "{graph}に「{search}」と一致するものがありません。",
-        "none": "この選択範囲にインスタンスがありません。",
-        "rowNote": "グラフごと、インスタンスごとに1行",
-        "inSelectedGraphs": "選択したグラフの{count, plural, other {インスタンス#件}}",
-        "selectToInspect": "インスタンスを選択すると詳細を確認できます",
-        "readOnly": "読み取り専用",
-        "openInOntology": "「オントロジー」で開く",
-        "search": "インスタンスを検索",
-        "searchPlaceholder": "インスタンスを検索、Enterキーで実行…"
+        "openInOntology": "「オントロジー」で開く"
       }
     },
     "networkBar": {
@@ -4235,23 +4223,6 @@
       "universe": "ナレッジユニバース",
       "composition": "ナレッジの構成",
       "loading": "これらのグラフのナレッジを読み込み中…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "ラベル",
-        "class": "クラス",
-        "graph": "グラフ",
-        "uri": "URI",
-        "bucket": "カテゴリ",
-        "outgoing": "出力方向",
-        "incoming": "入力方向",
-        "properties": "プロパティ"
-      },
-      "onPage": "{count, plural, other {このページのインスタンス#件}}",
-      "pagingTitle": "インスタンスはサーバー側でページ分割されます。ヘッダーの並べ替えと絞り込みは、表示中のページに適用されます。",
-      "paging": "ヘッダーでこのページを並べ替え・絞り込みできます",
-      "label": "インスタンス",
-      "noun": "インスタンス"
     },
     "createIndividual": {
       "classOption": "{label}（{count}）",

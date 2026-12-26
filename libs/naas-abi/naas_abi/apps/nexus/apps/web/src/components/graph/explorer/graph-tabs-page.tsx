@@ -116,7 +116,7 @@ function GraphDetails({
       ? tc('thisWorkspace')
       : metrics.owner_workspace_name || t('otherWorkspace')
     : '';
-  const access = target.scope === 'platform' ? '' : (graph?.can_write ?? metrics?.can_write) ? tc('readAndWrite') : tc('readOnly');
+  const access = target.scope !== 'workspace' ? '' : (graph?.can_write ?? metrics?.can_write) ? tc('readAndWrite') : tc('readOnly');
   const role = graph?.role_label || metrics?.role_label || '';
   const coverage = k?.instances && k.labeled_instances != null ? format.number(k.labeled_instances / k.instances, { style: 'percent', maximumFractionDigits: 0 }) : '';
   const label = graph?.label || metrics?.label || localName(graphUri);

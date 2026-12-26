@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import (
@@ -26,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityAppConfig,
     IdentityGraphStorePort,
     IdentityMembership,
+    IdentityOffer,
     IdentityOrganization,
     IdentityOrganizationMembership,
     IdentitySnapshot,
@@ -432,9 +434,17 @@ class _FakePlatform(PlatformConfigurationSourcePort):
 class _FakeStore(IdentityGraphStorePort):
     def __init__(self) -> None:
         self.replaced: list[tuple[URIRef, Graph]] = []
+        self.signature: str | None = None
 
-    def replace_graph(self, graph_uri: URIRef, graph: Graph) -> None:
+    def replace_graph(self, graph_uri: URIRef, graph: Graph, signature: str | None = None) -> None:
         self.replaced.append((graph_uri, graph))
+        self.signature = signature
+
+    def signatures(self, prefix: str) -> dict[URIRef, str | None]:
+        return {IDENTITY_GRAPH_URI: self.signature}
+
+    def drop_graph(self, graph_uri: URIRef) -> None:
+        raise AssertionError("the identity graph is never dropped")
 
 
 @pytest.mark.asyncio
@@ -455,6 +465,28 @@ async def test_sync_merges_postgres_and_configuration_into_one_graph() -> None:
     )
     assert result.triples == len(graph)
     assert (superadmin_role_iri("usr-1"), RDF.type, NEXUS.PlatformSuperadminRole) in graph
+
+
+@pytest.mark.asyncio
+async def test_the_graph_is_written_again_only_when_it_changes_or_at_a_start() -> None:
+    store = _FakeStore()
+    source = _FakeSource()
+    service = IdentityGraphService(source=source, store=store, platform=_FakePlatform())
+    await service.sync()
+
+    # An offer is not in this graph.
+    changed = _snapshot(platform=None)
+    changed.offers = [IdentityOffer(workspace_id="ws-1", features=("chat",))]
+    source.load_snapshot = AsyncMock(return_value=changed)
+    assert (await service.sync()).triples is None
+    assert len(store.replaced) == 1
+
+    await service.sync(rebuild=True)
+    assert len(store.replaced) == 2
+
+    changed.memberships = changed.memberships[:1]
+    await service.sync()
+    assert len(store.replaced) == 3
 
 
 def test_account_carries_the_hash_terminal_events_use() -> None:

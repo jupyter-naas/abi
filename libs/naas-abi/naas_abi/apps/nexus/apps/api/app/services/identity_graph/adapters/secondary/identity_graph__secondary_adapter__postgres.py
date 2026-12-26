@@ -9,13 +9,18 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     UserModel,
     WorkspaceModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam import given_graphs
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+    effective_offers,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityAgentConfig,
     IdentityAppConfig,
     IdentityMembership,
+    IdentityOffer,
     IdentityOrganization,
     IdentityOrganizationMembership,
     IdentitySnapshot,
@@ -65,6 +70,21 @@ WORKSPACE_SETTING_COLUMNS = (
 
 def _columns(model: Any, names: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(model, name, None) for name in names}
+
+
+def offer_in_graph(workspace_id: str, offer: Any) -> IdentityOffer:
+    """A workspace's offer (``workspace_offer.Offer``) as the graphs say it."""
+    graphs = given_graphs.config_of(offer)
+    return IdentityOffer(
+        workspace_id=workspace_id,
+        features=tuple(sorted(offer.features)),
+        agents=tuple(sorted(offer.agents)),
+        apps=tuple(sorted(offer.apps)),
+        ontologies=tuple(sorted(offer.ontology_refs())),
+        models=tuple(sorted(offer.models)),
+        graphs=tuple(sorted({*graphs.read, *graphs.write, *graphs.organization})),
+        every_graph=graphs.read_all,
+    )
 
 
 class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
@@ -123,6 +143,7 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
             for workspace in workspaces
             for member in held.get(containers[workspace.id], [])
         ]
+        offers = await effective_offers(containers)
         platform_admins = {u.id for u in users if await AUTHZ.allowed("ManageSystem", user=u.id)}
 
         return IdentitySnapshot(
@@ -199,4 +220,5 @@ class IdentitySourceSecondaryAdapterPostgres(IdentitySourcePort):
                 )
                 for a in agents
             ],
+            offers=[offer_in_graph(workspace, offer) for workspace, offer in offers.items()],
         )

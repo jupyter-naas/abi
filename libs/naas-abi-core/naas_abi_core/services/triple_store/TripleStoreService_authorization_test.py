@@ -798,3 +798,129 @@ def test_a_modules_graph_grant_does_not_reach_the_schema_graph(tmp_path):
             )
         }
     assert _schema_classes(owner) == {"Own", "Bar"}
+
+
+# -- the platform's own graphs (#2235): anyone's to read through IAM, Nexus's to write --
+
+PLATFORM_GRAPHS = (
+    URIRef("http://ontology.naas.ai/graph/platform"),
+    URIRef("http://ontology.naas.ai/graph/platform/organization/org-1"),
+)
+
+
+def _platform_owner(tmp_path):
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        as_service_account,
+        service_account,
+        user,
+    )
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.services.iam import roles
+    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
+        IAMStoreMemory,
+    )
+    from naas_abi_core.services.iam.enforcement import internal_call
+    from naas_abi_core.services.iam.IAMService import IAMService
+
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    with internal_call():
+        iam.register_catalog(CATALOG)
+        admin = iam.ensure_user("https://idp.test", "root")
+        iam.attach_policy(roles.PLATFORM_ADMIN, admin.id)
+    owner = TripleStoreService(OxigraphEmbedded(str(tmp_path / "platform-store")))
+    owner.set_services(IEngine.Services(iam=iam, bus=_Bus()))
+    with as_service_account("api"):
+        for iri in PLATFORM_GRAPHS:
+            owner.insert(_triple("derived"), iri)
+    # A platform admin, as Nexus calls for them.
+    return owner, CallContext(
+        principal=service_account("api"), on_behalf_of=user(admin.id)
+    )
+
+
+def _writes(owner, iri):
+    more = _triple("forged")
+    return {
+        "insert": lambda: owner.insert(more, iri),
+        "remove": lambda: owner.remove(_triple("derived"), iri),
+        "create": lambda: owner.create_graph(iri),
+        "clear": lambda: owner.clear_graph(iri),
+        "drop": lambda: owner.drop_graph(iri),
+        "sparql insert": lambda: owner.query(
+            f"INSERT DATA {{ GRAPH <{iri}> {{ <urn:x> <urn:p> <urn:o> }} }}"
+        ),
+        "sparql drop": lambda: owner.query(f"DROP SILENT GRAPH <{iri}>"),
+        "sparql drop all": lambda: owner.query("DROP ALL"),
+        "sparql any graph": lambda: owner.query(
+            "DELETE { GRAPH ?g { ?s ?p ?o } } WHERE { GRAPH ?g { ?s ?p ?o } }"
+        ),
+    }
+
+
+@pytest.mark.parametrize("iri", PLATFORM_GRAPHS)
+def test_not_even_the_platform_admin_writes_the_platforms_graphs(tmp_path, iri):
+    from naas_abi_core.engine.call_context import as_service_account, use_call_context
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    owner, admin = _platform_owner(tmp_path)
+    query = f"SELECT ?o WHERE {{ GRAPH <{iri}> {{ ?s ?p ?o }} }}"
+    with use_call_context(admin):
+        for name, write in _writes(owner, iri).items():
+            try:
+                write()
+            except PermissionDeniedError:
+                continue
+            pytest.fail(f"{name} was allowed")
+        # They read it, and write every other graph as before.
+        assert _objects(owner.query(query)) == ["derived"]
+        owner.insert(_triple("mine"), SHARED)
+        owner.drop_graph(SHARED)
+    # Nexus rebuilds it; the engine puts it back from a snapshot.
+    for account in ("api", "engine"):
+        with as_service_account(account):
+            owner.clear_graph(iri)
+            owner.insert(_triple(account), iri)
+            assert _objects(owner.query(query)) == [account]
+
+
+def test_the_writers_of_the_platforms_graphs_keep_the_whole_store_shortcut(tmp_path):
+    """``api`` and ``engine`` for no user still write every graph: their requests are
+    not parsed one by one because two graphs are sealed."""
+    from naas_abi_core.engine.call_context import as_service_account, use_call_context
+
+    owner, admin = _platform_owner(tmp_path)
+
+    def every(action: str) -> bool:
+        return owner._guard.allows_every(action, "graph")
+
+    for account in ("api", "engine"):
+        with as_service_account(account):
+            assert every("Insert") and every("DropGraph") and every("Query")
+    with use_call_context(admin):
+        assert every("Query")
+        assert not every("Insert")
+
+
+def test_a_platform_admins_reads_are_not_parsed(tmp_path, monkeypatch):
+    """They read every graph, so nothing is left to check: parsing each read, one at a
+    time, took longer than the store's answer. Their updates still are, for the seals."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.triple_store import sparql_access
+
+    owner, admin = _platform_owner(tmp_path)
+    parsed = []
+    analyze = sparql_access.analyze
+    monkeypatch.setattr(
+        sparql_access, "analyze", lambda q, **k: parsed.append(q) or analyze(q, **k)
+    )
+    query = f"SELECT ?o WHERE {{ GRAPH <{PLATFORM_GRAPHS[0]}> {{ ?s ?p ?o }} }}"
+    drop = f"DROP GRAPH <{PLATFORM_GRAPHS[0]}>"
+    with use_call_context(admin):
+        assert _objects(owner.query(query)) == ["derived"]
+        assert parsed == []
+        with pytest.raises(PermissionDeniedError):
+            owner.query(drop)
+    assert parsed == [drop]
