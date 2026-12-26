@@ -450,6 +450,9 @@ def test_a_request_log_too_slow_to_read_is_a_504_that_asks_for_a_shorter_frame(m
         def query_across(self, query=None, actors=None):
             raise self.error
 
+        def aggregate(self, groupings, query=None, actors=None):
+            raise self.error
+
     client = _client(superadmin=True, auth_service=AsyncMock())
     for error, status, detail in (
         (TimeoutError("too long"), 504, admin.REQUEST_LOG_TIMEOUT_DETAIL),

@@ -1041,25 +1041,15 @@ async def admin_requests_summary(
     (``activity_log.requests.summarize_requests``): requests, errors (5xx), error rate, p95,
     actors, the requests per status class along a timeline, and the actors, most requests
     first, named when the identity graph knows them. At most ``MAX_SUMMARY_REQUESTS`` are
-    read (``truncated`` then says the figures are partial)."""
+    summed (``truncated`` then says the figures are partial)."""
     from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
-        MAX_SUMMARY_REQUESTS,
-        read_requests,
         summarize_requests,
     )
 
     frame = _request_frame(since, until)
     log = _activity_log()
-    if log is None:
-        return summarize_requests([], frame)
     try:
-        # One more than the limit: the summary then knows it is partial.
-        summary = await asyncio.to_thread(
-            lambda: summarize_requests(
-                read_requests(log, frame, actor=actor or None, limit=MAX_SUMMARY_REQUESTS + 1),
-                frame,
-            )
-        )
+        summary = await asyncio.to_thread(summarize_requests, log, frame, actor=actor or None)
     except Exception as exc:
         logger.exception("admin requests summary: query failed")
         raise _requests_unreadable(exc) from exc

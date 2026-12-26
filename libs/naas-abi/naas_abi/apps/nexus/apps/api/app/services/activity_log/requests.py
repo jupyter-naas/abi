@@ -5,9 +5,9 @@ one log per actor, paged by ``seq``). The Requests page reads them across actors
 stream ordered by time (``query_across``, #1916: a range of the log's time index, never a
 read of each actor's log):
 
-- ``read_requests``: a frame's requests, from every actor or one;
-- ``summarize_requests``: its figures (requests, errors, error rate, p95, actors), the
-  requests per status class along a timeline, and the actors, most requests first;
+- ``summarize_requests``: a frame's figures (requests, errors, error rate, p95, actors), the
+  requests per status class along a timeline, and the actors, most requests first, computed
+  by the log itself (``aggregate``, #2312): no request is read here;
 - ``recent_requests``: the newest requests of every actor, merged, a page at a time, narrowed
   to an actor or a search; the cursor is the last row's (time, actor, seq);
 - ``request_view``: one request as the page shows it, its recorded credentials left out
@@ -38,6 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
     bucket_seconds,
 )
 from naas_abi_core.services.activity_log.ActivityLogPort import ActivityLogQuery
+from naas_abi_core.utils.aggregation import Grouping, Key, fold
 
 REQUEST_TYPE = "http.request"
 # At most this many requests are summed per frame; past it the summary says it is partial.
@@ -61,9 +62,9 @@ def _utc_iso(at: datetime) -> str:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
 
 
-def _status(attributes: dict[str, Any]) -> int | None:
+def _status(code: Any) -> int | None:
     try:
-        return int(attributes.get("status_code"))  # type: ignore[arg-type]
+        return int(code)
     except (TypeError, ValueError):
         return None
 
@@ -98,7 +99,7 @@ def request_view(event: Any) -> dict[str, Any]:
         "at": _utc_iso(event.timestamp),
         "method": method.upper() if isinstance(method, str) else None,
         "path": attributes.get("path"),
-        "status": _status(attributes),
+        "status": _status(attributes.get("status_code")),
         "duration_ms": _duration(attributes),
         "correlation_id": event.correlation_id,
         "trace_id": trace if isinstance(trace, str) and trace else None,
@@ -119,16 +120,6 @@ def _in_time(events: Iterable[Any]) -> Iterator[Any]:
         yield event
 
 
-def read_requests(
-    log: Any, frame: Frame, *, actor: str | None = None, limit: int | None = None
-) -> Iterator[Any]:
-    """The frame's requests of every actor (or one) in one stream, oldest first, at most
-    ``limit``: one read of the log's time index (``query_across``), not one per actor."""
-    query = _query(frame, limit=limit)
-    with log.query_across(query, actors=[actor] if actor else None) as events:
-        yield from _in_time(events)
-
-
 def requests_since(log: Any, since: datetime, limit: int) -> list[dict[str, Any]]:
     """The requests of every actor at or after ``since``, oldest first, at most ``limit``, as
     the page shows them (the live tail's read)."""
@@ -137,91 +128,84 @@ def requests_since(log: Any, since: datetime, limit: int) -> list[dict[str, Any]
         return [request_view(event) for event in events]
 
 
-def _p95(durations: list[float]) -> float | None:
-    """The nearest-rank 95th percentile."""
-    if not durations:
-        return None
-    ordered = sorted(durations)
-    return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
-
-
-def _floor(at: datetime, since: datetime, step: int) -> datetime:
-    return since + timedelta(seconds=((at - since).total_seconds() // step) * step)
+def _figures(frame: Frame, step: int) -> tuple[Grouping, ...]:
+    """What a summary sums: all the requests, then per step and status, per actor, and per
+    actor and status."""
+    at, actor = ("timestamp",), Key(("actor_id",))
+    status = Key(("attributes", "status_code"))
+    duration = ("attributes", "duration_ms")
+    return (
+        Grouping(quantile_of=duration, quantile=0.95),
+        Grouping(by=(Key(at, since=frame.since, step_seconds=step), status)),
+        Grouping(by=(actor,), latest=at, quantile_of=duration, quantile=0.95),
+        Grouping(by=(actor, status)),
+    )
 
 
 def summarize_requests(
-    events: Iterable[Any], frame: Frame, *, limit: int = MAX_SUMMARY_REQUESTS
+    log: Any, frame: Frame, *, actor: str | None = None, limit: int = MAX_SUMMARY_REQUESTS
 ) -> dict[str, Any]:
-    """The frame's figures from its requests, at most ``limit`` (``truncated`` says so)."""
+    """The frame's figures, over every actor or one, from its oldest ``limit`` requests
+    (``truncated`` says so). The log computes them where it stores the requests
+    (``aggregate``): no request is read here. Without a log, an empty frame's."""
     step = bucket_seconds(frame)
+    figures = _figures(frame, step)
+    if log is None:
+        summed = fold((), figures, limit)
+    else:
+        summed = log.aggregate(figures, _query(frame, limit=limit), [actor] if actor else None)
+    everything, per_step, per_actor, actor_statuses = summed.groupings
+
     per_bucket: dict[datetime, Counter[str]] = {}
     classes: Counter[str] = Counter()
-    durations: list[float] = []
-    actors: dict[str, dict[str, Any]] = {}
-    actor_durations: dict[str, list[float]] = {}
-    total = errors = client_errors = 0
-    truncated = False
-    for event in events:
-        at = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=UTC)
-        if at < frame.since or at > frame.until:
-            continue
-        if total >= limit:
-            truncated = True
-            break
-        total += 1
-        attributes = event.attributes or {}
-        status = _status(attributes)
+    errors = 0
+    for group in per_step:
+        at, code = group.keys
+        status = _status(code)
         kind = status_class(status)
-        classes[kind] += 1
-        per_bucket.setdefault(_floor(at, frame.since, step), Counter())[kind] += 1
-        failed = is_error(status)
-        errors += failed
-        client_errors += kind == "4xx"
-        duration = _duration(attributes)
-        row = actors.setdefault(
-            event.actor_id,
-            {
-                "actor": event.actor_id,
-                "kind": actor_kind(event.actor_id),
-                "count": 0,
-                "errors": 0,
-                "last_at": "",
-            },
-        )
-        row["count"] += 1
-        row["errors"] += failed
-        row["last_at"] = max(row["last_at"], _utc_iso(at))
-        if duration is not None:
-            durations.append(duration)
-            actor_durations.setdefault(event.actor_id, []).append(duration)
-
+        classes[kind] += group.count
+        per_bucket.setdefault(at, Counter())[kind] += group.count
+        errors += group.count if is_error(status) else 0
     timeline = []
     at = frame.since
     while at < frame.until:
         timeline.append({"at": at.isoformat(), "counts": dict(per_bucket.get(at, Counter()))})
         at += timedelta(seconds=step)
 
-    ranked = sorted(actors.values(), key=lambda row: (-row["count"], row["actor"]))[:MAX_ACTORS]
-    for row in ranked:
-        row["p95_ms"] = _p95(actor_durations.get(row["actor"], []))
+    failed: Counter[Any] = Counter()
+    for group in actor_statuses:
+        name, code = group.keys
+        failed[name] += group.count if is_error(_status(code)) else 0
+    ranked = sorted(per_actor, key=lambda group: (-group.count, group.keys))[:MAX_ACTORS]
+    total = sum(group.count for group in everything)
     return {
         "since": frame.since_iso,
         "until": frame.until_iso,
         "bucket_seconds": step,
         "total": total,
         "errors": errors,
-        "client_errors": client_errors,
+        "client_errors": classes["4xx"],
         "error_rate": errors / total if total else 0.0,
-        "p95_ms": _p95(durations),
-        "actors": len(actors),
-        "truncated": truncated,
+        "p95_ms": everything[0].quantile if everything else None,
+        "actors": len(per_actor),
+        "truncated": summed.truncated,
         "classes": [
             {"status_class": name, "count": classes[name]}
             for name in STATUS_CLASSES
             if classes[name]
         ],
         "timeline": timeline,
-        "top_actors": ranked,
+        "top_actors": [
+            {
+                "actor": group.keys[0],
+                "kind": actor_kind(group.keys[0]),
+                "count": group.count,
+                "errors": failed[group.keys[0]],
+                "last_at": _utc_iso(group.latest),
+                "p95_ms": group.quantile,
+            }
+            for group in ranked
+        ],
     }
 
 
@@ -314,7 +298,6 @@ __all__ = [
     "is_error",
     "matches",
     "parse_cursor",
-    "read_requests",
     "recent_requests",
     "request_view",
     "requests_since",
