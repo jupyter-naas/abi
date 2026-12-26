@@ -81,6 +81,13 @@ def test_raise_for_error_maps_unknown_code_to_runtime_error():
         _raise_for_error(common_pb2.CallError(code="INTERNAL", message="boom"))
 
 
+def test_raise_for_error_maps_a_passed_deadline_to_timeout_error():
+    with pytest.raises(TimeoutError, match="deadline"):
+        _raise_for_error(
+            common_pb2.CallError(code="DEADLINE_EXCEEDED", message="deadline")
+        )
+
+
 def test_raise_for_error_maps_unauthenticated_to_runtime_error():
     with pytest.raises(RuntimeError, match="UNAUTHENTICATED"):
         _raise_for_error(

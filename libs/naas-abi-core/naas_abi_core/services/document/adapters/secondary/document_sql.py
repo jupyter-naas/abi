@@ -181,8 +181,18 @@ class DocumentSQL(ABC):
             clauses.append(f"data @> CAST({self.p} AS JSONB)")
         return "(" + " OR ".join(clauses) + ")"
 
-    def predicates(self, where: Sequence[Predicate], params: list[Any]) -> str:
+    def predicates(
+        self,
+        where: Sequence[Predicate],
+        params: list[Any],
+        resumed: OrderBy = None,
+    ) -> str:
         """Compile predicates and append their bound values to `params`.
+
+        ``resumed``: the order of a page that starts at a cursor. On SQLite,
+        the range's bound on that side is still checked but kept from the
+        index (unary ``+``): SQLite uses one bound per side, and it must be
+        the cursor's.
 
         Each clause below must append to `params` in the same left-to-right
         order its own placeholders appear in the SQL it returns, since the
@@ -237,7 +247,19 @@ class DocumentSQL(ABC):
                 placeholder = (
                     f"CAST({self.p} AS NUMERIC)" if numeric_comparison else self.p
                 )
-                clause = f"{rank} = {self.p} AND {numeric if is_numeric else text} {compare} {placeholder}"
+                hidden = (
+                    not self.pg
+                    and not is_numeric
+                    and resumed is not None
+                    and resumed[0] == field
+                    and (resumed[1] == "asc") == operator.startswith("gt")
+                )
+                clause = f"{rank} = {self.p} AND {'+' if hidden else ''}{numeric if is_numeric else text} {compare} {placeholder}"
+                if not self.pg and not is_numeric:
+                    # Every column of the index before the text is then fixed
+                    # (``numeric`` is 0 for a non-numeric rank): SQLite scans
+                    # the range, not the collection.
+                    clause += f" AND {numeric} = '0'"
                 if self.pg and not is_numeric:
                     # The index holds the text's prefix (``index_text``), not
                     # the text: bound the prefix too, so that the index scans
@@ -663,7 +685,22 @@ class DocumentSQL(ABC):
         where = validate_query(where, order_by, limit)
         validate_max_bytes(max_bytes)
         params: list[Any] = [namespace, collection]
-        condition = self.predicates(where, params)
+        condition = self.predicates(
+            where, params, resumed=order_by if cursor is not None else None
+        )
+        # A text range on the ordered field fixes the first two parts: only the
+        # text and the id order the rows. SQLite reads that order from its
+        # index only when the fixed parts are left out of the ORDER BY.
+        text_range = (
+            not self.pg
+            and order_by is not None
+            and any(
+                field == order_by[0]
+                and operator in ("lt", "lte", "gt", "gte")
+                and not isinstance(value, (bool, int, float))
+                for field, operator, value in where
+            )
+        )
         parts = ([] if order_by is None else list(self.sort_parts(order_by[0]))) + [
             f"id COLLATE {self.id_collation}"
         ]
@@ -732,12 +769,19 @@ class DocumentSQL(ABC):
                     f" AND ({indexed}) {'<=' if descending else '>='} ({bound})"
                 )
                 params.extend(key[:3])
+            elif text_range:
+                # SQLite bounds no index with a row value on expressions: the
+                # same bound on the text alone starts the page at its cursor.
+                condition += f" AND {parts[2]} {'<=' if descending else '>='} {self.p}"
+                params.append(key[2])
         params.append(limit + 1)
         # PostgreSQL orders by the field index's columns first, the text's
         # prefix then the text: the same order, read from the index.
         sort_keys = (
             [parts[0], parts[1], self.index_text(parts[2]), *parts[2:]]
             if order_by is not None and self.pg
+            else parts[2:]
+            if text_range
             else parts
         )
         ordering = ", ".join(

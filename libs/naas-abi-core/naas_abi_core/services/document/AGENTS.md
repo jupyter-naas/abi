@@ -182,7 +182,11 @@ can share the file. `:memory:` retains one serialized connection for tests.
 Literal field lookup uses a deterministic function, avoiding version-dependent
 JSON-path escaping. `indexed=True` creates typed range/sort and exact equality
 expression indexes. Equality and `in` can use the equality index; SQLite chooses
-plans using its statistics. Numeric range/sort keys retain JSON decimal text and
+plans using its statistics. A range of strings, datetimes or bytes on the ordered
+field reads its index in order, each page from its cursor (#2312): the range fixes
+the rank and the numeric part, which the `ORDER BY` then leaves out (SQLite would
+sort the whole range otherwise), and the cursor's bound on the text replaces the
+range's own on that side (`resumed` in `DocumentSQL.predicates`). Numeric range/sort keys retain JSON decimal text and
 use a Decimal-based SQLite collation, avoiding lossy REAL conversion near large
 integers. Versioned equality functions force existing indexes to rebuild on
 `ensure_collection`; the legacy function remains available until that migration

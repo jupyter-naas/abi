@@ -77,11 +77,14 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
 
     Must stay exactly symmetric with how ``ActivityLogPrimaryAdapterNATS``
     encodes errors. ``PERMISSION_DENIED`` and ``NOT_FOUND`` map back to IAM's
-    errors; ``IActivityLogAdapter`` declares no domain-specific exceptions, so
-    every other code -- including "INTERNAL" -- surfaces as a plain
+    errors, ``DEADLINE_EXCEEDED`` to ``TimeoutError`` (what a reply that never
+    came raises); ``IActivityLogAdapter`` declares no domain-specific exceptions,
+    so every other code -- including "INTERNAL" -- surfaces as a plain
     ``RuntimeError``.
     """
     raise_authorization_error(error.code, error.message)
+    if error.code == "DEADLINE_EXCEEDED":
+        raise TimeoutError(f"activity_log NATS RPC failed: {error.message}")
     raise RuntimeError(f"activity_log NATS RPC failed ({error.code}): {error.message}")
 
 

@@ -1,15 +1,22 @@
+import base64
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 from unittest.mock import Mock, patch
 
 import pytest
+from naas_abi_core.services.document.adapters.secondary.document_codec import (
+    sqlite_field,
+)
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
     DocumentSecondaryAdapterSQLite,
 )
 from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     DocumentStorageError,
+    DocumentWrite,
     FieldSpec,
     UniqueViolation,
 )
@@ -182,6 +189,87 @@ class TestDocumentSecondaryAdapterSQLite(DocumentSecondaryAdapterContract):
                 params,
             ).fetchall()  # nosec B608
         assert any("abi_doc_" in row[-1] and "<expr>=" in row[-1] for row in plan), plan
+
+    @pytest.mark.parametrize("direction", ["asc", "desc"])
+    def test_a_page_of_a_datetime_range_reads_only_its_own_rows(self, docs, direction):
+        """A page starts its index scan at the cursor and stops when it is full, whatever
+        the size of the range or of the collection (#2312)."""
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="events",
+                fields=(
+                    FieldSpec(name="at", type="datetime", indexed=True),
+                    FieldSpec(name="kind", type="string", indexed=True),
+                ),
+            ),
+        )
+        base = datetime(2026, 12, 8, tzinfo=UTC)
+        docs.put_batch(
+            "module",
+            [
+                # Two documents per instant: a page can end between them.
+                DocumentWrite(
+                    "events",
+                    f"e{n:03d}",
+                    {"at": base + timedelta(minutes=n // 2), "kind": "request"},
+                )
+                for n in range(400)
+            ],
+        )
+        where = [
+            ("kind", "eq", "request"),
+            ("at", "gte", base + timedelta(minutes=10)),
+            ("at", "lte", base + timedelta(minutes=189)),
+        ]
+        expected = [f"e{n:03d}" for n in range(20, 380)]
+        if direction == "desc":
+            expected.reverse()
+
+        parsed = 0
+
+        def counting(raw, key):
+            nonlocal parsed
+            parsed += key == "kind"  # not in the index: once per row looked at
+            return sqlite_field(raw, key)
+
+        with docs.transaction() as connection:
+            connection.create_function(
+                "document_field", 2, counting, deterministic=True
+            )
+
+        found, cursor, costs = [], None, []
+        while True:
+            parsed = 0
+            page = docs.find("module", "events", where, ("at", direction), 25, cursor)
+            costs.append(parsed)
+            found += [document.id for document in page.items]
+            cursor = page.cursor
+            if cursor is None:
+                break
+        assert found == expected
+        assert 0 < max(costs) < 100, costs
+
+    def test_a_tampered_cursor_does_not_leave_the_range(self, docs):
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="events",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        base = datetime(2026, 12, 8, tzinfo=UTC)
+        for n in range(6):
+            docs.put(
+                "module", "events", f"e{n}", {"at": base + timedelta(minutes=n)}, None
+            )
+        where = [("at", "gte", base + timedelta(minutes=2))]
+        cursor = docs.find("module", "events", where, ("at", "asc"), 1, None).cursor
+        token = json.loads(base64.urlsafe_b64decode(cursor))
+        token["key"][2] = "2000-01-01T00:00:00.000000+00:00"
+        forged = base64.urlsafe_b64encode(json.dumps(token).encode()).decode()
+        page = docs.find("module", "events", where, ("at", "asc"), 10, forged)
+        assert [document.id for document in page.items] == ["e2", "e3", "e4", "e5"]
 
     @pytest.fixture
     def peer(self, tmp_path, adapter):

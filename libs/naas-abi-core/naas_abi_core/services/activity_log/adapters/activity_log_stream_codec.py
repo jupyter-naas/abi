@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from datetime import UTC
+from typing import Any
 
-from google.protobuf import json_format
 from naas_abi_core.proto.activity_log.v1 import activity_log_pb2
 from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 
@@ -30,13 +30,34 @@ def event_to_pb(event: ActivityEvent) -> activity_log_pb2.ActivityEvent:
     return pb
 
 
+def _plain(value: Any) -> Any:
+    """A Struct value as ``json_format.MessageToDict`` gives it, without its generic
+    walk, most of the time spent decoding a long read."""
+    kind = value.WhichOneof("kind")
+    if kind == "string_value":
+        return value.string_value
+    if kind == "number_value":
+        return value.number_value
+    if kind == "bool_value":
+        return value.bool_value
+    if kind == "struct_value":
+        return _plain_struct(value.struct_value)
+    if kind == "list_value":
+        return [_plain(item) for item in value.list_value.values]
+    return None
+
+
+def _plain_struct(struct: Any) -> dict[str, Any]:
+    return {key: _plain(value) for key, value in struct.fields.items()}
+
+
 def pb_to_event(pb: activity_log_pb2.ActivityEvent) -> ActivityEvent:
     return ActivityEvent(
         actor_id=pb.actor_id,
         event_type=pb.event_type,
         timestamp=pb.timestamp.ToDatetime(tzinfo=UTC),
         correlation_id=pb.correlation_id if pb.HasField("correlation_id") else None,
-        attributes=json_format.MessageToDict(pb.attributes),
+        attributes=_plain_struct(pb.attributes),
         seq=pb.seq if pb.HasField("seq") else None,
     )
 

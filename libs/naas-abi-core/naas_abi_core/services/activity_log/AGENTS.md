@@ -106,7 +106,8 @@ query of the `events` collection ordered by its `timestamp` index, a page at a
 time: a frame is a range of that index, not a read of each actor's log, and
 the order is the events' time even where an actor's `seq` is not (a slow
 request is recorded after quicker ones that arrived later). Nexus's Requests
-page reads its frames this way (#1916). Wired with IAM, the stream keeps the
+page reads its frames this way (#1916): 100,000 events of a day are 100 pages of
+some 50 ms each on SQLite (#2312). Wired with IAM, the stream keeps the
 actors the caller may `QueryStream` and leaves the others out.
 
 Over NATS, `query_across` is ONE transfer session (operation `query_across`,
@@ -272,7 +273,7 @@ Requests and replies above the broker limit (8 MiB, or lower) overflow as
 transfer frames up to 256 MiB; above
 that, at the overflow host's capacity, or with an older peer, the call fails
 with non-retryable `PAYLOAD_TOO_LARGE`. Micro-service error headers raise
-instead of becoming an empty success. Overflowed values are held whole in
+instead of becoming an empty success; `DEADLINE_EXCEEDED` raises `TimeoutError`. Overflowed values are held whole in
 memory; results that should not be require streaming or a storage reference. No RPC is automatically replayed after transport failure:
 a timeout can hide a completed operation. Reconcile its outcome before retrying.
 `close()` releases only the client's transport, including for vector storage.

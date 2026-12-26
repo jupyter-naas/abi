@@ -1,6 +1,7 @@
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -789,3 +790,51 @@ def test_query_across_narrows_to_more_actors_than_one_query_names(root, monkeypa
 
     with adapter.query_across(actors=["user:0", "user:2", "user:3"]) as events:
         assert sorted(e.actor_id for e in events) == ["user:0", "user:2", "user:3"]
+
+
+def test_a_frame_of_100_000_events_is_read_page_by_page_from_the_time_index(tmp_path):
+    """A day of 100,000 requests on SQLite: each page is read from where the last one
+    stopped, so none comes near the 10 s a NATS caller waits for one (#2312). It took
+    15 s and more per page when each page sorted the whole collection."""
+    store = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        adapter = wired(DocumentService._for_engine(store))
+        end, total = datetime(2026, 12, 8, tzinfo=UTC), 100_000
+        since = end - timedelta(days=1)
+        for start in range(0, total, 500):
+            adapter.record_many(
+                [
+                    ActivityEvent(
+                        actor_id=f"user:{n % 40}",
+                        event_type="http.request",
+                        timestamp=since + timedelta(milliseconds=864 * n),
+                        attributes={"n": n, "status_code": 200, "duration_ms": 12.5},
+                    )
+                    for n in range(start, start + 500)
+                ]
+            )
+
+        pages: list[float] = []
+        find = store.find
+
+        def timed(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return find(*args, **kwargs)
+            finally:
+                pages.append(time.perf_counter() - started)
+
+        store.find = timed
+        query = ActivityLogQuery(event_type="http.request", since=since, until=end)
+        with adapter.query_across(query) as events:
+            assert [e.attributes["n"] for e in events] == list(range(total))
+        assert len(pages) == 100 and max(pages) < 2, max(pages)
+
+        pages.clear()
+        newest = query.model_copy(update={"newest_first": True, "limit": 100})
+        with adapter.query_across(newest) as events:
+            read = [e.attributes["n"] for e in events]
+        assert read == list(range(total - 1, total - 101, -1))
+        assert len(pages) == 1 and max(pages) < 2, max(pages)
+    finally:
+        store.close()
