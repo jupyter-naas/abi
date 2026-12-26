@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 
 class O3MiniModel(ModelDefinition):
+    """Shut down by OpenAI on 2026-10-23: use `gpt-6.2-sol` (`gpt_6_2_sol.py`) instead."""
+
     CANONICAL_ID = CanonicalModelId.O3_MINI
     MODEL_ID = "o3-mini"
     PROVIDER = ModelProvider.OPENAI

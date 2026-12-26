@@ -274,11 +274,9 @@ class CoordinatorAgent(IntentAgent):
         agent_name = ""
         confidence = 0.0
         try:
-            assert (
-                isinstance(response.additional_kwargs.get("tool_calls", []), list)
-                and len(response.additional_kwargs.get("tool_calls", [])) > 0
-            )
-            args = response.additional_kwargs.get("tool_calls", [])[0]["args"]
+            assert isinstance(response, AIMessage), response
+            assert len(response.tool_calls) > 0, "no tool call in the response"
+            args = response.tool_calls[0]["args"]
             agent_name = str(args.get("agent_name", "")).strip()
             confidence = float(args.get("confidence", 0.0))
         except Exception as e:  # noqa: BLE001
