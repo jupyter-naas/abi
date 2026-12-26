@@ -33,6 +33,7 @@ from naas_abi_core.services.iam.tests.authorization_contract import (
     wire,
 )
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.utils.aggregation import Grouping, Key
 
 ACTOR = "someone"
 
@@ -185,6 +186,36 @@ def test_query_across_reads_only_the_actors_the_caller_may_read(h, log):
         assert [e.actor_id for e in events] == [bob.id]
 
 
+def summed(log, *actors: str) -> dict[str, int]:
+    """The events per actor in the figures ``aggregate`` answers this caller."""
+    by_actor = (Grouping(by=(Key(("actor_id",)),)), Grouping())
+    people, everything = log.aggregate(
+        by_actor, actors=list(actors) if actors else None
+    ).groupings
+    counts = {group.keys[0]: group.count for group in people}
+    assert sum(counts.values()) == sum(group.count for group in everything)
+    return counts
+
+
+def test_aggregate_sums_only_the_actors_the_caller_may_read(h, log):
+    bob, carol = h.user("bob"), h.user("carol")
+    for who in (bob, carol):
+        with h.as_(actor="api", on_behalf_of=who):
+            log.record(ActivityEvent(actor_id="x", event_type="x"))
+    admin, nobody = h.user("admin"), h.user("nobody")
+    h.grant(
+        admin.id, statement("Allow", ["activity_log:QueryStream"], [actor(carol.id)])
+    )
+    with h.as_(actor="api", on_behalf_of=admin):
+        assert summed(log) == {carol.id: 1}
+        assert summed(log, bob.id, carol.id) == {carol.id: 1}
+        assert summed(log, bob.id) == {}
+    with h.as_(actor="api", on_behalf_of=bob):
+        assert summed(log) == {bob.id: 1}
+    with h.as_(actor="api", on_behalf_of=nobody):
+        assert summed(log) == {}
+
+
 def test_query_across_over_nats_reads_only_the_actors_the_caller_may_read(h, log):
     """Over NATS the engine reads across actors in one stream and keeps those
     the caller its token names may ``QueryStream``, as in process."""
@@ -208,6 +239,8 @@ def test_query_across_over_nats_reads_only_the_actors_the_caller_may_read(h, log
                     assert [e.actor_id for e in events] == [carol.id]
                 with client.query_across(actors=[bob.id, carol.id]) as events:
                     assert [e.actor_id for e in events] == [carol.id]
+                assert summed(client) == {carol.id: 1}
+                assert summed(client, bob.id, carol.id) == {carol.id: 1}
             with (
                 h.as_(actor="api", on_behalf_of=bob),
                 client.query_across() as events,

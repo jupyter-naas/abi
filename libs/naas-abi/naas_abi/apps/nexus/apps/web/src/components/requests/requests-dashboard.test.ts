@@ -306,6 +306,33 @@ describe('Requests page', () => {
     expect(live.queries).toHaveLength(0);
   });
 
+  it('says the log took too long to read, on every tab, and offers the next shorter frame', async () => {
+    const slow = () => Promise.resolve({ ok: false as const, status: 504, reason: 'too long' });
+    for (const view of ['overview', 'requests', 'actors']) {
+      search = `view=${view}`;
+      await open(fakeApi({ summary: vi.fn(slow), requests: vi.fn(slow) }));
+      expect(text()).toContain('The request log took too long to read');
+      expect(text()).not.toContain('cannot be read');
+      const shorter = document.querySelector('[data-action="shorter-frame"]') as HTMLButtonElement;
+      expect(shorter.textContent).toBe('Show 12 h');
+      shorter.click();
+      expect(lastUrl()).toContain('window=12');
+      await mounted!.unmount();
+      mounted = null;
+    }
+  });
+
+  it('offers no shorter frame than the shortest, and gives the reason of another failure', async () => {
+    search = 'window=1';
+    await open(fakeApi({ summary: vi.fn(() => Promise.resolve({ ok: false as const, status: 504, reason: 'too long' })) }));
+    expect(text()).toContain('The request log took too long to read');
+    expect(document.querySelector('[data-action="shorter-frame"]')).toBeNull();
+    await mounted!.unmount();
+
+    await open(fakeApi({ summary: vi.fn(() => Promise.resolve({ ok: false as const, status: 503, reason: 'down' })) }));
+    expect(text()).toContain('The request log cannot be read: down');
+  });
+
   it('tells someone without access that the request log is not theirs to read', async () => {
     await open(fakeApi({ summary: vi.fn(() => Promise.resolve({ ok: false as const, status: 403, reason: 'Forbidden' })) }));
     expect(text()).toContain('The request log is not yours to read');

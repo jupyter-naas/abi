@@ -352,6 +352,26 @@ def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
     assert "sensitive internal detail" not in response.error.message
 
 
+def test_a_store_that_does_not_answer_in_time_maps_to_deadline_exceeded():
+    class _SlowAdapter(_StubAdapter):
+        def aggregate(self, groupings, query=None, actors=None):
+            raise TimeoutError("nats://user:secret@store")
+
+    adapter = ActivityLogPrimaryAdapterNATS(_SlowAdapter(), SECRET)
+    request = _FakeRequest(
+        data=activity_log_pb2.AggregateRequest().SerializeToString(),
+        headers={AUTH_HEADER: _valid_token()},
+        subject="abi.svc.activity_log.v1.aggregate",
+    )
+
+    asyncio.run(adapter._handle_aggregate(request))
+
+    response = activity_log_pb2.AggregateResponse()
+    response.ParseFromString(request.responses[0])
+    assert response.error.code == "DEADLINE_EXCEEDED"
+    assert "secret" not in response.error.message
+
+
 # ---------------------------------------------------------------------------
 # Lifecycle no-ops.
 # ---------------------------------------------------------------------------

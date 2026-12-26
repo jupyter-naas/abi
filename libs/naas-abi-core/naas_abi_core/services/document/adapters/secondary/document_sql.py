@@ -5,14 +5,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Generator, Sequence
+from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, NamedTuple, cast
 
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
+    DATE_KEY,
     ValueKind,
     decode,
     dumps,
@@ -41,6 +43,15 @@ from naas_abi_core.services.document.DocumentPort import (
     validate_version,
     validate_writes,
 )
+from naas_abi_core.utils.aggregation import (
+    Aggregation,
+    Grouping,
+    Path,
+    fold,
+    paths_of,
+    validate_groupings,
+    validate_limit,
+)
 
 # A document's estimated size is its stored JSON plus this, for its id,
 # timestamps and version on the wire.
@@ -48,6 +59,10 @@ DOCUMENT_OVERHEAD = 64
 # PostgreSQL field indexes hold this many characters of a string, datetime or
 # bytes value: their B-tree entries stay bounded (``DocumentSQL.index_text``).
 INDEX_TEXT_PREFIX = 256
+# The rows SQLite joins in one answer of an aggregate: a few milliseconds each.
+JOINED_ROWS = 2_000
+# The same for whole documents, whose size has no bound: SQLite's strings have.
+JOINED_DOCUMENTS = 100
 
 
 class SortParts(NamedTuple):
@@ -163,7 +178,7 @@ class DocumentSQL(ABC):
         if self.pg:
             params.append(raw)
             return f"COALESCE({expression} = CAST({self.p} AS JSONB), FALSE)"
-        key = f"document_json_key_v2({expression})"
+        key = self.equality_key(expression)
         if value is None:
             return f"({key} IS NULL AND {expression} IS NOT NULL)"
         params.append(sqlite_json_key(raw))
@@ -181,8 +196,18 @@ class DocumentSQL(ABC):
             clauses.append(f"data @> CAST({self.p} AS JSONB)")
         return "(" + " OR ".join(clauses) + ")"
 
-    def predicates(self, where: Sequence[Predicate], params: list[Any]) -> str:
+    def predicates(
+        self,
+        where: Sequence[Predicate],
+        params: list[Any],
+        resumed: OrderBy = None,
+    ) -> str:
         """Compile predicates and append their bound values to `params`.
+
+        ``resumed``: the order of a page that starts at a cursor. On SQLite,
+        the range's bound on that side is still checked but kept from the
+        index (unary ``+``): SQLite uses one bound per side, and it must be
+        the cursor's.
 
         Each clause below must append to `params` in the same left-to-right
         order its own placeholders appear in the SQL it returns, since the
@@ -237,7 +262,19 @@ class DocumentSQL(ABC):
                 placeholder = (
                     f"CAST({self.p} AS NUMERIC)" if numeric_comparison else self.p
                 )
-                clause = f"{rank} = {self.p} AND {numeric if is_numeric else text} {compare} {placeholder}"
+                hidden = (
+                    not self.pg
+                    and not is_numeric
+                    and resumed is not None
+                    and resumed[0] == field
+                    and (resumed[1] == "asc") == operator.startswith("gt")
+                )
+                clause = f"{rank} = {self.p} AND {'+' if hidden else ''}{numeric if is_numeric else text} {compare} {placeholder}"
+                if not self.pg and not is_numeric:
+                    # Every column of the index before the text is then fixed
+                    # (``numeric`` is 0 for a non-numeric rank): SQLite scans
+                    # the range, not the collection.
+                    clause += f" AND {numeric} = '0'"
                 if self.pg and not is_numeric:
                     # The index holds the text's prefix (``index_text``), not
                     # the text: bound the prefix too, so that the index scans
@@ -297,6 +334,22 @@ class DocumentSQL(ABC):
             unique_together=tuple(groups.values()),
         )
 
+    def owned(self, namespace: str, collection: str) -> str:
+        """The condition of a collection's partial indexes, in literals: SQLite
+        only takes one by name when the statement repeats it."""
+        return f"namespace = {self.literal(namespace)} AND collection = {self.literal(collection)}"
+
+    @staticmethod
+    def equality_key(expression: str) -> str:
+        """SQLite's exact-equality text of a field, as its index holds it."""
+        return f"document_json_key_v2({expression})"
+
+    def equality_index(
+        self, namespace: str, collection: str, fields: tuple[str, ...]
+    ) -> str:
+        """The SQLite index of the fields' ``equality_key``."""
+        return self.index_name(namespace, collection, fields, False) + "_eq"
+
     def index_name(
         self, namespace: str, collection: str, fields: tuple[str, ...], unique: bool
     ) -> str:
@@ -317,7 +370,7 @@ class DocumentSQL(ABC):
         self, namespace: str, spec: CollectionSpec
     ) -> list[tuple[str, str]]:
         statements = []
-        condition = f"namespace = {self.literal(namespace)} AND collection = {self.literal(spec.name)}"
+        condition = self.owned(namespace, spec.name)
         for fields, unique in self.indexes(spec):
             name = self.index_name(namespace, spec.name, fields, unique)
             expressions = []
@@ -335,7 +388,7 @@ class DocumentSQL(ABC):
                             f"(encode(sha256(({sparse})::text::bytea), 'hex'))"
                         )
                     else:
-                        expressions.append(f"document_json_key_v2({raw})")
+                        expressions.append(self.equality_key(raw))
                 else:
                     parts = self.sort_parts(field)
                     if self.pg:
@@ -351,12 +404,13 @@ class DocumentSQL(ABC):
             )
             if not self.pg and not unique:
                 equality = ", ".join(
-                    f"document_json_key_v2({self.field(field)})" for field in fields
+                    self.equality_key(self.field(field)) for field in fields
                 )
+                equality_name = self.equality_index(namespace, spec.name, fields)
                 statements.append(
                     (
-                        name + "_eq",
-                        f"CREATE INDEX IF NOT EXISTS {name}_eq ON {self.documents_table} ({equality}) WHERE {condition}",
+                        equality_name,
+                        f"CREATE INDEX IF NOT EXISTS {equality_name} ON {self.documents_table} ({equality}) WHERE {condition}",
                     )
                 )
         return statements
@@ -649,6 +703,47 @@ class DocumentSQL(ABC):
                     f"Document {collection}/{id} does not have version {if_version}"
                 )
 
+    def text_range(self, where: Sequence[Predicate], order_by: OrderBy) -> bool:
+        """A text range on the ordered field fixes the first two parts: only
+        the text and the id order the rows. SQLite reads that order from its
+        index only when the fixed parts are left out of the ORDER BY."""
+        return (
+            not self.pg
+            and order_by is not None
+            and any(
+                field == order_by[0]
+                and operator in ("lt", "lte", "gt", "gte")
+                and not isinstance(value, (bool, int, float))
+                for field, operator, value in where
+            )
+        )
+
+    def order_parts(self, order_by: OrderBy) -> list[str]:
+        return ([] if order_by is None else list(self.sort_parts(order_by[0]))) + [
+            f"id COLLATE {self.id_collation}"
+        ]
+
+    def ordering(self, where: Sequence[Predicate], order_by: OrderBy) -> str:
+        """The ORDER BY of the documents matching ``where``."""
+        parts = self.order_parts(order_by)
+        # PostgreSQL orders by the field index's columns first, the text's
+        # prefix then the text: the same order, read from the index.
+        sort_keys = (
+            [parts[0], parts[1], self.index_text(parts[2]), *parts[2:]]
+            if order_by is not None and self.pg
+            else parts[2:]
+            if self.text_range(where, order_by)
+            else parts
+        )
+        return self.directed(sort_keys, order_by)
+
+    @staticmethod
+    def directed(parts: Sequence[str], order_by: OrderBy) -> str:
+        direction = (
+            " DESC" if order_by is not None and order_by[1] == "desc" else " ASC"
+        )
+        return ", ".join(part + direction for part in parts)
+
     def find(
         self,
         namespace: str,
@@ -663,10 +758,11 @@ class DocumentSQL(ABC):
         where = validate_query(where, order_by, limit)
         validate_max_bytes(max_bytes)
         params: list[Any] = [namespace, collection]
-        condition = self.predicates(where, params)
-        parts = ([] if order_by is None else list(self.sort_parts(order_by[0]))) + [
-            f"id COLLATE {self.id_collation}"
-        ]
+        condition = self.predicates(
+            where, params, resumed=order_by if cursor is not None else None
+        )
+        text_range = self.text_range(where, order_by)
+        parts = self.order_parts(order_by)
         descending = order_by is not None and order_by[1] == "desc"
 
         def query_fingerprint() -> str:
@@ -732,17 +828,13 @@ class DocumentSQL(ABC):
                     f" AND ({indexed}) {'<=' if descending else '>='} ({bound})"
                 )
                 params.extend(key[:3])
+            elif text_range:
+                # SQLite bounds no index with a row value on expressions: the
+                # same bound on the text alone starts the page at its cursor.
+                condition += f" AND {parts[2]} {'<=' if descending else '>='} {self.p}"
+                params.append(key[2])
         params.append(limit + 1)
-        # PostgreSQL orders by the field index's columns first, the text's
-        # prefix then the text: the same order, read from the index.
-        sort_keys = (
-            [parts[0], parts[1], self.index_text(parts[2]), *parts[2:]]
-            if order_by is not None and self.pg
-            else parts
-        )
-        ordering = ", ".join(
-            part + (" DESC" if descending else " ASC") for part in sort_keys
-        )
+        ordering = self.ordering(where, order_by)
         items: list[Document] = []
         more = False
         with self.transaction() as connection:
@@ -823,3 +915,174 @@ class DocumentSQL(ABC):
                 f"SELECT COUNT(*) FROM {self.documents_table} WHERE namespace = {self.p} AND collection = {self.p} AND ({condition})",  # nosec B608
                 params,
             ).fetchone()[0]
+
+    def aggregate(
+        self,
+        namespace: str,
+        collection: str,
+        where: Sequence[Predicate],
+        groupings: Sequence[Grouping],
+        order_by: OrderBy,
+        limit: int | None,
+    ) -> Aggregation:
+        """One read of the fields the figures need, folded as the rows come:
+        the same fold, so the same figures, on both backends."""
+        where = validate_query(where, order_by)
+        groupings = validate_groupings(groupings)
+        validate_limit(limit)
+        params: list[Any] = []
+        paths = paths_of(groupings)
+        projected = self.projection(paths)
+        with self.transaction() as connection:
+            spec = self.require_collection(connection, namespace, collection)
+            owned = self.owned(namespace, collection)
+            table = self.documents_table
+            dated = self.date_range(spec, where, order_by)
+            if dated is None:
+                condition = self.predicates(where, params)
+                ordering = self.ordering(where, order_by)
+            else:
+                condition = self.native_predicates(where, dated, params)
+                parts = self.order_parts(order_by)
+                if order_by is not None:
+                    parts = [self.equality_key(self.field(dated)), parts[-1]]
+                ordering = self.directed(parts, order_by)
+                # SQLite would rather scan the whole collection by its key.
+                index = self.equality_index(namespace, collection, (dated,))
+                table += f" INDEXED BY {index}"
+            statement = f"SELECT {projected or 'data'} AS fields FROM {table} WHERE {owned} AND ({condition})"  # nosec B608
+            if limit is not None:
+                statement += f" ORDER BY {ordering} LIMIT {self.p}"
+                params.append(limit + 1)
+            # Closed before the connection goes back: a limit stops the read early.
+            with closing(
+                self.json_rows(
+                    connection,
+                    statement,
+                    params,
+                    JOINED_ROWS if projected else JOINED_DOCUMENTS,
+                )
+            ) as rows:
+                values = (
+                    rows
+                    if projected
+                    else ([_at(data, path) for path in paths] for data in rows)
+                )
+                return fold(values, groupings, limit, decode=_figure)
+
+    def json_rows(
+        self, connection: Any, statement: str, params: Sequence[Any], joined_rows: int
+    ) -> Generator[Any]:
+        """The one JSON column of ``statement``, row after row. SQLite hands
+        the interpreter over at each row it returns, and waits for it back:
+        two reads at once took four times as long as one (#2312). It joins
+        ``joined_rows`` of them itself, and returns that many times fewer."""
+        if self.pg:
+            # A server-side cursor: a plain one holds every row before the first.
+            with connection.cursor(name="figures") as cursor:
+                cursor.itersize = joined_rows
+                for (row,) in cursor.execute(statement, params):
+                    yield json.loads(row) if isinstance(row, str) else row
+            return
+        joined = f"SELECT '[' || group_concat(fields, ',') || ']' FROM (SELECT fields, (row_number() OVER () - 1) / {joined_rows} AS part FROM ({statement})) GROUP BY part ORDER BY part"  # nosec B608
+        for (rows,) in connection.execute(joined, params):
+            yield from json.loads(rows)
+
+    def date_range(
+        self, spec: CollectionSpec, where: Sequence[Predicate], order_by: OrderBy
+    ) -> str | None:
+        """On SQLite, the indexed field whose range of dates leads the read,
+        the ordered one when there is an order."""
+        if self.pg:
+            return None
+        indexed = {field.name for field in spec.fields if field.indexed}
+        for field, operator, value in where:
+            if (
+                field in indexed
+                and operator in ("lt", "lte", "gt", "gte")
+                and isinstance(value, datetime)
+                and (order_by is None or order_by[0] == field)
+            ):
+                return field
+        return None
+
+    def native_predicates(
+        self, where: Sequence[Predicate], dated: str, params: list[Any]
+    ) -> str:
+        """``predicates`` for a range of dates on ``dated``, compared by SQLite
+        itself.
+
+        ``predicates`` calls Python at each row, if only to compare the
+        numbers of the field's sort index, and each call waits for the
+        interpreter: next to one busy thread, a read of 1 s took over a minute
+        (#2312). A date's equality key orders as the date does (one prefix,
+        then UTC at a fixed width), and its index holds plain text."""
+        key = self.equality_key(self.field(dated))
+        clauses: list[str] = []
+        others: list[Predicate] = []
+        sides: set[str] = set()
+        for field, operator, value in where:
+            compare = {"lt": "<", "lte": "<=", "gt": ">", "gte": ">="}.get(operator)
+            values = value if operator == "in" else [value]
+            if field == dated and compare and isinstance(value, datetime):
+                sides.add(compare[0])
+                clauses.append(f"{key} {compare} {self.p}")
+                params.append(sqlite_json_key(dumps(encode(value))))
+            elif (
+                operator in ("eq", "in")
+                and isinstance(values, list)
+                and values
+                and all(isinstance(item, str) for item in values)
+                and _PLAIN_KEY.fullmatch(field)
+            ):
+                name = self.json_path((field,))
+                marks = ", ".join([self.p] * len(values))
+                clauses.append(
+                    f"json_type(data, {name}) = 'text' AND json_extract(data, {name}) IN ({marks})"
+                )
+                params.extend(values)
+            else:
+                others.append((field, operator, value))
+        # An open side ends where the dates do.
+        for compare, end in ((">", ""), ("<", "~")):
+            if compare not in sides:
+                clauses.append(f"{key} {compare} {self.p}")
+                params.append(DATE_KEY + end)
+        clauses.append(self.predicates(others, params))
+        return " AND ".join(clauses)
+
+    def json_path(self, path: Path) -> str:
+        """SQLite's JSON path to a field whose keys are ``_PLAIN_KEY``."""
+        return self.literal("$" + "".join(f'."{storage_key(key)}"' for key in path))
+
+    def projection(self, paths: Sequence[Path]) -> str | None:
+        """A JSON array of the values at ``paths`` (null when absent), or None
+        when SQLite's own JSON path cannot name one of them literally: its
+        lookup is far cheaper than a Python function per field."""
+        if self.pg:
+            fields = (
+                " -> ".join(["data", *(self.literal(storage_key(k)) for k in path)])
+                for path in paths
+            )
+            return f"jsonb_build_array({', '.join(fields)})"
+        if not all(_PLAIN_KEY.fullmatch(key) for path in paths for key in path):
+            return None
+        fields = (f"data -> {self.json_path(path)}" for path in paths)
+        return f"json_array({', '.join(fields)})"
+
+
+# A key SQLite's JSON path takes as it is written, between double quotes.
+_PLAIN_KEY = re.compile(r"[A-Za-z0-9_ .:/$-]+")
+
+
+def _figure(value: Any) -> Value:
+    """``decode``, skipped for the numbers a float holds exactly."""
+    if type(value) in (int, float) and -(2**53) < value < 2**53:
+        return value
+    return decode(value)
+
+
+def _at(data: Any, path: Path) -> Any:
+    for key in path:
+        data = data.get(storage_key(key)) if isinstance(data, dict) else None
+    return data

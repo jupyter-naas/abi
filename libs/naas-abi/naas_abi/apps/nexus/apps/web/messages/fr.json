@@ -12685,6 +12685,8 @@
     "badge": "{count, plural, one {# requête} other {# requêtes}}",
     "refreshTitle": "Actualiser : relire la période et les requêtes",
     "failed": "Impossible de lire le journal des requêtes : {reason}",
+    "tooSlow": "Le journal des requêtes a mis trop de temps à répondre : cette période contient trop de requêtes. Choisissez-en une plus courte.",
+    "shorterFrame": "Afficher {hours, number} h",
     "tabs": {
       "label": "Vues des requêtes",
       "overview": {
@@ -12720,7 +12722,6 @@
       "noRequest": "Aucune requête dans cette période.",
       "actorRequests": "{count, plural, one {# requête} other {# requêtes}}",
       "actorFailed": "{count, number} en échec",
-      "failed": "Impossible de lire le journal des requêtes : {reason}",
       "truncated": "Cette période contient plus de requêtes qu’un résumé n’en lit : les chiffres portent sur les {count, number} premières. Choisissez une période plus courte.",
       "emptyTitle": "Aucune requête {period}",
       "emptyDescription": "Choisissez une autre période.",
@@ -12733,7 +12734,6 @@
       "searchPlaceholder": "Rechercher une méthode, un chemin, un statut, un acteur…",
       "searchLabel": "Rechercher des requêtes",
       "everyActor": "Tous les acteurs (actuellement {actor})",
-      "failed": "Impossible de lire le journal des requêtes : {reason}",
       "reading": "Lecture du journal des requêtes…",
       "noMatch": "Aucune requête ne correspond",
       "emptyTitle": "Aucune requête dans cette période",

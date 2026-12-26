@@ -34,6 +34,7 @@ ERRORS = {
     "ADAPTER_ERROR": DocumentAdapterError,
     "INVALID_ARGUMENT": ValueError,
     "PERMISSION_DENIED": PermissionError,
+    "DEADLINE_EXCEEDED": TimeoutError,
 }
 
 
@@ -93,6 +94,10 @@ def decode_where(where) -> tuple[Predicate, ...]:
     return tuple(
         (p.field, cast(Operator, p.operator), decode_value(p.value)) for p in where
     )
+
+
+def encode_order(order_by: OrderBy) -> pb.OrderBy | None:
+    return pb.OrderBy(field=order_by[0], direction=order_by[1]) if order_by else None
 
 
 def decode_order(request) -> OrderBy:

@@ -12685,6 +12685,8 @@
     "badge": "{count, plural, one {# request} other {# requests}}",
     "refreshTitle": "Refresh: read the frame and the requests again",
     "failed": "The request log cannot be read: {reason}",
+    "tooSlow": "The request log took too long to read: this frame holds too many requests. Choose a shorter one.",
+    "shorterFrame": "Show {hours, number} h",
     "tabs": {
       "label": "Requests views",
       "overview": {
@@ -12720,7 +12722,6 @@
       "noRequest": "No request in this frame.",
       "actorRequests": "{count, plural, one {# request} other {# requests}}",
       "actorFailed": "{count, number} failed",
-      "failed": "The request log cannot be read: {reason}",
       "truncated": "This frame holds more requests than one summary reads: the figures are of its first {count, number}. Pick a shorter frame.",
       "emptyTitle": "No request {period}",
       "emptyDescription": "Pick another frame.",
@@ -12733,7 +12734,6 @@
       "searchPlaceholder": "Search method, path, status, actor…",
       "searchLabel": "Search requests",
       "everyActor": "Every actor (now {actor})",
-      "failed": "The request log cannot be read: {reason}",
       "reading": "Reading the request log…",
       "noMatch": "No request matches",
       "emptyTitle": "No request in this frame",

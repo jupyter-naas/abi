@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
 
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 Value: TypeAlias = (
@@ -326,3 +327,16 @@ class IDocumentAdapter(Protocol):
     def count(
         self, namespace: str, collection: str, where: Sequence[Predicate]
     ) -> int: ...
+    def aggregate(
+        self,
+        namespace: str,
+        collection: str,
+        where: Sequence[Predicate],
+        groupings: Sequence[Grouping],
+        order_by: OrderBy,
+        limit: int | None,
+    ) -> Aggregation:
+        """The figures of the matching documents (``utils/aggregation``),
+        computed in the store: a path starts with a document's field. With
+        ``limit``, of the first ``limit`` of them in ``order_by``."""
+        ...

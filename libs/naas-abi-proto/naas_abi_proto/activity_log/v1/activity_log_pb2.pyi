@@ -1,5 +1,6 @@
 import datetime
 
+from naas_abi_proto.common.v1 import aggregation_pb2 as _aggregation_pb2
 from naas_abi_proto.common.v1 import common_pb2 as _common_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
@@ -100,6 +101,28 @@ class QueryAcross(_message.Message):
     some_actors: bool
     actors: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, filter: _Optional[_Union[ActivityLogQueryFilter, _Mapping]] = ..., some_actors: bool = ..., actors: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class AggregateRequest(_message.Message):
+    __slots__ = ("context", "filter", "some_actors", "actors", "groupings")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    SOME_ACTORS_FIELD_NUMBER: _ClassVar[int]
+    ACTORS_FIELD_NUMBER: _ClassVar[int]
+    GROUPINGS_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    filter: ActivityLogQueryFilter
+    some_actors: bool
+    actors: _containers.RepeatedScalarFieldContainer[str]
+    groupings: _containers.RepeatedCompositeFieldContainer[_aggregation_pb2.Grouping]
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., filter: _Optional[_Union[ActivityLogQueryFilter, _Mapping]] = ..., some_actors: bool = ..., actors: _Optional[_Iterable[str]] = ..., groupings: _Optional[_Iterable[_Union[_aggregation_pb2.Grouping, _Mapping]]] = ...) -> None: ...
+
+class AggregateResponse(_message.Message):
+    __slots__ = ("aggregation", "error")
+    AGGREGATION_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    aggregation: _aggregation_pb2.Aggregation
+    error: _common_pb2.CallError
+    def __init__(self, aggregation: _Optional[_Union[_aggregation_pb2.Aggregation, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class ActivityEvents(_message.Message):
     __slots__ = ("events",)

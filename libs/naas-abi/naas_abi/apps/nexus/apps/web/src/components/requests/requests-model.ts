@@ -33,6 +33,12 @@ function windowOf(value: string | null): FrameWindow {
   return FRAME_WINDOWS.some((w) => w.id === value) ? (value as FrameWindow) : DEFAULT_WINDOW;
 }
 
+/** The next shorter frame the page offers; null at the shortest. */
+export function shorterWindow(window: FrameWindow): FrameWindow | null {
+  const at = FRAME_WINDOWS.findIndex((w) => w.id === window);
+  return FRAME_WINDOWS[at - 1]?.id ?? null;
+}
+
 /** Where the page is, from its query. */
 export function requestsLocation(params: URLSearchParams): RequestsLocation {
   const offset = Number.parseInt(params.get('offset') ?? '', 10);

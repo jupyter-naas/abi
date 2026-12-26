@@ -14,6 +14,7 @@ from naas_abi_core.services.document.DocumentPort import (
     UniqueViolation,
     VersionConflict,
 )
+from naas_abi_core.utils.aggregation import Group, Grouping, Key
 
 ROUND_TRIP_VALUES = [
     True,
@@ -871,3 +872,185 @@ class DocumentSecondaryAdapterContract(ABC):
         page = docs.find("module", "records", [], None, 2, None, max_bytes=1_000_000)
 
         assert [doc.id for doc in page.items] == ["a", "b"] and page.cursor
+
+    # -- aggregate: the figures of the matching documents, computed in the store ----
+
+    @staticmethod
+    def _aggregate(docs, *groupings, where=(), order_by=None, limit=None):
+        figures = docs.aggregate("module", "records", where, groupings, order_by, limit)
+        by_key = [
+            {group.keys: group for group in groups} for groups in figures.groupings
+        ]
+        return (*by_key, figures.truncated)
+
+    def test_aggregate_counts_dates_and_ranks_fields_inside_objects(self, docs):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        for n in range(1, 11):
+            docs.put(
+                "module",
+                "records",
+                f"d{n}",
+                {
+                    "at": base + timedelta(seconds=n),
+                    "who": "ada" if n % 2 else "bob",
+                    "attributes": {"ms": n * 1.5, "code": 200 if n < 9 else 500},
+                },
+                None,
+            )
+        ms, code = ("attributes", "ms"), Key(("attributes", "code"))
+        everything, steps, people, truncated = self._aggregate(
+            docs,
+            Grouping(quantile_of=ms, quantile=0.95),
+            Grouping(by=(Key(("at",), since=base, step_seconds=5), code)),
+            Grouping(by=(Key(("who",)),), latest=("at",), quantile_of=ms, quantile=0.5),
+        )
+        assert everything == {(): Group((), 10, None, 15.0)}
+        assert {keys: group.count for keys, group in steps.items()} == {
+            (base, 200): 4,
+            (base + timedelta(seconds=5), 200): 4,
+            (base + timedelta(seconds=5), 500): 1,
+            (base + timedelta(seconds=10), 500): 1,
+        }
+        assert people == {
+            ("ada",): Group(("ada",), 5, base + timedelta(seconds=9), 7.5),
+            ("bob",): Group(("bob",), 5, base + timedelta(seconds=10), 9.0),
+        }
+        assert truncated is False
+
+    def test_aggregate_reads_only_what_matches_and_the_first_ones_in_order(self, docs):
+        for n in range(6):
+            docs.put("module", "records", f"d{n}", {"n": n, "even": n % 2 == 0}, None)
+        largest = Grouping(quantile_of=("n",), quantile=1)
+        even = [("even", "eq", True)]
+        assert self._aggregate(docs, largest, where=even) == (
+            {(): Group((), 3, None, 4)},
+            False,
+        )
+        assert self._aggregate(
+            docs, largest, where=even, order_by=("n", "asc"), limit=2
+        ) == ({(): Group((), 2, None, 2)}, True)
+        assert self._aggregate(
+            docs, largest, where=even, order_by=("n", "desc"), limit=3
+        ) == ({(): Group((), 3, None, 4)}, False)
+        assert self._aggregate(docs, largest, where=[("n", "gt", 9)]) == ({}, False)
+        assert self._aggregate(docs, Grouping()) == ({(): Group((), 6)}, False)
+
+    def test_aggregate_limits_a_range_of_dates_in_its_order(self, docs):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        for n in range(6):
+            data = {"at": base + timedelta(hours=n), "n": n}
+            docs.put("module", "records", f"d{n}", data, None)
+        largest = Grouping(latest=("at",), quantile_of=("n",), quantile=1)
+        where = [("at", "gte", base + timedelta(hours=1))]
+        for direction, newest in (("asc", 2), ("desc", 5)):
+            at = base + timedelta(hours=newest)
+            assert self._aggregate(
+                docs, largest, where=where, order_by=("at", direction), limit=2
+            ) == ({(): Group((), 2, at, newest)}, True)
+
+    def test_aggregate_without_an_order_limits_by_id(self, docs):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        for n in range(4):
+            data = {"at": base - timedelta(hours=n), "n": n}
+            docs.put("module", "records", f"d{n}", data, None)
+        largest = Grouping(quantile_of=("n",), quantile=1)
+        where = [("at", "lte", base)]
+        assert self._aggregate(docs, largest, where=where, limit=2) == (
+            {(): Group((), 2, None, 1)},
+            True,
+        )
+
+    def test_aggregate_reads_an_indexed_range_of_dates_as_find_does(self, docs):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="at", type="json", indexed=True),),
+            ),
+        )
+        for n in range(8):
+            data = {"at": base + timedelta(hours=n), "n": n, "who": "ab"[n % 2]}
+            docs.put("module", "records", f"d{n}", {**data, "even": n % 2 == 0}, None)
+        for n, other in enumerate(
+            ("2026-01-01", 5, None, True, b"~", [base], {"a": 1})
+        ):
+            docs.put("module", "records", f"x{n}", {"at": other, "n": 99}, None)
+        docs.put("module", "records", "absent", {"n": 99}, None)
+        docs.ensure_collection("other", CollectionSpec(name="records"))
+        docs.put("other", "records", "d", {"at": base, "n": 99}, None)
+
+        two, five = base + timedelta(hours=2), base + timedelta(hours=5)
+        paris = timezone(timedelta(hours=1))
+        for where in (
+            [("at", "gte", two), ("at", "lte", five)],
+            [("at", "gt", two), ("at", "lt", five)],
+            [("at", "gte", two), ("at", "gt", base), ("at", "lt", five)],
+            [("at", "gte", two.astimezone(paris))],
+            [("at", "lt", five)],
+            [("at", "gte", base), ("who", "eq", "a")],
+            [("at", "gte", base), ("who", "in", ["a", "z"])],
+            [("at", "gte", base), ("who", "in", [])],
+            [("at", "gte", base), ("who", "eq", "a"), ("even", "eq", False)],
+            [("at", "gte", base), ("n", "gt", 3), ("who", "ne", "a")],
+            [("at", "gt", five + timedelta(days=9))],
+        ):
+            for direction in ("asc", "desc"):
+                order = ("at", direction)
+                found = docs.find("module", "records", where, order, 100, None).items
+                numbers = [doc.data["n"] for doc in found]
+                by_number = Grouping(by=(Key(("n",)),))
+                every, _ = self._aggregate(docs, by_number, where=where)
+                assert set(every) == {(n,) for n in numbers}, where
+                for limit in (1, 2, 50):
+                    first, truncated = self._aggregate(
+                        docs, by_number, where=where, order_by=order, limit=limit
+                    )
+                    assert set(first) == {(n,) for n in numbers[:limit]}, where
+                    assert truncated == (len(numbers) > limit)
+
+    def test_aggregate_groups_values_as_they_are_stored(self, docs):
+        values = [True, 1, 1.0, "1", None, [1], {"$t": "datetime"}, b"1", 2**63 - 1]
+        for n, value in enumerate(values):
+            docs.put("module", "records", f"d{n}", {"x": {"y": value}}, None)
+        docs.put("module", "records", "absent", {"x": [0]}, None)
+        (groups,) = docs.aggregate(
+            "module", "records", (), (Grouping(by=(Key(("x", "y")),)),), None, None
+        ).groupings
+        # 1 and 1.0 are one number, True is not it; what is not a scalar is None.
+        kinds = {
+            (type(group.keys[0]) is bool, group.keys[0]): group.count
+            for group in groups
+        }
+        assert kinds == {
+            (True, True): 1,
+            (False, 1): 2,
+            (False, "1"): 1,
+            (False, 2**63 - 1): 1,
+            (False, None): 5,
+        }
+        # An index into a list is not a field.
+        zeroth, _ = self._aggregate(docs, Grouping(by=(Key(("x", "0")),)))
+        assert set(zeroth) == {(None,)}
+
+    @pytest.mark.parametrize(
+        "key", ["a.b", "$t", "$", 'quo"te', "back\\slash", "it's", "café", "a%s?"]
+    )
+    def test_aggregate_takes_field_names_literally(self, docs, key):
+        docs.put("module", "records", "d", {key: {key: "deep"}, "a": {"b": "no"}}, None)
+        found, _ = self._aggregate(docs, Grouping(by=(Key((key, key)),)))
+        assert set(found) == {("deep",)}
+
+    def test_aggregate_refuses_what_find_refuses(self, docs):
+        with pytest.raises(CollectionNotFound):
+            docs.aggregate("module", "unknown", (), (Grouping(),), None, None)
+        for groupings, limit in (((), None), ((Grouping(),), 0)):
+            with pytest.raises(ValueError):
+                docs.aggregate("module", "records", (), groupings, None, limit)

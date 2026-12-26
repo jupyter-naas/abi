@@ -22,7 +22,6 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowLeftRight, BarChart3, List, Lock, RefreshCw, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
@@ -37,6 +36,7 @@ import { createRequestsApi, type RequestsApi } from './requests-api';
 import { RequestInspector } from './request-inspector';
 import { addRequestsToSummary, mergeLiveRequests, newestAt, streamRequests } from './requests-live';
 import { RequestsActorsDatabase } from './requests-actors-database';
+import { RequestsFailure } from './requests-failure';
 import {
   REQUESTS_TABS,
   requestActor,
@@ -285,7 +285,7 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
             onLiveState={setLiveState}
           />
         ) : failure ? (
-          <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice>
+          <RequestsFailure failure={failure} window={frameWindow} onFrame={onFrame} />
         ) : summary === null ? (
           <Loading label={tActivity('overview.reading')} />
         ) : (

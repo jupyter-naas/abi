@@ -1,3 +1,4 @@
+from naas_abi_proto.common.v1 import aggregation_pb2 as _aggregation_pb2
 from naas_abi_proto.common.v1 import common_pb2 as _common_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -331,3 +332,29 @@ class CountResponse(_message.Message):
     error: _common_pb2.CallError
     count: int
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., count: _Optional[int] = ...) -> None: ...
+
+class AggregateRequest(_message.Message):
+    __slots__ = ("context", "namespace", "collection", "where", "groupings", "order_by", "limit")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    WHERE_FIELD_NUMBER: _ClassVar[int]
+    GROUPINGS_FIELD_NUMBER: _ClassVar[int]
+    ORDER_BY_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    namespace: str
+    collection: str
+    where: _containers.RepeatedCompositeFieldContainer[Predicate]
+    groupings: _containers.RepeatedCompositeFieldContainer[_aggregation_pb2.Grouping]
+    order_by: OrderBy
+    limit: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., namespace: _Optional[str] = ..., collection: _Optional[str] = ..., where: _Optional[_Iterable[_Union[Predicate, _Mapping]]] = ..., groupings: _Optional[_Iterable[_Union[_aggregation_pb2.Grouping, _Mapping]]] = ..., order_by: _Optional[_Union[OrderBy, _Mapping]] = ..., limit: _Optional[int] = ...) -> None: ...
+
+class AggregateResponse(_message.Message):
+    __slots__ = ("error", "aggregation")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    AGGREGATION_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    aggregation: _aggregation_pb2.Aggregation
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., aggregation: _Optional[_Union[_aggregation_pb2.Aggregation, _Mapping]] = ...) -> None: ...

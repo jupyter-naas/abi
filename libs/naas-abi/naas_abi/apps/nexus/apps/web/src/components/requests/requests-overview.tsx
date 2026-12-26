@@ -16,6 +16,7 @@ import type { Failure } from '@/app/settings/system/data/data-api';
 import { MethodPill, StatusCode } from '@/app/settings/system/data/services/activity-log';
 import { ActivityTimeline, FrameControls } from '@/components/activity/activity-overview';
 import { framePeriod, type FrameWindow } from '@/components/activity/activity-model';
+import { RequestsFailure } from './requests-failure';
 import { actorLabel, formatDuration, formatRate, requestsTimeline } from './requests-model';
 import type { RequestRow, RequestsSummary } from './requests-types';
 
@@ -169,7 +170,7 @@ export function RequestsOverview({
     <div className="space-y-4" data-overview="">
       <RequestsFrameBar window={window} offset={offset} onFrame={onFrame} />
       {failure ? (
-        <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice>
+        <RequestsFailure failure={failure} window={window} onFrame={onFrame} />
       ) : summary === null ? (
         <Loading label={tActivity('reading')} />
       ) : (

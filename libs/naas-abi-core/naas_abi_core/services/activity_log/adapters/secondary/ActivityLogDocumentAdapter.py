@@ -44,9 +44,8 @@ import random
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
@@ -55,6 +54,8 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
     across_filters,
+    as_utc,
+    event_groupings,
 )
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
     dumps,
@@ -69,6 +70,7 @@ from naas_abi_core.services.document.DocumentPort import (
     DocumentNotFound,
     DocumentWrite,
     FieldSpec,
+    OrderBy,
     Predicate,
     Value,
     VersionConflict,
@@ -77,6 +79,7 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.iam.enforcement import own_storage
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 
 NAMESPACE = "naas_abi_core.services.activity_log"
 EVENTS = "events"
@@ -118,15 +121,11 @@ def _event_id(actor_id: str, seq: int) -> str:
     return f"{actor_id}#{seq:020d}"
 
 
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
 def _event_data(event: ActivityEvent) -> dict[str, Value]:
     return {
         "actor_id": event.actor_id,
         "event_type": event.event_type,
-        "timestamp": _utc(event.timestamp),
+        "timestamp": as_utc(event.timestamp),
         "correlation_id": event.correlation_id,
         "attributes": event.attributes,
     }
@@ -138,10 +137,23 @@ def _filters(query: ActivityLogQuery) -> list[Predicate]:
     if query.event_type is not None:
         where.append(("event_type", "eq", query.event_type))
     if query.since is not None:
-        where.append(("timestamp", "gte", _utc(query.since)))
+        where.append(("timestamp", "gte", as_utc(query.since)))
     if query.until is not None:
-        where.append(("timestamp", "lte", _utc(query.until)))
+        where.append(("timestamp", "lte", as_utc(query.until)))
     return where
+
+
+def _across(query: ActivityLogQuery, actors: set[str] | None) -> list[Predicate]:
+    """``_filters``, and ``actors`` when one filter can name them all."""
+    where = _filters(query)
+    if actors is not None and len(actors) <= MAX_IN_VALUES:
+        names: list[Value] = [*sorted(actors)]
+        where.append(("actor_id", "in", names))
+    return where
+
+
+def _by_time(query: ActivityLogQuery) -> OrderBy:
+    return ("timestamp", "desc" if query.newest_first else "asc")
 
 
 def _event(doc: Document) -> ActivityEvent:
@@ -399,14 +411,10 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         if (query.limit is not None and query.limit <= 0) or wanted == set():
             yield iter(())
             return
-        where = _filters(query)
-        if wanted is not None and len(wanted) <= MAX_IN_VALUES:
-            names: list[Value] = [*sorted(wanted)]
-            where.append(("actor_id", "in", names))
         documents = self._store().iterate(
             EVENTS,
-            where=where,
-            order_by=("timestamp", "desc" if query.newest_first else "asc"),
+            where=_across(query, wanted),
+            order_by=_by_time(query),
             batch=min(query.limit or MAX_PAGE_SIZE, MAX_PAGE_SIZE),
         )
         events = (
@@ -415,6 +423,32 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
             if wanted is None or doc.data["actor_id"] in wanted
         )
         yield islice(events, query.limit)
+
+    def aggregate(
+        self,
+        groupings: Iterable[Grouping],
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Aggregation:
+        """The Document Service's own ``aggregate``, on the range of the
+        ``timestamp`` index ``query_across`` reads: no event leaves the store.
+        More actors than one filter can name are read and folded here."""
+        query = across_filters(query)
+        groupings = event_groupings(groupings)
+        wanted = None if actors is None else set(actors)
+        if (
+            (query.limit is not None and query.limit <= 0)
+            or wanted == set()
+            or (wanted is not None and len(wanted) > MAX_IN_VALUES)
+        ):
+            return super().aggregate(groupings, query, wanted)
+        return self._store().aggregate(
+            EVENTS,
+            groupings,
+            where=_across(query, wanted),
+            order_by=_by_time(query),
+            limit=query.limit,
+        )
 
     def list_actors(self) -> list[str]:
         return [doc.id for doc in self._store().iterate(ACTORS)]
