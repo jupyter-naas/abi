@@ -1,0 +1,38 @@
+# What reviews learned about a package. The scheduled review applies these notes.
+#
+# decision: close  the bump brings nothing, or cannot land on our stack
+#           hold   useful, but our code must be migrated in the same pull request
+#           check  verify this before merging
+# major:    the major version the note is about; leave it out for every bump
+packages:
+  - package: tailwind-merge
+    major: 3
+    decision: close
+    reason: >-
+      version 3 is written for Tailwind CSS 4 and the Nexus web app is on Tailwind
+      CSS 3. It drops `focus-visible:outline` next to `focus-visible:outline-2`, and
+      with Tailwind 3 that class is the one that sets the outline's style: the buttons
+      lose the focus ring of the design. It comes with the Tailwind CSS 4 migration.
+
+  - package: types-python-dateutil
+    decision: close
+    reason: >-
+      type stubs of a package nothing in the repository imports: the dependency is to
+      be removed from the Nexus API, not updated.
+
+  - package: "@xyflow/react"
+    major: 13
+    decision: hold
+    reason: >-
+      `fitView({ padding: 0.12 })` is a number of pixels in version 13, no longer a
+      ratio: the graph and ontology canvases lose their margin (37 to 115 px become 0)
+      with every check green. Rewrite the paddings of graph-flow-canvas.tsx and
+      ontology-file-network-flow.tsx as percentages, and set the color mode, which now
+      follows the system instead of the Nexus theme.
+
+  - package: node
+    decision: check
+    reason: >-
+      no pull request check builds the Nexus web image, and the pull request does not
+      quote the release notes: build it (scripts/regression.py) and read
+      https://nodejs.org/en/blog/release for the security fixes.
