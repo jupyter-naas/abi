@@ -11,6 +11,7 @@ reaches the engine only over NATS with `naas-abi-sdk`. None imports
 | Agicap | `naas_abi_apps.agicap` | `applications.agicap` | `Agicap` | `naas_abi_marketplace.applications.agicap` |
 | Algolia | `naas_abi_apps.algolia` | `applications.algolia` | `Algolia` | `naas_abi_marketplace.applications.algolia` |
 | ArXiv | `naas_abi_apps.arxiv` | `applications.arxiv` | `ArXivAgent`; pipeline `ar_xiv_paper_pipeline` | `naas_abi_marketplace.applications.arxiv` |
+| Dependabot | `naas_abi_apps.dependabot` | `applications.dependabot` | `Dependabot`; workflow `review_dependabot_pull_requests_workflow` | new |
 | ExchangeRatesAPI | `naas_abi_apps.exchangeratesapi` | `applications.exchangeratesapi` | `ExchangeRatesAPI` | `naas_abi_marketplace.applications.exchangeratesapi` |
 | GitHub | `naas_abi_apps.github` | `applications.github` | `GitHub` | `naas_abi_marketplace.applications.github` |
 | Google Search | `naas_abi_apps.google_search` | `applications.google_search` | `Google_Search`; workflows `search_linked_in_profile_page_workflow`, `search_linked_in_organization_page_workflow` | `naas_abi_marketplace.applications.google_search` |
@@ -59,6 +60,8 @@ settings say:
 
 | Module | Setting | Default |
 | --- | --- | --- |
+| Dependabot | `DEPENDABOT_ACTIONS`: what the scheduled review may write on GitHub (`comment`, `rebase`, `close`); it never merges, and its agent never writes | none |
+| Dependabot | `DEPENDABOT_REPOSITORIES`: the repositories reviewed, the only ones it reaches (comma-separated `owner/repo`) | none: nothing is reviewed |
 | GitHub | `GITHUB_AGENT_WRITE_TOOLS`: write tools the agent carries besides the read tools (comma-separated tool names) | none |
 | GitHub | `GITHUB_REPOSITORIES`: the only repositories it reaches (comma-separated `owner/repo`) | any |
 | SendGrid | `SENDGRID_ALLOWED_SENDERS`: the only addresses it sends from (comma-separated) | none: nothing is sent |

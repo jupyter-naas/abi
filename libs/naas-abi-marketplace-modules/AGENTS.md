@@ -195,6 +195,24 @@ work never blocks the loop that serves them. A deployment migrating from the
 in-engine module runs one `reprocess_tweet_envelopes` to rebuild its dataset
 (migration note in `naas_abi_marketplace/applications/AGENTS.md`).
 
+## Decision (2026-12-26): dependabot reviews, a person merges
+
+**Context.** Dependabot pull requests waited for weeks, and a green CI did not tell
+which were safe: `@xyflow/react` 13 passed every check and removed the margin of the
+graph canvases. Each review started again from nothing.
+
+**Decision.** `applications.dependabot`, on the `github` module's client (as
+`linkedin` uses `google_search`). The verdict is a pure function of the pull
+request's facts and of the notes in `knowledge/packages.yaml`, not a model's
+opinion; the agent only explains it. A major bump without a note is never `MERGE`.
+Writing on GitHub is opt-in per action, and there is no merge action. The regression
+test is a script, not a job: it needs a checkout, Node, uv and Docker, which the
+module's process does not have.
+
+**Consequences.** What a review learns is a line in `packages.yaml`, reviewed like
+code. The scheduled run reports; running the regression script and merging stay with
+a person.
+
 ## Not ported yet
 
 - Of `naas`, only the agent and the integration are ported; its ontology YAML
