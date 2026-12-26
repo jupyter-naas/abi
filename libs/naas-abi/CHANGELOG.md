@@ -121,6 +121,19 @@
 
 <!-- version list -->
 
+## v8.34.1 (2026-12-26)
+
+### Bug Fixes
+
+- **nexus-web**: Keep right-to-left mirroring by direction on Next 16
+  ([#2212](https://github.com/jupyter-naas/abi/pull/2212),
+  [`bf5b072`](https://github.com/jupyter-naas/abi/commit/bf5b072110a9cf26209bdb697886cff13e356581))
+
+- **nexus-web**: Keep the glass bars' blur on Next 16
+  ([#2212](https://github.com/jupyter-naas/abi/pull/2212),
+  [`345d8e5`](https://github.com/jupyter-naas/abi/commit/345d8e527c9089cb6dc661efb36f7f4f2bcd59ad))
+
+
 ## v8.34.0 (2026-12-25)
 
 ### Features
