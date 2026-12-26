@@ -887,7 +887,7 @@ def test_not_even_the_platform_admin_writes_the_platforms_graphs(tmp_path, iri):
 
 def test_the_writers_of_the_platforms_graphs_keep_the_whole_store_shortcut(tmp_path):
     """``api`` and ``engine`` for no user still write every graph: their requests are
-    not parsed one by one because two graphs are sealed. For a user, they are."""
+    not parsed one by one because two graphs are sealed."""
     from naas_abi_core.engine.call_context import as_service_account, use_call_context
 
     owner, admin = _platform_owner(tmp_path)
@@ -901,3 +901,26 @@ def test_the_writers_of_the_platforms_graphs_keep_the_whole_store_shortcut(tmp_p
     with use_call_context(admin):
         assert every("Query")
         assert not every("Insert")
+
+
+def test_a_platform_admins_reads_are_not_parsed(tmp_path, monkeypatch):
+    """They read every graph, so nothing is left to check: parsing each read, one at a
+    time, took longer than the store's answer. Their updates still are, for the seals."""
+    from naas_abi_core.engine.call_context import use_call_context
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+    from naas_abi_core.services.triple_store import sparql_access
+
+    owner, admin = _platform_owner(tmp_path)
+    parsed = []
+    analyze = sparql_access.analyze
+    monkeypatch.setattr(
+        sparql_access, "analyze", lambda q, **k: parsed.append(q) or analyze(q, **k)
+    )
+    query = f"SELECT ?o WHERE {{ GRAPH <{PLATFORM_GRAPHS[0]}> {{ ?s ?p ?o }} }}"
+    drop = f"DROP GRAPH <{PLATFORM_GRAPHS[0]}>"
+    with use_call_context(admin):
+        assert _objects(owner.query(query)) == ["derived"]
+        assert parsed == []
+        with pytest.raises(PermissionDeniedError):
+            owner.query(drop)
+    assert parsed == [drop]

@@ -10,6 +10,7 @@ from naas_abi_core.services.triple_store.sparql_access import (
     EVERY_GRAPH,
     Need,
     analyze,
+    is_read,
     read_shape,
     update_needs,
 )
@@ -61,6 +62,39 @@ def test_a_request_is_parsed_once_as_a_query_or_an_update():
     assert analyze("CLEAR ALL").update
     with pytest.raises(ValueError):
         analyze("SELEKT nothing")
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "SELECT * WHERE { ?s ?p ?o }",
+        "ask{ ?s ?p ?o }",
+        "# DROP ALL\nBASE <urn:b>\nPREFIX : <urn:x#>prefix a.b: <urn:y> ASK { ?s ?p ?o }",
+        'DESCRIBE <urn:x> # "DROP ALL"',
+    ],
+)
+def test_a_query_is_told_from_its_first_keyword(request_):
+    assert is_read(request_)
+    assert not analyze(request_).update
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "",
+        "DROP ALL",
+        "PREFIX a: <urn:a> INSERT DATA { a:x a:p a:o }",
+        "# SELECT\nCLEAR ALL",
+        "# comment\rDROP ALL\n# SELECT",
+        "PREFIX select: <urn:a> DELETE WHERE { ?s ?p ?o }",
+        "WITH <urn:g> DELETE { ?s ?p ?o } WHERE { SELECT * { ?s ?p ?o } }",
+        # A store that decodes the escapes first reads an update here.
+        "# \\u000A DROP ALL #\nSELECT * WHERE { ?s ?p ?o }",
+        "PREFIX a: <urn:a\\u003E DROP ALL> SELECT * WHERE { ?s ?p ?o }",
+    ],
+)
+def test_anything_else_is_left_to_the_parser(request_):
+    assert not is_read(request_)
 
 
 def test_parsing_is_safe_from_many_threads():

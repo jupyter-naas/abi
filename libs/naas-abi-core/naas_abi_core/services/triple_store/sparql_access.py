@@ -29,6 +29,7 @@ Anything the parser cannot classify raises ``Exceptions.InvalidRequest`` (``INVA
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -86,6 +87,24 @@ class Analysis:
     update: bool
     shape: ReadShape = field(default_factory=ReadShape)
     needs: tuple[Need, ...] = ()
+
+
+# A request whose first keyword, after its prologue, is a query's. No update starts so.
+# A backslash in the prologue is left to the parser: a store may decode ``\u`` escapes
+# first, and end a comment or an IRI there.
+_READ = re.compile(
+    r"(?:[ \t\r\n]|#[^\r\n\\]*[\r\n]"
+    r"|BASE[ \t\r\n]*<[^<>\\]*>"
+    r"|PREFIX[ \t\r\n]+[^\s:<>#\\]*:[ \t\r\n]*<[^<>\\]*>)*"
+    r"(?:SELECT|ASK|CONSTRUCT|DESCRIBE)",
+    re.IGNORECASE,
+)
+
+
+def is_read(request: str) -> bool:
+    """Whether ``request`` is surely a query, told without parsing it. False says
+    nothing: ``analyze`` does."""
+    return _READ.match(request) is not None
 
 
 # rdflib's SPARQL grammar is pyparsing, whose state is not thread-safe, and
