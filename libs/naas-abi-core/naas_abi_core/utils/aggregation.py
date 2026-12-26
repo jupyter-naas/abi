@@ -154,7 +154,7 @@ def fold(
 ) -> Aggregation:
     """The figures of ``rows``, each one record's values at ``paths_of(groupings)``;
     of the first ``limit`` of them, ``truncated`` when there is one more.
-    ``decode`` reads a value as its store holds it.
+    ``decode`` reads a value as its store holds it (a string is held as it is).
 
     Rows are taken ``BATCH`` at a time and summed column by column: a value two
     groupings share is read once."""

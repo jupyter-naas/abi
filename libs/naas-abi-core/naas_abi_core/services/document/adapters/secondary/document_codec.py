@@ -122,6 +122,10 @@ def equality_key(value: Any) -> Any:
     return value
 
 
+# What ``sqlite_json_key`` starts with for every date.
+DATE_KEY = dumps({"$t": "datetime", "$v": ""}).removesuffix('"}')
+
+
 def sqlite_json_key(raw: str | None) -> str | None:
     if raw is None or raw == "null":
         return None

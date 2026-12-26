@@ -108,11 +108,15 @@ def _pages(
         filters = filters.model_copy(update={cursor: rows[-1].seq})
 
 
+def as_utc(at: datetime) -> datetime:
+    """A time recorded without a zone is UTC."""
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at
+
+
 def timeline_key(event: ActivityEvent) -> tuple[datetime, str, int]:
     """The order of ``query_across``: timestamp (UTC), then actor, then seq."""
-    at = event.timestamp
     return (
-        at.replace(tzinfo=UTC) if at.tzinfo is None else at,
+        as_utc(event.timestamp),
         event.actor_id,
         event.seq if event.seq is not None else -1,
     )
@@ -166,9 +170,7 @@ def _event_value(event: ActivityEvent, path: Path) -> Any:
     value = getattr(event, path[0])
     for key in path[1:]:
         value = value.get(key) if isinstance(value, dict) else None
-    if isinstance(value, datetime) and value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value
+    return as_utc(value) if isinstance(value, datetime) else value
 
 
 @contextmanager

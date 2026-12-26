@@ -96,6 +96,10 @@ def decode_where(where) -> tuple[Predicate, ...]:
     )
 
 
+def encode_order(order_by: OrderBy) -> pb.OrderBy | None:
+    return pb.OrderBy(field=order_by[0], direction=order_by[1]) if order_by else None
+
+
 def decode_order(request) -> OrderBy:
     return (
         cast(OrderBy, (request.order_by.field, request.order_by.direction))

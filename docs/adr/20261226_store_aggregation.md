@@ -52,5 +52,9 @@ reads at once took longer.
   summary answers 503; the list of requests is not affected.
 - The figures still cost a read of the frame: they are not kept. A log several times larger can pass
   the deadline again. The page then says so and offers a shorter frame.
+- More than 500 named actors (a caller refused some of a larger install's) do not fit one filter:
+  their events are read and folded in the activity log, as slowly as before.
+- Lists (`find`) still read the sort index, with its Python collation. Moving them to the equality
+  index would change the paging of every collection, and is left for a change of its own.
 - Not chosen: counters updated at each write (a migration, and a second truth to keep right), and a
   longer deadline (the same work, waited for longer).

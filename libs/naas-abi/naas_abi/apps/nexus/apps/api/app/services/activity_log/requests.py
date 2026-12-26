@@ -38,7 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
     bucket_seconds,
 )
 from naas_abi_core.services.activity_log.ActivityLogPort import ActivityLogQuery
-from naas_abi_core.utils.aggregation import Grouping, Key, fold
+from naas_abi_core.utils.aggregation import Aggregation, Grouping, Key
 
 REQUEST_TYPE = "http.request"
 # At most this many requests are summed per frame; past it the summary says it is partial.
@@ -151,7 +151,7 @@ def summarize_requests(
     step = bucket_seconds(frame)
     figures = _figures(frame, step)
     if log is None:
-        summed = fold((), figures, limit)
+        summed = Aggregation(((),) * len(figures))
     else:
         summed = log.aggregate(figures, _query(frame, limit=limit), [actor] if actor else None)
     everything, per_step, per_actor, actor_statuses = summed.groupings
@@ -177,7 +177,7 @@ def summarize_requests(
         name, code = group.keys
         failed[name] += group.count if is_error(_status(code)) else 0
     ranked = sorted(per_actor, key=lambda group: (-group.count, group.keys))[:MAX_ACTORS]
-    total = sum(group.count for group in everything)
+    total = sum(classes.values())
     return {
         "since": frame.since_iso,
         "until": frame.until_iso,
@@ -291,9 +291,9 @@ def recent_requests(
 
 
 __all__ = [
-    "InvalidCursorError",
     "MAX_SUMMARY_REQUESTS",
     "REQUEST_TYPE",
+    "InvalidCursorError",
     "cursor_of",
     "is_error",
     "matches",

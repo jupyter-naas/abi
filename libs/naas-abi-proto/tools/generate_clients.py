@@ -17,7 +17,12 @@ initializers = []
 catalog = {}
 for file in sorted(PROTO.glob("*/v1/*.proto")):
     domain = file.stem
-    if domain in ("common", "aggregation", "discovery", "agent", "transfer", "app"):
+    if file.parts[-3] == "common" or domain in (
+        "discovery",
+        "agent",
+        "transfer",
+        "app",
+    ):
         continue
     cls = "".join(p.title() for p in domain.split("_")) + "Client"
     methods = re.findall(r"message (\w+)Request \{", file.read_text())

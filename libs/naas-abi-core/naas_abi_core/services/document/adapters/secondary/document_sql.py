@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple, cast
 
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
+    DATE_KEY,
     ValueKind,
     decode,
     dumps,
@@ -175,7 +176,7 @@ class DocumentSQL(ABC):
         if self.pg:
             params.append(raw)
             return f"COALESCE({expression} = CAST({self.p} AS JSONB), FALSE)"
-        key = f"document_json_key_v2({expression})"
+        key = self.equality_key(expression)
         if value is None:
             return f"({key} IS NULL AND {expression} IS NOT NULL)"
         params.append(sqlite_json_key(raw))
@@ -331,6 +332,22 @@ class DocumentSQL(ABC):
             unique_together=tuple(groups.values()),
         )
 
+    def owned(self, namespace: str, collection: str) -> str:
+        """The condition of a collection's partial indexes, in literals: SQLite
+        only takes one by name when the statement repeats it."""
+        return f"namespace = {self.literal(namespace)} AND collection = {self.literal(collection)}"
+
+    @staticmethod
+    def equality_key(expression: str) -> str:
+        """SQLite's exact-equality text of a field, as its index holds it."""
+        return f"document_json_key_v2({expression})"
+
+    def equality_index(
+        self, namespace: str, collection: str, fields: tuple[str, ...]
+    ) -> str:
+        """The SQLite index of the fields' ``equality_key``."""
+        return self.index_name(namespace, collection, fields, False) + "_eq"
+
     def index_name(
         self, namespace: str, collection: str, fields: tuple[str, ...], unique: bool
     ) -> str:
@@ -351,7 +368,7 @@ class DocumentSQL(ABC):
         self, namespace: str, spec: CollectionSpec
     ) -> list[tuple[str, str]]:
         statements = []
-        condition = f"namespace = {self.literal(namespace)} AND collection = {self.literal(spec.name)}"
+        condition = self.owned(namespace, spec.name)
         for fields, unique in self.indexes(spec):
             name = self.index_name(namespace, spec.name, fields, unique)
             expressions = []
@@ -369,7 +386,7 @@ class DocumentSQL(ABC):
                             f"(encode(sha256(({sparse})::text::bytea), 'hex'))"
                         )
                     else:
-                        expressions.append(f"document_json_key_v2({raw})")
+                        expressions.append(self.equality_key(raw))
                 else:
                     parts = self.sort_parts(field)
                     if self.pg:
@@ -385,12 +402,13 @@ class DocumentSQL(ABC):
             )
             if not self.pg and not unique:
                 equality = ", ".join(
-                    f"document_json_key_v2({self.field(field)})" for field in fields
+                    self.equality_key(self.field(field)) for field in fields
                 )
+                equality_name = self.equality_index(namespace, spec.name, fields)
                 statements.append(
                     (
-                        name + "_eq",
-                        f"CREATE INDEX IF NOT EXISTS {name}_eq ON {self.documents_table} ({equality}) WHERE {condition}",
+                        equality_name,
+                        f"CREATE INDEX IF NOT EXISTS {equality_name} ON {self.documents_table} ({equality}) WHERE {condition}",
                     )
                 )
         return statements
@@ -715,10 +733,14 @@ class DocumentSQL(ABC):
             if self.text_range(where, order_by)
             else parts
         )
+        return self.directed(sort_keys, order_by)
+
+    @staticmethod
+    def directed(parts: Sequence[str], order_by: OrderBy) -> str:
         direction = (
             " DESC" if order_by is not None and order_by[1] == "desc" else " ASC"
         )
-        return ", ".join(part + direction for part in sort_keys)
+        return ", ".join(part + direction for part in parts)
 
     def find(
         self,
@@ -911,24 +933,23 @@ class DocumentSQL(ABC):
         projected = self.projection(paths)
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
-            # Literals: SQLite only takes a named partial index when the
-            # statement itself says it holds every row asked for.
-            owned = f"namespace = {self.literal(namespace)} AND collection = {self.literal(collection)}"
+            owned = self.owned(namespace, collection)
             table = self.documents_table
             dated = self.date_range(spec, where, order_by)
             if dated is None:
                 condition = self.predicates(where, params)
                 ordering = self.ordering(where, order_by)
             else:
-                condition, ordering = self.native_predicates(where, dated, params)
+                condition = self.native_predicates(where, dated, params)
+                parts = self.order_parts(order_by)
+                if order_by is not None:
+                    parts = [self.equality_key(self.field(dated)), parts[-1]]
+                ordering = self.directed(parts, order_by)
                 # SQLite would rather scan the whole collection by its key.
-                index = self.index_name(namespace, collection, (dated,), False)
-                table += f" INDEXED BY {index}_eq"
+                index = self.equality_index(namespace, collection, (dated,))
+                table += f" INDEXED BY {index}"
             statement = f"SELECT {projected or 'data'} AS fields FROM {table} WHERE {owned} AND ({condition})"  # nosec B608
             if limit is not None:
-                direction = order_by[1] if order_by is not None else "asc"
-                if dated is not None:
-                    ordering = f"{ordering} {direction}, id COLLATE {self.id_collation} {direction}"
                 statement += f" ORDER BY {ordering} LIMIT {self.p}"
                 params.append(limit + 1)
             rows = self.json_rows(connection, statement, params)
@@ -944,8 +965,11 @@ class DocumentSQL(ABC):
         two reads at once took four times as long as one (#2312). It joins
         ``JOINED_ROWS`` of them itself, and returns that many times fewer."""
         if self.pg:
-            for (row,) in connection.execute(statement, params):
-                yield json.loads(row) if isinstance(row, str) else row
+            # A server-side cursor: a plain one holds every row before the first.
+            with connection.cursor(name="figures") as cursor:
+                cursor.itersize = JOINED_ROWS
+                for (row,) in cursor.execute(statement, params):
+                    yield json.loads(row) if isinstance(row, str) else row
             return
         joined = f"SELECT '[' || group_concat(fields, ',') || ']' FROM (SELECT fields, (row_number() OVER () - 1) / {JOINED_ROWS} AS part FROM ({statement})) GROUP BY part ORDER BY part"  # nosec B608
         for (rows,) in connection.execute(joined, params):
@@ -971,16 +995,16 @@ class DocumentSQL(ABC):
 
     def native_predicates(
         self, where: Sequence[Predicate], dated: str, params: list[Any]
-    ) -> tuple[str, str]:
-        """``predicates`` and the ordered expression for a range of dates on
-        ``dated``, compared by SQLite itself.
+    ) -> str:
+        """``predicates`` for a range of dates on ``dated``, compared by SQLite
+        itself.
 
         ``predicates`` calls Python at each row, if only to compare the
         numbers of the field's sort index, and each call waits for the
         interpreter: next to one busy thread, a read of 1 s took over a minute
         (#2312). A date's equality key orders as the date does (one prefix,
         then UTC at a fixed width), and its index holds plain text."""
-        key = f"document_json_key_v2({self.field(dated)})"
+        key = self.equality_key(self.field(dated))
         clauses: list[str] = []
         others: list[Predicate] = []
         sides: set[str] = set()
@@ -1010,9 +1034,9 @@ class DocumentSQL(ABC):
         for compare, end in ((">", ""), ("<", "~")):
             if compare not in sides:
                 clauses.append(f"{key} {compare} {self.p}")
-                params.append(_DATE_KEY + end)
+                params.append(DATE_KEY + end)
         clauses.append(self.predicates(others, params))
-        return " AND ".join(clauses), key
+        return " AND ".join(clauses)
 
     def json_path(self, path: Path) -> str:
         """SQLite's JSON path to a field whose keys are ``_PLAIN_KEY``."""
@@ -1028,28 +1052,19 @@ class DocumentSQL(ABC):
                 for path in paths
             )
             return f"jsonb_build_array({', '.join(fields)})"
-        if not paths:
-            return "'[]'"
         if not all(_PLAIN_KEY.fullmatch(key) for path in paths for key in path):
             return None
-        names = [self.json_path(path) for path in paths]
-        if len(names) == 1:  # json_extract answers an array from two paths on
-            return f"'[' || COALESCE(data -> {names[0]}, 'null') || ']'"
-        return f"json_extract(data, {', '.join(names)})"
+        fields = (f"data -> {self.json_path(path)}" for path in paths)
+        return f"json_array({', '.join(fields)})"
 
 
 # A key SQLite's JSON path takes as it is written, between double quotes.
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9_ .:/$-]+")
 
-# What the equality key of every date starts with (``sqlite_json_key``).
-_DATE_KEY = '{"$t":"datetime","$v":"'
-
 
 def _figure(value: Any) -> Value:
-    """``decode``, skipped for the values it returns as they are: strings, and
-    the numbers a float holds exactly."""
-    kind = type(value)
-    if kind is str or (kind in (int, float) and -(2**53) < value < 2**53):
+    """``decode``, skipped for the numbers a float holds exactly."""
+    if type(value) in (int, float) and -(2**53) < value < 2**53:
         return value
     return decode(value)
 

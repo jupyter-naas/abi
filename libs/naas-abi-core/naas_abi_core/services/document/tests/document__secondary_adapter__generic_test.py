@@ -948,6 +948,25 @@ class DocumentSecondaryAdapterContract(ABC):
                 docs, largest, where=where, order_by=("at", direction), limit=2
             ) == ({(): Group((), 2, at, newest)}, True)
 
+    def test_aggregate_without_an_order_limits_by_id(self, docs):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        for n in range(4):
+            data = {"at": base - timedelta(hours=n), "n": n}
+            docs.put("module", "records", f"d{n}", data, None)
+        largest = Grouping(quantile_of=("n",), quantile=1)
+        where = [("at", "lte", base)]
+        assert self._aggregate(docs, largest, where=where, limit=2) == (
+            {(): Group((), 2, None, 1)},
+            True,
+        )
+
     def test_aggregate_reads_an_indexed_range_of_dates_as_find_does(self, docs):
         base = datetime(2026, 1, 1, tzinfo=UTC)
         docs.ensure_collection(

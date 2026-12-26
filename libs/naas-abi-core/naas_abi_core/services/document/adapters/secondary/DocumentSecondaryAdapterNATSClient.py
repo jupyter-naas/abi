@@ -11,6 +11,7 @@ from naas_abi_core.services.document.adapters.document_nats_codec import (
     ERRORS,
     decode_document,
     decode_spec,
+    encode_order,
     encode_spec,
     encode_where,
 )
@@ -175,9 +176,7 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
                 namespace=namespace,
                 collection=collection,
                 where=encode_where(where),
-                order_by=pb.OrderBy(field=order_by[0], direction=order_by[1])
-                if order_by
-                else None,
+                order_by=encode_order(order_by),
                 limit=limit,
                 cursor=cursor,
                 max_bytes=max_bytes,
@@ -215,9 +214,7 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
                     collection=collection,
                     where=encode_where(where),
                     groupings=encode_groupings(groupings),
-                    order_by=pb.OrderBy(field=order_by[0], direction=order_by[1])
-                    if order_by
-                    else None,
+                    order_by=encode_order(order_by),
                     limit=limit,
                 ),
                 pb.AggregateResponse,

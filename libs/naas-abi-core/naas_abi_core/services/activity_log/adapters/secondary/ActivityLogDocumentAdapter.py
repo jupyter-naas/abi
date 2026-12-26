@@ -46,7 +46,6 @@ import time
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
@@ -55,6 +54,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
     across_filters,
+    as_utc,
     event_groupings,
 )
 from naas_abi_core.services.document.adapters.secondary.document_codec import (
@@ -121,15 +121,11 @@ def _event_id(actor_id: str, seq: int) -> str:
     return f"{actor_id}#{seq:020d}"
 
 
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
 def _event_data(event: ActivityEvent) -> dict[str, Value]:
     return {
         "actor_id": event.actor_id,
         "event_type": event.event_type,
-        "timestamp": _utc(event.timestamp),
+        "timestamp": as_utc(event.timestamp),
         "correlation_id": event.correlation_id,
         "attributes": event.attributes,
     }
@@ -141,9 +137,9 @@ def _filters(query: ActivityLogQuery) -> list[Predicate]:
     if query.event_type is not None:
         where.append(("event_type", "eq", query.event_type))
     if query.since is not None:
-        where.append(("timestamp", "gte", _utc(query.since)))
+        where.append(("timestamp", "gte", as_utc(query.since)))
     if query.until is not None:
-        where.append(("timestamp", "lte", _utc(query.until)))
+        where.append(("timestamp", "lte", as_utc(query.until)))
     return where
 
 
