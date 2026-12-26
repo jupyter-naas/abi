@@ -356,6 +356,17 @@ class ExplorerProjectionTest(unittest.TestCase):
         page = neighbors(self.store, [G1], str(ALICE), SCHEMA)
         self.assertIn(str(action), {item["uri"] for item in page["items"]})
 
+    def test_a_neighbour_s_class_is_named_as_a_page_of_instances_names_it(self) -> None:
+        instant, kind = URIRef("urn:instant/1"), URIRef("urn:onto/TemporalInstant")
+        self.g1.add((ALICE, URIRef("urn:since"), instant))
+        self.g1.add((instant, RDF.type, kind))
+        self.store.graph(URIRef(SCHEMA)).add((kind, RDFS.label, Literal("temporal instant")))
+        linked = network(self.store, [G1], [str(EMPLOYEE)], "", 0, 50, SCHEMA)["neighbors"]
+        listed = neighbors(self.store, [G1], str(ALICE), SCHEMA)["items"]
+        for found in (linked, listed):
+            labels = {item["uri"]: item["class_label"] for item in found}
+            self.assertEqual(labels[str(instant)], "temporal instant")
+
     def test_network_carries_logos_and_portraits(self) -> None:
         car = URIRef("urn:Car1")
         self.g1.add((ALICE, URIRef("urn:abi/portrait_url"), Literal("/api/portraits/alice.png")))

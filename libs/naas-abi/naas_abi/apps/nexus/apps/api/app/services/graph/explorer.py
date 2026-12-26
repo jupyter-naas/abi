@@ -1218,8 +1218,13 @@ def network(
         (str(row["g"]), str(row[side])) for row in relations for side in ("s", "o")
     } - seed_keys
     resources = describe_resources(store, sorted(neighbors))
-    names = predicate_labels(store, {str(row["p"]) for row in relations}, graphs, schema_uri)
-    result["neighbors"] = list(resources.values())
+    names = term_labels(
+        store,
+        {str(row["p"]) for row in relations} | _classes_of(resources),
+        graphs,
+        schema_uri,
+    )
+    result["neighbors"] = _with_class_labels(resources, names)
     result["relations"] = [
         {
             "graph_uri": str(row["g"]),
@@ -1283,11 +1288,24 @@ def describe_resources(
     return resources
 
 
-def predicate_labels(
-    store: QueryStore, predicates: Iterable[str], graphs: list[str], schema_uri: str
+def _classes_of(resources: dict[tuple[str, str], dict[str, str]]) -> set[str]:
+    return {item["class_uri"] for item in resources.values() if item["class_uri"]}
+
+
+def _with_class_labels(
+    resources: dict[tuple[str, str], dict[str, str]], names: dict[str, str]
+) -> list[dict[str, str]]:
+    """The described ``resources``, their class named as a page of instances names it."""
+    for item in resources.values():
+        item["class_label"] = names.get(item["class_uri"], item["class_label"])
+    return list(resources.values())
+
+
+def term_labels(
+    store: QueryStore, terms: Iterable[str], graphs: list[str], schema_uri: str
 ) -> dict[str, str]:
-    """The `rdfs:label` of each predicate found in the graphs or the schema graph."""
-    wanted = sorted(set(predicates))
+    """The `rdfs:label` of each predicate or class found in the graphs or the schema graph."""
+    wanted = sorted(set(terms))
     if not wanted:
         return {}
     return {
@@ -1374,12 +1392,18 @@ def neighbors(
     )
     result["has_more"] = len(page) > limit
     page = page[:limit]
-    names = predicate_labels(
+    described = describe_resources(
+        store, sorted({(str(row["graph"]), str(row["other"])) for row in page})
+    )
+    names = term_labels(
         store,
-        {str(row["p"]) for row in distribution} | {str(row["p"]) for row in page},
+        {str(row["p"]) for row in distribution}
+        | {str(row["p"]) for row in page}
+        | _classes_of(described),
         graphs,
         schema_uri,
     )
+    _with_class_labels(described, names)
     result["distribution"] = [
         {
             "direction": str(row["dir"]),
@@ -1394,9 +1418,6 @@ def neighbors(
         for item in result["distribution"]
         if (direction == "any" or item["direction"] == direction)
         and (not predicate or item["predicate"] == predicate)
-    )
-    described = describe_resources(
-        store, sorted({(str(row["graph"]), str(row["other"])) for row in page})
     )
     seen: set[str] = set()
     for row in page:
