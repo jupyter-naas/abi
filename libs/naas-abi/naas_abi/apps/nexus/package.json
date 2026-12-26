@@ -18,10 +18,10 @@
       "test:rtl": "playwright test -c playwright.rtl.config.ts"
     },
     "devDependencies": {
-      "@playwright/test": "^1.66.0",
+      "@playwright/test": "^1.66.1",
       "@types/node": "^26.6.12",
       "prettier": "^3.10.3",
-      "turbo": "^2.11.14",
+      "turbo": "^2.11.17",
       "typescript": "^5.3.3"
     },
     "packageManager": "pnpm@8.15.0",
@@ -30,7 +30,7 @@
     },
     "dependencies": {
       "vis-data": "^8.0.6",
-      "vis-network": "^10.1.7"
+      "vis-network": "^10.3.0"
     }
   }
   
