@@ -432,16 +432,15 @@ class Agent(ToolCallRepair):
     async def _pretty_display_markdown(self, response: BaseMessage) -> BaseMessage:
         prompt = [
             SystemMessage(content=PRETTY_DISPLAY_PROMPT),
-            HumanMessage(content=f"Initial content:\n{response.content}"),
+            HumanMessage(
+                content=f"Initial content:\n{self._content_to_text(response.content)}"
+            ),
         ]
         try:
             formatted_response = await self._chat_model.ainvoke(prompt)
-            formatted = formatted_response.content
-            if (
-                not isinstance(formatted, str)
-                or not formatted.strip()
-                or getattr(formatted_response, "tool_calls", None)
-            ):
+            # A list of blocks from the Responses API and Bedrock Converse.
+            formatted = self._content_to_text(formatted_response.content)
+            if not formatted.strip() or getattr(formatted_response, "tool_calls", None):
                 return response
             response.content = formatted.strip()
             return response

@@ -111,9 +111,7 @@ def test_on_load_registers_text_embedding_3_large() -> None:
     assert got.provider == ModelProvider.OPENAI
 
 
-def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> (
-    None
-):
+def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> None:
     module, registry = _make_module()
     module.on_load()
 
