@@ -19,10 +19,16 @@ import ReposIndexPage from './page';
 
 let answer: () => Response | Promise<Response>;
 let mounted: Mounted | null = null;
-const open = async (locale?: 'fr') => {
+const render = async (locale?: 'fr') => {
   mounted = await mount(ReposIndexPage, {}, locale ? { locale } : {});
-  await mounted.flush();
   return mounted.host;
+};
+const busy = (host: HTMLElement) => host.querySelector('[aria-busy="true"]');
+/** The page once its list is read, or refused. */
+const open = async (locale?: 'fr') => {
+  const host = await render(locale);
+  await mounted!.waitFor(() => expect(busy(host)).toBeNull());
+  return host;
 };
 const badge = (host: HTMLElement) => host.querySelector('h2')?.nextElementSibling?.textContent;
 const listed = (host: HTMLElement) => [...host.querySelectorAll('[data-repo]')].map((r) => r.getAttribute('data-repo'));
@@ -71,13 +77,13 @@ describe('the All repositories page', () => {
 
   it('shows no count until the list is read, then says when there is none', async () => {
     let resolve: (response: Response) => void = () => undefined;
-    answer = () => new Promise<Response>((done) => (resolve = done));
-    const host = await open();
+    answer = vi.fn(() => new Promise<Response>((done) => (resolve = done)));
+    const host = await render();
+    await mounted!.waitFor(() => expect(answer).toHaveBeenCalled());
     expect(badge(host)).toBeUndefined();
-    expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
-    await act(async () => resolve(Response.json([])));
-    await mounted!.flush();
-    expect(badge(host)).toBe('0 repositories');
+    expect(busy(host)).not.toBeNull();
+    resolve(Response.json([]));
+    await mounted!.waitFor(() => expect(badge(host)).toBe('0 repositories'));
     expect(host.textContent).toContain('No repositories yet');
   });
 
