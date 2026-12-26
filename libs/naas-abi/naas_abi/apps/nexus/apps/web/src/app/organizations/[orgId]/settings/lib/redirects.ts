@@ -1,5 +1,5 @@
 /**
- * Old Organization Settings links and where they go now. No React here: src/middleware.ts
+ * Old Organization Settings links and where they go now. No React here: src/proxy.ts
  * calls it before anything else.
  */
 

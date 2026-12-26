@@ -19,18 +19,20 @@ const state = vi.hoisted(() => {
     pendingSlugs: [] as Array<() => void>,
     path: '/workspace/core-team/ontology',
     mobile: false,
+    workspaceId: 'core-team',
+    allowed: true,
   };
 });
 
 vi.mock('next/navigation', () => ({
-  useParams: () => ({ workspaceId: 'core-team' }),
+  useParams: () => ({ workspaceId: state.workspaceId }),
   usePathname: () => state.path,
   useRouter: () => state.router,
 }));
 vi.mock('@/lib/feature-access', () => ({
   getWorkspaceSwitchPath: ({ targetWorkspaceId }: { targetWorkspaceId: string }) =>
     `/workspace/${targetWorkspaceId}/chat`,
-  isWorkspacePathAllowed: () => true,
+  isWorkspacePathAllowed: () => state.allowed,
   pathNeedsAgentCatalog: () => false,
   pathNeedsGraphExport: () => false,
 }));
@@ -75,6 +77,8 @@ afterEach(async () => {
   state.slugs = { 'core-team': 'ws-team' };
   state.path = '/workspace/core-team/ontology';
   state.mobile = false;
+  state.workspaceId = 'core-team';
+  state.allowed = true;
 });
 
 async function render(): Promise<Mounted> {
@@ -135,5 +139,19 @@ describe('a desktop-only feature on a phone (#2100)', () => {
     state.mobile = true;
     state.path = '/workspace/core-team/chat';
     expect((await render()).host.textContent).toBe('PAGE');
+  });
+});
+
+describe('a feature the role does not grant (#2212)', () => {
+  it('never mounts its page while the redirect is on its way', async () => {
+    state.workspaceId = 'ws-team';
+    state.path = '/workspace/ws-team/tasks';
+    state.allowed = false;
+    const page = await render();
+    expect(page.host.textContent).not.toContain('PAGE');
+    expect(page.host.querySelector('[data-feature-loading]')).not.toBeNull();
+    expect(state.replaced).toEqual([
+      '/workspace/ws-team/not-available?from=%2Fworkspace%2Fws-team%2Ftasks',
+    ]);
   });
 });
