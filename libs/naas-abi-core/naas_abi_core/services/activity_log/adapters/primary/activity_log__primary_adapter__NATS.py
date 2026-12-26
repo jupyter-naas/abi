@@ -33,6 +33,10 @@ import nats
 import nats.micro
 from google.protobuf.message import DecodeError, Message
 from naas_abi_core import logger
+from naas_abi_core.engine.nats_aggregation import (
+    decode_groupings,
+    encode_aggregation,
+)
 from naas_abi_core.engine.nats_auth import TokenVerifier
 from naas_abi_core.engine.nats_dispatch import DomainRPCDispatcher
 from naas_abi_core.engine.nats_rpc import (
@@ -178,6 +182,11 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
             handler=self._handle_query,
         )
         await service.add_endpoint(
+            name="aggregate",
+            subject=f"{SUBJECT_PREFIX}.aggregate",
+            handler=self._handle_aggregate,
+        )
+        await service.add_endpoint(
             name="list_actors",
             subject=f"{SUBJECT_PREFIX}.list_actors",
             handler=self._handle_list_actors,
@@ -237,6 +246,16 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
                 authorization_error_code(exc) or "PERMISSION_DENIED",
                 str(exc),
                 retryable=False,
+            )
+            return
+        except TimeoutError:
+            # The store did not answer in time: the caller can ask for less.
+            await self._respond_error(
+                request,
+                response_cls,
+                "DEADLINE_EXCEEDED",
+                "the activity log's store did not answer in time",
+                retryable=True,
             )
             return
         except Exception:  # noqa: BLE001 - a handler must never crash the service
@@ -313,6 +332,26 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
             events=activity_log_pb2.ActivityEvents(
                 events=[event_to_pb(event) for event in events]
             )
+        )
+
+    async def _handle_aggregate(self, request: Request) -> None:
+        await self._handle(
+            request,
+            activity_log_pb2.AggregateRequest,
+            activity_log_pb2.AggregateResponse,
+            self._call_aggregate,
+        )
+
+    def _call_aggregate(
+        self, req: activity_log_pb2.AggregateRequest
+    ) -> activity_log_pb2.AggregateResponse:
+        aggregation = self._adapter.aggregate(
+            decode_groupings(req.groupings),
+            _pb_to_query(req.filter) if req.HasField("filter") else None,
+            list(req.actors) if req.some_actors else None,
+        )
+        return activity_log_pb2.AggregateResponse(
+            aggregation=encode_aggregation(aggregation)
         )
 
     # ------------------------------------------------------------------

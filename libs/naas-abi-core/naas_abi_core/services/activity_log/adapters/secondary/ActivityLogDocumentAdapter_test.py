@@ -26,6 +26,7 @@ from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapter
 )
 from naas_abi_core.services.document.DocumentPort import DocumentStorageError
 from naas_abi_core.services.document.DocumentService import DocumentService
+from naas_abi_core.utils.aggregation import Grouping, Key
 
 
 def _postgres_root():
@@ -836,5 +837,19 @@ def test_a_frame_of_100_000_events_is_read_page_by_page_from_the_time_index(tmp_
             read = [e.attributes["n"] for e in events]
         assert read == list(range(total - 1, total - 101, -1))
         assert len(pages) == 1 and max(pages) < 2, max(pages)
+
+        # Their figures are summed in the store: no page is read for them.
+        pages.clear()
+        duration = ("attributes", "duration_ms")
+        groupings = (
+            Grouping(quantile_of=duration),
+            Grouping(by=(Key(("actor_id",)),), latest=("timestamp",)),
+        )
+        started = time.perf_counter()
+        everything, people = adapter.aggregate(groupings, query).groupings
+        elapsed = time.perf_counter() - started
+        assert (everything[0].count, everything[0].quantile) == (total, 12.5)
+        assert {group.count for group in people} == {total // 40}
+        assert pages == [] and elapsed < 10, elapsed
     finally:
         store.close()

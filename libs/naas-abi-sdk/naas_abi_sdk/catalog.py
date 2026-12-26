@@ -1,7 +1,14 @@
 """Generated inventory of the supported RPC surface."""
 
 OPERATIONS = {
-    "activity_log": ["record", "record_many", "query", "list_actors", "shutdown"],
+    "activity_log": [
+        "record",
+        "record_many",
+        "query",
+        "aggregate",
+        "list_actors",
+        "shutdown",
+    ],
     "cache": [
         "get",
         "set",
@@ -51,6 +58,7 @@ OPERATIONS = {
         "delete",
         "find",
         "count",
+        "aggregate",
     ],
     "email": ["send", "list_sent", "get_sent", "delete_sent"],
     "event": [

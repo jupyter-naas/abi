@@ -1,7 +1,10 @@
 import base64
 import json
 import sqlite3
+import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 from unittest.mock import Mock, patch
@@ -23,6 +26,7 @@ from naas_abi_core.services.document.DocumentPort import (
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
     DocumentSecondaryAdapterContract,
 )
+from naas_abi_core.utils.aggregation import Grouping, Key
 
 
 class TestDocumentSecondaryAdapterSQLite(DocumentSecondaryAdapterContract):
@@ -435,3 +439,60 @@ class TestConnectionPool:
 def test_negative_pool_size_is_refused(tmp_path):
     with pytest.raises(ValueError, match="pool_size"):
         DocumentSecondaryAdapterSQLite(str(tmp_path / "x.sqlite"), pool_size=-1)
+
+
+def test_an_aggregate_over_a_range_of_dates_calls_no_python_per_row(tmp_path):
+    """Each call SQLite makes to Python waits for the interpreter: next to one busy
+    thread, a read of 1 s took over a minute (#2312)."""
+    module = "naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite"
+    calls: list[str] = []
+
+    def counted(name, function):
+        def call(*args):
+            calls.append(name)
+            return function(*args)
+
+        return call
+
+    names = (
+        "compare_numeric_text",
+        "encoded_bytes_sort_key",
+        "sqlite_field",
+        "sqlite_json_key",
+        "sqlite_numeric_text",
+    )
+    with ExitStack() as stack:
+        for name in names:
+            original = getattr(sys.modules[module], name)
+            stack.enter_context(patch(f"{module}.{name}", counted(name, original)))
+        store = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        fields = (FieldSpec(name="at", type="datetime", indexed=True),)
+        store.ensure_collection("module", CollectionSpec(name="events", fields=fields))
+        base, total = datetime(2026, 1, 1, tzinfo=UTC), 1_000
+        store.put_batch(
+            "module",
+            [
+                DocumentWrite(
+                    "events",
+                    f"e{n}",
+                    {"at": base + timedelta(seconds=n), "kind": "a", "in": {"n": n}},
+                )
+                for n in range(total)
+            ],
+        )
+        where = [
+            ("kind", "eq", "a"),
+            ("at", "gte", base),
+            ("at", "lte", base + timedelta(seconds=total)),
+        ]
+        groupings = (Grouping(by=(Key(("kind",)),), quantile_of=("in", "n")),)
+        for limit in (None, total - 1):
+            calls.clear()
+            figures = store.aggregate(
+                "module", "events", where, groupings, ("at", "asc"), limit
+            )
+            assert figures.groupings[0][0].count == (limit or total)
+            assert len(calls) < 50, Counter(calls)
+    finally:
+        store.close()

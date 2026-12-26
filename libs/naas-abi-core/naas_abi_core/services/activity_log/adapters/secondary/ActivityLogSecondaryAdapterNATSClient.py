@@ -21,11 +21,15 @@ versa) just to agree on a header name.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import islice
 
+from naas_abi_core.engine.nats_aggregation import (
+    decode_aggregation,
+    encode_groupings,
+)
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.activity_log.v1 import activity_log_pb2
@@ -35,6 +39,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityLogQuery,
     IActivityLogAdapter,
     across_filters,
+    event_groupings,
     pin_snapshot,
 )
 from naas_abi_core.services.activity_log.adapters.activity_log_nats_contract import (
@@ -48,6 +53,7 @@ from naas_abi_core.services.activity_log.adapters.activity_log_stream_codec impo
     pb_to_event,
 )
 from naas_abi_core.services.iam.guard import raise_authorization_error
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 
 # A transfer's metadata is at most 16 KiB: past this, ``query_across`` asks for
 # every actor and keeps the ones named here.
@@ -221,6 +227,28 @@ class ActivityLogSecondaryAdapterNATSClient(NatsRPCClient, IActivityLogAdapter):
                 kept = (event for event in events if event.actor_id in wanted)
                 events = islice(kept, query.limit) if query.limit else kept
             yield events
+
+    def aggregate(
+        self,
+        groupings: Iterable[Grouping],
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Aggregation:
+        """One round trip: the engine computes the figures and leaves out the
+        actors the caller may not ``QueryStream``."""
+        request = activity_log_pb2.AggregateRequest(
+            context=self._context(),
+            filter=_query_to_pb(across_filters(query)),
+            some_actors=actors is not None,
+            actors=sorted(set(actors or ())),
+            groupings=encode_groupings(event_groupings(groupings)),
+        )
+        response = self._call(
+            f"{SUBJECT_PREFIX}.aggregate", request, activity_log_pb2.AggregateResponse
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return decode_aggregation(response.aggregation)
 
     def list_actors(self) -> list[str]:
         request = activity_log_pb2.ListActorsRequest(context=self._context())

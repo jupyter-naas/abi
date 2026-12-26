@@ -34,6 +34,7 @@ ERRORS = {
     "ADAPTER_ERROR": DocumentAdapterError,
     "INVALID_ARGUMENT": ValueError,
     "PERMISSION_DENIED": PermissionError,
+    "DEADLINE_EXCEEDED": TimeoutError,
 }
 
 

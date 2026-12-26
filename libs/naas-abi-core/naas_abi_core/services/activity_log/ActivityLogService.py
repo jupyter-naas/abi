@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -11,6 +11,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     IActivityLogAdapter,
     IActivityLogDomain,
     across_filters,
+    event_groupings,
 )
 from naas_abi_core.services.activity_log.iam_catalog import CATALOG
 from naas_abi_core.services.iam.guard import ServiceGuard
@@ -19,6 +20,7 @@ from naas_abi_core.services.iam.IAMPorts import (
     ResourceNotFoundError,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 
 if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
@@ -149,17 +151,34 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
         the actors the caller may ``QueryStream``: the others are left out,
         as ``list_actors`` leaves out those it may not list."""
         query = across_filters(query)
-        if self._guard.enforcing:
-            candidates = (
-                self.__adapter.list_actors() if actors is None else list(actors)
-            )
-            allowed = self._guard.filter(
-                "QueryStream", "actor", candidates, lambda actor: actor
-            )
-            if actors is not None or len(allowed) < len(candidates):
-                actors = allowed
-        with self.__adapter.query_across(query, actors) as events:
+        with self.__adapter.query_across(query, self.__readable(actors)) as events:
             yield events
+
+    def __readable(self, actors: Collection[str] | None) -> Collection[str] | None:
+        """``actors`` (None: every actor), without those the caller may not
+        ``QueryStream``."""
+        if not self._guard.enforcing:
+            return actors
+        candidates = self.__adapter.list_actors() if actors is None else list(actors)
+        allowed = self._guard.filter(
+            "QueryStream", "actor", candidates, lambda actor: actor
+        )
+        if actors is None and len(allowed) == len(candidates):
+            return None
+        return allowed
+
+    def aggregate(
+        self,
+        groupings: Iterable[Grouping],
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Aggregation:
+        """The figures of the events ``query_across`` would stream to this
+        caller (``IActivityLogAdapter.aggregate``): the actors it may not
+        ``QueryStream`` are in no figure."""
+        groupings = event_groupings(groupings)
+        query = across_filters(query)
+        return self.__adapter.aggregate(groupings, query, self.__readable(actors))
 
     def list_actors(self) -> list[str]:
         """The actors the caller may list."""

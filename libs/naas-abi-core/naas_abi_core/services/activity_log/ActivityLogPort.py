@@ -1,11 +1,19 @@
 import heapq
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from itertools import chain
 from typing import Any
 
+from naas_abi_core.utils.aggregation import (
+    Aggregation,
+    Grouping,
+    Path,
+    fold,
+    paths_of,
+    validate_groupings,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -120,6 +128,49 @@ def across_filters(query: ActivityLogQuery | None) -> ActivityLogQuery:
     return query
 
 
+def aggregated_events(
+    across: Callable[
+        [ActivityLogQuery, Collection[str] | None],
+        AbstractContextManager[Iterator[ActivityEvent]],
+    ],
+    groupings: Iterable[Grouping],
+    query: ActivityLogQuery | None,
+    actors: Collection[str] | None,
+) -> Aggregation:
+    """``aggregate`` for a store that has no figures of its own: the events of
+    its ``query_across``, folded here."""
+    groupings = event_groupings(groupings)
+    query = across_filters(query)
+    limit = query.limit
+    if limit is not None:  # one more tells whether the figures are partial
+        query = query.model_copy(update={"limit": max(limit, 0) + 1})
+    paths = paths_of(groupings)
+    with across(query, actors) as events:
+        return fold(
+            ([_event_value(event, path) for path in paths] for event in events),
+            groupings,
+            limit,
+        )
+
+
+def event_groupings(groupings: Iterable[Grouping]) -> tuple[Grouping, ...]:
+    """Validated ``groupings``, whose paths start with a field of an event."""
+    groupings = validate_groupings(groupings)
+    for path in paths_of(groupings):
+        if path[0] not in ActivityEvent.model_fields:
+            raise ValueError(f"An activity event has no field {path[0]!r}")
+    return groupings
+
+
+def _event_value(event: ActivityEvent, path: Path) -> Any:
+    value = getattr(event, path[0])
+    for key in path[1:]:
+        value = value.get(key) if isinstance(value, dict) else None
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
 @contextmanager
 def merged_actors(
     stream: Callable[
@@ -195,6 +246,19 @@ class IActivityLogAdapter(ABC):
         ) as events:
             yield events
 
+    def aggregate(
+        self,
+        groupings: Iterable[Grouping],
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Aggregation:
+        """The figures (``utils/aggregation``) of the events ``query_across``
+        would stream: counts, newest dates and quantiles, per group. A path
+        starts with a field of ``ActivityEvent``; ``query.limit`` bounds the
+        events summed, in the stream's order. This default reads the events
+        and folds them; a store that can compute the figures itself does."""
+        return aggregated_events(self.query_across, groupings, query, actors)
+
     @abstractmethod
     def list_actors(self) -> list[str]:
         raise NotImplementedError()
@@ -243,6 +307,16 @@ class IActivityLogDomain(ABC):
             query,
         ) as events:
             yield events
+
+    def aggregate(
+        self,
+        groupings: Iterable[Grouping],
+        query: ActivityLogQuery | None = None,
+        actors: Collection[str] | None = None,
+    ) -> Aggregation:
+        """The figures of the events ``query_across`` would stream (the
+        adapter's ``aggregate``)."""
+        return aggregated_events(self.query_across, groupings, query, actors)
 
     @abstractmethod
     def list_actors(self) -> list[str]:
