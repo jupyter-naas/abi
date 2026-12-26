@@ -121,6 +121,45 @@
 
 <!-- version list -->
 
+## v8.35.0 (2026-12-26)
+
+### Bug Fixes
+
+- **nexus**: The default features button leaves room to the page's title
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`ac511ef`](https://github.com/jupyter-naas/abi/commit/ac511efb555c28e51e5754c9155e7fa76ddc227b))
+
+- **nexus**: The workspaces list keeps Settings and what the organization allows
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`ce4a73c`](https://github.com/jupyter-naas/abi/commit/ce4a73cd887c206612ddbb85f3f09b58038adeb1))
+
+### Features
+
+- **nexus**: A deployment chooses the features a new workspace starts with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`8e04e80`](https://github.com/jupyter-naas/abi/commit/8e04e8095362c975de4864c28028a53e11ed8711))
+
+- **nexus**: An organization chooses the features its new workspaces start with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`12a37ff`](https://github.com/jupyter-naas/abi/commit/12a37ffe60b5c3ba0e792f0bfda0d738d8163721))
+
+### Refactoring
+
+- **nexus**: The starting offer reads its setting directly
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`9cfdb1e`](https://github.com/jupyter-naas/abi/commit/9cfdb1ef5ef50859586eb278590d4b157a8776da))
+
+### Testing
+
+- **nexus-web**: Wait for the read instead of one turn of the event loop
+  ([#2311](https://github.com/jupyter-naas/abi/pull/2311),
+  [`c81d746`](https://github.com/jupyter-naas/abi/commit/c81d7468ba0e640de62bf7a43638ebdbd173a962))
+
+- **nexus-web**: Wait on the answer itself in the loading test
+  ([#2311](https://github.com/jupyter-naas/abi/pull/2311),
+  [`05a9a8b`](https://github.com/jupyter-naas/abi/commit/05a9a8b2dcd1e8ee998786ea237b6603504cd453))
+
+
 ## v8.34.2 (2026-12-26)
 
 ### Bug Fixes
