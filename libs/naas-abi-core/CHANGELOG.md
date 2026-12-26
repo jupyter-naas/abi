@@ -24,6 +24,19 @@
 
 <!-- version list -->
 
+## v7.10.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+### Testing
+
+- **core**: Type the content blocks of the Markdown pass test
+  ([`ce9bc57`](https://github.com/jupyter-naas/abi/commit/ce9bc571535558e714a65c7262c72f6eeed6ae99))
+
+
 ## v7.10.0 (2026-12-23)
 
 
