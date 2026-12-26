@@ -38,6 +38,9 @@ const nextConfig = {
   experimental: {
     agentUpgrade: false,
     optimizePackageImports: ['lucide-react'],
+    // Lightning CSS would turn `:dir(rtl)` into the page's language (`:lang(ar, he, …)`), and so turn
+    // the arrows of a left-to-right part of an Arabic page (globals.css, #2241).
+    lightningCssFeatures: { exclude: ['dir-selector'] },
   },
   // pnpm's strict package isolation stops the bundler from resolving this
   // ESM-only package through normal module lookup; point it directly to the

@@ -68,3 +68,9 @@ describe('next.config.js hosts the dev server answers (#2212)', () => {
     expect(allowed('https://', '')).toEqual([]);
   });
 });
+
+describe('next.config.js CSS (#2212)', () => {
+  it('leaves `:dir(rtl)` as written: a left-to-right part of an Arabic page keeps its arrows', () => {
+    expect(require('../next.config.js').experimental.lightningCssFeatures.exclude).toContain('dir-selector');
+  });
+});
