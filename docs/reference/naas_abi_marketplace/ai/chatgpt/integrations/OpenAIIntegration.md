@@ -35,14 +35,13 @@ Integration class.
   - Returns: `<model dict>`.
   - Cached (filesystem) for 1 day.
 
-- `create_chat_completion(prompt: str | None = None, system_prompt: str = "You are a helpful assistant.", messages: list[dict[str, str]] | None = None, model: str = "o3-mini", temperature: float = 0.3) -> dict`
+- `create_chat_completion(prompt: str | None = None, system_prompt: str = "You are a helpful assistant.", messages: list[dict[str, str]] | None = None, model: str = "gpt-6.2-sol", temperature: float = 0.3) -> dict`
   - If `messages is None`, it becomes `[]`.
   - If `messages` is empty and `prompt` is provided, builds:
     - `{"role": "developer", "content": system_prompt}`
     - `{"role": "user", "content": prompt}`
   - Calls `self.__openai.chat.completions.create(...)`:
-    - If `model.startswith("o")`: does **not** pass `temperature`.
-    - Else: passes `temperature`.
+    - Passes `temperature` only to the `gpt-3.5*`, `gpt-4*` and `chatgpt-4o*` families (and their fine-tunes): reasoning models reject it.
   - If a first choice message content is present:
     - Saves JSON to: `{datastore_path}/completions/{model}/{model}_{temperature}.json`
     - Returns: `{"content": <message content>}`
@@ -93,8 +92,6 @@ print(
     openai_integration.create_chat_completion(
         prompt="Write a haiku about caching.",
         system_prompt="You are a concise assistant.",
-        model="o3-mini",
-        temperature=0.3,
     )
 )
 ```
@@ -110,5 +107,5 @@ tools = as_tools(cfg)
 
 ## Caveats
 - `create_chat_completion` only persists/returns content when the response contains `choices[0].message.content`; otherwise it returns `{}`.
-- For models whose name starts with `"o"`, `temperature` is not passed to the OpenAI API call (but is still used in cache key and output filename).
+- For reasoning models, `temperature` is not passed to the OpenAI API call (but is still used in cache key and output filename).
 - The cache key for `create_chat_completion` stringifies `messages`; large inputs may create large cache keys.

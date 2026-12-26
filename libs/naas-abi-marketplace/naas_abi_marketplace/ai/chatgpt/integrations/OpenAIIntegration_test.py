@@ -46,13 +46,11 @@ def test_create_chat_completion(integration: OpenAIIntegration):
     assert "Paris" in response["content"], response
 
 
-def test_create_chat_completion_o3_mini(integration: OpenAIIntegration):
+def test_create_chat_completion_default_model(integration: OpenAIIntegration):
     response = integration.create_chat_completion(
         messages=[
             {"role": "user", "content": "What is the capital of France?"},
         ],
-        model="o3-mini",
-        temperature=0.3,
     )
     assert response is not None, response
     assert "Paris" in response["content"], response
