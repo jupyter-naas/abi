@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 
 class O3DeepResearchModel(ModelDefinition):
+    """Shut down by OpenAI on 2026-07-23: use `gpt-6.2-sol` (`gpt_6_2_sol.py`) instead."""
+
     CANONICAL_ID = CanonicalModelId.O3_DEEP_RESEARCH
     MODEL_ID = "o3-deep-research"
     PROVIDER = ModelProvider.OPENAI
