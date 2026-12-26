@@ -1006,6 +1006,16 @@ def _activity_log() -> Any | None:
     return engine.services.activity_log
 
 
+# A read of the request log that gave up: a 504, which the page answers with a shorter frame.
+REQUEST_LOG_TIMEOUT_DETAIL = "The activity log took too long to read: choose a shorter frame"
+
+
+def _requests_unreadable(exc: Exception) -> HTTPException:
+    if isinstance(exc, TimeoutError):
+        return HTTPException(status_code=504, detail=REQUEST_LOG_TIMEOUT_DETAIL)
+    return HTTPException(status_code=503, detail="The activity log cannot be read")
+
+
 def _request_frame(since: str | None, until: str | None) -> Any:
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
         InvalidFrameError,
@@ -1052,7 +1062,7 @@ async def admin_requests_summary(
         )
     except Exception as exc:
         logger.exception("admin requests summary: query failed")
-        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+        raise _requests_unreadable(exc) from exc
     await _name_actors(summary["top_actors"])
     return summary
 
@@ -1094,7 +1104,7 @@ async def admin_requests_recent(
         )
     except Exception as exc:
         logger.exception("admin requests recent: query failed")
-        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+        raise _requests_unreadable(exc) from exc
     await _name_requests(rows)
     return {"requests": rows, "next": following}
 

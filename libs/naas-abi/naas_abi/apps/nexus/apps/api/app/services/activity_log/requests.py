@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import time
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -45,6 +46,8 @@ MAX_SUMMARY_REQUESTS = 100_000
 MAX_ACTORS = 200
 # A search reads at most this many requests of the frame, newest first.
 SEARCH_SCAN = 20_000
+# A read of the log gives up after this many seconds: a shorter frame reads less.
+READ_SECONDS = 30.0
 STATUS_CLASSES = ("2xx", "3xx", "4xx", "5xx", "other")
 
 Cursor = tuple[str, str, int]
@@ -107,6 +110,15 @@ def _query(frame: Frame, **extra: Any) -> ActivityLogQuery:
     return ActivityLogQuery(event_type=REQUEST_TYPE, since=frame.since, until=frame.until, **extra)
 
 
+def _in_time(events: Iterable[Any]) -> Iterator[Any]:
+    """``events``, until ``READ_SECONDS`` have passed: then ``TimeoutError``."""
+    deadline = time.monotonic() + READ_SECONDS
+    for event in events:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"The request log was not read in {READ_SECONDS:g} s")
+        yield event
+
+
 def read_requests(
     log: Any, frame: Frame, *, actor: str | None = None, limit: int | None = None
 ) -> Iterator[Any]:
@@ -114,7 +126,7 @@ def read_requests(
     ``limit``: one read of the log's time index (``query_across``), not one per actor."""
     query = _query(frame, limit=limit)
     with log.query_across(query, actors=[actor] if actor else None) as events:
-        yield from events
+        yield from _in_time(events)
 
 
 def requests_since(log: Any, since: datetime, limit: int) -> list[dict[str, Any]]:
@@ -276,7 +288,7 @@ def recent_requests(
     last_read: dict[str, Any] | None = None
     more = False
     with log.query_across(query, actors=[actor] if actor else None) as events:
-        for read, event in enumerate(events):
+        for read, event in enumerate(_in_time(events)):
             if len(rows) == limit or (q and read >= SEARCH_SCAN):
                 more = True
                 break

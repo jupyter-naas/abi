@@ -262,3 +262,15 @@ def test_the_requests_since_a_time_are_read_oldest_first_as_the_page_shows_them(
     rows = requests_since(log, T0 + timedelta(minutes=2), 10)
     assert [r["id"] for r in rows] == ["bob/1", "alice/2"]
     assert requests_since(log, T0, 1)[0]["id"] == "alice/1"
+
+
+def test_a_read_gives_up_once_its_time_has_passed(monkeypatch) -> None:
+    log = FakeLog([request("usr_a", m, m) for m in range(1, 4)])
+    frame = frame_of("2026-12-08T09:00:00Z", "2026-12-08T11:00:00Z")
+    assert len(list(read_requests(log, frame))) == 3
+
+    monkeypatch.setattr(requests_module, "READ_SECONDS", -1.0)
+    with pytest.raises(TimeoutError):
+        list(read_requests(log, frame))
+    with pytest.raises(TimeoutError):
+        recent_requests(log, frame=frame, limit=2)
