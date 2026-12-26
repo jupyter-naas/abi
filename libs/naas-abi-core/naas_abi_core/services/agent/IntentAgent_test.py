@@ -197,6 +197,55 @@ def test_map_intents_degrades_when_embedding_provider_fails():
     assert command.goto == "call_model", command
 
 
+@pytest.mark.parametrize(
+    ("content", "kept"),
+    [
+        ("true", 1),
+        ([{"type": "text", "text": "true"}], 1),
+        ("false", 0),
+        ([{"type": "text", "text": "false"}], 0),
+    ],
+)
+def test_entity_check_reads_text_and_content_blocks(monkeypatch, content, kept):
+    """The Responses API answers in a list of blocks, not a string: comparing the
+    raw content to "true" dropped every intent that names an entity."""
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from langchain_core.language_models.fake_chat_models import (
+        FakeMessagesListChatModel,
+    )
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    agent = IntentAgent(
+        name="Entity Agent",
+        description="An agent whose intent names an entity",
+        chat_model=FakeMessagesListChatModel(responses=[AIMessage(content=content)]),
+        embedding_model=DeterministicFakeEmbedding(size=8),
+        tools=[],
+        agents=[],
+        intents=[],
+        configuration=AgentConfiguration(system_prompt="You are an helpful assistant."),
+    )
+    monkeypatch.setattr(
+        agent, "_extract_entities", lambda text: ["lucie"] if "Lucie" in text else []
+    )
+    intent = {
+        "intent": Intent(
+            intent_value="What is the color of the dress of Lucie?",
+            intent_type=IntentType.RAW,
+            intent_target="Blue",
+        )
+    }
+
+    command = agent.entity_check(
+        {
+            "messages": [HumanMessage(content="and her dress?")],
+            "intent_mapping": {"intents": [intent]},
+        }
+    )
+
+    assert len(command.update["intent_mapping"]["intents"]) == kept
+
+
 def test_duplicate_preserves_subclass():
     """Per-request duplicates must stay on the runtime subclass without __init__."""
     from unittest.mock import MagicMock, patch

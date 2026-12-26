@@ -3,6 +3,7 @@ chat/embedding provider factories during on_load."""
 
 from __future__ import annotations
 
+import pytest
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import GlobalConfig
 from naas_abi_core.engine.EngineProxy import EngineProxy
 from naas_abi_core.engine.IEngine import IEngine
@@ -50,6 +51,9 @@ def test_on_load_registers_all_chatgpt_chat_models() -> None:
     module.on_load()
 
     expected_chat = {
+        CanonicalModelId.GPT_6_2_SOL,
+        CanonicalModelId.GPT_6_1_TERRA,
+        CanonicalModelId.GPT_6_LUNA,
         CanonicalModelId.GPT_5,
         CanonicalModelId.GPT_5_MINI,
         CanonicalModelId.GPT_5_NANO,
@@ -66,6 +70,36 @@ def test_on_load_registers_all_chatgpt_chat_models() -> None:
     assert {str(c) for c in expected_chat} <= registered
 
 
+@pytest.mark.parametrize(
+    "canonical_id",
+    [
+        CanonicalModelId.GPT_6_2_SOL,
+        CanonicalModelId.GPT_6_1_TERRA,
+        CanonicalModelId.GPT_6_LUNA,
+    ],
+)
+def test_gpt_6_models_call_tools_through_the_responses_api(
+    canonical_id: CanonicalModelId,
+) -> None:
+    module, registry = _make_module()
+    module.on_load()
+
+    def lookup(city: str) -> str:
+        """Look up a city."""
+        return city
+
+    chat = registry.get_chat_model(canonical_id, provider=ModelProvider.OPENAI)
+    bound = chat.model.bind_tools([lookup])
+    payload = bound.bound._get_request_payload("hi", **bound.kwargs)
+
+    # `input` and a flat tool are the Responses API's; Chat Completions has
+    # `messages` and nests the tool under `function`.
+    assert payload["model"] == str(canonical_id)
+    assert "input" in payload and "messages" not in payload
+    assert payload["tools"][0]["name"] == "lookup"
+    assert "temperature" not in payload
+
+
 def test_on_load_registers_text_embedding_3_large() -> None:
     module, registry = _make_module()
     module.on_load()
@@ -77,7 +111,9 @@ def test_on_load_registers_text_embedding_3_large() -> None:
     assert got.provider == ModelProvider.OPENAI
 
 
-def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> None:
+def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> (
+    None
+):
     module, registry = _make_module()
     module.on_load()
 

@@ -26,7 +26,7 @@ DESCRIPTION = "A multi-model agent that can use different models to answer quest
 SYSTEM_PROMPT = """You have multiple agents, using different models. 
 To answer a users questions, you need to call every model agents and present the different answers:
 - Agent gpt-5.2
-- Agent gpt-5-mini
+- Agent gpt-6.1-terra
 - Agent gpt-5.5
 Once every Model agents have been called you must call the "Comparison Agent" to compare the answers and present best and cons of each answer.
 On your final outputs display all answers you received from the different Agents.
@@ -92,9 +92,9 @@ def create_agent(
                 ),
             ),
             Agent(
-                name="gpt-5-mini_agent",
-                description="A agent using gpt-5-mini that can answer questions.",
-                chat_model=_chat_model(CanonicalModelId.GPT_5_MINI),
+                name="gpt-6.1-terra_agent",
+                description="A agent using gpt-6.1-terra that can answer questions.",
+                chat_model=_chat_model(CanonicalModelId.GPT_6_1_TERRA),
                 tools=[],
                 configuration=AgentConfiguration(
                     system_prompt="You are a agent that can answer questions."
@@ -112,7 +112,7 @@ def create_agent(
             Agent(
                 name="comparison_agent",
                 description="A agent that can compare the answers of the different models and present the best and cons of each answer.",
-                chat_model=_chat_model(CanonicalModelId.GPT_5_MINI),
+                chat_model=_chat_model(CanonicalModelId.GPT_6_1_TERRA),
                 tools=[],
                 configuration=AgentConfiguration(
                     system_prompt="You are a comparison agent. You can compare the answers of the different models and present the best and cons of each answer. You must return the best answer and the cons of the other answers."
@@ -121,7 +121,7 @@ def create_agent(
             Agent(
                 name="python_code_execution_agent",
                 description="A agent that can execute python code.",
-                chat_model=_chat_model(CanonicalModelId.GPT_5_MINI),
+                chat_model=_chat_model(CanonicalModelId.GPT_6_1_TERRA),
                 tools=python_code_execution_tools,
                 configuration=AgentConfiguration(
                     system_prompt="You are a python code execution agent. You can execute python code and return the result. ONLY EXECUTE SAFE CODE THAT WON'T HARM THE SYSTEM. The PYTHON CODE MUST PRINT THE RESULT AND NOT RETURN IT FOR YOU TO GRAB THE RESULT."
