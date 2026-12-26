@@ -4,6 +4,9 @@ entity check and the Markdown pass read the text of both."""
 import asyncio
 
 import pytest
+
+pytest.importorskip("langgraph.graph")
+
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
