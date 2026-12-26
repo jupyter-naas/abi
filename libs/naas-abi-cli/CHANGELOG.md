@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v6.6.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+
 ## v6.6.0 (2026-12-26)
 
 ### Features
