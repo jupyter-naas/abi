@@ -145,8 +145,9 @@ export function SettingsTableToolbar({
   className?: string;
 }) {
   return (
-    <div className={cn('space-y-2', className)}>
-      {meta ? <p className="text-xs text-muted-foreground">{meta}</p> : null}
+    <div className={cn('flex flex-col gap-2', className)}>
+      {/* Empty while its content (Clear) shows nothing: no room taken then. */}
+      {meta ? <p className="empty:hidden text-xs text-muted-foreground">{meta}</p> : null}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <SearchBox value={search} onChange={onSearchChange} placeholder={searchPlaceholder} className="flex-1" />
         {filters ? <div className="flex flex-wrap items-center gap-2">{filters}</div> : null}

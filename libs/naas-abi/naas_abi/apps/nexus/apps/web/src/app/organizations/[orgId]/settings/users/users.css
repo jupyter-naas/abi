@@ -35,8 +35,13 @@
 .org-settings-users-main {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-4);
   min-width: 0;
+}
+
+/* As on every settings page: 24px under the page's header, 16px between the search and its table. */
+.org-settings-users-main > .org-settings-page-header {
+  margin-bottom: var(--space-2);
 }
 
 .org-settings-users-filter-meta {

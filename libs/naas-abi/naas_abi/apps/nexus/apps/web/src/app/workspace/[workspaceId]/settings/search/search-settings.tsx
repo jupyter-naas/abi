@@ -307,7 +307,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
       ) : status === 'loading' ? (
         <Loading label={t('loading')} />
       ) : (
-        <>
+        <div className="space-y-4">
         <SettingsTableToolbar
           search={table.search}
           onSearchChange={table.setSearch}
@@ -392,7 +392,7 @@ function SearchSettings({ selectedId }: { selectedId: string | null }) {
           </table>
         </div>
         <TablePager total={table.shown.length} paged={table.paged} />
-        </>
+        </div>
       )}
     </div>
   );
