@@ -104,6 +104,15 @@ modules:
             - ontology
             - graph
             - settings
+          # Q: Which of them does a new workspace start with?
+          # A: Unset, all of them, and every map of the platform. List some to start it
+          #    with these alone and no map, until the organization's admins choose them
+          #    in Organization settings > Workspaces. An organization below may have
+          #    its own list (`new_workspace_features`). Workspaces already made do
+          #    not change.
+          # new_workspace_features:
+          #   - chat
+          #   - files
 
         # Q: How do users sign in?
         # A: At the engine's identity provider (`identity.providers`): the built-in one

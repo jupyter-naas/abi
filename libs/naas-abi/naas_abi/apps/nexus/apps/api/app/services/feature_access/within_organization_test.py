@@ -210,6 +210,23 @@ async def test_a_new_workspace_offers_nothing_its_organization_refuses(
         )
 
 
+@pytest.mark.asyncio
+async def test_settings_features_shows_what_the_deployment_starts_a_workspace_with(
+    nexus, acme, nexus_db, service
+):
+    """``feature_flags.new_workspace_features`` (issue #1936): of Chat and Files, which Acme
+    allows, Beta starts with Chat; Alpha, made before, keeps both."""
+    nexus.flags.new_workspace_features = ["chat"]
+    await _create(nexus_db, "beta")
+
+    async def shown(workspace_id: str) -> set[str]:
+        rows = (await service.read("olivia", workspace_id))["features"]
+        return {row["key"] for row in rows if row["choice"] != "nobody"}
+
+    assert await shown("beta") == {"chat"}
+    assert await shown("alpha") == {"chat", "files"}
+
+
 # -- (b) its offer is saved ---------------------------------------------------------------
 
 
