@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.document.adapters.document_nats_codec import ERRORS
 from naas_abi_core.services.document.adapters.primary.document__primary_adapter__NATS import (
     DocumentPrimaryAdapterNATS,
 )
@@ -93,6 +94,25 @@ def test_authorization_outcomes_keep_their_code(error, code):
         response = pb.GetResponse.FromString(request.respond.call_args.args[0])
         assert response.error.code == code
         assert response.error.message == str(error)
+    finally:
+        primary._dispatch.close()
+
+
+def test_a_store_out_of_time_is_a_timeout_for_the_caller():
+    primary = DocumentPrimaryAdapterNATS(Mock(), SECRET)
+    primary._call = Mock(side_effect=TimeoutError("nats://user:pw@store"))
+    request = SimpleNamespace(
+        data=pb.AggregateRequest(
+            namespace="module", collection="state"
+        ).SerializeToString(),
+        headers={"Nats-Auth-Token": TEST_TOKENS.token("test")},
+        respond=AsyncMock(),
+    )
+    try:
+        asyncio.run(primary._handle(request, operation="aggregate"))
+        response = pb.AggregateResponse.FromString(request.respond.call_args.args[0])
+        assert response.error.code == response.error.message == "DEADLINE_EXCEEDED"
+        assert ERRORS[response.error.code] is TimeoutError  # what the client raises
     finally:
         primary._dispatch.close()
 
