@@ -87,7 +87,7 @@ function needsWebPass(pathname: string): boolean {
  * renders it from the rewritten path (`i18n/request.ts`, `i18n/request-scope.ts`). Set here for
  * every request, so a client cannot choose it for another.
  */
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const headers = new Headers(request.headers);
   headers.set(PATHNAME_HEADER, request.nextUrl.pathname);
   return route(request, { headers });

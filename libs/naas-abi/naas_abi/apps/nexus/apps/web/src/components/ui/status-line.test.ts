@@ -21,6 +21,8 @@ describe('StatusLine', () => {
     expect(line).not.toBeNull();
     expect(line?.getAttribute('role')).toBe('status');
     expect(line?.className).toContain('min-h-4');
+    // Inside the space between its neighbours: the empty line adds none.
+    expect(line?.className).toContain('!-mb-5 !mt-1');
     // The page's own marker names a message, not the empty line.
     expect(mounted.host.querySelector('[data-resource-notice]')).toBeNull();
   });

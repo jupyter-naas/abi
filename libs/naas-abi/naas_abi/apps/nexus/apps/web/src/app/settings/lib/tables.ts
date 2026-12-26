@@ -6,7 +6,7 @@
  * (`GET /api/admin/tables`, the registry in core/platform_tables.py): the web app
  * keeps no copy of the list.
  *
- * No icons or React here: src/middleware.ts imports this file.
+ * No icons or React here: src/proxy.ts imports this file.
  */
 
 /** One table, as `GET /api/admin/tables` returns it (registry order, by section). */

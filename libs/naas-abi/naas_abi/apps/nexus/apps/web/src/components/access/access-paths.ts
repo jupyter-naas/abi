@@ -1,6 +1,6 @@
 /**
  * Where each Access page lives at each level, a person's page included, and where the old
- * Roles & permissions addresses go. No React here: src/middleware.ts calls it.
+ * Roles & permissions addresses go. No React here: src/proxy.ts calls it.
  *
  * - Platform: Settings › Platform › Access, `/settings/access/<page>[/<id>]`; a person's page
  *   is under Users, `/settings/users/<IAM id>`.

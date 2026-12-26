@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.16.2 (2026-12-26)
+
+### Bug Fixes
+
+- **sdk**: Read content blocks in the agents' entity check and Markdown pass
+  ([`b241c5d`](https://github.com/jupyter-naas/abi/commit/b241c5d6e2db2fb420835b6647998ddc741e1b60))
+
+### Testing
+
+- **sdk**: Skip the content block tests without the agent extra
+  ([`ab83b33`](https://github.com/jupyter-naas/abi/commit/ab83b3355a353fb00497e4e0fc58c3e6b62ab427))
+
+
 ## v0.16.1 (2026-12-23)
 
 ### Bug Fixes

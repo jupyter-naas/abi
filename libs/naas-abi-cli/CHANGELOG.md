@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v6.6.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+
+## v6.6.0 (2026-12-26)
+
+### Features
+
+- **nexus**: A deployment chooses the features a new workspace starts with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`8e04e80`](https://github.com/jupyter-naas/abi/commit/8e04e8095362c975de4864c28028a53e11ed8711))
+
+- **nexus**: An organization chooses the features its new workspaces start with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`12a37ff`](https://github.com/jupyter-naas/abi/commit/12a37ffe60b5c3ba0e792f0bfda0d738d8163721))
+
+
 ## v6.5.0 (2026-12-25)
 
 ### Features

@@ -8307,7 +8307,15 @@
         "noMatch": "No workspaces match the current search and filters",
         "select": "Select {name}",
         "noFeatures": "No features",
-        "footnote": "Members counts workspace members; org owners and admins reach every workspace anyway. Workspaces inherit the organization branding unless they set their own logo. Features lists the features the deployment enables; who may use each module and feature in a workspace is decided by policies, on Roles & permissions.",
+        "footnote": "Members counts workspace members; org owners and admins reach every workspace anyway. Workspaces inherit the organization branding unless they set their own logo. Features lists the features each workspace offers; who may use each module and feature in a workspace is decided by policies, on Roles & permissions.",
+        "defaultFeatures": {
+          "title": "Default features",
+          "description": "The features a new workspace starts with. Existing workspaces do not change.",
+          "mapsHint": "Once you choose, a new workspace starts without any map of the platform: a platform administrator gives it the ones it uses.",
+          "resetHint": "Go back to the platform's default features",
+          "loadFailed": "Failed to load the default features.",
+          "saveFailed": "Failed to save the default features."
+        },
         "bulk": {
           "property": {
             "workspace_group": "Group"

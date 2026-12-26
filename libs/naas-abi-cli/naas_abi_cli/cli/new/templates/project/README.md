@@ -165,7 +165,7 @@ leaves the agents silently answering without ever calling a tool.
 {% endraw %}
 
 3. Point `services.model_registry` at that provider's models, e.g.
-   `default_chat_model: "gpt-5"`.
+   `default_chat_model: "gpt-6.2-sol"`.
 
 Also add the marketplace extra for the module you enabled:
 

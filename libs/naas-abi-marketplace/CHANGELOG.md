@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v6.3.2 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+- **sdk**: Read content blocks in the agents' entity check and Markdown pass
+  ([`b241c5d`](https://github.com/jupyter-naas/abi/commit/b241c5d6e2db2fb420835b6647998ddc741e1b60))
+
+
 ## v6.3.1 (2026-12-23)
 
 ### Bug Fixes

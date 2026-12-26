@@ -1,5 +1,5 @@
 /**
- * Where a workspace's bare `/graph` opens. src/middleware.ts answers it with an HTTP redirect:
+ * Where a workspace's bare `/graph` opens. src/proxy.ts answers it with an HTTP redirect:
  * a `redirect()` in the page reached the browser as a client `router.replace` while the page
  * hydrated, and at times crashed Next's Router (#2231).
  */

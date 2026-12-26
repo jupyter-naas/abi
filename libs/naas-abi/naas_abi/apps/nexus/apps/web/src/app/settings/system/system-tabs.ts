@@ -5,7 +5,7 @@
  * Traces (how it ran) is a System page, with a Search and a Live mode (`?view=`); Live
  * replaces the Live traffic page (#1872). In the sidebar it sits with Activity and Requests in
  * the Observability group (#1916), its URL unchanged.
- * No React here: src/middleware.ts imports it.
+ * No React here: src/proxy.ts imports it.
  */
 import { PLATFORM_ACCESS_PATH } from '@/components/access/access-paths';
 import { safeDecode } from '../lib/page-helpers';

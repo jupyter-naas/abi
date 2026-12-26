@@ -72,6 +72,41 @@ def test_the_level_features_survive_the_trip_into_nexus_settings() -> None:
     )
 
 
+def test_the_new_workspace_features_survive_the_trip_into_nexus_settings() -> None:
+    """feature_flags.new_workspace_features in config.yaml reaches a new workspace's
+    offer (services/iam/container_defaults.py); left unset, it stays unset, and an
+    empty list stays an empty list."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    def trip(flags: dict) -> list[str] | None:
+        dumped = NexusConfig(feature_flags=flags).model_dump(exclude_none=True)
+        return Settings(**dumped).feature_flags.new_workspace_features
+
+    assert trip({"new_workspace_features": ["chat", "files"]}) == ["chat", "files"]
+    assert trip({"new_workspace_features": []}) == []
+    assert trip({}) is None
+    with pytest.raises(ValidationError):
+        NexusConfig(feature_flags={"new_workspace_features": ["nope"]})
+
+
+def test_an_organizations_new_workspace_features_survive_the_trip_into_nexus_settings() -> (
+    None
+):
+    """The same for one organization of the configuration."""
+    from naas_abi.apps.nexus.apps.api.app.core.config import Settings
+
+    def trip(**says) -> list[str] | None:
+        organization = {"name": "Acme", "slug": "acme", **says}
+        dumped = NexusConfig(organizations=[organization]).model_dump(exclude_none=True)
+        return Settings(**dumped).organizations[0].new_workspace_features
+
+    assert trip(new_workspace_features=["chat"]) == ["chat"]
+    assert trip(new_workspace_features=[]) == []
+    assert trip() is None
+    with pytest.raises(ValidationError):
+        trip(new_workspace_features=["nope"])
+
+
 def test_documents_picker_overrides_survive_the_trip_into_nexus_settings() -> None:
     """Default and hidden ids in config.yaml have to reach the Documents API.
 

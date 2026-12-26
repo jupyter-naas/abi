@@ -245,7 +245,6 @@
   .glass {
     background: var(--glass-bg);
     backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-shadow);
     /* Default to 0px unless org overrides it */
@@ -255,7 +254,6 @@
   .glass-nav {
     background: var(--glass-bg);
     backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     border-radius: var(--org-border-radius, 0px);
   }
 
@@ -264,7 +262,6 @@
   .glass-nav-footer {
     background: var(--glass-bg);
     backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     border-top: 1px solid var(--glass-border);
     border-radius: var(--org-border-radius, 0px);
   }
@@ -272,7 +269,6 @@
   .glass-card {
     background: var(--glass-bg);
     backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-shadow);
     border-radius: var(--org-border-radius, 0px);

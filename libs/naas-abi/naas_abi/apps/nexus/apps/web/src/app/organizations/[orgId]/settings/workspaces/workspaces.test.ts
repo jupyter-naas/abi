@@ -67,7 +67,7 @@ const openLink = (id: string) =>
 
 async function open() {
   mounted = await mount(OrganizationWorkspacesPage, {});
-  for (let i = 0; i < 20 && !mounted.host.querySelector('a[data-action="open"]'); i += 1) await mounted.flush();
+  await mounted.waitFor(() => expect(openLink('ws-a')).not.toBeNull());
 }
 
 describe('Organization › Workspaces prefetch', () => {

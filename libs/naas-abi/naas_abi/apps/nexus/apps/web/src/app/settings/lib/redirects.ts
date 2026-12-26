@@ -1,6 +1,6 @@
 /**
  * Old Platform Settings and System links, and where they go now. No React here:
- * src/middleware.ts calls it before anything else.
+ * src/proxy.ts calls it before anything else.
  */
 import { PLATFORM_ACCESS_PATH, oldAccessRedirect, platformRolesRedirect } from '@/components/access/access-paths';
 import {

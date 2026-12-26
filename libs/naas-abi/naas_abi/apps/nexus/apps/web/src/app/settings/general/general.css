@@ -3,7 +3,7 @@
 .platform-general-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 /* The identity at the top (as Organization › General): the logo stays square. */

@@ -80,7 +80,7 @@ const openLinks = () => mounted!.host.querySelectorAll('a[data-action="open"]').
 
 async function open() {
   mounted = await mount(OrganizationWorkspacesPage, {});
-  for (let i = 0; i < 10; i += 1) await mounted.flush();
+  await mounted.waitFor(() => expect(mounted!.host.textContent).not.toContain('Loading workspaces...'));
 }
 
 describe('Organization › Workspaces while it reads (#2064)', () => {
@@ -89,7 +89,6 @@ describe('Organization › Workspaces while it reads (#2064)', () => {
     API.members = new Promise<void>((resolve) => (answer = resolve));
     await open();
     // The members are still being read: the table is there, its count is final.
-    expect(mounted!.host.textContent).not.toContain('Loading workspaces...');
     expect(openLinks()).toBe(3);
     expect(mounted!.host.textContent).toContain('3 workspaces');
     answer();
@@ -105,16 +104,19 @@ describe('Organization › Workspaces while it reads (#2064)', () => {
 
     API.workspaces = async () => Response.json(['ws-a', 'ws-b', 'ws-c'].map(workspace));
     await mounted!.click(mounted!.host.querySelector('[data-action="retry"]'));
-    for (let i = 0; i < 10; i += 1) await mounted!.flush();
+    await mounted!.waitFor(() => expect(openLinks()).toBe(3));
     expect(API.workspaceReads).toBe(2);
     expect(mounted!.host.querySelector('[role="alert"]')).toBeNull();
-    expect(openLinks()).toBe(3);
     expect(mounted!.host.textContent).toContain('3 workspaces');
   });
 
   it('keeps the list when the member counts fail: their column stays unknown', async () => {
     API.membersFail = true;
     await open();
+    await mounted!.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/member-workspaces'), expect.anything()),
+    );
+    await mounted!.flush();
     expect(openLinks()).toBe(3);
     expect(mounted!.host.querySelector('[role="alert"]')).toBeNull();
     expect(mounted!.host.textContent).toContain('3 workspaces');
