@@ -8,6 +8,7 @@ import { errorText, msg, UserError, useText, type Message } from '@/i18n/message
 
 const cache = new GraphReadCache();
 const GRAPH_CACHE_REVALIDATE = 'graph-cache-revalidate';
+const UNAVAILABLE = msg('shell.sidebar.graph.request.unavailable');
 const requestKey = (endpoint: string, payload: string) =>
   JSON.stringify([getApiUrl(), useAuthStore.getState().user?.id, endpoint, payload]);
 const cacheable = (endpoint: string) => /^(admin\/|organizations\/[^/]+\/)?explorer\//.test(endpoint);
@@ -52,7 +53,7 @@ export async function readGraph<T>(endpoint: string, payload: string, signal: Ab
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) cache.clear();
     throw new UserError(response.status === 403
-      ? msg('shell.sidebar.graph.request.unavailable')
+      ? UNAVAILABLE
       : msg('shell.sidebar.graph.request.failed'));
   }
   const data = await response.json() as T;
@@ -113,9 +114,12 @@ export function useGraphRequest<T>(endpoint: string, body: object, enabled = tru
       window.removeEventListener(GRAPH_CACHE_REVALIDATE, refresh);
     };
   }, [enabled, endpoint, retry, refresh]);
+  const failed = enabled && saved === undefined && result.key === key ? result.error : null;
   return {
     data: enabled ? saved ?? (result.key === key ? result.data : null) : null,
-    error: enabled && saved === undefined && result.key === key && result.error ? text(result.error) : null,
+    error: failed ? text(failed) : null,
+    /** The server refused the selection: it does not exist, or is not the caller's to read. */
+    unavailable: failed?.key === UNAVAILABLE.key,
     loading: enabled && saved === undefined && (result.key !== key || result.loading),
     retry,
     refresh,

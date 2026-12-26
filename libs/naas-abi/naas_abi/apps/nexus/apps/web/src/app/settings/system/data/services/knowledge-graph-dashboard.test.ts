@@ -31,6 +31,7 @@ const OVERVIEW: ExplorerOverview = {
   classes: [],
 };
 
+const REFUSED = 'https://ontology.example.org/graph/refused';
 const INSTANCES = {
   items: [
     { uri: 'https://ontology.example.org/id/acme', graph_uri: SALES, label: 'Acme', class_uri: 'https://ontology.example.org/Company', class_label: 'Company', properties: {} },
@@ -47,8 +48,10 @@ vi.mock('@/hooks/use-graph-request', () => ({
   },
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) reads.push({ endpoint, body });
+    if ((body.graph_uris as string[] | undefined)?.includes(REFUSED))
+      return { data: null, error: 'refused', unavailable: enabled, loading: false, retry: () => undefined, refresh: () => undefined };
     const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : enabled && endpoint.endsWith('instances') ? INSTANCES : null;
-    return { data, error: null, loading: false, retry: () => undefined, refresh: () => undefined };
+    return { data, error: null, unavailable: false, loading: false, retry: () => undefined, refresh: () => undefined };
   },
 }));
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
@@ -149,6 +152,18 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(instances.at(-1)?.body.class_uris).toEqual([company]);
     expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
     expect(mounted.host.querySelector('[data-view-bar] [data-action="export"]')).not.toBeNull();
+  });
+
+  it('says a graph the caller may not read is not available, without its address nor its tools', async () => {
+    nav.query = `graph=${encodeURIComponent(REFUSED)}&view=instances`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('[role="status"]')?.textContent).toContain('This graph is not available');
+    expect(mounted.host.textContent).not.toContain(REFUSED);
+    expect(mounted.host.textContent).not.toContain('Recount');
+    expect(mounted.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    const back = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'All graphs');
+    back?.click();
+    expect(nav.push).toHaveBeenCalled();
   });
 
   it('opens Instances on Explore, and Details', async () => {

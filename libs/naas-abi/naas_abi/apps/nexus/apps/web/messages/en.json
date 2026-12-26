@@ -4072,7 +4072,7 @@
     },
     "knowledgeGraphPage": {
       "descriptionWorkspace": "The named graphs this workspace reads: open one to explore its instances",
-      "descriptionPlatform": "Every named graph of the triple store, by role",
+      "descriptionPlatform": "What the platform is made of, and the graphs of its workspaces",
       "descriptionOrganization": "What this organization is made of: its workspaces, people and roles, and what each workspace offers",
       "tabs": {
         "knowledge": "Knowledge"
@@ -4155,7 +4155,9 @@
         "selectedGraph": "Selected graph",
         "allGraphs": "All graphs",
         "openInOntology": "Open in Ontology"
-      }
+      },
+      "unavailable": "This graph is not available",
+      "unavailableDescription": "It does not exist, or you do not have access to it."
     },
     "networkBar": {
       "modes": "Network modes",

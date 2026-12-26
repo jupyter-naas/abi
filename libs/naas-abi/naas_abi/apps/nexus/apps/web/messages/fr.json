@@ -4072,7 +4072,7 @@
     },
     "knowledgeGraphPage": {
       "descriptionWorkspace": "Les graphes nommés que lit cet espace de travail : ouvrez-en un pour explorer ses instances",
-      "descriptionPlatform": "Chaque graphe nommé du triple store, par rôle",
+      "descriptionPlatform": "De quoi est faite la plateforme, et les graphes de ses espaces de travail",
       "descriptionOrganization": "De quoi est faite cette organisation : ses espaces de travail, ses personnes et leurs rôles, et ce que propose chaque espace de travail",
       "tabs": {
         "knowledge": "Connaissances"
@@ -4155,7 +4155,9 @@
         "selectedGraph": "Graphe sélectionné",
         "allGraphs": "Tous les graphes",
         "openInOntology": "Ouvrir dans Ontologie"
-      }
+      },
+      "unavailable": "Ce graphe n’est pas disponible",
+      "unavailableDescription": "Il n’existe pas, ou vous n’y avez pas accès."
     },
     "networkBar": {
       "modes": "Modes du réseau",

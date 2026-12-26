@@ -520,6 +520,23 @@ export function KnowledgeGraphPage({
     );
 
   const graph = single ? graphsCatalog.find((g) => g.uri === single) : undefined;
+  // Not the caller's to read, or gone: no tabs nor tools over a graph with nothing to show.
+  if (kpisShown && overview.unavailable)
+    return (
+      <GraphDetail title={tCommon('knowledgeGraph')} onBack={toList}>
+        <EmptyState
+          framed
+          icon={<GraphStar size={20} />}
+          title={t('unavailable')}
+          description={t('unavailableDescription')}
+          action={
+            <Button size="sm" variant="secondary" onClick={toList}>
+              {tInstances('allGraphs')}
+            </Button>
+          }
+        />
+      </GraphDetail>
+    );
   // One graph: its tabs, as an ontology's.
   if (single && kpisShown)
     return (

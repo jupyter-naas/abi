@@ -4,6 +4,7 @@ it again."""
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Iterable
 from dataclasses import replace
@@ -150,7 +151,9 @@ class InMemoryGraphStats(IGraphStatsReadModel):
 
 
 def term_order(term: GraphTerm) -> tuple:
-    return (term.kind != CLASS, term.label.casefold(), term.iri, term.graph)
+    """Classes first, then A-Z, the names that are dates (instants) after the others."""
+    dated = re.match(r"\d{4}-\d{2}-\d{2}", term.label) is not None
+    return (term.kind != CLASS, dated, term.label.casefold(), term.iri, term.graph)
 
 
 def term_matches(term: GraphTerm, query: TermQuery) -> bool:

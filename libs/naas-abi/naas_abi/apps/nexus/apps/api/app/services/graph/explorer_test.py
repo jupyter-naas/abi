@@ -85,6 +85,7 @@ class ExplorerProjectionTest(unittest.TestCase):
             (G1, "urn:2", "Bob"),
             (G2, "urn:3", "alice"),
             (G1, "urn:unnamed", None),
+            (G1, "urn:instant", "2026-12-23T21:21:29"),
         ):
             store.graph(URIRef(graph)).add((URIRef(name), RDF.type, PERSON))
             if label:
@@ -95,7 +96,8 @@ class ExplorerProjectionTest(unittest.TestCase):
             return [item["uri"] for item in page["items"]]
 
         assert listed([G1]) == ["urn:2", "urn:unnamed"]
-        assert listed([G1], 2) == ["urn:1"]
+        # An instant is named by its date: after the names.
+        assert listed([G1], 2) == ["urn:1", "urn:instant"]
         assert listed([G1, G2]) == ["urn:3", "urn:2"]
 
     def test_overview_lists_graph_tiles_when_no_graphs_selected(self) -> None:

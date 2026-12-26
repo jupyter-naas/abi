@@ -946,10 +946,12 @@ def _instance_search_filter(search: str) -> str:
                 FILTER(CONTAINS(LCASE(STR(?searchLabel)), {needle})) }})"""
 
 
-# A page of individuals is A-Z, as the term index's. The labels are joined outside the
+# A page of individuals is A-Z, as the term index's, those named by a date (instants) after
+# the others. The labels are joined outside the
 # selection: inside it, 100,000 individuals took over a minute instead of half a second.
 _NAME = "(MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name)"
 _LABEL = '?s rdfs:label ?label . FILTER(STR(?label) != "")'
+_DATED = 'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}")'
 
 
 def _instance_pairs_one_graph(
@@ -984,7 +986,7 @@ def _instance_pairs_one_graph(
           }}
         }} }}
         OPTIONAL {{ GRAPH {sparql_iri(graph_uri)} {{ {_LABEL} }} }}
-      }} GROUP BY ?s ORDER BY ?name ?s LIMIT {limit} OFFSET {offset}
+      }} GROUP BY ?s ORDER BY {_DATED} ?name ?s LIMIT {limit} OFFSET {offset}
     """,
     )
     return [(graph_uri, str(row["s"])) for row in batch]
@@ -1036,7 +1038,7 @@ def _instance_page_pairs(
           }}
         }} }}
         OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
-      }} GROUP BY ?g ?s ORDER BY ?name ?s ?g LIMIT {need} OFFSET {offset}
+      }} GROUP BY ?g ?s ORDER BY {_DATED} ?name ?s ?g LIMIT {need} OFFSET {offset}
     """,
     )
     pairs = [(str(row["g"]), str(row["s"])) for row in batch]
