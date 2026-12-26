@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 
 class Gpt5Model(ModelDefinition):
+    """Shut down by OpenAI on 2026-12-11: use `gpt-6.2-sol` (`gpt_6_2_sol.py`) instead."""
+
     CANONICAL_ID = CanonicalModelId.GPT_5
     MODEL_ID = "gpt-5"
     PROVIDER = ModelProvider.OPENAI

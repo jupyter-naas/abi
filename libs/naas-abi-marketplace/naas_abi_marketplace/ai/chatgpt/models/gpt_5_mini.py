@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 
 class Gpt5MiniModel(ModelDefinition):
+    """Shut down by OpenAI on 2026-12-11: use `gpt-6.1-terra` (`gpt_6_1_terra.py`) instead."""
+
     CANONICAL_ID = CanonicalModelId.GPT_5_MINI
     MODEL_ID = "gpt-5-mini"
     PROVIDER = ModelProvider.OPENAI

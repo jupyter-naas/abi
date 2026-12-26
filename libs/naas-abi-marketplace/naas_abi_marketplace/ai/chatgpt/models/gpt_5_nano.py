@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 
 class Gpt5NanoModel(ModelDefinition):
+    """Shut down by OpenAI on 2026-12-11: use `gpt-6-luna` (`gpt_6_luna.py`) instead."""
+
     CANONICAL_ID = CanonicalModelId.GPT_5_NANO
     MODEL_ID = "gpt-5-nano"
     PROVIDER = ModelProvider.OPENAI

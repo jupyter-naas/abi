@@ -294,7 +294,7 @@ class IntentAgent(Agent):
             ]
             messages += [m for m in state["messages"] if isinstance(m, HumanMessage)]
             response = await self._chat_model.ainvoke(messages)
-            if response.content == "true":
+            if self._content_to_text(response.content).strip() == "true":
                 kept.append(intent)
         return Command(update={"intent_mapping": {"intents": kept}})
 
