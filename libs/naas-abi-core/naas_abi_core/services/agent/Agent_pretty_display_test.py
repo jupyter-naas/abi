@@ -100,7 +100,9 @@ def test_formatted_output_replaces_the_answer() -> None:
 
 def test_formatted_output_in_content_blocks_replaces_the_answer() -> None:
     """The Responses API answers in a list of blocks, not a string."""
-    blocks = [{"type": "text", "text": "**Apps** come from `manifest.json`."}]
+    blocks: list[str | dict[Any, Any]] = [
+        {"type": "text", "text": "**Apps** come from `manifest.json`."}
+    ]
     assert _reply(AIMessage(content=blocks)) == "**Apps** come from `manifest.json`."
 
 
