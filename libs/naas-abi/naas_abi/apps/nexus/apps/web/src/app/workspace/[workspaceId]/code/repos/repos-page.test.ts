@@ -77,10 +77,9 @@ describe('the All repositories page', () => {
 
   it('shows no count until the list is read, then says when there is none', async () => {
     let resolve: (response: Response) => void = () => undefined;
-    const held = vi.fn(() => new Promise<Response>((done) => (resolve = done)));
-    answer = held;
+    answer = vi.fn(() => new Promise<Response>((done) => (resolve = done)));
     const host = await render();
-    await mounted!.waitFor(() => expect(held).toHaveBeenCalled());
+    await mounted!.waitFor(() => expect(answer).toHaveBeenCalled());
     expect(badge(host)).toBeUndefined();
     expect(busy(host)).not.toBeNull();
     resolve(Response.json([]));
