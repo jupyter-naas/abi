@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from naas_abi_apps.github.integrations.GitHubIntegration import GitHubIntegration
@@ -12,6 +13,10 @@ AUTHOR = "dependabot[bot]"
 PAGE = 100
 # Pull requests read at once: GitHub limits concurrent requests per token.
 CONCURRENCY = 4
+# GitHub works out whether a pull request conflicts when it is first asked, and
+# answers null until then: every pull request, each time the base branch moves.
+MERGEABLE_READS = 5
+MERGEABLE_WAIT_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -28,7 +33,7 @@ class PullRequest:
     body: str
     head_sha: str
     url: str
-    # None while GitHub computes it.
+    # None when GitHub had not worked it out after MERGEABLE_READS reads.
     mergeable: bool | None
     files: tuple[str, ...]
     checks: tuple[Check, ...]
@@ -73,7 +78,12 @@ class DependabotIntegration(GitHubIntegration):
 
     async def pull_request(self, repo_name: str, number: int) -> PullRequest:
         root = f"/repos/{repo_name}"
-        pull = await self._make_request("GET", f"{root}/pulls/{number}")
+        for read in range(MERGEABLE_READS):
+            if read:
+                await asyncio.sleep(MERGEABLE_WAIT_SECONDS)
+            pull = await self._make_request("GET", f"{root}/pulls/{number}")
+            if pull.get("mergeable") is not None:
+                break
         sha = pull["head"]["sha"]
         files = await self._pages(f"{root}/pulls/{number}/files")
         runs = await self._pages(
@@ -90,9 +100,16 @@ class DependabotIntegration(GitHubIntegration):
             checks=tuple(Check(run["name"], run.get("conclusion")) for run in runs),
         )
 
-    async def comment_bodies(self, repo_name: str, number: int) -> list[str]:
+    async def comments_with(
+        self, repo_name: str, number: int, text: str
+    ) -> list[datetime]:
+        """When each comment that holds ``text`` was written."""
         comments = await self._pages(f"/repos/{repo_name}/issues/{number}/comments")
-        return [comment.get("body") or "" for comment in comments]
+        return [
+            datetime.fromisoformat(comment["created_at"])
+            for comment in comments
+            if text in (comment.get("body") or "")
+        ]
 
     async def close(self, repo_name: str, number: int) -> None:
         await self._make_request(

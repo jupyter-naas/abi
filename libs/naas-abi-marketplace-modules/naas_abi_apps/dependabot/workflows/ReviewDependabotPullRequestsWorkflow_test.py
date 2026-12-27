@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+import pytest
 from naas_abi_apps.common.testing import MemoryStorage
+from naas_abi_apps.dependabot.integrations import DependabotIntegration as client
 from naas_abi_apps.dependabot.integrations.DependabotIntegration import (
     DependabotIntegration,
 )
@@ -29,6 +32,9 @@ class FakeGitHub:
     def __init__(self) -> None:
         self.pulls: dict[int, dict[str, Any]] = {}
         self.comments: dict[int, list[str]] = {}
+        self.comment_age = timedelta()
+        # Reads of a pull request answered before its mergeability is known.
+        self.unknown_reads = 0
         self.writes: list[tuple[str, str]] = []
 
     def add(
@@ -77,7 +83,14 @@ class FakeGitHub:
             return httpx.Response(200, json={"total_count": 1, "check_runs": [run]})
         if parts[-1] == "comments":
             bodies = self.comments[int(parts[1])]
-            return httpx.Response(200, json=[{"body": body} for body in bodies])
+            written = (datetime.now(UTC) - self.comment_age).isoformat()
+            return httpx.Response(
+                200, json=[{"body": body, "created_at": written} for body in bodies]
+            )
+        if self.unknown_reads:
+            self.unknown_reads -= 1
+            pull = {**self.pulls[int(parts[1])], "mergeable": None}
+            return httpx.Response(200, json=pull)
         return httpx.Response(200, json=self.pulls[int(parts[1])])
 
 
@@ -185,6 +198,43 @@ def test_running_checks_are_not_commented() -> None:
 
     assert run(workflow(github, "comment")) == {1: ("WAIT", None)}
     assert github.writes == []
+
+
+@pytest.mark.parametrize(
+    ("unknown_reads", "verdict"),
+    [(client.MERGEABLE_READS - 1, "MERGE"), (client.MERGEABLE_READS, "WAIT")],
+)
+def test_the_mergeability_github_has_not_worked_out_is_read_again(
+    monkeypatch, unknown_reads: int, verdict: str
+) -> None:
+    monkeypatch.setattr(client, "MERGEABLE_WAIT_SECONDS", 0)
+    github = FakeGitHub()
+    github.add(1, "bump a from 1.0.0 to 1.0.1")
+    github.unknown_reads = unknown_reads
+
+    assert run(workflow(github)) == {1: (verdict, None)}
+
+
+def test_a_rebase_dependabot_failed_is_asked_again_the_next_day() -> None:
+    github = FakeGitHub()
+    github.add(1, "bump a from 1.0.0 to 1.0.1", mergeable=False)
+    flow = workflow(github, "rebase")
+
+    assert run(flow) == {1: ("REBASE", "rebase")}
+    assert run(flow) == {1: ("REBASE", None)}
+    github.comment_age = timedelta(days=1)
+    actions = [run(flow)[1][1] for _ in range(4)]
+
+    assert actions == ["rebase", "rebase", None, None]
+
+
+def test_a_comment_is_not_written_again_the_next_day() -> None:
+    github = three_pulls()
+    flow = workflow(github, "comment")
+    run(flow)
+    github.comment_age = timedelta(days=1)
+
+    assert {action for _, action in run(flow).values()} == {None}
 
 
 def test_a_new_commit_is_reviewed_again() -> None:

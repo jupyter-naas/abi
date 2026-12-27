@@ -27,6 +27,10 @@ from naas_abi_sdk.workflow import Workflow, WorkflowConfiguration, WorkflowParam
 from pydantic import Field
 
 REBASE_COMMAND = "@dependabot rebase"
+# Dependabot may fail a rebase and leave the commit as it was: ask again on the
+# next daily run, not on a retry of this one, and not for ever.
+REBASE_REQUESTS = 3
+REBASE_AGAIN_AFTER = timedelta(hours=20)
 
 
 @dataclass
@@ -124,7 +128,8 @@ class ReviewDependabotPullRequestsWorkflow(
         self, integration: DependabotIntegration, repository: str, done: Review
     ) -> str | None:
         """The one thing the configuration allows for this verdict, once per
-        commit: a retried or repeated run finds its marker and writes nothing."""
+        commit: a retried or repeated run finds its marker and writes nothing.
+        Only a rebase is asked again (``REBASE_REQUESTS``)."""
         if done.verdict == WAIT:
             return None
         allowed = self.configuration.actions
@@ -134,10 +139,10 @@ class ReviewDependabotPullRequestsWorkflow(
         if action not in allowed:
             return None
         marker = f"<!-- abi-dependabot {done.head_sha} {done.verdict} -->"
-        said = any(
-            marker in body
-            for body in await integration.comment_bodies(repository, done.number)
-        )
+        times = await integration.comments_with(repository, done.number, marker)
+        said = bool(times)
+        if times and action == "rebase" and len(times) < REBASE_REQUESTS:
+            said = datetime.now(UTC) - max(times) < REBASE_AGAIN_AFTER
         if not said:
             text = REBASE_COMMAND if action == "rebase" else comment(done)
             await integration.create_issue_comment(

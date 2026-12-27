@@ -23,7 +23,8 @@ merge on a green CI alone. Three parts, on one set of rules:
 | `HOLD` | a `hold` note: the code must be migrated with the bump | `comment` |
 | `CLOSE` | a `close` note on the only package bumped | `close`: says why, then closes |
 
-It writes once per commit and verdict, and never merges.
+It writes once per commit and verdict, and never merges. Only a rebase is asked again,
+when the conflict is still there on a later day: three times at most.
 
 ## What reviews learn
 
