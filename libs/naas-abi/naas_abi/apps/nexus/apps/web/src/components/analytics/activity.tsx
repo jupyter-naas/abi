@@ -15,7 +15,7 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { msg, useText, type Text } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { SearchableFilter } from './filters';
-import { formatDateTime } from './format';
+import { formatDateTime, workspaceLabel } from './format';
 import { ALL } from './scope';
 import type {
   ActivityCategory,
@@ -217,7 +217,7 @@ export function ActivityFeedList({
           showPeople ? event.user_email : null,
           // Navigation is the app's own: its service says nothing more.
           event.category === 'interaction' ? null : text(serviceLabel(event.service)),
-          event.workspace_name,
+          event.workspace_name ? workspaceLabel(event) : null,
         ].filter(Boolean);
         return (
           <li key={event.id} className="flex items-start gap-3 px-5 py-3 text-sm">

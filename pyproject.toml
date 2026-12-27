@@ -105,7 +105,14 @@ terminal-agent = [
     "langchain-openai>=0.3.3,<0.4",
     "rich>=13.9.4,<14",
 ]
+# Apart from dev so that a lint installs ruff alone. Its version is uv.lock's,
+# for `make check`, CI and the virtual environment alike.
+lint = ["ruff>=0.13.0"]
+# Apart from lint, which the marketplace modules workflow installs for ruff only.
+security = ["bandit>=1.9.4"]
 dev = [
+    { include-group = "lint" },
+    { include-group = "security" },
     # The tests of naas-abi-core's legacy Dagster code. Not a dependency: the
     # images, installed with --no-dev, run no Dagster.
     "naas-abi-core[dagster]",
@@ -114,7 +121,6 @@ dev = [
     "pyrefly>=0.16.1",
     "pytest-xdist>=3.7.0",
     "pytest-asyncio>=1.1.0",
-    "ruff>=0.13.0",
     "pytest-cov>=7.0.0",
     "coverage>=7.10.7",
     "coverage-badge>=1.1.2",

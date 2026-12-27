@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
 from naas_abi_sdk.agents._messages import logger, validate_name
+from naas_abi_sdk.agents._model_errors import describe_model_error
 from naas_abi_sdk.agents.agent import ABIAgentState, Agent
 from naas_abi_sdk.agents.intent_mapper import IntentMapper
 from naas_abi_sdk.agents.intents import DEFAULT_INTENTS, Intent, IntentScope, IntentType
@@ -184,7 +185,7 @@ class IntentAgent(Agent):
             logger.warning(
                 "Intent mapping unavailable for '%s', falling back to model routing: %s",
                 self.name,
-                exc,
+                describe_model_error(exc),
             )
             intents = []
 

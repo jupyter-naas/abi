@@ -1,8 +1,9 @@
 """Figures over many records, computed where the records are stored.
 
-A store reads a few fields of each matching record (``paths_of``) and folds them
-(``fold``): counts, the newest date and a quantile, per group. Only the figures
-leave it. The fold is the same whatever the store, so the figures are too.
+Counts, the newest date and a quantile, per group: only the figures leave the
+store. ``fold`` says what they are, over a few fields of each record
+(``paths_of``). A store that groups its rows itself answers the same ones: the
+Document Service's contract tests compare the two.
 
 Used by the Document Service and the activity log (``aggregate``); on the wire,
 ``engine/nats_aggregation``.
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import islice
@@ -69,7 +70,7 @@ class Aggregation:
 
 
 def paths_of(groupings: Sequence[Grouping]) -> tuple[Path, ...]:
-    """The fields ``fold`` needs of each record, in the order it takes them."""
+    """The fields the figures need of each record, in the order ``fold`` takes them."""
     paths: dict[Path, None] = {}
     for grouping in groupings:
         for path in (
@@ -133,13 +134,14 @@ def _cell(value: Any) -> Any:
     return value if isinstance(value, (str, int, float, datetime)) else None
 
 
-def _shared(key: Key, cell: Any) -> Scalar:
+def shared_value(key: Key, cell: Any) -> Scalar:
+    """What a group shares, from the cell it was grouped by."""
     if key.since is not None and cell is not None:
         return key.since + cell * timedelta(seconds=key.step_seconds or 1)
     return cell[0] if type(cell) is tuple else cell
 
 
-def _nearest_rank(numbers: list[int | float], quantile: float) -> int | float | None:
+def nearest_rank(numbers: list[int | float], quantile: float) -> int | float | None:
     if not numbers:
         return None
     numbers.sort()
@@ -150,11 +152,9 @@ def fold(
     rows: Iterable[Sequence[Any]],
     groupings: Sequence[Grouping],
     limit: int | None,
-    decode: Callable[[Any], Any] | None = None,
 ) -> Aggregation:
     """The figures of ``rows``, each one record's values at ``paths_of(groupings)``;
     of the first ``limit`` of them, ``truncated`` when there is one more.
-    ``decode`` reads a value as its store holds it (a string is held as it is).
 
     Rows are taken ``BATCH`` at a time and summed column by column: a value two
     groupings share is read once."""
@@ -178,11 +178,6 @@ def fold(
         columns: dict[Path, Sequence[Any]] = dict(
             zip(paths, zip(*batch, strict=True), strict=True)
         )
-        if decode is not None:
-            columns = {
-                path: [v if type(v) is str else decode(v) for v in column]
-                for path, column in columns.items()
-            }
         cells = {key: _cells(key, columns[key.path]) for key in keys}
         for i, grouping in enumerate(groupings):
             shared: list[Any] = (
@@ -210,12 +205,12 @@ def fold(
             tuple(
                 Group(
                     tuple(
-                        _shared(key, cell)
+                        shared_value(key, cell)
                         for key, cell in zip(grouping.by, group, strict=True)
                     ),
                     count,
                     newest[i].get(group),
-                    _nearest_rank(numbers[i].get(group, []), grouping.quantile),
+                    nearest_rank(numbers[i].get(group, []), grouping.quantile),
                 )
                 for group, count in counts[i].items()
             )

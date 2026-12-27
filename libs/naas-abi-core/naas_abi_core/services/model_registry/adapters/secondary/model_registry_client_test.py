@@ -30,6 +30,22 @@ def test_local_bootstrap_and_remote_error_translation(monkeypatch):
     client.remote.get_chat_model.assert_awaited_once_with("id", None)
 
 
+def test_a_provider_refusal_keeps_its_code(monkeypatch):
+    client = ModelRegistryNATSClient(
+        Mock(), "nats://unused:4222", TEST_TOKENS.source("engine")
+    )
+    monkeypatch.setattr(
+        "naas_abi_core.engine.nats_runtime.run_coro",
+        lambda coroutine, timeout: asyncio.run(coroutine),
+    )
+    client.remote.get_chat_model = AsyncMock(
+        side_effect=RPCError("MODEL_CREDITS_EXHAUSTED", "masked")
+    )
+    with pytest.raises(RPCError) as failure:
+        client.get_chat_model("id")
+    assert failure.value.code == "MODEL_CREDITS_EXHAUSTED"
+
+
 def test_a_remote_embedding_model_keeps_its_query_template():
     from types import SimpleNamespace
 

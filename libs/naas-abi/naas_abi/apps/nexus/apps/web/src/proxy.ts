@@ -79,7 +79,7 @@ function needsWebPass(pathname: string): boolean {
   return (
     pathname === '/api/image-data' ||
     pathname === '/api/link-preview' ||
-    (pathname.startsWith('/api/maps/') && !pathname.startsWith('/api/maps/custom/'))
+    pathname.startsWith('/api/maps/')
   );
 }
 
@@ -163,17 +163,6 @@ function route(request: NextRequest, forwarded: { headers: Headers }) {
   if (needsWebPass(pathname) && !request.cookies.has(WEB_PASS_COOKIE)) {
     return NextResponse.json(
       { error: 'Not authenticated' },
-      { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
-    );
-  }
-
-  // Custom Maps feeds are deployment-registered and may carry private data:
-  // return 401 JSON (not a login redirect) when unauthenticated. Route handlers
-  // still require a real session; this blocks anonymous curl.
-  const isProtectedMapsApi = pathname.startsWith('/api/maps/custom/');
-  if (isProtectedMapsApi && process.env.NODE_ENV !== 'development' && !hasAuthCookie) {
-    return NextResponse.json(
-      { error: 'Not authenticated', pins: [], count: 0 },
       { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }

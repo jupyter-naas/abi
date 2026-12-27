@@ -128,7 +128,8 @@ actor the caller may read and the client keeps the ones named.
 with the same filters and the same actors left out. A path starts with a field of
 `ActivityEvent` (`("attributes", "status_code")`): the service still knows no event
 type. The document adapter asks the Document Service's `aggregate`, so no event
-leaves the store; the port's default folds `query_across`. Over NATS it is one
+leaves the store (up to 10,000 named actors; past that, and in the port's default,
+`query_across` is folded). Over NATS it is one
 request (`AggregateRequest`). Nexus's Requests page sums its frames this way
 (#2312, ADR `docs/adr/20261226_store_aggregation.md`).
 

@@ -33,6 +33,24 @@
 
 <!-- version list -->
 
+## v0.17.1 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: Close the gaps found in review ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`1ef3a08`](https://github.com/jupyter-naas/abi/commit/1ef3a0824b88af12ff074530d46332388edd682f))
+
+- **core**: Say why a model provider refused a call
+  ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`a73bbfe`](https://github.com/jupyter-naas/abi/commit/a73bbfe510bc77c8d7b30559209fb218ffec2389))
+
+### Refactoring
+
+- **core**: One place for the model error sentences
+  ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`4d3c677`](https://github.com/jupyter-naas/abi/commit/4d3c67768afe9a8be8436d00f1865ad65fbdfa7c))
+
+
 ## v0.17.0 (2026-12-27)
 
 

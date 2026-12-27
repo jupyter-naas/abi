@@ -42,7 +42,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -245,6 +245,11 @@ def _glob(pattern: str) -> Tokens:
     )
 
 
+# A step a pattern writes out right after a ``/``, up to its first wildcard:
+# ``<service>:<type>/``, or ``<service>:`` of ``<service>:*``.
+_STEP_WRITTEN = re.compile(r"(?<=/)[^/*?]*:[^/*?]*/?")
+
+
 @dataclass(frozen=True)
 class Universe:
     """The names a pattern is compared within, as an automaton: a glob's tokens
@@ -318,6 +323,18 @@ class Universe:
             if allowed is None or previous in allowed:
                 steps.add(("l", index + 1, 0))
         return steps
+
+    def lacks(self, pattern: str) -> bool:
+        """Whether ``pattern`` writes out a step these names do not have, so matches
+        none of them, as a ``:`` is in their steps only: ``abi:*/nexus:feature/x``
+        among the graphs. Sufficient, not necessary, and no search."""
+        if not self.final:
+            return False
+        steps = (self.final, *self.containers)
+        return any(
+            not any(step.startswith(written) for step in steps)
+            for written in _STEP_WRITTEN.findall(pattern)
+        )
 
     def accepts(self, states: frozenset[object]) -> bool:
         if not self.final:
@@ -453,10 +470,13 @@ def _search(
     within: Universe,
     goal: Literal["uncovered", "overlap"],
     bounds: Bounds = (),
+    start_at: tuple[frozenset[object], tuple[frozenset[int], ...]] | None = None,
 ) -> bool:
     """Whether some name of ``within`` that one pattern of each level of
     ``bounds`` matches too matches ``grant`` and none of ``others``
-    (``uncovered``), or ``grant`` and one of ``others`` (``overlap``)."""
+    (``uncovered``), or ``grant`` and one of ``others`` (``overlap``).
+    ``start_at``: the states of ``within`` and of each of ``others`` to start from, for
+    the rest of a name (``_search_after_prefix``)."""
     g, u = _glob(grant), within
     hs = [_glob(other) for other in others]
     bs = [[_glob(pattern) for pattern in level] for level in bounds]
@@ -467,10 +487,14 @@ def _search(
         tuple[frozenset[int], ...],
         tuple[tuple[frozenset[int], ...], ...],
     ]
-    start: State = (
-        _close(g, (0,)),
+    within_at, others_at = start_at or (
         u.start(),
         tuple(_close(h, (0,)) for h in hs),
+    )
+    start: State = (
+        _close(g, (0,)),
+        within_at,
+        others_at,
         tuple(tuple(_close(b, (0,)) for b in level) for level in bs),
     )
     seen = {start}
@@ -488,7 +512,11 @@ def _search(
             held = any(_accepts(h, s) for h, s in zip(hs, hstates))
             if (goal == "uncovered" and not held) or (goal == "overlap" and held):
                 return True
-        for char in alphabet:
+        # Where ``grant`` has literals only, no other character opens a state: a grant
+        # that is one name is read once, not once per character of the alphabet.
+        ahead = [g[index] for index in gs if index < len(g)]
+        literal = all(kind == _LIT for kind, _ in ahead)
+        for char in sorted({c for _, c in ahead}) if literal else alphabet:
             nxt: State = (
                 _step(g, gs, char),
                 u.step(us, char),
@@ -516,8 +544,8 @@ def _search(
 
 def _breadth(pattern: str) -> tuple[int, int]:
     """Sorts the broadest patterns first: fewer literal characters, then shorter."""
-    tokens = _glob(pattern)
-    return (sum(1 for kind, _ in tokens if kind == _LIT), len(tokens))
+    wildcards = pattern.count("*") + pattern.count("?")
+    return (len(pattern) - wildcards, len(pattern))
 
 
 @lru_cache(maxsize=16384)
@@ -558,6 +586,73 @@ def _embeds(grant: str, held: str) -> bool:
     return within[0]
 
 
+@lru_cache(maxsize=16384)
+def _read(states: frozenset[object], text: str, within: Universe) -> frozenset[object]:
+    """The states of ``within`` after ``text``, from ``states``."""
+    for char in text:
+        states = within.step(states, char)
+    return states
+
+
+@lru_cache(maxsize=16384)
+def _left_after(pattern: str, text: str) -> tuple[str, frozenset[int]] | None:
+    """What ``pattern`` has left to match after ``text``, and its states there; None when
+    it matches no name that starts so."""
+    own = _prefix(pattern)
+    if own.startswith(text):
+        rest = pattern[len(text) :]
+        return rest, _close(_glob(rest), (0,))
+    if not text.startswith(own):
+        return None
+    pattern = pattern[len(own) :]
+    tokens = _glob(pattern)
+    states = _close(tokens, (0,))
+    for char in text[len(own) :]:
+        states = _step(tokens, states, char)
+    if not states:
+        return None
+    first = min(states)
+    return pattern[first:], frozenset(state - first for state in states)
+
+
+_search_rest = lru_cache(maxsize=16384)(_search)
+
+
+def _search_after_prefix(
+    grant: str,
+    others: tuple[str, ...],
+    within: Universe,
+    goal: Literal["uncovered", "overlap"],
+) -> bool:
+    """``_search`` with no bounds, from the end of the literal prefix of ``grant``: every
+    name it matches starts with it, so it is read, not searched. What is left to search
+    is the same in every container of a type, and searched once for all of them: an
+    admin of many holds the same patterns in each (#2335)."""
+    if within.lacks(grant):
+        return False
+    prefix = _prefix(grant)
+    states = within.start()
+    for segment in re.findall("[^/]*/|[^/]+", prefix):
+        states = _read(states, segment, within)
+    left = sorted(
+        {
+            rest
+            for o in others
+            if not within.lacks(o) and (rest := _left_after(o, prefix)) is not None
+        },
+        key=lambda rest: (rest[0], sorted(rest[1])),
+    )
+    if not states or (goal == "overlap" and not left):
+        return False
+    return _search_rest(
+        grant[len(prefix) :],
+        tuple(rest for rest, _states in left),
+        within,
+        goal,
+        start_at=(states, tuple(at for _rest, at in left)),
+    )
+
+
 def _bounds_for(grant: str, bounds: Bounds) -> Bounds | None:
     """``bounds`` with the patterns no name of ``grant`` can match left out;
     None when a level is left with none: ``grant`` reaches nothing within them."""
@@ -574,13 +669,15 @@ def _covered(
 ) -> bool:
     if grant in held or "*" in held:
         return True
-    held = tuple(h for h in held if _compatible(grant, h))
+    held = tuple(_compatible_in(grant, _by_prefix(held)))
     if any(_embeds(grant, h) for h in held):
         return True
     narrowed = _bounds_for(grant, bounds)
     if narrowed is None:
         return True
     try:
+        if not narrowed:
+            return not _search_after_prefix(grant, held, within, "uncovered")
         return not _search(grant, held, within, "uncovered", narrowed)
     except Unproven:
         return False
@@ -597,6 +694,8 @@ def _overlaps(
     if narrowed is None:
         return False
     try:
+        if not narrowed:
+            return _search_after_prefix(grant, others, within, "overlap")
         return _search(grant, others, within, "overlap", narrowed)
     except Unproven:
         return True
@@ -819,6 +918,8 @@ class Side:
 
 
 TOO_COSTLY = "proving you hold it takes too long: name fewer, or simpler, resources"
+# The resources and the excluded of a ``GrantableAction``.
+Listed = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -906,10 +1007,6 @@ class Holdings:
         catalog = self.catalogs.get(service)
         spec = catalog.action(name) if catalog is not None else None
         return [(service, t) for t in spec.resource_types] if spec is not None else []
-
-    def _on_containers(self, action: str) -> bool:
-        """Whether ``action`` is on a container type (unknown: no)."""
-        return any(self.catalogs.is_container(s, t) for s, t in self._types(action))
 
     def _on_platform_own(self, action: str) -> bool:
         """Whether ``action`` may name the platform's own policies, groups or
@@ -1124,6 +1221,9 @@ class Holdings:
         is left out, alone."""
         scope = container_of_scope(validate_scope(scope))
         found: list[GrantableCatalog] = []
+        # Most actions of a service are held on the same patterns, for the same types:
+        # each distinct question is answered once (one past its budget, never kept).
+        answers: dict[object, Listed | None] = {}
         for catalog in self.catalogs.all():
             actions: list[GrantableAction] = []
             for spec in catalog.actions:
@@ -1132,7 +1232,7 @@ class Holdings:
                 with budget(own=True):
                     try:
                         held = self._held_at(
-                            catalog.qualified(spec.name), scope, parents
+                            catalog.qualified(spec.name), scope, parents, answers
                         )
                     except Exhausted:
                         continue
@@ -1146,20 +1246,61 @@ class Holdings:
         self,
         action: str,
         scope: str,
-        parents: Sequence[Sequence[Statement]] = (),
+        parents: Sequence[Sequence[Statement]],
+        answers: dict[object, Listed | None],
     ) -> GrantableAction | None:
+        """``action`` as ``grantable`` lists it. ``answers``: what ``_patterns_at`` said
+        for the actions before it, by all it reads."""
         if not self.sides:
             return None
-        typed = self._typed_universes(action)
-        universes = [u for u, _container in typed]
-        denies = [
+        typed = tuple(self._typed_universes(action))
+        denies = tuple(
             d for i in range(len(self.sides)) for d, _policy in self._denied(i, action)
-        ]
-        on_containers = self._on_containers(action)
-        # What is held below a container on ``${scope}`` alone counts for the
-        # containers under it, so it is offered only for an action on
-        # container types alone.
-        containers_only = bool(typed) and all(c for _u, c in typed)
+        )
+        # For a typed, non-container action the subtree from "*" always passes
+        # keeps under a sole, unrestricted Allow with no applicable Deny. It
+        # embeds every narrower candidate. The scope itself is still checked.
+        if (
+            self._unrestricted_allow
+            and not denies
+            and all(u.final and not c for u, c in typed)
+        ):
+            own: tuple[str, ...] = ("*",)
+        else:
+            # What is held below a container on ``${scope}`` alone counts for the
+            # containers under it, so it is offered only for an action on
+            # container types alone.
+            own = self._allowed(
+                0, action, on_containers=bool(typed) and all(c for _u, c in typed)
+            )
+        if not own:
+            return None
+        others = tuple(
+            tuple(self._allowed(i, action, on_containers=c) for _u, c in typed)
+            for i in range(1, len(self.sides))
+        )
+        bounds = _chain_bounds(parents, action, scope)
+        question = (typed, own, others, denies, bounds)
+        if question not in answers:
+            answers[question] = self._patterns_at(scope, *question)
+        answer = answers[question]
+        return GrantableAction(action, *answer) if answer is not None else None
+
+    def _patterns_at(
+        self,
+        scope: str,
+        typed: tuple[tuple[Universe, bool], ...],
+        own: tuple[str, ...],
+        others: tuple[tuple[tuple[str, ...], ...], ...],
+        denies: tuple[str, ...],
+        bounds: Bounds | None,
+    ) -> Listed | None:
+        """The patterns an action on the types ``typed`` is held on at ``scope`` and
+        those excluded, as written there; None when it is held on none. ``own``: what
+        the first side holds it on; ``others``: each other side, per type; ``bounds``: a
+        sub-policy's chain (``()``: no chain, None: it allows the action nowhere)."""
+        universes = [u for u, _container in typed]
+        on_containers = any(c for _u, c in typed)
 
         def keeps(restricted: str) -> bool:
             if (restricted == scope or on_containers) and not any(
@@ -1170,54 +1311,34 @@ class Holdings:
                 # that does not sit in this one (its ``parents``).
                 return False
             if not all(
-                covered(restricted, self._allowed(i, action, on_containers=c), u)
-                for i in range(1, len(self.sides))
-                for u, c in typed
+                covered(restricted, held, u)
+                for side in others
+                for u, held in zip(universes, side)
             ):
                 return False
             return not (
                 denies and all(covered(restricted, denies, u) for u in universes)
             )
 
-        # For a typed, non-container action the subtree from "*" always passes
-        # keeps under a sole, unrestricted Allow with no applicable Deny. It
-        # embeds every narrower candidate. The scope itself is still checked.
-        if (
-            self._unrestricted_allow
-            and not denies
-            and not on_containers
-            and all(u.final for u in universes)
-        ):
-            patterns: tuple[str, ...] = ("*",)
-        else:
-            patterns = self._allowed(0, action, on_containers=containers_only)
         candidates = list(
-            dict.fromkeys(r for pattern in patterns for r in _restrict(pattern, scope))
+            dict.fromkeys(r for pattern in own for r in _restrict(pattern, scope))
         )
-        # The broadest first: what a pattern already kept embeds adds nothing and
-        # costs no search (an admin of many containers who also holds ``*``, #1995).
-        proven: list[str] = []
-        for restricted in sorted(candidates, key=_breadth):
-            if not any(_embeds(restricted, k) for k in proven) and keeps(restricted):
-                proven.append(restricted)
-        kept = [r for r in candidates if r in proven]
+        kept = _outermost(candidates, keeps)
         excluded: set[str] = set()
-        if parents:
+        if bounds != ():
             # What the chain brings back (a narrower pattern of a parent) is
             # checked as the caller's own are: a Deny that covers it drops it.
-            kept = [
-                r for r in _within_parents(kept, parents, action, scope) if keeps(r)
-            ]
+            kept = [r for r in _within_parents(kept, bounds, scope) if keeps(r)]
+        by_prefix = _by_prefix(denies)
         for restricted in kept:
             excluded.update(
                 d
-                for d in denies
+                for d in _compatible_in(restricted, by_prefix)
                 if any(overlaps(restricted, (d,), u) for u in universes)
             )
         if not kept:
             return None
-        return GrantableAction(
-            action,
+        return (
             tuple(_written_at(k, scope) for k in kept),
             tuple(
                 sorted(
@@ -1232,6 +1353,33 @@ class Holdings:
                 )
             ),
         )
+
+
+def _outermost(candidates: Sequence[str], keeps: Callable[[str], bool]) -> list[str]:
+    """The ``candidates`` ``keeps`` lets through, less those a kept one embeds. The
+    broadest first: what a pattern already kept embeds adds nothing and costs no search
+    (an admin of many containers who also holds ``*``, #1995). A pattern is compared
+    only with the kept ones that name more than one name and whose literal prefix opens
+    its own: no other embeds it (``_embeds``), and an admin of many containers holds
+    thousands (#2330)."""
+    kept: set[str] = set()
+    by_prefix: dict[str, list[str]] = {}
+    lengths: set[int] = set()
+    for candidate in sorted(candidates, key=_breadth):
+        own = _prefix(candidate)
+        if any(
+            _embeds(candidate, k)
+            for length in lengths
+            if length <= len(own)
+            for k in by_prefix.get(own[:length], ())
+        ):
+            continue
+        if keeps(candidate):
+            kept.add(candidate)
+            if own != candidate:
+                by_prefix.setdefault(own, []).append(candidate)
+                lengths.add(len(own))
+    return [c for c in candidates if c in kept]
 
 
 def _chain_bounds(
@@ -1312,17 +1460,13 @@ def _given(
 
 
 def _within_parents(
-    kept: Sequence[str],
-    parents: Sequence[Sequence[Statement]],
-    action: str,
-    scope: str,
+    kept: Sequence[str], bounds: Bounds | None, scope: str
 ) -> list[str]:
-    """``kept`` (held forms under ``scope``) within a sub-policy's chain: per
-    policy of it, the patterns of either side the other embeds (``_meet``), the
-    chain's restricted to ``scope`` first. It may say less than the chain lets
-    through, never more; a pattern naming a variable is left out, as no
-    container fills it."""
-    bounds = _chain_bounds(parents, action, scope)
+    """``kept`` (held forms under ``scope``) within a sub-policy's chain
+    (``_chain_bounds``): per policy of it, the patterns of either side the other
+    embeds (``_meet``), the chain's restricted to ``scope`` first. It may say less
+    than the chain lets through, never more; a pattern naming a variable is left
+    out, as no container fills it."""
     if bounds is None:
         return []
     found = list(kept)

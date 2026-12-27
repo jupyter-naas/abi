@@ -7,6 +7,7 @@ on:
       - 'libs/naas-abi-idp/**'
       - 'libs/naas-abi-core/**'
       - 'examples/standalone_module/**'
+      - 'tests/agent_parity/**'
       - '.github/workflows/standalone_sdk.yml'
   workflow_dispatch:
 jobs:
@@ -77,7 +78,11 @@ jobs:
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineNATSDependencies_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineServiceLoader_test.py \
             libs/naas-abi-core/naas_abi_core/services/discovery/adapters \
-            libs/naas-abi-core/naas_abi_core/services/model_registry/adapters \
+            libs/naas-abi-core/naas_abi_core/services/model_registry \
+            libs/naas-abi-core/naas_abi_core/services/agent/Agent_friendly_error_test.py \
+            libs/naas-abi-core/naas_abi_core/services/agent/Agent_log_redaction_test.py \
+            libs/naas-abi-core/naas_abi_core/services/agent/CoordinatorAgent_test.py \
+            tests/agent_parity \
             libs/naas-abi-core/naas_abi_core/services/cache/adapters/primary/cache__primary_adapter__NATS_test.py \
             libs/naas-abi-core/naas_abi_core/services/vector_store/adapters/primary/vector_store__primary_adapter__NATS_test.py
       - name: Real broker transfers, agents, models and discovery

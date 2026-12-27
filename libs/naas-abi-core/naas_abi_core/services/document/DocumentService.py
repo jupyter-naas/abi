@@ -6,6 +6,7 @@ from typing import Any
 
 from naas_abi_core import logger
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     BatchOperation,
     CollectionNotFound,
     CollectionSpec,
@@ -443,7 +444,7 @@ class DocumentService(ServiceBase):
         """Counts, newest dates and quantiles of the matching documents, per
         group, computed in the store (``IDocumentAdapter.aggregate``): only the
         figures are returned. It reads values, so it is authorized as ``Find``."""
-        where = validate_query(where, order_by)
+        where = validate_query(where, order_by, max_in_values=MAX_AGGREGATE_IN_VALUES)
         groupings = validate_groupings(groupings)
         validate_limit(limit)
         self.__collection("Find", validate_name(collection))

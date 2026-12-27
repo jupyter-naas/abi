@@ -206,7 +206,7 @@ def test_numeric_reply_without_a_matching_agent_falls_back_to_the_model(
     ]
 
 
-def test_embedding_failure_degrades_to_the_model(runner):
+def test_embedding_failure_degrades_to_the_model(runner, logged):
     model = ScriptedChatModel(script=[AIMessage("still here")])
     intents = [runner.Intent("open the pod bay doors", runner.IntentType.RAW, "no")]
     agent = runner.make_intent(
@@ -220,6 +220,8 @@ def test_embedding_failure_degrades_to_the_model(runner):
         {"event": "message", "data": "still here"},
         DONE,
     ]
+    assert "Intent mapping unavailable" in logged.text
+    assert "embedding provider unreachable" not in logged.text
 
 
 def test_default_intents_answer_greetings(runner):

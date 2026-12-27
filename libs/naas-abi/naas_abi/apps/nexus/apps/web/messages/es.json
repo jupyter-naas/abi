@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth no está disponible",
-        "layerLookupFailed": "Error al buscar la capa",
-        "feedFailed": "Error en la fuente {title}",
         "firmsFailed": "Error en el servicio de origen de FIRMS",
         "flightsFailed": "No se pudieron obtener los vuelos",
         "gdacsFailed": "No se pudieron obtener los datos de GDACS",

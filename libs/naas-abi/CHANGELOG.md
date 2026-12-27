@@ -160,6 +160,90 @@
 
 <!-- version list -->
 
+## v8.38.1 (2026-12-27)
+
+### Bug Fixes
+
+- **agents**: Sheets and Documents tools save on the revision they read
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`94c2f4d`](https://github.com/jupyter-naas/abi/commit/94c2f4d0144fac180d34fe2b0078016e9a99467e))
+
+- **nexus**: Refuse a stale save of a workbook or a document
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`b0f5b01`](https://github.com/jupyter-naas/abi/commit/b0f5b0162879cdc36e0ccfe80d71dc9ae32ac635))
+
+- **nexus-web**: Keep the draft when a workbook or document changed elsewhere
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`9654baf`](https://github.com/jupyter-naas/abi/commit/9654bafa56e7d87d7e1e85b8d98cf6d117e9c9fc))
+
+### Documentation
+
+- **nexus**: Record how conflicting office saves are refused
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`1a3fa83`](https://github.com/jupyter-naas/abi/commit/1a3fa83be5b831393f9ef98894ead3848e654fd4))
+
+### Refactoring
+
+- **nexus**: One place decides an office save conflict
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`e454b15`](https://github.com/jupyter-naas/abi/commit/e454b1579a758cef9bb6a77f8d4ad4516c527fec))
+
+
+## v8.38.0 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: A map feed that hangs fails alone
+  ([#2337](https://github.com/jupyter-naas/abi/pull/2337),
+  [`c1db938`](https://github.com/jupyter-naas/abi/commit/c1db9387781de53f676f9a40242477a26199ab93))
+
+- **nexus**: Map layers fed by an API path load with the session
+  ([#2337](https://github.com/jupyter-naas/abi/pull/2337),
+  [`0dc490c`](https://github.com/jupyter-naas/abi/commit/0dc490cd9fbda8ff8f34a103a0a446dd2d68f7cb))
+
+- **nexus**: No path goes through a class of the graph
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`02e20ef`](https://github.com/jupyter-naas/abi/commit/02e20ef855f7d53f1e8ddfb098812d1ed176b1a3))
+
+- **nexus**: Short label where several relations join two instances
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`a076abd`](https://github.com/jupyter-naas/abi/commit/a076abd49dc94352806d3a558a4b83bbaf00990f))
+
+### Features
+
+- **nexus**: Bounded search of the paths between two instances of a graph
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`7813d9b`](https://github.com/jupyter-naas/abi/commit/7813d9b40b934d6a9392b5cf0e8bc96bfcfeafac))
+
+- **nexus**: Paths tab, how two instances of a graph are connected
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`55f5dc4`](https://github.com/jupyter-naas/abi/commit/55f5dc457833354ef486361975843a5bebc6184d))
+
+### Refactoring
+
+- **nexus**: Share the Explorer read and the instance panel head, describe paths and hubs in one
+  query ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`0bb3773`](https://github.com/jupyter-naas/abi/commit/0bb377307b9c98994ba14bdc1c92bdb06b9080b3))
+
+
+## v8.37.1 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: Dictation and read aloud send the session
+  ([#2334](https://github.com/jupyter-naas/abi/pull/2334),
+  [`7bac395`](https://github.com/jupyter-naas/abi/commit/7bac395bdfcc8a394581f47a260c0528cfa1f427))
+
+
+## v8.37.0 (2026-12-27)
+
+### Features
+
+- **nexus**: The platform's Events tab names each workspace's organization
+  ([#2215](https://github.com/jupyter-naas/abi/pull/2215),
+  [`014e5dc`](https://github.com/jupyter-naas/abi/commit/014e5dca9f5c1a27321d5a466054e56651243aa8))
+
+
 ## v8.36.2 (2026-12-27)
 
 ### Build System

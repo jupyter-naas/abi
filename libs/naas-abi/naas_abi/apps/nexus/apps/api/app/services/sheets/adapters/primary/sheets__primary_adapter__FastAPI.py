@@ -47,6 +47,17 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
     ensure_shared_repo,
     user_git_token,
 )
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.primary.conflicts import (
+    Revision,
+    conflict_http_error,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.content_saves import (  # noqa: E501
+    ContentFile,
+    read_content,
+    save_content,
+    update_meta,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import ProjectConflictError
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.iam.office_guards import (
@@ -364,6 +375,15 @@ def _paths_for(workspace_id: str, slug: str, *, legacy: bool = False) -> dict[st
     }
 
 
+def _content_file(repo_id: str, paths: dict[str, str]) -> ContentFile:
+    return ContentFile(
+        repo_id=repo_id,
+        branch=paths["branch"],
+        path=paths["workbook_path"],
+        meta_path=paths["project_path"],
+    )
+
+
 def _parse_meta(text: str | None) -> dict:
     if not text:
         return {}
@@ -435,36 +455,6 @@ def _resolve_project_paths(
     return None
 
 
-def _claim_workspace_in_meta(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    paths: dict[str, str],
-    workspace_id: str,
-    slug: str,
-    author_name: str,
-    author_email: str,
-) -> None:
-    """Persist workspace_id on legacy/unscoped project.json when missing."""
-    meta = _load_project_meta(sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-    if meta is None or _meta_workspace_id(meta) is not None:
-        return
-    meta = {
-        **meta,
-        "slug": meta.get("slug") or slug,
-        "workspace_id": workspace_id,
-    }
-    sc.upsert_file(
-        repo_id=repo_id,
-        path=paths["project_path"],
-        content=json.dumps(meta, indent=2) + "\n",
-        message=f"chore(sheets): claim {slug} for workspace",
-        branch=paths["branch"],
-        author_name=author_name,
-        author_email=author_email,
-    )
-
-
 _ASSETS_README = """# Workbook assets
 
 Images for this deck live here. ``workbook.html`` references them as relative
@@ -515,37 +505,18 @@ def _asset_write_content(name: str, payload: bytes) -> str | bytes:
     return payload
 
 
-def _seed_file_writes(
-    *,
-    paths: dict[str, str],
-    seed: str,
-    assets: list[tuple[str, bytes]],
-    meta: dict,
-    include_project: bool = True,
-    include_readme: bool = True,
+def _seed_asset_writes(
+    *, paths: dict[str, str], assets: list[tuple[str, bytes]]
 ) -> list[FileWrite]:
-    writes: list[FileWrite] = []
-    if include_project:
-        writes.append(
-            FileWrite(
-                path=paths["project_path"],
-                content=json.dumps(meta, indent=2) + "\n",
-            )
+    """A template's files beside its content and ``project.json``."""
+    writes = [
+        FileWrite(
+            path=f"{paths['assets_dir']}/{name}",
+            content=_asset_write_content(name, payload),
         )
-    writes.append(FileWrite(path=paths["workbook_path"], content=seed))
-    if assets:
-        for name, payload in assets:
-            writes.append(
-                FileWrite(
-                    path=f"{paths['assets_dir']}/{name}",
-                    content=_asset_write_content(name, payload),
-                )
-            )
-    else:
-        writes.append(FileWrite(path=paths["assets_gitkeep"], content=""))
-    if include_readme:
-        writes.append(FileWrite(path=paths["assets_readme"], content=_ASSETS_README))
-    return writes
+        for name, payload in assets
+    ] or [FileWrite(path=paths["assets_gitkeep"], content="")]
+    return [*writes, FileWrite(path=paths["assets_readme"], content=_ASSETS_README)]
 
 
 _SECTION_SLIDE_RE = re.compile(
@@ -1021,14 +992,17 @@ class WorkbookResponse(BaseModel):
     slug: str
     path: str
     html: str
+    # The revision read or saved: the ``base`` of the next save.
     commit_sha: str | None = None
-    # Live editing SoT when runtime is ready: "sidecar". Forgejo is fallback /
-    # Save versioning snapshot when sidecar is down: "forgejo".
+    # A save says "sidecar" when the runtime's copy was brought up to date too.
     source: str | None = None
 
 
 class WorkbookUpdateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The revision the editor read (``commit_sha``): a save from an older one is
+    # refused with 409, never merged.
+    base: Revision
     html: str = Field(..., min_length=1, max_length=2_000_000)
     message: str = Field(default="chore(workbook): update sheets workbook", max_length=200)
     template_id: str | None = Field(default=None, max_length=_TEMPLATE_ID_MAX_LEN)
@@ -1036,6 +1010,8 @@ class WorkbookUpdateRequest(BaseModel):
 
 class ApplyTemplateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The revision the caller acts on; without it, the workbook as it is now.
+    base: Revision | None = None
     template_id: str = Field(..., min_length=1, max_length=_TEMPLATE_ID_MAX_LEN)
 
 
@@ -1213,19 +1189,6 @@ def _sidecar_tool_call(
             return json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
         return {"error": f"sidecar {tool_name} failed: {exc}"}
-
-
-def _read_workbook_via_sidecar(
-    base: str | None, secret: str | None, *, workbook_path: str
-) -> str | None:
-    """Return deck HTML from the Coder sidecar, or None when unavailable."""
-    if not _probe_sidecar(base, secret):
-        return None
-    result = _sidecar_tool_call(base, secret, "read_file", {"path": workbook_path}, timeout_s=10.0)
-    if result.get("error") or result.get("binary"):
-        return None
-    content = result.get("content")
-    return content if isinstance(content, str) else None
 
 
 def _write_workbook_via_sidecar(
@@ -1536,18 +1499,16 @@ async def create_project(
                     raise BranchNameConflictError(f"Sheets project '{slug}' already exists")
             except RepoNotFoundError:
                 pass
-        commit = sc.upsert_files(
-            repo_id=repo_id,
-            files=_seed_file_writes(
-                paths=paths,
-                seed=seed,
-                assets=catalog_assets,
-                meta=meta,
-            ),
+        # Of two creates of this slug, one seeds; the other finds it taken.
+        commit = save_content(
+            sc,
+            _content_file(repo_id, paths),
+            seed,
+            base=None,
+            meta=lambda _current: meta,
+            extra=_seed_asset_writes(paths=paths, assets=catalog_assets),
             message=f"feat(sheets): create {slug} from {body.template_id}",
-            branch=branch,
-            author_name=author_name,
-            author_email=author_email,
+            author={"author_name": author_name, "author_email": author_email},
         )
         return _project_from_meta(
             workspace_id=body.workspace_id,
@@ -1561,6 +1522,9 @@ async def create_project(
         project = await run_in_threadpool(_create)
     except BranchNameConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProjectConflictError as exc:
+        detail = f"Sheets project '{slug}' already exists"
+        raise HTTPException(status_code=409, detail=detail) from exc
     except SourceControlError as exc:
         raise _source_control_http_error(exc) from exc
 
@@ -1658,42 +1622,40 @@ async def update_project(
         )
         if paths is None:
             raise RepoNotFoundError(f"sheets project {slug}")
-        meta = _load_project_meta(
-            sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if meta is None:
-            raise RepoNotFoundError(f"sheets project {slug}")
-        if body.title is not None:
-            meta["title"] = body.title.strip()
-        if body.archived is not None:
-            meta["archived"] = bool(body.archived)
         from datetime import UTC, datetime
 
-        meta["workspace_id"] = body.workspace_id
-        meta["slug"] = meta.get("slug") or slug
-        meta["updated_at"] = datetime.now(UTC).isoformat()
+        def change(meta: dict | None) -> dict:
+            if meta is None:
+                raise RepoNotFoundError(f"sheets project {slug}")
+            if body.title is not None:
+                meta["title"] = body.title.strip()
+            if body.archived is not None:
+                meta["archived"] = bool(body.archived)
+            meta["workspace_id"] = body.workspace_id
+            meta["slug"] = meta.get("slug") or slug
+            meta["updated_at"] = datetime.now(UTC).isoformat()
+            return meta
+
         ensure_author(
             sc,
             external_id=current_user.id,
             email=author_email,
             username=username,
         )
-        sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["project_path"],
-            content=json.dumps(meta, indent=2) + "\n",
+        written, revision = update_meta(
+            sc,
+            _content_file(repo_id, paths),
+            change,
             message=f"chore(sheets): update {slug} project settings",
-            branch=paths["branch"],
-            author_name=author_name,
-            author_email=author_email,
+            author={"author_name": author_name, "author_email": author_email},
         )
-        branches = {b.name: b for b in sc.list_branches(repo_id=repo_id)}
+        meta = written or {}
         return _project_from_meta(
             workspace_id=body.workspace_id,
             slug=slug,
             title=str(meta.get("title") or slug.replace("-", " ").title()),
             template_id=str(meta.get("template_id") or _DEFAULT_TEMPLATE),
-            commit_sha=branches[paths["branch"]].commit_sha,
+            commit_sha=revision,
             updated_at=meta.get("updated_at"),
             legacy=paths.get("legacy") == "1",
             archived=_meta_archived(meta),
@@ -1709,6 +1671,8 @@ async def update_project(
             settings_summary(title=body.title, archived=body.archived),
             label=body.title or "",
         )
+    except ProjectConflictError as exc:
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -1752,14 +1716,12 @@ async def get_workbook(
     try:
 
         def _get_forgejo() -> WorkbookResponse:
-            file = sc.get_file(repo_id=repo_id, path=paths["workbook_path"], ref=paths["branch"])
-            if file.is_binary or file.text is None:
-                raise ValidationError("Deck is not UTF-8 text")
+            saved = read_content(sc, _content_file(repo_id, paths))
             return WorkbookResponse(
                 slug=slug,
                 path=paths["workbook_path"],
-                html=file.text,
-                commit_sha=None,
+                html=saved.text,
+                commit_sha=saved.revision,
                 source="forgejo",
             )
 
@@ -1954,80 +1916,41 @@ async def put_deck(
         )
         if paths is None:
             raise RepoNotFoundError(f"sheets project {slug}")
-        ensure_author(
+        commit_sha, source = _save_live_deck_html(
             sc,
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        commit = sc.upsert_file(
             repo_id=repo_id,
-            path=paths["workbook_path"],
-            content=body.html,
+            paths=paths,
+            html=body.html,
+            base=body.base,
             message=_conventional_message(body.message),
-            branch=paths["branch"],
+            workspace_id=body.workspace_id,
+            slug=slug,
+            current_user=current_user,
+            username=username,
             author_name=author_name,
             author_email=author_email,
+            sidecar_base=sidecar_base,
+            sidecar_secret=sidecar_secret,
+            template_id=body.template_id,
         )
-        sidecar_ok = _write_workbook_via_sidecar(
-            sidecar_base,
-            sidecar_secret,
-            workbook_path=paths["workbook_path"],
-            html=body.html,
-        )
-        try:
-            meta_file = sc.get_file(
-                repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-            )
-            if meta_file.text:
-                data = _parse_meta(meta_file.text)
-                from datetime import UTC, datetime
-
-                data["workspace_id"] = body.workspace_id
-                data["updated_at"] = datetime.now(UTC).isoformat()
-                if body.template_id:
-                    data["template_id"] = body.template_id
-                sc.upsert_file(
-                    repo_id=repo_id,
-                    path=paths["project_path"],
-                    content=json.dumps(data, indent=2) + "\n",
-                    message=f"chore(sheets): touch metadata for {slug}",
-                    branch=paths["branch"],
-                    author_name=author_name,
-                    author_email=author_email,
-                )
-        except SourceControlError:
-            pass
         return WorkbookResponse(
             slug=slug,
             path=paths["workbook_path"],
             html=body.html,
-            commit_sha=commit.sha or None,
-            source="sidecar" if sidecar_ok else "forgejo",
+            commit_sha=commit_sha,
+            source=source,
         )
 
     try:
         return await recorded(
             await run_in_threadpool(_put), body.workspace_id, "updated", _KIND, slug, "Edited"
         )
+    except ProjectConflictError as exc:
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
         raise _source_control_http_error(exc) from exc
-
-
-def _read_live_deck_html(
-    sc: SourceControlService,
-    *,
-    repo_id: str,
-    paths: dict[str, str],
-    sidecar_base: str | None,
-    sidecar_secret: str | None,
-) -> str:
-    file = sc.get_file(repo_id=repo_id, path=paths["workbook_path"], ref=paths["branch"])
-    if file.is_binary or file.text is None:
-        raise ValidationError("Deck is not UTF-8 text")
-    return file.text
 
 
 def _save_live_deck_html(
@@ -2036,6 +1959,7 @@ def _save_live_deck_html(
     repo_id: str,
     paths: dict[str, str],
     html: str,
+    base: str,
     message: str,
     workspace_id: str,
     slug: str,
@@ -2045,21 +1969,36 @@ def _save_live_deck_html(
     author_email: str,
     sidecar_base: str | None,
     sidecar_secret: str | None,
+    template_id: str | None = None,
 ) -> tuple[str | None, str]:
+    """Commit the workbook and its settings on ``base``, then bring the sidecar's copy up
+    to date. ``ProjectConflictError`` when the workbook changed since: nothing is written."""
+    from datetime import UTC, datetime
+
+    def touch(meta: dict | None) -> dict | None:
+        if meta is None:
+            return None
+        meta["workspace_id"] = workspace_id
+        meta["slug"] = meta.get("slug") or slug
+        meta["updated_at"] = datetime.now(UTC).isoformat()
+        if template_id:
+            meta["template_id"] = template_id
+        return meta
+
     ensure_author(
         sc,
         external_id=current_user.id,
         email=author_email,
         username=username,
     )
-    commit = sc.upsert_file(
-        repo_id=repo_id,
-        path=paths["workbook_path"],
-        content=html,
+    commit = save_content(
+        sc,
+        _content_file(repo_id, paths),
+        html,
+        base=base,
+        meta=touch,
         message=message,
-        branch=paths["branch"],
-        author_name=author_name,
-        author_email=author_email,
+        author={"author_name": author_name, "author_email": author_email},
     )
     sidecar_ok = _write_workbook_via_sidecar(
         sidecar_base,
@@ -2067,26 +2006,6 @@ def _save_live_deck_html(
         workbook_path=paths["workbook_path"],
         html=html,
     )
-    try:
-        meta_file = sc.get_file(repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-        if meta_file.text:
-            data = _parse_meta(meta_file.text)
-            from datetime import UTC, datetime
-
-            data["workspace_id"] = workspace_id
-            data["slug"] = data.get("slug") or slug
-            data["updated_at"] = datetime.now(UTC).isoformat()
-            sc.upsert_file(
-                repo_id=repo_id,
-                path=paths["project_path"],
-                content=json.dumps(data, indent=2) + "\n",
-                message=f"chore(sheets): touch metadata for {slug}",
-                branch=paths["branch"],
-                author_name=author_name,
-                author_email=author_email,
-            )
-    except SourceControlError:
-        pass
     return commit.sha or None, "sidecar" if sidecar_ok else "forgejo"
 
 
@@ -2144,26 +2063,28 @@ async def apply_template(
         )
         from datetime import UTC, datetime
 
-        meta = (
-            _load_project_meta(sc, repo_id=repo_id, path=paths["project_path"], ref=paths["branch"])
-            or {}
-        )
-        meta["workspace_id"] = body.workspace_id
-        meta["template_id"] = body.template_id
-        meta["updated_at"] = datetime.now(UTC).isoformat()
-        meta["embedded_images"] = _count_embedded_images(seed)
-        meta["extracted_images"] = len(catalog_assets)
-        meta["assets_note"] = _assets_note(
-            copied=len(catalog_assets),
-            embedded=int(meta["embedded_images"]),
-        )
-        commit = sc.upsert_files(
-            repo_id=repo_id,
-            files=_seed_file_writes(paths=paths, seed=seed, assets=catalog_assets, meta=meta),
+        def apply(meta: dict | None) -> dict:
+            embedded = _count_embedded_images(seed)
+            return {
+                **(meta or {}),
+                "workspace_id": body.workspace_id,
+                "template_id": body.template_id,
+                "updated_at": datetime.now(UTC).isoformat(),
+                "embedded_images": embedded,
+                "extracted_images": len(catalog_assets),
+                "assets_note": _assets_note(copied=len(catalog_assets), embedded=embedded),
+            }
+
+        file = _content_file(repo_id, paths)
+        commit = save_content(
+            sc,
+            file,
+            seed,
+            base=body.base or read_content(sc, file).revision,
+            meta=apply,
+            extra=_seed_asset_writes(paths=paths, assets=catalog_assets),
             message=f"feat(sheets): apply template {body.template_id}",
-            branch=paths["branch"],
-            author_name=author_name,
-            author_email=author_email,
+            author={"author_name": author_name, "author_email": author_email},
         )
         sidecar_ok = _write_workbook_via_sidecar(
             sidecar_base,
@@ -2188,6 +2109,8 @@ async def apply_template(
             slug,
             f"Applied the {body.template_id} template",
         )
+    except ProjectConflictError as exc:
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -2932,6 +2855,8 @@ class SlideOutlineItem(BaseModel):
 
 class SlideInsertRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The revision the caller acts on; without it, the workbook as it is now.
+    base: Revision | None = None
     after_index: int = -1
     layout: str = Field(default="content", max_length=32)
     title: str = Field(default="", max_length=200)
@@ -2939,11 +2864,15 @@ class SlideInsertRequest(BaseModel):
 
 class SlideIndexRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The revision the caller acts on; without it, the workbook as it is now.
+    base: Revision | None = None
     index: int
 
 
 class SlideReorderRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
+    # The revision the caller acts on; without it, the workbook as it is now.
+    base: Revision | None = None
     from_index: int | None = None
     to_index: int | None = None
     order: list[int] | None = None
@@ -3042,6 +2971,7 @@ async def _run_workbook_tab_mutation(
     request: Request,
     current_user: User,
     db: AsyncSession,
+    base: str | None,
     mutate,
     message: str,
 ) -> SlideMutationResponse:
@@ -3062,13 +2992,10 @@ async def _run_workbook_tab_mutation(
         paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
         if paths is None:
             raise RepoNotFoundError(f"sheets project {slug}")
-        html = _read_live_deck_html(
-            sc,
-            repo_id=repo_id,
-            paths=paths,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
-        )
+        file = _content_file(repo_id, paths)
+        # The indexes the caller sends are those of the workbook it read.
+        opened = read_content(sc, file, base=base)
+        html = opened.text
         mutated = mutate(html)
         if mutated.get("error"):
             raise _mutation_http_error(mutated)
@@ -3078,6 +3005,7 @@ async def _run_workbook_tab_mutation(
             repo_id=repo_id,
             paths=paths,
             html=new_html,
+            base=opened.revision,
             message=message,
             workspace_id=workspace_id,
             slug=slug,
@@ -3116,6 +3044,8 @@ async def _run_workbook_tab_mutation(
         )
     except HTTPException:
         raise
+    except ProjectConflictError as exc:
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:
@@ -3133,31 +3063,17 @@ async def list_workbook_tabs(
     slug: str,
     workspace_id: str,
     request: Request,
-    current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> SlidesListResponse:
     """Outline of workbook tabs (JSON model). No HTML body."""
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
     sc, repo_id = _sheets_sc(request)
-    sidecar_base, sidecar_secret = await lookup_slides_sidecar(
-        db,
-        workspace_id=workspace_id,
-        user_id=current_user.id,
-        slug=slug,
-    )
 
     def _list() -> SlidesListResponse:
         paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
         if paths is None:
             raise RepoNotFoundError(f"sheets project {slug}")
-        html = _read_live_deck_html(
-            sc,
-            repo_id=repo_id,
-            paths=paths,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
-        )
+        html = read_content(sc, _content_file(repo_id, paths)).text
         slides, ids = _mutation_outline(html)
         return SlidesListResponse(
             ok=True,
@@ -3205,6 +3121,7 @@ async def insert_workbook_tab(
         request=request,
         current_user=current_user,
         db=db,
+        base=body.base,
         mutate=lambda html: insert_workbook_tab(
             html,
             after_index=body.after_index,
@@ -3243,6 +3160,7 @@ async def delete_workbook_tab(
         request=request,
         current_user=current_user,
         db=db,
+        base=body.base,
         mutate=lambda html: delete_workbook_tab(html, body.index),
         message=f"refactor(sheets): delete tab in {slug}",
     )
@@ -3276,6 +3194,7 @@ async def duplicate_workbook_tab(
         request=request,
         current_user=current_user,
         db=db,
+        base=body.base,
         mutate=lambda html: duplicate_workbook_tab(html, body.index),
         message=f"feat(sheets): duplicate tab in {slug}",
     )
@@ -3309,6 +3228,7 @@ async def reorder_workbook_tabs_route(
         request=request,
         current_user=current_user,
         db=db,
+        base=body.base,
         mutate=lambda html: reorder_workbook_tabs(
             html,
             from_index=body.from_index,
@@ -3321,5 +3241,4 @@ async def reorder_workbook_tabs_route(
 
 # Tests and chat streaming may still import the Slides-era alias names.
 lookup_slides_sidecar = lookup_sheets_sidecar
-_read_deck_via_sidecar = _read_workbook_via_sidecar
 _write_deck_via_sidecar = _write_workbook_via_sidecar

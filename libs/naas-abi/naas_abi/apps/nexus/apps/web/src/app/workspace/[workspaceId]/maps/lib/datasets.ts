@@ -197,12 +197,6 @@ export const MAPS_PUBLIC_FEEDS = {
   iss: '/api/maps/iss',
 } as const;
 
-/** Authed proxy for a feed layer record (`feed_type: geojson_url`, see app/api/maps/custom). */
-export function mapsCustomFeedUrl(datasetId: string, workspaceId: string): string {
-  const query = new URLSearchParams({ workspace_id: workspaceId });
-  return `/api/maps/custom/${encodeURIComponent(datasetId)}?${query.toString()}`;
-}
-
 export function getMapsDatasetsByGroup(group: string): MapsBuiltinDataset[] {
   const key = group.trim().toLowerCase();
   return MAPS_DATASETS.filter((d) => d.group.toLowerCase() === key).sort(

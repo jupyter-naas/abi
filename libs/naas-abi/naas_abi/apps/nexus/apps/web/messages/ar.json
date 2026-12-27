@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth غير متاح",
-        "layerLookupFailed": "تعذّر البحث عن الطبقة",
-        "feedFailed": "تعذّر موجز {title}",
         "firmsFailed": "تعذّر الوصول إلى مصدر FIRMS",
         "flightsFailed": "تعذّر جلب الرحلات الجوية",
         "gdacsFailed": "تعذّر جلب بيانات GDACS",

@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { testText } from '@/i18n/testing';
+import { mount } from '@/lib/testing/mount';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ACTIVITY_SELECTION, activityParams, feedRows, serviceLabel, toggleCategory } from './activity';
+import { ActivityFeedList, DEFAULT_ACTIVITY_SELECTION, activityParams, feedRows, serviceLabel, toggleCategory } from './activity';
 import type { ActivityEvent } from './types';
 import { ALL } from './scope';
 
@@ -31,5 +33,42 @@ describe('feed pages', () => {
   it('shows a record once when a newer one shifted the next page', () => {
     const row = (id: string) => ({ id }) as ActivityEvent;
     expect(feedRows([[row('c'), row('b')], [row('b'), row('a')]]).map((e) => e.id)).toEqual(['c', 'b', 'a']);
+  });
+});
+
+describe('a row’s details', () => {
+  const event = (id: string, extra: Partial<ActivityEvent>): ActivityEvent => ({
+    id,
+    event_type: 'http://x/PageViewed',
+    kind: 'page_viewed',
+    label: `Event ${id}`,
+    service: 'nexus',
+    category: 'interaction',
+    outcome: 'success',
+    timestamp: '2026-12-20T14:00:00Z',
+    user_id: 'u-ann',
+    user_email: 'ann@acme.test',
+    workspace_id: 'ws-1',
+    workspace_name: 'General',
+    page_path: null,
+    ...extra,
+  });
+
+  it('name the workspace with its organization where the feed gives one (#2215)', async () => {
+    const events = [
+      event('a', { organization_name: 'Acme' }),
+      event('b', { workspace_id: 'ws-2', organization_name: 'Globex' }),
+      event('c', { organization_name: null }),
+      event('d', { workspace_id: null, workspace_name: null, organization_name: null }),
+    ];
+    const m = await mount(ActivityFeedList, { events, timeZone: 'UTC', showPeople: true });
+    const details = Array.from(m.host.querySelectorAll('li .truncate')).map((row) => row.textContent);
+    await m.unmount();
+    expect(details).toEqual([
+      'ann@acme.test · General · Acme',
+      'ann@acme.test · General · Globex',
+      'ann@acme.test · General',
+      'ann@acme.test',
+    ]);
   });
 });

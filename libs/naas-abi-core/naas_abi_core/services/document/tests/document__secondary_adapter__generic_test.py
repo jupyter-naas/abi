@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     MAX_BATCH_BYTES,
     MAX_BATCH_ENTRIES,
     MAX_BATCH_WRITES,
@@ -25,7 +26,13 @@ from naas_abi_core.services.document.DocumentPort import (
     VersionConflict,
     document_size,
 )
-from naas_abi_core.utils.aggregation import Group, Grouping, Key
+from naas_abi_core.utils.aggregation import (
+    Group,
+    Grouping,
+    Key,
+    fold,
+    paths_of,
+)
 
 ROUND_TRIP_VALUES = [
     True,
@@ -2087,6 +2094,168 @@ class DocumentSecondaryAdapterContract(
         docs.put("module", "records", "d", {key: {key: "deep"}, "a": {"b": "no"}}, None)
         found, _ = self._aggregate(docs, Grouping(by=(Key((key, key)),)))
         assert set(found) == {("deep",)}
+
+    def test_aggregate_answers_the_figures_of_the_python_fold(self, docs):
+        """The SQL of each store against ``fold``, the reference, over every kind
+        of value: groups, newest dates, ranks, steps before and after ``since``."""
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        numbers = [
+            *(0, 1, 1.0, -3, 2.5, 0.1, 0.30000000000000004, 1e-7, 5e-324, 1e300),
+            *(2**53, 2.0**53, 2**53 + 1, 2**63 - 1, -(2**63), 1e19, -1e19),
+            *(1.0000000000000001e18, 10**18 + 100, 10**18 + 128),
+        ]
+        others = [
+            *(True, False, None, "", "1", "true", "null", "é", 'a"b', b"1", b""),
+            *([], [1], {}, {"$t": "datetime", "$v": "2026"}, {"ms": 1}),
+        ]
+        dates = [
+            base,
+            base.astimezone(timezone(timedelta(hours=-5))),
+            base - timedelta(microseconds=1),
+            base + timedelta(seconds=7, microseconds=999_999),
+            base + timedelta(seconds=14),
+            datetime(2, 1, 1, tzinfo=UTC),
+            datetime(9999, 12, 31, 23, 59, 59, 999_999, tzinfo=UTC),
+        ]
+        values = [*numbers, *others, *dates]
+        total = 3 * len(values)
+        for n in range(total):
+            data = {
+                "n": n,
+                "x": {"y": values[n % len(values)]},
+                "ms": values[(n * 7) % len(values)],
+                "at": dates[n % len(dates)] if n % 5 else values[n % len(values)],
+                "who": "abc"[n % 3],
+            }
+            if n % 11 == 0:
+                del data["x"]
+            docs.put("module", "records", f"d{n:04}", data, None)
+
+        x, ms, at, who = ("x", "y"), ("ms",), ("at",), ("who",)
+        step = Key(at, since=base, step_seconds=7)
+        groupings = (
+            Grouping(),
+            Grouping(latest=at, quantile_of=ms, quantile=1),
+            Grouping(by=(Key(x),), latest=at, quantile_of=ms, quantile=0.5),
+            Grouping(by=(Key(who),), quantile_of=ms, quantile=0.95),
+            Grouping(by=(Key(who),), quantile_of=ms, quantile=1e-9),
+            Grouping(by=(step, Key(who)), quantile_of=x, quantile=0.3),
+            Grouping(by=(Key(at, datetime(1, 1, 1, tzinfo=UTC), 10**10),)),
+            Grouping(by=(Key(at),), latest=x),
+            Grouping(by=(Key(ms), Key(x))),
+        )
+        read = docs.find("module", "records", (), ("n", "asc"), 1_000, None).items
+        assert len(read) == total
+
+        def at_path(value, path):
+            for name in path:
+                value = value.get(name) if isinstance(value, dict) else None
+            return value
+
+        rows = [
+            [at_path(doc.data, path) for path in paths_of(groupings)] for doc in read
+        ]
+
+        def by_group(figures):
+            return [
+                {
+                    tuple((type(key) is bool, key) for key in group.keys): group
+                    for group in groups
+                }
+                for groups in figures.groupings
+            ]
+
+        for limit in (None, 1, total - 1, total):
+            found = docs.aggregate(
+                "module", "records", (), groupings, ("n", "asc"), limit
+            )
+            expected = fold(rows, groupings, limit)
+            assert found.truncated == expected.truncated
+            for grouping, ours, theirs in zip(
+                groupings, by_group(found), by_group(expected), strict=True
+            ):
+                assert ours == theirs, (grouping, limit)
+
+    def test_aggregate_reads_a_partition_as_find_does(self, docs):
+        """A partition, a compound index and portable numbers (a whole float
+        past 2**53 stays a float), with and without the index and a limit."""
+        fields = (
+            FieldSpec(name="project", type="string"),
+            FieldSpec(name="stage", type="string"),
+            FieldSpec(name="rank", type="int"),
+            FieldSpec(name="ms", type="float"),
+        )
+        index = IndexSpec(equal=("project", "stage"), sort="rank")
+        for name, indexes in (("plain", ()), ("indexed", (index,))):
+            docs.ensure_collection(
+                "module",
+                CollectionSpec(
+                    name=name, partition_key="project", fields=fields, indexes=indexes
+                ),
+            )
+            for n in range(24):
+                data = {
+                    "project": "ab"[n % 2],
+                    "stage": ("todo", "done")[n % 3 == 0],
+                    "rank": n,
+                    "ms": (1e18, 2.0**53, 1, 0.5)[n % 4],
+                }
+                docs.put("module", name, f"d{n:02}", data, None)
+        ms = ("ms",)
+        groupings = (Grouping(by=(Key(ms),)), Grouping(quantile_of=ms, quantile=1))
+        where = [("project", "eq", "a"), ("stage", "eq", "todo")]
+        for name in ("plain", "indexed"):
+            read = docs.find("module", name, where, ("rank", "asc"), 100, None).items
+            assert len(read) == 8
+            rows = [[doc.data["ms"]] for doc in read]
+            for limit in (None, 3, 8):
+                found = docs.aggregate(
+                    "module", name, where, groupings, ("rank", "asc"), limit
+                )
+                expected = fold(rows, groupings, limit)
+                assert found.truncated == expected.truncated
+                for ours, theirs in zip(
+                    found.groupings, expected.groupings, strict=True
+                ):
+                    assert set(ours) == set(theirs)
+                    assert {type(group.keys[0]) for group in ours if group.keys} <= {
+                        float,
+                        int,
+                    }
+                (largest,) = found.groupings[1]
+                assert type(largest.quantile) is float
+            with pytest.raises(ValueError):
+                docs.aggregate(
+                    "module", name, [("rank", "eq", 2**53)], groupings, None, None
+                )
+
+    @pytest.mark.parametrize("operator", ["in", "nin"])
+    def test_aggregate_filters_on_more_values_than_a_page_does(self, docs, operator):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        kinds = ["who-1", 7, 7.0, True, 1, None, base, b"1", [1], {"a": 1}, "other"]
+        for n, value in enumerate(kinds):
+            data = {"at": base + timedelta(hours=n), "n": n, "x": value}
+            docs.put("module", "records", f"d{n}", data, None)
+        docs.put("module", "records", "absent", {"at": base, "n": 99}, None)
+        absent = [f"absent-{n}" for n in range(MAX_AGGREGATE_IN_VALUES - 7)]
+        many = [*absent, "who-1", 7, True, None, base, [1], {"a": 1}]
+        matched = {0, 1, 2, 3, 5, 6, 8, 9}
+        if operator == "nin":
+            matched = set(range(len(kinds))) - matched
+        for where in ([], [("at", "gte", base)]):
+            found, _ = self._aggregate(
+                docs, Grouping(by=(Key(("n",)),)), where=[*where, ("x", operator, many)]
+            )
+            assert set(found) == {(n,) for n in matched}
+        with pytest.raises(ValueError):
+            self._aggregate(docs, Grouping(), where=[("x", operator, [*many, "more"])])
 
     def test_aggregate_refuses_what_find_refuses(self, docs):
         with pytest.raises(CollectionNotFound):

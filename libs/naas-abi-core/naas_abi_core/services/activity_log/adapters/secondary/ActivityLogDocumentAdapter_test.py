@@ -3,12 +3,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
+    aggregated_events,
 )
 from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogService
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogDocumentAdapter import (
@@ -791,6 +793,40 @@ def test_query_across_narrows_to_more_actors_than_one_query_names(root, monkeypa
 
     with adapter.query_across(actors=["user:0", "user:2", "user:3"]) as events:
         assert sorted(e.actor_id for e in events) == ["user:0", "user:2", "user:3"]
+
+
+def test_figures_for_more_actors_than_a_page_names_read_no_event(root):
+    """A caller refused some of a larger install's actors (#2326)."""
+    adapter = wired(root)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    adapter.record_many(
+        [
+            ActivityEvent(
+                actor_id=f"user:{n % 700}",
+                event_type="x",
+                timestamp=base + timedelta(seconds=n),
+                attributes={"n": n},
+            )
+            for n in range(2_000)
+        ]
+    )
+    allowed = [f"user:{n}" for n in range(600)]
+    groupings = (
+        Grouping(quantile_of=("attributes", "n")),
+        Grouping(by=(Key(("actor_id",)),), latest=("timestamp",)),
+    )
+    for query in (
+        ActivityLogQuery(since=base),
+        ActivityLogQuery(since=base, limit=1_000, newest_first=True),
+        None,
+    ):
+        read = aggregated_events(adapter.query_across, groupings, query, allowed)
+        with patch.object(adapter, "query_across", side_effect=AssertionError):
+            figures = adapter.aggregate(groupings, query, allowed)
+        assert figures.truncated == read.truncated
+        assert [set(groups) for groups in figures.groupings] == [
+            set(groups) for groups in read.groupings
+        ]
 
 
 def test_a_frame_of_100_000_events_is_read_page_by_page_from_the_time_index(tmp_path):

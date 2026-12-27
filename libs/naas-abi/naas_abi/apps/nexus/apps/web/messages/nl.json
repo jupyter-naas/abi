@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth niet beschikbaar",
-        "layerLookupFailed": "Opzoeken van de laag mislukt",
-        "feedFailed": "Feed {title} mislukt",
         "firmsFailed": "FIRMS-bron mislukt",
         "flightsFailed": "Ophalen van vluchten mislukt",
         "gdacsFailed": "Ophalen van GDACS mislukt",

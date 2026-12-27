@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v7.0.1 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Keep the config overlay when r restarts abi dev up
+  ([`12cd724`](https://github.com/jupyter-naas/abi/commit/12cd724a6a0f618c23d618b47f2d417b4401608e))
+
+- **cli**: Leave nothing running when abi dev up quits during a restart
+  ([`4121ba9`](https://github.com/jupyter-naas/abi/commit/4121ba9ad275d64180214b2385dce4006fbd7eb2))
+
+- **cli**: Restart abi dev up the way it started
+  ([`b86f96b`](https://github.com/jupyter-naas/abi/commit/b86f96b8101c0883ce74f596e6a3099f21aa4e42))
+
+
 ## v7.0.0 (2026-12-27)
 
 ### Bug Fixes

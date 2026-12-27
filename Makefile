@@ -459,7 +459,8 @@ PY_FILES := $(patsubst %.ttl, %.py, $(TTL_FILES))
 
 # One ruff for generating and for gating: `make check` lints with $(RUFF), so
 # generated code must be fixed with the same version or it fails the gate.
-RUFF ?= uvx ruff
+# That version is uv.lock's: uv installs it in .venv when .venv has another.
+RUFF ?= uv run --frozen --only-group lint ruff
 
 onto2py-force: onto2py-clean $(PY_FILES) onto2py-ruff-fix
 
@@ -476,7 +477,7 @@ onto2py: $(PY_FILES)
 
 %.py: %.ttl
 	@printf "📦 Converting ttl to py for $< ... "
-	@uv run python -m naas_abi_core.utils.onto2py.onto2py '$<'
+	@RUFF='$(RUFF)' uv run python -m naas_abi_core.utils.onto2py.onto2py '$<'
 	@# The generator emits Optional/List and stub `pass`es that the gate rejects;
 	@# fix the module and the class stubs generated next to it (ontologies/classes).
 	@$(RUFF) check --fix --quiet '$@' $$(d='$(dir $<)../classes'; [ -d "$$d" ] && echo "$$d") || true
@@ -545,7 +546,7 @@ check-core: deps
 	@#uv run pyrefly check libs/naas-abi-core
 
 	@echo "\n\033[1;4m🔒 Running security checks (bandit)...\033[0m\n"
-	@uvx bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
+	@$(MAKE) --no-print-directory bandit
 	@echo "\n✅ CORE security checks passed!"
 
 # Code quality checks for marketplace modules
@@ -585,7 +586,7 @@ fmt: deps
 
 # Security scanning with bandit
 bandit:
-	@uvx bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
+	@uv run --frozen --only-group security bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
 
 # Container security scanning with trivy
 trivy-container-scan: build

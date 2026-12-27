@@ -34,6 +34,9 @@ Predicate: TypeAlias = tuple[str, Operator, Value]
 OrderBy: TypeAlias = tuple[str, Literal["asc", "desc"]] | None
 MAX_PAGE_SIZE = 1000
 MAX_IN_VALUES = 500
+# The same for ``aggregate``, whose groups are small however many values its
+# filter names: an activity log's figures for the actors a caller may read (#2326).
+MAX_AGGREGATE_IN_VALUES = 10_000
 # A partition value: a nonempty string of at most this many UTF-8 bytes.
 MAX_PARTITION_BYTES = 1024
 # A batch: one partition, at most this many entries (operations and events
@@ -534,7 +537,11 @@ def validate_max_bytes(max_bytes: int | None) -> None:
 
 
 def validate_query(
-    where: Iterable[Predicate], order_by: OrderBy = None, limit: int = 100
+    where: Iterable[Predicate],
+    order_by: OrderBy = None,
+    limit: int = 100,
+    *,
+    max_in_values: int = MAX_IN_VALUES,
 ) -> tuple[Predicate, ...]:
     """Return a validated snapshot, safe to reuse after consuming an iterator."""
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
@@ -568,8 +575,8 @@ def validate_query(
         if operator in ("in", "nin"):
             if not isinstance(value, list):
                 raise ValueError("in/nin require a list")
-            if len(value) > MAX_IN_VALUES:
-                raise ValueError(f"in/nin lists cannot exceed {MAX_IN_VALUES} values")
+            if len(value) > max_in_values:
+                raise ValueError(f"in/nin lists cannot exceed {max_in_values} values")
         if operator in ("lt", "lte", "gt", "gte") and (
             value is None or isinstance(value, (list, dict))
         ):
@@ -645,7 +652,8 @@ class IDocumentAdapter(Protocol):
     ) -> Aggregation:
         """The figures of the matching documents (``utils/aggregation``),
         computed in the store: a path starts with a document's field. With
-        ``limit``, of the first ``limit`` of them in ``order_by``."""
+        ``limit``, of the first ``limit`` of them in ``order_by``. An ``in``
+        names up to ``MAX_AGGREGATE_IN_VALUES`` values here."""
         ...
 
     def batch(

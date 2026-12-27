@@ -25,6 +25,9 @@ from naas_abi.apps.nexus.apps.api.app.models import (
 from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.primary import (
     analytics__primary_adapter__scoped as scoped,
 )
+from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__activity import (  # noqa: E501
+    ActivitySecondaryAdapterPostgres,
+)
 from naas_abi.apps.nexus.apps.api.app.services.analytics.adapters.secondary.analytics__secondary_adapter__postgres import (  # noqa: E501
     AnalyticsSecondaryAdapterPostgresEvents,
 )
@@ -37,6 +40,10 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.postgres import (
     ChatSecondaryAdapterPostgres,
+)
+from naas_abi.apps.nexus.apps.api.app.services.event_log.normalize import (
+    TRACKER_TYPE,
+    NormalizedEvent,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
 from naas_abi.apps.nexus.apps.api.app.services.registry import get_service_registry
@@ -685,6 +692,62 @@ def test_the_platform_s_directories_place_people_and_workspaces(world, nexus_db)
     organizations = {u["user_id"]: u["organization_ids"] for u in users}
     assert organizations["member"] == ["org-1"]
     assert organizations["outsider"] == ["org-2"]
+
+
+@pytest.mark.asyncio
+async def test_the_platform_s_feed_names_each_workspace_s_organization(world, nexus_db) -> None:
+    """Two organizations may have a workspace of one name (#2215)."""
+    async with nexus_db() as db:
+        for wid in ("ws-1", "ws-9"):
+            (await db.get(WorkspaceModel, wid)).name = "General"
+        await ActivitySecondaryAdapterPostgres(db).apply_activity(
+            [
+                NormalizedEvent(
+                    key=key,
+                    seq=seq,
+                    event_type=TRACKER_TYPE,
+                    kind="page_viewed",
+                    label="",
+                    service="nexus",
+                    category="interaction",
+                    outcome="success",
+                    timestamp=T0,
+                    user_id=uid,
+                    attribution="actor",
+                    workspace_id=ws,
+                    organization_id=org,
+                    page_path=None,
+                )
+                for seq, (key, uid, ws, org) in enumerate(
+                    (
+                        ("a-1", "member", "ws-1", "org-1"),
+                        ("a-9", "outsider", "ws-9", "org-2"),
+                        ("a-org", "admin", None, "org-1"),  # the organization's own page
+                    ),
+                    start=1,
+                )
+            ],
+            not_before=datetime(2026, 1, 1),
+        )
+        await db.commit()
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+
+    def places(base: str, **params: str) -> dict[str, tuple[str | None, str | None]]:
+        events = client.get(f"{base}/activity", params=params).json()["feed"]["events"]
+        return {e["id"]: (e["workspace_name"], e["organization_name"]) for e in events}
+
+    assert places(PLATFORM) == {
+        "a-1": ("General", "One"),
+        "a-9": ("General", "Two"),
+        "a-org": (None, None),
+    }
+    # Cut to one user, the platform still names it.
+    assert places(PLATFORM, user_id="outsider") == {"a-9": ("General", "Two")}
+    # One organization or workspace: nothing to tell apart.
+    alone = {"a-1": ("General", None), "a-org": (None, None)}
+    assert places(PLATFORM, organization_id="org-1") == places(ORG) == alone
+    assert places(PLATFORM, workspace_id="ws-1") == places(WS) == {"a-1": ("General", None)}
 
 
 @pytest.mark.asyncio

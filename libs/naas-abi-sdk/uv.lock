@@ -1269,7 +1269,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.17.0"
+version = "0.17.1"
 source = { editable = "." }
 dependencies = [
     { name = "naas-abi-proto" },

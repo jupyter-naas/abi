@@ -356,6 +356,11 @@ def _reset_sections_read_budget() -> None:
     documents_section_read_indexes.set([])
 
 
+def note_documents_conflict() -> None:
+    """A write was refused because the document changed: it may be read again."""
+    _reset_sections_read_budget()
+
+
 def reject_repeat_list_document_sections() -> dict[str, Any] | None:
     """Refuse a second list_document_sections on this turn."""
     if documents_list_calls.get() >= 1:

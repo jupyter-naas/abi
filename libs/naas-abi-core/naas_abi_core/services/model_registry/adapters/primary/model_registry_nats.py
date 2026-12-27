@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -23,6 +25,7 @@ from naas_abi_core.engine.nats_auth import InvalidServiceTokenError, TokenVerifi
 from naas_abi_core.engine.nats_identity import caller_context, for_request, refusal
 from naas_abi_core.engine.nats_sessions import SessionHost, session_owner, until
 from naas_abi_core.engine.nats_transfer import (
+    TransferError,
     TransferHost,
     drain_shared,
     same_caller,
@@ -30,6 +33,16 @@ from naas_abi_core.engine.nats_transfer import (
 )
 from naas_abi_core.models.Model import EmbeddingModel
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.model_registry.model_errors import (
+    MODEL_ACCESS_REFUSED,
+    MODEL_CREDITS_EXHAUSTED,
+    MODEL_ERROR,
+    MODEL_ERROR_SENTENCES,
+    MODEL_RATE_LIMITED,
+    describe_model_error,
+    model_error_code,
+    provider_status,
+)
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
     DefaultModelNotResolvedError,
     IModelRegistry,
@@ -146,6 +159,94 @@ def _model_span(operation, canonical, wrapper, inputs):
     )
 
 
+_PROVIDER_MESSAGES = {
+    MODEL_CREDITS_EXHAUSTED: (
+        "The model provider's account has not enough credits for this request"
+    ),
+    MODEL_ACCESS_REFUSED: "The model provider refused the API key, or none is set",
+    MODEL_RATE_LIMITED: "The model is rate limited by its provider",
+}
+
+
+class ModelCallError(TransferError):
+    """A provider call that failed, without the provider's own text."""
+
+
+def _error_of(exc: Exception) -> tuple[str, str]:
+    """The code and message a caller gets for ``exc``: the one mapping of one-shot
+    requests, streams and transfers. Never a provider's text, which can include
+    credentials or prompt contents."""
+    if isinstance(exc, ModelCallError):
+        return exc.code, str(exc)
+    if isinstance(exc, PermissionDeniedError):
+        return "PERMISSION_DENIED", str(exc)
+    if isinstance(
+        exc,
+        (ModelNotFoundError, ProviderNotConfiguredError, DefaultModelNotResolvedError),
+    ):
+        return "MODEL_NOT_FOUND", "Model or default is not configured"
+    # Before the Python types: LangChain raises some provider answers as ValueError.
+    status = provider_status(exc)
+    code = model_error_code(exc)
+    if status is None and code == MODEL_ERROR:
+        if isinstance(exc, (ValueError, TypeError, DecodeError)):
+            return "INVALID_ARGUMENT", "Invalid model request or provider options"
+        if isinstance(exc, NotImplementedError):
+            return "NOT_SUPPORTED", "Provider does not support this operation"
+        if isinstance(exc, TimeoutError):
+            return "DEADLINE_EXCEEDED", "Model request timed out; it was not replayed"
+    generic = "Remote model inference failed"
+    if status is not None:
+        generic += f" (HTTP {status})"
+    return code, _PROVIDER_MESSAGES.get(code, generic)
+
+
+def _request_error(exc: Exception) -> tuple[str, str]:
+    """``_error_of``, logging a failure that no provider call has logged."""
+    code, message = _error_of(exc)
+    if code in MODEL_ERROR_SENTENCES and not isinstance(exc, ModelCallError):
+        logger.error("Model request failed: {}", describe_model_error(exc))
+    return code, message
+
+
+@contextlib.contextmanager
+def _provider_call(canonical: str, wrapper: Any, span: Any = None) -> Iterator[None]:
+    """Around one provider call: a failure is logged once, described on ``span`` and
+    raised again as ``ModelCallError``, all without the provider's text."""
+    try:
+        yield
+    except (PermissionDeniedError, ModelNotFoundError):
+        raise  # the registry's own refusal (its chat gate), not the provider's
+    except asyncio.CancelledError as exc:
+        # The only trace of a provider that hangs: a deadline cancels the call.
+        logger.warning(
+            "Model provider call stopped before its end (deadline, or closed by the "
+            "caller): model={} provider={}",
+            canonical,
+            wrapper.provider,
+        )
+        # Cancelled between two tries, it carries the provider's error, which the
+        # deadline's TimeoutError would take to the span.
+        exc.__context__ = None
+        raise
+    except Exception as exc:  # noqa: BLE001 - sanitize provider failures
+        code, message = _error_of(exc)
+        status, kind = provider_status(exc), type(exc).__name__
+        logger.error(
+            "Model provider call failed: {} type={} status={} model={} provider={}",
+            code,
+            kind,
+            status,
+            canonical,
+            wrapper.provider,
+        )
+        if span is not None:
+            span.set_attribute("abi.model.error_type", kind)
+            if status is not None:
+                span.set_attribute("http.response.status_code", status)
+        raise ModelCallError(code, message) from None
+
+
 def _add_usage(total, usage):
     """Token counts the provider reported (LangChain sums them across chunks)."""
     for key in _USAGE_KEYS:
@@ -230,7 +331,7 @@ class ModelRegistryNATS(SessionHost):
             # within the finite budgets above.
             uploads=("chat", "stream", "embed"),
             total_seconds=deadline,
-            error_mapper=self._transfer_error,
+            error_mapper=_request_error,
             owner=self.owner,
             **options,
         )
@@ -358,32 +459,8 @@ class ModelRegistryNATS(SessionHost):
                 "UNAUTHENTICATED",
                 refusal(exc, "Invalid service token"),
             )
-        except (
-            ModelNotFoundError,
-            ProviderNotConfiguredError,
-            DefaultModelNotResolvedError,
-        ):
-            response.error.code, response.error.message = (
-                "MODEL_NOT_FOUND",
-                "Model or default is not configured",
-            )
-        except (ValueError, TypeError, DecodeError):
-            response.error.code, response.error.message = (
-                "INVALID_ARGUMENT",
-                "Invalid model request or provider options",
-            )
-        except NotImplementedError:
-            response.error.code, response.error.message = (
-                "NOT_SUPPORTED",
-                "Provider does not support this operation",
-            )
-        except TimeoutError:
-            response.error.code, response.error.message = (
-                "DEADLINE_EXCEEDED",
-                "Model request timed out; it was not replayed",
-            )
         except PermissionDeniedError as exc:
-            response.error.code, response.error.message = "PERMISSION_DENIED", str(exc)
+            response.error.code, response.error.message = _request_error(exc)
         except PermissionError:
             response.error.code, response.error.message = (
                 "PERMISSION_DENIED",
@@ -394,12 +471,8 @@ class ModelRegistryNATS(SessionHost):
                 "NOT_FOUND",
                 "Model stream expired or closed",
             )
-        except Exception:  # noqa: BLE001 - sanitize provider failures at RPC boundary
-            # Provider exceptions can include credentials or prompt contents.
-            response.error.code, response.error.message = (
-                "MODEL_ERROR",
-                "Remote model inference failed",
-            )
+        except Exception as exc:  # noqa: BLE001 - sanitized at the RPC boundary
+            response.error.code, response.error.message = _request_error(exc)
         payload = response.SerializeToString()
         if len(payload) > self.max_payload:
             response = response_type()
@@ -505,18 +578,19 @@ class ModelRegistryNATS(SessionHost):
         options = {**options, "stop": list(request.stop) or None, "config": config}
         return canonical, wrapper, model, messages, options
 
-    async def _produce(self, stream, model, messages, options):
+    async def _produce(self, stream, canonical, wrapper, model, messages, options):
         iterator = model.astream(messages, **options)
         try:
 
             async def consume():
-                async for chunk in iterator:
-                    if not isinstance(chunk, AIMessageChunk):
-                        raise TypeError("Provider returned a non-AI chunk")
-                    encoded = encode_message(chunk)
-                    if encoded.ByteSize() > self.max_payload - 128:
-                        raise ValueError("Model chunk exceeds payload limit")
-                    await stream.queue.put(encoded)
+                with _provider_call(canonical, wrapper):
+                    async for chunk in iterator:
+                        if not isinstance(chunk, AIMessageChunk):
+                            raise TypeError("Provider returned a non-AI chunk")
+                        encoded = encode_message(chunk)
+                        if encoded.ByteSize() > self.max_payload - 128:
+                            raise ValueError("Model chunk exceeds payload limit")
+                        await stream.queue.put(encoded)
 
             if self.deadline is None:
                 await consume()
@@ -533,26 +607,6 @@ class ModelRegistryNATS(SessionHost):
             stream.task.cancel()
             await asyncio.gather(stream.task, return_exceptions=True)
 
-    @staticmethod
-    def _transfer_error(exc):
-        if isinstance(exc, PermissionDeniedError):
-            return "PERMISSION_DENIED", str(exc)
-        if isinstance(
-            exc,
-            (
-                ModelNotFoundError,
-                ProviderNotConfiguredError,
-                DefaultModelNotResolvedError,
-            ),
-        ):
-            return "MODEL_NOT_FOUND", "Model or default is not configured"
-        if isinstance(exc, (ValueError, TypeError, DecodeError)):
-            return "INVALID_ARGUMENT", "Invalid model request or provider options"
-        if isinstance(exc, NotImplementedError):
-            return "NOT_SUPPORTED", "Provider does not support this operation"
-        logger.opt(exception=exc).error("Model transfer failed")
-        return "MODEL_ERROR", "Remote model inference failed"
-
     async def _transfer_frames(self, operation, metadata, source):
         request_type = pb.EmbedRequest if operation == "embed" else pb.ChatRequest
         request = request_type.FromString(
@@ -565,7 +619,10 @@ class ModelRegistryNATS(SessionHost):
         canonical, wrapper, model, messages, options = await self._chat(
             request, "ChatStream"
         )
-        with _model_span("stream", canonical, wrapper, len(messages)) as span:
+        with (
+            _model_span("stream", canonical, wrapper, len(messages)) as span,
+            _provider_call(canonical, wrapper, span),
+        ):
             usage: dict[str, int] = {}
             iterator = model.astream(messages, **options)
             try:
@@ -657,7 +714,12 @@ class ModelRegistryNATS(SessionHost):
                 canonical, wrapper, _ = await asyncio.to_thread(
                     self._resolve, request.ref, "Embed"
                 )
-                with _model_span("embed", canonical, wrapper, len(request.texts)):
+                with (
+                    _model_span(
+                        "embed", canonical, wrapper, len(request.texts)
+                    ) as span,
+                    _provider_call(canonical, wrapper, span),
+                ):
                     vectors = (
                         [await wrapper.model.aembed_query(request.texts[0])]
                         if request.query
@@ -675,7 +737,10 @@ class ModelRegistryNATS(SessionHost):
                 "ChatStream" if operation == "stream_open" else "Chat",
             )
             if operation == "chat":
-                with _model_span("chat", canonical, wrapper, len(messages)) as span:
+                with (
+                    _model_span("chat", canonical, wrapper, len(messages)) as span,
+                    _provider_call(canonical, wrapper, span),
+                ):
                     message = await model.ainvoke(messages, **options)
                     _record_usage(span, getattr(message, "usage_metadata", None))
                 if not isinstance(message, AIMessage):
@@ -687,7 +752,7 @@ class ModelRegistryNATS(SessionHost):
             )
             self.streams[stream_id] = stream
             stream.task = asyncio.create_task(
-                self._produce(stream, model, messages, options)
+                self._produce(stream, canonical, wrapper, model, messages, options)
             )
 
             def finished(task):
