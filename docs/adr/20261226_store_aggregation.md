@@ -50,6 +50,8 @@ reads at once took longer.
   one without it. Custom activity log adapters inherit the default.
 - **Upgrade order:** the engine must know `aggregate` before a Nexus API that calls it. Until then the
   summary answers 503; the list of requests is not affected.
+- Folds in one process wait for each other. Alone, a summary of 100,000 requests takes 2.1 to 2.3 s on
+  PostgreSQL; four at once take about 8 s each, for a 10 s deadline.
 - The figures still cost a read of the frame: they are not kept. A log several times larger can pass
   the deadline again. The page then says so and offers a shorter frame.
 - More than 500 named actors (a caller refused some of a larger install's) do not fit one filter:
