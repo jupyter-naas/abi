@@ -121,6 +121,35 @@
 
 <!-- version list -->
 
+## v8.38.1 (2026-12-27)
+
+### Bug Fixes
+
+- **agents**: Sheets and Documents tools save on the revision they read
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`94c2f4d`](https://github.com/jupyter-naas/abi/commit/94c2f4d0144fac180d34fe2b0078016e9a99467e))
+
+- **nexus**: Refuse a stale save of a workbook or a document
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`b0f5b01`](https://github.com/jupyter-naas/abi/commit/b0f5b0162879cdc36e0ccfe80d71dc9ae32ac635))
+
+- **nexus-web**: Keep the draft when a workbook or document changed elsewhere
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`9654baf`](https://github.com/jupyter-naas/abi/commit/9654bafa56e7d87d7e1e85b8d98cf6d117e9c9fc))
+
+### Documentation
+
+- **nexus**: Record how conflicting office saves are refused
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`1a3fa83`](https://github.com/jupyter-naas/abi/commit/1a3fa83be5b831393f9ef98894ead3848e654fd4))
+
+### Refactoring
+
+- **nexus**: One place decides an office save conflict
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`e454b15`](https://github.com/jupyter-naas/abi/commit/e454b1579a758cef9bb6a77f8d4ad4516c527fec))
+
+
 ## v8.38.0 (2026-12-27)
 
 ### Bug Fixes
