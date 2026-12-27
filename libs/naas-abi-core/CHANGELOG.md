@@ -24,6 +24,19 @@
 
 <!-- version list -->
 
+## v7.12.0 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: A statement PostgreSQL cancels is a timeout for the caller
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`9343a7a`](https://github.com/jupyter-naas/abi/commit/9343a7aaee317d1196a0bd398639075fccdc8784))
+
+- **core**: The activity log says when a read ran out of time
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`c7c2e4e`](https://github.com/jupyter-naas/abi/commit/c7c2e4e39ddf7c512c8bee01e20e106fcd1491d3))
+
+
 ## v7.11.0 (2026-12-27)
 
 ### Features
