@@ -611,8 +611,13 @@ export function JobsTab({
     />
   ) : (
     <PageHeader
-      // The tab's own title, under the tabs (the page is named by the shell and the sidebar).
-      title={t(`views.${location.view}`)}
+      // The page and its selected tab, above the tabs. On a phone the top bar names the page.
+      title={
+        <>
+          <span className="phone:hidden">{title} · </span>
+          {t(`views.${location.view}`)}
+        </>
+      }
       // One count: the orchestrations the pickers and the search keep, of all of them.
       badge={
         location.view === 'runs'
@@ -644,7 +649,8 @@ export function JobsTab({
     <Tooltip.Provider>
       <div className="data-explorer jobs-root orch-root">
         <section className="orch-main" aria-label={title}>
-          {/* The tabs on top, the tab's title under them; a job's page has its own header. */}
+          {header}
+          {/* The tabs under the title, as on Datasets and Vectors; a job's page has none. */}
           {!location.job && (
             <Tabs
               label={t('viewsLabel')}
@@ -653,7 +659,6 @@ export function JobsTab({
               items={VIEWS.map((id) => ({ id, label: t(`views.${id}`) }))}
             />
           )}
-          {header}
           {failures && failures.count > 0 && <FailuresNotice failures={failures} onShow={showFailures} />}
           {overviewFailure && <Notice tone="error">{overviewFailure.reason}</Notice>}
           {down.map(([source, status]) => (

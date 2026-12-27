@@ -101,7 +101,7 @@ describe('JobsTab', () => {
     await mounted.flush();
     await mounted.flush();
 
-    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Jobs');
     expect(text()).toContain('2 orchestrations');
     expect(text()).not.toContain('zen');
     expect(q('[aria-label="Refresh"]')).toBeNull();
@@ -351,6 +351,16 @@ describe('JobsTab', () => {
     const selected = document.querySelector('[role="tablist"][aria-label="Orchestrations views"] [aria-selected="true"]');
     expect(selected?.textContent).toBe('Overview');
     expect(q('[data-overview]')).not.toBeNull();
+  });
+
+  it('puts the title, naming the page and its tab, above the tabs (#2322)', async () => {
+    search = '';
+    const { api } = fakeApi();
+    await open(api);
+    const title = q('h2') as HTMLElement;
+    const tabs = q('[role="tablist"][aria-label="Orchestrations views"]') as HTMLElement;
+    expect(title.textContent).toBe('Orchestrations · Overview');
+    expect(title.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {
@@ -767,7 +777,7 @@ describe('JobsTab in a workspace', () => {
     const views = '[role="tablist"][aria-label="Orchestrations views"]';
     const tabs = [...document.querySelectorAll(`${views} [role="tab"]`)].map((tab) => tab.textContent);
     expect(tabs).toEqual(['Overview', 'Runs', 'Jobs']);
-    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Jobs');
     expect(q('[aria-label="Figures"]')).toBeNull();
     expect(q('[data-job="ops.reports/digest"]')).not.toBeNull();
     expect(q('select[aria-label="Module"]')).toBeNull();
@@ -775,7 +785,7 @@ describe('JobsTab in a workspace', () => {
 
     await mounted.click(button('Runs'));
     await mounted.flush();
-    expect(q('h2')?.textContent).toBe('Runs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Runs');
     expect(q('[aria-label="Figures"]')).toBeNull();
     expect(q('[aria-label="Timeline"]')).toBeNull();
     expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=runs'), expect.anything());
