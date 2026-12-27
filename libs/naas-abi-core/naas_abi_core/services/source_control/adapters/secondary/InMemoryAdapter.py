@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Sequence
 
+from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
@@ -50,6 +51,9 @@ class InMemoryAdapter(ISourceControlAdapter):
     Fully functional for unit-testing the domain and for driving the prototype
     frontend without a live Forgejo/Gitea. Repositories, branches, proposals,
     comments, reviews and branch protection all live in memory.
+
+    One flat file tree per repository, shared by its branches. Each commit keeps
+    the tree as it was, so a file reads back at a commit id.
     """
 
     def __init__(self) -> None:
@@ -69,6 +73,11 @@ class InMemoryAdapter(ISourceControlAdapter):
         """A commit id shaped like git's (40 hexadecimal digits)."""
         self._counter += 1
         return f"{self._counter:040x}"
+
+    @staticmethod
+    def _record(repo: dict, sha: str) -> None:
+        """Keep the tree as of commit ``sha`` (contents are shared, not copied)."""
+        repo.setdefault("trees", {})[sha] = dict(repo.get("files", {}))
 
     def _repo(self, repo_id: str) -> dict:
         if repo_id not in self._repos:
@@ -128,6 +137,8 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "empty": not auto_init,
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
             }
+            for branch in branches.values():
+                self._record(self._repos[repo_id], branch["commit_sha"])
         return self._to_repo(self._repos[repo_id])
 
     def create_repo(
@@ -156,7 +167,13 @@ class InMemoryAdapter(ISourceControlAdapter):
     def get_file(
         self, *, repo_id: str, path: str, ref: str | None = None
     ) -> FileContent:
-        files = self._repo(repo_id).get("files", {})
+        repo = self._repo(repo_id)
+        files = repo.get("files", {})
+        if ref and ref not in repo["branches"] and commit_ok(ref):
+            trees = repo.get("trees", {})
+            if ref not in trees:
+                raise RepoNotFoundError(f"{repo_id}@{ref}")
+            files = trees[ref]
         if path not in files:
             raise RepoNotFoundError(f"{repo_id}:{path}")
         stored = files[path]
@@ -196,6 +213,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo.setdefault("files", {})[path] = content
         repo["empty"] = False
         sha = self._next_sha()
+        self._record(repo, sha)
         if branch in repo["branches"]:
             repo["branches"][branch]["commit_sha"] = sha
         commits = repo.setdefault("commits", [])
@@ -259,6 +277,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 store[item.path] = item.content
         repo["empty"] = False
         sha = self._next_sha()
+        self._record(repo, sha)
         if branch in repo["branches"]:
             repo["branches"][branch]["commit_sha"] = sha
         commits = repo.setdefault("commits", [])
@@ -329,6 +348,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         if name in repo["branches"]:
             raise BranchNameConflictError(f"branch '{name}' already exists")
         sha = self._next_sha()
+        self._record(repo, sha)
         repo["branches"][name] = {"name": name, "commit_sha": sha}
         return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
 
@@ -371,9 +391,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, record)
 
     def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
-        approvals = sum(
-            1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED
-        )
+        approvals = sum(1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED)
         return Proposal(
             id=record["id"],
             number=record["number"],

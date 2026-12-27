@@ -2377,6 +2377,12 @@
       "read": {
         "target": "{noun, select, document {this document} workbook {this workbook} other {this deck}}"
       },
+      "conflict": {
+        "message": "{noun, select, document {This document changed elsewhere, so your edits are not saved. Load the latest version (your edits are discarded), or save yours over it.} workbook {This workbook changed elsewhere, so your edits are not saved. Load the latest version (your edits are discarded), or save yours over it.} other {This deck changed elsewhere, so your edits are not saved. Load the latest version (your edits are discarded), or save yours over it.}}",
+        "loadLatest": "Load the latest",
+        "keepMine": "Save mine",
+        "reloaded": "{noun, select, document {This document changed elsewhere: it was reloaded with the latest version.} workbook {This workbook changed elsewhere: it was reloaded with the latest version.} other {This deck changed elsewhere: it was reloaded with the latest version.}}"
+      },
       "statusBar": {
         "refresh": "{noun, select, document {Refresh document from workspace (⌘R)} workbook {Refresh workbook from workspace (⌘R)} other {Refresh deck from workspace (⌘R)}}"
       },

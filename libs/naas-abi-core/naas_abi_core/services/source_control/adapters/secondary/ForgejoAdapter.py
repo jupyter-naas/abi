@@ -779,9 +779,18 @@ class ForgejoAdapter(ISourceControlAdapter):
         return [self._to_commit(c) for c in items]
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:
-        branches = self._request("GET", self._repo(repo_id, "/branches"))
-        items = branches if isinstance(branches, list) else []
-        return [self._to_branch(b) for b in items]
+        # Every page, as list_repos: a branch past the first one reads as missing.
+        branches: list[Branch] = []
+        page = 1
+        while True:
+            result = self._request(
+                "GET", self._repo(repo_id, f"/branches?limit=50&page={page}")
+            )
+            items = result if isinstance(result, list) else []
+            branches += [self._to_branch(b) for b in items]
+            if len(items) < 50:
+                return branches
+            page += 1
 
     def create_branch(self, *, repo_id: str, name: str, from_ref: str) -> Branch:
         branch = self._request(

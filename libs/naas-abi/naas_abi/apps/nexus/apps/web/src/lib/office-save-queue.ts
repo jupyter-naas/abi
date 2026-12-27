@@ -22,6 +22,8 @@ export interface OfficeSaveQueue<T> {
   isDirty(): boolean;
   isSaving(): boolean;
   save(): Promise<OfficeSaveOutcome<T>>;
+  /** When the saves already asked for have ended. */
+  settled(): Promise<void>;
   dispose(): void;
 }
 
@@ -83,6 +85,9 @@ export function createOfficeSaveQueue<T>(
         queued = follow;
       }
       return queued;
+    },
+    async settled() {
+      await (queued ?? running);
     },
     dispose() {
       disposed = true;

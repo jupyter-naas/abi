@@ -7,6 +7,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     HeadMovedError,
     ISourceControlAdapter,
+    RepoNotFoundError,
 )
 
 REQUIRED_METHODS = (
@@ -130,6 +131,17 @@ class ConditionalWriteContract(ABC):
         assert len(landed) == 1 and len(refused) == 3
         assert refused == [landed[0]] * 3
         assert self._head(adapter, repo_id, branch) == landed[0]
+
+    def test_a_file_reads_back_as_it_was_at_a_commit(self, writable) -> None:
+        adapter, repo_id, branch = writable
+        empty = self._head(adapter, repo_id, branch)
+        first = self._write(adapter, repo_id, branch, "first", empty).sha
+        second = self._write(adapter, repo_id, branch, "second", first).sha
+
+        assert self._read(adapter, repo_id, first) == "first"
+        assert self._read(adapter, repo_id, second) == "second"
+        with pytest.raises(RepoNotFoundError):
+            self._read(adapter, repo_id, empty)
 
     def test_a_missing_branch_is_not_found(self, writable) -> None:
         adapter, repo_id, branch = writable
