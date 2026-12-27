@@ -62,6 +62,7 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
     encode,
 )
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     MAX_BATCH_WRITES,
     MAX_IN_VALUES,
     MAX_PAGE_SIZE,
@@ -144,9 +145,9 @@ def _filters(query: ActivityLogQuery) -> list[Predicate]:
 
 
 def _across(query: ActivityLogQuery, actors: set[str] | None) -> list[Predicate]:
-    """``_filters``, and ``actors`` when one filter can name them all."""
+    """``_filters``, and ``actors`` (None: every actor)."""
     where = _filters(query)
-    if actors is not None and len(actors) <= MAX_IN_VALUES:
+    if actors is not None:
         names: list[Value] = [*sorted(actors)]
         where.append(("actor_id", "in", names))
     return where
@@ -411,9 +412,11 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         if (query.limit is not None and query.limit <= 0) or wanted == set():
             yield iter(())
             return
+        # More actors than a page's filter can name: read them all, keep those.
+        nameable = wanted is None or len(wanted) <= MAX_IN_VALUES
         documents = self._store().iterate(
             EVENTS,
-            where=_across(query, wanted),
+            where=_across(query, wanted if nameable else None),
             order_by=_by_time(query),
             batch=min(query.limit or MAX_PAGE_SIZE, MAX_PAGE_SIZE),
         )
@@ -439,7 +442,7 @@ class ActivityLogDocumentAdapter(IActivityLogAdapter):
         if (
             (query.limit is not None and query.limit <= 0)
             or wanted == set()
-            or (wanted is not None and len(wanted) > MAX_IN_VALUES)
+            or (wanted is not None and len(wanted) > MAX_AGGREGATE_IN_VALUES)
         ):
             return super().aggregate(groupings, query, wanted)
         return self._store().aggregate(

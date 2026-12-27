@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     MAX_BATCH_WRITES,
     CollectionNotFound,
     CollectionSpec,
@@ -1134,6 +1135,34 @@ class DocumentSecondaryAdapterContract(ABC):
                 groupings, by_group(found), by_group(expected), strict=True
             ):
                 assert ours == theirs, (grouping, limit)
+
+    @pytest.mark.parametrize("operator", ["in", "nin"])
+    def test_aggregate_filters_on_more_values_than_a_page_does(self, docs, operator):
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="records",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        kinds = ["who-1", 7, 7.0, True, 1, None, base, b"1", [1], {"a": 1}, "other"]
+        for n, value in enumerate(kinds):
+            data = {"at": base + timedelta(hours=n), "n": n, "x": value}
+            docs.put("module", "records", f"d{n}", data, None)
+        docs.put("module", "records", "absent", {"at": base, "n": 99}, None)
+        absent = [f"absent-{n}" for n in range(MAX_AGGREGATE_IN_VALUES - 7)]
+        many = [*absent, "who-1", 7, True, None, base, [1], {"a": 1}]
+        matched = {0, 1, 2, 3, 5, 6, 8, 9}
+        if operator == "nin":
+            matched = set(range(len(kinds))) - matched
+        for where in ([], [("at", "gte", base)]):
+            found, _ = self._aggregate(
+                docs, Grouping(by=(Key(("n",)),)), where=[*where, ("x", operator, many)]
+            )
+            assert set(found) == {(n,) for n in matched}
+        with pytest.raises(ValueError):
+            self._aggregate(docs, Grouping(), where=[("x", operator, [*many, "more"])])
 
     def test_aggregate_refuses_what_find_refuses(self, docs):
         with pytest.raises(CollectionNotFound):

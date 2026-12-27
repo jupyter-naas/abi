@@ -46,6 +46,7 @@ class TestActivityLogSqliteAdapter(GenericActivityLogSecondaryAdapterTest):
         actor = f"user:{uuid4()}"
         adapter = ActivityLogSqliteAdapter(data_dir=str(tmp_path))
         try:
+
             def _writer(i: int) -> None:
                 adapter.record(
                     ActivityEvent(
@@ -112,6 +113,7 @@ class TestActivityLogSqliteAdapter(GenericActivityLogSecondaryAdapterTest):
             adapter.shutdown()
 
             import os
+
             files = os.listdir(tmp_path)
             sqlite_files = [f for f in files if f.endswith(".sqlite")]
             assert len(sqlite_files) == 1

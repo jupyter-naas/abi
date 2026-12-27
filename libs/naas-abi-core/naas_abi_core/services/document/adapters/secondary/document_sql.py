@@ -24,6 +24,7 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
     value_sort_parts,
 )
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     CollectionNotFound,
     CollectionSpec,
     Document,
@@ -190,6 +191,23 @@ class DocumentSQL(ABC):
         params.append(sqlite_json_key(raw))
         return f"{key} = {self.p}"
 
+    def among(self, expression: str, values: Sequence[Value], params: list[Any]) -> str:
+        """``equal`` to one of ``values``, as one list: PostgreSQL hashes it where
+        an OR tests each row against each value, and SQLite limits an OR's
+        depth. Appends to `params` as ``equal`` does."""
+        if self.pg:
+            params.append([dumps(encode(value)) for value in values])
+            return f"COALESCE({expression} = ANY(CAST({self.p} AS JSONB[])), FALSE)"
+        named = [value for value in values if value is not None]
+        clauses = []
+        if named:
+            params.extend(sqlite_json_key(dumps(encode(value))) for value in named)
+            marks = ", ".join([self.p] * len(named))
+            clauses.append(f"{self.equality_key(expression)} IN ({marks})")
+        if len(named) < len(values):
+            clauses.append(self.equal(expression, None, params))
+        return " OR ".join(clauses) or "FALSE"
+
     def gin_hint(self, field: str, values: Sequence[Value], params: list[Any]) -> str:
         """Containment candidates for a positive equality match on `field`.
 
@@ -239,19 +257,7 @@ class DocumentSQL(ABC):
                     clause += f" AND {self.gin_hint(field, [value], params)}"
             elif operator in ("in", "nin"):
                 assert isinstance(value, list)
-                if self.pg:
-                    # One array, which PostgreSQL hashes: an OR of equalities
-                    # tests each row against each value.
-                    params.append([dumps(encode(item)) for item in value])
-                    clause = f"COALESCE({expression} = ANY(CAST({self.p} AS JSONB[])), FALSE)"
-                else:
-                    clause = (
-                        " OR ".join(
-                            self.equal(expression, item, params) for item in value
-                        )
-                        or "FALSE"
-                    )
-                clause = f"({clause})"
+                clause = f"({self.among(expression, value, params)})"
                 if operator == "nin":
                     clause = (
                         f"{expression} IS NOT NULL AND NOT COALESCE({clause}, FALSE)"
@@ -943,7 +949,7 @@ class DocumentSQL(ABC):
         """One statement: the fields the figures need are read once, given SQL
         types (``figures``), then grouped for each grouping. Only the groups leave
         the database: those ``aggregation.fold`` answers, whatever the backend."""
-        where = validate_query(where, order_by)
+        where = validate_query(where, order_by, max_in_values=MAX_AGGREGATE_IN_VALUES)
         groupings = validate_groupings(groupings)
         validate_limit(limit)
         params: list[Any] = []

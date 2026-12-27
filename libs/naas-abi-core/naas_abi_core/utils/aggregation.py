@@ -1,8 +1,9 @@
 """Figures over many records, computed where the records are stored.
 
-A store reads a few fields of each matching record (``paths_of``) and folds them
-(``fold``): counts, the newest date and a quantile, per group. Only the figures
-leave it. The fold is the same whatever the store, so the figures are too.
+Counts, the newest date and a quantile, per group: only the figures leave the
+store. ``fold`` says what they are, over a few fields of each record
+(``paths_of``). A store that groups its rows itself answers the same ones: the
+Document Service's contract tests compare the two.
 
 Used by the Document Service and the activity log (``aggregate``); on the wire,
 ``engine/nats_aggregation``.
@@ -69,7 +70,7 @@ class Aggregation:
 
 
 def paths_of(groupings: Sequence[Grouping]) -> tuple[Path, ...]:
-    """The fields ``fold`` needs of each record, in the order it takes them."""
+    """The fields the figures need of each record, in the order ``fold`` takes them."""
     paths: dict[Path, None] = {}
     for grouping in groupings:
         for path in (

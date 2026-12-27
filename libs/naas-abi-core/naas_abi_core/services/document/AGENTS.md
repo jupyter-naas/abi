@@ -172,8 +172,10 @@ documents.ensure_collection(
   path inside objects, or a date's step), with the newest date and the
   nearest-rank quantile of a field when asked. A list, an object, bytes and an
   absent field group as None; booleans are not numbers. With `limit`, the first
-  documents in `order_by` are summed and `truncated` says there were more. Both
-  SQL backends read only those fields and share one fold, so their figures agree.
+  documents in `order_by` are summed and `truncated` says there were more. An `in`
+  or `nin` names up to 10,000 values here (`MAX_AGGREGATE_IN_VALUES`), 500 elsewhere.
+  Both SQL backends group the rows in one statement (`DocumentSQL.aggregate`); the
+  contract tests hold their figures to those of the Python `fold`.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
   an already committed prefix (`put_batch` is the atomic one). `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
