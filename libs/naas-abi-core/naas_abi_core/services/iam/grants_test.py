@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
-
 import pytest
 
 from naas_abi_core.services.iam import grants
@@ -796,16 +794,19 @@ def test_grantable_compares_a_workspace_s_patterns_with_its_own_only(
         statements.append(_allow(["triple_store:*"], [*graphs, f"{graphs[0]}/*"]))
         statements.append(_deny(["triple_store:Query"], [graphs[1]]))
     compared = 0
-    embeds = grants._embeds
 
-    def counted(grant, held):
-        nonlocal compared
-        compared += 1
-        return embeds(grant, held)
+    def counted(compare):
+        def counting(*asked):
+            nonlocal compared
+            compared += 1
+            return compare(*asked)
+
+        return counting
 
     for cached in (grants._restrict, grants._covered, grants._overlaps):
         cached.cache_clear()
-    monkeypatch.setattr(grants, "_embeds", counted)
+    for compare in ("_embeds", "overlaps"):
+        monkeypatch.setattr(grants, compare, counted(getattr(grants, compare)))
     found = Holdings([_side(*statements)], _registry()).grantable(scope)
 
     answered = [len(a.resources) for c in found for a in c.actions]
@@ -1249,17 +1250,19 @@ def test_outermost_keeps_what_comparing_every_pair_keeps():
                 proven.append(c)
         return [c for c in candidates if c in proven]
 
+    def run(outermost, candidates: list[str], refused: int):
+        asked: list[str] = []
+
+        def keeps(pattern: str) -> bool:
+            asked.append(pattern)
+            return not refused or len(pattern) % refused != 0
+
+        return outermost(candidates, keeps), asked
+
     patterns = _patterns(400, seed=23)
     for start in range(10):
-        candidates = patterns[start::10]
         for refused in (0, 2, 3):
-            asked: list[list[str]] = [[], []]
-
-            def keeps(log: list[str], refused: int, pattern: str) -> bool:
-                log.append(pattern)
-                return not refused or len(pattern) % refused != 0
-
-            assert grants._outermost(
-                candidates, partial(keeps, asked[0], refused)
-            ) == by_pairs(candidates, partial(keeps, asked[1], refused))
-            assert asked[0] == asked[1]
+            candidates = patterns[start::10]
+            assert run(grants._outermost, candidates, refused) == run(
+                by_pairs, candidates, refused
+            )

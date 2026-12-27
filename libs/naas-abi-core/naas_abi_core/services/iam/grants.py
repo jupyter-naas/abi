@@ -823,6 +823,8 @@ class Side:
 
 
 TOO_COSTLY = "proving you hold it takes too long: name fewer, or simpler, resources"
+# The resources and the excluded of a ``GrantableAction``.
+Listed = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -837,8 +839,6 @@ class Uncovered:
 
 
 StatementsByAction = dict[tuple[str, ...], list[HeldStatement]]
-# The resources and the excluded of a ``GrantableAction``.
-Listed = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 @dataclass
@@ -912,10 +912,6 @@ class Holdings:
         catalog = self.catalogs.get(service)
         spec = catalog.action(name) if catalog is not None else None
         return [(service, t) for t in spec.resource_types] if spec is not None else []
-
-    def _on_containers(self, action: str) -> bool:
-        """Whether ``action`` is on a container type (unknown: no)."""
-        return any(self.catalogs.is_container(s, t) for s, t in self._types(action))
 
     def _on_platform_own(self, action: str) -> bool:
         """Whether ``action`` may name the platform's own policies, groups or
@@ -1166,15 +1162,13 @@ class Holdings:
         denies = tuple(
             d for i in range(len(self.sides)) for d, _policy in self._denied(i, action)
         )
-        on_containers = self._on_containers(action)
         # For a typed, non-container action the subtree from "*" always passes
         # keeps under a sole, unrestricted Allow with no applicable Deny. It
         # embeds every narrower candidate. The scope itself is still checked.
         if (
             self._unrestricted_allow
             and not denies
-            and not on_containers
-            and all(u.final for u, _c in typed)
+            and all(u.final and not c for u, c in typed)
         ):
             own: tuple[str, ...] = ("*",)
         else:
@@ -1184,12 +1178,14 @@ class Holdings:
             own = self._allowed(
                 0, action, on_containers=bool(typed) and all(c for _u, c in typed)
             )
+        if not own:
+            return None
         others = tuple(
             tuple(self._allowed(i, action, on_containers=c) for _u, c in typed)
             for i in range(1, len(self.sides))
         )
         bounds = _chain_bounds(parents, action, scope)
-        question = (typed, on_containers, own, others, denies, bounds)
+        question = (typed, own, others, denies, bounds)
         if question not in answers:
             answers[question] = self._patterns_at(scope, *question)
         answer = answers[question]
@@ -1199,7 +1195,6 @@ class Holdings:
         self,
         scope: str,
         typed: tuple[tuple[Universe, bool], ...],
-        on_containers: bool,
         own: tuple[str, ...],
         others: tuple[tuple[tuple[str, ...], ...], ...],
         denies: tuple[str, ...],
@@ -1210,6 +1205,7 @@ class Holdings:
         the first side holds it on; ``others``: each other side, per type; ``bounds``: a
         sub-policy's chain (``()``: no chain, None: it allows the action nowhere)."""
         universes = [u for u, _container in typed]
+        on_containers = any(c for _u, c in typed)
 
         def keeps(restricted: str) -> bool:
             if (restricted == scope or on_containers) and not any(
@@ -1238,10 +1234,11 @@ class Holdings:
             # What the chain brings back (a narrower pattern of a parent) is
             # checked as the caller's own are: a Deny that covers it drops it.
             kept = [r for r in _within_parents(kept, bounds, scope) if keeps(r)]
+        by_prefix = _by_prefix(denies)
         for restricted in kept:
             excluded.update(
                 d
-                for d in denies
+                for d in _compatible_in(restricted, by_prefix)
                 if any(overlaps(restricted, (d,), u) for u in universes)
             )
         if not kept:
