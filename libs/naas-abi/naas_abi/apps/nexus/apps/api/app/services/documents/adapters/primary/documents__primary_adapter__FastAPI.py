@@ -1280,19 +1280,6 @@ def _sidecar_tool_call(
         return {"error": f"sidecar {tool_name} failed: {exc}"}
 
 
-def _read_document_via_sidecar(
-    base: str | None, secret: str | None, *, document_path: str
-) -> str | None:
-    """Return document HTML from the Coder sidecar, or None when unavailable."""
-    if not _probe_sidecar(base, secret):
-        return None
-    result = _sidecar_tool_call(base, secret, "read_file", {"path": document_path}, timeout_s=10.0)
-    if result.get("error") or result.get("binary"):
-        return None
-    content = result.get("content")
-    return content if isinstance(content, str) else None
-
-
 def _write_document_via_sidecar(
     base: str | None, secret: str | None, *, document_path: str, html: str
 ) -> bool:

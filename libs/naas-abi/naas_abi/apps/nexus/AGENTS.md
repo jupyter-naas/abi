@@ -1255,8 +1255,16 @@ and `pnpm typecheck`. Backend: run pytest on `apps/nexus/sheets/`,
 `agents/SheetsAgent_test.py`, and the sheets primary adapter tests. The skill's
 validation script checks HTML workbooks without mutating formulas.
 
-Sheets mutations require writer membership. Saves use the existing source-control
-upsert operations. Git is authoritative; sidecars are mirrors.
+Sheets mutations require writer membership. Git is authoritative; sidecars are mirrors.
+
+## Sheets and Documents: conflicting saves (#1301)
+
+A save names the revision it was read at (`base`, the read's `commit_sha`) and lands only if the
+content did not change since, else 409 `{message, base, conflict}`: neither git nor the sidecar's copy
+changes. The editors keep the draft and offer both versions (`lib/office-revision.ts`,
+`components/office/office-conflict.tsx`); the agents' tools take the `revision` they read. Every write
+goes through `apps/api/app/services/git_projects/adapters/secondary/content_saves.py`. ADR:
+`docs/adr/20261227_nexus_office_save_conflicts.md`.
 
 ## Git-backed projects and Slides storage
 

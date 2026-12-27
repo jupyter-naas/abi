@@ -38,7 +38,6 @@ from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary.docume
     _paths_for,
     _probe_sidecar,
     _project_path,
-    _read_document_via_sidecar,
     _repo_id,
     _runtime_label,
     _sidecar_tool_call,
@@ -645,10 +644,6 @@ def test_sidecar_tool_helpers_require_binding() -> None:
     assert _sidecar_tool_call(None, "s", "read_file", {"path": "x"}) == {
         "error": "sidecar not bound"
     }
-    assert (
-        _read_document_via_sidecar(None, "s", document_path="documents/ws/demo/document.html")
-        is None
-    )
     assert (
         _write_document_via_sidecar(
             None, "s", document_path="documents/ws/demo/document.html", html="<html></html>"

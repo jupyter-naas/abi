@@ -1204,19 +1204,6 @@ def _sidecar_tool_call(
         return {"error": f"sidecar {tool_name} failed: {exc}"}
 
 
-def _read_workbook_via_sidecar(
-    base: str | None, secret: str | None, *, workbook_path: str
-) -> str | None:
-    """Return deck HTML from the Coder sidecar, or None when unavailable."""
-    if not _probe_sidecar(base, secret):
-        return None
-    result = _sidecar_tool_call(base, secret, "read_file", {"path": workbook_path}, timeout_s=10.0)
-    if result.get("error") or result.get("binary"):
-        return None
-    content = result.get("content")
-    return content if isinstance(content, str) else None
-
-
 def _write_workbook_via_sidecar(
     base: str | None, secret: str | None, *, workbook_path: str, html: str
 ) -> bool:
@@ -3267,5 +3254,4 @@ async def reorder_workbook_tabs_route(
 
 # Tests and chat streaming may still import the Slides-era alias names.
 lookup_slides_sidecar = lookup_sheets_sidecar
-_read_deck_via_sidecar = _read_workbook_via_sidecar
 _write_deck_via_sidecar = _write_workbook_via_sidecar

@@ -37,7 +37,6 @@ from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary.sheets__p
     _paths_for,
     _probe_sidecar,
     _project_path,
-    _read_deck_via_sidecar,
     _repo_id,
     _runtime_label,
     _sidecar_tool_call,
@@ -493,7 +492,6 @@ def test_sidecar_tool_helpers_require_binding() -> None:
     assert _sidecar_tool_call(None, "s", "read_file", {"path": "x"}) == {
         "error": "sidecar not bound"
     }
-    assert _read_deck_via_sidecar(None, "s", workbook_path="sheets/ws/demo/workbook.html") is None
     assert (
         _write_deck_via_sidecar(
             None, "s", workbook_path="sheets/ws/demo/workbook.html", html="<html></html>"
