@@ -136,12 +136,9 @@ make check-marketplace
 
 # Formatting
 make fmt
-# or
-uv run --frozen --only-group lint ruff format
 
 # Lint only, with the ruff of uv.lock like `make check` and CI (`uvx ruff` is the latest release)
 uv run --frozen --only-group lint ruff check libs/naas-abi-core libs/naas-abi libs/naas-abi-cli
-uv run --frozen --only-group lint ruff check libs/naas-abi-marketplace
 
 # Wheel and sdist size of every published package, against the 10 MiB budget
 make check-package-size
