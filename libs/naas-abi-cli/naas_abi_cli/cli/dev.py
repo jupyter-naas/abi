@@ -1765,12 +1765,14 @@ def _follow_until_interrupt(
     started: list[ServiceSpec],
     ports: dict[str, int],
     log_level: str | None = None,
+    config_overlay: Path | None = None,
     start_module=None,
 ) -> None:
     """Live status bar + hint pinned at the bottom; logs scroll above them.
 
     The terminal's own scrollback works (no alt-screen). Hotkeys 1/2/3 filter
-    which service streams; 0 returns to interleaved.
+    which service streams; 0 returns to interleaved. `r` restarts the services
+    with the `log_level` and `config_overlay` they were started with.
     """
     console = Console()
     outer_stop_event = threading.Event()  # keyboard + probe + main loop
@@ -1921,7 +1923,7 @@ def _follow_until_interrupt(
                 if name not in KNOWN_SERVICES:
                     started.append(start_module(name))
                     continue
-                spec = _start_service(name, ports, log_level)
+                spec = _start_service(name, ports, log_level, config_overlay)
                 started.append(spec)
                 # Same boot-dependency wait as the initial `dev_up`.
                 if (
@@ -2333,6 +2335,7 @@ def dev_up(
         started,
         ports,
         log_level,
+        config_overlay,
         # Only called to restart a module this run started (the `r` hotkey).
         start_module=lambda name: _start_module(
             modules[name], _module_overlay(config_overlay)
