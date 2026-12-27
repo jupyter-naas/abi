@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from naas_abi_core.services.triple_store.iam_catalog import PLATFORM_GRAPH
+from naas_abi_core.services.triple_store.iam_catalog import PLATFORM_GRAPH, USER_GRAPHS
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 NEXUS_GRAPH = "http://ontology.naas.ai/graph/nexus"
@@ -12,8 +12,9 @@ SCHEMA_GRAPH = "http://ontology.naas.ai/graph/schema"
 # Nexus's own graph of every organization's people, workspaces and memberships.
 NEXUS_IDENTITY_GRAPH = "http://ontology.naas.ai/graph/nexus-identity"
 # What the platform is made of (#2235), for its administrators (``PLATFORM_GRAPH``), and
-# below it one graph per organization and one per workspace, for the admins of each. The
-# identity graph sync writes them; no one else does (core ``triple_store/iam_catalog.SEALS``).
+# below it one graph per organization and one per workspace, for the admins of each, and one
+# per person, for that person alone (#2236, ``USER_GRAPHS``). The identity graph sync writes
+# them; no one else does (core ``triple_store/iam_catalog.SEALS``).
 ORGANIZATION_GRAPHS = f"{PLATFORM_GRAPH}/organization/"
 WORKSPACE_GRAPHS = f"{PLATFORM_GRAPH}/workspace/"
 
@@ -26,6 +27,12 @@ def organization_graph(organization_id: str) -> str:
 def workspace_graph(workspace_id: str) -> str:
     """The platform's graph of one workspace."""
     return f"{WORKSPACE_GRAPHS}{quote(workspace_id, safe='')}"
+
+
+def user_graph(user_id: str) -> str:
+    """The platform's graph of one person, by the id their calls name them by (their Nexus
+    account's, as for My Drive): what IAM seals it to."""
+    return f"{USER_GRAPHS}{quote(user_id, safe='')}"
 
 
 def is_platform_graph(iri: str) -> bool:

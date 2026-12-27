@@ -71,19 +71,12 @@ def platform_vocabulary() -> Graph:
     """The running code's. Shared: read it, never change it."""
     catalogs = platform_catalogs()
     graph = Graph()
-
-    def named(iri: str, kind: URIRef, label: str) -> URIRef:
-        subject = URIRef(iri)
-        graph.add((subject, RDF.type, kind))
-        graph.add((subject, RDFS.label, Literal(label)))
-        return subject
-
     held = actions_of_roles(catalogs)
     reached = frozenset().union(*held.values())
 
     for policy, levels in iam_ontology.ROLE_LEVELS.items():
         name = policy.removeprefix("builtin.").replace("_", " ")
-        role = named(iam_ontology.role_iri(policy), OWL.Class, f"built-in {name} role")
+        role = _named(graph, iam_ontology.role_iri(policy), OWL.Class, f"built-in {name} role")
         graph.add((role, RDFS.subClassOf, ABI.BuiltInRole))
         graph.add((role, ABI.iamPolicy, Literal(policy)))
         for level in levels:
@@ -94,26 +87,73 @@ def platform_vocabulary() -> Graph:
             graph.add((role, ABI.hasRealization, URIRef(action_iri(*action.split(":", 1)))))
 
     for key in KNOWN_FEATURE_KEYS:
-        graph += Feature(_uri=iam_ontology.feature_iri(key), label=key, feature_key=key).rdf()
+        graph += _feature(key)
 
     for catalog in catalogs:
         actions = [a for a in catalog.actions if catalog.qualified(a.name) in reached]
         if not actions:
             continue
-        service = named(iam_ontology.service_iri(catalog.service), ABI.Service, catalog.service)
-        graph.add((service, RDF.type, OWL.NamedIndividual))
         for spec in actions:
-            qualified = catalog.qualified(spec.name)
-            action = named(action_iri(catalog.service, spec.name), OWL.Class, qualified)
-            graph.add((action, RDFS.subClassOf, ABI.ActionType))
-            graph.add((action, ABI.actionLevel, Literal(spec.level)))
-            graph.add((service, ABI.hasAction, action))
-            feature = FEATURE_OF.get(spec.name) if catalog is NEXUS_CATALOG else None
+            action = _action(graph, catalog.service, spec.name, spec.level)
+            feature = gate_of(catalog.qualified(spec.name))
             if feature is not None:
                 gate = URIRef(iam_ontology.feature_iri(feature))
                 graph.add((gate, NEXUS.gatesAction, action))
             for event_type in spec.events:
-                event = named(event_type, OWL.Class, label_of(event_type))
+                event = _named(graph, event_type, OWL.Class, label_of(event_type))
                 graph.add((event, RDFS.subClassOf, ABI.LogProcess))
                 graph.add((event, ABI.realizesAction, action))
     return graph
+
+
+def access_vocabulary(actions: Iterable[str], features: Iterable[str]) -> Graph:
+    """What a graph of what someone may do says of ``actions`` (qualified) and
+    ``features``, and of nothing else: the same terms as ``platform_vocabulary``, less
+    the event types."""
+    graph = Graph()
+    usable = set(features)
+    levels = _levels()
+    for key in usable:
+        graph += _feature(key)
+    for qualified in set(actions):
+        service, name = qualified.split(":", 1)
+        action = _action(graph, service, name, levels.get(qualified))
+        feature = gate_of(qualified)
+        if feature in usable:
+            graph.add((URIRef(iam_ontology.feature_iri(feature)), NEXUS.gatesAction, action))
+    return graph
+
+
+def gate_of(qualified: str) -> str | None:
+    """The feature that gates an action, if one does."""
+    service, name = qualified.split(":", 1)
+    return FEATURE_OF.get(name) if service == NEXUS_CATALOG.service else None
+
+
+@lru_cache(maxsize=1)
+def _levels() -> dict[str, str]:
+    return {c.qualified(a.name): a.level for c in platform_catalogs() for a in c.actions}
+
+
+def _named(graph: Graph, iri: str, kind: URIRef, label: str) -> URIRef:
+    subject = URIRef(iri)
+    graph.add((subject, RDF.type, kind))
+    graph.add((subject, RDFS.label, Literal(label)))
+    return subject
+
+
+def _feature(key: str) -> Graph:
+    return Feature(_uri=iam_ontology.feature_iri(key), label=key, feature_key=key).rdf()
+
+
+def _action(graph: Graph, service: str, name: str, level: str | None) -> URIRef:
+    """An action's type, and the service it is of. No level: a remote module's, whose
+    catalog is not in the code."""
+    action = _named(graph, action_iri(service, name), OWL.Class, f"{service}:{name}")
+    graph.add((action, RDFS.subClassOf, ABI.ActionType))
+    if level is not None:
+        graph.add((action, ABI.actionLevel, Literal(level)))
+    of = _named(graph, iam_ontology.service_iri(service), ABI.Service, service)
+    graph.add((of, RDF.type, OWL.NamedIndividual))
+    graph.add((of, ABI.hasAction, action))
+    return action

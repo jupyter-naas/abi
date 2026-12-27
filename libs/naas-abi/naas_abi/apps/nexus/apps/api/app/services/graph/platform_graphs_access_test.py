@@ -26,8 +26,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
     client,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_graphs import read_all_names
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__access import (  # noqa: E501
+    PersonAccessSecondaryAdapterIam,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__catalog import (  # noqa: E501
     PlatformGraphCatalogSecondaryAdapterTripleStore,
 )
@@ -37,18 +41,22 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
     IdentityGraphStoreSecondaryAdapterTripleStore,
 )
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs_service import (
     PlatformGraphsService,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
+    IdentityMembership,
     IdentityOrganization,
+    IdentityOrganizationMembership,
     IdentitySnapshot,
+    IdentityUser,
     IdentityWorkspace,
     PlatformSnapshot,
 )
 from naas_abi.apps.nexus.graph_policy_config import (
     PLATFORM_GRAPH,
     organization_graph,
+    user_graph,
     workspace_graph,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
@@ -109,7 +117,16 @@ class _Updates:
 
 def _snapshot() -> IdentitySnapshot:
     return IdentitySnapshot(
-        users=[],
+        users=[
+            IdentityUser(
+                id=name,
+                name=name.title(),
+                email=f"{name}@example.org",
+                created_at=T0,
+                is_superadmin=name == "root",
+            )
+            for name in PEOPLE
+        ],
         organizations=[
             IdentityOrganization(o, o.title(), o, "root", T0) for o in ("acme", "globex")
         ],
@@ -125,10 +142,19 @@ def _snapshot() -> IdentitySnapshot:
             )
             for org in ("acme", "globex")
         ],
-        organization_memberships=[],
-        memberships=[],
+        organization_memberships=[
+            IdentityOrganizationMembership("om-alice", "acme", "alice", "admin", T0)
+        ],
+        memberships=[
+            IdentityMembership(f"m-{name}", "acme-ws", name, role, T0)
+            for name, role in (("dora", "member"), ("erin", "admin"))
+        ],
         platform=PlatformSnapshot(
-            host="nexus.example.org", applied_at=T0, enabled_features=[], tenant={}, settings={}
+            host="nexus.example.org",
+            applied_at=T0,
+            enabled_features=list(KNOWN_FEATURE_KEYS),
+            tenant={},
+            settings={},
         ),
     )
 
@@ -146,13 +172,18 @@ class World:
         self.nexus.iam.store.remove_group_member(group, self.nexus.principal(user))
         self.nexus.iam._changed()
 
-    async def sync(self) -> None:
+    def graph_of(self, user: str) -> str:
+        """The graph about ``user``."""
+        return user_graph(user)
+
+    async def sync(self, snapshot: IdentitySnapshot | None = None) -> None:
         with as_service_account("api"):
             await PlatformGraphsService(
                 store=IdentityGraphStoreSecondaryAdapterTripleStore(lambda: _Updates(self.store)),
                 access=PlatformGraphAccessSecondaryAdapterIam(),
                 catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(lambda: self.store),
-            ).sync(_snapshot())
+                people=PersonAccessSecondaryAdapterIam(),
+            ).sync(snapshot or _snapshot())
 
     async def post(self, user: str, path: str, body: dict):
         async with client(self.app, user) as http:
@@ -341,11 +372,12 @@ async def test_a_deny_on_its_graph_wins_over_the_admins_grant(world) -> None:
 
 @pytest.mark.asyncio
 async def test_no_one_writes_clears_or_drops_them(world) -> None:
-    size = {uri: _size(world.store, uri) for uri in OWN}
+    own = (*OWN, world.graph_of("dora"), world.graph_of("root"))
+    size = {uri: _size(world.store, uri) for uri in own}
     assert all(size.values())
     triple = Graph().parse(data="<urn:a> <urn:b> <urn:c> .", format="turtle")
     for user in PEOPLE:
-        for uri in OWN:
+        for uri in own:
             for name in ("clear", "delete"):
                 response = await world.post(
                     user, f"/{name}", {"workspace_id": "acme-ws", "uri": uri}
@@ -369,10 +401,128 @@ async def test_no_one_writes_clears_or_drops_them(world) -> None:
                         )
                     ):
                         change()
-    assert {uri: _size(world.store, uri) for uri in OWN} == size
+    assert {uri: _size(world.store, uri) for uri in own} == size
 
 
 def _size(store: TripleStoreService, uri: str) -> int:
     with as_service_account("api"):
         [[count]] = store.query(f"SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH <{uri}> {{ ?s ?p ?o }} }}")
     return int(count)
+
+
+# --- the graph about a person (#2236) ------------------------------------------------------
+
+
+async def _people_shown(world, user: str) -> set[str]:
+    """Whose graph the workspace shows ``user``."""
+    with use_call_context(world.nexus.context(user)):
+        scope = await load_workspace_scope(None, world.store, "acme-ws", user)
+    names = {world.graph_of(name): name for name in PEOPLE}
+    assert not scope.writable & names.keys()
+    return {names[iri] for iri in scope.readable if iri in names}
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_shows_each_person_their_own_graph_alone(world) -> None:
+    for user in PEOPLE:
+        assert await _people_shown(world, user) == {user}
+    # What their graph is does not open the workspace's, nor the workspace theirs.
+    assert await _of_workspace(world, "dora") == (set(), set())
+
+
+@pytest.mark.asyncio
+async def test_no_page_shows_a_persons_graph_to_anyone_else(world) -> None:
+    dora = world.graph_of("dora")
+    pages = {
+        "/explorer": {"workspace_id": "acme-ws"},
+        "/admin/explorer": {},
+        "/organizations/acme/explorer": {},
+    }
+    for user in PEOPLE:
+        for prefix, body in pages.items():
+            shown = (user, prefix) == ("dora", "/explorer")
+            listed = await world.post(user, f"{prefix}/catalog", body)
+            graphs = listed.json().get("graphs", []) if listed.status_code == 200 else []
+            assert (dora in {g["uri"] for g in graphs}) is shown, (user, prefix)
+            for read in ("instances", "overview", "network"):
+                found = await world.post(user, f"{prefix}/{read}", {**body, "graph_uris": [dora]})
+                assert (found.status_code == 200) is shown, (user, prefix, read, found.text)
+
+
+@pytest.mark.asyncio
+async def test_no_query_reads_a_persons_graph_for_anyone_else(world) -> None:
+    dora = world.graph_of("dora")
+    asked = (
+        f"SELECT ?s WHERE {{ GRAPH <{dora}> {{ ?s ?p ?o }} }}",
+        f"SELECT ?s FROM <{dora}> WHERE {{ ?s ?p ?o }}",
+        f'SELECT ?g WHERE {{ GRAPH ?g {{ ?s ?p ?o }} FILTER(STR(?g) = "{dora}") }}',
+    )
+
+    def rows(query: str) -> int:
+        try:
+            return len(list(world.store.query(query)))
+        except (PermissionDeniedError, ResourceNotFoundError, Exceptions.GraphNotFoundError):
+            return 0
+
+    for user in PEOPLE:
+        with use_call_context(world.nexus.context(user)):
+            assert [rows(q) > 0 for q in asked] == [user == "dora"] * 3, user
+            assert (URIRef(dora) in set(world.store.list_graphs())) is (user == "dora"), user
+
+
+def _realized(store: TripleStoreService, graph: str) -> set[str]:
+    with as_service_account("api"):
+        rows = store.query(
+            f"SELECT DISTINCT ?name WHERE {{ GRAPH <{graph}> {{ "
+            "?role <http://ontology.naas.ai/abi/hasRealization> ?action . "
+            "?action <http://www.w3.org/2000/01/rdf-schema#label> ?name } }"
+        )
+        return {str(row[0]) for row in rows}
+
+
+def _features(store: TripleStoreService, graph: str) -> set[str]:
+    with as_service_account("api"):
+        rows = store.query(
+            f"SELECT ?key WHERE {{ GRAPH <{graph}> {{ "
+            "?f a <http://ontology.naas.ai/nexus/Feature> ; "
+            "<http://www.w3.org/2000/01/rdf-schema#label> ?key } }"
+        )
+        return {str(row[0]) for row in rows}
+
+
+@pytest.mark.asyncio
+async def test_a_persons_graph_says_what_iam_allows_them(world) -> None:
+    dora, erin = world.graph_of("dora"), world.graph_of("erin")
+    member, admin = _realized(world.store, dora), _realized(world.store, erin)
+
+    assert "nexus:CreateConversation" in member and "nexus:UpdateWorkspace" not in member
+    assert member < admin and "nexus:UpdateWorkspace" in admin
+    assert "chat" in _features(world.store, dora)
+
+    # A Deny of theirs, at the next sync, and of theirs alone.
+    container = workspace_container("acme", "acme-ws")
+    world.nexus.deny("dora", ["nexus:CreateConversation"], ["${scope}/*"], container)
+    await world.sync()
+    assert _realized(world.store, dora) == member - {"nexus:CreateConversation"}
+    assert "chat" not in _features(world.store, dora)
+    assert _realized(world.store, erin) == admin
+
+
+@pytest.mark.asyncio
+async def test_a_role_taken_away_leaves_the_persons_graph_at_the_next_sync(world) -> None:
+    dora = world.graph_of("dora")
+    snapshot = _snapshot()
+    snapshot.memberships = [m for m in snapshot.memberships if m.user_id != "dora"]
+    await world.sync(snapshot)
+
+    assert _realized(world.store, dora) == set()
+    with as_service_account("api"):
+        assert "acme" not in " ".join(
+            str(term)
+            for row in world.store.query(
+                f"SELECT ?s ?p ?o WHERE {{ GRAPH <{dora}> {{ ?s ?p ?o }} }}"
+            )
+            for term in row
+        )
+    # It is still theirs to read.
+    assert await _people_shown(world, "dora") == {"dora"}

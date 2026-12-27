@@ -10,10 +10,17 @@ import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.person_graphs import (
+    PeopleSnapshots,
+    PersonGraphBuilder,
+    person_graph,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
-    PlatformGraphsService,
     build_platform_graph,
     platform_graphs,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs_service import (
+    PlatformGraphsService,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
     platform_ontologies,
@@ -33,6 +40,8 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentitySnapshot,
     IdentityUser,
     IdentityWorkspace,
+    PersonAccess,
+    PersonAccessPort,
     PlatformGraph,
     PlatformGraphAccessPort,
     PlatformGraphCatalogPort,
@@ -486,9 +495,9 @@ class _Catalog(PlatformGraphCatalogPort):
 
 
 class _World:
-    def __init__(self) -> None:
+    def __init__(self, people: PersonAccessPort | None = None) -> None:
         self.store, self.access, self.catalog = _Store(), _Access(), _Catalog()
-        self.service = PlatformGraphsService(self.store, self.access, self.catalog)
+        self.service = PlatformGraphsService(self.store, self.access, self.catalog, people)
 
     async def sync(self, snapshot: IdentitySnapshot) -> set[URIRef]:
         """The graphs a sync wrote."""
@@ -585,3 +594,125 @@ def test_a_graph_defines_the_terms_it_uses_and_no_others(snapshot) -> None:
         OWL.DatatypeProperty,
         OWL.AnnotationProperty,
     }
+
+
+# --- one person's (#2236) ---------------------------------------------------------------
+
+BOB = URIRef(f"{PLATFORM}/user/usr-bob")
+ALICE = URIRef(f"{PLATFORM}/user/usr-alice")
+
+
+def _bob() -> PersonAccess:
+    """A member of Sales, where a Deny takes the files away, and a viewer of Ops."""
+    return PersonAccess(
+        user_id="usr-bob",
+        workspaces={
+            "ws-sales": ("nexus:CreateConversation", "nexus:UseFeature", "acme.crm:Export"),
+            "ws-ops": ("nexus:UseFeature",),
+        },
+        features={"ws-sales": ("chat",), "ws-ops": ()},
+    )
+
+
+def _alice() -> PersonAccess:
+    return PersonAccess(
+        user_id="usr-alice",
+        workspaces={"ws-sales": ("nexus:UpdateWorkspace",)},
+        organizations={"org-acme": ("nexus:UpdateOrganization",)},
+        platform=("nexus:ReadSystem",),
+        features={"ws-sales": ("chat", "files", "settings")},
+    )
+
+
+def _of(snapshot: IdentitySnapshot, person: PersonAccess) -> Graph:
+    return PersonGraphBuilder(PeopleSnapshots(snapshot).of(person), person).build()
+
+
+def _realized(graph: Graph, role: URIRef) -> set[str]:
+    return {str(graph.value(a, RDFS.label)) for a in graph.objects(role, ABI.hasRealization)}
+
+
+def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snapshot) -> None:
+    graph = _of(snapshot, _bob())
+
+    # Across the platform, and nobody else: not even who made the workspaces.
+    assert _labels(graph, NEXUS.Workspace) == {"Sales", "Ops"}
+    assert _labels(graph, NEXUS.Organization) == {"Acme"}
+    assert _labels(graph, ABI.Person) == {"Bob"}
+    said = " ".join(map(str, graph.all_nodes()))
+    assert not [n for n in ("usr-root", "usr-alice", "usr-carol", "Globex", "Lab") if n in said]
+
+    sales = iris.workspace_role_iri("ws-sales", "usr-bob")
+    ops = iris.workspace_role_iri("ws-ops", "usr-bob")
+    assert (sales, RDF.type, NEXUS.WorkspaceMemberRole) in graph
+    assert (ops, RDF.type, NEXUS.WorkspaceViewerRole) in graph
+    # A module's own action too.
+    assert _realized(graph, sales) == {
+        "nexus:CreateConversation",
+        "nexus:UseFeature",
+        "acme.crm:Export",
+    }
+    assert _realized(graph, ops) == {"nexus:UseFeature"}
+    # The features they can use there, not all the workspace offers.
+    assert _labels(graph, NEXUS.Feature) == {"chat"}
+
+
+def test_an_admins_graph_says_what_they_may_do_at_each_level(snapshot) -> None:
+    graph = _of(snapshot, _alice())
+
+    assert _realized(graph, iris.workspace_role_iri("ws-sales", "usr-alice")) == {
+        "nexus:UpdateWorkspace"
+    }
+    assert _realized(graph, iris.organization_role_iri("org-acme", "usr-alice")) == {
+        "nexus:UpdateOrganization"
+    }
+    assert _realized(graph, iris.superadmin_role_iri("usr-alice")) == {"nexus:ReadSystem"}
+
+
+@pytest.mark.parametrize("person", [_bob, _alice])
+def test_a_persons_graph_describes_only_what_it_names(snapshot, person) -> None:
+    graph = _of(snapshot, person())
+    actions = set(graph.objects(None, ABI.hasRealization))
+
+    assert set(graph.subjects(RDFS.subClassOf, ABI.ActionType)) == actions
+    links = {o for s, p, o in graph if isinstance(o, URIRef) and p != RDF.type}
+    said = set(graph.subjects())
+    classes = {o for o in links if str(o).startswith((str(ABI), str(NEXUS)))}
+    assert {o for o in links - classes if o not in said} == set()
+
+
+@pytest.mark.asyncio
+async def test_each_persons_graph_follows_their_access_alone(snapshot) -> None:
+    class People(PersonAccessPort):
+        found = [_alice(), _bob()]
+
+        async def access(self, _snapshot) -> list[PersonAccess]:
+            return self.found
+
+    people = People()
+    world = _World(people)
+    assert await world.sync(snapshot) == {*EVERY_GRAPH, ALICE, BOB}
+    assert await world.sync(snapshot) == set()
+
+    # An action taken from Bob by a policy: no other graph says it.
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": (), "ws-ops": ()})]
+    assert await world.sync(snapshot) == {BOB}
+
+    # Bob leaves Ops: the graphs it is in, not Alice's.
+    snapshot.memberships = [m for m in snapshot.memberships if m.id != "m-ops-bob"]
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": ()}, features={})]
+    assert await world.sync(snapshot) == {PLATFORM, ACME, OPS, BOB}
+    assert _labels(world.store.graphs[BOB][0], NEXUS.Workspace) == {"Sales"}
+
+    # An account that is gone.
+    people.found = [_alice()]
+    await world.sync(snapshot)
+    assert BOB not in world.store.graphs
+    assert BOB not in {g.uri for g in world.catalog.recorded}
+
+
+def test_the_record_of_a_persons_graph_does_not_name_them() -> None:
+    """It is in the catalog, with everyone's."""
+    record = person_graph(_bob())
+    assert record.uri == BOB
+    assert "bob" not in f"{record.label} {record.description}".lower()
