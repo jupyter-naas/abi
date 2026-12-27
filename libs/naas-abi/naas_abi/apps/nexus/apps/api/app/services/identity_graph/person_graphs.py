@@ -5,10 +5,11 @@ seals it to them (core ``triple_store/iam_catalog.SEALS``).
 
 Said with the terms of the other platform graphs (``platform_graphs``):
 
-- the actions, from the role the person bears in a workspace, an organization or the
-  platform, by ``abi:hasRealization``, as a built-in role is linked to its own. They are
-  the ones IAM allows *this* person there (``PersonAccess``): their role's, less what a
-  Deny or the workspace's offer takes away, plus what another policy or a group gives;
+- the permissions, from the role the person bears in a workspace, an organization or the
+  platform, by ``abi:grantsPermission``, as a built-in policy is linked to its own, and to
+  their services by ``abi:opensService``. They are the ones IAM allows *this* person there
+  (``PersonAccess``): their role's, less what a Deny or the workspace's offer takes away,
+  plus what another policy or a group gives;
 - the features, from the workspace, by ``nexus:hasPart``: the ones the person can use
   there, where a workspace's graph says all it offers.
 
@@ -28,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs im
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
     access_vocabulary,
+    grant,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentityOffer,
@@ -35,8 +37,6 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PersonAccess,
     PlatformGraph,
 )
-from naas_abi_core.services.iam.action_types import action_iri
-from naas_abi_core.services.iam.names import split_action
 from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from rdflib import Graph, URIRef
 
@@ -111,9 +111,7 @@ class PersonGraphBuilder(PlatformGraphBuilder):
             ),
         ]
         for role, actions in allowed:
-            for action in actions:
-                realized = URIRef(action_iri(*split_action(action)))
-                self.graph.add((role, iris.ABI.hasRealization, realized))
+            grant(self.graph, role, actions)
         return access_vocabulary(
             (action for _role, actions in allowed for action in actions),
             (key for keys in self.person.features.values() for key in keys),

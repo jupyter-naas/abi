@@ -28,6 +28,8 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import local_name
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
+    POLICY_OF,
+    describe_policy,
     platform_vocabulary,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
@@ -49,6 +51,7 @@ from naas_abi.ontologies.modules.NexusPlatformOntology import (
     AIModel,
     CreateWorkspace,
     DeploymentSite,
+    Feature,
     KnowledgeGraph,
     MarketplaceApps,
     Ontology,
@@ -131,7 +134,12 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
         return self.graph
 
     def vocabulary(self) -> Graph:
-        """What the graph says of the platform itself."""
+        """What the graph says of the platform itself, which its roles lead to by the policy
+        that grants each: written once, however many bear it."""
+        for cls, policy in POLICY_OF.items():
+            for role in list(self.graph.subjects(RDF.type, cls)):
+                granting = describe_policy(self.graph, policy)
+                self.graph.add((role, iris.ABI.isGrantedBy, granting))
         return platform_vocabulary()
 
     def platform_configuration(self, platform: PlatformSnapshot) -> None:
@@ -190,7 +198,11 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
 
         # A feature the deployment does not have is nobody's to use, offered or not.
         enabled = set(self.platform.enabled_features) if self.platform is not None else None
-        give(iris.feature_iri(key) for key in offer.features if enabled is None or key in enabled)
+        give(
+            self._thing(Feature, iris.feature_iri(key), key, feature_key=key)
+            for key in offer.features
+            if enabled is None or key in enabled
+        )
         give(self._item(Agent, iris.agent_iri, "agent", *item) for item in offer.agents)
         give(
             (self._item(MarketplaceApps, iris.app_iri, "app", *item) for item in offer.apps),

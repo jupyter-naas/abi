@@ -30,6 +30,7 @@ from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec
 
 ABI = "http://ontology.naas.ai/abi/"
 ACTION_NAMESPACE = f"{ABI}action/"
+PERMISSION_NAMESPACE = f"{ABI}permission/"
 ACTION_TYPE = f"{ABI}ActionType"
 ACTION_ONTOLOGY = f"{ABI}ActionOntology"
 REALIZES_ACTION = f"{ABI}realizesAction"
@@ -70,6 +71,11 @@ ENGINE_FILE = ActionTypesFile(
 def action_iri(service: str, action: str) -> str:
     """The class of an action: ``abi:action/<service>/<Action>``."""
     return f"{ACTION_NAMESPACE}{service}/{action}"
+
+
+def permission_iri(service: str, action: str) -> str:
+    """The permission to run an action, an individual: ``abi:permission/<service>/<Action>``."""
+    return f"{PERMISSION_NAMESPACE}{service}/{action}"
 
 
 def engine_catalogs() -> tuple[ActionCatalog, ...]:

@@ -49,6 +49,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
 )
 from naas_abi_core.utils.validate_bfo_ontology import BUCKET_ROOTS, _all_superclasses
 from rdflib import OWL, RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
+from rdflib.term import Node
 
 ABI = Namespace("http://ontology.naas.ai/abi/")
 NEXUS = Namespace("http://ontology.naas.ai/nexus/")
@@ -245,7 +246,7 @@ def test_an_action_leads_to_the_event_types_it_records() -> None:
         for catalog in platform_catalogs()
         for spec in catalog.actions
         for event in spec.events
-        if (None, ABI.hasRealization, URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
+        if (None, ABI.permitsAction, URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
         in vocabulary
     }
     assert declared
@@ -432,7 +433,8 @@ def test_a_large_install_stays_small() -> None:
     assert len(of_agents) == 100 * 200
     assert len(whole) < 70_000
     assert len(build_platform_graph(snapshot, "org-o0")) < 20_000
-    assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 5_000
+    # Mostly the permissions the roles hold, some 300, each an individual (#2236).
+    assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 6_000
 
 
 def test_the_vocabulary_is_types_only() -> None:
@@ -443,6 +445,8 @@ def test_the_vocabulary_is_types_only() -> None:
         OWL.Class,
         OWL.NamedIndividual,
         ABI.Service,
+        ABI.Permission,
+        ABI.IAMPolicy,
         NEXUS.Feature,
     }
     assert Literal("builtin.member") in set(vocabulary.objects(None, ABI.iamPolicy))
@@ -628,8 +632,8 @@ def _of(snapshot: IdentitySnapshot, person: PersonAccess) -> Graph:
     return PersonGraphBuilder(PeopleSnapshots(snapshot).of(person), person).build()
 
 
-def _realized(graph: Graph, role: URIRef) -> set[str]:
-    return {str(graph.value(a, RDFS.label)) for a in graph.objects(role, ABI.hasRealization)}
+def _granted(graph: Graph, role: URIRef) -> set[str]:
+    return {str(graph.value(p, RDFS.label)) for p in graph.objects(role, ABI.grantsPermission)}
 
 
 def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snapshot) -> None:
@@ -647,12 +651,12 @@ def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snaps
     assert (sales, RDF.type, NEXUS.WorkspaceMemberRole) in graph
     assert (ops, RDF.type, NEXUS.WorkspaceViewerRole) in graph
     # A module's own action too.
-    assert _realized(graph, sales) == {
+    assert _granted(graph, sales) == {
         "nexus:CreateConversation",
         "nexus:UseFeature",
         "acme_crm:Export",
     }
-    assert _realized(graph, ops) == {"nexus:UseFeature"}
+    assert _granted(graph, ops) == {"nexus:UseFeature"}
     # The features they can use there, not all the workspace offers.
     assert _labels(graph, NEXUS.Feature) == {"chat"}
 
@@ -660,25 +664,75 @@ def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snaps
 def test_an_admins_graph_says_what_they_may_do_at_each_level(snapshot) -> None:
     graph = _of(snapshot, _alice())
 
-    assert _realized(graph, iris.workspace_role_iri("ws-sales", "usr-alice")) == {
+    assert _granted(graph, iris.workspace_role_iri("ws-sales", "usr-alice")) == {
         "nexus:UpdateWorkspace"
     }
-    assert _realized(graph, iris.organization_role_iri("org-acme", "usr-alice")) == {
+    assert _granted(graph, iris.organization_role_iri("org-acme", "usr-alice")) == {
         "nexus:UpdateOrganization"
     }
-    assert _realized(graph, iris.superadmin_role_iri("usr-alice")) == {"nexus:ReadSystem"}
+    assert _granted(graph, iris.superadmin_role_iri("usr-alice")) == {"nexus:ReadSystem"}
 
 
 @pytest.mark.parametrize("person", [_bob, _alice])
 def test_a_persons_graph_describes_only_what_it_names(snapshot, person) -> None:
     graph = _of(snapshot, person())
-    actions = set(graph.objects(None, ABI.hasRealization))
+    permissions = set(graph.objects(None, ABI.grantsPermission))
+    actions = set(graph.objects(None, ABI.permitsAction))
 
+    assert set(graph.subjects(RDF.type, ABI.Permission)) == permissions
     assert set(graph.subjects(RDFS.subClassOf, ABI.ActionType)) == actions
+    assert len(actions) == len(permissions)
     links = {o for s, p, o in graph if isinstance(o, URIRef) and p != RDF.type}
     said = set(graph.subjects())
     classes = {o for o in links if str(o).startswith((str(ABI), str(NEXUS)))}
     assert {o for o in links - classes if o not in said} == set()
+
+
+# --- no node stands alone (#2236) ---------------------------------------------------------
+
+
+def _pieces(graph: Graph, without: URIRef | None = None) -> list[set[str]]:
+    """The individuals of ``graph`` as its pages draw them: linked to each other, not
+    through the classes they name. One set per piece that nothing links to the others."""
+    named = set(graph.subjects(RDF.type, OWL.NamedIndividual))
+    if without is not None:
+        named -= set(graph.subjects(RDF.type, without))
+    beside: dict[Node, set[Node]] = {s: set() for s in named}
+    for s, p, o in graph:
+        if p != RDF.type and s in named and o in named:
+            beside[s].add(o)
+            beside[o].add(s)
+    pieces = []
+    while beside:
+        piece, todo = set(), {next(iter(beside))}
+        while todo:
+            node = todo.pop()
+            piece.add(str(node))
+            todo |= beside.pop(node) & beside.keys()
+        pieces.append(piece)
+    return sorted(pieces, key=len)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_platform, _acme, _sales, lambda s: _of(s, _bob()), lambda s: _of(s, _alice())],
+    ids=["platform", "organization", "workspace", "member", "admin"],
+)
+def test_every_individual_is_linked_to_the_others(snapshot, build) -> None:
+    """A page of a graph shows one network: a service, a feature, a policy or a permission
+    that nothing leads to says nothing to who reads it."""
+    graph = build(snapshot)
+    [everything] = _pieces(graph)
+    assert any(node.startswith(f"{NEXUS}person/") for node in everything)
+    assert any(node.startswith(f"{ABI}service/") for node in everything)
+    # As Explore opens: the permissions are left to who expands a role or a service.
+    [_opened] = _pieces(graph, without=ABI.Permission)
+
+
+def test_what_nobody_offers_and_nothing_needs_is_not_said(snapshot) -> None:
+    gating = set(FEATURE_OF.values())
+    offered = {"chat", "files"}
+    assert _labels(_platform(snapshot), NEXUS.Feature) == gating | offered
 
 
 @pytest.mark.asyncio

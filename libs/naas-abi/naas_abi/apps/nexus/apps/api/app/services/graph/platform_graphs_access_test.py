@@ -481,8 +481,8 @@ def _realized(store: TripleStoreService, graph: str) -> set[str]:
     with as_service_account("api"):
         rows = store.query(
             f"SELECT DISTINCT ?name WHERE {{ GRAPH <{graph}> {{ "
-            "?role <http://ontology.naas.ai/abi/hasRealization> ?action . "
-            "?action <http://www.w3.org/2000/01/rdf-schema#label> ?name } }"
+            "?role <http://ontology.naas.ai/abi/grantsPermission> ?permission . "
+            "?permission <http://www.w3.org/2000/01/rdf-schema#label> ?name } }"
         )
         return {str(row[0]) for row in rows}
 
