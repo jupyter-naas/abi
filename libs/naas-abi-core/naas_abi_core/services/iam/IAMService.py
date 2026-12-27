@@ -75,7 +75,7 @@ from naas_abi_core.services.iam.catalog import (
     ResourceType,
     removed_actions,
 )
-from naas_abi_core.services.iam.evaluator import token_statements
+from naas_abi_core.services.iam.evaluator import opens, token_statements
 from naas_abi_core.services.iam.exchange import TokenExchanger
 from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
@@ -701,11 +701,22 @@ class IAMService(IIAMService, PolicySource):
         plus prefix hints a store can push down."""
         return self.authorizer.filter(current_call_context(), action, resources)
 
-    def allows_every(self, action: str, service: str, resource_type: str) -> bool:
+    def allows_every(
+        self,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
+    ) -> bool:
         """Whether the current caller may perform ``action`` on every resource
         of the type: a whole-store read can then skip per-item checks."""
         return self.authorizer.allows_every(
-            current_call_context(), action, service, resource_type
+            current_call_context(),
+            action,
+            service,
+            resource_type,
+            but_sealed=but_sealed,
         )
 
     def explain(
@@ -4224,6 +4235,42 @@ class IAMService(IIAMService, PolicySource):
             return holdings.grantable(scope)
         return holdings.grantable(scope, parents=chain)
 
+    def effective_actions(
+        self, scope: str, *, principal_id: str | None = None
+    ) -> list[GrantableCatalog]:
+        """What the caller, or ``principal_id``, may do at ``scope``
+        (``IIAMService.effective_actions``): ``grantable``'s reading of a
+        principal's statements, with what the container's bound gives them and
+        less what is sealed."""
+        validate_scope(scope)
+        _refuse_membership_scope(scope, "A reading of what a principal may do")
+        scope = container_of_scope(scope)
+        ctx = current_call_context()
+        if principal_id is not None:
+            # Authorized before anything is read, as ``explain`` is: a refused
+            # caller does not learn whether the principal exists.
+            own = any(
+                principal_id in (principal.id, record.id)
+                for principal in (ctx.principal, ctx.on_behalf_of)
+                if principal is not None
+                and (record := self._resolve(principal)) is not None
+            )
+            if not own:
+                self.require(
+                    "iam:ListAttachments",
+                    attachment_resource("-", principal_id, scope),
+                    not_found=lambda: IAMNotFoundError(
+                        f"Principal {principal_id} not found"
+                    ),
+                )
+            record = self._explained(principal_id)
+            if record.kind == "group":
+                raise ValueError(
+                    "What a user or a service account may do is read, not a group"
+                )
+            ctx = CallContext(principal=_call_principal(record))
+        return self._holdings(ctx, scope, given=True).grantable(scope)
+
     def _grantable_anywhere(self) -> list[GrantableCatalog]:
         """What the caller may grant at ``${my workspaces}``, which may reach any
         container: per catalog, each action and the patterns a role writes for
@@ -4562,17 +4609,22 @@ class IAMService(IIAMService, PolicySource):
                         added.append((index, single))
         return added
 
-    def _holdings(self, ctx: CallContext, scope: str | None = None) -> grants.Holdings:
+    def _holdings(
+        self, ctx: CallContext, scope: str | None = None, *, given: bool = False
+    ) -> grants.Holdings:
         """What decides for the caller, side by side: the user a call acts for
         (never the first-party account acting, whose statements would stand in
         for the user's), an actor that is not first-party, the credential's
-        narrowing."""
+        narrowing. With ``given``, what they may do rather than what they may
+        grant: what they were given counts, what is sealed does not."""
         actor = ctx.principal
         user_id = ctx.user.id if ctx.user is not None else None
         sides: list[grants.Side] = []
         if ctx.on_behalf_of is not None:
             sides.append(
-                self._held_side(ctx, "user", user_id, "you do not hold it there")
+                self._held_side(
+                    ctx, "user", user_id, "you do not hold it there", given=given
+                )
             )
             if not self._first_party(actor):
                 sides.append(
@@ -4581,11 +4633,14 @@ class IAMService(IIAMService, PolicySource):
                         "actor",
                         user_id,
                         f"{actor.name or actor.id}, acting for you, does not hold it there",
+                        given=given,
                     )
                 )
         else:
             sides.append(
-                self._held_side(ctx, "actor", user_id, "you do not hold it there")
+                self._held_side(
+                    ctx, "actor", user_id, "you do not hold it there", given=given
+                )
             )
         if ctx.scope is not None:
             narrowing = tuple(
@@ -4605,24 +4660,32 @@ class IAMService(IIAMService, PolicySource):
         side: Literal["actor", "user"],
         user_id: str | None,
         lacks: str,
+        *,
+        given: bool = False,
     ) -> grants.Side:
         subject = self.subject(ctx, side)
         if subject is None:
             return grants.Side((), lacks, active=False)
+        sealed = (
+            grants.HeldStatement("Deny", seal.actions or ("*",), (seal.pattern,))
+            for seal in self.seals()
+            if given and not opens(seal, ctx)
+        )
+        held = (
+            grants.held_statement(
+                statement,
+                effective.scope,
+                principal_id=subject.principal_id,
+                user_id=user_id,
+                policy_id=effective.policy_id,
+            )
+            for effective in subject.statements
+            # What was given to a container's members is not theirs to give.
+            if given or not effective.given
+            for statement in _unbounded(effective)
+        )
         return grants.Side(
-            tuple(
-                grants.held_statement(
-                    statement,
-                    effective.scope,
-                    principal_id=subject.principal_id,
-                    user_id=user_id,
-                    policy_id=effective.policy_id,
-                )
-                for effective in subject.statements
-                # What was given to a container's members is not theirs to give.
-                if not effective.given
-                for statement in _unbounded(effective)
-            ),
+            (*held, *sealed),
             lacks,
             active=subject.status == "active",
         )

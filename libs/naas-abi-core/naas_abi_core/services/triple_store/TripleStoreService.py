@@ -28,6 +28,7 @@ from naas_abi_core.services.triple_store.iam_catalog import (
     GRAPH_WRITES,
     SCHEMA,
     VIEW,
+    is_user_graph,
 )
 from naas_abi_core.services.triple_store.ontologies.modules.TripleStoreEventOntology import (
     GraphCleared,
@@ -326,8 +327,8 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         if graph not in (sparql.DEFAULT_GRAPH, sparql.EVERY_GRAPH):
             checked_iri(graph)
 
-    def __every(self, action: str) -> None:
-        if not self._guard.allows_every(action, GRAPH):
+    def __every(self, action: str, *, but_sealed: bool = False) -> None:
+        if not self._guard.allows_every(action, GRAPH, but_sealed=but_sealed):
             raise PermissionDeniedError(
                 self._guard.action(action),
                 message=f"{action} on every graph is not allowed to this caller",
@@ -352,10 +353,9 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
                 lambda graph: str(graph),
             )
         )
-        union = getattr(self.__triple_store_adapter, "union_default_graph", False)
         return QueryDataset(
             self._guard.allowed(action, GRAPH, sparql.DEFAULT_GRAPH),
-            named if union else (),
+            named if self.__union_default_graph else (),
             named,
         )
 
@@ -370,15 +370,21 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
 
         A query of a caller who reads every graph is not parsed: whatever it
         names, they may read it. They need not write every graph for that, which
-        no user does (``iam_catalog.SEALS``).
+        no user does (``iam_catalog.SEALS``). Nor is that of a caller who reads
+        every graph but the sealed ones (the platform admin: a person's graph is
+        theirs alone), when it says itself which graphs it runs over and they may
+        read each.
 
         ``updates=False`` (a view): an update is refused for every caller,
         broad ones included, so the request is always parsed.
         """
         if self._guard.iam is None:
             return None
-        if updates and sparql.is_read(request) and not self.__confined(action):
-            return None
+        if updates and sparql.is_read(request):
+            if not self.__confined(action):
+                return None
+            if self.__reads_what_it_names(action, request):
+                return None
         analysis = None if updates else self.__analyze(request)
         if analysis is not None and analysis.update:
             raise Exceptions.InvalidRequest("A SPARQL update is not a query")
@@ -416,15 +422,34 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
                 self._guard.action(action),
                 message=f"SERVICE needs {action} on every graph",
             )
+        if (
+            not shape.has_dataset
+            and not shape.any_graph
+            and not self.__union_default_graph
+            and self._guard.allows_every(action, GRAPH, but_sealed=True)
+        ):
+            # Every graph it reads is named, and checked above: as is, with no listing.
+            return None
         return self.__dataset(action, shape)
 
+    def __reads_what_it_names(self, action: str, query: str) -> bool:
+        """Whether ``query`` runs over graphs it names, all of which the caller, who
+        may read any graph no seal closes, may read. False: not sure."""
+        if not self._guard.allows_every(action, GRAPH, but_sealed=True):
+            return False
+        named = sparql.named_dataset(query)
+        return named is not None and len(
+            self._guard.filter(action, GRAPH, named, str)
+        ) == len(named)
+
+    @property
+    def __union_default_graph(self) -> bool:
+        return getattr(self.__triple_store_adapter, "union_default_graph", False)
+
     def __analyze(self, request: str) -> sparql.Analysis:
-        return sparql.analyze(
-            request,
-            union_default_graph=getattr(
-                self.__triple_store_adapter, "union_default_graph", False
-            ),
-        )
+        if sparql.is_read(request):
+            return sparql.analyze_read(request)
+        return sparql.analyze(request, union_default_graph=self.__union_default_graph)
 
     def __confined_query(self, query: str, dataset: QueryDataset) -> Any:
         try:
@@ -541,8 +566,11 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         """Broadcast one bus message per triple, in a single batch.
 
         Routing keys are unchanged (``ts.<operation>.g.<h>.s.<h>.p.<h>.o.<h>``),
-        so subscriber bindings keep matching exactly as before.
+        so subscriber bindings keep matching exactly as before. A person's graph
+        is not told of: a subscriber of every graph is not that person.
         """
+        if is_user_graph(str(graph_name)):
+            return
         graph_hash = self._hash_value(str(graph_name))
         messages: list[tuple[str, bytes]] = []
         for s, p, o in triples.triples((None, None, None)):
@@ -793,9 +821,11 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         """Call ``callback`` with the triples inserted into or removed from
         ``graph_name``, as N3. The messages carry triples, not graph names, so
         a subscription is authorized as a read of the graph it names, and of
-        every graph for ``*``. It is checked once, when it is made."""
+        every graph for ``*`` (but a person's, which is not broadcast). It is
+        checked once, when it is made."""
         if graph_name == "*":
-            self.__every("Subscribe")
+            # What is sealed is never broadcast (``__publish_triples``).
+            self.__every("Subscribe", but_sealed=True)
         else:
             self.__graph("Subscribe", graph_name)
         _event_type: str = ""

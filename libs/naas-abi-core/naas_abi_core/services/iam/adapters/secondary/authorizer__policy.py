@@ -33,6 +33,14 @@ class PolicyAuthorizer(IAuthorizer):
         return self._evaluator.explain(ctx, action, resource)
 
     def allows_every(
-        self, ctx: CallContext, action: str, service: str, resource_type: str
+        self,
+        ctx: CallContext,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
     ) -> bool:
-        return self._evaluator.allows_every(ctx, action, service, resource_type)
+        return self._evaluator.allows_every(
+            ctx, action, service, resource_type, but_sealed=but_sealed
+        )

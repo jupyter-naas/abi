@@ -29,6 +29,7 @@ inboxes ``_INBOX.<key id>.m.<nuid>``, any other connection ``_INBOX.<nuid>``.
 * **Always**: IAM's read-only and self-service request subjects
   (``IAM_ALWAYS``: ``token``, ``exchange_token``, ``jwks``, ``submit_manifest``, ``get_manifest``,
   ``find_service_account``, ``authorize``, ``authorize_declared``, ``filter``, ``grantable``,
+  ``effective_actions`` (another principal's: IAM decides),
   ``list_resources`` (about the caller, filtered to what it may list), and the containers' ``register_container``, ``delete_container``, ``get_container``,
   which IAM decides with the container type's own actions (any of them for a read);
   never another mutation, never
@@ -119,6 +120,7 @@ IAM_OPERATIONS = (
     "delete_container",
     "delete_principal",
     "detach_policy",
+    "effective_actions",
     "ensure_user",
     "exchange_token",
     "explain",
@@ -197,6 +199,8 @@ IAM_ALWAYS = (
     "authorize_declared",
     "filter",
     "grantable",
+    # What the caller may do; about another principal, IAM asks iam:ListAttachments.
+    "effective_actions",
     # What the caller may list of a type: filtered as the caller, like grantable.
     "list_resources",
     # Containers: IAM decides each with the type's own actions (a module's own

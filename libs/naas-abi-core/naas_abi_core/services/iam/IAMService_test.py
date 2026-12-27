@@ -1018,12 +1018,14 @@ def test_allows_every_is_a_safe_shortcut(h):
         statement("Allow", ["triple_store:*"], anywhere("triple_store:graph/*")),
     )
     with h.as_(bob):
-        assert h.iam.allows_every(QUERY, "triple_store", "graph")
+        # But the sealed ones (a person's own graph), which must be asked for.
+        assert not h.iam.allows_every(QUERY, "triple_store", "graph")
+        assert h.iam.allows_every(QUERY, "triple_store", "graph", but_sealed=True)
         assert not h.iam.allows_every("document:Get", "document", "document")
     # One Deny naming the action, on any graph, ends the shortcut.
     h.grant(bob.id, statement("Deny", [QUERY], [graph("secret")]))
     with h.as_(bob):
-        assert not h.iam.allows_every(QUERY, "triple_store", "graph")
+        assert not h.iam.allows_every(QUERY, "triple_store", "graph", but_sealed=True)
     # A workspace role is not "every graph".
     alice = h.user("alice")
     h.attach(roles.VIEWER, alice.id, WS)

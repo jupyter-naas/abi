@@ -6,7 +6,8 @@ and the manifest) and a codec. It never sees an adapter, so it works the same
 over every triple store and every object storage.
 
 A snapshot is ``<prefix>/<id>/`` (``id`` the UTC time, ``20261202T020000Z``):
-one file per named graph, system graphs included, then ``manifest.json``. The
+one file per named graph, system graphs included (a person's own graph is not,
+``triple_store.iam_catalog.is_user_graph``), then ``manifest.json``. The
 manifest is written first as ``running``, last as ``complete`` (or ``failed``
 with the error), so a run that stops halfway leaves a snapshot that is never
 restored and that retention removes.
@@ -39,6 +40,7 @@ from naas_abi_core.services.object_storage.ObjectStoragePort import (
 from naas_abi_core.services.object_storage.ObjectStoragePort import (
     IObjectStorageDomain,
 )
+from naas_abi_core.services.triple_store.iam_catalog import is_user_graph
 from naas_abi_core.services.triple_store.TripleStorePorts import (
     Exceptions as TripleStoreExceptions,
 )
@@ -285,7 +287,13 @@ class TripleStoreSnapshotService:
         folder = self._folder(manifest.id)
         written: list[SnapshotGraph] = []
         try:
-            graphs = sorted({str(g) for g in self.triple_store.list_graphs()})
+            # A person's graph is theirs alone: no copy of it where others read files.
+            # Nexus derives it again.
+            graphs = sorted(
+                iri
+                for iri in {str(g) for g in self.triple_store.list_graphs()}
+                if not is_user_graph(iri)
+            )
             for iri in graphs:
                 if cancelled is not None and cancelled():
                     raise Exceptions.Cancelled("Cancelled")

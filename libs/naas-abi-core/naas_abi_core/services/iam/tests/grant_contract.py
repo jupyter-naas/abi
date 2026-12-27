@@ -25,11 +25,12 @@ from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import (
     GrantNotHeldError,
+    IAMNotFoundError,
     IIAMService,
     PrincipalRecord,
 )
 from naas_abi_core.services.iam.IAMService import IAMService
-from naas_abi_core.services.iam.names import anywhere
+from naas_abi_core.services.iam.names import anywhere, matches
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS as CONTAINERS
 from naas_abi_core.services.iam.tests.iam_harness import (
     below,
@@ -612,6 +613,87 @@ def run_grantable(iam: IAMService, as_user: AsUser) -> None:
         }
 
 
+def run_effective_actions(iam: IAMService, as_user: AsUser) -> None:
+    """What a principal may do at a container is what ``explain`` says of every
+    action there: roles, a custom policy, a group, a Deny."""
+    t = team(iam)
+    with as_service_account("engine"):
+        readers = iam.create_group("readers")
+        iam.attach_policy(iam.create_policy("reads", reader()).id, readers.id, WS1)
+        in_group = iam.ensure_user("https://idp.example", "in-group")
+        iam.add_group_member(readers.id, in_group.id)
+        barred = iam.ensure_user("https://idp.example", "barred")
+        iam.attach_policy(roles.ADMIN, barred.id, WS1)
+        iam.attach_policy(
+            iam.create_policy(
+                "no-secrets",
+                document(
+                    statement(
+                        "Deny",
+                        ["triple_store:DropGraph"],
+                        ["${scope}/triple_store:graph/*"],
+                    ),
+                    statement("Deny", [INSERT], ["${scope}/triple_store:graph/closed"]),
+                ),
+            ).id,
+            barred.id,
+            WS1,
+        )
+    people = [*vars(t).values(), in_group, barred]
+    resources = _samples(iam, WS1)
+    for person in people:
+        with as_service_account("engine"):
+            found = iam.effective_actions(WS1, principal_id=person.id)
+            told = {(a, r) for a, r in resources if _holds(found, WS1, a, r)}
+            explained = {
+                (a, r)
+                for a, r in resources
+                if iam.explain(a, r, principal_id=person.id).allowed
+            }
+        assert told == explained, person.subject
+        with as_user(person) as session:
+            # One's own, by either way to ask.
+            assert session.effective_actions(WS1) == found
+            assert session.effective_actions(WS1, principal_id=person.id) == found
+    with as_user(barred) as session:
+        found = session.effective_actions(WS1)
+        assert "triple_store:DropGraph" not in _actions(found)
+        assert _holds(found, WS1, INSERT, f"{WS1}/triple_store:graph/open")
+        assert not _holds(found, WS1, INSERT, f"{WS1}/triple_store:graph/closed")
+    # About someone else, the admins of the scope only; to anyone else nobody is there.
+    with as_user(t.admin) as session:
+        assert _actions(session.effective_actions(WS1, principal_id=t.member.id))
+        with pytest.raises(IAMNotFoundError):
+            session.effective_actions(WS2, principal_id=t.member.id)
+    with as_user(t.member) as session, pytest.raises(IAMNotFoundError):
+        session.effective_actions(WS1, principal_id=t.admin.id)
+
+
+def _samples(iam: IAMService, scope: str) -> list[tuple[str, str]]:
+    """Every action of the catalogs, on a resource of each of its types in ``scope``."""
+    return [
+        (
+            catalog.qualified(action.name),
+            f"{scope}/{catalog.service}:{type_name}/{name}",
+        )
+        for catalog in iam.catalogs.all()
+        for action in catalog.actions
+        for type_name in action.resource_types
+        for name in ("open", "closed")
+    ]
+
+
+def _holds(catalogs, scope: str, action: str, resource: str) -> bool:
+    def among(patterns) -> bool:
+        return any(matches(p.replace("${scope}", scope), resource) for p in patterns)
+
+    return any(
+        a.action == action and among(a.resources) and not among(a.excluded)
+        for c in catalogs
+        for a in c.actions
+    )
+
+
 def _actions(catalogs) -> dict[str, tuple[str, ...]]:
     return {a.action: a.resources for c in catalogs for a in c.actions}
 
@@ -631,4 +713,5 @@ SCENARIOS = (
     run_a_topic_names_only_module_variables,
     run_built_in_roles_keep_working,
     run_grantable,
+    run_effective_actions,
 )

@@ -17,7 +17,7 @@ import pytest
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.IAMPorts import GrantNotHeldError, PrincipalRecord
-from naas_abi_core.services.iam.names import MY_CONTAINERS_SCOPE, PLATFORM
+from naas_abi_core.services.iam.names import MY_CONTAINERS_SCOPE, PLATFORM, matches
 from naas_abi_core.services.iam.policy import PolicyDocument, PolicyValidationError
 from naas_abi_core.services.iam.tests.iam_harness import (
     IAMHarness,
@@ -497,3 +497,26 @@ def test_joining_the_workspace_is_not_checked_against_given_statements(h):
     with h.as_(w_admin):
         h.iam.add_group_member(members.id, bob.id)
     assert h.allowed(WRITE, SHARED, bob)
+
+
+def test_what_is_given_is_theirs_to_use_and_not_to_grant(h):
+    """``effective_actions`` counts what an offer gives, within the person's level."""
+    members, _access_policy = _given_world(h)
+    viewer = _person(h, "viewer")
+    h.attach(roles.VIEWER, viewer.id, W)
+    _join(h, members.id, viewer.id)
+
+    def on_shared(catalogs) -> set[str]:
+        return {
+            a.action
+            for c in catalogs
+            for a in c.actions
+            if any(
+                matches(r.replace("${scope}/", PLATFORM), SHARED) for r in a.resources
+            )
+        } & set(ALL)
+
+    with h.as_(viewer):
+        assert on_shared(h.iam.effective_actions(PLATFORM)) == _may(h, viewer)
+        assert _may(h, viewer) == {LIST, READ}
+        assert on_shared(h.iam.grantable(PLATFORM)) == set()

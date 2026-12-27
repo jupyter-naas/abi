@@ -35,6 +35,13 @@ class IamClient:
             "abi.iam.v1.grantable", request, pb.GrantableResponse
         )
 
+    async def effective_actions(
+        self, request: pb.EffectiveActionsRequest
+    ) -> pb.EffectiveActionsResponse:
+        return await self._transport.call(
+            "abi.iam.v1.effective_actions", request, pb.EffectiveActionsResponse
+        )
+
     async def list_resources(
         self, request: pb.ListResourcesRequest
     ) -> pb.ListResourcesResponse:
