@@ -2,6 +2,38 @@
 
 <!-- version list -->
 
+## v7.0.0 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Say on a Dokploy deploy without NATS that nothing schedules work
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`08774ff`](https://github.com/jupyter-naas/abi/commit/08774ffdd754ccbfb9d85fd192c504f2164fef6e))
+
+### Documentation
+
+- **core**: The CLI and its stacks no longer start the Dagster app
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`6006b77`](https://github.com/jupyter-naas/abi/commit/6006b770400e90ff65d307e65efdf4794a27e141))
+
+### Features
+
+- **cli**: Remove Dagster from the dev CLI, the deploy stacks and the scaffolds
+  ([`0e41f60`](https://github.com/jupyter-naas/abi/commit/0e41f60f54b13ded7c44d40cb076d96f37ec89b8))
+
+### Refactoring
+
+- **cli**: Drop the leftovers of the Dagster service
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`f58c02a`](https://github.com/jupyter-naas/abi/commit/f58c02ae89a1d27a58833eac9ce0d90f7f1bff16))
+
+### Breaking Changes
+
+- **cli**: A project without a `nats:` block no longer has anything that runs its Dagster
+  orchestrations or dataset maintenance. Move it to NATS, or run `dagster dev -m
+  naas_abi_core.apps.dagster.dagster` yourself.
+
+
 ## v6.6.1 (2026-12-26)
 
 ### Bug Fixes
