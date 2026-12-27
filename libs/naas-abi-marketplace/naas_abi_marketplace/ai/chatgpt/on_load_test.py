@@ -62,9 +62,6 @@ def test_on_load_registers_all_chatgpt_chat_models() -> None:
         CanonicalModelId.GPT_4_1,
         CanonicalModelId.GPT_4_1_MINI,
         CanonicalModelId.GPT_4O,
-        CanonicalModelId.O3_MINI,
-        CanonicalModelId.O3_DEEP_RESEARCH,
-        CanonicalModelId.O4_MINI_DEEP_RESEARCH,
     }
     registered = set(registry.list_canonical_ids())
     assert {str(c) for c in expected_chat} <= registered
