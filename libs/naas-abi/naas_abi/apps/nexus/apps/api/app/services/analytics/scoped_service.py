@@ -95,7 +95,7 @@ def series(window: PeriodWindow, values: Sequence[int]) -> list[TimeseriesPoint]
     return [TimeseriesPoint(date=label, value=value) for label, value in found.items()]
 
 
-def _organization_name(scope: AnalyticsScope, workspace_id: str) -> str | None:
+def organization_name_of(scope: AnalyticsScope, workspace_id: str) -> str | None:
     """The name of the workspace's organization, where ``scope`` holds several."""
     organization = scope.organization_by_workspace.get(workspace_id)
     return organization.organization_name if organization else None
@@ -177,7 +177,7 @@ class ScopedAnalyticsService:
             active_users=row.active_users,
             sessions=row.sessions,
             events=row.events,
-            organization_name=_organization_name(scope, row.workspace_id),
+            organization_name=organization_name_of(scope, row.workspace_id),
         )
 
     @staticmethod
@@ -192,7 +192,7 @@ class ScopedAnalyticsService:
             user_id=row.user_id or None,
             user_email=emails.get(row.user_id, "unknown"),
             workspace_name=names.get(row.workspace_id, row.workspace_id) or None,
-            organization_name=_organization_name(scope, row.workspace_id),
+            organization_name=organization_name_of(scope, row.workspace_id),
             started_at=iso(row.started_at),
             ended_at=iso(row.ended_at),
             duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds())),
@@ -248,7 +248,7 @@ class ScopedAnalyticsService:
                         id=busiest.workspace_id,
                         name=names.get(busiest.workspace_id, busiest.workspace_id),
                         events=busiest.events,
-                        organization_name=_organization_name(scope, busiest.workspace_id),
+                        organization_name=organization_name_of(scope, busiest.workspace_id),
                     )
                     if busiest is not None
                     else None
