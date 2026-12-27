@@ -24,6 +24,39 @@
 
 <!-- version list -->
 
+## v7.13.0 (2026-12-27)
+
+### Code Style
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`57ca17c`](https://github.com/jupyter-naas/abi/commit/57ca17c8fbe9b9780ad316ddec998c9fa6cae121))
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`84f7e58`](https://github.com/jupyter-naas/abi/commit/84f7e583a3cf80f9c040dfc55da4b886c60b28ab))
+
+### Documentation
+
+- **core**: What SQLite binds in one aggregate
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`b0699a3`](https://github.com/jupyter-naas/abi/commit/b0699a3308a83eb95840c041acf86ea7422525d1))
+
+### Features
+
+- **core**: Figures for up to 10,000 named actors in the store
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`12605f6`](https://github.com/jupyter-naas/abi/commit/12605f603a879e5ae9735b7829c1616853ffe230))
+
+- **core**: The SQL stores group the figures themselves
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`872f91a`](https://github.com/jupyter-naas/abi/commit/872f91a7d38f8aa37bc8a131bed2fbf27d7051d0))
+
+### Refactoring
+
+- **core**: An aggregate reads each value once
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`e2a884e`](https://github.com/jupyter-naas/abi/commit/e2a884e5c07ef8f998ae506c8f22a09162875954))
+
+
 ## v7.12.0 (2026-12-27)
 
 ### Bug Fixes
