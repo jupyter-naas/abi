@@ -12,6 +12,7 @@ import os
 import secrets
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1345,8 +1346,9 @@ def restart_hotkey(stack, monkeypatch):
         """In the health probe's place: the view leaves once every service is dead."""
         view["quit"] = stop
         view["press"]("r")
-        (restart,) = [t for t in threading.enumerate() if t.name == "restart"]
-        restart.join(timeout=10)
+        for thread in threading.enumerate():
+            if thread.name == "restart":
+                thread.join(timeout=10)
         with lock:
             for name in health:
                 health[name] = {"pid": 1, "alive": False, "ready": False}
@@ -1394,10 +1396,9 @@ def test_the_restart_hotkey_starts_the_stack_as_dev_up_did(
     result = _abi("up", "--with-nats", "--with-tracing")
 
     assert result.exit_code == 0, result.output
-    names = [call for call in stack if call[0] != "stop"]
-    half = len(names) // 2
-    assert names[:half] == names[half:]
-    first = names[:half]
+    calls = [call for call in stack if call[0] != "stop"]
+    first, again = calls[: len(calls) // 2], calls[len(calls) // 2 :]
+    assert first == again
     nats = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
     jaeger = dev.SERVICE_PORT_BASES["jaeger"]
     api = dev.SERVICE_PORT_BASES["api"]
@@ -1428,34 +1429,66 @@ def test_the_restart_hotkey_writes_the_port_the_broker_moved_to(
     assert [url.rsplit(":", 1)[1] for url in urls] == [str(base), str(base + 1)]
 
 
-def test_quitting_during_a_restart_starts_nothing_more(
-    stack, restart_hotkey, monkeypatch
+@pytest.mark.parametrize("key", ["q", "Q"])
+@pytest.mark.parametrize(
+    ("moment", "nth"),
+    [(("stop", "api"), 1), (("wait", "nats"), 2), (("start", "api"), 2)],
+)
+def test_quitting_during_a_restart_leaves_nothing_running(
+    stack, restart_hotkey, monkeypatch, moment, nth, key
 ) -> None:
-    """The restart waits for the broker when `q` comes: an api started after
-    that would outlive `abi dev up`."""
+    """Whatever the restart is doing when the view quits (stopping a service,
+    waiting for one, launching one), it starts nothing after, and what it
+    started is stopped before `abi dev up` returns."""
     monitor = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
-    waits: list[int] = []
+    start_service, stop_service = dev._start_service, dev._stop_service
+    at_quit: list[int] = []
+
+    def quit_at(call) -> None:
+        if call == moment and stack.count(call) == nth and not at_quit:
+            at_quit.append(len(stack))
+            restart_hotkey["press"](key)
+            assert restart_hotkey["quit"].wait(timeout=10)
+            time.sleep(0.2)  # the quit path gets ahead, if it does not wait
+
+    def start(name, *args):
+        spec = start_service(name, *args)
+        quit_at(("start", name))
+        return spec
+
+    def stop(name, port, force=False) -> None:
+        stop_service(name, port, force)
+        quit_at(("stop", name))
 
     def ready(port, **_) -> bool:
         if port == monitor:
-            waits.append(port)
-            if len(waits) == 2:
-                restart_hotkey["press"]("q")
-                assert restart_hotkey["quit"].wait(timeout=10)
+            stack.append(("wait", "nats"))
+            quit_at(("wait", "nats"))
         return True
 
+    monkeypatch.setattr(dev, "_start_service", start)
+    monkeypatch.setattr(dev, "_stop_service", stop)
     monkeypatch.setattr(dev, "_wait_until_ready", ready)
 
     result = _abi("up", "--with-nats")
-    for thread in threading.enumerate():
-        if thread.name == "restart":
-            thread.join(timeout=10)
 
     assert result.exit_code == 0, result.output
-    assert len(waits) == 2
-    assert stack.count(("start", "nats")) == 2
-    assert stack.count(("start", "api")) == 1
-    assert stack.count(("stop", "nats")) == 2
+    assert at_quit
+    assert not [t for t in threading.enumerate() if t.name == "restart"]
+    assert "start" not in [action for action, _ in stack[at_quit[0] :]]
+    last = {name: action for action, name in stack if action != "wait"}
+    assert set(last.values()) == {"stop"}
+    assert "restart complete" not in result.output
+    assert "restart failed" not in result.output
+
+
+def test_a_readiness_wait_ends_when_dev_up_quits(monkeypatch) -> None:
+    monkeypatch.setattr(dev, "_http_ready", lambda port, path: False)
+    quitting = threading.Event()
+    quitting.set()
+
+    with pytest.raises(dev._Quitting):
+        dev._wait_until_ready(9879, max_wait=60, quitting=quitting)
 
 
 @pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])

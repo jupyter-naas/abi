@@ -413,12 +413,24 @@ def _http_ready(port: int, path: str = "/", timeout: float = 1.0) -> bool:
         return False
 
 
-def _wait_until_ready(port: int, max_wait: float = 90.0, path: str = "/") -> bool:
+class _Quitting(Exception):
+    """`abi dev up` is quitting: what was starting the stack stops there."""
+
+
+def _wait_until_ready(
+    port: int,
+    max_wait: float = 90.0,
+    path: str = "/",
+    quitting: threading.Event | None = None,
+) -> bool:
+    """Whether the service answers in time; raises `_Quitting` once that is set."""
+    quitting = quitting or threading.Event()
     deadline = time.monotonic() + max_wait
     while time.monotonic() < deadline:
         if _http_ready(port, path=path):
             return True
-        time.sleep(1.0)
+        if quitting.wait(1.0):
+            raise _Quitting
     return False
 
 
@@ -1798,7 +1810,8 @@ def _follow_until_interrupt(
 
     # Restart guard: hitting `r` rapidly should not start parallel restarts.
     restart_lock = threading.Lock()
-    restart_in_progress = {"value": False}
+    # The thread is kept for the quit path, which waits for it.
+    restart_in_progress: dict[str, threading.Thread | None] = {"value": None}
 
     # Set by the `Q` hotkey to ask the finally cleanup for SIGKILL instead
     # of the default SIGTERM-then-wait. Plain `q` (lowercase) leaves this
@@ -1888,7 +1901,7 @@ def _follow_until_interrupt(
         with restart_lock:
             if restart_in_progress["value"]:
                 return
-            restart_in_progress["value"] = True
+            restart_in_progress["value"] = threading.current_thread()
         try:
             console.print(Text("── restarting services... ──", style="bold yellow"))
 
@@ -1922,10 +1935,12 @@ def _follow_until_interrupt(
             start_stack(track_restarted, outer_stop_event)
 
             console.print(Text("── restart complete ──", style="bold green"))
+        except _Quitting:
+            pass
         except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001
             console.print(Text(f"restart failed: {exc}", style="red"))
         finally:
-            restart_in_progress["value"] = False
+            restart_in_progress["value"] = None
 
     def on_key(ch: str) -> None:
         if ch in ("q", "\x03"):
@@ -2040,9 +2055,16 @@ def _follow_until_interrupt(
             console.print(Text("── force-killing services ──", style="bold red"))
         else:
             console.print(Text("── stopping services ──", style="dim"))
-        # Popped, not iterated: a restart in flight may still add one.
-        while started:
-            _stop_any(started.pop().name, ports, force=force)
+        restart = restart_in_progress["value"]
+        if restart is not None:
+            # It may be launching a service that is not in `started` yet: let it
+            # end (it starts nothing more) before stopping what it leaves.
+            if force:
+                for spec in list(started):
+                    _stop_any(spec.name, ports, force=True)
+            restart.join(timeout=15.0 if force else None)
+        for spec in reversed(started):
+            _stop_any(spec.name, ports, force=force)
         for t in threads + log_threads:
             t.join(timeout=0.5 if force else 1.0)
 
@@ -2211,12 +2233,12 @@ def dev_up(
 
         For `abi dev up` and for the live view's `r`, so a restart has the same
         readiness waits, and an overlay with the ports nats/jaeger bind now.
-        Once `quitting` is set, nothing more starts.
+        Once `quitting` is set, nothing more starts: raises `_Quitting`.
         """
         nonlocal config_overlay
         for name in selected:
             if quitting.is_set():
-                return
+                raise _Quitting
             if name == "api" and (with_nats or with_tracing or nats_off):
                 # Written once nats/jaeger are up, with the ports they actually bound.
                 env_path = _project_root() / ".env"
@@ -2242,13 +2264,17 @@ def dev_up(
             if name == "nats":
                 monitor = _nats_monitor_port(spec.port)
                 click.echo("nats: waiting for readiness...")
-                if not _wait_until_ready(monitor, max_wait=15.0, path="/healthz"):
+                if not _wait_until_ready(
+                    monitor, max_wait=15.0, path="/healthz", quitting=quitting
+                ):
                     raise click.ClickException(
                         "nats did not become ready in 15s; see `.abi/dev/logs/nats.log`."
                     )
             if name == "jaeger":
                 click.echo("jaeger: waiting for readiness...")
-                if not _wait_until_ready(spec.port, max_wait=30.0, path="/"):
+                if not _wait_until_ready(
+                    spec.port, max_wait=30.0, path="/", quitting=quitting
+                ):
                     raise click.ClickException(
                         "jaeger did not become ready in 30s; see `.abi/dev/logs/jaeger.log`. "
                         "If the log names the trace store (a Badger lock held by "
@@ -2260,7 +2286,9 @@ def dev_up(
             # block briefly until it answers so it doesn't race-crash.
             if name == "oxigraph" and "api" in selected:
                 click.echo("oxigraph: waiting for readiness...")
-                if not _wait_until_ready(spec.port, max_wait=15.0, path="/health"):
+                if not _wait_until_ready(
+                    spec.port, max_wait=15.0, path="/health", quitting=quitting
+                ):
                     click.echo(
                         "⚠ oxigraph did not become ready in 15s — "
                         "downstream services may fail to start. "
@@ -2273,7 +2301,7 @@ def dev_up(
                 # Modules call kernel services from their first second.
                 click.echo("api: waiting for readiness before the dev modules...")
                 if not _wait_until_ready(
-                    ports["api"], max_wait=MODULE_API_WAIT_SECONDS
+                    ports["api"], max_wait=MODULE_API_WAIT_SECONDS, quitting=quitting
                 ):
                     click.echo(
                         "⚠ api not ready yet; starting the dev modules anyway "
@@ -2282,7 +2310,7 @@ def dev_up(
                     )
             for name in to_run:
                 if quitting.is_set():
-                    return
+                    raise _Quitting
                 on_started(_start_module(modules[name], overlay))
                 ports[name] = 0
 
