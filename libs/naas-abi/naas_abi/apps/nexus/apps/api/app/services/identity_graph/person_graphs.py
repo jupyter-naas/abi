@@ -36,6 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PlatformGraph,
 )
 from naas_abi_core.services.iam.action_types import action_iri
+from naas_abi_core.services.iam.names import split_action
 from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from rdflib import Graph, URIRef
 
@@ -111,7 +112,7 @@ class PersonGraphBuilder(PlatformGraphBuilder):
         ]
         for role, actions in allowed:
             for action in actions:
-                realized = URIRef(action_iri(*action.split(":", 1)))
+                realized = URIRef(action_iri(*split_action(action)))
                 self.graph.add((role, iris.ABI.hasRealization, realized))
         return access_vocabulary(
             (action for _role, actions in allowed for action in actions),

@@ -198,10 +198,9 @@ class ResourceGuard:
         iam = self.iam
         if iam is None:
             return True
-        qualified = self.action(action)
-        if but_sealed:
-            return iam.allows_every(qualified, self.service, type, but_sealed=True)
-        return iam.allows_every(qualified, self.service, type)
+        return iam.allows_every(
+            self.action(action), self.service, type, but_sealed=but_sealed
+        )
 
     def filter(
         self,

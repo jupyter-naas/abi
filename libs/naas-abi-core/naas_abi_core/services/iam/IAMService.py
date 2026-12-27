@@ -76,7 +76,7 @@ from naas_abi_core.services.iam.catalog import (
     removed_actions,
 )
 from naas_abi_core.services.iam.evaluator import (
-    may_name_type,
+    actions_naming,
     opens,
     token_statements,
 )
@@ -4274,13 +4274,8 @@ class IAMService(IIAMService, PolicySource):
         if principal_id is not None:
             # Authorized before anything is read, as ``explain`` is: a refused
             # caller does not learn whether the principal exists.
-            own = any(
-                principal_id in (principal.id, record.id)
-                for principal in (ctx.principal, ctx.on_behalf_of)
-                if principal is not None
-                and (record := self._resolve(principal)) is not None
-            )
-            if not own:
+            named = (p.id for p in (ctx.principal, ctx.on_behalf_of) if p is not None)
+            if principal_id not in named and not self._is_caller(principal_id):
                 self.require(
                     "iam:ListAttachments",
                     attachment_resource("-", principal_id, scope),
@@ -4679,18 +4674,6 @@ class IAMService(IIAMService, PolicySource):
             )
         return grants.Holdings(sides, self._registry)
 
-    def _acting_on(self, pattern: str) -> tuple[str, ...]:
-        """The actions that may be on what ``pattern`` names: those of the services
-        with a type it may name."""
-        return tuple(
-            f"{catalog.service}:*"
-            for catalog in self._registry.all()
-            if any(
-                may_name_type(pattern, catalog.service, t.name)
-                for t in catalog.resource_types
-            )
-        )
-
     def _held_side(
         self,
         ctx: CallContext,
@@ -4705,7 +4688,7 @@ class IAMService(IIAMService, PolicySource):
             return grants.Side((), lacks, active=False)
         sealed = (
             grants.HeldStatement(
-                "Deny", seal.actions or self._acting_on(seal.pattern), (seal.pattern,)
+                "Deny", seal.actions or actions_naming(seal.pattern), (seal.pattern,)
             )
             for seal in self.seals()
             if given and not opens(seal, ctx)

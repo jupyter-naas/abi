@@ -9,8 +9,6 @@ ontology: ``module/<module id>/<path>``), platform-level.
 
 from __future__ import annotations
 
-from urllib.parse import quote
-
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
@@ -19,7 +17,7 @@ from naas_abi_core.services.iam.catalog import (
     stream_subjects,
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
-from naas_abi_core.services.iam.names import encode_id, resource_name
+from naas_abi_core.services.iam.names import encode_id, encode_segment, resource_name
 
 SERVICE = "triple_store"
 SUBJECT_PREFIX = "abi.svc.triple_store.v1"
@@ -179,7 +177,7 @@ def is_user_graph(iri: str) -> bool:
 
 def user_graph(user_id: str) -> str:
     """The graph about one person, by the id their calls name them by."""
-    return f"{USER_GRAPHS}{quote(user_id, safe='')}"
+    return f"{USER_GRAPHS}{encode_segment(user_id)}"
 
 
 _USER_GRAPHS_NAME = resource_name(SERVICE, GRAPH, USER_GRAPHS, kind="opaque")

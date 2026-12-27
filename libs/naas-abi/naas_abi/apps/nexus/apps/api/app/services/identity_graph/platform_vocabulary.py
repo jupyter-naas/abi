@@ -33,6 +33,7 @@ from naas_abi.ontologies.modules.NexusPlatformOntology import Feature
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.action_types import action_iri
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
+from naas_abi_core.services.iam.names import split_action
 from rdflib import OWL, RDF, RDFS, Graph, Literal, URIRef
 
 # The actions each person's role allows in its workspace: the role's, less those gated by
@@ -84,7 +85,7 @@ def platform_vocabulary() -> Graph:
         for nexus_role in iam_ontology.NEXUS_ROLES[policy]:
             graph.add((NEXUS[nexus_role], RDFS.subClassOf, role))
         for action in held.get(policy, ()):
-            graph.add((role, ABI.hasRealization, URIRef(action_iri(*action.split(":", 1)))))
+            graph.add((role, ABI.hasRealization, URIRef(action_iri(*split_action(action)))))
 
     for key in KNOWN_FEATURE_KEYS:
         graph += _feature(key)
@@ -116,7 +117,7 @@ def access_vocabulary(actions: Iterable[str], features: Iterable[str]) -> Graph:
     for key in usable:
         graph += _feature(key)
     for qualified in set(actions):
-        service, name = qualified.split(":", 1)
+        service, name = split_action(qualified)
         action = _action(graph, service, name, levels.get(qualified))
         feature = gate_of(qualified)
         if feature in usable:
@@ -126,7 +127,7 @@ def access_vocabulary(actions: Iterable[str], features: Iterable[str]) -> Graph:
 
 def gate_of(qualified: str) -> str | None:
     """The feature that gates an action, if one does."""
-    service, name = qualified.split(":", 1)
+    service, name = split_action(qualified)
     return FEATURE_OF.get(name) if service == NEXUS_CATALOG.service else None
 
 

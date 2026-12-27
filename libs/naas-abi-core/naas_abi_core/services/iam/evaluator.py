@@ -589,6 +589,14 @@ def may_name_type(pattern: str, service: str, resource_type: str) -> bool:
     return named.groups() == (service, resource_type)
 
 
+@lru_cache(maxsize=1024)
+def actions_naming(pattern: str) -> tuple[str, ...]:
+    """The action patterns that may be on what ``pattern`` names: its service's, when
+    it says a type."""
+    named = _NAMED_TYPE.search(pattern)
+    return ("*",) if named is None else (f"{named[1]}:*",)
+
+
 def _spans_type(
     subject: Subject,
     action: str,

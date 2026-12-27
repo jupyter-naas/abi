@@ -100,16 +100,16 @@ class PlatformGraphsService:
         was: str | None,
     ) -> bool:
         """Write ``graph`` unless it was built (``was``) from the same inputs."""
-        person = graph.person
-        if person is not None:
-            says = people.of(person)
+        builder: PlatformGraphBuilder
+        if graph.person is not None:
+            says = people.of(graph.person)
+            builder = PersonGraphBuilder(says, graph.person)
         else:
             says = scoped(snapshot, graph.organization_id, graph.workspace_id)
-        others = () if person is None else (person,)
-        digest = inputs_digest(says, _vocabulary_version(), ontologies_digest(), *others)
+            builder = PlatformGraphBuilder(says)
+        digest = inputs_digest(says, _vocabulary_version(), ontologies_digest(), graph.person)
         if digest == was:
             return False
-        builder = PlatformGraphBuilder(says) if person is None else PersonGraphBuilder(says, person)
         content = builder.build()
         content += terms_of(content, platform_ontologies())
         self._store.replace_graph(graph.uri, content, digest)

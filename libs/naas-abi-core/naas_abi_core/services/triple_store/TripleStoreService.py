@@ -357,9 +357,11 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         own = user_graph(user.id) if user is not None else None
         graphs = [g for g in graphs if not is_user_graph(str(g)) or str(g) == own]
         if self._guard.allows_every(action, GRAPH, but_sealed=True):
-            asked = [g for g in graphs if str(g) == own]
-            refused = set(asked) - set(self._guard.filter(action, GRAPH, asked, str))
-            return [g for g in graphs if g not in refused]
+            return [
+                g
+                for g in graphs
+                if str(g) != own or self._guard.allowed(action, GRAPH, own)
+            ]
         return self._guard.filter(action, GRAPH, graphs, str)
 
     def __dataset(self, action: str, shape: sparql.ReadShape) -> QueryDataset:
@@ -449,12 +451,12 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
     def __reads_what_it_names(self, action: str, query: str) -> bool:
         """Whether ``query`` runs over graphs it names, all of which the caller, who
         may read any graph no seal closes, may read. False: not sure."""
-        if not self._guard.allows_every(action, GRAPH, but_sealed=True):
-            return False
         named = sparql.named_dataset(query)
-        return named is not None and len(
-            self._guard.filter(action, GRAPH, named, str)
-        ) == len(named)
+        return (
+            named is not None
+            and self._guard.allows_every(action, GRAPH, but_sealed=True)
+            and len(self._guard.filter(action, GRAPH, named, str)) == len(named)
+        )
 
     @property
     def __union_default_graph(self) -> bool:

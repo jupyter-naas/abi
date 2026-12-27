@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import _as_api
@@ -63,12 +64,14 @@ class PersonAccessSecondaryAdapterIam(PersonAccessPort):
 
         people = await run_in_threadpool(lambda: _as_api(ask))
         enabled = snapshot.platform.enabled_features if snapshot.platform is not None else []
+        found = []
         for person in people:
             asked = [(organization_of[w], w) for w in person.workspaces]
             flags = (
                 (await user_feature_flags(person.user_id, asked, enabled) or {}) if asked else {}
             )
-            person.features.update(
-                {w: tuple(sorted(k for k, on in flags[w].items() if on)) for w in sorted(flags)}
-            )
-        return people
+            usable = {
+                w: tuple(sorted(k for k, on in flags[w].items() if on)) for w in sorted(flags)
+            }
+            found.append(replace(person, features=usable))
+        return found

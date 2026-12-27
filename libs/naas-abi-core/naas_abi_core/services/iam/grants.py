@@ -57,6 +57,7 @@ from naas_abi_core.services.iam.names import (
     PLATFORM,
     container_of_scope,
     encode_segment,
+    has_wildcard,
     is_below,
     literal_prefix,
     matches,
@@ -844,7 +845,7 @@ class _ByAction:
 
     def add(self, statement: HeldStatement) -> None:
         for pattern in dict.fromkeys(statement.actions):
-            group = self.wild if "*" in pattern or "?" in pattern else self.named
+            group = self.wild if has_wildcard(pattern) else self.named
             group.setdefault(pattern, []).append(statement)
 
     def of(self, action: str) -> Iterator[HeldStatement]:

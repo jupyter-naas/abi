@@ -607,7 +607,7 @@ def _bob() -> PersonAccess:
     return PersonAccess(
         user_id="usr-bob",
         workspaces={
-            "ws-sales": ("nexus:CreateConversation", "nexus:UseFeature", "acme.crm:Export"),
+            "ws-sales": ("nexus:CreateConversation", "nexus:UseFeature", "acme_crm:Export"),
             "ws-ops": ("nexus:UseFeature",),
         },
         features={"ws-sales": ("chat",), "ws-ops": ()},
@@ -650,7 +650,7 @@ def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snaps
     assert _realized(graph, sales) == {
         "nexus:CreateConversation",
         "nexus:UseFeature",
-        "acme.crm:Export",
+        "acme_crm:Export",
     }
     assert _realized(graph, ops) == {"nexus:UseFeature"}
     # The features they can use there, not all the workspace offers.

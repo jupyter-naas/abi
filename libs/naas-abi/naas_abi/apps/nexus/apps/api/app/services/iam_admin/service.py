@@ -276,7 +276,8 @@ class IamAdminService:
         session = self._session(user)
         action = AdminAction(_actor_id(user), SERVICE, operation, resource_id, detail)
         done = await run_audited(self._audit, action, lambda: run_in_threadpool(call, session))
-        _tell_access_changed()
+        if operation not in _NO_ONES_ACCESS:
+            _tell_access_changed()
         return done
 
     @staticmethod
@@ -1407,6 +1408,11 @@ def _actor_id(user: Any) -> str:
 
 
 __all__ = ["ACCESS_ACTIONS", "IamAdminService"]
+
+
+# Changes that leave what people may do as it is: a key says who calls, and a new
+# account is nobody's.
+_NO_ONES_ACCESS = frozenset({"create_key", "revoke_key", "rotate_key", "create_service_account"})
 
 
 def _tell_access_changed() -> None:
