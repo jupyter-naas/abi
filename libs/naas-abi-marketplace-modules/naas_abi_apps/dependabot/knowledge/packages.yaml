@@ -27,8 +27,9 @@ packages:
       `fitView({ padding: 0.12 })` is a number of pixels in version 13, no longer a
       ratio: the graph and ontology canvases lose their margin (37 to 115 px become 0)
       with every check green. Rewrite the paddings of graph-flow-canvas.tsx and
-      ontology-file-network-flow.tsx as percentages, and set the color mode, which now
-      follows the system instead of the Nexus theme.
+      ontology-file-network-flow.tsx as percentages. Its styles also moved to a cascade
+      layer, which Tailwind's unlayered preflight overrides: the zoom buttons lose their
+      padding, background and separators.
 
   - package: node
     decision: check
