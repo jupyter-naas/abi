@@ -1362,6 +1362,16 @@ def test_a_search_after_the_literal_prefix_decides_as_the_whole_one(within):
     assert len(outcomes) >= 3
 
 
+@pytest.mark.parametrize("who", [U, "bob"], ids=["variable", "id"])
+def test_a_wildcard_after_a_variable_is_held_as_after_an_id(who):
+    """A ``*`` of a grant names real ids, which a held ``?*`` matches, whether what comes
+    before it is a variable or an id. The variable itself is still never held by a ``?``."""
+    notes = f"abi:nexus:organization/{who}/activity_log:note"
+    assert covered(f"{notes}/*", [f"{notes}/?*"], NOTES)
+    anyone = "abi:nexus:organization/?/activity_log:note/*"
+    assert not covered(f"{notes}/*", [anyone], NOTES)
+
+
 def test_meet_compares_only_compatible_prefixes_with_the_same_result():
     """Issue #2162: an organization's allow-list names hundreds of patterns; ``_meet``
     compares a pattern with those whose literal prefix opens or extends its own only."""
