@@ -542,6 +542,50 @@ def _search(
     return False
 
 
+def _breadth(pattern: str) -> tuple[int, int]:
+    """Sorts the broadest patterns first: fewer literal characters, then shorter."""
+    wildcards = pattern.count("*") + pattern.count("?")
+    return (len(pattern) - wildcards, len(pattern))
+
+
+@lru_cache(maxsize=16384)
+def _embeds(grant: str, held: str) -> bool:
+    """Whether ``held`` matches every name ``grant`` does, shown without a
+    search: each ``*`` of ``grant`` falls within a ``*`` of ``held``, each
+    ``?`` within a ``?`` or a ``*``, each character within the same one or a
+    wildcard (a variable's mark within the same mark or a ``*``). Sufficient,
+    not necessary: what it does not show, the search decides."""
+    if grant == held or (held.endswith("*") and grant.startswith(held[:-1])):
+        return True
+    if _prefix(held) == held:  # one name: only itself is within it
+        return False
+    # A literal of ``held`` takes the same literal only: its literal prefix must open
+    # ``grant``'s, its literal suffix end it. Most pairs of a chain (other modules, other
+    # ids) fail here, at no cost.
+    if not _prefix(grant).startswith(_prefix(held)):
+        return False
+    if not _suffix(grant).endswith(_suffix(held)):
+        return False
+    g, h = _glob(grant), _glob(held)
+    # within[j]: whether grant[i:] embeds in held[j:], for i from the end.
+    within = [all(kind == _RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
+    for i in range(len(g) - 1, -1, -1):
+        kind, char = g[i]
+        row = [False] * (len(h) + 1)
+        for j in range(len(h) - 1, -1, -1):
+            held_kind, held_char = h[j]
+            if held_kind == _RUN:
+                row[j] = row[j + 1] or within[j]
+            elif held_kind == _ONE:
+                row[j] = (
+                    kind == _ONE or (kind == _LIT and char not in _MARK_CHARS)
+                ) and within[j + 1]
+            else:
+                row[j] = kind == _LIT and char == held_char and within[j + 1]
+        within = row
+    return within[0]
+
+
 @lru_cache(maxsize=16384)
 def _read(states: frozenset[object], text: str, within: Universe) -> frozenset[object]:
     """The states of ``within`` after ``text``, from ``states``."""
@@ -607,50 +651,6 @@ def _search_after_prefix(
         goal,
         start_at=(states, tuple(at for _rest, at in left)),
     )
-
-
-def _breadth(pattern: str) -> tuple[int, int]:
-    """Sorts the broadest patterns first: fewer literal characters, then shorter."""
-    wildcards = pattern.count("*") + pattern.count("?")
-    return (len(pattern) - wildcards, len(pattern))
-
-
-@lru_cache(maxsize=16384)
-def _embeds(grant: str, held: str) -> bool:
-    """Whether ``held`` matches every name ``grant`` does, shown without a
-    search: each ``*`` of ``grant`` falls within a ``*`` of ``held``, each
-    ``?`` within a ``?`` or a ``*``, each character within the same one or a
-    wildcard (a variable's mark within the same mark or a ``*``). Sufficient,
-    not necessary: what it does not show, the search decides."""
-    if grant == held or (held.endswith("*") and grant.startswith(held[:-1])):
-        return True
-    if _prefix(held) == held:  # one name: only itself is within it
-        return False
-    # A literal of ``held`` takes the same literal only: its literal prefix must open
-    # ``grant``'s, its literal suffix end it. Most pairs of a chain (other modules, other
-    # ids) fail here, at no cost.
-    if not _prefix(grant).startswith(_prefix(held)):
-        return False
-    if not _suffix(grant).endswith(_suffix(held)):
-        return False
-    g, h = _glob(grant), _glob(held)
-    # within[j]: whether grant[i:] embeds in held[j:], for i from the end.
-    within = [all(kind == _RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
-    for i in range(len(g) - 1, -1, -1):
-        kind, char = g[i]
-        row = [False] * (len(h) + 1)
-        for j in range(len(h) - 1, -1, -1):
-            held_kind, held_char = h[j]
-            if held_kind == _RUN:
-                row[j] = row[j + 1] or within[j]
-            elif held_kind == _ONE:
-                row[j] = (
-                    kind == _ONE or (kind == _LIT and char not in _MARK_CHARS)
-                ) and within[j + 1]
-            else:
-                row[j] = kind == _LIT and char == held_char and within[j + 1]
-        within = row
-    return within[0]
 
 
 def _bounds_for(grant: str, bounds: Bounds) -> Bounds | None:
