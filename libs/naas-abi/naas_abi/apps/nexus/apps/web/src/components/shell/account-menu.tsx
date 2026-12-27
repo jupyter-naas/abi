@@ -5,11 +5,13 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LogOut, Search, Settings, UserRound } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useSettingsHref, useWarmAvatarSettingsLinks } from '@/hooks/use-avatar-settings-links';
-import { ROLE_LABELS, type BuiltInRole } from '@/components/access/roles/role-change';
+import { isBuiltInRole, useRoleLabel, type BuiltInRole } from '@/components/access/roles/role-change';
 import { ACCOUNT_SETTINGS_PATH, UserAvatar } from './user-avatar';
 import { toggleWorkspacesPanel } from './toggle-workspaces-panel';
 
@@ -36,20 +38,23 @@ const UP_ROOM = 180;
 /**
  * The menu sits in the nav column, above the identity row, at that column's width.
  * An icon rail is narrower than the rows, so the menu keeps a readable width on the
- * rail's left edge instead of opening a side sheet. A control in the phone's top bar
+ * rail's start edge instead of opening a side sheet (its left edge left to right, its right
+ * edge right to left, where the rail is on the right). A control in the phone's top bar
  * has no room above it, so the same menu opens just under that control.
  */
 export function placeAccountMenu(
   anchor: MenuAnchor,
   column: MenuAnchor,
   viewport: { width: number; height: number },
+  rtl = false,
 ): PlacedMenu {
   const cap = Math.max(0, viewport.width - GUTTER * 2);
   const width = Math.min(cap, column.width >= WIDE_COLUMN ? column.width : READABLE_WIDTH);
-  let left = column.left;
+  let left = rtl ? column.left + column.width - width : column.left;
   if (left + width > viewport.width - GUTTER) {
     left = Math.max(GUTTER, viewport.width - width - GUTTER);
   }
+  if (rtl && left < GUTTER) left = GUTTER;
   const spaceAbove = anchor.top - GUTTER;
   if (spaceAbove >= UP_ROOM) {
     return { open: 'up', left, width, bottom: viewport.height - anchor.top, maxHeight: spaceAbove };
@@ -58,19 +63,13 @@ export function placeAccountMenu(
   return { open: 'down', left, width, top, maxHeight: Math.max(0, viewport.height - top - GUTTER) };
 }
 
-function memberRoleLabel(role: string | undefined): string | null {
-  if (!role || !(role in ROLE_LABELS)) return null;
-  return ROLE_LABELS[role as BuiltInRole];
-}
-
 /** "JOE · Admin" — the workspace name and the label the members page already uses. */
-export function workspaceRoleLine(name: string, role: string | undefined): string {
-  const label = memberRoleLabel(role);
-  return label ? `${name} · ${label}` : name;
-}
-
-function triggerLabel(name: string): string {
-  return name === 'User' ? 'Account menu' : `${name}, account menu`;
+export function workspaceRoleLine(
+  name: string,
+  role: string | undefined,
+  roleLabel: (role: BuiltInRole) => string,
+): string {
+  return isBuiltInRole(role) ? `${name} · ${roleLabel(role)}` : name;
 }
 
 export function AccountMenu({
@@ -80,6 +79,8 @@ export function AccountMenu({
   labeled?: boolean;
   placement?: 'dock' | 'phone';
 }) {
+  const t = useTranslations('shell.accountMenu');
+  const tc = useTranslations('common');
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
@@ -95,9 +96,12 @@ export function AccountMenu({
   useWarmAvatarSettingsLinks();
 
   const displayUser = mounted ? user : null;
-  const name = displayUser?.name || 'User';
+  const name = displayUser?.name || tc('user');
+  // Its accessible name: the person's, once known.
+  const triggerLabel = displayUser?.name ? t('triggerNamed', { name: displayUser.name }) : t('trigger');
   const current = mounted ? workspaces.find((w) => w.id === currentWorkspaceId) ?? null : null;
-  const scopeLine = current ? workspaceRoleLine(current.name, current.currentUserRole) : '';
+  const roleLabel = useRoleLabel();
+  const scopeLine = current ? workspaceRoleLine(current.name, current.currentUserRole, roleLabel) : '';
 
   useEffect(() => setMounted(true), []);
 
@@ -108,7 +112,7 @@ export function AccountMenu({
       if (!btn) return;
       const anchor = btn.getBoundingClientRect();
       const column = (btn.closest('aside') ?? btn).getBoundingClientRect();
-      setBox(placeAccountMenu(anchor, column, { width: window.innerWidth, height: window.innerHeight }));
+      setBox(placeAccountMenu(anchor, column, { width: window.innerWidth, height: window.innerHeight }, isRtlElement(btn)));
     };
     place();
     const onKey = (event: KeyboardEvent) => {
@@ -138,7 +142,7 @@ export function AccountMenu({
         ref={btnRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
-        aria-label={triggerLabel(name)}
+        aria-label={triggerLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={placement === 'dock' && !labeled ? name : undefined}
@@ -155,10 +159,10 @@ export function AccountMenu({
       >
         <UserAvatar user={displayUser} className="h-8 w-8 flex-shrink-0" alt="" />
         {placement === 'dock' && labeled && (
-          <span className="min-w-0 flex-1 text-left">
-            <span className="block truncate text-sm font-medium text-foreground">{name}</span>
+          <span className="min-w-0 flex-1 text-start">
+            <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{name}</span>
             {current && (
-              <span className="block truncate text-xs text-muted-foreground">{current.name}</span>
+              <span dir="auto" className="block truncate text-xs text-muted-foreground own-direction">{current.name}</span>
             )}
           </span>
         )}
@@ -168,12 +172,12 @@ export function AccountMenu({
         <div
           ref={menuRef}
           role="menu"
-          aria-label="Account"
+          aria-label={tc('account')}
           data-open={box.open}
           data-org-branded="true"
           className={cn(
             'fixed z-[10000] overflow-y-auto border border-border/60 bg-card p-1 text-foreground shadow-lg',
-            box.open === 'up' ? 'origin-bottom-left' : 'origin-top-left',
+            box.open === 'up' ? 'ltr:origin-bottom-left rtl:origin-bottom-right' : 'ltr:origin-top-left rtl:origin-top-right',
           )}
           style={{
             left: box.left,
@@ -183,7 +187,7 @@ export function AccountMenu({
           }}
         >
           <div data-account-row="identity" className="px-3 py-2">
-            <p data-account-name className="truncate text-sm font-medium" title={name}>{name}</p>
+            <p dir="auto" data-account-name className="truncate text-sm font-medium own-direction" title={name}>{name}</p>
             {displayUser?.email && (
               <p data-account-email className="truncate text-xs text-muted-foreground" title={displayUser.email}>
                 {displayUser.email}
@@ -199,14 +203,14 @@ export function AccountMenu({
             type="button"
             role="menuitem"
             data-account-row="find"
-            className="flex w-full items-center gap-2 border-t border-border/50 px-3 py-2 text-left text-sm hover:bg-muted"
+            className="flex w-full items-center gap-2 border-t border-border/50 px-3 py-2 text-start text-sm hover:bg-muted"
             onClick={() => {
               setOpen(false);
               toggleWorkspacesPanel();
             }}
           >
             <Search size={14} className="shrink-0 text-muted-foreground" />
-            Find workspace
+            {t('findWorkspace')}
           </button>
 
           <Link
@@ -217,7 +221,7 @@ export function AccountMenu({
             onClick={() => setOpen(false)}
           >
             <UserRound size={14} className="shrink-0 text-muted-foreground" />
-            Account
+            {tc('account')}
           </Link>
 
           {/* A phone has Account settings only (#2094, D3): the row above. */}
@@ -230,7 +234,7 @@ export function AccountMenu({
               onClick={() => setOpen(false)}
             >
               <Settings size={14} className="shrink-0 text-muted-foreground" />
-              Settings
+              {tc('settings')}
             </Link>
           )}
 
@@ -238,7 +242,7 @@ export function AccountMenu({
             type="button"
             role="menuitem"
             data-account-row="logout"
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-destructive/10 hover:text-destructive"
+            className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-destructive/10 hover:text-destructive"
             onClick={() => {
               setOpen(false);
               logout();
@@ -246,7 +250,7 @@ export function AccountMenu({
             }}
           >
             <LogOut size={14} className="shrink-0" />
-            Log out
+            {t('logOut')}
           </button>
         </div>,
         document.body,

@@ -35,9 +35,7 @@
 #
 # Scheduling
 # ----------
-# Run this on a schedule (nightly is sensible). Since the stack already runs
-# Dagster, a Dagster schedule that shells out here is the most native option; a
-# host cron entry works too:
+# Run this on a schedule (nightly is sensible), with a host cron entry:
 #   0 3 * * *  cd /path/to/deployment && set -a && . ./.env && set +a && \
 #              bash .deploy/docker/fuseki/backup.sh --compact
 #

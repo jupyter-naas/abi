@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { job, run } from './jobs-fixtures';
+import { job, run } from './jobs-fixtures.testkit';
 import {
   emptyRunsCache,
   frameAnchor,

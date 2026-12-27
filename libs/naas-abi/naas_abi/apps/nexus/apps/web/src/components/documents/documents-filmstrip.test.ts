@@ -14,7 +14,7 @@ describe('DocumentsOutline', () => {
     expect(src).toContain('data-orientation="vertical"');
     expect(src).toContain('flex-col');
     expect(src).toContain('overflow-y-auto');
-    expect(src).toContain('Document outline');
+    expect(src).toContain("aria-label={t('label')}");
     expect(src).not.toContain('aspect-video');
     expect(src).toContain('onReorder');
     expect(src).not.toContain('onInsert');

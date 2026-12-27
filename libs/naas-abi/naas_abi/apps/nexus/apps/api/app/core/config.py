@@ -23,7 +23,7 @@ from naas_abi.apps.nexus.user_seed_config import UserSeedConfig
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Namespace under which ABI serves the seed decks it ships. Reserved: a
+# Namespace under which ABI serves the templates it ships. Reserved: a
 # configured source claiming it would shadow rows the picker depends on.
 ABI_SLIDES_TEMPLATE_NAMESPACE = "abi"
 ABI_DOCUMENTS_TEMPLATE_NAMESPACE = "abi"
@@ -90,12 +90,14 @@ class ExternalAppConfig(BaseModel):
 
 
 class SlidesTemplateSourceConfig(BaseModel):
-    """One directory of Nexus Slides seed decks, contributed by config.
+    """One directory of Nexus Slides base templates, contributed by config.
 
-    ABI ships its own seeds and serves them under the ``abi`` namespace. Any
-    other tree a deploy wants in the picker is declared here, which is what
-    keeps a consumer's name out of ABI: the deploy says who it is, ABI only
-    reads what it is given.
+    A base template is a folder ``<path>/<stem>/`` holding a ``theme.json``
+    (the slides theme, version 1) and, optionally, ``layouts/<id>/`` of its own
+    beside the built-in ones. ABI ships its own default template under the
+    ``abi`` namespace. Any other a deploy wants in the picker is declared here,
+    which is what keeps a consumer's name out of ABI: the deploy says who it is,
+    ABI only reads what it is given.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -105,7 +107,7 @@ class SlidesTemplateSourceConfig(BaseModel):
     # slug so it survives a round trip through a template id. ``abi`` is taken.
     namespace: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=32)
 
-    # Directory holding ``<id>.html`` seeds and an optional ``catalog.json``.
+    # Directory holding one ``<stem>/theme.json`` folder per base template.
     # Absolute, or relative to the API working directory.
     path: str = Field(min_length=1)
 
@@ -114,7 +116,7 @@ class SlidesTemplateSourceConfig(BaseModel):
     def _namespace_is_not_reserved(cls, value: str) -> str:
         if value == ABI_SLIDES_TEMPLATE_NAMESPACE:
             raise ValueError(
-                f"'{ABI_SLIDES_TEMPLATE_NAMESPACE}' is reserved for the seeds "
+                f"'{ABI_SLIDES_TEMPLATE_NAMESPACE}' is reserved for the templates "
                 "ABI ships. Pick another namespace for this source."
             )
         return value
@@ -325,6 +327,11 @@ class FeatureFlagsConfig(BaseModel):
             "vectors",
         ]
     )
+    # The features a workspace made from now on starts with, for the organizations that do
+    # not say it (services/iam/new_workspace_features.py), within ``enabled_features`` and
+    # what its organization allows; it is then given no map of the platform either. Unset:
+    # every enabled feature and every map. The workspaces already made are left as they are.
+    new_workspace_features: list[FeatureKey] | None = None
     # The features each level uses, within each workspace's offer
     # (services/iam/levels.py): a level left out keeps its default
     # (``levels.VIEWER_FEATURES``, ``levels.MEMBER_FEATURES``,
@@ -496,6 +503,9 @@ class OrganizationSeedConfig(BaseModel):
     # Deprecated and ignored by the seed (kept so older configs still load).
     members: list[OrganizationMemberSeedConfig] = Field(default_factory=list)
     workspaces: list[WorkspaceSeedConfig] = Field(default_factory=list)
+    # The features its new workspaces start with, until someone chooses them in
+    # Organization settings › Workspaces: unset, feature_flags.new_workspace_features.
+    new_workspace_features: list[FeatureKey] | None = None
 
     logo_url: str | None = None
     logo_rectangle_url: str | None = None
@@ -575,9 +585,21 @@ class Settings(BaseSettings):
     # Marketplace pricing, usage tiers, and model token costs
     marketplace: MarketplaceConfig = Field(default_factory=MarketplaceConfig)
 
-    # Extra Slides seed trees for the template picker. Additive: ABI's own
-    # seeds are always served, so this list holds only what a deploy adds.
+    # Extra Slides base templates (a theme, and layouts of its own if any) for the
+    # template picker. Additive: ABI's own default template is always served, so
+    # this list holds only what a deploy adds.
     slides_template_sources: list[SlidesTemplateSourceConfig] = Field(default_factory=list)
+    # Empty keeps ABI's own default template for a new deck. A deploy that adds
+    # sources can point this at one of those ids, without ABI naming that source.
+    slides_default_template_id: str | None = Field(default=None, max_length=96)
+    # Qualified ids or bare stems omitted from the Slides picker. Decks made from
+    # them keep their theme.
+    slides_hidden_template_ids: list[str] = Field(default_factory=list)
+    # The render check of a Slides save (#2205, headless Chromium). "required"
+    # refuses a save with a 503 when Chromium cannot run, never saving unchecked;
+    # "optional" is for development only: without Chromium, a save is checked at
+    # levels 1 and 2 and the skip is logged (SLIDES_RENDER_CHECK=optional).
+    slides_render_check: Literal["required", "optional"] = "required"
     documents_template_sources: list[DocumentsTemplateSourceConfig] = Field(default_factory=list)
     # Empty keeps ABI's own seed as the New Document default. A deploy that
     # adds sources can point this at one of those ids so a plain create

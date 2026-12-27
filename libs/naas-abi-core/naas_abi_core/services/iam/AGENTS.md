@@ -261,7 +261,7 @@ created it, for scripts, CI and enrolled machines).
 | `module/<project>/<module_id>` | `module/acme/people` | One per remote module |
 | `ci/<name>` | `ci/nightly-export` | Scripts and CI |
 | `machine/<name>` | `machine/ada-laptop` | An enrolled machine outside the host (a laptop, a devbox), over the broker's WebSocket listener (`machines.py`) |
-| `job/<module_id>` | | The jobs of an engine module (`builtin.job`) |
+| `job/<module_id>` | | The jobs of an engine module (`builtin.job`, dropped by the serving engine when the module leaves its configuration) |
 | `coordinator/<org>/<person>/<key>` | `coordinator/org-1/usr_01j…/project:3` | A person's coordinator of a project, a workspace or an organisation (the work service) |
 | `thread/<org>/<person>/<key>` | `thread/org-1/usr_01j…/org-1:7` | The agent of one of a person's coordinator threads (the work service) |
 | `master/<org>/<person>` | `master/org-1/usr_01j…` | A person's Master in an organisation (the work service) |
@@ -800,7 +800,8 @@ resource.
 ```text
 decide(ctx, action, resource):
   1. if P.status != active, or U set and U.status != active:  DENY (suspended)
-  2. if resource is sealed and its owner != P:                DENY (sealed)
+  2. if a seal closes action on resource, and P is not its
+     owner or U is set:                                       DENY (sealed)
   3. d_P = principal_decision(P)
      d_U = principal_decision(U) if U set else ALLOW
   4. if d_P == EXPLICIT_DENY or d_U == EXPLICIT_DENY:         DENY (explicit_deny)
@@ -1326,16 +1327,21 @@ one it ruled out. Nothing appears that the caller may not grant.
 
 ## Sealed resources
 
-A sealed resource is a resource pattern bound to one principal. No other principal
-is ever allowed on it, whatever its policies say, `engine`, `api` and the platform
-admin included, and acting on behalf of a user never opens one. Seals are declared
+A sealed resource is a resource pattern bound to its owner (`Seal.owner`, and any
+`co_owners`). No other principal is ever allowed on it, whatever its policies say,
+`engine`, `api` and the platform admin included, and acting on behalf of a user never
+opens one. A seal may close only some actions (`Seal.actions`): the others stay IAM's
+to give. Seals are declared
 in code by the service that owns them (`iam_catalog.py`, next to each service's
 catalog) and loaded at boot; no API changes them, so editing policies cannot open
 them. The seals: the built-in IdP's document namespace `idp` (namespace, collections
 and documents) and secrets `idp%2F*`, sealed to `idp` (and to the module id `idp`,
-`Seal.module_id`); `secret/iam%2F*`, sealed to `engine`. Seals match at any placement:
-each is written for the platform and for any container (`names.anywhere`,
-`abi:document:namespace/idp` and `abi:*/document:namespace/idp`). An operator who needs the IdP's data back uses the IdP's own admin API
+`Seal.module_id`); `secret/iam%2F*`, sealed to `engine`; and the writes of the
+platform's own graphs (`graph/platform` and below, #2235: insert, remove, create,
+clear, drop), sealed to `api`, which rebuilds them, and `engine`, which restores
+snapshots. The first two match at any placement: each is written for the platform and
+for any container (`names.anywhere`, `abi:document:namespace/idp` and
+`abi:*/document:namespace/idp`). The graphs' are the platform's alone. An operator who needs the IdP's data back uses the IdP's own admin API
 or the database directly, outside ABI's authorization by design.
 
 ## Built-in policies
@@ -2234,9 +2240,17 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   in the JWKS 169 hours more (`abi_retired_at`), so job triggers stored meanwhile still
   verify as of their stored time; a retired key is never accepted for a token presented
   later. Its private half is deleted at retirement.
+- **Clock steps.** Key selection does not need a monotonic wall clock (#2058): when no
+  key is active by the clock (an NTP correction stepped it back, or this engine lags
+  the one that made the key), the newest key active within 30 seconds
+  (`CLOCK_STEP_TOLERANCE`, the verifiers' skew) keeps signing, and the JWKS publishes
+  keys made up to that far ahead. A new key signs at once only at first boot or when
+  the private halves are gone. The scheduled switch to the next key is unchanged.
 - **JWKS.** `abi.iam.v1.jwks` (request/reply, RFC 7517, no token needed); Nexus also
   serves it at `/.well-known/abi-jwks.json`. Verifiers cache it five minutes and refetch
-  on an unknown `kid`, at most once every 30 seconds. The issuer is
+  it at once on an unknown `kid`, unless a fetch of the last 30 seconds already missed
+  one (a forged kid costs one fetch per 30 seconds); a verifier meeting a new `kid`
+  while a fetch is under way waits for it. The issuer is
   `urn:abi:engine:<install id>` (the install id is generated at first boot and stored
   in IAM).
 - **Claims.**
@@ -2466,9 +2480,15 @@ iam.broker_permissions(principal, key)  # records from authenticate_key; never c
   and approval refuse (`IAMConflictError`), and the account holds nothing (its subject
   has no statements, its bootstrap included), when the id is reserved by the core
   (`modules.RESERVED_MODULE_IDS`: `default`, `naas_abi_core` and `naas_abi_core.*`, the
-  engine's agent memory and activity log), when an engine module has it (an account
-  `job/<module_id>` exists), or when an older account `module/<other project>/<id>`
-  holds it. Deleting that account frees the id. The core's own document namespaces
+  engine's agent memory and activity log), when an engine module has it (its account
+  `job/<module_id>` holds `builtin.job`), or when an older account
+  `module/<other project>/<id>` holds it. Deleting that account frees the id. A module
+  moved out of the engine frees it with no manual step: at each start the serving engine
+  retires the jobs account of every module it no longer loads
+  (`EngineJobLoader.retire_job_accounts`, #1676, ADR `20261223_engine_job_accounts_retired`):
+  the account drops `builtin.job` and keeps its id, status and other attachments, and a
+  module that comes back gets `builtin.job` again (`job_identity`), with its id the
+  engine's again. The core's own document namespaces
   (`naas_abi_core.*`) are also sealed to the engine.
 - **The manifest flow.** A module declares its permissions either in `permissions.yaml`
   beside its `BaseModule` (a policy document) or by defaulting them from
@@ -2786,7 +2806,7 @@ The engine's broker control (`engine/nats_broker_control.py`,
 and writes the jobs stream for them, checked against `broker_grants`:
 modules never create or change a stream or a consumer. `broker.py` documents what each grant
 reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`, `agent_session`,
-`$` or `_` is refused at submission and approval (the platform's topics: the bus
+`notification`, `nexus`, `reaches; a bus topic under `abi`, `evt`, `_INBOX`, `triple_store`,  or `_` is refused at submission and approval (the platform's topics: the bus
 checks no subscriber, so a granted platform topic would skip the owning service's
 checks). A module's connection is offered `broker.IAM_ALWAYS`
 only; the other IAM operations (every mutation, every list) need

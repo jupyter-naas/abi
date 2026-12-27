@@ -3,16 +3,14 @@
  * actor and search, the open request, all in the URL) and what the Overview, the table and the
  * inspector draw from the API's answers. The frame is the Activity page's (1–48 h, ‹ Now ›).
  */
+import type { Formatter } from '@/i18n/format';
 import { DEFAULT_WINDOW, FRAME_WINDOWS, type FrameWindow } from '@/components/activity/activity-model';
 import type { RequestRow, RequestsSummary } from './requests-types';
 
 export type RequestsView = 'overview' | 'requests' | 'actors';
 
-export const REQUESTS_TABS: { id: RequestsView; label: string; description: string }[] = [
-  { id: 'overview', label: 'Overview', description: 'The API calls of a frame of time: how many, how many failed, how fast, and by whom' },
-  { id: 'requests', label: 'Requests', description: 'Every API call, newest first: open one for what was asked and answered' },
-  { id: 'actors', label: 'Actors', description: 'Who called the API in the frame: users, services and anonymous calls' },
-];
+/** The tabs, in order; their names and descriptions are `requests.tabs.<id>` in the catalog. */
+export const REQUESTS_TABS: { id: RequestsView }[] = [{ id: 'overview' }, { id: 'requests' }, { id: 'actors' }];
 
 export interface RequestsLocation {
   view: RequestsView;
@@ -66,19 +64,26 @@ export function requestActor(id: string): string {
   return cut > 0 ? id.slice(0, cut) : id;
 }
 
-/** "120 ms", "1.4 s", "12 s"; an em dash without a duration. */
-export function formatDuration(ms: number | null | undefined): string {
+/** "120 ms", "1.4 s", "12 s" in the page's language; an em dash without a duration. */
+export function formatDuration(format: Formatter, ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
-  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 1000) return format.number(Math.round(ms), { style: 'unit', unit: 'millisecond', unitDisplay: 'short' });
   const seconds = ms / 1000;
-  return `${seconds >= 10 ? Math.round(seconds) : seconds.toFixed(1)} s`;
+  const digits = seconds >= 10 ? 0 : 1;
+  return format.number(seconds, {
+    style: 'unit',
+    unit: 'second',
+    unitDisplay: 'short',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
 }
 
-/** "0 %", "0.4 %", "12 %". */
-export function formatRate(rate: number): string {
-  if (!Number.isFinite(rate) || rate <= 0) return '0 %';
-  const percent = rate * 100;
-  return `${percent >= 10 ? Math.round(percent) : percent.toFixed(1)} %`;
+/** "0%", "0.4%", "12%" ("0,4 %" in French): one decimal under 10 %. */
+export function formatRate(format: Formatter, rate: number): string {
+  const share = Number.isFinite(rate) && rate > 0 ? rate : 0;
+  const digits = share === 0 || share >= 0.1 ? 0 : 1;
+  return format.number(share, { style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 /** How a row names its actor: the name the identity graph gives, else the id. */
@@ -86,17 +91,17 @@ export function actorLabel(row: { actor: string; actor_name?: string | null; nam
   return row.actor_name || row.name || row.actor;
 }
 
-/** `GET /api/things` with its status class, for the inspector's title. */
-export function requestTitle(row: RequestRow): string {
-  return [row.method, row.path].filter(Boolean).join(' ') || 'Request';
+/** `GET /api/things`, for the inspector's title; null without either (the page says "Request"). */
+export function requestTitle(row: RequestRow): string | null {
+  return [row.method, row.path].filter(Boolean).join(' ') || null;
 }
 
 export type RequestTab = 'request' | 'trace';
 
-/** Request always; Trace once the request names its trace (#1864). */
-export function requestTabs(row: RequestRow): { id: RequestTab; label: string }[] {
-  const tabs: { id: RequestTab; label: string }[] = [{ id: 'request', label: 'Request' }];
-  if (row.trace_id) tabs.push({ id: 'trace', label: 'Trace' });
+/** Request always; Trace once the request names its trace (#1864). Named by `requests.inspector.tabs`. */
+export function requestTabs(row: RequestRow): { id: RequestTab }[] {
+  const tabs: { id: RequestTab }[] = [{ id: 'request' }];
+  if (row.trace_id) tabs.push({ id: 'trace' });
   return tabs;
 }
 
@@ -140,7 +145,3 @@ export function requestsTimeline(summary: RequestsSummary): {
   return { since: summary.since, until: summary.until, services, timeline: summary.timeline };
 }
 
-/** "N requests", for the page's badge. */
-export function requestsBadge(count: number): string {
-  return `${count.toLocaleString('en-US')} ${count === 1 ? 'request' : 'requests'}`;
-}

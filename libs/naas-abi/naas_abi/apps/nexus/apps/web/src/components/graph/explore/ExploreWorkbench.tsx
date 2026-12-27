@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { AlertCircle, Check, Code, Copy, Download, FilterX, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, Table2, X } from 'lucide-react'
 import { ToolbarItems } from '@/components/ui/toolbar'
 import { cn } from '@/lib/utils'
+import { msg, useText, type Text } from '@/i18n/message'
 import {
   createView,
   getView,
@@ -35,6 +37,9 @@ export interface ExploreWorkbenchProps {
 }
 
 export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbenchProps) {
+  const t = useTranslations('graph.explore.workbench')
+  const tc = useTranslations('common')
+  const text = useText()
   const explore = useExplore(workspaceId)
   const { state, dispatch, discovered, result, running, error } = explore
 
@@ -56,7 +61,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
   const [saveOpen, setSaveOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [updating, setUpdating] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<Text | null>(null)
   const [showSparql, setShowSparql] = useState(false)
   const [copiedSparql, setCopiedSparql] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -71,11 +76,14 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
         // Resolve the containing graph instead of guessing in a cross-graph view.
         const response = await searchEntities({ workspaceId, graphUris: state.graphUris, query: uri })
         const hit = response.results.find(item => item.kind === 'individual' && item.uri === uri)
-        if (!hit) throw new Error('This instance was not found in the selected graphs.')
+        if (!hit) {
+          setSaveError(msg('graph.explore.workbench.instanceNotFound'))
+          return
+        }
         const query = new URLSearchParams({ graph: hit.graph_uri, selected: uri, class: hit.class_uri })
         router.push(`/workspace/${workspaceId}/graph/individuals?${query}`)
       } catch (error) {
-        setSaveError(error instanceof Error ? error.message : 'Could not open this instance.')
+        setSaveError(error instanceof Error ? error.message : msg('graph.explore.workbench.openFailed'))
       }
     },
     [router, workspaceId, state.graphUris],
@@ -111,7 +119,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       if (!state.columns.length) {
         // A label projection is optional: even an instance without a label remains a row.
         fallbackRoot.current = rootSelection
-        const columns: Column[] = [{ id: 'label', label: 'Label', datatype: 'string',
+        const columns: Column[] = [{ id: 'label', label: tc('label'), datatype: 'string',
           source: { kind: 'property', predicate: 'http://www.w3.org/2000/01/rdf-schema#label' } }]
         fallbackColumns.current = columns
         dispatch({ type: 'setColumns', columns })
@@ -124,7 +132,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       dispatch({ type: 'setColumns', columns: discoveredToColumns(discovered.slice(0, DEFAULT_COLUMN_COUNT)) })
     }
     fallbackRoot.current = null
-  }, [rootSelection, state.spine.length, state.graphUris.length, state.columns, discovered, explore.discoveredFor, anchorKey, dispatch])
+  }, [rootSelection, state.spine.length, state.graphUris.length, state.columns, discovered, explore.discoveredFor, anchorKey, dispatch, t])
 
   // Columns the filter popover may facet (list mode, dimension columns only).
   const facetableById = useMemo(() => {
@@ -227,7 +235,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
     async (name: string, path: string, description: string) => {
       const graphUri = state.graphUris[0]
       if (!graphUri) {
-        setSaveError('Select a graph first.')
+        setSaveError(msg('graph.explore.workbench.selectGraphFirst'))
         return
       }
       setSaving(true)
@@ -249,7 +257,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
         setSaveOpen(false)
         afterMutation()
       } catch (err) {
-        setSaveError(err instanceof Error ? err.message : 'Could not save view')
+        setSaveError(err instanceof Error ? err.message : msg('graph.explore.workbench.saveFailed'))
       } finally {
         setSaving(false)
       }
@@ -268,7 +276,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       setEditingDesc(false)
       afterMutation()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not save description')
+      setSaveError(err instanceof Error ? err.message : msg('graph.explore.workbench.saveDescriptionFailed'))
     } finally {
       setSavingDesc(false)
     }
@@ -287,7 +295,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       setSavedSignature(signatureOf(state))
       afterMutation()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not update view')
+      setSaveError(err instanceof Error ? err.message : msg('graph.explore.workbench.updateFailed'))
     } finally {
       setUpdating(false)
     }
@@ -312,14 +320,14 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
     try {
       const data = await explore.fetchAllRows()
       if (!data || data.rows.length === 0) {
-        setSaveError('Nothing to export.')
+        setSaveError(msg('graph.explore.workbench.nothingToExport'))
         return
       }
       const date = new Date().toISOString().slice(0, 10)
       const base = (activeViewName || 'explore').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'explore'
       downloadCsv(`${base}_${date}.csv`, rowsToCsv(data.columns, data.rows))
     } catch {
-      setSaveError('Could not export CSV.')
+      setSaveError(msg('graph.explore.workbench.exportFailed'))
     } finally {
       setExporting(false)
     }
@@ -363,43 +371,43 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-2">
           <div className="flex items-center gap-2 text-sm">
-            <span className="font-semibold">Composer</span>
+            <span className="font-semibold">{t('title')}</span>
             {result && !busy && (
               <span className="text-xs text-muted-foreground" data-testid="explore-total">
-                {result.count.total.toLocaleString()} {result.mode === 'aggregate' ? 'groups' : 'rows'}
+                {t('total', { count: result.count.total, mode: result.mode === 'aggregate' ? 'aggregate' : 'rows' })}
               </span>
             )}
             {busy && (
               <span className="flex items-center gap-1.5 text-xs text-workspace-accent" data-testid="explore-busy">
                 <Loader2 size={13} className="animate-spin" />
-                {running ? 'Running query…' : explore.discoveredLoading ? 'Loading columns…' : 'Loading…'}
+                {running ? t('runningQuery') : explore.discoveredLoading ? t('loadingColumns') : tc('loading')}
               </span>
             )}
             {activeView && (
               <span
                 className="flex items-center gap-1.5 rounded-full border bg-background px-2 py-0.5 text-xs"
                 data-testid="explore-active-view"
-                title={dirty ? 'This view has unsaved changes' : 'Viewing a saved view'}
+                title={dirty ? t('unsavedHint') : t('savedHint')}
               >
                 <Table2 size={12} className="text-workspace-accent" />
                 <span className="max-w-[180px] truncate font-medium">{activeViewName}</span>
                 {dirty ? (
                   <span className="flex items-center gap-1 text-amber-600 dark:text-amber-500">
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> Modified
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> {t('modified')}
                   </span>
                 ) : (
-                  <span className="text-muted-foreground">Saved</span>
+                  <span className="text-muted-foreground">{tc('saved')}</span>
                 )}
               </span>
             )}
             {saveError && !saveOpen && (
               <span className="text-xs text-destructive" data-testid="explore-view-error">
-                {saveError}
+                {text(saveError)}
               </span>
             )}
           </div>
           <ToolbarItems
-            label="More composer actions"
+            label={t('moreActions')}
             className="flex-1 justify-end gap-1.5"
             items={[
               ...(hasFilters
@@ -411,15 +419,15 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                           onClick={() => dispatch({ type: 'clearAllFilters' })}
                           className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
                           data-testid="explore-clear-filters"
-                          title="Remove all column filters"
+                          title={t('clearFiltersHint')}
                         >
-                          <FilterX size={12} /> Clear filters
+                          <FilterX size={12} /> {t('clearFilters')}
                         </button>
                       ),
                       menu: [
                         {
                           id: 'clear-filters',
-                          label: 'Clear filters',
+                          label: t('clearFilters'),
                           icon: <FilterX size={12} />,
                           onSelect: () => dispatch({ type: 'clearAllFilters' }),
                         },
@@ -436,12 +444,12 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                           onClick={onReset}
                           className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
                           data-testid="explore-reset"
-                          title="Start over (clear graph, columns and filters)"
+                          title={t('resetHint')}
                         >
-                          <RotateCcw size={12} /> Reset
+                          <RotateCcw size={12} /> {tc('reset')}
                         </button>
                       ),
-                      menu: [{ id: 'reset', label: 'Reset', icon: <RotateCcw size={12} />, onSelect: onReset }],
+                      menu: [{ id: 'reset', label: tc('reset'), icon: <RotateCcw size={12} />, onSelect: onReset }],
                     },
                   ]
                 : []),
@@ -456,7 +464,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                       showSparql && 'bg-muted text-workspace-accent',
                     )}
                     data-testid="explore-sparql-toggle"
-                    title="Show the SPARQL the backend executed"
+                    title={t('sparqlHint')}
                   >
                     <Code size={12} /> SPARQL
                   </button>
@@ -480,15 +488,15 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     disabled={!canExport}
                     className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
                     data-testid="explore-export-csv"
-                    title="Export the full result set (all rows) as a CSV file"
+                    title={t('exportHint')}
                   >
-                    {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Export CSV
+                    {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} {t('exportCsv')}
                   </button>
                 ),
                 menu: [
                   {
                     id: 'export-csv',
-                    label: 'Export CSV',
+                    label: t('exportCsv'),
                     icon: <Download size={12} />,
                     disabled: !canExport,
                     onSelect: () => void onExportCsv(),
@@ -505,13 +513,13 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     data-testid="explore-refresh"
                   >
                     {running ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-                    Refresh
+                    {tc('refresh')}
                   </button>
                 ),
                 menu: [
                   {
                     id: 'refresh',
-                    label: 'Refresh',
+                    label: tc('refresh'),
                     icon: <RefreshCw size={12} />,
                     disabled: !canRefresh,
                     onSelect: explore.refresh,
@@ -523,7 +531,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                 node: (
                   <label
                     className="flex select-none items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
-                    title="Bypass the server result cache and always re-run the query (slower, always fresh). Results are otherwise cached for a few minutes."
+                    title={t('alwaysRefreshHint')}
                   >
                     <input
                       type="checkbox"
@@ -532,13 +540,13 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                       className="h-3 w-3 cursor-pointer"
                       data-testid="explore-bypass-cache"
                     />
-                    Always refresh
+                    {t('alwaysRefresh')}
                   </label>
                 ),
                 menu: [
                   {
                     id: 'always-refresh',
-                    label: 'Always refresh',
+                    label: t('alwaysRefresh'),
                     checked: explore.bypassCache,
                     onSelect: () => setBypassCache(!explore.bypassCache),
                   },
@@ -554,9 +562,9 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                           disabled={!canSave || updating || !dirty}
                           className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                           data-testid="explore-update-view"
-                          title={dirty ? 'Save changes to this view' : 'No unsaved changes'}
+                          title={dirty ? t('updateHint') : t('noChanges')}
                         >
-                          {updating ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Update view
+                          {updating ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} {t('updateView')}
                         </button>
                       ),
                     },
@@ -568,12 +576,12 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                           disabled={!canSave}
                           className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
                           data-testid="explore-save-as"
-                          title="Save as a new view"
+                          title={t('saveAsHint')}
                         >
-                          <Plus size={12} /> Save as
+                          <Plus size={12} /> {t('saveAs')}
                         </button>
                       ),
-                      menu: [{ id: 'save-as', label: 'Save as', icon: <Plus size={12} />, disabled: !canSave, onSelect: openSave }],
+                      menu: [{ id: 'save-as', label: t('saveAs'), icon: <Plus size={12} />, disabled: !canSave, onSelect: openSave }],
                     },
                   ]
                 : [
@@ -586,7 +594,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                           className="flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                           data-testid="explore-save"
                         >
-                          <Save size={12} /> Save view
+                          <Save size={12} /> {t('saveView')}
                         </button>
                       ),
                     },
@@ -607,7 +615,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                   onChange={(e) => setDescDraft(e.target.value)}
                   rows={2}
                   autoFocus
-                  placeholder="What question does this view answer?"
+                  placeholder={t('descriptionPlaceholder')}
                   className="flex-1 resize-y rounded border bg-background px-2 py-1 outline-none focus:ring-1 focus:ring-primary"
                   data-testid="explore-view-description-input"
                 />
@@ -618,20 +626,20 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     className="flex items-center justify-center gap-1 rounded bg-primary px-2 py-1 text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                     data-testid="explore-view-description-save"
                   >
-                    {savingDesc ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Save
+                    {savingDesc ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} {tc('save')}
                   </button>
                   <button
                     onClick={() => setEditingDesc(false)}
                     className="flex items-center justify-center gap-1 rounded border px-2 py-1 hover:bg-muted"
                   >
-                    <X size={11} /> Cancel
+                    <X size={11} /> {tc('cancel')}
                   </button>
                 </div>
               </div>
             ) : (
               <>
                 <span className="mt-0.5 shrink-0 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Description
+                  {tc('description')}
                 </span>
                 <p
                   className={cn(
@@ -639,7 +647,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                     !activeViewDescription && 'italic text-muted-foreground',
                   )}
                 >
-                  {activeViewDescription || 'No description yet.'}
+                  {activeViewDescription || t('noDescription')}
                 </p>
                 <button
                   onClick={() => {
@@ -648,9 +656,9 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                   }}
                   className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                   data-testid="explore-view-description-edit"
-                  title="Edit description"
+                  title={t('editDescription')}
                 >
-                  <Pencil size={11} /> Edit
+                  <Pencil size={11} /> {tc('edit')}
                 </button>
               </>
             )}
@@ -673,8 +681,8 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
 
         {explore.discoveryError && (
           <div className="composer-discovery-error" role="alert">
-            <span>Columns could not be loaded: {explore.discoveryError}</span>
-            <button type="button" onClick={explore.retryDiscovery}>Retry columns</button>
+            <span>{t('columnsFailed', { reason: text(explore.discoveryError) })}</span>
+            <button type="button" onClick={explore.retryDiscovery}>{t('retryColumns')}</button>
           </div>
         )}
 
@@ -683,14 +691,14 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
             className="flex items-center gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive"
             data-testid="explore-error"
           >
-            <AlertCircle size={13} /> {error}
+            <AlertCircle size={13} /> {text(error)}
           </div>
         )}
 
         {showSparql && result?.resolved_sparql && (
           <div className="border-b bg-muted/30" data-testid="explore-sparql-panel">
             <div className="flex items-center justify-between px-4 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              <span>Executed SPARQL</span>
+              <span>{t('executedSparql')}</span>
               <button
                 onClick={() => {
                   navigator.clipboard?.writeText(result.resolved_sparql ?? '')
@@ -699,7 +707,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
                 }}
                 className="flex items-center gap-1 rounded px-1 py-0.5 normal-case hover:bg-muted"
               >
-                {copiedSparql ? <Check size={11} /> : <Copy size={11} />} {copiedSparql ? 'Copied' : 'Copy'}
+                {copiedSparql ? <Check size={11} /> : <Copy size={11} />} {copiedSparql ? tc('copied') : tc('copy')}
               </button>
             </div>
             <pre className="max-h-44 overflow-auto px-4 pb-2 font-mono text-[11px] leading-relaxed">
@@ -730,16 +738,16 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
               >
                 {running ? (
                   <span className="flex items-center gap-2">
-                    <Loader2 className="animate-spin" /> Running…
+                    <Loader2 className="animate-spin" /> {t('running')}
                   </span>
                 ) : error ? (
-                  'Results could not be loaded. Use Refresh to try again.'
+                  t('resultsFailed')
                 ) : !canSave ? (
-                  'Pick a graph and a class to start exploring.'
+                  t('pickGraphAndClass')
                 ) : state.columns.length === 0 ? (
-                  'Add a column to see results.'
+                  t('addColumnHint')
                 ) : (
-                  'Building query…'
+                  t('buildingQuery')
                 )}
               </div>
             )}
@@ -764,7 +772,7 @@ export function ExploreWorkbench({ workspaceId, viewIdToLoad }: ExploreWorkbench
           initialDescription={activeViewDescription}
           knownFolders={[...new Set(views.map((v) => v.path).filter(Boolean))]}
           saving={saving}
-          error={saveError}
+          error={saveError ? text(saveError) : null}
           onCancel={() => setSaveOpen(false)}
           onSave={onSave}
         />

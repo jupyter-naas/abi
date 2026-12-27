@@ -66,6 +66,27 @@ NEXUS_EVENT_ONTOLOGY_FILES = tuple(
     )
 )
 
+# The platform ontology (#2234): what every workspace reads of the platform, read only.
+PLATFORM_ONTOLOGY_FILE = (
+    Path(__file__).resolve().parent / "ontologies/modules/PlatformOntology.ttl"
+)
+# Its part generated from IAM's catalogs (services, features, built-in roles), which it
+# imports: read through it, never listed on its own (``services/iam/iam_ontology.py``).
+IAM_ONTOLOGY_FILE = PLATFORM_ONTOLOGY_FILE.with_name("IAMOntology.ttl")
+
+
+def platform_ontology_files() -> tuple[str, ...]:
+    """Where the platform ontology's imports are found: the kernel services' ontologies
+    (events, actions), naas_abi's own modules (the Nexus platform model, the IAM ontology,
+    ABI's base ontologies) and Nexus's action types and event types. A workspace lists
+    the platform ontology alone; Nexus reads those of these it imports, transitively
+    (``services/ontology/service._platform_imports``)."""
+    from naas_abi_core.engine.engine_loaders.EngineOntologyLoader import core_ontologies
+
+    own = sorted(str(p) for p in PLATFORM_ONTOLOGY_FILE.parent.glob("*.ttl"))
+    nexus = [str(p) for p in (NEXUS_ACTION_TYPES_FILE, *NEXUS_EVENT_ONTOLOGY_FILES)]
+    return tuple(dict.fromkeys([*core_ontologies(), *own, *nexus]))
+
 
 def _initialize_nexus_service_registry() -> None:
     try:
@@ -309,6 +330,9 @@ class FeatureFlagsConfig(BaseModel):
     enabled_features: list[FeatureKey] = Field(
         default_factory=_default_enabled_features
     )
+    # The features a new workspace starts with (the Nexus Settings'
+    # feature_flags.new_workspace_features): unset, every one, and every map.
+    new_workspace_features: list[FeatureKey] | None = None
     # The features each level uses, within each workspace's offer (the Nexus
     # Settings' feature_flags.level_features): unset, every level its default.
     level_features: dict[Literal["viewer", "member"], list[FeatureKey]] | None = None
@@ -444,6 +468,9 @@ class OrganizationSeedConfig(BaseModel):
     owner_email: EmailStr | None = None
     members: list[OrganizationMemberSeedConfig] = Field(default_factory=list)
     workspaces: list[WorkspaceSeedConfig] = Field(default_factory=list)
+    # The features its new workspaces start with, until someone chooses them in
+    # Organization settings › Workspaces: unset, feature_flags.new_workspace_features.
+    new_workspace_features: list[FeatureKey] | None = None
 
     # Branding
     logo_url: str | None = None
@@ -625,6 +652,8 @@ class NexusConfig(BaseModel):
     slides_template_sources: list[SlidesTemplateSourceConfig] = Field(
         default_factory=list
     )
+    slides_default_template_id: str | None = None
+    slides_hidden_template_ids: list[str] = Field(default_factory=list)
     documents_template_sources: list[DocumentsTemplateSourceConfig] = Field(
         default_factory=list
     )
@@ -800,7 +829,8 @@ class ABIModule(BaseModule):
                     # Settings > General, and the ontology namespace
                     # https://ontology.example.com/ unless ontology_base_uri is set.
                     domain: "example.com"
-                # Extra Slides seed trees. Additive: ABI's own seeds are
+                # Extra Slides base templates (<stem>/theme.json, optional
+                # <stem>/layouts/). Additive: ABI's own default template is
                 # always served, under the reserved "abi" namespace.
                 slides_template_sources:
                     - namespace: "acme"

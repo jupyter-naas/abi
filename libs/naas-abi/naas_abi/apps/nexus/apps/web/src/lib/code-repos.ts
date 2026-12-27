@@ -1,3 +1,4 @@
+import { matchesSearch } from '@/app/settings/lib/search';
 import {
   FEATURE_LIST_TTL_MS,
   defineWorkspaceList,
@@ -7,6 +8,24 @@ import {
 } from '@/lib/feature-list-cache';
 import { pathUnder, type ReadOptions } from '@/lib/resource-cache';
 import { authFetch } from '@/stores/auth';
+
+/** A repository, as the API lists it. */
+export interface CodeRepo {
+  /** `owner/name`. */
+  repo_id: string;
+  name: string;
+  default_branch: string;
+  clone_url: string;
+  description: string;
+  private: boolean;
+  empty: boolean;
+  updated_at: string | null;
+}
+
+/** The repositories whose id and description hold every word of `query`; all of them without one. */
+export function filterCodeRepos(repos: CodeRepo[], query: string): CodeRepo[] {
+  return repos.filter((r) => matchesSearch([r.repo_id, r.description], query));
+}
 
 /**
  * A workspace's code repositories (`GET /api/coding-environments/repos?workspace_id=`), read
@@ -25,11 +44,11 @@ export const CODE_REPOS = defineWorkspaceList(
 );
 
 const reposUrl = (workspaceId: string) => `/api/coding-environments/repos?workspace_id=${encodeURIComponent(workspaceId)}`;
-const asRows = <T,>(body: unknown): T[] => (Array.isArray(body) ? (body as T[]) : []);
+const asRows = (body: unknown): CodeRepo[] => (Array.isArray(body) ? (body as CodeRepo[]) : []);
 
 /** The repositories held for the workspace (any age, no request); null when none is held. */
-export function peekCodeRepos<T>(workspaceId: string): { data: T[]; fresh: boolean } | null {
-  return workspaceId ? peekList(CODE_REPOS, { workspaceId }, asRows<T>) : null;
+export function peekCodeRepos(workspaceId: string): { data: CodeRepo[]; fresh: boolean } | null {
+  return workspaceId ? peekList(CODE_REPOS, { workspaceId }, asRows) : null;
 }
 
 /** `GET /api/coding-environments/repos`, shared by every caller. */

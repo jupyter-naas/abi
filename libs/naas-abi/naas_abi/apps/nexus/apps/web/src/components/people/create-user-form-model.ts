@@ -3,6 +3,7 @@
 // person's level, whether they administer the organization, which workspaces they join (each
 // with "admin"), the capability groups they are put in, and the one request it sends (#1589).
 
+import { msg, type Message } from '@/i18n/message';
 import {
   filledProfile,
   levelConflict,
@@ -20,12 +21,14 @@ export type WorkspaceChoice = { id: string; name: string };
 /** The organization: fixed (shown read-only), or picked among `choices`. */
 export type OrganizationProp = { fixed: OrgChoice } | { choices: OrgChoice[]; initialId?: string };
 
-export const PROFILE_FIELDS: { field: keyof PeopleProfile; label: string }[] = [
-  { field: 'organization', label: 'Organization' },
-  { field: 'job_title', label: 'Job title' },
-  { field: 'service_line', label: 'Service line' },
-  { field: 'country', label: 'Country' },
-  { field: 'interest', label: 'Interest' },
+/** The profile fields the form asks, in order; each named by `people.createUser.profile.<field>`. */
+export type ProfileField = Exclude<keyof PeopleProfile, 'bio'>;
+export const PROFILE_FIELDS: { field: ProfileField }[] = [
+  { field: 'organization' },
+  { field: 'job_title' },
+  { field: 'service_line' },
+  { field: 'country' },
+  { field: 'interest' },
 ];
 
 export type CreateUserDraft = {
@@ -94,16 +97,16 @@ export type CreateUserRequest =
 export function createUserRequest(
   draft: CreateUserDraft,
   config: CreateUserConfig
-): { ok: true; request: CreateUserRequest } | { ok: false; error: string } {
+): { ok: true; request: CreateUserRequest } | { ok: false; error: Message } {
   const email = draft.email.trim();
-  if (!looksLikeEmail(email)) return { ok: false, error: 'Enter a valid email address.' };
+  if (!looksLikeEmail(email)) return { ok: false, error: msg('people.createUser.errors.invalidEmail') };
   const name = draft.name.trim() || undefined;
   const profile = filledProfile(draft.profile);
   const provider = draft.provider || undefined;
   const capabilities = [...draft.capabilities];
 
   if (!config.organizationRoute) {
-    if (!config.attachedWorkspace) return { ok: false, error: 'No workspace to add them to.' };
+    if (!config.attachedWorkspace) return { ok: false, error: msg('people.createUser.errors.noWorkspace') };
     const conflict = levelConflict(draft.level, draft.attachedAdmin);
     if (conflict) return { ok: false, error: conflict };
     return {
@@ -117,7 +120,7 @@ export function createUserRequest(
   }
 
   const organization = selectedOrganization(config.organization, config.organizationId);
-  if (!organization) return { ok: false, error: 'Pick an organization.' };
+  if (!organization) return { ok: false, error: msg('people.createUser.errors.pickOrganization') };
   const workspaces = workspaceGrants(draft, config.attachedWorkspace);
   const conflict = levelConflict(
     draft.level,

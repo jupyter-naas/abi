@@ -44,7 +44,7 @@ vi.mock('@/stores/workspace', () => {
 
 import { createElement } from 'react';
 import { settingsLevelReturnPath, settingsReturnPath } from '@/lib/settings-scope-path';
-import SettingsLayout from './layout';
+import { WorkspaceSettingsLayoutRoot as SettingsLayout } from './workspace-settings-layout';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

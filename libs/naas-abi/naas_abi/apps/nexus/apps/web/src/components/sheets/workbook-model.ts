@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 /** The persisted workbook model, shared by the grid and SheetsAgent. */
 export type Cell = string | number | null;
 export type Workbook = { title: string; sheets: { name: string; rows: Cell[][]; column_widths?: Record<string, number>; row_heights?: Record<string, number> }[] };
@@ -84,8 +85,8 @@ export function uniqueSheetName(model: Workbook): string {
 }
 export function renameSheet(model: Workbook, index: number, name: string): Workbook {
   name = name.trim();
-  if (!name || name.length > 31 || /[\\/?*\[\]:]/.test(name) || name.startsWith("'") || name.endsWith("'")) throw new Error('Use 1–31 characters without : \\ / ? * [ ] or an apostrophe at either end.');
-  if (model.sheets.some((s, i) => i !== index && s.name.toLowerCase() === name.toLowerCase())) throw new Error('A sheet with that name already exists.');
+  if (!name || name.length > 31 || /[\\/?*\[\]:]/.test(name) || name.startsWith("'") || name.endsWith("'")) throw new UserError(msg('sheets.grid.nameInvalid'));
+  if (model.sheets.some((s, i) => i !== index && s.name.toLowerCase() === name.toLowerCase())) throw new UserError(msg('sheets.grid.nameTaken'));
   const next = structuredClone(model);
   const old = model.sheets[index].name;
   // Only reference tokens outside Excel string literals; never alter cell text.

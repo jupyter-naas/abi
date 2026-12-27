@@ -4,13 +4,7 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 
 const session = vi.hoisted(() => ({ logout: vi.fn(), pushed: [] as string[] }));
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: (to: string) => session.pushed.push(to), replace: () => undefined }),
   usePathname: () => '/workspace/ws-joe/home',
@@ -168,5 +162,29 @@ describe('placeAccountMenu', () => {
     expect(placed.open).toBe('down');
     expect(placed.top).toBe(48);
     expect(placed.left + placed.width).toBeLessThanOrEqual(390 - 8);
+  });
+
+  it('right to left, grows from the icon rail\'s right edge, where the rail is', () => {
+    const placed = placeAccountMenu(
+      box({ top: 720, bottom: 760, left: 1152, width: 40 }),
+      box({ top: 0, bottom: 800, left: 1144, width: 56 }),
+      { width: 1200, height: 800 },
+      true,
+    );
+    expect(placed.open).toBe('up');
+    // Its end against the rail's, kept a gutter inside the page.
+    expect(placed.left + placed.width).toBe(1200 - 8);
+    expect(placed.width).toBe(256);
+  });
+
+  it('right to left, keeps a control at the end of the phone top bar on screen', () => {
+    const placed = placeAccountMenu(
+      box({ top: 8, bottom: 40, left: 8, width: 32 }),
+      box({ top: 8, bottom: 40, left: 8, width: 32 }),
+      { width: 390, height: 844 },
+      true,
+    );
+    expect(placed.open).toBe('down');
+    expect(placed.left).toBe(8);
   });
 });

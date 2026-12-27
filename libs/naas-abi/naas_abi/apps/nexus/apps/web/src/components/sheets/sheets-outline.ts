@@ -1,3 +1,5 @@
+import { msg } from '@/i18n/message';
+import { officeApiError } from '@/components/office/office-page';
 import { authFetch } from '@/stores/auth';
 import { sheetsApiErrorMessage } from '@/lib/create-sheets-project';
 
@@ -94,9 +96,7 @@ async function postTabMutation(
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(
-      sheetsApiErrorMessage(payload.detail, `Sheet tab ${action} failed (${res.status})`),
-    );
+    throw officeApiError(sheetsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }

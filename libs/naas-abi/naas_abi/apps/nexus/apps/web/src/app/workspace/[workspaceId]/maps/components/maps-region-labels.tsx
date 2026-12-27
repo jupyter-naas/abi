@@ -37,7 +37,7 @@ export function MapsRegionLabels({
   onSelectRegion,
 }: MapsRegionLabelsProps) {
   return (
-    <div className="maps-region-labels" aria-hidden={!onSelectRegion}>
+    <div dir="ltr" className="maps-region-labels" aria-hidden={!onSelectRegion}>
       {regions.map((region) => {
         const lines = countsByFeed.get(region.id) ?? [];
         const total = lines.reduce((sum, row) => sum + row.count, 0);

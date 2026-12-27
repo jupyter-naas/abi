@@ -397,6 +397,20 @@ async def test_scopes_count_their_members_in_their_workspaces_only(db) -> None:
         WS_1.narrowed(user_id="bob"), counted=today, listed=today, selection=ALL
     )
     assert [e.id for e in only_bob.feed.events] == ["b-ws1"]
+    # The platform (#2192): what counts in one of its organizations, nothing more.
+    org_b = AnalyticsScope("organization", "org-b", ("ws-x",), ("alice",))
+    org_c = AnalyticsScope("organization", "org-c", (), ("eve",))
+    platform = await reader.read(
+        AnalyticsScope.platform([ORG_A, org_b, org_c]), counted=today, listed=today, selection=ALL
+    )
+    assert sum(platform.counts) == platform.feed.total == 5
+    assert {e.id for e in platform.feed.events} == {
+        "a-ws1",
+        "a-ws2",
+        "b-ws1",
+        "a-org",
+        "a-other-org",
+    }
     nobody = AnalyticsScope("workspace", "org-a", ("ws-1",), ())
     empty = await reader.read(nobody, counted=today, listed=today, selection=ALL)
     assert sum(empty.counts) == empty.feed.total == 0

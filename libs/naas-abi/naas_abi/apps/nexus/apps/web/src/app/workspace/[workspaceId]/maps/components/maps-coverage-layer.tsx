@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Map as LeafletMap } from 'leaflet';
+import { useTranslations } from 'next-intl';
+import { msg, UserError } from '@/i18n/message';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { coverageCountries, coverageCountry, type CountryBorders } from '../lib/maps-coverage';
 
@@ -15,6 +17,8 @@ interface Props {
 
 /** Geography is a display layer. Coverage and counts come only from the scoped feed. */
 export function MapsCoverageLayer({ map, leaflet: L, pins, selectedCountry, onSelectCountry }: Props) {
+  const t = useTranslations('maps.coverage');
+  const tCanvas = useTranslations('maps.feedCanvas');
   const [borders, setBorders] = useState<CountryBorders | null>(null);
   const [error, setError] = useState(false);
   const countries = useMemo(() => coverageCountries(pins), [pins]);
@@ -25,9 +29,9 @@ export function MapsCoverageLayer({ map, leaflet: L, pins, selectedCountry, onSe
     const timeout = setTimeout(() => controller.abort(), 15000);
     fetch('/api/maps/natural-earth', { signal: controller.signal })
       .then(async response => {
-        if (!response.ok) throw new Error('Country borders unavailable');
+        if (!response.ok) throw new UserError(msg('maps.errors.countryBordersUnavailable'));
         const data = await response.json();
-        if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Invalid country borders');
+        if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new UserError(msg('maps.errors.countryBordersInvalid'));
         if (!controller.signal.aborted) setBorders(data);
       })
       .catch(() => { if (active) setError(true); })
@@ -47,7 +51,7 @@ export function MapsCoverageLayer({ map, leaflet: L, pins, selectedCountry, onSe
       onEachFeature: (feature, polygon) => {
         const country = coverageCountry(feature, countries)!;
         const count = countries.get(country)!;
-        const label = country + ' · ' + count + (count === 1 ? ' city' : ' cities');
+        const label = t('countryLabel', { country, count });
         const tooltip = document.createElement('span');
         tooltip.textContent = label;
         polygon.bindTooltip(tooltip, { sticky: true, className: 'maps-coverage-tooltip' });
@@ -71,14 +75,14 @@ export function MapsCoverageLayer({ map, leaflet: L, pins, selectedCountry, onSe
       attribution: '<a href="https://www.naturalearthdata.com/">Natural Earth</a>',
     }).addTo(map);
     return () => { layer.remove(); };
-  }, [borders, countries, map, L, selectedCountry, onSelectCountry]);
+  }, [borders, countries, map, L, selectedCountry, onSelectCountry, t]);
 
   return <div className="maps-legend maps-coverage-legend" aria-live="polite">
-    <strong>City coverage</strong>
-    <span><i className="maps-coverage-swatch"/>Countries with listed offices</span>
-    <span>{pins.length} cities · {countries.size} countries</span>
-    <small>Country shading summarizes listed city presence.</small>
-    {error && <small>Country shading unavailable. City markers remain available.</small>}
-    {!borders && !error && <small>Loading country boundaries…</small>}
+    <strong>{t('title')}</strong>
+    <span><i className="maps-coverage-swatch"/>{t('countries')}</span>
+    <span>{tCanvas('coverageLine', { cities: pins.length, countries: countries.size })}</span>
+    <small>{t('summary')}</small>
+    {error && <small>{t('shadingUnavailable')}</small>}
+    {!borders && !error && <small>{t('loadingBoundaries')}</small>}
   </div>;
 }

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Bookmark, Folder, Plus, Search, Trash2 } from 'lucide-react';
 import { listViews, deleteView, type SavedView } from '@/lib/graph-query/client';
 import { groupComposerViews } from '@/lib/graph-explorer';
@@ -8,6 +9,8 @@ import { useConfirm } from '@/components/ui/dialogs';
 import './graph-explorer.css';
 
 export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
+  const t = useTranslations('shell.sidebar.graph.composer');
+  const tc = useTranslations('common');
   const [views, setViews] = useState<SavedView[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -25,11 +28,11 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
       const next = await listViews({ workspaceId, path: '', recursive: true });
       if (request.current === generation) setViews(next.filter((v) => v.kind === 'query'));
     } catch {
-      if (request.current === generation) setError('Could not load saved views.');
+      if (request.current === generation) setError(t('loadFailed'));
     } finally {
       if (request.current === generation) setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, t]);
   useEffect(() => {
     const invalidate = () => {
       request.current++;
@@ -45,9 +48,9 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
   async function remove(view: SavedView) {
     if (
       !(await confirm({
-        title: `Delete view “${view.name || view.label}”?`,
-        description: 'This removes the saved view and its query. This action cannot be undone.',
-        confirmLabel: 'Delete View',
+        title: t('deleteTitle', { name: view.name || view.label }),
+        description: t('deleteDescription'),
+        confirmLabel: t('deleteConfirm'),
         destructive: true,
       }))
     )
@@ -57,7 +60,7 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
       window.dispatchEvent(new Event('views-changed'));
       if (active === view.id) router.push(root);
     } catch {
-      setError('Could not delete the saved view.');
+      setError(t('deleteFailed'));
     }
   }
   const groups = groupComposerViews(
@@ -70,18 +73,18 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
       <label className="graph-explorer-search">
         <Search size={14} />
         <input
-          aria-label="Search saved views"
-          placeholder="Search views…"
+          aria-label={t('searchLabel')}
+          placeholder={t('searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </label>
       <div className="graph-explorer-views-heading">
-        <span>Views</span>
+        <span>{t('views')}</span>
         <button
           type="button"
-          title="New Composer view"
-          aria-label="New Composer view"
+          title={t('newView')}
+          aria-label={t('newView')}
           onClick={() => router.push(root)}
         >
           <Plus size={14} />
@@ -89,16 +92,16 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
       </div>
       {error && (
         <p className="graph-explorer-message" role="alert">
-          {error} <button onClick={() => void refresh()}>Retry</button>
+          {error} <button onClick={() => void refresh()}>{tc('retry')}</button>
         </p>
       )}
       {loading ? (
         <p className="graph-explorer-message" role="status">
-          Loading views…
+          {t('loading')}
         </p>
       ) : !groups.length ? (
         <p className="graph-explorer-message">
-          {search ? 'No matching views.' : 'No saved views yet.'}
+          {search ? t('noMatching') : t('empty')}
         </p>
       ) : (
         groups.map((group) => (
@@ -122,7 +125,7 @@ export function GraphComposerSidebar({ workspaceId }: { workspaceId: string }) {
                 <button
                   type="button"
                   className="graph-explorer-view-delete hover-reveal"
-                  aria-label={`Delete ${view.name || view.label}`}
+                  aria-label={tc('deleteNamed', { name: view.name || view.label })}
                   onClick={() => void remove(view)}
                 >
                   <Trash2 size={12} />

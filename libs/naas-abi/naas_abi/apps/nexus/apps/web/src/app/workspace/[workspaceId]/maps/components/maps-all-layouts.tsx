@@ -1,6 +1,8 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, UserError } from '@/i18n/message';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { layerPinColor } from '../lib/maps-layer-colors';
 import { layerFeedPins, styleLayerPin } from '../lib/maps-layer-class-styles';
@@ -30,6 +32,7 @@ const VIEWPORT_BOUND_IDS = new Set(['flights', 'ais']);
  * the basemap chosen from the map control.
  */
 export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
+  const t = useTranslations('maps.allLayers');
   const { workspaceId, entries, loading } = useMapLayers();
   const setLayerCounts = useMapsStore((s) => s.setLayerCounts);
   const allEntriesRef = useRef(entries);
@@ -82,7 +85,7 @@ export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
         let load = loads.get(key);
         if (!load) {
           const source = workspaceId ? layoutPinSource(entry, workspaceId) : null;
-          load = source ? source(signal, view) : Promise.reject(new Error('Not available'));
+          load = source ? source(signal, view) : Promise.reject(new UserError(msg('maps.errors.notAvailable')));
           loads.set(key, load);
         }
         return load;
@@ -127,7 +130,7 @@ export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
           sublayers: aggregateLayerLegendSublayers(layerPins, color),
         };
       } else {
-        next[entry.id] = { error: result.reason instanceof Error ? result.reason.message : 'Failed to load' };
+        next[entry.id] = { error: result.reason instanceof UserError ? result.reason.text : result.reason instanceof Error ? result.reason.message : msg('maps.errors.loadFailed') };
       }
     });
     setStatuses(next);
@@ -156,23 +159,23 @@ export function MapsAllLayers({ layerIds }: { layerIds: string[] }) {
   return (
     <MapsFeedCanvas
       key={`${workspaceId}:${onKey}:${feedBasemapId}`}
-      title="Active layers"
+      title={t('title')}
       basemapId={feedBasemapId}
       basemapDefs={basemapDefs}
       basemapPickerDefs={basemapPickerDefs}
       loadingLabel={
         noLayers
           ? loading
-            ? 'Loading map layers…'
-            : 'Basemap only'
-          : `Loading ${onEntries.length} layer${onEntries.length === 1 ? '' : 's'}…`
+            ? t('loadingMap')
+            : t('basemapOnly')
+          : t('loadingCount', { count: onEntries.length })
       }
-      readyMeta={(n) => `${n} points from ${onEntries.length} layer${onEntries.length === 1 ? '' : 's'}`}
-      emptyTitle={noLayers ? 'No layer switched on' : 'No points right now'}
+      readyMeta={(n) => t('ready', { points: n, layers: onEntries.length })}
+      emptyTitle={noLayers ? t('noLayerTitle') : t('noPointsTitle')}
       emptyBody={
         noLayers
-          ? 'Switch layers on in the sidebar to overlay data.'
-          : 'The layers switched on returned no mappable points.'
+          ? t('noLayerBody')
+          : t('noPointsBody')
       }
       emptyOverlay={!noLayers}
       layerTitleForPin={(pin) => {

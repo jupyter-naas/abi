@@ -1,6 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { failureText, msg, UserError, type Text } from '@/i18n/message';
+import { filterCodeRepos, peekCodeRepos, readCodeRepos, type CodeRepo } from '@/lib/code-repos';
+import { onResourceSessionChange, ResourceSessionChanged, useResourceCache } from '@/lib/resource-cache';
 import { authFetch } from '@/stores/auth';
 
 /** Shared selection for the Code sub-app: which repository the Workspaces /
@@ -94,6 +97,73 @@ export const useCodeStore = create<CodeState>()(
     },
   ),
 );
+
+/**
+ * A workspace's repositories, read once for the sidebar and the repositories page, with the
+ * sidebar's search, which narrows both. Apart from `useCodeStore`, which writes to the browser's
+ * storage on every change.
+ */
+interface CodeReposState {
+  /** Null until a list of the workspace is read. */
+  repos: CodeRepo[] | null;
+  /** The workspace the repositories, their error and the search belong to. */
+  workspaceId: string;
+  /** Why the last read failed; the list shown before it stays. */
+  error: Text | null;
+  searchQuery: string;
+  /** Shows the repositories held at once; reads them again when old. */
+  fetchRepos: (workspaceId: string) => Promise<void>;
+  setSearchQuery: (query: string) => void;
+}
+
+const NO_REPOS = { repos: null, workspaceId: '', error: null, searchQuery: '' };
+
+export const useCodeReposStore = create<CodeReposState>()((set, get) => ({
+  ...NO_REPOS,
+  fetchRepos: async (workspaceId) => {
+    if (!workspaceId) return;
+    // Another workspace: its own repositories, no search carried over.
+    if (get().workspaceId !== workspaceId) set({ ...NO_REPOS, workspaceId });
+    const held = peekCodeRepos(workspaceId);
+    if (held) set({ repos: held.data, error: null });
+    if (held?.fresh) return;
+    try {
+      const res = await readCodeRepos(workspaceId);
+      if (!res.ok) throw new UserError(msg('shell.sidebar.code.loadFailed', { status: res.status }));
+      const repos = (await res.json()) as CodeRepo[];
+      if (get().workspaceId === workspaceId) set({ repos, error: null });
+    } catch (error) {
+      if (get().workspaceId !== workspaceId) return;
+      // The access changed during the read: its answer was dropped, ask again.
+      if (error instanceof ResourceSessionChanged) return get().fetchRepos(workspaceId);
+      set({ error: failureText(error, msg('common.somethingWentWrong')) });
+    }
+  },
+  setSearchQuery: (query) => set({ searchQuery: query }),
+}));
+
+// Another identity: nothing of the previous one is shown.
+onResourceSessionChange(() => useCodeReposStore.setState(NO_REPOS));
+
+const NONE: CodeRepo[] = [];
+
+/** The workspace's repositories, and those the search keeps. Another workspace's are never returned. */
+export function useCodeRepos(workspaceId: string) {
+  const list = useCodeReposStore((s) => (s.workspaceId === workspaceId ? s.repos : null));
+  const error = useCodeReposStore((s) => (s.workspaceId === workspaceId ? s.error : null));
+  const query = useCodeReposStore((s) => s.searchQuery);
+  const fetchRepos = useCodeReposStore((s) => s.fetchRepos);
+  useEffect(() => {
+    void fetchRepos(workspaceId);
+    // Someone else signed in from another tab: the list was emptied above, read theirs.
+    return onResourceSessionChange(() => {
+      if (useResourceCache.getState().session !== null) void fetchRepos(workspaceId);
+    });
+  }, [workspaceId, fetchRepos]);
+  const repos = list ?? NONE;
+  const shown = useMemo(() => filterCodeRepos(repos, query), [repos, query]);
+  return { repos, shown, loaded: list !== null, loading: list === null && !error, error };
+}
 
 /** Ensure a repository is selected (defaulting to the first available) even
  * when the section panel (selector) is not mounted. Returns the current selection. */

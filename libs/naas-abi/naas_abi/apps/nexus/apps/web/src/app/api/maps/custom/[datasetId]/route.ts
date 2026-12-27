@@ -1,6 +1,6 @@
 import { isMapsFeatureCollection } from '@/app/workspace/[workspaceId]/maps/lib/maps-pin-geojson';
 
-import { mapsFeedResponse, mapsPinResponse, nexusInternalApiBase } from '../../_lib';
+import { mapsFeedResponse, mapsPinResponse, mapsText, nexusInternalApiBase } from '../../_lib';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -89,7 +89,8 @@ export async function GET(
     }
     dataset = { title: record.title || datasetId, endpoint: record.feed_url };
   } catch (err) {
-    return errorJson({ error: err instanceof Error ? err.message : 'Layer lookup failed' }, 502);
+    const t = await mapsText();
+    return errorJson({ error: err instanceof Error ? err.message : t('api.errors.layerLookupFailed') }, 502);
   }
 
   try {
@@ -145,10 +146,11 @@ export async function GET(
       { cacheSeconds: 0 },
     );
   } catch (err) {
+    const t = await mapsText();
     return errorJson(
       {
         error:
-          err instanceof Error ? err.message : `${dataset.title} feed failed`,
+          err instanceof Error ? err.message : t('api.errors.feedFailed', { title: dataset.title }),
         empty: true,
       },
       502,

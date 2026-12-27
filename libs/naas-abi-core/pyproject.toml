@@ -1,6 +1,6 @@
 [project]
 name = "naas-abi-core"
-version = "7.5.1"
+version = "7.11.0"
 description = "Abi framework allowing you to build your AI system."
 authors = [{ name = "Grace Lambert", email = "maxime@naas.ai" },{ name = "Alice Dupont", email = "florent@naas.ai" }, { name = "Emma Petit", email = "jeremy@naas.ai" }]
 requires-python = ">=3.11,<4"
@@ -67,7 +67,7 @@ sqlite-vec = [
 ]
 
 # Every supported extra. The legacy `dagster` and `rabbitmq` extras are not in
-# it: a project without NATS adds them itself (naas-abi-core[all,dagster,rabbitmq],
+# it: a project without NATS adds the one its bus needs (naas-abi-core[all,rabbitmq],
 # which `abi new project --without-nats` and `abi deploy local` write).
 all = [
     "naas-abi-core[ssh]",
@@ -86,7 +86,7 @@ openrouter = [
 # Legacy, for projects without NATS, to be removed in the next major: Dagster
 # schedules module orchestrations and dataset compaction (NATS mode uses module
 # jobs), RabbitMQ is the bus (NATS mode uses JetStream). dagster-aws holds the
-# S3 compute log manager the local deploy's dagster.yaml configures. With
+# S3 compute log manager the dagster.yaml of older local deploys configures. With
 # SQLAlchemy 2.1 (dagster 1.13.26), every Postgres storage call from the
 # webserver fails with "the connection is closed".
 dagster = [

@@ -1,5 +1,7 @@
-"""Resolve local ontology imports strictly inside an admitted catalog snapshot."""
+"""Resolve local ontology imports strictly inside an admitted catalog snapshot, plus the
+files the caller names outside it (``extra``: the platform ontology's, #2234)."""
 
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -63,7 +65,10 @@ def _resolve(
     snapshot: Snapshot,
     aliases: tuple[tuple[str, str], ...],
     bundled_dir: str | None = None,
+    extra: tuple[tuple[str, str], ...] = (),
+    extra_versions: Snapshot = (),
 ) -> Graph:
+    # ``extra_versions`` only keys the cache: a changed ``extra`` file is read again.
     graphs = dict(_catalog_graphs(snapshot))
     by_iri: dict[str, set[str]] = {}
     suffixes: dict[str, set[str]] = {}
@@ -87,6 +92,10 @@ def _resolve(
             bundled = Path(bundled_dir) / relative
             if uri not in by_iri and bundled.is_file():
                 by_iri[uri] = {str(bundled)}
+    # Files outside the catalog by IRI (``extra``): only when no catalog file answers for
+    # that IRI, parsed only when imported.
+    for uri, extra_file in extra:
+        by_iri.setdefault(uri, {extra_file})
 
     result = Graph()
     pending = [root]
@@ -120,18 +129,33 @@ def load_catalog_import_graph(
     paths: list[str],
     aliases: dict[str, str],
     bundled_dir: str | None = None,
+    extra: Sequence[tuple[str, str]] = (),
 ) -> Graph:
     """Graph of ``root`` plus its transitive imports within the catalog.
 
     ``bundled_dir`` holds the package's own copies of the aliased standard
     ontologies; an aliased import with no catalog match is read from there.
+    ``extra`` names files outside the catalog by their ontology IRI (the platform
+    ontology and what it imports, which every workspace reads, #2234): an import of
+    one with no catalog match is read from it, and read again when it changes. A root
+    among them resolves among them alone, so every workspace shares its one graph.
     """
     if root not in paths:
         raise ValueError("Ontology is outside the admitted catalog")
-    return _resolve(root, _snapshot(paths), tuple(sorted(aliases.items())), bundled_dir)
+    extra = tuple(extra)
+    extra_files = [path for _, path in extra]
+    scope = [] if root in extra_files else paths
+    return _resolve(
+        root,
+        _snapshot(scope),
+        tuple(sorted(aliases.items())),
+        bundled_dir,
+        extra,
+        _snapshot(extra_files),
+    )
 
 
 def clear_catalog_import_caches() -> None:
+    # ``_bundled_graph`` stays: its key is the file's mtime, so a change reads it again.
     _resolve.cache_clear()
     _catalog_graphs.cache_clear()
-    _bundled_graph.cache_clear()

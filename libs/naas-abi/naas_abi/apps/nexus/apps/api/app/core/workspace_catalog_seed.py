@@ -140,6 +140,24 @@ EVERY_ONTOLOGY = "*"
 CREATED_ONTOLOGY_SOURCE = "workspace"
 
 
+# The platform ontology (#2234, ``naas_abi/ontologies/modules/PlatformOntology.ttl``): read
+# only in every workspace, whatever its offer or its stored list. No offer names it, none
+# can take it out: what a workspace reads is its refs and this one (``with_platform_ontology``).
+PLATFORM_ONTOLOGY_REF = "naas_abi:platformontology.ttl"
+
+
+def is_platform_ontology(ref: str) -> bool:
+    """Whether ``ref`` (a catalog id or a seed ref) names the platform ontology."""
+    return normalize_ontology_ref(ref) == PLATFORM_ONTOLOGY_REF
+
+
+def with_platform_ontology(refs: Sequence[str]) -> list[str]:
+    """``refs`` and the platform ontology, which every workspace reads."""
+    if any(is_platform_ontology(ref) for ref in refs):
+        return list(refs)
+    return [*refs, PLATFORM_ONTOLOGY_REF]
+
+
 def is_created_ontology(entry: Mapping[str, Any]) -> bool:
     """Whether an entry of the ontology catalog (``ontology_entries``) is an ontology
     created in a workspace rather than a file of the catalog."""

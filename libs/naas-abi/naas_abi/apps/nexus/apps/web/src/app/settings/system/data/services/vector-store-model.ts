@@ -1,4 +1,6 @@
 /** Pure helpers for the vector store view (no React). */
+import type { Text } from '@/i18n/message';
+import { dm } from '../data-text';
 
 /** ``attributes.sample`` ("0.1,0.2,...") as numbers; empty when absent or bad. */
 export function parseSample(raw: string | undefined): number[] {
@@ -35,33 +37,33 @@ const FIELDS = new Set(['vector', 'metadata', 'payload', 'distance_metric']);
 const METRICS = ['cosine', 'euclidean', 'l2', 'dot', 'l1'];
 
 /** An error to show, or ``null`` when ``text`` is a writable vector document. */
-export function validateVectorDocument(text: string): string | null {
+export function validateVectorDocument(text: string): Text | null {
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch (error) {
-    return `Not valid JSON: ${error instanceof Error ? error.message : String(error)}`;
+    return dm('services.document.validation.notJson', { error: error instanceof Error ? error.message : String(error) });
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return 'A vector is a JSON object: {"vector": [...], "metadata": {...}}.';
+    return dm('services.vectorStore.validation.notObject', { example: '{"vector": [...], "metadata": {...}}' });
   }
   const value = body as Record<string, unknown>;
   const unknown = Object.keys(value).filter((k) => !FIELDS.has(k));
-  if (unknown.length) return `Unknown fields: ${unknown.join(', ')}. Use vector, metadata, distance_metric.`;
+  if (unknown.length) return dm('services.vectorStore.validation.unknownFields', { fields: unknown.join(', ') });
   if ('vector' in value) {
     const vector = value.vector;
-    if (!Array.isArray(vector) || vector.length === 0) return '"vector" must be a non-empty list of numbers.';
+    if (!Array.isArray(vector) || vector.length === 0) return dm('services.vectorStore.validation.emptyVector');
     const bad = vector.findIndex((v) => typeof v !== 'number' || !Number.isFinite(v));
-    if (bad >= 0) return `"vector" item ${bad} is not a number.`;
+    if (bad >= 0) return dm('services.vectorStore.validation.notNumber', { index: bad });
   }
   for (const key of ['metadata', 'payload']) {
     const v = value[key];
     if (v !== undefined && v !== null && (typeof v !== 'object' || Array.isArray(v))) {
-      return `"${key}" must be a JSON object.`;
+      return dm('services.vectorStore.validation.notJsonObject', { key });
     }
   }
   if (value.distance_metric !== undefined && !METRICS.includes(String(value.distance_metric))) {
-    return `"distance_metric" must be one of ${METRICS.join(', ')}.`;
+    return dm('services.vectorStore.validation.metric', { metrics: METRICS.join(', ') });
   }
   return null;
 }

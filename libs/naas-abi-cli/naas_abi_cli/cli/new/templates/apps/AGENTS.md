@@ -30,6 +30,7 @@ The only required file. Read verbatim into the catalog by the apps adapter. Reco
 | `description` | yes | One-line summary. |
 | `category` | yes | Catalog bucket (e.g. `marketplace`, `alpha`). Falls back to `unknown`. |
 | `url` | no | Where the app lives — `html:<filename>` for a bundled file, or a full `https://…` URL for an external app. |
+| `open_in` | no | How the app opens: `embed` (default) frames it in Nexus, `new_tab` shows an "Open" button instead. Use `new_tab` for an external site that refuses to be framed (`X-Frame-Options`, `frame-ancestors`). An unknown value is read as `embed`. |
 | `icon_emoji` / `avatar_url` | no | Catalog icon. |
 | `version`, `author`, `license`, `maintainer`, `tier` | no | Metadata. |
 | `keywords` | no | List of search terms. |
@@ -45,7 +46,7 @@ Set `url` to **`html:<filename>`** (e.g. `html:index.html`). The Nexus apps adap
    (the module's dotted path becomes slash-separated).
 3. `GET /api/apps/?workspace_id=…` turns that into a fully-qualified URL the frontend iframe loads.
 
-Point `url` at any file in the app folder (`html:dashboard.html`, `html:build/index.html`, …) — it only has to exist. To embed an externally hosted app instead, set `url` to a full `https://…` URL and skip the bundled HTML.
+Point `url` at any file in the app folder (`html:dashboard.html`, `html:build/index.html`, …) — it only has to exist. To embed an externally hosted app instead, set `url` to a full `https://…` URL and skip the bundled HTML. If that site refuses to be framed, add `"open_in": "new_tab"`.
 
 > **The catalog is process-cached.** Restart the Nexus API to pick up a new or changed manifest.
 

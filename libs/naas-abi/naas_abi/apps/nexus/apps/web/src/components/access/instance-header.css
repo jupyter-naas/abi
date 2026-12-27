@@ -66,7 +66,7 @@
 }
 
 .access-instance-title .platform-users-badge {
-  margin-left: 0;
+  margin-inline-start: 0;
   padding: 1px 6px;
 }
 
@@ -151,7 +151,7 @@
 .graph-individual-field-definition {
   margin: 0 0 var(--space-1, 4px);
   padding: var(--space-2, 8px) var(--space-3, 12px);
-  border-left: 2px solid hsl(var(--primary) / 0.5);
+  border-inline-start: 2px solid hsl(var(--primary) / 0.5);
   background: hsl(var(--primary) / 0.04);
   font-size: var(--font-size-sm);
   line-height: 1.5;
@@ -211,7 +211,7 @@
   justify-content: space-between;
   gap: var(--space-2, 8px);
   padding: 6px 10px;
-  text-align: left;
+  text-align: start;
 }
 
 .graph-individual-instance-option:hover,

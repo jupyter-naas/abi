@@ -25,6 +25,7 @@ from naas_abi_core.services.triple_store import sparql_access as sparql
 from naas_abi_core.services.triple_store.iam_catalog import (
     CATALOG,
     GRAPH,
+    GRAPH_WRITES,
     SCHEMA,
     VIEW,
 )
@@ -129,7 +130,7 @@ _UPDATE_ACTIONS = (
 )
 # What writes a graph: the schema graph takes these only from a caller who may load
 # every schema (LoadSchema on schema/*): a module loads its own through LoadSchema.
-_GRAPH_WRITES = frozenset({"Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph"})
+_GRAPH_WRITES = frozenset(GRAPH_WRITES)
 # Every triple of a query's default graph: a confined dump or export.
 _EVERYTHING = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
 
@@ -367,10 +368,16 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
         names only graphs the caller may read and runs over them. Returns the
         dataset a confined query runs over, or None when it runs as is.
 
+        A query of a caller who reads every graph is not parsed: whatever it
+        names, they may read it. They need not write every graph for that, which
+        no user does (``iam_catalog.SEALS``).
+
         ``updates=False`` (a view): an update is refused for every caller,
         broad ones included, so the request is always parsed.
         """
         if self._guard.iam is None:
+            return None
+        if updates and sparql.is_read(request) and not self.__confined(action):
             return None
         analysis = None if updates else self.__analyze(request)
         if analysis is not None and analysis.update:

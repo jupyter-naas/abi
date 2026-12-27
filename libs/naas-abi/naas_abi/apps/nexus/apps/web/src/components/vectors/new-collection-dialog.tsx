@@ -9,6 +9,8 @@
  * Created, the collection is empty and placed where it was created (a workspace's own).
  */
 import { useEffect, useId, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -47,8 +49,11 @@ export function NewCollectionDialog({
   const [dimension, setDimension] = useState('');
   const [distance, setDistance] = useState<Distance>('cosine');
   const [problems, setProblems] = useState<NewCollectionProblems>({});
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [busy, setBusy] = useState(false);
+  const t = useTranslations('vectors.newCollection');
+  const tc = useTranslations('common');
+  const text = useText();
 
   // The registry's embedding models: the first (the default) chosen; none listed, "No model".
   useEffect(() => {
@@ -84,10 +89,12 @@ export function NewCollectionDialog({
       });
       onCreated(created);
     } catch (failure) {
-      const text = failure instanceof Error ? failure.message : 'Could not create the collection.';
-      const field = failure instanceof VectorsApiError ? createErrorField(failure.status, text) : null;
-      if (field) setProblems({ [field]: text });
-      else setError(text);
+      // The API's reason as it words it; else (the browser's error) the page's own.
+      const reason: Text =
+        failure instanceof Error && failure.message ? failure.message : msg('vectors.newCollection.errors.failed');
+      const field = failure instanceof VectorsApiError ? createErrorField(failure.status, failure.message) : null;
+      if (field) setProblems({ [field]: reason });
+      else setError(reason);
     } finally {
       setBusy(false);
     }
@@ -95,12 +102,8 @@ export function NewCollectionDialog({
 
   return (
     <Dialog
-      title="New collection"
-      description={
-        api.scope === 'workspace'
-          ? 'An empty collection of vectors, placed in this workspace.'
-          : 'An empty collection of vectors, placed in no workspace.'
-      }
+      title={t('title')}
+      description={api.scope === 'workspace' ? t('descriptionWorkspace') : t('descriptionPlatform')}
       onClose={onClose}
       onSubmit={() => void submit()}
       dismissible={!busy}
@@ -108,16 +111,21 @@ export function NewCollectionDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={busy} data-action="create-collection">
             {busy ? <Spinner size={14} /> : null}
-            Create
+            {tc('create')}
           </Button>
         </>
       }
     >
-      <Field label="Name" htmlFor={nameId} error={problems.name} hint="Letters, digits, _ . ~ and -.">
+      <Field
+        label={tc('name')}
+        htmlFor={nameId}
+        error={problems.name ? text(problems.name) : undefined}
+        hint={t('nameHint')}
+      >
         <Input
           id={nameId}
           value={name}
@@ -130,13 +138,9 @@ export function NewCollectionDialog({
         />
       </Field>
       <Field
-        label="Embedding model"
+        label={t('model')}
         htmlFor={modelId}
-        hint={
-          chosen
-            ? 'A text search embeds the query with it.'
-            : 'No model: searched by vector or id only, until one is set on Info.'
-        }
+        hint={chosen ? t('modelHint') : t('noModelHint')}
       >
         <Select
           id={modelId}
@@ -147,21 +151,17 @@ export function NewCollectionDialog({
         >
           {(models ?? []).map((option) => (
             <option key={option.id} value={option.id}>
-              {modelOptionLabel(option)}
+              {modelOptionLabel(option, text)}
             </option>
           ))}
-          <option value="">{NO_MODEL}</option>
+          <option value="">{text(NO_MODEL)}</option>
         </Select>
       </Field>
       <Field
-        label="Dimension"
+        label={t('dimension')}
         htmlFor={dimensionId}
-        error={problems.dimension}
-        hint={
-          modelDimension !== null
-            ? "The model's: every vector it writes has this length."
-            : 'The length of every vector, as the embedding model writes them (384, 1536…).'
-        }
+        error={problems.dimension ? text(problems.dimension) : undefined}
+        hint={modelDimension !== null ? t('dimensionFromModel') : t('dimensionHint')}
       >
         <Input
           id={dimensionId}
@@ -173,7 +173,7 @@ export function NewCollectionDialog({
           data-field="dimension"
         />
       </Field>
-      <Field label="Distance" htmlFor={distanceId}>
+      <Field label={t('distance')} htmlFor={distanceId}>
         <Select
           id={distanceId}
           value={distance}
@@ -187,7 +187,7 @@ export function NewCollectionDialog({
           ))}
         </Select>
       </Field>
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error ? <Notice tone="error">{text(error)}</Notice> : null}
     </Dialog>
   );
 }

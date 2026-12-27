@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
+import { startPanelDelta } from '@/i18n/bidi';
 
 export type GraphTableWidths = Record<string, number>;
 interface SizingColumn {
@@ -57,12 +58,13 @@ export function useGraphTableSizing(
     const startX = event.clientX;
     const startWidth = colWidths[id] ?? thRefs.current[id]?.getBoundingClientRect().width ?? 160;
     const pointerId = event.pointerId;
+    const handle = event.currentTarget;
     const previousCursor = document.body.style.cursor;
     const previousSelect = document.body.style.userSelect;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     const onMove = (e: PointerEvent) => {
-      if (e.pointerId === pointerId) setWidth(id, startWidth + e.clientX - startX);
+      if (e.pointerId === pointerId) setWidth(id, startWidth + startPanelDelta(e.clientX - startX, handle));
     };
     const stop = () => {
       resizingRef.current = false;

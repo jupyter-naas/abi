@@ -6,6 +6,7 @@
  * `useHistoryTab`; a scope without history (Platform's resources API: 501) has no tab.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { History } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,9 +14,11 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
-import type { DatasetsApi } from './datasets-api';
+import { msg, useText, type Text } from '@/i18n/message';
+import { datasetsErrorText, type DatasetsApi } from './datasets-api';
+import { formatAbsolute, formatUpdated, useDatasetsFormat } from './datasets-format';
 import type { DatasetTableTab } from './dataset-table-page';
-import { formatAbsolute, formatUpdated, historyRows, historyUpdatedAt } from './dataset-table-model';
+import { historyRows, historyUpdatedAt } from './dataset-table-model';
 import type { DatasetSnapshot } from './datasets-types';
 import './dataset-table.css';
 
@@ -23,7 +26,7 @@ export interface DatasetHistory {
   /** Oldest first, as the API gives them; null while loading or when it failed. */
   snapshots: DatasetSnapshot[] | null;
   loading: boolean;
-  error: string | null;
+  error: Text | null;
   /** The scope keeps no history (501): no tab. */
   unsupported: boolean;
 }
@@ -45,7 +48,7 @@ export function useDatasetHistory(api: DatasetsApi, namespace: string, name: str
         setState({
           snapshots: null,
           loading: false,
-          error: failure instanceof Error ? failure.message : 'Failed to load the history',
+          error: datasetsErrorText(failure, msg('datasets.history.loadFailed')),
           unsupported: status === 501,
         });
       });
@@ -66,17 +69,20 @@ export function DatasetHistoryList({
   onOpenSnapshot: (snapshotId: number | null) => void;
   now?: number;
 }) {
+  const t = useTranslations('datasets.history');
+  const text = useText();
+  const format = useDatasetsFormat();
   const timeZone = useOrgTimeZone();
-  if (history.loading) return <Loading label="Loading the history…" />;
-  if (history.error) return <Notice tone="error">{history.error}</Notice>;
+  if (history.loading) return <Loading label={t('loading')} />;
+  if (history.error) return <Notice tone="error">{text(history.error)}</Notice>;
   const rows = historyRows(history.snapshots ?? []);
   if (rows.length === 0)
-    return <EmptyState framed icon={<History size={20} />} title="No history yet" description="No snapshot changed this table." />;
+    return <EmptyState framed icon={<History size={20} />} title={t('emptyTitle')} description={t('emptyHint')} />;
   return (
-    <ol className="dataset-history" aria-label="Snapshots">
+    <ol className="dataset-history" aria-label={t('snapshots')}>
       {rows.map((row) => {
         const current = snapshotId === null ? row.latest : snapshotId === row.snapshot_id;
-        const absolute = formatAbsolute(row.created_at, timeZone);
+        const absolute = formatAbsolute(format, row.created_at, timeZone);
         return (
           <li
             key={row.snapshot_id}
@@ -85,12 +91,12 @@ export function DatasetHistoryList({
             data-current={current ? '' : undefined}
             aria-current={current ? 'true' : undefined}
           >
-            <span className="dataset-history-id">Snapshot {row.snapshot_id}</span>
-            {row.latest ? <Badge>Latest</Badge> : null}
-            {current ? <Badge variant="primary">Viewing</Badge> : null}
+            <span className="dataset-history-id">{t('snapshot', { id: String(row.snapshot_id) })}</span>
+            {row.latest ? <Badge>{t('latest')}</Badge> : null}
+            {current ? <Badge variant="primary">{t('viewing')}</Badge> : null}
             <time className="dataset-history-date" dateTime={row.created_at} title={absolute}>
               {absolute || '—'}
-              <span className="dataset-history-ago"> · {formatUpdated(row.created_at, now, timeZone)}</span>
+              <span className="dataset-history-ago"> · {formatUpdated(format, row.created_at, now, timeZone)}</span>
             </time>
             <Button
               variant="secondary"
@@ -99,7 +105,7 @@ export function DatasetHistoryList({
               disabled={current}
               onClick={() => onOpenSnapshot(row.latest ? null : row.snapshot_id)}
             >
-              View data as of this snapshot
+              {t('viewSnapshot')}
             </Button>
           </li>
         );
@@ -117,6 +123,7 @@ export function useHistoryTab(
   namespace: string,
   name: string,
 ): { tab: DatasetTableTab | null; updatedAt: string | null; history: DatasetHistory } {
+  const t = useTranslations('datasets.history');
   const history = useDatasetHistory(api, namespace, name);
   const tab = useMemo<DatasetTableTab | null>(
     () =>
@@ -124,14 +131,14 @@ export function useHistoryTab(
         ? null
         : {
             id: 'history',
-            label: 'History',
+            label: t('tab'),
             icon: <History size={14} aria-hidden="true" />,
             count: history.snapshots ? history.snapshots.length : undefined,
             render: (ctx) => (
               <DatasetHistoryList history={history} snapshotId={ctx.snapshotId} onOpenSnapshot={ctx.openSnapshot} />
             ),
           },
-    [history],
+    [history, t],
   );
   return { tab, updatedAt: historyUpdatedAt(history.snapshots), history };
 }

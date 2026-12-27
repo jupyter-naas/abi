@@ -3,28 +3,34 @@
  * engine, the table's columns (search, sort, filter, export). Pure: the view is `page.tsx`.
  */
 import type { SettingsColumn } from '@/components/settings/users-table/settings-table';
+import { msg, type Message, type Text } from '@/i18n/message';
 import type { SearchTopic } from '@/lib/search-topics';
-import { FEATURE_SCOPES, WEB_ENGINES, webEngineScopeId, type SearchScope } from '@/lib/search-scopes';
+import {
+  FEATURE_SCOPES, WEB_ENGINES, scopeGroupLabel, webEngineScopeId, type ScopeKind, type SearchScope,
+} from '@/lib/search-scopes';
 
-export const SOURCE_LABEL: Record<SearchTopic['source'], string> = {
-  builtin: 'Built-in',
-  override: 'Customized',
-  custom: 'Custom',
-};
+/** Shows a `Text` in the page's language (`useText()`). */
+export type ShowText = (text: Text) => string;
 
-export type SearchGroup = 'Custom' | 'Workspace' | 'Web';
+/** A row's group: the kinds of scope of the search (topics, Nexus features, web engines). */
+export type SearchGroup = ScopeKind;
 /** Topics first, then the Nexus features, then the web engines. */
-const GROUP_ORDER: SearchGroup[] = ['Custom', 'Workspace', 'Web'];
+const GROUP_ORDER: SearchGroup[] = ['topic', 'feature', 'web'];
+
+/** A row's type: where a topic comes from (or a topic not saved yet), a Nexus feature, a web engine. */
+export type SearchEntryType = SearchTopic['source'] | 'draft' | 'feature' | 'engine';
+
+/** The name of a row's type (Built-in, Customized, Custom, Draft, Nexus feature, Web engine). */
+export const entryTypeLabel = (type: SearchEntryType): Message => msg(`settings.workspace.search.types.${type}`);
 
 type WebEngine = (typeof WEB_ENGINES)[number];
 type EntryBase = {
   /** The row's id: the topic id, the scope id, or `web.<engine>`. */
   id: string;
-  name: string;
+  name: Text;
   group: SearchGroup;
-  type: string;
+  type: SearchEntryType;
   on: boolean;
-  description: string;
 };
 
 /** A row of the table: a topic, a Nexus feature or a web engine. */
@@ -53,10 +59,9 @@ export function searchEntries({
         topic,
         id: topic.id,
         name: topic.plural_label,
-        group: 'Custom',
-        type: drafts.has(topic.id) ? 'Draft' : SOURCE_LABEL[topic.source],
+        group: 'topic',
+        type: drafts.has(topic.id) ? 'draft' : topic.source,
         on: topic.enabled,
-        description: '',
       }),
     ),
     ...FEATURE_SCOPES.map((scope): SearchEntry => {
@@ -67,12 +72,9 @@ export function searchEntries({
         available,
         id: scope.id,
         name: scope.label,
-        group: 'Workspace',
-        type: 'Nexus feature',
+        group: 'feature',
+        type: 'feature',
         on: available && !disabledScopes.includes(scope.id),
-        description: available
-          ? scope.description
-          : `${scope.description} — the ${scope.label} feature is off in this workspace`,
       };
     }),
     ...WEB_ENGINES.map((engine): SearchEntry => {
@@ -82,48 +84,81 @@ export function searchEntries({
         engine,
         id,
         name: engine.label,
-        group: 'Web',
-        type: 'Web engine',
+        group: 'web',
+        type: 'engine',
         on: !disabledScopes.includes(id),
-        description: `${engine.description} — the query leaves Nexus`,
       };
     }),
   ];
 }
 
-export type SearchColumnId = 'name' | 'group' | 'type' | 'enabled';
-export const SEARCH_COLUMNS: SettingsColumn<SearchColumnId>[] = [
-  { id: 'name', label: 'Name' },
-  { id: 'group', label: 'Group' },
-  { id: 'type', label: 'Type' },
-  { id: 'enabled', label: 'Enabled', className: 'w-28' },
-];
+/** What a feature or engine row says under its name ('' for a topic). */
+export function entryDescription(entry: SearchEntry, text: ShowText): string {
+  if (entry.kind === 'topic') return '';
+  if (entry.kind === 'engine') {
+    return text(msg('settings.workspace.search.leavesNexus', { description: text(entry.engine.description) }));
+  }
+  const description = text(entry.scope.description);
+  return entry.available
+    ? description
+    : text(msg('settings.workspace.search.featureOff', { description, feature: text(entry.scope.label) }));
+}
 
-const enabledLabel = (on: boolean) => (on ? 'Enabled' : 'Disabled');
+export type SearchColumnId = 'name' | 'group' | 'type' | 'enabled';
+export function searchColumns(text: ShowText): SettingsColumn<SearchColumnId>[] {
+  return [
+    { id: 'name', label: text(msg('common.name')) },
+    { id: 'group', label: text(msg('settings.workspace.search.columns.group')) },
+    { id: 'type', label: text(msg('common.type')) },
+    { id: 'enabled', label: text(msg('common.enabled')), className: 'w-28' },
+  ];
+}
+
+const enabledLabel = (on: boolean) => msg(on ? 'common.enabled' : 'common.disabled');
 
 /** What a column filter sees of a row. */
-export function searchCellValues(entry: SearchEntry, column: SearchColumnId): string[] {
-  if (column === 'name') return [entry.name];
-  if (column === 'group') return [entry.group];
-  if (column === 'type') return [entry.type];
-  return [enabledLabel(entry.on)];
+export function searchCellValues(entry: SearchEntry, column: SearchColumnId, text: ShowText): string[] {
+  if (column === 'name') return [text(entry.name)];
+  if (column === 'group') return [text(scopeGroupLabel(entry.group))];
+  if (column === 'type') return [text(entryTypeLabel(entry.type))];
+  return [text(enabledLabel(entry.on))];
 }
 
 /** What a column sorts on: groups in their own order (topics, features, engines). */
-export function searchSortValue(entry: SearchEntry, column: SearchColumnId): string | number {
+export function searchSortValue(entry: SearchEntry, column: SearchColumnId, text: ShowText): string | number {
   if (column === 'group') return GROUP_ORDER.indexOf(entry.group);
-  return searchCellValues(entry, column).join(', ');
+  return searchCellValues(entry, column, text).join(', ');
 }
 
 /** What the search bar reads of a row. */
-export function searchSearchTexts(entry: SearchEntry): string[] {
-  return [entry.name, entry.id, entry.description, entry.group, entry.type];
+export function searchSearchTexts(entry: SearchEntry, text: ShowText): string[] {
+  return [
+    text(entry.name),
+    entry.id,
+    entryDescription(entry, text),
+    text(scopeGroupLabel(entry.group)),
+    text(entryTypeLabel(entry.type)),
+  ];
 }
 
-export const SEARCH_EXPORT_HEADERS = ['Name', 'Id', 'Group', 'Type', 'Enabled'];
+export function searchExportHeaders(text: ShowText): string[] {
+  return [
+    msg('common.name'),
+    msg('settings.workspace.search.columns.id'),
+    msg('settings.workspace.search.columns.group'),
+    msg('common.type'),
+    msg('common.enabled'),
+  ].map(text);
+}
 
-export function searchExportRow(entry: SearchEntry): string[] {
-  return [entry.name, entry.id, entry.group, entry.type, entry.on ? 'Yes' : 'No'];
+export function searchExportRow(entry: SearchEntry, text: ShowText): string[] {
+  return [
+    text(entry.name),
+    entry.id,
+    text(scopeGroupLabel(entry.group)),
+    text(entryTypeLabel(entry.type)),
+    text(msg(entry.on ? 'common.yes' : 'common.no')),
+  ];
 }
 
 /** Whether a row's switch may change: the caller edits search, a feature is on in the workspace,

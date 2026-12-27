@@ -12,6 +12,8 @@
  * its timers given, so each is tested on its own.
  */
 
+import { msg, type Message, type Text } from '@/i18n/message';
+import { formatter } from '@/i18n/format';
 import { authFetch } from '@/stores/auth';
 import {
   describeArchiveJobFailure,
@@ -59,7 +61,7 @@ export function isInFlight(job: Pick<ArchiveJob, 'status'>): boolean {
 
 export type PrepareResult =
   | { ok: true; job: ArchiveJob }
-  | { ok: false; message: string; failure: DownloadFailure };
+  | { ok: false; message: Text; failure: DownloadFailure };
 
 /** Asks for a folder's archive. `scope` as the Files page sends it (none: a workspace's). */
 export async function prepareArchive(
@@ -109,7 +111,7 @@ export async function listArchiveJobs(fetcher: Fetcher = defaultFetch, signal?: 
 export async function removeArchiveJob(
   id: string,
   fetcher: Fetcher = defaultFetch,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: Text }> {
   try {
     const response = await fetcher(`${ARCHIVES_API}/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (response.ok || response.status === 404) return { ok: true };
@@ -143,7 +145,7 @@ export function saveBlob(blob: Blob, name: string): void {
 export async function saveArchiveJob(
   job: Pick<ArchiveJob, 'id' | 'filename'>,
   fetcher: Fetcher = defaultFetch,
-): Promise<string | null> {
+): Promise<Text | null> {
   const result = await downloadArchiveJob(job, fetcher);
   if (!result.ok) return result.message;
   saveBlob(result.blob, job.filename);
@@ -151,18 +153,11 @@ export async function saveArchiveJob(
 }
 
 // -- what is said of a job ---------------------------------------------------------------
-
-function count(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function files(value: number): string {
-  return `${count(value)} ${value === 1 ? 'file' : 'files'}`;
-}
+// Messages of the catalog (`files.archiveJob`), translated where they are shown.
 
 /** "Preparing archive: 12,480 files, 3.2 GB". */
-export function preparingTitle(job: Pick<ArchiveJob, 'file_count' | 'total_bytes'>): string {
-  return `Preparing archive: ${files(job.file_count)}, ${formatDownloadBytes(job.total_bytes)}`;
+export function preparingTitle(job: Pick<ArchiveJob, 'file_count' | 'total_bytes'>): Message {
+  return msg('files.archiveJob.preparing', { count: job.file_count, size: formatDownloadBytes(job.total_bytes) });
 }
 
 /** The bar's figures: bytes read of the folder's; none while it waits. */
@@ -173,12 +168,14 @@ export function archiveProgress(job: ArchiveJob): { value?: number; max?: number
 }
 
 /** Under the bar: "Waiting for a free worker…", "1,200 of 12,480 files · 1.1 GB of 3.2 GB". */
-export function progressDetail(job: ArchiveJob): string {
-  if (job.status === 'pending') return 'Waiting for a free worker…';
-  return (
-    `${count(job.done_files)} of ${files(job.file_count)} · ` +
-    `${formatDownloadBytes(job.done_bytes)} of ${formatDownloadBytes(job.total_bytes)}`
-  );
+export function progressDetail(job: ArchiveJob): Message {
+  if (job.status === 'pending') return msg('files.archiveJob.waitingWorker');
+  return msg('files.archiveJob.progress', {
+    done: job.done_files,
+    count: job.file_count,
+    doneSize: formatDownloadBytes(job.done_bytes),
+    size: formatDownloadBytes(job.total_bytes),
+  });
 }
 
 /** The zip's size once ready, else the folder's. */
@@ -186,80 +183,73 @@ export function archiveSize(job: Pick<ArchiveJob, 'archive_bytes' | 'total_bytes
   return formatDownloadBytes(job.archive_bytes ?? job.total_bytes);
 }
 
-/** "14:30", in the person's time zone (or `timeZone`). */
+/** "14:30", in the page's language and the person's time zone (or `timeZone`). */
 export function clockTime(iso: string, timeZone?: string): string {
-  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
+  return formatter().dateTime(new Date(iso), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
 }
 
-/** "available until 14:30 (24 h)": the hour it goes, and how long it is kept. */
+/** "Available until 14:30 (24 h).": the hour it goes, and how long it is kept. */
 export function availableUntil(
   job: Pick<ArchiveJob, 'expires_at' | 'finished_at'>,
   timeZone?: string,
-): string | null {
+): Message | null {
   if (!job.expires_at) return null;
   const until = clockTime(job.expires_at, timeZone);
-  if (!job.finished_at) return `available until ${until}`;
-  const hours = Math.round((Date.parse(job.expires_at) - Date.parse(job.finished_at)) / 3_600_000);
-  return hours > 0 ? `available until ${until} (${hours} h)` : `available until ${until}`;
+  const hours = job.finished_at
+    ? Math.round((Date.parse(job.expires_at) - Date.parse(job.finished_at)) / 3_600_000)
+    : 0;
+  return hours > 0
+    ? msg('files.archiveJob.availableUntilFor', { until, hours })
+    : msg('files.archiveJob.availableUntil', { until });
 }
 
-function sentence(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+/** The title of a ready archive: "Archive “docs.zip” is ready (1.2 GB)". */
+export function readyTitle(job: ArchiveJob): Message {
+  return msg('files.archiveJob.ready', { name: job.filename, size: archiveSize(job) });
+}
+
+/** The title of an archive that could not be prepared. */
+export function failedTitle(job: Pick<ArchiveJob, 'filename'>): Message {
+  return msg('files.archiveJob.failed', { name: job.filename });
 }
 
 /** The toast of a ready archive: "Archive “docs.zip” is ready (1.2 GB)" — "Available until 14:30 (24 h)." */
-export function readyToastText(job: ArchiveJob, timeZone?: string): { title: string; detail?: string } {
+export function readyToastText(job: ArchiveJob, timeZone?: string): { title: Message; detail?: Message } {
   const until = availableUntil(job, timeZone);
-  return {
-    title: `Archive “${job.filename}” is ready (${archiveSize(job)})`,
-    detail: until ? sentence(until) : undefined,
-  };
+  return { title: readyTitle(job), detail: until ?? undefined };
 }
 
 /** The toast of a failed archive, with what to do. */
-export function failedToastText(job: Pick<ArchiveJob, 'filename' | 'error_code'>): { title: string; detail: string } {
-  return {
-    title: `Archive “${job.filename}” could not be prepared`,
-    detail: describeArchiveJobFailure(job.error_code),
-  };
+export function failedToastText(job: Pick<ArchiveJob, 'filename' | 'error_code'>): { title: Message; detail: Message } {
+  return { title: failedTitle(job), detail: describeArchiveJobFailure(job.error_code) };
 }
 
 /** A row's status in My downloads. */
-export function statusLabel(job: ArchiveJob): string {
-  switch (job.status) {
-    case 'pending':
-      return 'Waiting';
-    case 'running': {
-      const percent = job.total_bytes > 0 ? Math.floor((job.done_bytes / job.total_bytes) * 100) : 0;
-      return `Preparing · ${Math.min(99, percent)}%`;
-    }
-    case 'ready':
-      return 'Ready';
-    case 'failed':
-      return 'Failed';
-    case 'cancelled':
-      return 'Cancelled';
-    case 'expired':
-      return 'Expired';
+export function statusLabel(job: ArchiveJob): Message {
+  if (job.status === 'running') {
+    const percent = job.total_bytes > 0 ? Math.floor((job.done_bytes / job.total_bytes) * 100) : 0;
+    return msg('files.archiveJob.running', { percent: Math.min(99, percent) / 100 });
   }
+  return msg('files.archiveJob.status', { status: job.status });
 }
 
 export interface DownloadRow {
   id: string;
   name: string;
-  status: string;
+  status: Message;
   size: string;
-  /** "until 14:30", or the reason it failed; empty while in flight. */
-  note: string;
+  /** "until 14:30", or the reason it failed; null while in flight. */
+  note: Message | null;
   canDownload: boolean;
-  /** "Cancel" while in flight, else "Remove". */
-  removeLabel: 'Cancel' | 'Remove';
+  /** Cancel while in flight, else Remove. */
+  removeLabel: 'cancel' | 'remove';
 }
 
 export function downloadRow(job: ArchiveJob, timeZone?: string): DownloadRow {
-  let note = '';
-  if (job.status === 'ready') note = job.expires_at ? `until ${clockTime(job.expires_at, timeZone)}` : '';
-  else if (job.status === 'failed') note = describeArchiveJobFailure(job.error_code);
+  let note: Message | null = null;
+  if (job.status === 'ready') {
+    note = job.expires_at ? msg('files.archiveJob.until', { until: clockTime(job.expires_at, timeZone) }) : null;
+  } else if (job.status === 'failed') note = describeArchiveJobFailure(job.error_code);
   return {
     id: job.id,
     name: job.filename,
@@ -267,7 +257,7 @@ export function downloadRow(job: ArchiveJob, timeZone?: string): DownloadRow {
     size: archiveSize(job),
     note,
     canDownload: job.status === 'ready',
-    removeLabel: isInFlight(job) ? 'Cancel' : 'Remove',
+    removeLabel: isInFlight(job) ? 'cancel' : 'remove',
   };
 }
 

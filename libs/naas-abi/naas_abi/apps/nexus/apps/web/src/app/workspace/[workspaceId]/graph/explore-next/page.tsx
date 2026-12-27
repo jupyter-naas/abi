@@ -1,6 +1,7 @@
 'use client'
 
 import { useParams, useSearchParams } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { GraphHeader as Header } from '@/components/graph/graph-header'
 import { ExploreWorkbench } from '@/components/graph/explore/ExploreWorkbench'
 
@@ -11,6 +12,7 @@ import { ExploreWorkbench } from '@/components/graph/explore/ExploreWorkbench'
  * saved view on mount.
  */
 export default function ExploreNextPage() {
+  const t = useTranslations('graph.explore.composer')
   const params = useParams()
   const searchParams = useSearchParams()
   const workspaceId = typeof params.workspaceId === 'string' ? params.workspaceId : ''
@@ -18,7 +20,7 @@ export default function ExploreNextPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title="Explore Graph" />
+      <Header title={t('title')} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="min-h-0 flex-1 overflow-hidden">

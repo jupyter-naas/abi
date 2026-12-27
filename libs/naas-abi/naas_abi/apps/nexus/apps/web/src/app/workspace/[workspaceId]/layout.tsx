@@ -34,6 +34,17 @@ export default function WorkspaceIdLayout({
   // A phone shows a desktop-only feature as the gate, whichever of its pages is linked (#2100).
   const desktopOnly = useIsMobile() && pathname ? desktopOnlyFeatureAt(pathname, workspaceId) : null;
 
+  // A page the role does not grant is never mounted: it would run (Tasks opens the chat pane)
+  // until the redirect below lands.
+  const blocked =
+    !!pathname &&
+    !!currentWorkspace &&
+    !isWorkspacePathAllowed({
+      pathname,
+      role: currentWorkspace.currentUserRole,
+      workspaceFlags: currentWorkspace.featureFlags,
+    });
+
   // Before paint, so section pages fetch the target workspace instead of
   // rendering one frame against the previous id.
   useLayoutEffect(() => {
@@ -99,31 +110,20 @@ export default function WorkspaceIdLayout({
   }, [workspaceId, workspaces, pathname, router]);
 
   useEffect(() => {
-    if (!token || !workspaceId || !pathname || !currentWorkspace) {
-      return;
-    }
-
-    const allowed = isWorkspacePathAllowed({
-      pathname,
-      role: currentWorkspace.currentUserRole,
-      workspaceFlags: currentWorkspace.featureFlags,
-    });
-    if (allowed) {
-      return;
-    }
+    if (!blocked || !token) return;
 
     const blockedPath = encodeURIComponent(pathname);
     const notAvailablePath = `/workspace/${workspaceId}/not-available?from=${blockedPath}`;
     if (notAvailablePath !== pathname) {
       router.replace(notAvailablePath);
     }
-  }, [token, workspaceId, pathname, currentWorkspace, router]);
+  }, [blocked, token, workspaceId, pathname, router]);
 
   return (
     <>
       {pathNeedsGraphExport(pathname) && <GraphExportResume workspaceId={workspaceId} />}
       {/* The shell is there; its content says it loads until the pass is in hand (#2063). */}
-      {desktopOnly ? <DesktopOnlyGate feature={desktopOnly} /> : webPassReady ? children : <FeatureRouteLoading />}
+      {desktopOnly ? <DesktopOnlyGate feature={desktopOnly} /> : webPassReady && !blocked ? children : <FeatureRouteLoading />}
     </>
   );
 }

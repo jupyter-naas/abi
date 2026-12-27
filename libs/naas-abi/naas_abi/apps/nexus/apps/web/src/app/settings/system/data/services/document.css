@@ -47,7 +47,7 @@
 
 .data-document-chip + .data-document-chip::before {
   content: '·';
-  margin-right: 2px;
+  margin-inline-end: 2px;
   color: var(--muted-foreground-hex);
 }
 
@@ -115,7 +115,7 @@
 }
 
 .data-document-meta > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-document-meta dt {
@@ -140,7 +140,7 @@
   }
 
   .data-document-meta > div:nth-child(3) {
-    border-left: none;
+    border-inline-start: none;
   }
 
   .data-document-meta > div:nth-child(n + 3) {

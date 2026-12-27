@@ -1,5 +1,6 @@
 /** Live NATS traffic: SSE frames from the API and what the Traffic tab shows. */
 import { systemTracePath } from './system-tabs';
+import { msg, type Message } from '@/i18n/message';
 
 export interface TrafficEvent {
   at: number;
@@ -116,12 +117,11 @@ export function tracesLinkable(telemetry: { enabled: boolean; traces_readable: b
   return telemetry.enabled && telemetry.traces_readable;
 }
 
-const SOURCE_NAMES: Record<string, string> = { traces: 'traces', nats: 'the NATS bus' };
-
 /** Where live traffic comes from: spans (preferred) or the NATS tap (fallback). */
-export function liveSourceLabel(source: string | null | undefined, skipped: Record<string, string> | undefined): string {
-  if (!source) return 'Live';
-  const label = `Live from ${SOURCE_NAMES[source] ?? source}`;
+export function liveSourceLabel(source: string | null | undefined, skipped: Record<string, string> | undefined): Message {
+  if (!source) return msg('settings.platform.system.traffic.live');
   const why = skipped?.tracing;
-  return why ? `${label} (tracing unavailable: ${why})` : label;
+  return why
+    ? msg('settings.platform.system.traffic.liveFromSkipped', { source, why })
+    : msg('settings.platform.system.traffic.liveFrom', { source });
 }

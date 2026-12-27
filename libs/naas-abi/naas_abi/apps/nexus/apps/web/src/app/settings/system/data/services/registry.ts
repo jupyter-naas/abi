@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Database } from 'lucide-react';
+import { dm } from '../data-text';
 import type { ServiceView } from './types';
 
 const LOADERS: Record<string, () => Promise<ServiceView>> = {
@@ -48,9 +49,9 @@ export function genericView(name: string): ServiceView {
   return {
     name,
     label,
-    description: `Data held by the ${label.toLowerCase()} service.`,
+    description: dm('services.generic.description', { service: label.toLowerCase() }),
     icon: Database,
-    noun: { one: 'entry', many: 'entries' },
+    noun: { one: dm('nouns.entry.one'), many: dm('nouns.entry.many') },
     editor: { language: () => 'plaintext' },
   };
 }

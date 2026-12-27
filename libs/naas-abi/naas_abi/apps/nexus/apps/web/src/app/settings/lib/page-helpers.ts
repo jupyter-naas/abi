@@ -2,6 +2,7 @@
  * Small helpers the Platform Settings pages share. No React here.
  */
 import type { FacetBucket } from '@/lib/graph-query/types';
+import type { Text } from '@/i18n/message';
 
 /** A URL segment decoded, or as it is when it is not valid percent-encoding. */
 export function safeDecode(value: string): string {
@@ -12,8 +13,8 @@ export function safeDecode(value: string): string {
   }
 }
 
-/** The API's `detail` message, or `fallback` when the answer has none. */
-export async function readApiError(response: Response, fallback: string): Promise<string> {
+/** The API's `detail` message (shown as received), or `fallback` when the answer has none. */
+export async function readApiError<T extends Text>(response: Response, fallback: T): Promise<string | T> {
   try {
     const data = await response.json();
     if (typeof data?.detail === 'string') return data.detail;

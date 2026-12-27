@@ -55,7 +55,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -111,7 +111,7 @@
 }
 
 .chat-list-row-skill-slug {
-  margin-left: var(--space-1);
+  margin-inline-start: var(--space-1);
   color: var(--muted-foreground-hex);
 }
 
@@ -174,7 +174,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--muted-foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -253,7 +253,7 @@
   line-height: 18px;
   font-weight: var(--font-weight-medium);
   color: var(--muted-foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: color 0.15s ease;
 }
@@ -285,7 +285,7 @@
 }
 
 .chat-project-children {
-  margin-left: var(--space-3);
+  margin-inline-start: var(--space-3);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -300,7 +300,7 @@
 
 .chat-context-menu {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: 100%;
   z-index: 50;
   margin-top: var(--space-1);
@@ -323,7 +323,7 @@
   background: transparent;
   font-size: var(--font-size-xs);
   color: var(--foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

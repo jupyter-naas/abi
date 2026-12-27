@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
 import {
   OBSERVABILITY_VIEWS,
   SYSTEM_VIEWS,
@@ -36,7 +39,7 @@ describe('system views', () => {
     expect(systemViewPath('nats')).toBe('/settings/system/nats');
     expect(systemViewPath('traces')).toBe('/settings/system/traces');
     expect(systemViewPath('events')).toBe('/settings/activity');
-    expect(SYSTEM_VIEWS.find((v) => v.id === 'events')?.label).toBe('Activity');
+    expect(t('settings.platform.system.views.events.title')).toBe('Activity');
     // Requests (#1873, the Activity log before) is an Activity page of its own.
     expect(systemViewPath('requests')).toBe('/settings/activity/requests');
     expect(systemTracePath('a b')).toBe('/settings/system/traces?trace=a%20b');

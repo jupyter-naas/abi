@@ -1,6 +1,8 @@
 'use client';
 
+import { useMemo } from 'react';
 import { Clock } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { ANALYTICS_PERIODS } from './scope';
 import type { AnalyticsPeriod } from './types';
@@ -15,12 +17,14 @@ export function PeriodControl({
   onChange: (period: AnalyticsPeriod) => void;
   timeZone: string;
 }) {
+  const t = useTranslations('analytics.periods');
+  const periods = useMemo(() => ANALYTICS_PERIODS.map((p) => ({ id: p.id, label: t(p.id) })), [t]);
   return (
     <CalendarPeriodControl
       value={value}
       onChange={onChange}
       timeZone={timeZone}
-      periods={ANALYTICS_PERIODS}
+      periods={periods}
     />
   );
 }
@@ -36,9 +40,10 @@ export function CalendarPeriodControl<P extends string>({
   timeZone: string;
   periods: readonly { id: P; label: string }[];
 }) {
+  const t = useTranslations('analytics.periodControl');
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div role="radiogroup" aria-label="Period" className="flex items-center border border-border bg-card">
+      <div role="radiogroup" aria-label={t('label')} className="flex items-center border border-border bg-card">
         {periods.map((p) => {
           const active = p.id === value;
           return (
@@ -49,7 +54,7 @@ export function CalendarPeriodControl<P extends string>({
               aria-checked={active}
               onClick={() => onChange(p.id)}
               className={cn(
-                'h-9 border-r border-border px-3 text-sm font-medium transition-colors last:border-r-0',
+                'h-9 border-e border-border px-3 text-sm font-medium transition-colors last:border-e-0',
                 active
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -62,7 +67,7 @@ export function CalendarPeriodControl<P extends string>({
       </div>
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
         <Clock size={12} aria-hidden />
-        Times in {timeZone}
+        {t('timeZone', { timeZone })}
       </span>
     </div>
   );

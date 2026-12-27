@@ -14,6 +14,7 @@
 import type { OpenAppModule } from '@/stores/workspace';
 import {
   createSchema,
+  type DatabaseSchema,
   type Filter as DatabaseFilter,
   type PropertyDef as DatabasePropertyDef,
   type RecordGroup as DatabaseRecordGroup,
@@ -22,7 +23,6 @@ import {
 } from '@/components/database-view/model';
 
 export {
-  FILTER_OPERATOR_LABELS,
   operatorNeedsValue,
   operatorsFor,
   type FilterOperator,
@@ -33,6 +33,9 @@ export {
 // Raw API shapes
 // ---------------------------------------------------------------------------
 
+/** How an app opens: framed in Nexus, or in its own browser tab (a site that refuses the frame). */
+export type AppOpenIn = 'embed' | 'new_tab';
+
 export interface AppInfo {
   module_path: string;
   module_name?: string;
@@ -42,6 +45,7 @@ export interface AppInfo {
   name: string;
   description: string;
   url?: string | null;
+  open_in?: AppOpenIn;
   avatar_url?: string | null;
   icon_emoji?: string | null;
   demo_login?: string | null;
@@ -54,6 +58,7 @@ export interface AppInfo {
   maintainer?: string | null;
   agent?: string | null;
   installed: boolean;
+  portal_sign_in?: boolean;
   enabled: boolean;
 }
 
@@ -81,6 +86,9 @@ export interface AppRecord {
   name: string;
   description: string;
   url: string;
+  openIn: AppOpenIn;
+  /** Its portal signs people in from Nexus (a secret in `pages_sso_secrets`). */
+  portalSignIn: boolean;
   category: string;
   module: string;
   modulePath: string;
@@ -111,6 +119,8 @@ export function toRecord(app: AppInfo): AppRecord {
     name: app.name,
     description: app.description ?? '',
     url: app.url ?? '',
+    openIn: app.open_in === 'new_tab' ? 'new_tab' : 'embed',
+    portalSignIn: app.portal_sign_in === true,
     category: app.category ?? '',
     module: app.module_name || moduleNameFromPath(app.module_path),
     modulePath: app.module_path,
@@ -135,6 +145,8 @@ export function toTenantRecord(app: TenantApp): AppRecord {
     name: app.name,
     description: app.description ?? '',
     url: app.url,
+    openIn: 'embed',
+    portalSignIn: false,
     category: 'external',
     module: '',
     modulePath: '',
@@ -196,36 +208,43 @@ export type PropertyDef = DatabasePropertyDef<AppRecord, PropertyKey>;
 
 const one = (value: string): string[] => (value ? [value] : []);
 
-export const PROPERTIES: PropertyDef[] = [
-  { key: 'name', label: 'Name', type: 'title', values: (r) => one(r.name) },
-  { key: 'description', label: 'Description', type: 'text', values: (r) => one(r.description) },
-  { key: 'category', label: 'Category', type: 'select', values: (r) => one(r.category) },
-  { key: 'module', label: 'Module', type: 'select', values: (r) => one(r.module) },
-  { key: 'source', label: 'Source', type: 'select', values: (r) => one(r.source === 'module' ? 'Module app' : 'External') },
-  { key: 'tier', label: 'Tier', type: 'select', values: (r) => one(r.tier) },
-  { key: 'maintainer', label: 'Maintainer', type: 'select', values: (r) => one(r.maintainer) },
-  { key: 'author', label: 'Author', type: 'select', values: (r) => one(r.author) },
-  { key: 'version', label: 'Version', type: 'text', values: (r) => one(r.version) },
-  { key: 'license', label: 'License', type: 'select', values: (r) => one(r.license) },
-  { key: 'keywords', label: 'Keywords', type: 'multi', values: (r) => r.keywords.filter(Boolean) },
-  { key: 'url', label: 'URL', type: 'url', values: (r) => one(r.url) },
+/** Every property, in the order the views list them; each is named `apps.properties.<key>`. */
+export const PROPERTY_KEYS: PropertyKey[] = [
+  'name', 'description', 'category', 'module', 'source', 'tier', 'maintainer', 'author', 'version', 'license',
+  'keywords', 'url',
 ];
 
-export const APPS_SCHEMA = createSchema<AppRecord, PropertyKey>(PROPERTIES);
+export type AppsSchema = DatabaseSchema<AppRecord, PropertyKey>;
 
-export const PROPERTY_BY_KEY = APPS_SCHEMA.propertyByKey;
-export const OPTIONAL_PROPERTIES = APPS_SCHEMA.optionalProperties;
-export const GROUPABLE_PROPERTIES = APPS_SCHEMA.groupableProperties;
+/** The words the schema shows, in the page's language (`useAppsSchema`). */
+export interface AppsSchemaText {
+  /** A property's name. */
+  property: (key: PropertyKey) => string;
+  /** Where an app comes from, as the Source property shows, filters and groups it. */
+  source: (source: AppSource) => string;
+}
 
-export const {
-  propertyValues,
-  propertyText,
-  facetValues,
-  applyFilters,
-  applySearch,
-  applySort,
-  groupRecords,
-} = APPS_SCHEMA;
+/**
+ * The Apps database: filtering, search, sorting and grouping read the values a person sees
+ * (the Source property's in their language).
+ */
+export function createAppsSchema(text: AppsSchemaText): AppsSchema {
+  const properties: PropertyDef[] = [
+    { key: 'name', label: text.property('name'), type: 'title', values: (r) => one(r.name) },
+    { key: 'description', label: text.property('description'), type: 'text', values: (r) => one(r.description) },
+    { key: 'category', label: text.property('category'), type: 'select', values: (r) => one(r.category) },
+    { key: 'module', label: text.property('module'), type: 'select', values: (r) => one(r.module) },
+    { key: 'source', label: text.property('source'), type: 'select', values: (r) => one(text.source(r.source)) },
+    { key: 'tier', label: text.property('tier'), type: 'select', values: (r) => one(r.tier) },
+    { key: 'maintainer', label: text.property('maintainer'), type: 'select', values: (r) => one(r.maintainer) },
+    { key: 'author', label: text.property('author'), type: 'select', values: (r) => one(r.author) },
+    { key: 'version', label: text.property('version'), type: 'text', values: (r) => one(r.version) },
+    { key: 'license', label: text.property('license'), type: 'select', values: (r) => one(r.license) },
+    { key: 'keywords', label: text.property('keywords'), type: 'multi', values: (r) => r.keywords.filter(Boolean) },
+    { key: 'url', label: text.property('url'), type: 'url', values: (r) => one(r.url) },
+  ];
+  return createSchema<AppRecord, PropertyKey>(properties);
+}
 
 // ---------------------------------------------------------------------------
 // Views
@@ -238,12 +257,8 @@ export type SortRule = DatabaseSortRule<PropertyKey>;
 export type ViewConfig = DatabaseViewConfig<PropertyKey, ViewType>;
 export type RecordGroup = DatabaseRecordGroup<AppRecord>;
 
-export const VIEW_TYPE_LABELS: Record<ViewType, string> = {
-  gallery: 'Gallery',
-  table: 'Table',
-  list: 'List',
-  board: 'Board',
-};
+/** The layouts, in the order the view bar offers them; each is named `apps.viewTypes.<type>`. */
+export const VIEW_TYPES: ViewType[] = ['gallery', 'table', 'list', 'board'];
 
 export const DEFAULT_VISIBLE: Record<ViewType, PropertyKey[]> = {
   gallery: ['description', 'category', 'module'],

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { translate } from '@/i18n/message';
+import { testTranslator, testText, testFormatter } from '@/i18n/testing';
 import {
-  ACCESS_LABELS,
   ApiKey,
   ApiKeysError,
   activeKeyCount,
@@ -26,6 +27,11 @@ const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   ...over,
 });
 
+const t = testTranslator('en');
+/** A text in English, as the page shows it. */
+const english = testText();
+const format = testFormatter();
+
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -38,16 +44,15 @@ describe('listApiKeys', () => {
 
   it('says what went wrong', async () => {
     const fetcher = vi.fn().mockResolvedValue(reply(500, {}));
-    await expect(listApiKeys(fetcher)).rejects.toMatchObject({
-      name: 'ApiKeysError',
-      status: 500,
-      message: 'Could not load your API keys.',
-    });
+    const error = await listApiKeys(fetcher).catch((e: ApiKeysError) => e);
+    expect(error).toMatchObject({ name: 'ApiKeysError', status: 500 });
+    expect(english((error as ApiKeysError).text)).toBe('Could not load your API keys.');
   });
 
   it('knows when the server keeps no keys', async () => {
     const fetcher = vi.fn().mockResolvedValue(reply(503, { detail: 'API keys need IAM' }));
-    await expect(listApiKeys(fetcher)).rejects.toThrow('not available on this server');
+    const error = (await listApiKeys(fetcher).catch((e: ApiKeysError) => e)) as ApiKeysError;
+    expect(english(error.text)).toContain('not available on this server');
   });
 });
 
@@ -81,7 +86,7 @@ describe('createApiKey', () => {
     );
     expect(error).toBeInstanceOf(ApiKeysError);
     expect(error.status).toBe(409);
-    expect(error.message).toContain('5 active keys');
+    expect(english(error.text)).toContain('5 active keys');
   });
 
   it("shows the server's words for invalid input", async () => {
@@ -128,13 +133,13 @@ describe('parseScopeJson', () => {
   ])('refuses %s', (text, message) => {
     const result = parseScopeJson(text);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain(message);
+    if (!result.ok) expect(english(result.error)).toContain(message);
   });
 
   it('names the statement that is wrong', () => {
     const result = parseScopeJson(`[${good.slice(1, -1)}, {"effect":"Allow"}]`);
     expect(result).toMatchObject({ ok: false });
-    if (!result.ok) expect(result.error).toContain('Statement 2');
+    if (!result.ok) expect(english(result.error)).toContain('Statement 2');
   });
 });
 
@@ -146,13 +151,20 @@ describe('helpers', () => {
   });
 
   it('writes a date, or a word for none', () => {
-    expect(formatKeyDate(null, 'Never')).toBe('Never');
-    expect(formatKeyDate('garbage', 'Never')).toBe('Never');
-    expect(formatKeyDate('2026-10-01T10:00:00Z', 'Never')).not.toBe('Never');
+    expect(formatKeyDate(format, null, 'Never')).toBe('Never');
+    expect(formatKeyDate(format, 'garbage', 'Never')).toBe('Never');
+    expect(formatKeyDate(format, '2026-10-01T10:00:00Z', 'Never')).toBe('10/1/26');
+    const fr = testFormatter('fr');
+    expect(formatKeyDate(fr, '2026-10-01T10:00:00Z', 'Jamais')).toBe('01/10/2026');
   });
 
   it('labels the three kinds of access', () => {
-    expect(ACCESS_LABELS).toEqual({ full: 'Full access', read: 'Read only', custom: 'Custom' });
+    expect(['full', 'read', 'custom'].map((a) => t(`account.apiKeys.accessLabels.${a}` as never))).toEqual([
+      'Full access',
+      'Read only',
+      'Custom',
+    ]);
+    expect(translate('as is')).toBe('as is');
   });
 
   it('shows how to use a key, with the API origin', () => {

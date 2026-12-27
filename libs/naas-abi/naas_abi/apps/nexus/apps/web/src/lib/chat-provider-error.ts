@@ -1,3 +1,4 @@
+import { msg, UserError, type Text } from '@/i18n/message';
 import { announceViewRefusal, isViewRefusal, viewRefusalMessage } from './view-model';
 
 const RATE_LIMIT_RE = /error code:\s*429|rate[- ]limited|temporarily rate-limited/i;
@@ -6,24 +7,24 @@ const CONTEXT_WINDOW_RE =
 const RAW_PROVIDER_RE =
   /encountered an error while processing your request|error code:\s*\d+|provider returned error/i;
 
-/** One-line chat error. Never show raw OpenRouter JSON in the bubble. */
-export function humanizeChatProviderError(content: string): string {
+/**
+ * One-line chat error. Never show raw OpenRouter JSON in the bubble: a provider's dump becomes a
+ * message of the catalog; any other answer is returned as it is.
+ */
+export function humanizeChatProviderError(content: string): Text {
   const raw = (content || '').trim();
   if (!raw) return raw;
   if (CONTEXT_WINDOW_RE.test(raw)) {
-    return (
-      "This request exceeded the model's context window. " +
-      'Do not load whole files with embedded images, then try again.'
-    );
+    return msg('chat.providerError.contextWindow');
   }
   const looksDumped =
     RAW_PROVIDER_RE.test(raw) &&
     (raw.includes('{') || raw.includes("'error'") || raw.includes('"error"') || RATE_LIMIT_RE.test(raw));
   if (!looksDumped && !RATE_LIMIT_RE.test(raw)) return raw;
   if (RATE_LIMIT_RE.test(raw)) {
-    return 'This model is rate limited. Pick another model in the agent menu and try again.';
+    return msg('chat.providerError.rateLimited');
   }
-  return 'The model provider failed. Pick another model and try again.';
+  return msg('chat.providerError.failed');
 }
 
 /**
@@ -37,12 +38,12 @@ export async function chatResponseError(response: Response): Promise<Error> {
     announceViewRefusal(refusal);
     return new Error(refusal);
   }
-  return new Error(`API error: ${response.status}`);
+  return new UserError(msg('chat.providerError.status', { status: response.status }));
 }
 
 /** What the bubble says when a request failed: a view's refusal as the server wrote it, any other failure with
  *  the advice to try again. */
-export function chatFailureText(message: string): string {
+export function chatFailureText(message: string): Text {
   if (isViewRefusal(message)) return `🔒 ${message}`;
-  return `❌ Error: ${message}\n\nPlease try again or check your provider settings.`;
+  return msg('chat.providerError.failure', { message });
 }

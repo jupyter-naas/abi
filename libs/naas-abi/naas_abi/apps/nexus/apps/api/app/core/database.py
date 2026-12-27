@@ -11,7 +11,10 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
-from naas_abi.apps.nexus.apps.api.app.core.released_session import ReleasingAsyncSession
+from naas_abi.apps.nexus.apps.api.app.core.released_session import (
+    ReleasingAsyncSession,
+    ping_outside_a_transaction,
+)
 from naas_abi_core.engine.api_workers import current_api_workers, per_process_pool
 from naas_abi_core.engine.pool_budget import PoolShare
 from sqlalchemy import inspect, text
@@ -317,6 +320,9 @@ def engine_options(config: Any, *, sqlite: bool, workers: int | None = None) -> 
 async_engine = create_async_engine(
     settings.database_url, **engine_options(settings, sqlite=_is_sqlite)
 )
+# Its pooled connections rest in autocommit, so the pre-ping of each checkout
+# begins no transaction (asyncpg's ping otherwise does, #1840).
+ping_outside_a_transaction(async_engine)
 
 # A session gives its connection back after each read that leaves nothing to
 # commit (``core/released_session.py``): a request waiting on IAM, the engine or

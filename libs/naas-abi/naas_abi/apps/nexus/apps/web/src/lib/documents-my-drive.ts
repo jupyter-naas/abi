@@ -1,3 +1,4 @@
+import { msg, UserError, type Text } from '@/i18n/message';
 import { parseFastApiDetail } from '@/lib/create-documents-project';
 import { authFetch } from '@/stores/auth';
 
@@ -17,19 +18,24 @@ export function myDriveProjectRelativePath(slug: string): string {
 const INFRA_RE =
   /minio|s3|boto|endpoint|bucket|object storage|connection refused|econnrefused|timeout/i;
 
-/** Short File/status error. Never surface storage internals. */
-export function myDriveCopyErrorMessage(detail: unknown, status: number): string {
+/** Short File/status error. Never surface storage internals: a message of the catalog, or the API's short words. */
+export function myDriveCopyErrorMessage(detail: unknown, status: number): Text {
   if (status === 401 || status === 403 || status >= 500 || status === 0) {
-    return 'My Files is unavailable.';
+    return msg('documents.office.myFiles.unavailable');
   }
   if (status === 413) {
-    return 'Document is too large for My Files.';
+    return msg('documents.office.myFiles.tooLarge', { noun: 'document' });
   }
   const raw = parseFastApiDetail(detail);
   if (!raw || INFRA_RE.test(raw) || raw.length > 80) {
-    return 'Could not copy to My Files.';
+    return msg('documents.office.myFiles.copyFailed');
   }
   return raw;
+}
+
+/** An error carrying what `myDriveCopyErrorMessage` says. */
+function myDriveError(text: Text): Error {
+  return typeof text === 'string' ? new Error(text) : new UserError(text);
 }
 
 export async function uploadFileToMyDrive(
@@ -47,7 +53,7 @@ export async function uploadFileToMyDrive(
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    throw new Error(myDriveCopyErrorMessage(body.detail, res.status));
+    throw myDriveError(myDriveCopyErrorMessage(body.detail, res.status));
   }
   return (await res.json()) as { path: string; name: string };
 }
@@ -59,7 +65,7 @@ export async function copyDocumentToMyDrive(opts: {
   workspaceId?: string;
 }): Promise<{ relativePath: string }> {
   if (!opts.slug || !opts.html) {
-    throw new Error('Could not copy to My Files.');
+    throw new UserError(msg('documents.office.myFiles.copyFailed'));
   }
 
   const dir = myDriveSectionsDir(opts.slug);

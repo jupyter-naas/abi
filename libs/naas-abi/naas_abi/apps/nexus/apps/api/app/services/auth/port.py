@@ -17,6 +17,8 @@ class AuthUserRecord:
     bio: str | None = None
     linkedin_url: str | None = None
     github_handle: str | None = None
+    # The web app's language the person chose (``core/languages.py``); None: none.
+    language: str | None = None
     is_superadmin: bool = False
 
 
@@ -43,6 +45,7 @@ class AuthPersistencePort(ABC):
         bio: str | None,
         linkedin_url: str | None = None,
         github_handle: str | None = None,
+        language: str | None = None,
     ) -> AuthUserRecord | None:
         """None leaves a field as it is; an empty string clears it."""
         raise NotImplementedError

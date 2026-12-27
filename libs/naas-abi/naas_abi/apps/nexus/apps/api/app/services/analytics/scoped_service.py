@@ -1,4 +1,4 @@
-"""Analytics of an organization or a workspace (epic #1533).
+"""Analytics of the platform, an organization or a workspace (epic #1533).
 
 The scope (``AnalyticsScope``: workspace ids and member ids) is resolved by the
 primary adapter from IAM and the path, never from a query value; the period is
@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     EventsResponse,
     MostActiveWorkspace,
     MostVisitedPage,
+    OrganizationsDirectoryEntry,
     OverviewKpi,
     OverviewResponse,
     PageAggregate,
@@ -92,6 +93,12 @@ def series(window: PeriodWindow, values: Sequence[int]) -> list[TimeseriesPoint]
     for slot, value in zip(window.slots, values, strict=True):
         found[slot.label] = found.get(slot.label, 0) + value
     return [TimeseriesPoint(date=label, value=value) for label, value in found.items()]
+
+
+def _organization_name(scope: AnalyticsScope, workspace_id: str) -> str | None:
+    """The name of the workspace's organization, where ``scope`` holds several."""
+    organization = scope.organization_by_workspace.get(workspace_id)
+    return organization.organization_name if organization else None
 
 
 # Opens a query port on a connection of its own (closed on exit): reads that may run
@@ -161,24 +168,31 @@ class ScopedAnalyticsService:
         )
 
     @staticmethod
-    def _workspace_row(row: WorkspaceAggregate, names: dict[str, str]) -> WorkspaceRow:
+    def _workspace_row(
+        row: WorkspaceAggregate, names: dict[str, str], scope: AnalyticsScope
+    ) -> WorkspaceRow:
         return WorkspaceRow(
             workspace_id=row.workspace_id,
             workspace_name=names.get(row.workspace_id, row.workspace_id),
             active_users=row.active_users,
             sessions=row.sessions,
             events=row.events,
+            organization_name=_organization_name(scope, row.workspace_id),
         )
 
     @staticmethod
     def _session_row(
-        row: SessionAggregate, emails: dict[str, str], names: dict[str, str]
+        row: SessionAggregate,
+        emails: dict[str, str],
+        names: dict[str, str],
+        scope: AnalyticsScope,
     ) -> SessionRow:
         return SessionRow(
             session_id=row.session_id,
             user_id=row.user_id or None,
             user_email=emails.get(row.user_id, "unknown"),
             workspace_name=names.get(row.workspace_id, row.workspace_id) or None,
+            organization_name=_organization_name(scope, row.workspace_id),
             started_at=iso(row.started_at),
             ended_at=iso(row.ended_at),
             duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds())),
@@ -234,6 +248,7 @@ class ScopedAnalyticsService:
                         id=busiest.workspace_id,
                         name=names.get(busiest.workspace_id, busiest.workspace_id),
                         events=busiest.events,
+                        organization_name=_organization_name(scope, busiest.workspace_id),
                     )
                     if busiest is not None
                     else None
@@ -243,7 +258,7 @@ class ScopedAnalyticsService:
             active_users_over_time=series(window, aggregate.users_per_slot),
             top_users=[self._user_row(u, emails, scope.admin_ids) for u in users[:TOP]],
             top_pages=[self._page_row(p) for p in pages[:TOP]],
-            workspace_activity=[self._workspace_row(w, names) for w in workspaces],
+            workspace_activity=[self._workspace_row(w, names, scope) for w in workspaces],
             recent_activity=self._events(recent, emails),
             period=window.info(),
         )
@@ -251,12 +266,17 @@ class ScopedAnalyticsService:
     async def users(self, scope: AnalyticsScope, window: PeriodWindow) -> UsersResponse:
         users = await self.queries.users(scope, window)
         emails = await self._emails(list(scope.member_ids))
+        organizations: dict[str, list[str]] = {}
+        for org in scope.organizations:
+            for uid in org.member_ids:
+                organizations.setdefault(uid, []).append(org.organization_id or "")
         directory = sorted(
             (
                 UsersDirectoryEntry(
                     user_id=uid,
                     user_email=emails.get(uid, ""),
                     workspace_ids=list(scope.member_workspaces.get(uid, ())),
+                    organization_ids=organizations.get(uid, []),
                 )
                 for uid in scope.member_ids
             ),
@@ -300,7 +320,7 @@ class ScopedAnalyticsService:
                 if top_page is not None
                 else None
             ),
-            sessions=[self._session_row(s, emails, names) for s in sessions],
+            sessions=[self._session_row(s, emails, names, scope) for s in sessions],
             pages=[self._page_row(p) for p in pages],
             events=self._events(events, emails),
         )
@@ -309,7 +329,7 @@ class ScopedAnalyticsService:
         rows = await self.queries.sessions(scope, window, limit=SESSIONS_LIMIT)
         emails = await self._emails([r.user_id for r in rows])
         names = await self._names([r.workspace_id for r in rows])
-        return SessionsResponse(sessions=[self._session_row(r, emails, names) for r in rows])
+        return SessionsResponse(sessions=[self._session_row(r, emails, names, scope) for r in rows])
 
     async def pages(self, scope: AnalyticsScope, window: PeriodWindow) -> PagesResponse:
         return PagesResponse(
@@ -317,18 +337,37 @@ class ScopedAnalyticsService:
         )
 
     async def workspaces(
-        self, scope: AnalyticsScope, window: PeriodWindow, *, directory: Sequence[str]
+        self, scope: AnalyticsScope, window: PeriodWindow, *, whole: AnalyticsScope
     ) -> WorkspacesResponse:
+        """The figures of ``scope``; the directory is ``whole``'s (before any filter),
+        with its organizations on the platform."""
+        directory = whole.workspace_ids
         rows = await self.queries.workspaces(scope, window)
         names = await self._names([r.workspace_id for r in rows] + list(directory))
+        owners = whole.organization_by_workspace
         return WorkspacesResponse(
-            workspaces=[self._workspace_row(r, names) for r in rows],
+            workspaces=[self._workspace_row(r, names, scope) for r in rows],
             directory=sorted(
                 (
-                    WorkspacesDirectoryEntry(workspace_id=wid, workspace_name=names.get(wid, wid))
+                    WorkspacesDirectoryEntry(
+                        workspace_id=wid,
+                        workspace_name=names.get(wid, wid),
+                        organization_id=org.organization_id if (org := owners.get(wid)) else None,
+                    )
                     for wid in directory
                 ),
                 key=lambda entry: entry.workspace_name.lower(),
+            ),
+            organizations=sorted(
+                (
+                    OrganizationsDirectoryEntry(
+                        organization_id=org.organization_id or "",
+                        organization_name=org.organization_name or org.organization_id or "",
+                        timezone=org.timezone,
+                    )
+                    for org in whole.organizations
+                ),
+                key=lambda entry: entry.organization_name.lower(),
             ),
         )
 

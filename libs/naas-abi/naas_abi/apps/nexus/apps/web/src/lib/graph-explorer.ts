@@ -1,3 +1,4 @@
+import { msg, type Text } from '@/i18n/message';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { FeatureResource } from './feature-office-agents';
 
@@ -164,9 +165,9 @@ export function mergeInstanceHits<T extends { uri: string; graph_uri?: string }>
 }
 
 /** A row's graph hint: its graph's name, or "N graphs" when it is in several. */
-export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: string; title: string } {
+export function instanceGraphsHint(graphUris: string[], graphLabels: Record<string, string>): { text: Text; title: string } {
   const names = graphUris.map((uri) => graphLabels[uri] || uri);
-  return { text: names.length > 1 ? `${names.length} graphs` : names[0] || '', title: names.join('\n') };
+  return { text: names.length > 1 ? msg('common.graphCount', { count: names.length }) : names[0] || '', title: names.join('\n') };
 }
 
 export interface ClassInstanceGroup {
@@ -274,22 +275,32 @@ export function pendingPollDelay(attempt: number): number {
 }
 
 /**
- * Where the Knowledge graph page reads: a workspace's graphs (the workspace feature) or
+ * Where the Knowledge graph page reads: a workspace's graphs (the workspace feature),
  * every graph of the catalog (Platform Settings › Data › Knowledge graph, platform
- * administrators only).
+ * administrators only) or an organization's graph (Organization Settings › Knowledge graph,
+ * its administrators only). Only a workspace's graphs are changed there.
  */
-export type KnowledgeGraphTarget = { scope: 'workspace'; workspaceId: string } | { scope: 'platform' };
+export type KnowledgeGraphTarget =
+  | { scope: 'workspace'; workspaceId: string }
+  | { scope: 'platform' }
+  | { scope: 'organization'; orgId: string };
 
 export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'recount';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
- *  admin routes (`/api/graph/admin/explorer/…`). */
+ *  admin routes (`/api/graph/admin/explorer/…`), an organization its own
+ *  (`/api/graph/organizations/<id>/explorer/…`). */
 export function explorerRequest(
   target: KnowledgeGraphTarget,
   read: ExplorerRead,
   body: Record<string, unknown>,
 ): { endpoint: string; body: Record<string, unknown> } {
-  return target.scope === 'platform'
-    ? { endpoint: `admin/explorer/${read}`, body }
-    : { endpoint: `explorer/${read}`, body: { workspace_id: target.workspaceId, ...body } };
+  switch (target.scope) {
+    case 'platform':
+      return { endpoint: `admin/explorer/${read}`, body };
+    case 'organization':
+      return { endpoint: `organizations/${encodeURIComponent(target.orgId)}/explorer/${read}`, body };
+    case 'workspace':
+      return { endpoint: `explorer/${read}`, body: { workspace_id: target.workspaceId, ...body } };
+  }
 }

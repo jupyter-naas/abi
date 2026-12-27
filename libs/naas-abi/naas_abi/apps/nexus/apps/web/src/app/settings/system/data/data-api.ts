@@ -1,3 +1,4 @@
+import { errorText, msg, translate } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import type { AuditEntry, ResourceDetail, ResourceEntry, ResourcePage, ResourceServiceInfo } from './data-types';
 
@@ -58,7 +59,7 @@ function failure(status: number, body: unknown, fallback: string): Failure {
   if (detail && typeof detail === 'object') {
     const d = detail as Record<string, unknown>;
     if (typeof d.limit === 'number') {
-      return { ok: false, status, reason: `Too large: the limit is ${formatLimit(d.limit)}.` };
+      return { ok: false, status, reason: translate(msg('settings.platform.system.data.failure.tooLarge', { limit: formatLimit(d.limit) })) };
     }
     return {
       ok: false,
@@ -88,7 +89,7 @@ async function call<T>(
   try {
     res = await fetcher(`${RESOURCES_API}${path}`, init);
   } catch (error) {
-    return { ok: false, status: 0, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, status: 0, reason: translate(errorText(error, msg('settings.platform.system.data.failure.network'))) };
   }
   if (res.ok) return { ok: true, data: await parse(res) };
   let body: unknown = null;
@@ -97,7 +98,7 @@ async function call<T>(
   } catch {
     body = null;
   }
-  return failure(res.status, body, res.statusText || `HTTP ${res.status}`);
+  return failure(res.status, body, translate(msg('settings.platform.system.data.failure.http', { status: res.status })));
 }
 
 const json = <T,>(res: Response): Promise<T> => res.json() as Promise<T>;

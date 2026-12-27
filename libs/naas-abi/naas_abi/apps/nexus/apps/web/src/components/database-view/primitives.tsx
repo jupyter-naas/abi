@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { isBoundedType, type PropertyType } from './model';
 
@@ -59,14 +60,15 @@ export function PropertyTags({
 export function Popover({
   trigger,
   children,
-  align = 'left',
+  align = 'start',
   width = 'w-72',
   className,
   portal = false,
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode;
   children: ReactNode | ((close: () => void) => ReactNode);
-  align?: 'left' | 'right';
+  /** The side of the trigger the panel lines up with: its start or its end, which follow the direction. */
+  align?: 'start' | 'end';
   width?: string;
   className?: string;
   /**
@@ -88,12 +90,14 @@ export function Popover({
       setPosition(null);
       return;
     }
+    // Screen coordinates: the trigger's end is its left edge right to left.
+    const atRight = (align === 'end') !== isRtlElement(ref.current);
     const place = () => {
       const rect = ref.current?.getBoundingClientRect();
       if (!rect) return;
       const margin = 8;
       const panelWidth = panelRef.current?.offsetWidth ?? 0;
-      const preferred = align === 'right' ? rect.right - panelWidth : rect.left;
+      const preferred = atRight ? rect.right - panelWidth : rect.left;
       const left = Math.max(margin, Math.min(preferred, window.innerWidth - panelWidth - margin));
       setPosition({ position: 'fixed', top: rect.bottom + 4, left });
     };
@@ -135,7 +139,7 @@ export function Popover({
           className={cn(
             'absolute z-50 mt-1 max-h-[70vh] overflow-y-auto border border-border bg-popover p-2 shadow-lg',
             width,
-            align === 'right' ? 'right-0' : 'left-0',
+            align === 'end' ? 'end-0' : 'start-0',
           )}
         >
           {content}
@@ -199,13 +203,13 @@ export function MenuSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-7 w-full appearance-none border bg-background pl-2 pr-6 text-xs focus:outline-none focus:ring-1 focus:ring-workspace-accent/40"
+        className="h-7 w-full appearance-none border bg-background ps-2 pe-6 text-xs focus:outline-none focus:ring-1 focus:ring-workspace-accent/40"
       >
         {children}
       </select>
       <ChevronDown
         size={11}
-        className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+        className="pointer-events-none absolute end-1.5 top-1/2 -translate-y-1/2 text-muted-foreground"
       />
     </div>
   );

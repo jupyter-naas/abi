@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef } from 'react';
+import { useTranslations } from 'next-intl';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -26,9 +27,12 @@ export const SearchBox = forwardRef<
     onFocus?: () => void;
   }
 >(function SearchBox(
-  { value, onChange, placeholder = 'Search…', label, size = 'md', autoFocus, disabled, className, onKeyDown, onFocus },
+  { value, onChange, placeholder: placeholderText, label, size = 'md', autoFocus, disabled, className, onKeyDown, onFocus },
   ref
 ) {
+  const t = useTranslations('ui.searchBox');
+  const tc = useTranslations('common');
+  const placeholder = placeholderText ?? t('placeholder');
   return (
     <label
       className={cn(
@@ -63,7 +67,7 @@ export const SearchBox = forwardRef<
         <button
           type="button"
           onClick={() => onChange('')}
-          aria-label="Clear search"
+          aria-label={tc('clearSearch')}
           className="touch-target inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
         >
           <X size={size === 'sm' ? 12 : 14} />

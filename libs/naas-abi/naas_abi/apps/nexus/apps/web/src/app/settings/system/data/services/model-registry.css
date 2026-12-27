@@ -12,6 +12,7 @@
   font-weight: var(--font-weight-medium);
 }
 
+/* The model's own text (D5): its direction, lined up with the card. */
 .data-models-summary {
   display: -webkit-box;
   margin: 0;

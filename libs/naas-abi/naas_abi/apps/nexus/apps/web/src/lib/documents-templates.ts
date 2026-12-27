@@ -1,3 +1,4 @@
+import { msg, type Text } from '@/i18n/message';
 import { DEFAULT_DOCUMENTS_TEMPLATE_ID } from './create-documents-project';
 
 export type SectionsTemplateSection = {
@@ -103,7 +104,8 @@ export function resolveDocumentsTemplateId(
 
 export type SectionsHomeTemplateCard = {
   id: string;
-  label: string;
+  /** A template's own name, or Blank's (a message of the catalog). */
+  label: Text;
   blank?: boolean;
 };
 
@@ -116,7 +118,7 @@ export function sectionsHomeTemplateCards(
   templates: Array<Pick<DocumentsSeedTemplate, 'id' | 'name'>>,
 ): SectionsHomeTemplateCard[] {
   if (templates.length === 0) {
-    return [{ id: SLIDES_HOME_BLANK_TEMPLATE_ID, label: 'Blank', blank: true }];
+    return [{ id: SLIDES_HOME_BLANK_TEMPLATE_ID, label: msg('documents.office.templates.blank'), blank: true }];
   }
 
   const blankId = SLIDES_HOME_BLANK_TEMPLATE_ID;
@@ -129,7 +131,7 @@ export function sectionsHomeTemplateCards(
   const seen = new Set<string>();
   const cards: SectionsHomeTemplateCard[] = [];
   if (blankInCatalog) {
-    cards.push({ id: blankId, label: 'Blank', blank: true });
+    cards.push({ id: blankId, label: msg('documents.office.templates.blank'), blank: true });
     seen.add(blankId);
     seen.add(blankStem);
   }
@@ -195,18 +197,23 @@ export function sectionsTemplateMenuRows(
 }
 
 /** Sidebar line: eyebrow plus section title from the seed outline. */
-export function templateSectionLabel(section: Pick<SectionsTemplateSection, 'eyebrow' | 'title'>): string {
+export function templateSectionLabel(section: Pick<SectionsTemplateSection, 'eyebrow' | 'title'>): Text {
   const eyebrow = (section.eyebrow || '').trim();
   const title = (section.title || '').trim();
   if (eyebrow && title && eyebrow.toLowerCase() !== title.toLowerCase()) {
-    return `${eyebrow}: ${title}`;
+    return msg('documents.office.templates.partLabel', { eyebrow, title });
   }
-  return title || eyebrow || 'Untitled section';
+  return title || eyebrow || msg('documents.templates.untitledSection');
 }
 
-export function templateAssetLabel(asset: Pick<SectionsTemplateAsset, 'name' | 'kind'>): string {
-  const name = (asset.name || '').trim() || 'asset';
-  return asset.kind === 'embedded' ? `${name} (embedded)` : name;
+export function templateAssetLabel(asset: Pick<SectionsTemplateAsset, 'name' | 'kind'>): Text {
+  const name = (asset.name || '').trim();
+  if (asset.kind === 'embedded') {
+    return name
+      ? msg('documents.office.templates.embeddedAsset', { name })
+      : msg('documents.office.templates.embeddedUnnamed');
+  }
+  return name || msg('documents.office.templates.asset');
 }
 
 export type SectionsTemplatePreview = Pick<

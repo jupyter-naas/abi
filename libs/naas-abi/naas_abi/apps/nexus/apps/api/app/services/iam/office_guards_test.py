@@ -82,6 +82,8 @@ def _kind(
     parts: str,
     read_parts: tuple[str, ...],
     extra_writes: tuple[tuple[str, str, dict[str, Any]], ...] = (),
+    queried_writes: tuple[tuple[str, str], ...] = (("POST", f"{PROJECT}/runtime"),),
+    template_id: str | None = None,
 ) -> Kind:
     reads = [
         ("/projects", {}),
@@ -98,7 +100,11 @@ def _kind(
         ("POST", "/projects", {"title": "Blocked", "slug": "blocked"}),
         ("PATCH", PROJECT, {"title": "Renamed"}),
         ("PUT", f"{PROJECT}/{content}", {"html": html}),
-        ("POST", f"{PROJECT}/apply-template", {"template_id": module._discover_seed_ids()[0]}),
+        (
+            "POST",
+            f"{PROJECT}/apply-template",
+            {"template_id": template_id or module._discover_seed_ids()[0]},
+        ),
         ("POST", f"{PROJECT}/{parts}/insert", {"after_index": -1}),
         ("POST", f"{PROJECT}/{parts}/delete", {"index": 0}),
         ("POST", f"{PROJECT}/{parts}/duplicate", {"index": 0}),
@@ -110,7 +116,7 @@ def _kind(
         module=module,
         reads=tuple(reads),
         writes=tuple(writes),
-        queried_writes=(("POST", f"{PROJECT}/runtime"),),
+        queried_writes=queried_writes,
         content=content,
         html=html,
     )
@@ -123,7 +129,16 @@ KINDS = (
         content="deck",
         html=HTML,
         parts="slides",
-        read_parts=("deck", "slides"),
+        read_parts=("deck", "slides", "document"),
+        # A deck is saved as deck.json, on the version read (#2206), and published.
+        extra_writes=(
+            ("PUT", f"{PROJECT}/document", {"document": {}, "base": "0" * 40}),
+            ("POST", f"{PROJECT}/publish", {}),
+        ),
+        # A deck starts no Coder runtime (#2209).
+        queried_writes=(),
+        # A base template, not a seed (#2204).
+        template_id="abi/default",
     ),
     _kind(
         "documents",
@@ -158,7 +173,8 @@ class Client:
         app.state.source_control = SourceControlService(InMemoryAdapter())
         for kind in KINDS:
             app.include_router(kind.module.router, prefix=f"/{kind.name}")
-            monkeypatch.setattr(kind.module, "_get_coding_environment", lambda _r: None)
+            if hasattr(kind.module, "_get_coding_environment"):
+                monkeypatch.setattr(kind.module, "_get_coding_environment", lambda _r: None)
         app.dependency_overrides[get_current_user_required] = lambda: User.model_construct(
             id=self.user, email=f"{self.user}@example.com", name=self.user
         )
@@ -248,7 +264,13 @@ def test_a_member_and_an_admin_write(client: Client, kind: Kind) -> None:
             assert response.status_code != 403, (user, method, path, response.text)
     renamed = client.call("member", kind, "PATCH", PROJECT, {"title": "Mine"})
     assert renamed.status_code == 200, renamed.text
-    saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", {"html": kind.html})
+    if kind.name == "slides":
+        # A deck is deck.json: saved on the version read, never as HTML.
+        read = client.call("admin", kind, "GET", f"{PROJECT}/document").json()
+        body = {"document": read["document"], "base": read["commit_sha"]}
+        saved = client.call("admin", kind, "PUT", f"{PROJECT}/document", body)
+    else:
+        saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", {"html": kind.html})
     assert saved.status_code == 200, saved.text
 
 
@@ -284,13 +306,15 @@ def test_the_diff_reports_only_the_projects_own_files(
     """``base`` and ``head`` come from the client, who may name any commit of the
     shared repository: the files of other decks are not listed."""
     client.create(kind)
-    own = f"{kind.name}/{WORKSPACE}/{SLUG}/{kind.content}.html"
+    # A deck is in its workspace's own repository (#2209): ``slides/<deck>``.
+    root = f"{kind.name}/{SLUG}" if kind.name == "slides" else f"{kind.name}/{WORKSPACE}/{SLUG}"
+    own = f"{root}/{kind.content}.html"
     elsewhere = f"{kind.name}/ws-2/other/{kind.content}.html"
 
     def file(path: str, old_path: str | None = None) -> DiffFile:
         return DiffFile(path=path, status="modified", additions=1, deletions=0, old_path=old_path)
 
-    diff = Diff(files=(file(own), file(elsewhere), file(f"{kind.name}/{WORKSPACE}/{SLUG}-2/x")))
+    diff = Diff(files=(file(own), file(elsewhere), file(f"{root}-2/x")))
     diff = Diff(files=(*diff.files, file(f"{own}.moved", old_path=elsewhere)))
     source_control = client.http.app.state.source_control
     monkeypatch.setattr(source_control, "get_diff", lambda **_: diff)

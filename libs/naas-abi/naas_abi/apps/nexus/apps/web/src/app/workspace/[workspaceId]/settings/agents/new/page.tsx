@@ -8,6 +8,9 @@
  */
 import { useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { cn } from '@/lib/utils';
 import { useAgentsStore, type Agent } from '@/stores/agents';
 import { usePageDraft } from '@/hooks/use-page-state';
@@ -31,6 +34,11 @@ const NEW_AGENT = {
 export default function NewAgentPage() {
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
+  const t = useTranslations('settings.workspace.agents.new');
+  const tf = useTranslations('settings.workspace.agents.detail.fields');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
   const { addAgent } = useAgentsStore();
@@ -38,7 +46,7 @@ export default function NewAgentPage() {
   const draft = usePageDraft(workspaceId ? { scope: `workspace:${workspaceId}`, page: 'agents', detail: 'new' } : null, server);
   const values = draft.values ?? server;
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const list = `/workspace/${workspaceId}/settings/agents`;
 
   const create = async () => {
@@ -62,7 +70,7 @@ export default function NewAgentPage() {
       draft.discard();
       router.push(policyHref(`${list}/${id}`));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create the agent.');
+      setError(e instanceof Error ? e.message : msg('settings.workspace.agents.new.createFailed'));
     } finally {
       setCreating(false);
     }
@@ -70,39 +78,39 @@ export default function NewAgentPage() {
 
   return (
     <div className="space-y-6">
-      <InstanceBack href={list} label="agents" />
+      <InstanceBack href={list} label={pages.item('agents')} />
       <InstanceHeader
-        name={values.name.trim() || 'New agent'}
+        name={values.name.trim() || t('untitled')}
         id={null}
-        meta={<span>An agent this workspace builds: a model and a prompt.</span>}
+        meta={<span>{t('meta')}</span>}
         actions={
           <FormSaveButton
             dirty={!!values.name.trim()}
             saving={creating}
             onSave={() => void create()}
-            label="Create agent"
+            label={t('create')}
             action="create"
           />
         }
       />
-      {error && <Notice tone="error">{error}</Notice>}
+      {error && <Notice tone="error">{text(error)}</Notice>}
       <UnsavedBar show={draft.dirty.length > 0} onDiscard={draft.discard} disabled={creating} />
 
       <Card>
         <div className="grid gap-4">
           {/* On a phone, Name then Icon: side by side the icon row runs off the card. */}
           <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
-            <Field label="Name *">
+            <Field label={t('nameRequired')}>
               <Input
                 type="text"
-                aria-label="Name"
+                aria-label={tc('name')}
                 value={values.name}
                 onChange={(e) => draft.set({ name: e.target.value })}
-                placeholder="Agent name"
+                placeholder={t('namePlaceholder')}
                 autoFocus
               />
             </Field>
-            <Field label="Icon">
+            <Field label={t('icon')}>
               <div className="flex flex-wrap gap-2">
                 {AGENT_ICON_OPTIONS.map((icon) => {
                   const IconComp = AGENT_ICONS[icon];
@@ -125,21 +133,21 @@ export default function NewAgentPage() {
               </div>
             </Field>
           </div>
-          <Field label="Description">
+          <Field label={tc('description')}>
             <Input
               type="text"
-              aria-label="Description"
+              aria-label={tc('description')}
               value={values.description}
               onChange={(e) => draft.set({ description: e.target.value })}
-              placeholder="Brief description"
+              placeholder={t('descriptionPlaceholder')}
             />
           </Field>
-          <Field label="System Prompt">
+          <Field label={tf('systemPrompt')}>
             <Textarea
-              aria-label="System Prompt"
+              aria-label={tf('systemPrompt')}
               value={values.systemPrompt}
               onChange={(e) => draft.set({ systemPrompt: e.target.value })}
-              placeholder="You are a helpful AI assistant..."
+              placeholder={t('promptPlaceholder')}
               rows={6}
               className="resize-y"
             />

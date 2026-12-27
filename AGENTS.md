@@ -9,7 +9,7 @@ Guidance for coding agents in `/Users/XXXX/abi`.
 - Core-free packages (SDK modules over NATS, never importing `naas_abi_core`): `libs/naas-abi-sdk`, `libs/naas-abi-proto`, and `libs/naas-abi-idp`, the built-in OIDC identity provider ([AGENTS.md](libs/naas-abi-idp/AGENTS.md)).
 - Root project links local packages via editable `tool.uv.sources` in `pyproject.toml`.
 - Python target is `>=3.10,<4`.
-- Frontend: Next.js app at `libs/naas-abi/naas_abi/apps/nexus/apps/web` (requires `pnpm`).
+- Frontend: Next.js app at `libs/naas-abi/naas_abi/apps/nexus/apps/web` (requires `pnpm`). It speaks eleven languages, of which a pull request writes two, English and French (the others show the English until translated): every label a person reads comes from `apps/web/messages/en.json` and `fr.json` (next-intl), never a literal in the code, and a test fails the pull request otherwise. Before building a page, read "Decision: every label comes from the catalog (#2138)" in `libs/naas-abi/naas_abi/apps/nexus/AGENTS.md` and the checklist in `apps/web/src/i18n/README.md`.
 
 ## Navigating the Codebase (read this first)
 
@@ -124,6 +124,8 @@ make build
 # Build specific package project
 uv build --project libs/naas-abi-core
 ```
+
+Two repository images run the Nexus API: `.deploy/docker/images/Dockerfile`, which the root `docker-compose.yml` builds for `abi stack start` (the API as root), and `docker/images/Dockerfile.linux.x86_64`, which `make build` and the `Build ABI Container` workflow build and publish as `ghcr.io/jupyter-naas/abi/abi` (the API as `abi`). Both carry the headless Chromium of the Slides render check, which is blocking (without it, every Slides create and save answers 503), with the playwright `uv.lock` pins; the root image runs it as the user `chromium` through naas-abi's `slides-chromium`. Rebuild them when the lock moves playwright. See [docs/adr/20261223_nexus_slides_render_check.md](docs/adr/20261223_nexus_slides_render_check.md) (D3, D6) and `tests/unit/test_slides_chromium_image.py`. Both also carry LibreOffice, for the Files office previews and the Slides PPTX parity gate ([docs/adr/20261223_nexus_slides_exports.md](docs/adr/20261223_nexus_slides_exports.md)).
 
 ## Lint, Format, Type Check
 
@@ -267,25 +269,25 @@ module discovery go through the broker. The broker's passwords
 (`NATS_AUTH_CALLOUT_SEED`) are generated into `.env` on first run (see
 `.env.example`); modules log in with their own service key, not a shared password.
 
-Dagster and the RabbitMQ bus are legacy, to be removed in the next major. In
-`docker-compose.yml` they sit behind the `legacy` profile, and nothing in the
-default stack depends on them.
+The RabbitMQ bus is legacy, to be removed in the next major. In
+`docker-compose.yml` it sits behind the `legacy` profile, and nothing in the
+default stack depends on it. The CLI and the compose files no longer run Dagster
+(#1335): module jobs and workflows on NATS schedule work, and an engine without
+NATS schedules nothing. What is left of it is the legacy `naas-abi-core[dagster]`
+extra.
 
 ```bash
 # Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS,
 # Jaeger with traces on disk for 7 days, UI on 127.0.0.1:16686, ...)
 abi stack start
 
-# Legacy: also Dagster and RabbitMQ, the engine without NATS, its bus on RabbitMQ
-# (writes .abi/stack/legacy.overlay.yaml for the abi and dagster containers)
+# Legacy: also RabbitMQ, the engine without NATS, its bus on RabbitMQ
+# (writes .abi/stack/legacy.overlay.yaml for the abi container)
 abi stack start --legacy
 
 # Start only infrastructure (Postgres + Fuseki + NATS). The nats service needs
 # its passwords in .env: run `abi stack start` once, or `make local-up`.
 docker compose up -d postgres fuseki nats
-
-# Legacy containers alone, next to the engine on NATS (Dagster joins it as a client)
-docker compose --profile legacy up -d dagster
 
 # Check status
 abi stack status
@@ -302,8 +304,7 @@ abi stack stop
 
 Without Docker, `abi dev up` runs the same engine on a native `nats-server`
 (see "Hosted development environment instructions" below); `abi dev up
---without-nats` is the legacy in-process engine, with Dagster when the
-`naas-abi-core[dagster]` extra is installed.
+--without-nats` is the legacy in-process engine, where nothing schedules work.
 
 `abi chat`, `make api` and tests that build an `Engine()` from the root config
 are on NATS too: they need a broker at `127.0.0.1:4222`, the Docker stack's. To
@@ -397,6 +398,7 @@ Decision:
 
 - Every file (wheel and sdist) of every package the Release job publishes (`naas-abi-proto`, `naas-abi-sdk`, `naas-abi-idp`, `naas-abi-core`, `naas-abi-marketplace`, `naas-abi`, `naas-abi-cli`) stays under **10 MiB**.
 - `make check-package-size` (`scripts/check_package_size.sh`) builds the seven packages, prints each file's size and fails, naming the file, when one is over budget. `PACKAGE_SIZE_BUDGET_MIB` overrides the budget. The `package-size` job in `.github/workflows/pull_request.yml` runs it on every pull request to `main`.
+- The same run checks that each wheel holds the data files its code reads (`scripts/check_package_data.py`, folders listed in its `CHECKED`): a file left out of `[tool.setuptools.package-data]` passes every test in a checkout and breaks the package installed from PyPI.
 - Images under `api/public` are sized for display: avatars and organization logos ≤ 256 px, logos ≤ 512 px. The Nexus API serves them as `/avatars`, `/organizations` and `/logos`.
 
 Consequences:
@@ -444,7 +446,7 @@ abi stack start     # Start all services
 abi stack status    # Check health
 abi stack logs      # View logs
 abi stack stop      # Stop services
-abi stack start --legacy   # Legacy: + Dagster, RabbitMQ bus, engine without NATS
+abi stack start --legacy   # Legacy: + RabbitMQ bus, engine without NATS
 
 # Dev runtime (no Docker, needs nats-server on PATH)
 uv run abi dev up -d   # oxigraph, nats, api, nexus-web
@@ -454,7 +456,6 @@ abi dev up -d --without-nats   # Legacy: in-process engine, no broker
 
 # Docker services
 docker compose up -d postgres fuseki nats       # Infrastructure
-docker compose --profile legacy up -d dagster   # Legacy containers
 docker compose ps                               # Check status
 docker compose logs -f <service>                # View logs
 ```
@@ -469,7 +470,7 @@ The Cloud VM has no Docker, so use the **no-Docker `abi dev` runtime** (backed b
 
 Default is **local-first Ollama** (`qwen-2.5-3b` chat + `nomic-embed-text` embeddings). Before first chat: `ollama serve` (if not already running) and `make ollama-models`.
 
-Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi dev ports` / `abi dev logs <service> -f` (services: `oxigraph`, `nats`, `api`, `nexus-web`; Dagster is legacy and only starts with `--without-nats`). Stop them with `abi dev down`. Standard lint/test/build commands are documented above (`make check`, `make test`, targeted `uv run pytest ...`).
+Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi dev ports` / `abi dev logs <service> -f` (services: `oxigraph`, `nats`, `api`, `nexus-web`). Stop them with `abi dev down`. Standard lint/test/build commands are documented above (`make check`, `make test`, targeted `uv run pytest ...`).
 
 Non-obvious gotchas discovered during setup:
 

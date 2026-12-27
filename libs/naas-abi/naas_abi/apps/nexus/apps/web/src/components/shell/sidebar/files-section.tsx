@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useText } from '@/i18n/message';
 import { ChevronRight, File, Files, Folder, Search, Star, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useFilesStore, type FileInfo } from '@/stores/files';
@@ -11,6 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { getApiUrl } from '@/lib/config';
 import { useFileViewsStore, useOfferedFileViews } from '@/hooks/use-file-views';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
+import { Ltr } from '@/components/ui/ltr';
 import { CollapsibleSection } from './collapsible-section';
 import { getWorkspacePath } from './utils';
 import { filesBrowsePath, filesNavigationQuery } from '@/app/workspace/[workspaceId]/files/lib/files-route';
@@ -49,6 +52,10 @@ const EXPLORER_ROW_TYPO = 'files-explorer-list-row';
 const DEFAULT_EXPANDED_VIEWS: readonly FileViewSource[] = ['workspace-files', 'my-files'];
 
 export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; detailOnly?: boolean }) {
+  const text = useText();
+  const t = useTranslations('shell.sidebar.files');
+  const tc = useTranslations('common');
+  const tTree = useTranslations('shell.sidebar.tree');
   const router = useRouter();
   const isMobile = useIsMobile();
   const isMobilePanel = isMobile && !!detailOnly;
@@ -176,7 +183,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           const query = explorerListQuery(path, source, currentWorkspaceId);
           const response = await authFetch(`${getApiUrl()}/api/files/?${query}`);
           if (!response.ok) {
-            throw new Error('Could not load directory');
+            throw new Error(`HTTP ${response.status}`);
           }
           const data = (await response.json()) as { files?: FileInfo[] };
           files = Array.isArray(data.files) ? data.files : [];
@@ -187,7 +194,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         if (generation !== loadGeneration.current) return;
         setDirErrors((prev) => ({
           ...prev,
-          [key]: error instanceof Error ? error.message : 'Could not load directory',
+          [key]: t('loadDirectoryFailed'),
         }));
       } finally {
         if (dirsInFlight.current.get(key) === generation) dirsInFlight.current.delete(key);
@@ -196,7 +203,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         }
       }
     },
-    [currentWorkspaceId],
+    [currentWorkspaceId, t],
   );
 
   const ensureExpanded = useCallback((source: string, path: string) => {
@@ -305,25 +312,24 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       if (!folderPath || isSystemPath(folderPath)) return;
 
       const newName = await prompt({
-        title: 'Rename',
-        description: `Rename "${folder.name}" to:`,
+        title: tc('rename'),
+        description: t('renamePrompt', { name: folder.name }),
         defaultValue: folder.name,
-        confirmLabel: 'Rename',
+        confirmLabel: tc('rename'),
       });
       if (!newName || newName === folder.name) return;
       if (isSystemPath(newName.trim())) {
         await confirm({
-          title: 'Invalid name',
-          description: 'Names starting with "." are system files, which are read-only.',
+          title: t('invalidName'),
+          description: t('systemNameReadOnly'),
           confirmLabel: 'OK',
         });
         return;
       }
       if (!isValidExplorerEntryName(newName)) {
         await confirm({
-          title: 'Invalid name',
-          description:
-            'Name cannot be empty and cannot contain path separators (/ or \\).',
+          title: t('invalidName'),
+          description: t('nameRules'),
           confirmLabel: 'OK',
         });
         return;
@@ -351,6 +357,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       purgeExplorerSubtree,
       renameFile,
       setActiveSource,
+      t,
+      tc,
     ],
   );
 
@@ -360,12 +368,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       if (!folderPath || isSystemPath(folderPath)) return;
 
       const confirmed = await confirm({
-        title: `Delete "${folder.name}"?`,
-        description:
-          folder.type === 'folder'
-            ? 'This folder and all its contents will be permanently deleted.'
-            : 'This file will be permanently deleted.',
-        confirmLabel: 'Delete',
+        title: tc('deleteNamedConfirm', { name: folder.name }),
+        description: folder.type === 'folder' ? t('deleteFolderWarning') : t('deleteFileWarning'),
+        confirmLabel: tc('delete'),
         destructive: true,
       });
       if (!confirmed) return;
@@ -390,6 +395,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       navigateIfBrowsePathStale,
       purgeExplorerSubtree,
       setActiveSource,
+      t,
+      tc,
     ],
   );
 
@@ -567,7 +574,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             type="button"
             data-ontology-tree-toggle
             aria-expanded={expanded}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
+            aria-label={expanded ? tTree('collapseItem', { name: label }) : tTree('expandItem', { name: label })}
             onClick={() => toggleDir(sourceId, '')}
             className="flex h-5 w-4 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
           >
@@ -587,7 +594,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               void openView(sourceId);
             }}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-1 rounded-md transition-colors',
+              'flex min-w-0 flex-1 items-center gap-1 rounded-md text-start transition-colors',
               rowPadClass,
               EXPLORER_ROW_TYPO,
               'hover:bg-workspace-accent-10',
@@ -595,7 +602,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
             )}
           >
             <FileViewIcon source={sourceId} size={iconSize} className="flex-shrink-0 text-muted-foreground" />
-            <span className="flex-1 truncate text-left">{label}</span>
+            <span dir="auto" className="flex-1 truncate own-direction">{label}</span>
             {isMobilePanel && (
               <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
             )}
@@ -613,8 +620,8 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
     <CollapsibleSection
       id="files"
       icon={<Files size={18} />}
-      label="Files"
-      description="Workspace file storage"
+      label={tc('files')}
+      description={t('description')}
       href={getWorkspacePath(currentWorkspaceId, '/files')}
       collapsed={collapsed}
       detailOnly={detailOnly}
@@ -627,11 +634,11 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         onViewChange={chooseView}
       />
       <label className="relative mb-1.5 block px-0.5">
-        <Search size={13} className="absolute left-2.5 top-2.5 text-muted-foreground" />
+        <Search size={13} className="absolute start-2.5 top-2.5 text-muted-foreground" />
         <input
           type="search"
-          aria-label="Search files explorer"
-          placeholder="Search files…"
+          aria-label={t('searchLabel')}
+          placeholder={t('searchPlaceholder')}
           value={explorerQuery}
           onChange={(event) => setExplorerQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -649,9 +656,9 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
         {filtering ? (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={tc('clearSearch')}
             onClick={clearExplorerQuery}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+            className="absolute end-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
           >
             <X size={12} />
           </button>
@@ -659,7 +666,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
       </label>
       <nav
         {...treeKeyboard}
-        aria-label="Files explorer"
+        aria-label={t('explorer')}
         aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End Space"
         className="space-y-0.5"
         onKeyDown={(event) => {
@@ -710,19 +717,19 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
               className={cn('transition-transform', starredExpanded && 'rotate-90')}
             />
             <Star size={11} className="fill-amber-400 text-amber-400" />
-            <span className="flex-1 truncate text-left">Starred</span>
+            <span className="flex-1 truncate text-start">{t('starred')}</span>
             {workspaceStarredItems.length > 0 && (
               <span className="text-micro">
-                {filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}
+                <Ltr>{filtering ? `${visibleStarredItems.length}/${workspaceStarredItems.length}` : workspaceStarredItems.length}</Ltr>
               </span>
             )}
           </button>
           {starredExpanded && (
-            <div className="ml-3 space-y-0.5">
+            <div className="ms-3 space-y-0.5">
               {workspaceStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-caption text-muted-foreground">No starred items yet</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">{t('noStarred')}</p>
               ) : visibleStarredItems.length === 0 ? (
-                <p className="px-2 py-1 text-caption text-muted-foreground">No matching starred items</p>
+                <p className="px-2 py-1 text-caption text-muted-foreground">{t('noMatchingStarred')}</p>
               ) : (
                 visibleStarredItems.map((item) => (
                   <div
@@ -751,7 +758,7 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                         });
                       }}
                       className={cn(
-                        'flex flex-1 items-center gap-1 rounded-md transition-colors',
+                        'flex flex-1 items-center gap-1 rounded-md text-start transition-colors',
                         rowPadClass,
                         EXPLORER_ROW_TYPO,
                         'hover:bg-workspace-accent-10',
@@ -764,14 +771,14 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
                       ) : (
                         <File size={iconSize} className="flex-shrink-0 text-muted-foreground" />
                       )}
-                      <span className="flex-1 truncate text-left">{item.name}</span>
+                      <span dir="auto" className="flex-1 truncate own-direction">{item.name}</span>
                       {isMobilePanel && (
                         <ChevronRight size={18} className="flex-shrink-0 text-muted-foreground" />
                       )}
                     </button>
                     <button
                       type="button"
-                      title="Remove from starred"
+                      title={t('removeFromStarred')}
                       onClick={() => unstarItem(item.path, item.workspaceId)}
                       className="hidden h-5 w-5 flex-shrink-0 items-center justify-center rounded text-amber-400 hover:text-amber-500 group-hover:flex"
                     >
@@ -800,11 +807,11 @@ export function FilesSection({ collapsed, detailOnly }: { collapsed: boolean; de
           renderTree(viewChoice, 0)
         ) : viewFolderList.length === 0 ? (
           <p className={cn('px-2 py-1 text-muted-foreground', EXPLORER_ROW_TYPO)} role="status">
-            {viewsStatus === 'loading' ? 'Loading…' : 'No view of the files is open to you here.'}
+            {viewsStatus === 'loading' ? tc('loading') : t('noViewOpen')}
           </p>
         ) : (
           <div className="space-y-0.5">
-            {viewFolderList.map((folder) => renderViewRow(folder.source, folder.label))}
+            {viewFolderList.map((folder) => renderViewRow(folder.source, text(folder.label)))}
           </div>
         )}
       </nav>

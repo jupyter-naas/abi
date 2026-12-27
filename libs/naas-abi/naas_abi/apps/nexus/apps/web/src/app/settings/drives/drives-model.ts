@@ -1,7 +1,8 @@
 /**
- * Platform Settings › Drives: the pure part (the row's words, the API's words for a
- * refusal). No React: the middleware reads the path too.
+ * Platform Settings › Drives: the pure part (the API's words for a refusal). No React: the
+ * middleware reads the path too.
  */
+import { msg, type Text } from '@/i18n/message';
 
 /** Platform Settings › Drives. */
 export const PLATFORM_DRIVES_PATH = '/settings/drives';
@@ -26,23 +27,16 @@ export interface PlatformDrive {
   status: DriveStatus;
 }
 
-export function driveCount(n: number): string {
-  return `${n} ${n === 1 ? 'drive' : 'drives'}`;
-}
-
 /** "bucket abi, prefix datastore", or "" when the drive names no location. */
 export function driveLocationText(drive: Pick<PlatformDrive, 'location'>): string {
   return drive.location.map((part) => `${part.label} ${part.value}`).join(', ');
 }
 
-export function driveStatusLabel(status: DriveStatus): string {
-  return status === 'reachable' ? 'Reachable' : 'Unreachable';
-}
-
-export function errorText(status: number, body: unknown): string {
+/** The API's `detail` as received, else the refusal in the page's language. */
+export function errorText(status: number, body: unknown): Text {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === 'string' && detail) return detail;
-  if (status === 403) return 'Only a platform admin can list the drives.';
-  if (status === 0) return 'The API did not answer.';
-  return `The API answered ${status}.`;
+  if (status === 403) return msg('settings.platform.drives.forbidden');
+  if (status === 0) return msg('settings.platform.api.noAnswer');
+  return msg('settings.platform.api.answered', { status });
 }

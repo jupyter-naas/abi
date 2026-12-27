@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from collections.abc import AsyncIterator
+from dataclasses import asdict
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -31,9 +33,12 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     get_ontology_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontology__primary_adapter__schemas import (  # noqa: E501
+    AddedTerm,
     CreatedOntology,
+    DeletedTerm,
     EntityCreate,
-    ImportRequest,
+    ImportedOntology,
+    ImportLimits,
     OntologyCreate,
     OntologyFileItem,
     OntologyFileStats,
@@ -44,11 +49,18 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary.ontolog
     OntologyOverviewGraphNode,
     OntologyOverviewStats,
     OntologyTypeCounts,
-    ReferenceClass,
-    ReferenceOntology,
-    ReferenceProperty,
+    OntologyUpdate,
+    OntologyVersion,
+    OntologyVersionComparison,
+    OntologyVersionPage,
     RelationshipCreate,
     SavedToDrive,
+    TermReference,
+    TermUpdate,
+    UpdatedOntology,
+    UpdatedTerm,
+    VersionRestore,
+    VersionTermChange,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_drive import (
     save_to_workspace_drive,
@@ -58,7 +70,9 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontol
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.dictionary_cache import DICTIONARY_CACHE
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    CreatedOntologyData,
     OntologyFileNotFoundError,
+    OntologyImportError,
     OntologyNameInvalidError,
     OntologyNameTakenError,
     OntologyParseError,
@@ -66,18 +80,30 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyQueryError,
     OntologyReadOnlyError,
     OntologyServiceUnavailableError,
+    OntologyTermNotFoundError,
+    OntologyTooLargeError,
+    TermReferenceData,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_access import readable_paths
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_icons import (
     OntologyIconsService,
     valid_resource_iri,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_versions import (
+    OntologyVersionData,
+    TermChange,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
+    ONTOLOGY_IMPORT_EXTENSIONS,
+    ONTOLOGY_IMPORT_MAX_BYTES,
     OntologyService,
     remember_listing,
     remember_listings,
 )
-from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import share_new_ontology
+from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import (
+    share_new_ontology,
+    withdraw_ontology,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
     record_activity,
 )
@@ -171,7 +197,8 @@ async def _catalog_refs_for_workspace(workspace_id: str, user: Any = None) -> li
     """The ontology refs the workspace offers ("<W> access", ``OfferOntologies``) that
     IAM lets the caller use there (``UseOntology``): what every route reads from. A
     workspace whose access policy is no allow-list yet reads its stored list, as before
-    the offer."""
+    the offer. The service lists the platform ontology beside them (#2234,
+    ``list_ontology_files``); a module's file, it is read only (409 on ``/entity``)."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
     container = await AUTHZ.container_of(workspace_id) if user is not None else None
@@ -463,15 +490,20 @@ async def create_ontology(
     await record_activity(
         workspace_id, "created", "ontology", created.iri, created.label, label=created.label
     )
-    return CreatedOntology(
-        iri=created.iri,
-        name=created.name,
-        label=created.label,
-        description=created.description,
-        path=created.iri,
-        workspace_id=created.workspace_id,
-        created=created.created,
-    )
+    return CreatedOntology(**_created_fields(created))
+
+
+def _created_fields(entry: CreatedOntologyData) -> dict[str, Any]:
+    """What ``CreatedOntology`` says of a registry entry."""
+    return {
+        "iri": entry.iri,
+        "name": entry.name,
+        "label": entry.label,
+        "description": entry.description,
+        "path": entry.iri,
+        "workspace_id": entry.workspace_id,
+        "created": entry.created,
+    }
 
 
 @router.get("/overview/stats", dependencies=[guard("GetOntology", id="ontology_path")])
@@ -669,8 +701,13 @@ async def _editable(
 
 
 def _term_errors(exc: Exception) -> HTTPException:
+    """A term refused: taken (409), unknown in the ontology (404), else not one (400).
+    A save refused because the ontology changed since (409) and a version its history does
+    not hold (404) are the app's handlers' (``EXCEPTION_TO_HTTP``)."""
     if isinstance(exc, OntologyNameTakenError):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, OntologyTermNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 
 
@@ -680,18 +717,24 @@ async def create_entity(
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
-) -> OntologyItem:
+) -> AddedTerm:
     """Add a class to an ontology created in this workspace (``ontology``: its IRI),
     saved in its named graph. A module ontology is read-only (409)."""
     target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
     try:
         item = await ontology_service.add_class(
-            target, name=data.name, description=data.description, base_class=data.base_class
+            target,
+            name=data.name,
+            description=data.description,
+            base_class=data.base_class,
+            base_version=data.base_version,
         )
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
-    return _item_to_schema(item)
+    return AddedTerm(
+        **_item_to_schema(item).model_dump(), version=ontology_service.saved_version(target)
+    )
 
 
 @router.post("/relationship", dependencies=[guard("CreateOntologyEntity", literal="-")])
@@ -700,7 +743,7 @@ async def create_relationship(
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
     catalog_refs: list[str] = Depends(ontology_catalog_scope),
-) -> OntologyItem:
+) -> AddedTerm:
     """Add an object property to an ontology created in this workspace, saved in its
     named graph. A module ontology is read-only (409)."""
     target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
@@ -712,66 +755,336 @@ async def create_relationship(
             base_property=data.base_property,
             domain=data.domain,
             range_=data.range,
+            base_version=data.base_version,
         )
     except (OntologyNameInvalidError, OntologyNameTakenError, OntologyQueryError) as exc:
         raise _term_errors(exc) from exc
     await record_activity(workspace_id, "created", "ontology", item.id, data.name)
-    return _item_to_schema(item)
+    return AddedTerm(
+        **_item_to_schema(item).model_dump(), version=ontology_service.saved_version(target)
+    )
 
 
-@router.delete("/{item_id}", dependencies=[guard("DeleteOntologyEntity", id="item_id")])
-async def delete_item(
-    item_id: str,
+def _references(found: list[TermReferenceData]) -> list[TermReference]:
+    return [TermReference(iri=r.iri, label=r.label, type=r.type) for r in found]
+
+
+@router.patch("/terms", dependencies=[guard("UpdateOntologyEntity", literal="-")])
+async def update_term(
+    data: TermUpdate,
     workspace_id: str = Query(..., min_length=1),
     ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> UpdatedTerm:
+    """Change a term of an ontology of this workspace (made or imported in it): its label,
+    definition, parents, and a property's domain and range; what is given changes, nothing
+    else. 404 for a term it does not declare, 409 for a module's or one given to read."""
+    target = await _editable(data.ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        item, changed = await ontology_service.update_term(
+            target,
+            data.iri,
+            label=data.label,
+            definition=data.definition,
+            parents=data.parents,
+            domain=data.domain,
+            range_=data.range,
+            base_version=data.base_version,
+        )
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
+    if changed:
+        await record_activity(workspace_id, "updated", "ontology", item.id, item.name)
+    return UpdatedTerm(
+        **_item_to_schema(item).model_dump(),
+        changed=changed,
+        version=ontology_service.saved_version(target),
+    )
+
+
+@router.get("/terms/references", dependencies=[guard("GetOntology", id="ontology")])
+async def list_term_references(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    iri: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
 ) -> dict:
-    """Delete an ontology item."""
-    await ontology_service.delete_item(item_id=item_id)
-    await record_activity(workspace_id, "deleted", "ontology", item_id)
-    return {"success": True}
+    """The terms of the ontology that name ``iri``: what deleting it takes from them,
+    said before it is deleted."""
+    target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        found = await ontology_service.term_references(target, iri)
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
+    return {"items": _references(found)}
+
+
+@router.delete("/terms", dependencies=[guard("DeleteOntologyEntity", literal="-")])
+async def delete_term(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    iri: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    base_version: int | None = Query(None, ge=1),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> DeletedTerm:
+    """Delete a term of an ontology of this workspace, with every axiom naming it. 404 for
+    a term it does not declare (nothing changes, no activity)."""
+    target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        found = await ontology_service.delete_term(target, iri, base_version=base_version)
+    except (OntologyTermNotFoundError, OntologyQueryError) as exc:
+        raise _term_errors(exc) from exc
+    await record_activity(workspace_id, "deleted", "ontology", iri)
+    return DeletedTerm(
+        iri=iri, references=_references(found), version=ontology_service.saved_version(target)
+    )
+
+
+@router.patch("/ontologies", dependencies=[guard("UpdateOntology", literal="-")])
+async def update_ontology(
+    payload: OntologyUpdate,
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> UpdatedOntology:
+    """Change the label or the description of an ontology of this workspace (its catalog
+    entry and its header). Its name and IRI stay."""
+    target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        updated, changed = await ontology_service.update_ontology(
+            target,
+            label=payload.label,
+            description=payload.description,
+            base_version=payload.base_version,
+        )
+    except OntologyQueryError as exc:
+        raise _term_errors(exc) from exc
+    if changed:
+        await record_activity(
+            workspace_id, "updated", "ontology", updated.iri, updated.label, label=updated.label
+        )
+    return UpdatedOntology(
+        **_created_fields(updated),
+        changed=changed,
+        version=ontology_service.saved_version(updated),
+    )
+
+
+@router.delete("/ontologies", dependencies=[guard("DeleteOntology", literal="-")])
+async def delete_ontology(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> dict:
+    """Delete an ontology of this workspace: the access given to every workspace first
+    (its own, the ones given it, its organization's), then its catalog entry and its
+    content. Its version history is read by nobody from then on, and purged 30 days
+    later (#2200). A module's, or one given here to read, is read-only (409)."""
+    target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
+    try:
+        await withdraw_ontology(current_user, target.iri)
+    except PermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await ontology_service.delete_ontology(target)
+    await record_activity(
+        workspace_id, "deleted", "ontology", target.iri, target.label, label=target.label
+    )
+    return {"iri": target.iri, "deleted": True}
+
+
+# ── Version history (#2200) ───────────────────────────────────────────────────────────
+
+
+async def _latest(ontology: CreatedOntologyData, ontology_service: OntologyService) -> int | None:
+    """The latest version's number (a listing's ``latest``)."""
+    head = await ontology_service.head_version(ontology)
+    return head.number if head is not None else None
+
+
+async def _versioned(
+    ontology: str, catalog_refs: list[str], ontology_service: OntologyService
+) -> CreatedOntologyData:
+    """The ontology whose history is read: one the caller reads in the workspace (404
+    else) and made or imported in a workspace (a module's follows its package: 404). Its
+    access rules are its versions': who no longer reads it reads none of them."""
+    try:
+        await _require_catalog_path(ontology, catalog_refs, ontology_service)
+    except OntologyPathNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    entry = await ontology_service.created_ontology(ontology)
+    if entry is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{Path(ontology).name} is a module ontology: its versions are its package's.",
+        )
+    return entry
+
+
+def _version(version: OntologyVersionData) -> OntologyVersion:
+    return OntologyVersion(
+        **{**asdict(version), "created_at": version.created_at.replace(tzinfo=UTC)}
+    )
+
+
+def _term_changes(found: list[TermChange]) -> list[VersionTermChange]:
+    return [VersionTermChange(**asdict(term)) for term in found]
+
+
+@router.get("/versions", dependencies=[guard("ListOntologyVersions", id="ontology")])
+async def list_ontology_versions(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    before: int | None = Query(None, ge=1),
+    limit: int = Query(50, ge=1, le=200),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> OntologyVersionPage:
+    """The versions of an ontology of a workspace, newest first, ``limit`` at a time
+    (``before``: the ``next_before`` of the page read). One that predates the history
+    gets its first version now: its content."""
+    entry = await _versioned(ontology, catalog_refs, ontology_service)
+    items, total = await ontology_service.list_versions(entry, before=before, limit=limit)
+    latest = items[0].number if before is None and items else await _latest(entry, ontology_service)
+    last = items[-1].number if items else None
+    return OntologyVersionPage(
+        items=[_version(v) for v in items],
+        total=total,
+        latest=latest,
+        next_before=last if last is not None and last > 1 and len(items) == limit else None,
+    )
+
+
+@router.get("/versions/compare", dependencies=[guard("GetOntologyVersion", id="ontology")])
+async def compare_ontology_versions(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    target: str = Query(..., min_length=1, max_length=64),
+    base: str | None = Query(None, min_length=1, max_length=64),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> OntologyVersionComparison:
+    """The terms added, removed and changed from ``base`` (default: the version before)
+    to ``target``. 404 for a version the ontology's history does not hold."""
+    entry = await _versioned(ontology, catalog_refs, ontology_service)
+    found = await ontology_service.compare_versions(entry, target, base)
+    return OntologyVersionComparison(
+        base=_version(found.base) if found.base is not None else None,
+        target=_version(found.target),
+        added=_term_changes(found.added),
+        removed=_term_changes(found.removed),
+        changed=_term_changes(found.changed),
+        triples_added=found.triples_added,
+        triples_removed=found.triples_removed,
+    )
+
+
+@router.get("/versions/export", dependencies=[guard("GetOntologyVersion", id="ontology")])
+async def export_ontology_version(
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    version: str = Query(..., min_length=1, max_length=64),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> Response:
+    """A version of the ontology as Turtle, ``<Name>-v<number>.ttl``: what it held when it
+    was saved."""
+    entry = await _versioned(ontology, catalog_refs, ontology_service)
+    export = await ontology_service.version_turtle(entry, version)
+    return Response(
+        content=export.content or b"",
+        media_type="text/turtle; charset=utf-8",
+        headers={"Content-Disposition": _attachment(export.filename)},
+    )
+
+
+@router.post("/versions/restore", dependencies=[guard("RestoreOntologyVersion", literal="-")])
+async def restore_ontology_version(
+    payload: VersionRestore,
+    ontology: str = Query(..., min_length=1, max_length=4096),
+    workspace_id: str = Query(..., min_length=1),
+    version: str = Query(..., min_length=1, max_length=64),
+    ontology_service: OntologyService = Depends(get_ontology_service),
+    catalog_refs: list[str] = Depends(ontology_catalog_scope),
+) -> UpdatedOntology:
+    """Give an ontology of this workspace the content of one of its versions again: a new
+    version, the later ones kept (``changed`` false and no version when it holds that
+    already). 409 for a module's, one given here to read, or a ``base_version`` that is
+    no longer the latest; 404 for a version its history does not hold."""
+    target = await _editable(ontology, workspace_id, catalog_refs, ontology_service)
+    restored, changed = await ontology_service.restore_version(
+        target, version, base_version=payload.base_version
+    )
+    if changed:
+        await record_activity(
+            workspace_id, "updated", "ontology", restored.iri, restored.label, label=restored.label
+        )
+    return UpdatedOntology(
+        **_created_fields(restored),
+        changed=changed,
+        version=ontology_service.saved_version(restored),
+    )
+
+
+@router.get("/import/limits", dependencies=[guard("ListOntologies", literal="-")])
+async def ontology_import_limits() -> ImportLimits:
+    """The formats and the size an import accepts, shown before a file is chosen."""
+    return ImportLimits(
+        formats=list(ONTOLOGY_IMPORT_EXTENSIONS), max_bytes=ONTOLOGY_IMPORT_MAX_BYTES
+    )
 
 
 @router.post("/import", dependencies=[guard("ImportOntology", literal="-")])
-async def import_reference_ontology(
-    request: ImportRequest,
+async def import_ontology_file(
+    file: UploadFile = File(..., description="Ontology file (.ttl, .owl, .rdf, .nt, .n3, .jsonld)"),
     workspace_id: str = Query(..., min_length=1),
+    current_user: User = Depends(get_current_user_required),
     ontology_service: OntologyService = Depends(get_ontology_service),
-) -> dict:
-    """Import a reference ontology from content (TTL, OWL, RDF)."""
+) -> ImportedOntology:
+    """Import an ontology file into the workspace: every triple of it saved at the IRI of
+    the ``owl:Ontology`` it declares, listed in the catalog, given to the workspace. 400
+    for a file that is not accepted or does not parse, 413 past the size limit, 409 for an
+    IRI taken; nothing is saved then."""
+    content = await file.read(ONTOLOGY_IMPORT_MAX_BYTES + 1)
     try:
-        ontology = await ontology_service.import_ontology(
-            content=request.content,
-            filename=request.filename,
+        imported = await ontology_service.import_ontology(
+            namespace=live_settings().ontology_namespace(),
+            workspace_id=workspace_id,
+            user_id=str(current_user.id),
+            content=content,
+            filename=file.filename or "",
         )
-    except OntologyParseError as exc:
-        raise HTTPException(status_code=500, detail="Failed to parse ontology file") from exc
-    await record_activity(workspace_id, "created", "ontology", ontology.file_path, ontology.name)
-    return ReferenceOntology(
-        id=ontology.id,
-        name=ontology.name,
-        file_path=ontology.file_path,
-        format=ontology.format,
-        classes=[
-            ReferenceClass(
-                iri=c.iri,
-                label=c.label,
-                definition=c.definition,
-                examples=c.examples,
-                sub_class_of=c.sub_class_of,
-            )
-            for c in ontology.classes
-        ],
-        properties=[
-            ReferenceProperty(
-                iri=p.iri,
-                label=p.label,
-                definition=p.definition,
-                inverse_of=p.inverse_of,
-            )
-            for p in ontology.properties
-        ],
-        imported_at=ontology.imported_at,
-    ).model_dump()
+    except OntologyTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (OntologyImportError, OntologyParseError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OntologyNameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OntologyServiceUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    entry = imported.entry
+    try:
+        await share_new_ontology(current_user, workspace_id, entry.iri, [])
+    except Exception as exc:
+        # Nothing half made: the ontology goes when its workspace cannot be given it.
+        await ontology_service.discard_ontology(entry.iri)
+        if isinstance(exc, PermissionDeniedError):
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise
+    await record_activity(
+        workspace_id, "created", "ontology", entry.iri, entry.label, label=entry.label
+    )
+    return ImportedOntology(
+        **_created_fields(entry),
+        source_file=entry.source_file or "",
+        triples=imported.triples,
+        classes=imported.classes,
+        properties=imported.properties,
+    )
 
 
 @router.get("/export", dependencies=[guard("ExportOntology", id="ontology_path")])

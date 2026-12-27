@@ -6,9 +6,10 @@
  * state and answers the rows to show; `SettingsTableHead` draws the header cells; the page keeps
  * its own rows and cells. Styles: `org-settings-users-*` (`users.css`, imported here).
  */
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronUp, Filter } from 'lucide-react';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { matchesSearch } from '@/app/settings/lib/search';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
@@ -24,6 +25,8 @@ export type SettingsColumn<C extends string> = {
   /** Sorted and filtered; false for a column of actions or one with nothing to compare. */
   sortable?: boolean;
   className?: string;
+  /** Beside the label, after the funnel (a menu on the column). */
+  extra?: ReactNode;
 };
 
 export type SettingsTable<T, C extends string> = {
@@ -45,15 +48,19 @@ export type SettingsTable<T, C extends string> = {
   columns: SettingsColumn<C>[];
 };
 
+// One collator: `localeCompare` with options builds its own at each call, which shows on a long table.
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
 /** Compares two cell texts as people read them: numbers in order, case ignored. */
 export function compareCells(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  return collator.compare(a, b);
 }
 
 export function useSettingsTable<T, C extends string>({
   rows,
   columns,
   cellValues,
+  facetValues = cellValues,
   searchTexts,
   sortValue,
   initialSort,
@@ -66,6 +73,9 @@ export function useSettingsTable<T, C extends string>({
   columns: SettingsColumn<C>[];
   /** The values a column filter sees of a row (each one a facet). */
   cellValues: (row: T, column: C) => string[];
+  /** The values to tick, when they are not the cell's own: a column of long texts filtered by
+   *  their state. The conditions (contains, starts with…) still read `cellValues`. */
+  facetValues?: (row: T, column: C) => string[];
   /** What the search bar reads of a row. */
   searchTexts: (row: T) => readonly string[];
   /** What a column sorts on; its cell values joined by default. */
@@ -84,11 +94,18 @@ export function useSettingsTable<T, C extends string>({
   const [sortKey, setSortKey] = useState<C>(initialSort);
   const [sortDir, setSortDir] = useState<SortDir>(initialSortDir);
 
+  // Typing stays ahead of the filter over every row.
+  const wanted = useDeferredValue(search);
   const shown = useMemo(() => {
+    const active = columns.map((column) => column.id).filter((id) => !isBlank(filters[id]));
     const kept = rows.filter(
       (row) =>
-        matchesSearch(searchTexts(row), search) &&
-        columns.every((column) => rowMatchesColumnFilter(cellValues(row, column.id), filters[column.id]))
+        matchesSearch(searchTexts(row), wanted) &&
+        active.every(
+          (id) =>
+            rowMatchesColumnFilter(facetValues(row, id), { selected: filters[id]?.selected }) &&
+            rowMatchesColumnFilter(cellValues(row, id), { ...filters[id], selected: undefined })
+        )
     );
     const key = (row: T) => (sortValue ? sortValue(row, sortKey) : cellValues(row, sortKey).join(', '));
     const sign = sortDir === 'asc' ? 1 : -1;
@@ -104,13 +121,13 @@ export function useSettingsTable<T, C extends string>({
       .map(({ row }) => row);
     // The callers' functions are pure readers of a row: the rows, the columns and the state decide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, columns, search, filters, sortKey, sortDir]);
+  }, [rows, columns, wanted, filters, sortKey, sortDir]);
 
-  const paged = usePagedRows(shown, JSON.stringify([search, filters, sortKey, sortDir]), initialPageSize);
+  const paged = usePagedRows(shown, JSON.stringify([wanted, filters, sortKey, sortDir]), initialPageSize);
   const loadFacets = useCallback(
     async (columnId: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
-      return countFacets(rows.flatMap((row) => cellValues(row, columnId as C))).filter((bucket) =>
+      return countFacets(rows.flatMap((row) => facetValues(row, columnId as C))).filter((bucket) =>
         bucket.value.toLowerCase().includes(needle)
       );
     },
@@ -163,7 +180,8 @@ export function SettingsTableHead<T, C extends string>({
   leading?: ReactNode;
   trailing?: ReactNode;
 }) {
-  const [open, setOpen] = useState<{ id: C; left: number; top: number } | null>(null);
+  const tc = useTranslations('common');
+  const [open, setOpen] = useState<({ id: C } & FilterAnchor) | null>(null);
   return (
     <thead>
       <tr>
@@ -186,7 +204,7 @@ export function SettingsTableHead<T, C extends string>({
                   className="org-settings-users-sort"
                   data-sort={column.id}
                   onClick={() => table.toggleSort(column.id)}
-                  title="Sort"
+                  title={tc('sort')}
                 >
                   <span>{column.label}</span>
                   {sorted && table.sortDir === 'asc' && <ChevronUp size={12} />}
@@ -196,18 +214,18 @@ export function SettingsTableHead<T, C extends string>({
                   type="button"
                   className={`org-settings-users-filter${active ? ' is-active' : ''}`}
                   data-filter-trigger={column.id}
-                  title="Filter"
+                  title={tc('filter')}
                   onClick={(event) => {
                     if (open?.id === column.id) {
                       setOpen(null);
                       return;
                     }
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setOpen({ id: column.id, left: rect.left, top: rect.bottom + 4 });
+                    setOpen({ id: column.id, ...filterAnchor(event.currentTarget) });
                   }}
                 >
                   <Filter size={11} />
                 </button>
+                {column.extra}
               </div>
               {open?.id === column.id && (
                 <ColumnFilterPopover
@@ -215,7 +233,7 @@ export function SettingsTableHead<T, C extends string>({
                   label={column.label}
                   datatype="string"
                   facetable
-                  anchor={{ left: open.left, top: open.top }}
+                  anchor={open}
                   state={table.filters[column.id]}
                   onChange={(next) => table.setFilter(column.id, next)}
                   onClear={() => table.setFilter(column.id, null)}
@@ -234,25 +252,28 @@ export function SettingsTableHead<T, C extends string>({
 
 /** "Clear search and filters", shown while either is on. */
 export function SettingsTableClear<T, C extends string>({ table }: { table: SettingsTable<T, C> }) {
+  const t = useTranslations('access.kit.settingsTable');
+  const tCommon = useTranslations('common');
   if (!table.narrowed) return null;
   return (
     <button
       type="button"
-      className="org-settings-users-filter-clear ml-3"
+      className="org-settings-users-filter-clear ms-3"
       data-action="clear-filters"
       onClick={table.clear}
     >
-      Clear search and filters
+      {tCommon('clearSearchAndFilters')}
     </button>
   );
 }
 
 /** The row under the header when nothing matches. */
-export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun: string }) {
+export function SettingsTableNoMatch({ colSpan, noun }: { colSpan: number; noun?: string }) {
+  const t = useTranslations('access.kit.settingsTable');
   return (
     <tr>
       <td colSpan={colSpan} className="org-settings-users-no-match">
-        No {noun} match the current search and filters
+        {noun === undefined ? t('noMatchRows') : t('noMatch', { noun })}
       </td>
     </tr>
   );

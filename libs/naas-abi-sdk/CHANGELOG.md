@@ -33,6 +33,31 @@
 
 <!-- version list -->
 
+## v0.16.2 (2026-12-26)
+
+### Bug Fixes
+
+- **sdk**: Read content blocks in the agents' entity check and Markdown pass
+  ([`b241c5d`](https://github.com/jupyter-naas/abi/commit/b241c5d6e2db2fb420835b6647998ddc741e1b60))
+
+### Testing
+
+- **sdk**: Skip the content block tests without the agent extra
+  ([`ab83b33`](https://github.com/jupyter-naas/abi/commit/ab83b3355a353fb00497e4e0fc58c3e6b62ab427))
+
+
+## v0.16.1 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The moved head travels in error_detail; SDK conditional writes
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`fd22a52`](https://github.com/jupyter-naas/abi/commit/fd22a5201a2442e39a0b679e098698a226acef97))
+
+- **sdk**: A module-served chat model keeps the caller's timeout on the caller side
+  ([`d393121`](https://github.com/jupyter-naas/abi/commit/d393121c513dfc4ef7fd0ea3dd64755b8777e5ce))
+
+
 ## v0.16.0 (2026-12-19)
 
 ### Documentation

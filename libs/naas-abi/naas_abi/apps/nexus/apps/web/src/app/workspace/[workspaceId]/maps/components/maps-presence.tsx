@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Crosshair, Loader2 } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText, type Message } from '@/i18n/message';
 import {
   GCP_PRESENCE_PIN,
   MOBILE_GEO_STORAGE_KEY,
@@ -22,8 +24,24 @@ interface StoredMobileGeo {
   lat: number;
   lng: number;
   savedAt: string;
+  /** The phone that saved it: `iphone` or `mobile` (older versions kept an English label). */
   label?: string;
 }
+
+/** A pin whose label is a message of the catalog, translated where the pins are drawn. */
+type LocatedPin = Omit<PresencePin, 'label'> & { label: Message };
+
+function storedFromIPhone(stored: StoredMobileGeo): boolean {
+  return Boolean(stored.label?.toLowerCase().includes('iphone'));
+}
+
+/** How the legend marks each kind of pin. */
+const LEGEND_DOT: Record<PresencePin['kind'], string> = {
+  gcp: 'maps-legend__dot maps-legend__dot--gcp',
+  mobile: 'maps-legend__dot maps-legend__dot--mobile',
+  unavailable: 'maps-legend__dot maps-legend__dot--muted',
+  device: 'maps-legend__dot',
+};
 
 function isIPhoneUa(ua: string): boolean {
   return /iPhone/i.test(ua);
@@ -103,7 +121,13 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
       id: 'mobile-stored',
       lat: stored.lat,
       lng: stored.lng,
-      label: stored.label ?? 'Mobile (approximate)',
+      label: translate(
+        !stored.label
+          ? msg('maps.presence.mobileApprox')
+          : storedFromIPhone(stored)
+            ? msg('maps.presence.thisIPhone')
+            : msg('maps.presence.thisMobile'),
+      ),
       color: '#a855f7',
     });
   }
@@ -113,7 +137,7 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
       id: 'device',
       lat: here.lat,
       lng: here.lng,
-      label: 'This device',
+      label: translate(msg('maps.presence.thisDevice')),
       color: '#22c55e',
     });
   }
@@ -135,10 +159,12 @@ function writeStoredMobileGeo(lat: number, lng: number, label: string) {
 }
 
 export function MapsPresence() {
+  const t = useTranslations('maps.presence');
+  const text = useText();
   const [status, setStatus] = useState<GeoStatus>('idle');
-  const [devicePin, setDevicePin] = useState<PresencePin | null>(null);
-  const [mobilePin, setMobilePin] = useState<PresencePin | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [devicePin, setDevicePin] = useState<LocatedPin | null>(null);
+  const [mobilePin, setMobilePin] = useState<LocatedPin | null>(null);
+  const [error, setError] = useState<Message | null>(null);
 
   const gcpPin: PresencePin = useMemo(
     () => ({
@@ -154,7 +180,7 @@ export function MapsPresence() {
   const locate = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setStatus('unavailable');
-      setError('Geolocation is not available in this browser.');
+      setError(msg('maps.presence.noGeolocation'));
       return;
     }
 
@@ -170,23 +196,22 @@ export function MapsPresence() {
         const onIPhone = isIPhoneUa(ua);
 
         if (onMobile) {
-          const label = onIPhone ? 'This iPhone' : 'This device (mobile)';
-          const pin: PresencePin = {
+          const pin: LocatedPin = {
             id: 'device-mobile',
             lat,
             lng,
-            label,
+            label: onIPhone ? msg('maps.presence.thisIPhone') : msg('maps.presence.thisMobile'),
             kind: 'mobile',
           };
           setDevicePin(pin);
           setMobilePin(null);
-          writeStoredMobileGeo(lat, lng, label);
+          writeStoredMobileGeo(lat, lng, onIPhone ? 'iphone' : 'mobile');
         } else {
           setDevicePin({
             id: 'device-laptop',
             lat,
             lng,
-            label: 'Laptop / This device',
+            label: msg('maps.presence.laptop'),
             kind: 'device',
           });
           const stored = readStoredMobileGeo();
@@ -195,9 +220,7 @@ export function MapsPresence() {
               id: 'iphone-approx',
               lat: stored.lat,
               lng: stored.lng,
-              label: stored.label?.includes('iPhone')
-                ? 'iPhone (approximate)'
-                : 'Mobile (approximate)',
+              label: storedFromIPhone(stored) ? msg('maps.presence.iphoneApprox') : msg('maps.presence.mobileApprox'),
               kind: 'mobile',
             });
           }
@@ -207,9 +230,7 @@ export function MapsPresence() {
       (err) => {
         setStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
         setError(
-          err.code === err.PERMISSION_DENIED
-            ? 'Location permission denied. GCP pin still shown.'
-            : 'Location unavailable. GCP pin still shown.',
+          msg(err.code === err.PERMISSION_DENIED ? 'maps.presence.denied' : 'maps.presence.unavailable'),
         );
         // On desktop without geo, still surface a stored phone pin if any.
         const stored = readStoredMobileGeo();
@@ -218,7 +239,7 @@ export function MapsPresence() {
             id: 'iphone-approx',
             lat: stored.lat,
             lng: stored.lng,
-            label: 'iPhone (approximate)',
+            label: msg('maps.presence.iphoneApprox'),
             kind: 'mobile',
           });
         }
@@ -236,7 +257,7 @@ export function MapsPresence() {
           id: 'iphone-approx',
           lat: stored.lat,
           lng: stored.lng,
-          label: 'iPhone (approximate)',
+          label: msg('maps.presence.iphoneApprox'),
           kind: 'mobile',
         });
       }
@@ -244,30 +265,31 @@ export function MapsPresence() {
     locate();
   }, [locate]);
 
+  const device = useMemo(() => (devicePin ? { ...devicePin, label: text(devicePin.label) } : null), [devicePin, text]);
+  const mobile = useMemo(() => (mobilePin ? { ...mobilePin, label: text(mobilePin.label) } : null), [mobilePin, text]);
+
   const pins = useMemo(() => {
     const list: PresencePin[] = [gcpPin];
-    if (devicePin) list.unshift(devicePin);
-    if (mobilePin && mobilePin.id !== devicePin?.id) list.push(mobilePin);
+    if (device) list.unshift(device);
+    if (mobile && mobile.id !== device?.id) list.push(mobile);
     return list;
-  }, [devicePin, mobilePin, gcpPin]);
+  }, [device, mobile, gcpPin]);
 
-  const legendRows = [
-    devicePin
-      ? { label: devicePin.label, kind: devicePin.kind }
-      : { label: 'This device (awaiting location)', kind: 'unavailable' as const },
-    ...(mobilePin && mobilePin.id !== devicePin?.id
-      ? [{ label: mobilePin.label, kind: mobilePin.kind }]
+  const legendRows: { label: string; kind: PresencePin['kind'] }[] = [
+    device
+      ? { label: device.label, kind: device.kind }
+      : { label: t('awaiting'), kind: 'unavailable' },
+    ...(mobile && mobile.id !== device?.id
+      ? [{ label: mobile.label, kind: mobile.kind }]
       : []),
-    { label: gcpPin.label, kind: 'gcp' as const },
+    { label: gcpPin.label, kind: 'gcp' },
   ];
 
   return (
     <div className="maps-canvas">
       <div className="maps-canvas__toolbar">
-        <span className="maps-canvas__toolbar-title">Here</span>
-        <span className="maps-canvas__toolbar-meta">
-          Presence primer · {pins.length} pin{pins.length === 1 ? '' : 's'}
-        </span>
+        <span className="maps-canvas__toolbar-title">{t('title')}</span>
+        <span className="maps-canvas__toolbar-meta">{t('meta', { count: pins.length })}</span>
         <button
           type="button"
           className="maps-btn"
@@ -279,31 +301,21 @@ export function MapsPresence() {
           ) : (
             <Crosshair size={14} />
           )}
-          Locate me
+          {t('locate')}
         </button>
-        {error && <span className="maps-status maps-status--error">{error}</span>}
+        {error && <span className="maps-status maps-status--error">{text(error)}</span>}
         {status === 'pending' && !error && (
-          <span className="maps-status">Requesting location…</span>
+          <span className="maps-status">{t('requesting')}</span>
         )}
       </div>
 
       <div className="maps-canvas__stage">
         <MapsPresenceMap pins={pins} />
-        <aside className="maps-legend" aria-label="Map legend">
-          <div className="maps-legend__title">Pins</div>
+        <aside className="maps-legend" aria-label={t('legend')}>
+          <div className="maps-legend__title">{t('pins')}</div>
           {legendRows.map((row) => (
             <div key={row.label} className="maps-legend__row">
-              <span
-                className={
-                  row.kind === 'gcp'
-                    ? 'maps-legend__dot maps-legend__dot--gcp'
-                    : row.kind === 'mobile'
-                      ? 'maps-legend__dot maps-legend__dot--mobile'
-                      : row.kind === 'unavailable'
-                        ? 'maps-legend__dot maps-legend__dot--muted'
-                        : 'maps-legend__dot'
-                }
-              />
+              <span className={LEGEND_DOT[row.kind]} />
               <span>{row.label}</span>
             </div>
           ))}

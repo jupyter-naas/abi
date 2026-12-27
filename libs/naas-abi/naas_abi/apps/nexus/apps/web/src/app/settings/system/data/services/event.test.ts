@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { EventPreview, Facets, domainIcon, eventView, humanize } from './event';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -54,13 +55,13 @@ describe('event view', () => {
       node: [...types.columns!.map((c) => c.render(type)), ...events.columns!.map((c) => c.render(event))],
     });
 
-    expect(types.columns!.map((c) => c.label)).toEqual(['Domain', 'Events', 'Last seen']);
-    expect(events.columns!.map((c) => c.label)).toEqual(['When', 'Actor', 'Size']);
+    expect(types.columns!.map((c) => en(c.label))).toEqual(['Domain', 'Events', 'Last seen']);
+    expect(events.columns!.map((c) => en(c.label))).toEqual(['When', 'Actor', 'Size']);
     expect(mounted.host.textContent).toContain('agent');
     expect(mounted.host.textContent).toContain('5,368');
     expect(mounted.host.textContent).toContain('user-2ab');
-    expect(mounted.host.textContent).toContain('812 B');
-    expect(eventView.nounFor!(type, 0).one).toBe('event type');
+    expect(mounted.host.textContent).toContain('812 byte');
+    expect(en(eventView.nounFor!(type, 0).one)).toBe('event type');
   });
 
   it('shows how long ago, then the clock time', async () => {

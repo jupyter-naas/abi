@@ -4,6 +4,7 @@ import { getWorkspaceHomePath } from '@/lib/feature-access';
 import { useEffect, useState } from 'react';
 import { Building2, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOrganizationStore, type Organization } from '@/stores/organization';
@@ -11,6 +12,8 @@ import { openableOrganizations } from '@/hooks/use-organization-settings-access'
 
 export default function OrganizationsPage() {
   const router = useRouter();
+  const t = useTranslations('settings.organization.list');
+  const tc = useTranslations('common');
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const fetchOrganizations = useOrganizationStore((state) => state.fetchOrganizations);
   // Only the organizations whose settings open for the caller (`opensOrganization`).
@@ -53,7 +56,7 @@ export default function OrganizationsPage() {
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
-        <p className="text-muted-foreground">Loading organizations...</p>
+        <p className="text-muted-foreground">{t('loading')}</p>
       </div>
     );
   }
@@ -61,7 +64,7 @@ export default function OrganizationsPage() {
   if (singleOrgId) {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
-        <p className="text-muted-foreground">Redirecting...</p>
+        <p className="text-muted-foreground">{t('redirecting')}</p>
       </div>
     );
   }
@@ -72,15 +75,15 @@ export default function OrganizationsPage() {
       <header className="flex h-14 items-center border-b bg-card/50 px-4">
         <button
           onClick={handleCancel}
-          className="mr-3 flex items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          title="Back to workspace"
+          className="me-3 flex items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title={tc('backToWorkspace')}
         >
           <ArrowLeft size={20} />
         </button>
         <div>
-          <h1 className="text-base font-semibold">Organizations</h1>
+          <h1 className="text-base font-semibold">{t('title')}</h1>
           <p className="text-xs text-muted-foreground">
-            Select an organization to manage
+            {t('subtitle')}
           </p>
         </div>
       </header>
@@ -90,9 +93,9 @@ export default function OrganizationsPage() {
         {organizations.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16">
             <Building2 size={48} className="mb-3 text-muted-foreground opacity-50" />
-            <h2 className="mb-1 text-base font-semibold">No organizations found</h2>
+            <h2 className="mb-1 text-base font-semibold">{t('emptyTitle')}</h2>
             <p className="text-sm text-muted-foreground">
-              You have no organization to manage.
+              {t('emptyBody')}
             </p>
           </div>
         ) : (
@@ -106,7 +109,7 @@ export default function OrganizationsPage() {
                   key={org.id}
                   onClick={() => router.push(`/organizations/${org.id}/settings`)}
                   className={cn(
-                    'group flex items-center gap-3 rounded-lg border bg-card p-4 text-left transition-all',
+                    'group flex items-center gap-3 rounded-lg border bg-card p-4 text-start transition-all',
                     'hover:border-primary/50 hover:bg-muted/50'
                   )}
                 >
@@ -125,14 +128,14 @@ export default function OrganizationsPage() {
 
                   {/* Info */}
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-medium">{org.name}</h3>
-                    <p className="truncate text-xs text-muted-foreground">/{org.slug}</p>
+                    <h3 dir="auto" className="truncate text-sm font-medium own-direction">{org.name}</h3>
+                    <p dir="ltr" className="truncate text-xs text-muted-foreground own-direction">/{org.slug}</p>
                   </div>
 
                   {/* Arrow */}
                   <ArrowRight
                     size={16}
-                    className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                    className="shrink-0 text-muted-foreground transition-transform ltr:group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 group-hover:text-primary"
                   />
                 </button>
               );})}

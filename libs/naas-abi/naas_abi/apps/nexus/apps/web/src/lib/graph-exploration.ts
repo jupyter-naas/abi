@@ -1,4 +1,5 @@
-import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, bfoBucketName, type BfoBucketDef } from './bfo-buckets';
+import { msg, type Message } from '@/i18n/message';
+import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
 import type { ExplorerClass } from './graph-explorer';
 
 /**
@@ -10,41 +11,21 @@ import type { ExplorerClass } from './graph-explorer';
  */
 
 export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
-/** Each mode with what it is for (its tab's hover); `planned`: when a mode still to come is due. */
-export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: string; description: string; planned?: string }> = [
-  {
-    id: 'explore',
-    label: 'Explore',
-    description:
-      'Build a subgraph of real instances step by step, from a class, an instance or a page of the graph: open an instance to add its neighbours, keep or hide categories and relation types in the filters.',
-  },
-  {
-    id: 'clusters',
-    label: 'Clusters',
-    description:
-      'See the structure of the graph without its instances: its classes grouped by BFO category (or one cluster per class), sized by their instances and linked by the relations counted between them.',
-  },
-  {
-    id: 'paths',
-    label: 'Paths',
-    planned: 'Jan 2027',
-    description: 'Find how two instances are connected: the chains of relations that lead from one to the other.',
-  },
-  {
-    id: 'timeline',
-    label: 'Timeline',
-    planned: 'Jan 2027',
-    description: 'Place the instances of the graph in time, from the dates they carry.',
-  },
+/**
+ * Each mode with what it is for (its tab's hover), as catalog messages (`graph.exploration.modes`);
+ * `planned`: when a mode still to come is due.
+ */
+export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: Message; description: Message; planned?: string }> = [
+  { id: 'explore', label: msg('graph.exploration.modes.explore.label'), description: msg('graph.exploration.modes.explore.description') },
+  { id: 'clusters', label: msg('graph.exploration.modes.clusters.label'), description: msg('graph.exploration.modes.clusters.description') },
+  { id: 'paths', label: msg('graph.exploration.modes.paths.label'), description: msg('graph.exploration.modes.paths.description'), planned: 'Jan 2027' },
+  { id: 'timeline', label: msg('graph.exploration.modes.timeline.label'), description: msg('graph.exploration.modes.timeline.description'), planned: 'Jan 2027' },
 ];
 /** The modes a graph offers today: the planned ones (Paths, Timeline) stay hidden until they land. */
 export const SHOWN_EXPLORATION_MODES = EXPLORATION_MODES.filter((mode) => !mode.planned);
 export type ExploreLayout = 'zones' | 'force' | 'radial';
-export const EXPLORE_LAYOUTS: Array<{ id: ExploreLayout; label: string; title: string }> = [
-  { id: 'force', label: 'Force', title: 'Positions follow the links: linked instances pull together' },
-  { id: 'radial', label: 'Radial', title: 'Rings of hops around the focused instance' },
-  { id: 'zones', label: 'BFO zones', title: 'Each instance in the zone of its BFO category' },
-];
+/** The layouts of Explore; their names and hovers are the catalog's (`graph.exploration.layouts`). */
+export const EXPLORE_LAYOUTS: ExploreLayout[] = ['force', 'radial', 'zones'];
 
 /** Budgets (#2025): what one step loads, what the canvas holds. */
 export const EXPLORE_BUDGET = {
@@ -99,7 +80,7 @@ export interface ExplorationState {
   /** The seed the canvas was started from: kept so Reset starts again from it. */
   seed: string;
   /** What the last step could not load (budget reached, page cut). */
-  notice: string | null;
+  notice: Message | null;
 }
 
 export function emptyExploration(graphUri: string): ExplorationState {
@@ -198,7 +179,7 @@ export function addToExploration(
     nodes,
     edges,
     hidden,
-    notice: left ? `${left.toLocaleString()} more instances were left out: the canvas holds ${budget.toLocaleString()}. Hide or reset to explore further.` : null,
+    notice: left ? msg('graph.exploration.notice', { left, budget }) : null,
   };
 }
 
@@ -349,7 +330,7 @@ export function explorationFacets(state: ExplorationState, bucketOf: (classUri: 
   const classes = new Map<string, { uri: string; label: string; color: string; bucket: string; count: number }>();
   for (const node of Object.values(state.nodes)) {
     const bucket = bucketOf(node.classUri);
-    const entry = classes.get(node.classUri) ?? { uri: node.classUri, label: node.classLabel || localName(node.classUri) || 'No class', color: bucket.color, bucket: bucket.type, count: 0 };
+    const entry = classes.get(node.classUri) ?? { uri: node.classUri, label: node.classLabel || localName(node.classUri), color: bucket.color, bucket: bucket.type, count: 0 };
     entry.count += 1;
     classes.set(node.classUri, entry);
   }
@@ -863,6 +844,8 @@ export function clusterGraph(
   bucketOf: (classUri: string) => BfoBucketDef,
   labels: Map<string, string>,
   grouping: ClusterGrouping,
+  /** A category's name as the page shows it: `bfoBucketName(bucket, text)`. */
+  bucketName: (bucket: BfoBucketDef) => string,
   within: string | null = null,
 ): { clusters: Cluster[]; links: ClusterLink[] } {
   const clusterOf = new Map<string, string>();
@@ -878,7 +861,7 @@ export function clusterGraph(
       clusters.get(id) ??
       {
         id,
-        label: grouping === 'bucket' ? bfoBucketName(bucket) : label,
+        label: grouping === 'bucket' ? bucketName(bucket) : label,
         count: 0,
         color: bucket.color,
         border: bucket.border,

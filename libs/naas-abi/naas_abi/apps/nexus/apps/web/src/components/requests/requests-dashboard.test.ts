@@ -130,12 +130,15 @@ describe('Requests page', () => {
     await open(api);
 
     expect(document.querySelector('h2')?.textContent).toBe('Requests');
+    // The title first, the tabs under it (#2322).
+    const [title, views] = ['h2', '[role="tablist"]'].map((selector) => document.querySelector(selector) as HTMLElement);
+    expect(title.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(text()).toContain('3 requests');
     expect(tabs('Requests views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Requests', 'Actors']);
     const frame = vi.mocked(api.summary).mock.calls[0][0];
     expect(Date.parse(frame.until) - Date.parse(frame.since)).toBe(24 * 3_600_000);
     // Error rate, p95, then the timeline by status class and the two lists.
-    expect(text()).toContain('33 %');
+    expect(text()).toContain('33%');
     expect(text()).toContain('1.4 s');
     expect(document.querySelector('[aria-label="Timeline by status"]')).not.toBeNull();
     expect(document.querySelector('[data-last-requests]')?.textContent).toContain('/api/things/3');
@@ -285,7 +288,7 @@ describe('Requests page', () => {
     await live.send({ type: 'events', events: [fresh], dropped: 0 });
 
     expect(kpis()).toContain('Requests4');
-    expect(kpis()).toContain('50 %');
+    expect(kpis()).toContain('50%');
     expect(document.querySelector('[data-last-requests]')?.textContent).toContain('/api/fresh');
     expect(api.summary).toHaveBeenCalledTimes(1);
   });

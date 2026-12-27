@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import type { MapsPinMarker } from './leaflet-map';
 import { resolveMapsPinImageUrl } from './maps-pin-image-url';
 import { featureToPinPartial, isMapsFeatureCollection } from './maps-pin-geojson';
@@ -97,7 +98,7 @@ export function normalizeFeedLoad(loaded: unknown): MapsFeedResult {
     return {pins, empty: pins.length === 0};
   }
   if (!loaded || typeof loaded !== 'object') {
-    throw new TypeError('Map feed did not return locations');
+    throw new UserError(msg('maps.errors.noLocations'));
   }
   const feed = loaded as MapsFeedPayload & {features?: unknown; type?: string; coveragePins?: unknown};
   const geoJson = isMapsFeatureCollection(loaded) ? (loaded as { features: unknown }) : null;
@@ -115,7 +116,7 @@ export function normalizeFeedLoad(loaded: unknown): MapsFeedResult {
   const looksLikeFeed = geoJson != null || 'pins' in feed || 'features' in feed || 'coverage' in feed
     || 'coveragePins' in feed || 'empty' in feed || 'needsKey' in feed;
   if (pinRecords === undefined && coverageRecords === undefined && !looksLikeFeed) {
-    throw new TypeError('Map feed did not return locations');
+    throw new UserError(msg('maps.errors.noLocations'));
   }
   const pins = parseFeedPins(pinRecords);
   const allowedIds = new Set(pins.map((pin) => pin.id));

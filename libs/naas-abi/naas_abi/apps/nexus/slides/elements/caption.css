@@ -1,0 +1,5 @@
+/* A date, a source: small and quiet. */
+.el-caption {
+  font-size: var(--slide-size-caption); line-height: var(--slide-line-body);
+  color: var(--slide-ink-muted);
+}

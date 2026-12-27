@@ -3,8 +3,8 @@
 /**
  * Settings › Activity › Requests (#1873): who called the API, read from the activity log's
  * HTTP requests (what the Activity log page browsed actor by actor). One page in the pattern of
- * Activity: the tabs Overview · Requests · Actors in `?view=`, the page header with the number of
- * requests of the frame, then the tab. The frame (`window`, `offset`), the actor and search and
+ * Activity: the page header with the number of requests of the frame, the tabs Overview ·
+ * Requests · Actors in `?view=`, then the tab. The frame (`window`, `offset`), the actor and search and
  * the open request (`request`) are in the URL too, so any state of the page is a link.
  *
  * `scope` and `api` are props from the start (#1877): the platform's whole log today.
@@ -17,6 +17,7 @@ import '@/components/activity/activity.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowLeftRight, BarChart3, List, Lock, RefreshCw, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -39,7 +40,6 @@ import { RequestsActorsDatabase } from './requests-actors-database';
 import {
   REQUESTS_TABS,
   requestActor,
-  requestsBadge,
   requestsLocation,
   requestsQuery,
   type RequestsLocation,
@@ -55,9 +55,6 @@ const TAB_ICONS: Record<RequestsView, React.ReactNode> = {
   actors: <Users size={14} aria-hidden="true" />,
 };
 
-const TABS: TabItem<RequestsView>[] = REQUESTS_TABS.map((tab) => ({ id: tab.id, label: tab.label, icon: TAB_ICONS[tab.id] }));
-
-export const REQUESTS_TITLE = 'Requests';
 /** How many of an actor's requests a link to one of them is looked for in. */
 const FIND_SCAN = 500;
 
@@ -80,6 +77,13 @@ export function RequestsDashboard(props: RequestsDashboardProps) {
 }
 
 function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: injectedTraces, nonce: outerNonce = 0 }: RequestsDashboardProps) {
+  const t = useTranslations('requests');
+  const tActivity = useTranslations('activity');
+  const tc = useTranslations('common');
+  const tabs = useMemo<TabItem<RequestsView>[]>(
+    () => REQUESTS_TABS.map((tab) => ({ id: tab.id, label: t(`tabs.${tab.id}.label`), icon: TAB_ICONS[tab.id] })),
+    [t],
+  );
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -202,22 +206,20 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
     if (location.view === 'overview') setLiveState(overviewLive);
   }, [location.view, overviewLive]);
 
-  const meta = REQUESTS_TABS.find((tab) => tab.id === location.view);
   const denied = failure && (failure.status === 401 || failure.status === 403);
 
   return (
     <div className="activity-root" data-requests-view={location.view} data-scope={scope}>
       <section className="activity-main">
-        <Tabs items={TABS} value={location.view} onChange={(view) => go({ view, request: null })} label="Requests views" />
         <PageHeader
           leading={
             <span className="activity-head-icon" aria-hidden="true">
               <ArrowLeftRight size={18} />
             </span>
           }
-          title={REQUESTS_TITLE}
-          badge={summary ? requestsBadge(summary.total) : undefined}
-          description={meta?.description}
+          title={t('title')}
+          badge={summary ? t('badge', { count: summary.total }) : undefined}
+          description={t(`tabs.${location.view}.description`)}
           actions={
             <div className="activity-head-actions" data-page-actions="">
               {/* Refresh reads the frame and the requests again (live adds to the Overview's
@@ -225,8 +227,8 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
               <Button
                 variant="secondary"
                 size="icon"
-                aria-label="Refresh"
-                title="Refresh: read the frame and the requests again"
+                aria-label={tc('refresh')}
+                title={t('refreshTitle')}
                 onClick={refresh}
               >
                 <RefreshCw size={14} aria-hidden="true" />
@@ -238,18 +240,19 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
                   onPaused={setPaused}
                   onRetry={refresh}
                   noun="requests"
-                  off={offset !== 0 ? 'Live follows the present: go back to now' : undefined}
+                  off={offset !== 0 ? tActivity('header.liveOff') : undefined}
                 />
               )}
             </div>
           }
         />
+        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, request: null })} label={t('tabs.label')} />
         {denied ? (
           <EmptyState
             framed
             icon={<Lock size={22} strokeWidth={1.5} />}
-            title="The request log is not yours to read"
-            description="Reading who called the platform's API takes a platform administrator."
+            title={t('denied.title')}
+            description={t('denied.description')}
           />
         ) : location.view === 'overview' ? (
           <RequestsOverview
@@ -282,9 +285,9 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
             onLiveState={setLiveState}
           />
         ) : failure ? (
-          <Notice tone="error">The request log cannot be read: {failure.reason}</Notice>
+          <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice>
         ) : summary === null ? (
-          <Loading label="Reading the frame…" />
+          <Loading label={tActivity('overview.reading')} />
         ) : (
           <RequestsActorsDatabase scope={scope} actors={summary.top_actors} timeZone={timeZone} onOpen={openActor} />
         )}

@@ -64,6 +64,103 @@
 
 <!-- version list -->
 
+## v7.11.0 (2026-12-27)
+
+### Features
+
+- **iam**: The platform's own graphs are sealed for their writes
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`934c10f`](https://github.com/jupyter-naas/abi/commit/934c10f48c58eab335fdf8289183aac13cac0600))
+
+### Performance Improvements
+
+- **core**: Do not parse a read of a caller who reads every graph
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`e4cc1db`](https://github.com/jupyter-naas/abi/commit/e4cc1db74580e87f7f3e4259f8e4d0280b0ae1d4))
+
+
+## v7.10.2 (2026-12-27)
+
+### Bug Fixes
+
+- **agent**: Read the coordinator's routing from response.tool_calls
+  ([`d4d3d0e`](https://github.com/jupyter-naas/abi/commit/d4d3d0e3e4ebcfbc44a99680741bf963bd68c104))
+
+
+## v7.10.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+### Testing
+
+- **core**: Type the content blocks of the Markdown pass test
+  ([`ce9bc57`](https://github.com/jupyter-naas/abi/commit/ce9bc571535558e714a65c7262c72f6eeed6ae99))
+
+
+## v7.10.0 (2026-12-23)
+
+
+## v7.9.0 (2026-12-23)
+
+### Features
+
+- **ontology**: One platform ontology of ABI, generated from code, read in every workspace
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`1f68d33`](https://github.com/jupyter-naas/abi/commit/1f68d3327d8a1cfaefd9a655563319b78973ad81))
+
+### Refactoring
+
+- **ontology**: One choke point for the platform ontology, one shared graph
+  ([#2234](https://github.com/jupyter-naas/abi/pull/2234),
+  [`e1647ca`](https://github.com/jupyter-naas/abi/commit/e1647ca3c035691ac8991e2a415361b10f9fce16))
+
+
+## v7.8.0 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The Oxigraph adapter writes exactly what it is given, in its graph
+  ([`c41532c`](https://github.com/jupyter-naas/abi/commit/c41532c811e719b43231428520ba1cee9382f530))
+
+- **iam**: A clock step back no longer makes a new signing key that verifiers refuse
+  ([`f6d7148`](https://github.com/jupyter-naas/abi/commit/f6d7148d6576cee8532bd1cef8824333684cf668))
+
+- **iam**: A module that leaves the engine frees its module id
+  ([`51d4973`](https://github.com/jupyter-naas/abi/commit/51d49737d59146850092225c93fba9673b710521))
+
+- **iam**: Reserve the nexus bus topic root
+  ([`68a5f55`](https://github.com/jupyter-naas/abi/commit/68a5f5592f50ebb12dc5bbfd3ca67577142fa13a))
+
+### Documentation
+
+- **iam**: Record why the serving engine retires jobs accounts
+  ([`09bbfae`](https://github.com/jupyter-naas/abi/commit/09bbfae67d822c502d057062fc0ca90f30f96aef))
+
+### Features
+
+- **core**: The abi dev SPARQL server bulk loads into a named graph
+  ([`70439a6`](https://github.com/jupyter-naas/abi/commit/70439a60b45c967d995f4d7120a7f2ff327828af))
+
+
+## v7.7.0 (2026-12-22)
+
+### Bug Fixes
+
+- **marketplace**: Reuse main's DeepSeek and Qwen embedding canonical ids for Scaleway
+  ([`ab118a3`](https://github.com/jupyter-naas/abi/commit/ab118a3af0cc8f4a4e39703927968d2d1f7d1b5f))
+
+
+## v7.6.0 (2026-12-22)
+
+### Features
+
+- **openrouter**: Refresh models from the OpenRouter catalog, add qwen
+  ([`5adec76`](https://github.com/jupyter-naas/abi/commit/5adec765f502b5e9e8a176e75f03f2f92b9dab2f))
+
+
 ## v7.5.1 (2026-12-21)
 
 ### Bug Fixes

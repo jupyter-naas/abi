@@ -87,11 +87,6 @@ _ENTRIES: list[PlatformTableEntry] = [
         ),
         ("workspaces", "Workspaces", "Workspaces with their organization and owner."),
         (
-            "workspace_home_widgets",
-            "Workspace Home widgets",
-            "Each workspace's Home layout: its widgets in order, shared by its members.",
-        ),
-        (
             "workspace_members",
             "Workspace members",
             "Workspace members (roles are IAM's attachments, not rows here).",
@@ -192,6 +187,14 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Inference servers registered in each workspace.",
         ),
     ),
+    *_section(
+        "Home",
+        (
+            "workspace_home_widgets",
+            "Home widgets",
+            "The widgets of each workspace's Home, in order, shared by its members.",
+        ),
+    ),
     *_section("Apps", ("app_configs", "Apps", "Apps installed in each workspace.")),
     *_section(
         "Files",
@@ -273,6 +276,18 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Ontology icons",
             "Icons chosen for ontology classes and resources.",
         ),
+        (
+            "ontology_histories",
+            "Ontology histories",
+            "The version history of each ontology made or imported in a workspace; a "
+            "deleted ontology's is kept 30 days.",
+        ),
+        (
+            "ontology_versions",
+            "Ontology versions",
+            "Each saved change to a workspace's ontology: who, when, and the triples it "
+            "removed and added (or the whole content at a checkpoint).",
+        ),
     ),
     *_section(
         "Analytics",
@@ -335,6 +350,17 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Platform settings",
             "Settings a platform admin changed over the configuration, one JSON document per "
             "key (colors: Platform Settings › General's primary and accent).",
+        ),
+        (
+            "ui_languages",
+            "Added languages",
+            "Languages added to Nexus in Platform Settings › Language, over the ones it "
+            "ships with.",
+        ),
+        (
+            "ui_texts",
+            "Edited texts",
+            "Texts of Nexus changed in Platform Settings › Language, by language and key.",
         ),
     ),
 ]

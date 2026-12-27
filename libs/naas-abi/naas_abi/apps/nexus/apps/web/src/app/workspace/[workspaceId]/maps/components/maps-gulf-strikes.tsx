@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins } from '../lib/maps-feed';
 import { gulfStrikesFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -14,15 +16,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsGulfStrikes() {
+  const t = useTranslations('maps.feeds.gulfStrikes');
   return (
     <MapsFeedCanvas
-      title="Gulf Strikes"
-      loadingLabel="Loading Gulf strike headlines…"
-      readyMeta={(n) =>
-        `${n} strike reports · BBC / Al Jazeera / Reuters (theater filter)`
-      }
-      emptyTitle="No strike headlines right now"
-      emptyBody="RSS feeds returned no Gulf / Iran / Israel strike-matched headlines. Conflict Sites still shows curated infrastructure pins."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="https://www.bbc.com/news/world/middle_east"
       sourceLabel="BBC Middle East"
       fetchPins={fetchPins}

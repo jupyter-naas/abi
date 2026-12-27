@@ -4,9 +4,39 @@
  *
  * Prefer this over the server /export endpoint for the pane: drafts may not be
  * persisted yet, and the store already has the live user/assistant turns.
+ *
+ * Headings are written in the page's language (`chat.transcript`); the messages as they are.
  */
 
+import { msg, translate, type MessageKey, type MessageValues } from '@/i18n/message';
+
 export type TranscriptFormat = 'md' | 'txt';
+
+/** A heading of the transcript: `chat.transcript.<key>` with its values. */
+export type TranscriptLabel = (key: TranscriptLabelKey, values?: MessageValues) => string;
+
+export type TranscriptLabelKey =
+  | 'untitled'
+  | 'user'
+  | 'assistant'
+  | 'assistantNamed'
+  | 'md.conversationId'
+  | 'md.exported'
+  | 'md.workspace'
+  | 'md.messages'
+  | 'txt.conversation'
+  | 'txt.id'
+  | 'txt.exported'
+  | 'txt.workspace'
+  | 'txt.messages'
+  | 'txt.timestamp'
+  | 'txt.user'
+  | 'txt.assistant'
+  | 'txt.assistantNamed';
+
+/** The page's catalog (the chat namespace is on every workspace page). */
+const pageLabel: TranscriptLabel = (key, values) =>
+  translate(msg(`chat.transcript.${key}` as MessageKey, values));
 
 export interface TranscriptMessage {
   role: 'user' | 'assistant' | 'system';
@@ -33,35 +63,39 @@ function visibleMessages(messages: TranscriptMessage[]): TranscriptMessage[] {
   return messages.filter((m) => m.role === 'user' || m.role === 'assistant');
 }
 
-function roleHeading(msg: TranscriptMessage, format: TranscriptFormat): string {
-  if (msg.role === 'user') return format === 'md' ? '## User' : '[USER]';
-  const agent = msg.agent?.trim();
+function roleHeading(message: TranscriptMessage, format: TranscriptFormat, label: TranscriptLabel): string {
+  const agent = message.agent?.trim();
   if (format === 'md') {
-    return agent ? `## Assistant (${agent})` : '## Assistant';
+    if (message.role === 'user') return `## ${label('user')}`;
+    return `## ${agent ? label('assistantNamed', { agent }) : label('assistant')}`;
   }
-  return agent ? `[ASSISTANT (${agent})]` : '[ASSISTANT]';
+  if (message.role === 'user') return label('txt.user');
+  return agent ? label('txt.assistantNamed', { agent }) : label('txt.assistant');
 }
 
 /** Markdown transcript of user/assistant turns. */
-export function formatTranscriptMarkdown(conversation: TranscriptConversation): string {
-  const title = conversation.title?.trim() || 'Untitled conversation';
+export function formatTranscriptMarkdown(
+  conversation: TranscriptConversation,
+  label: TranscriptLabel = pageLabel,
+): string {
+  const title = conversation.title?.trim() || label('untitled');
   const messages = visibleMessages(conversation.messages);
   const exportedAt = new Date().toISOString();
 
   let out = `# ${title}\n\n`;
-  out += `**Conversation ID:** \`${conversation.id}\`  \n`;
-  out += `**Exported:** ${exportedAt}  \n`;
+  out += `${label('md.conversationId', { id: conversation.id })}  \n`;
+  out += `${label('md.exported', { date: exportedAt })}  \n`;
   if (conversation.workspaceId) {
-    out += `**Workspace:** \`${conversation.workspaceId}\`  \n`;
+    out += `${label('md.workspace', { id: conversation.workspaceId })}  \n`;
   }
-  out += `**Messages:** ${messages.length}\n\n`;
+  out += `${label('md.messages', { count: messages.length })}\n\n`;
   out += '---\n\n';
 
-  for (const msg of messages) {
-    out += `${roleHeading(msg, 'md')}\n\n`;
-    const when = iso(msg.timestamp);
+  for (const message of messages) {
+    out += `${roleHeading(message, 'md', label)}\n\n`;
+    const when = iso(message.timestamp);
     if (when) out += `*${when}*\n\n`;
-    out += `${msg.content || ''}\n\n`;
+    out += `${message.content || ''}\n\n`;
     out += '---\n\n';
   }
 
@@ -69,25 +103,28 @@ export function formatTranscriptMarkdown(conversation: TranscriptConversation): 
 }
 
 /** Plain-text transcript of user/assistant turns. */
-export function formatTranscriptText(conversation: TranscriptConversation): string {
-  const title = conversation.title?.trim() || 'Untitled conversation';
+export function formatTranscriptText(
+  conversation: TranscriptConversation,
+  label: TranscriptLabel = pageLabel,
+): string {
+  const title = conversation.title?.trim() || label('untitled');
   const messages = visibleMessages(conversation.messages);
   const exportedAt = new Date().toISOString();
 
-  let out = `Conversation: ${title}\n`;
-  out += `ID: ${conversation.id}\n`;
-  out += `Exported: ${exportedAt}\n`;
+  let out = `${label('txt.conversation', { title })}\n`;
+  out += `${label('txt.id', { id: conversation.id })}\n`;
+  out += `${label('txt.exported', { date: exportedAt })}\n`;
   if (conversation.workspaceId) {
-    out += `Workspace: ${conversation.workspaceId}\n`;
+    out += `${label('txt.workspace', { id: conversation.workspaceId })}\n`;
   }
-  out += `Messages: ${messages.length}\n`;
+  out += `${label('txt.messages', { count: messages.length })}\n`;
   out += `\n${'='.repeat(80)}\n\n`;
 
-  for (const msg of messages) {
-    out += `${roleHeading(msg, 'txt')}\n`;
-    const when = iso(msg.timestamp);
-    if (when) out += `Timestamp: ${when}\n`;
-    out += `${msg.content || ''}\n`;
+  for (const message of messages) {
+    out += `${roleHeading(message, 'txt', label)}\n`;
+    const when = iso(message.timestamp);
+    if (when) out += `${label('txt.timestamp', { date: when })}\n`;
+    out += `${message.content || ''}\n`;
     out += `\n${'-'.repeat(80)}\n\n`;
   }
 
@@ -96,11 +133,12 @@ export function formatTranscriptText(conversation: TranscriptConversation): stri
 
 export function formatTranscript(
   conversation: TranscriptConversation,
-  format: TranscriptFormat
+  format: TranscriptFormat,
+  label: TranscriptLabel = pageLabel,
 ): string {
   return format === 'txt'
-    ? formatTranscriptText(conversation)
-    : formatTranscriptMarkdown(conversation);
+    ? formatTranscriptText(conversation, label)
+    : formatTranscriptMarkdown(conversation, label);
 }
 
 export function transcriptFilename(

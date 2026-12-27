@@ -8,6 +8,22 @@
   min-width: 0;
 }
 
+/* A namespace, like an ontology: Datasets on its own row, then the title block. */
+.datasets-namespace-chrome {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.datasets-namespace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
 .datasets-filtered {
   display: flex;
   flex-wrap: wrap;

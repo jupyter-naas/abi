@@ -66,6 +66,9 @@ from naas_abi.apps.nexus.apps.api.app.services.feature_access.handlers import (
     router as feature_access_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.files.handlers import router as files_router
+from naas_abi.apps.nexus.apps.api.app.services.github_link.handlers import (
+    router as github_link_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.home_widgets.handlers import (
     router as home_widgets_router,
 )
@@ -76,6 +79,7 @@ from naas_abi.apps.nexus.apps.api.app.services.invites.adapters.primary.invites_
     idp_groups_router,
     invitations_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.handlers import router as languages_router
 from naas_abi.apps.nexus.apps.api.app.services.machines.handlers import (
     router as machines_router,
 )
@@ -192,6 +196,8 @@ api_router.include_router(agent_terminal_router, prefix="/agent-sessions", tags=
 api_router.include_router(machines_router, prefix="/machines", tags=["machines"])
 # A person's own logins (Account › Logins): behind the feature agent_session_logins.
 api_router.include_router(agent_logins_router, prefix="/agent-logins", tags=["agent-logins"])
+# The workspace's GitHub link and Publish (#2210), settings of the code section.
+api_router.include_router(github_link_router, prefix="/github-link", tags=["coding-environments"])
 api_router.include_router(slides_router, prefix="/slides", tags=["slides"])
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 api_router.include_router(sheets_router, prefix="/sheets", tags=["sheets"])
@@ -227,6 +233,8 @@ api_router.include_router(websocket.router, prefix="/websocket", tags=["websocke
 api_router.include_router(tenant_router, prefix="/tenant", tags=["tenant"])
 # The signed-in user's inbox, switches and push devices (404 while not offered).
 api_router.include_router(notifications_router, prefix="/notifications", tags=["notifications"])
+# Platform Settings > Language: the web app's languages, and the texts changed over its catalogs.
+api_router.include_router(languages_router, prefix="/languages", tags=["languages"])
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
@@ -237,6 +245,8 @@ api_router.include_router(
 )
 api_router.include_router(analytics.workspace_router, prefix="/workspaces", tags=["analytics"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+# Platform Settings > Analytics: the same figures over every organization.
+api_router.include_router(analytics.platform_router, prefix="/admin", tags=["analytics"])
 # Platform Settings > Users: every account and its lifecycle.
 api_router.include_router(accounts_router, prefix="/admin/users", tags=["admin"])
 api_router.include_router(sysadmin_router, prefix="/admin/system", tags=["sysadmin"])

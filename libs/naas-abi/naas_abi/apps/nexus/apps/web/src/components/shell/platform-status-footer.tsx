@@ -2,6 +2,8 @@
 
 import { type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
 import { ApiStatusIndicator } from '@/components/shell/api-status-indicator';
 import { useCodeStore } from '@/stores/code';
@@ -16,17 +18,17 @@ import { FOOTER_HEIGHT } from '@/lib/shell-columns';
 /** Empty field glyph when a slot does not apply to the current surface. */
 const NA = '\u2014';
 
-/** Default Forgejo repo for Slides decks (matches API `coding_repo_id` default). */
-const SLIDES_DEFAULT_REPO = 'abi/monorepo';
+type FooterT = ReturnType<typeof useTranslations<'shell.statusFooter'>>;
 
-function statusLabel(status: string, phase: string | null): string {
-  if (status === 'ready') return phase || 'ready';
-  if (status === 'degraded') return phase || 'degraded';
-  if (status === 'error') return phase || 'unavailable';
-  if (status === 'ensuring') return 'starting';
-  if (status === 'running') return phase || 'running';
+/** The runtime's own phase when it names one (as received), else the status in words. */
+function statusLabel(status: string, phase: string | null, t: FooterT): string {
+  if (status === 'ready') return phase || t('runtime.ready');
+  if (status === 'degraded') return phase || t('runtime.degraded');
+  if (status === 'error') return phase || t('runtime.unavailable');
+  if (status === 'ensuring') return t('runtime.starting');
+  if (status === 'running') return phase || t('runtime.running');
   if (phase) return phase;
-  return status || 'idle';
+  return status || t('runtime.idle');
 }
 
 function statusDotClass(status: string): string {
@@ -66,6 +68,8 @@ function Slot({
       {leading}
       <span className="shrink-0 text-muted-foreground/70">{label}</span>
       <span
+        // An identifier (a branch, a repository) reads left to right in every language.
+        dir={mono ? 'ltr' : undefined}
         className={cn(
           'truncate',
           mono && 'font-mono',
@@ -86,6 +90,9 @@ function Slot({
  * Right: Refresh + API health
  */
 export function PlatformStatusFooter() {
+  const t = useTranslations('shell.statusFooter');
+  const tc = useTranslations('common');
+  const text = useText();
   const pathname = usePathname() || '';
   const router = useRouter();
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
@@ -108,63 +115,50 @@ export function PlatformStatusFooter() {
   const codeCoderUiUrl = useCodeStore((s) => s.coderUiUrl);
   const unsavedChanges = useFilesStore((s) => s.unsavedChanges);
 
-  const slidesRuntimeStatus = useSlidesStore((s) => s.runtimeStatus);
-  const forgejoBranch = useSlidesStore((s) => s.forgejoBranch);
-  const coderWorkspace = useSlidesStore((s) => s.coderWorkspace);
-  const coderPhase = useSlidesStore((s) => s.coderPhase);
-  const slidesCoderUiUrl = useSlidesStore((s) => s.coderUiUrl);
+  // An open deck's repository and branch, as the API names them (#2209); no Coder runtime.
+  const deckRepo = useSlidesStore((s) => s.deckRepo);
   const selectedSlug = useSlidesStore((s) => s.selectedSlug);
   const deckDirty = useSlidesStore((s) => s.deckDirty);
-  const deckSource = useSlidesStore((s) => s.deckSource);
   const requestDeckRefresh = useSlidesStore((s) => s.requestDeckRefresh);
 
   const isSlides = officeSurfaceFromPath(pathname).onSlides;
   const isCode = pathname.includes('/code');
   const pathRepo = parseCodeRepoFromPath(pathname);
 
-  const slidesBranch =
-    forgejoBranch || (selectedSlug ? `slides/${selectedSlug}` : null);
-  const slidesCoder =
-    coderWorkspace || (selectedSlug ? `slides-${selectedSlug}` : null);
-
   const repo = (() => {
     if (repoOverride) return repoOverride;
-    if (isSlides && (slidesBranch || selectedSlug)) return SLIDES_DEFAULT_REPO;
+    if (isSlides) return deckRepo?.repoId ?? null;
     if (isCode) return pathRepo || selectedRepoId || null;
     return null;
   })();
 
   const branch = (() => {
     if (branchOverride) return branchOverride;
-    if (isSlides) return slidesBranch;
+    if (isSlides) return deckRepo?.branch ?? null;
     if (isCode) return codeBranch;
     return null;
   })();
 
   const coderName = (() => {
     if (coderWorkspaceOverride) return coderWorkspaceOverride;
-    if (isSlides) return slidesCoder;
     if (isCode) return codeCoder;
     return null;
   })();
 
   const coderStatus = (() => {
     if (coderStatusOverride) return coderStatusOverride;
-    if (isSlides) return slidesRuntimeStatus;
     if (isCode && codePhase) return codePhase;
     return null;
   })();
 
   const coderPhaseLabel = (() => {
     if (coderPhaseOverride) return coderPhaseOverride;
-    if (isSlides) return coderPhase;
     if (isCode) return codePhase;
     return null;
   })();
 
   const coderUiUrl = (() => {
     if (coderUiUrlOverride) return coderUiUrlOverride;
-    if (isSlides) return slidesCoderUiUrl;
     if (isCode) return codeCoderUiUrl;
     return null;
   })();
@@ -194,24 +188,18 @@ export function PlatformStatusFooter() {
   };
 
   const codeWorkspaceValue = coderName
-    ? `${coderName} ${statusLabel(coderStatus || 'idle', coderPhaseLabel)}`
+    ? `${coderName} ${statusLabel(coderStatus || 'idle', coderPhaseLabel, t)}`
     : NA;
 
   const dirtyTitle = (() => {
     if (dirtyState === null) return undefined;
     if (dirtyState) {
       if (isSlides) {
-        return 'Local buffer differs from last Save';
+        return t('dirty.slidesBuffer');
       }
-      return 'Open files have unsaved changes';
+      return t('dirty.openFiles');
     }
-    if (isSlides && deckSource === 'forgejo') {
-      return 'Saved locally; preview is a Forgejo snapshot (sidecar not ready)';
-    }
-    if (isSlides && deckSource === 'sidecar') {
-      return 'Saved; preview matches Coder workspace';
-    }
-    return 'No unsaved local changes';
+    return t('dirty.none');
   })();
 
   return (
@@ -224,66 +212,72 @@ export function PlatformStatusFooter() {
       data-platform-status-footer="true"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3">
-        <Slot label="Repo" value={repo || NA} mono title="Forgejo / git repository" />
+        <Slot label={t('repo')} value={repo || NA} mono title={t('repoTitle')} />
         <span className="text-border/80" aria-hidden>
           /
         </span>
         <Slot
-          label="Branch"
+          label={t('branch')}
           value={branch || NA}
           mono
-          title="Git branch for current coding or slides context"
+          title={t('branchTitle')}
           leading={
             branch ? <GitBranch size={11} className="shrink-0 opacity-70" /> : undefined
           }
         />
-        <span className="text-border/80" aria-hidden>
-          /
-        </span>
-        <span
-          className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
-          title={
-            coderUiUrl
-              ? `Open Code workspace in Coder: ${coderUiUrl}`
-              : 'Code workspace (Coder runtime / engineering environment)'
-          }
-        >
-          {coderName ? (
-            <span
-              className={cn(
-                'inline-block h-1.5 w-1.5 shrink-0 rounded-sm',
-                statusDotClass(coderStatus || 'idle'),
-              )}
-              aria-hidden
-            />
-          ) : null}
-          <span className="shrink-0 text-muted-foreground/70">Code workspace</span>
-          {coderName && coderUiUrl ? (
-            <a
-              href={coderUiUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(
-                'inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate',
-                'font-mono font-medium text-foreground/90 underline-offset-2',
-                'hover:text-foreground hover:underline',
-              )}
-              title={`Open in Coder: ${coderUiUrl}`}
-            >
-              <span className="truncate">{codeWorkspaceValue}</span>
-              <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
-            </a>
-          ) : (
-            <span
-              className={cn(
-                'truncate font-mono',
-                coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',
-              )}
-            >
-              {codeWorkspaceValue}
+        {/* A deck has no Coder workspace (#2209): its repository is the one copy. */}
+        {!isSlides ? (
+          <>
+            <span className="text-border/80" aria-hidden>
+              /
             </span>
-          )}
-        </span>
+            <span
+              className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
+              title={
+                coderUiUrl
+                  ? t('codeWorkspaceOpen', { url: coderUiUrl })
+                  : t('codeWorkspaceTitle')
+              }
+            >
+              {coderName ? (
+                <span
+                  className={cn(
+                    'inline-block h-1.5 w-1.5 shrink-0 rounded-sm',
+                    statusDotClass(coderStatus || 'idle'),
+                  )}
+                  aria-hidden
+                />
+              ) : null}
+              <span className="shrink-0 text-muted-foreground/70">{t('codeWorkspace')}</span>
+              {coderName && coderUiUrl ? (
+                <a
+                  href={coderUiUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    'inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate',
+                    'font-mono font-medium text-foreground/90 underline-offset-2',
+                    'hover:text-foreground hover:underline',
+                  )}
+                  title={t('openInCoder', { url: coderUiUrl })}
+                >
+                  <span className="truncate" dir="ltr">{codeWorkspaceValue}</span>
+                  <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
+                </a>
+              ) : (
+                <span
+                  dir="ltr"
+                  className={cn(
+                    'truncate font-mono',
+                    coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',
+                  )}
+                >
+                  {codeWorkspaceValue}
+                </span>
+              )}
+            </span>
+          </>
+        ) : null}
         {dirtyState !== null ? (
           <>
             <span className="text-border/80" aria-hidden>
@@ -300,10 +294,10 @@ export function PlatformStatusFooter() {
               {dirtyState ? (
                 <>
                   <span aria-hidden>●</span>
-                  <span>Unsaved changes</span>
+                  <span>{t('unsavedChanges')}</span>
                 </>
               ) : (
-                <span>Saved</span>
+                <span>{tc('saved')}</span>
               )}
             </span>
           </>
@@ -320,10 +314,10 @@ export function PlatformStatusFooter() {
             'hover:bg-muted hover:text-foreground',
             refreshing && 'opacity-60',
           )}
-          title={refreshTitle}
+          title={text(refreshTitle)}
         >
           <RefreshCw size={11} className={cn(refreshing && 'animate-spin')} />
-          <span className="hidden sm:inline">Refresh</span>
+          <span className="hidden sm:inline">{tc('refresh')}</span>
         </button>
         <ApiStatusIndicator compact />
       </div>

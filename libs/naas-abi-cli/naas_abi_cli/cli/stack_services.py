@@ -55,13 +55,6 @@ SERVICE_CATALOG: dict[str, ServiceDefinition] = {
         description="RDF triple store.",
         urls=("http://127.0.0.1:3030/$/ping",),
     ),
-    "dagster": ServiceDefinition(
-        key="dagster",
-        display_name="Dagster",
-        category="Orchestration",
-        description="Pipeline orchestration UI (legacy, to be removed in the next major).",
-        urls=("http://127.0.0.1:3001",),
-    ),
     "minio": ServiceDefinition(
         key="minio",
         display_name="MinIO",

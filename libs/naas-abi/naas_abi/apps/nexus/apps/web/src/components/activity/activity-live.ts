@@ -6,6 +6,7 @@
  */
 import { getApiUrl } from '@/lib/config';
 import { withAuth } from '@/stores/auth';
+import { msg, UserError } from '@/i18n/message';
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
 import { parseSseFrames } from '@/app/settings/system/system-traffic-model';
 import { facetParams, type EventFacets } from './activity-facets';
@@ -48,7 +49,9 @@ export function livePath(query: LiveQuery): string {
 export async function readFrames<F>(path: string, onFrame: (frame: F) => void, signal: AbortSignal): Promise<void> {
   const res = await fetch(`${getApiUrl()}${path}`, await withAuth({ headers: { Accept: 'text/event-stream' }, signal }));
   if (!res.ok || !res.body) {
-    throw new Error(res.status === 403 ? 'Platform admin role required' : `HTTP ${res.status}`);
+    // A refusal the person reads; any other failure is the HTTP status (technical).
+    if (res.status === 403) throw new UserError(msg('activity.live.adminRequired'));
+    throw new Error(`HTTP ${res.status}`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

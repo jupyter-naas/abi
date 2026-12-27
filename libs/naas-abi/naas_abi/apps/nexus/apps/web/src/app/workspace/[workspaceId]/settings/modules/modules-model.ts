@@ -7,7 +7,6 @@
  */
 import { draftKey, modulesOf, ceilingWhole, type OfferCeiling } from '@/components/access/offer/offer-model';
 import {
-  OFFER_KINDS,
   WHOLE_MODULE,
   type OfferKind,
   type OfferState,
@@ -37,10 +36,20 @@ export const MODULE_USE_ACTION: Record<OfferKind, string> = {
 export const MODULE_EMITS_SERVICES = ['module'];
 
 export type ModuleOffer = 'whole' | 'items' | 'none';
-export const MODULE_OFFER_LABELS: Record<ModuleOffer, string> = {
-  whole: 'Whole module',
-  items: 'Item by item',
-  none: 'Not offered',
+export type ModuleGroupOffer = 'whole' | 'partial' | 'none';
+
+/** The page's words for what the cells read as text (filters, search, export, summaries). */
+export type ModuleText = {
+  /** A kind's name: Agents, Apps, Workflows… */
+  kind: (kind: OfferKind) => string;
+  /** Whole module, Item by item, Not offered. */
+  offer: (offer: ModuleOffer) => string;
+  /** Whole module, In part, Not offered. */
+  group: (offer: ModuleGroupOffer) => string;
+  /** "2 items: Coach, Recruiter". */
+  items: (names: string[]) => string;
+  /** "Agents: whole", "Apps: 2 items". */
+  kindPart: (kind: OfferKind, whole: boolean, count: number) => string;
 };
 
 export type ModuleRow = {
@@ -48,7 +57,6 @@ export type ModuleRow = {
   key: string;
   module: string;
   kind: OfferKind;
-  kindLabel: string;
   offer: ModuleOffer;
   /** The items offered by name (not with the whole module). */
   items: string[];
@@ -57,8 +65,6 @@ export type ModuleRow = {
   /** The ceiling (the organization's offer) lets it be offered whole (#1690). */
   wholeAllowed: boolean;
 };
-
-const KIND_LABELS = Object.fromEntries(OFFER_KINDS.map((k) => [k.kind, k.label])) as Record<OfferKind, string>;
 
 /** One row per module and kind: those IAM lets the caller give here, and those already offered. */
 export function moduleRows(
@@ -75,7 +81,6 @@ export function moduleRows(
         key: `${kind}|${module}`,
         module,
         kind,
-        kindLabel: KIND_LABELS[kind],
         offer: whole ? 'whole' : items.length ? 'items' : 'none',
         items,
         grantable,
@@ -86,41 +91,32 @@ export function moduleRows(
 }
 
 export type ModuleColumnId = 'module' | 'kind' | 'offer';
-export const MODULE_COLUMNS: { id: ModuleColumnId; label: string }[] = [
-  { id: 'module', label: 'Module' },
-  { id: 'kind', label: 'Contents' },
-  { id: 'offer', label: 'Offered' },
-];
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const MODULE_COLUMN_IDS: readonly ModuleColumnId[] = ['module', 'kind', 'offer'];
 
-export function moduleCellValues(row: ModuleRow, column: ModuleColumnId): string[] {
+export function moduleCellValues(row: ModuleRow, column: ModuleColumnId, text: ModuleText): string[] {
   if (column === 'module') return [row.module];
-  if (column === 'kind') return [row.kindLabel];
-  return [MODULE_OFFER_LABELS[row.offer]];
+  if (column === 'kind') return [text.kind(row.kind)];
+  return [text.offer(row.offer)];
 }
 
-export function moduleSearchTexts(row: ModuleRow): string[] {
-  return [row.module, row.kindLabel, MODULE_OFFER_LABELS[row.offer], ...row.items];
+export function moduleSearchTexts(row: ModuleRow, text: ModuleText): string[] {
+  return [row.module, text.kind(row.kind), text.offer(row.offer), ...row.items];
 }
 
 /** "Whole module", "2 items: Coach, Recruiter", "Not offered". */
-export function offerSummary(row: ModuleRow): string {
-  if (row.offer !== 'items') return MODULE_OFFER_LABELS[row.offer];
-  return `${row.items.length} item${row.items.length === 1 ? '' : 's'}: ${row.items.join(', ')}`;
+export function offerSummary(row: ModuleRow, text: ModuleText): string {
+  if (row.offer !== 'items') return text.offer(row.offer);
+  return text.items(row.items);
 }
 
-export const MODULE_EXPORT_HEADERS = ['Module', 'Contents', 'Offered', 'Items'];
-export function moduleExportRow(row: ModuleRow): string[] {
-  return [row.module, row.kindLabel, MODULE_OFFER_LABELS[row.offer], row.items.join('; ')];
+/** The export's columns, headed in the page's words (`columns.<id>`). */
+export const MODULE_EXPORT_COLUMNS = ['module', 'kind', 'offer', 'items'] as const;
+export function moduleExportRow(row: ModuleRow, text: ModuleText): string[] {
+  return [row.module, text.kind(row.kind), text.offer(row.offer), row.items.join('; ')];
 }
 
 // -- one row per module ----------------------------------------------------------------------
-
-export type ModuleGroupOffer = 'whole' | 'partial' | 'none';
-export const MODULE_GROUP_LABELS: Record<ModuleGroupOffer, string> = {
-  whole: 'Whole module',
-  partial: 'In part',
-  none: 'Not offered',
-};
 
 /** A module and its contents: one row of the table, its kinds unfolded under it. */
 export type ModuleGroup = {
@@ -167,11 +163,11 @@ export function moduleGroups(
 }
 
 /** "Whole module", "Agents: whole · Apps: 2 items", "Not offered". */
-export function groupSummary(group: ModuleGroup): string {
-  if (group.offer !== 'partial') return MODULE_GROUP_LABELS[group.offer];
+export function groupSummary(group: ModuleGroup, text: ModuleText): string {
+  if (group.offer !== 'partial') return text.group(group.offer);
   return group.kinds
     .filter((k) => k.offer !== 'none')
-    .map((k) => `${k.kindLabel}: ${k.offer === 'whole' ? 'whole' : `${k.items.length} item${k.items.length === 1 ? '' : 's'}`}`)
+    .map((k) => text.kindPart(k.kind, k.offer === 'whole', k.items.length))
     .join(' · ');
 }
 
@@ -185,12 +181,12 @@ export function moduleDrafts(group: ModuleGroup, on: boolean): Record<string, bo
   return drafts;
 }
 
-export function groupCellValues(group: ModuleGroup, column: ModuleColumnId): string[] {
+export function groupCellValues(group: ModuleGroup, column: ModuleColumnId, text: ModuleText): string[] {
   if (column === 'module') return [group.module];
-  if (column === 'kind') return group.kinds.map((k) => k.kindLabel);
-  return [MODULE_GROUP_LABELS[group.offer]];
+  if (column === 'kind') return group.kinds.map((k) => text.kind(k.kind));
+  return [text.group(group.offer)];
 }
 
-export function groupSearchTexts(group: ModuleGroup): string[] {
-  return [group.module, MODULE_GROUP_LABELS[group.offer], ...group.kinds.flatMap(moduleSearchTexts)];
+export function groupSearchTexts(group: ModuleGroup, text: ModuleText): string[] {
+  return [group.module, text.group(group.offer), ...group.kinds.flatMap((row) => moduleSearchTexts(row, text))];
 }

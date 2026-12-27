@@ -1,19 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { msg, useText, type Message, type Text } from '@/i18n/message';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { mapsPermissionsApi, type MapsAccessMode, type MapsItemKind, type MapsKindMode } from '../lib/permissions-api';
 
-const KINDS: { kind: MapsItemKind; plural: string }[] = [
-  { kind: 'layout', plural: 'feeds' },
-  { kind: 'basemap', plural: 'basemaps' },
-];
+const KINDS: MapsItemKind[] = ['layout', 'basemap'];
 
 /** What a kind's choice says: every deployment item, or how many are named. */
-export function modeSummary(mode: MapsKindMode, plural: string): string {
-  if (mode.every) return `Every ${plural.slice(0, -1)} of the deployment, the ones added later too`;
-  return `${mode.used.length} of ${mode.seeds.length} ${plural} of the deployment, by name: one added later is not given`;
+export function modeSummary(mode: MapsKindMode, kind: MapsItemKind): Message {
+  if (mode.every) return msg(`maps.accessMode.${kind}.summaryEvery`);
+  return msg(`maps.accessMode.${kind}.summaryNamed`, { used: mode.used.length, total: mode.seeds.length });
 }
 
 /**
@@ -24,8 +22,9 @@ export function modeSummary(mode: MapsKindMode, plural: string): string {
  */
 export function MapsAccessModePanel({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const [mode, setMode] = useState<MapsAccessMode | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [saving, setSaving] = useState(false);
+  const text = useText();
 
   const load = useCallback(async () => {
     if (!canEdit || !workspaceId) return;
@@ -33,7 +32,7 @@ export function MapsAccessModePanel({ workspaceId, canEdit }: { workspaceId: str
       setMode(await mapsPermissionsApi.mode(workspaceId));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not read the Maps access');
+      setError(e instanceof Error ? e.message : msg('maps.accessMode.readFailed'));
     }
   }, [workspaceId, canEdit]);
 
@@ -49,7 +48,7 @@ export function MapsAccessModePanel({ workspaceId, canEdit }: { workspaceId: str
       setMode(await mapsPermissionsApi.setMode(workspaceId, kind, every));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save');
+      setError(e instanceof Error ? e.message : msg('maps.accessMode.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -57,19 +56,19 @@ export function MapsAccessModePanel({ workspaceId, canEdit }: { workspaceId: str
 
   return (
     <Card
-      title="Access"
-      description="Whether this workspace is given every feed and basemap of the deployment, the ones it adds later too, or only those it uses now, by name. Naming narrows the workspace; giving every one back is the platform admin's."
+      title={text(msg('maps.accessMode.title'))}
+      description={text(msg('maps.accessMode.description'))}
     >
       {error && (
         <Notice tone="error">
-          <span role="alert">{error}</span>
+          <span role="alert">{text(error)}</span>
         </Notice>
       )}
       {mode && (
         <div className="space-y-3" data-maps-access-mode="">
-          {KINDS.map(({ kind, plural }) => (
+          {KINDS.map((kind) => (
             <fieldset key={kind} className="space-y-1" data-mode-kind={kind}>
-              <legend className="text-sm font-medium text-foreground">{plural[0].toUpperCase() + plural.slice(1)}</legend>
+              <legend className="text-sm font-medium text-foreground">{text(msg(`maps.accessMode.${kind}.legend`))}</legend>
               {[true, false].map((every) => (
                 <label key={String(every)} className="flex items-center gap-2 text-sm">
                   <input
@@ -80,11 +79,11 @@ export function MapsAccessModePanel({ workspaceId, canEdit }: { workspaceId: str
                     data-mode={every ? 'every' : 'named'}
                     onChange={() => void change(kind, every)}
                   />
-                  {every ? `Every ${plural.slice(0, -1)}, the ones added later too` : `Only those used now, by name`}
+                  {text(every ? msg(`maps.accessMode.${kind}.every`) : msg('maps.accessMode.named'))}
                 </label>
               ))}
               <p className="text-xs text-muted-foreground" data-mode-summary={kind}>
-                {modeSummary(mode[kind], plural)}
+                {text(modeSummary(mode[kind], kind))}
               </p>
             </fieldset>
           ))}

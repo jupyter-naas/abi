@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { msg, type Text } from '@/i18n/message';
 
 /**
  * Shell-owned status footer: page-level Refresh handler + optional coding
@@ -9,7 +10,8 @@ import { create } from 'zustand';
  */
 interface PlatformStatusState {
   onRefresh: (() => void) | null;
-  refreshTitle: string;
+  /** The Refresh button's tip: the page's own, else "Refresh" in the page's language. */
+  refreshTitle: Text;
   refreshing: boolean;
   /** Forgejo/git repo id when a page knows a better value than route defaults. */
   repoOverride: string | null;
@@ -19,7 +21,7 @@ interface PlatformStatusState {
   coderStatusOverride: string | null;
   coderUiUrlOverride: string | null;
   dirtyOverride: boolean | null;
-  setRefresh: (opts: { onRefresh: (() => void) | null; title?: string }) => void;
+  setRefresh: (opts: { onRefresh: (() => void) | null; title?: Text }) => void;
   setRefreshing: (refreshing: boolean) => void;
   clearRefresh: () => void;
   setCodingOverrides: (meta: {
@@ -34,9 +36,11 @@ interface PlatformStatusState {
   clearCodingOverrides: () => void;
 }
 
+const DEFAULT_REFRESH_TITLE = msg('common.refresh');
+
 export const usePlatformStatusStore = create<PlatformStatusState>((set) => ({
   onRefresh: null,
-  refreshTitle: 'Refresh',
+  refreshTitle: DEFAULT_REFRESH_TITLE,
   refreshing: false,
   repoOverride: null,
   branchOverride: null,
@@ -48,13 +52,13 @@ export const usePlatformStatusStore = create<PlatformStatusState>((set) => ({
   setRefresh: ({ onRefresh, title }) =>
     set({
       onRefresh,
-      refreshTitle: title ?? 'Refresh',
+      refreshTitle: title ?? DEFAULT_REFRESH_TITLE,
     }),
   setRefreshing: (refreshing) => set({ refreshing }),
   clearRefresh: () =>
     set({
       onRefresh: null,
-      refreshTitle: 'Refresh',
+      refreshTitle: DEFAULT_REFRESH_TITLE,
       refreshing: false,
     }),
   setCodingOverrides: (meta) =>

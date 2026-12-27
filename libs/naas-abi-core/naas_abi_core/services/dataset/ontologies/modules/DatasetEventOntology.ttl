@@ -4,9 +4,17 @@
 @prefix abi: <http://ontology.naas.ai/abi/> .
 @prefix ds: <http://ontology.naas.ai/abi/dataset/> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dc: <http://purl.org/dc/terms/> .
 
 ds:DatasetEventOntology a owl:Ontology ;
-    owl:imports <http://ontology.naas.ai/abi/EventService>, <http://ontology.naas.ai/abi/ActionOntology> .
+  dc:title "Dataset Event Ontology"@en ;
+  dc:description "Events emitted by the DatasetService: catalog pressure, tables created, written and dropped, and failures."@en ;
+  dc:license <https://creativecommons.org/licenses/by/4.0/> ;
+  owl:imports <http://ontology.naas.ai/abi/EventService> ;
+  owl:imports <http://ontology.naas.ai/abi/ActionOntology> ;
+  abi:pythonPackage    "naas_abi_core.services.dataset" ;
+  abi:ontologyResource "ontologies/modules/DatasetEventOntology.ttl" ;
+  abi:pythonResource   "ontologies/modules/DatasetEventOntology.py" .
 
 ds:DatasetCatalogPressure a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;

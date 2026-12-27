@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -24,6 +25,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileContent,
     FileWrite,
     GitToken,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
@@ -72,6 +74,8 @@ class InMemoryAdapter(ISourceControlAdapter):
         self._repo_tokens: dict[str, dict] = {}  # token -> repo_id, permission, end
         self._git_tokens: dict[str, dict[str, str]] = {}  # username -> name -> token
         self._counter = 0
+        # Conditional writes compare and commit under it.
+        self._write_lock = threading.Lock()
 
     def _next_id(self, prefix: str) -> str:
         self._counter += 1
@@ -321,6 +325,27 @@ class InMemoryAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
+    ) -> Commit:
+        with self._write_lock:
+            return self._upsert_files(
+                repo_id=repo_id,
+                files=files,
+                message=message,
+                branch=branch,
+                author_name=author_name,
+                expected_head=expected_head,
+            )
+
+    def _upsert_files(
+        self,
+        *,
+        repo_id: str,
+        files: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None,
+        expected_head: str | None,
     ) -> Commit:
         writes = [item for item in files if item.path]
         if not writes:
@@ -328,6 +353,12 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         if branch and branch not in repo["branches"]:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
+        if expected_head is not None:
+            head = repo["branches"].get(branch, {}).get("commit_sha")
+            if head != expected_head:
+                raise HeadMovedError(
+                    f"{repo_id}@{branch} is at {head}, not {expected_head}", head=head
+                )
         store = repo.setdefault("files", {})
         changes: dict[str, str] = {}
         for item in writes:

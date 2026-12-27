@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useDismiss } from '@/hooks/use-dismiss';
 import { Globe2 } from 'lucide-react';
 import type { MapsGroupBy } from '../lib/maps-country-cluster';
@@ -12,11 +13,7 @@ export interface MapsCountryClusterControlProps {
   visible?: boolean;
 }
 
-const GROUP_BY: { value: MapsGroupBy; label: string; hint: string }[] = [
-  { value: 'feed', label: 'Layers feed', hint: 'One count per feed (each site once)' },
-  { value: 'layer', label: 'Layers', hint: 'One count per layer' },
-  { value: 'off', label: 'Off', hint: 'Every location, no grouping' },
-];
+const GROUP_BY: MapsGroupBy[] = ['feed', 'layer', 'off'];
 
 /** Toolbar "Group" button; its panel picks what to count (by country at low zoom). */
 export function MapsCountryClusterControl({
@@ -24,6 +21,7 @@ export function MapsCountryClusterControl({
   onGroupByChange,
   visible = true,
 }: MapsCountryClusterControlProps) {
+  const t = useTranslations('maps.groupControl');
   const [open, setOpen] = useState(false);
   const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, setOpen);
   const panelId = useId();
@@ -39,27 +37,27 @@ export function MapsCountryClusterControl({
         aria-pressed={on}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={`Group: ${GROUP_BY.find((o) => o.value === groupBy)?.label ?? 'Off'}`}
-        title="Group"
+        aria-label={t('current', { value: t(`${groupBy}.label`) })}
+        title={t('title')}
         onClick={() => setOpen((value) => !value)}
         data-testid="maps-toolbar-country-cluster"
       >
         <Globe2 size={16} strokeWidth={2} aria-hidden />
       </button>
       {open ? (
-        <div id={panelId} className="maps-group-panel" role="dialog" aria-label="Group">
+        <div id={panelId} className="maps-group-panel" role="dialog" aria-label={t('title')}>
           <fieldset className="maps-group-panel__section">
-            <legend className="maps-group-panel__title">Group</legend>
-            {GROUP_BY.map((option) => (
-              <label key={option.value} className="maps-group-panel__option" title={option.hint}>
+            <legend className="maps-group-panel__title">{t('title')}</legend>
+            {GROUP_BY.map((value) => (
+              <label key={value} className="maps-group-panel__option" title={t(`${value}.hint`)}>
                 <input
                   type="radio"
                   name={`${panelId}-by`}
-                  checked={groupBy === option.value}
-                  onChange={() => onGroupByChange(option.value)}
+                  checked={groupBy === value}
+                  onChange={() => onGroupByChange(value)}
                 />
-                <span>{option.label}</span>
-                {option.value === 'feed' ? <span className="maps-group-panel__default">default</span> : null}
+                <span>{t(`${value}.label`)}</span>
+                {value === 'feed' ? <span className="maps-group-panel__default">{t('default')}</span> : null}
               </label>
             ))}
           </fieldset>

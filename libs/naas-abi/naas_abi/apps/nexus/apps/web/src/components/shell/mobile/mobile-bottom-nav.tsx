@@ -1,11 +1,12 @@
 'use client';
 
 import { MoreHorizontal } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { isNavFeaturePath, navHomePath, type NavFeature } from '../nav-registry';
+import { isNavFeaturePath, navHomePath, useNavText, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
 import { usePhoneNavEntries } from './use-phone-nav-entries';
 import { PHONE_BOTTOM_INSET } from './safe-area';
@@ -20,6 +21,9 @@ interface MobileBottomNavProps {
 
 /** The phone's bottom bar: the registry's tabs (`phone: 'tab'`), in its order, then More. */
 export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps) {
+  const t = useTranslations('shell.mobile');
+  const tc = useTranslations('common');
+  const navText = useNavText();
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -45,7 +49,8 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
     <nav
       className="flex flex-shrink-0 items-stretch border-t border-border/60 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
       style={PHONE_BOTTOM_INSET}
-      aria-label="Primary"
+      aria-label={t('primaryNav')}
+      data-mobile-bottom-nav=""
     >
       {tabs.map((tab) => {
         const active = !moreOpen && isNavFeaturePath(tab, pathname, currentWorkspaceId);
@@ -58,7 +63,7 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
             aria-current={active ? 'page' : undefined}
           >
             <tab.icon size={20} />
-            <span>{tab.label}</span>
+            <span>{navText.label(tab.id)}</span>
           </button>
         );
       })}
@@ -69,7 +74,7 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
         aria-expanded={moreOpen}
       >
         <MoreHorizontal size={20} />
-        <span>More</span>
+        <span>{tc('more')}</span>
       </button>
     </nav>
   );

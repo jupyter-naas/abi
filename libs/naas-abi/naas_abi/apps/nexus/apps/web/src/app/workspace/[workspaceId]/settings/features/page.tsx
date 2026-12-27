@@ -8,6 +8,7 @@
  */
 import { Suspense } from 'react';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { usePagePolicy } from '@/components/settings/settings-policy-picker';
 import { Loading } from '@/components/ui/spinner';
 import { FeatureAccess } from './feature-access';
@@ -31,8 +32,9 @@ function Features() {
 }
 
 export default function FeaturesSettingsPage() {
+  const t = useTranslations('settings.workspace.features');
   return (
-    <Suspense fallback={<Loading label="Loading features…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Features />
     </Suspense>
   );

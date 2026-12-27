@@ -36,7 +36,7 @@
 }
 .image-square-hint {
   position: absolute;
-  left: calc(100% + 8px);
+  inset-inline-start: calc(100% + 8px);
   top: 50%;
   transform: translateY(-50%);
   white-space: nowrap;
@@ -179,7 +179,7 @@
 }
 .image-square-picker-grid button > .image-square-picker-check {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   width: 10px;
   height: 10px;

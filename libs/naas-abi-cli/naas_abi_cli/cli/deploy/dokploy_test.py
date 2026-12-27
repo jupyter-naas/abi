@@ -26,7 +26,10 @@ from naas_abi_cli.cli.deploy.dokploy import (
     _templates,
     setup_dokploy_deploy,
 )
-from naas_abi_cli.cli.deploy.local import setup_local_deploy
+from naas_abi_cli.cli.deploy.local import (
+    NO_SCHEDULER_NOTICE,
+    setup_local_deploy,
+)
 
 # The secret block `abi new project` writes into config.local.yaml.
 _CONFIG = """\
@@ -60,6 +63,9 @@ nats:
     nats_url: "nats://auth:{{ secret.NATS_AUTH_PASSWORD }}@nats:4222"
     issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
 """
+
+# The API container's seccomp profile, from the compose file's folder.
+SECCOMP = ".deploy/docker/chromium-seccomp.json"
 
 # Off the Dokploy stack: Caddy is replaced by Traefik, the rest is dropped.
 _DROPPED = ("caddy", "yasgui", "redis-commander", "service-portal", "graph-explorer")
@@ -186,7 +192,7 @@ def test_the_stack_has_no_edge_of_its_own_and_publishes_no_port(
         assert "ports" not in service, name
     assert compose["networks"]["dokploy-network"] == {"external": True}
     assert ("nats" in services) is nats
-    assert ("dagster" in services) is not nats
+    assert "dagster" not in services
     assert ("rabbitmq" in services) is not nats
     for name in ("coder", "forgejo", "act-runner", "coding-init"):
         assert (name in services) is coding
@@ -281,6 +287,18 @@ def test_the_nats_ws_relay_is_off_by_default_and_holds_nothing(
         if "nats-ws" in (service.get("networks") or [])
     )
     assert members == ["nats", "nats-ws"]
+
+
+@pytest.mark.parametrize("nats", [True, False])
+def test_a_project_without_nats_is_told_that_nothing_schedules_work(
+    tmp_path: Path, capsys, nats: bool
+) -> None:
+    """Its stack ran Dagster before: redeploying it must not drop the
+    schedules silently."""
+    _deploy(_project(tmp_path, nats=nats))
+
+    out = capsys.readouterr().out
+    assert (NO_SCHEDULER_NOTICE in out) is not nats
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
@@ -601,6 +619,12 @@ def test_the_deploy_files_the_compose_mounts_are_rendered(
     if coding:
         script = (project / ".deploy/docker/bootstrap-coding.sh").read_text()
         assert 'ENV_FILE="${CODING_SECRETS_FILE:-/host/.env}"' in script
+    # The API runs with the seccomp profile of the render check's sandbox (#2281),
+    # shipped as `abi deploy local` ships it; no other service runs a browser.
+    assert compose["services"]["abi"]["security_opt"] == [f"seccomp=./{SECCOMP}"]
+    template = Path(_templates("local")) / "docker/chromium-seccomp.json"
+    assert (project / SECCOMP).read_bytes() == template.read_bytes()
+    assert [n for n, s in compose["services"].items() if "security_opt" in s] == ["abi"]
 
 
 # The telemetry block `abi new project` writes into config.local.yaml.
@@ -757,19 +781,16 @@ def test_the_dokploy_config_keeps_secrets_on_volumes(
     assert _secret_adapters(project) == (
         [_PERSISTENT, _PROJECT_DOTENV] + ([_MINTED] if coding else [])
     )
-    # Every service that reads the config has the writable secrets volume.
-    readers = ["abi"] + ([] if nats else ["dagster"])
-    for name in readers:
-        assert "abi_secrets:/var/lib/abi-secrets" in services[name]["volumes"], name
-        command = services[name]["command"][-1]
-        assert command.startswith("touch /var/lib/abi-secrets/.env .env && ")
-        # The config's own secrets are added empty to the volume file; never
-        # the stack's (set in the Environment tab) or the minted tokens.
-        assert "for k in OPENROUTER_API_KEY; do" in command
-        if coding:
-            assert "coding_secrets:/run/abi-secrets:ro" in services[name]["volumes"]
+    # The service that reads the config has the writable secrets volume.
+    assert "abi_secrets:/var/lib/abi-secrets" in services["abi"]["volumes"]
     assert "abi_secrets" in compose["volumes"]
+    command = services["abi"]["command"][-1]
+    assert command.startswith("touch /var/lib/abi-secrets/.env .env && ")
+    # The config's own secrets are added empty to the volume file; never
+    # the stack's (set in the Environment tab) or the minted tokens.
+    assert "for k in OPENROUTER_API_KEY; do" in command
     if coding:
+        assert "coding_secrets:/run/abi-secrets:ro" in services["abi"]["volumes"]
         init = services["coding-init"]
         assert "coding_secrets:/run/abi-secrets" in init["volumes"]
         assert init["environment"]["CODING_SECRETS_FILE"] == CODING_SECRETS_FILE
@@ -1013,7 +1034,7 @@ def test_two_stacks_on_one_server_never_call_each_other(tmp_path: Path) -> None:
             if "dokploy-network" not in service.get("networks", []):
                 continue
             # The calls a container on both networks makes: its environment,
-            # and for abi and dagster the engine config.
+            # and for abi the engine config.
             values = list(service.get("environment") or [])
             if isinstance(service.get("environment"), dict):
                 values = list(service["environment"].values())

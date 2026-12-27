@@ -5,13 +5,7 @@ import type { SettingsTab } from './settings-levels';
 
 const session = vi.hoisted(() => ({ logout: vi.fn(), pushed: [] as string[] }));
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: (to: string) => session.pushed.push(to), prefetch: () => undefined }),
   usePathname: () => '/settings/general',

@@ -33,6 +33,7 @@ memberships. Sign-in and credentials are in [`../oidc/AGENTS.md`](../oidc/AGENTS
 | `workspace_offer.py` | "<W> access" as an allow-list ("Ceilings as allow-lists"): `Offer`, `offer_document`, `offer_of`, `with_offer`, `in_offer_form`, `offer_from_seed`, `seeded_offer`; what its organization refuses (issue #2052): `within_organization` (allow-list and Denies, at creation), `without_denied` (Denies, on every write and in the migration; a wildcard a Deny reaches in part named item by item from `Known` only where "<W> access" is not under its organization's, `name_wildcards`), `partly_denied`, `refused_part` |
 | `organization_refusals.py` | Startup, once, after `organization_access`: what each organization's access denies taken out of every recorded "<W> access", logged per workspace (`iam_migrations` `workspace_offers_without_organization_denies_v1`, issue #2052); retried while a workspace fails, recorded with it `pending` after `MAX_ATTEMPTS` starts (#2055) |
 | `organization_allow_lists.py` | Startup, once, after `organization_refusals`: each "<O> access" the access move left with the older ceiling's wildcards (`Modules`, `Features`) beside its offer sections becomes an allow-list (issue #2137): every module the deployment has of each wildcarded type (the engine's, those IAM's policies name, those its workspaces offer), whole, and every enabled feature and those its workspaces offer, minus what it denied; its other sections, access level caps and grants and every-file statement kept, a module's declared actions dropped and named (`convert`, `apply`, `iam_migrations` `organization_allow_lists_v1`). Logged per organization; an organization of a shape no older version wrote, or with a whole module it denies in part whose other items the deployment does not name (`NotNamedError`: converted, the module would be gone whole), is left and retried at the next start, recorded `pending` after `MAX_ATTEMPTS` starts; a recorded policy IAM no longer has is named (`missing`). `abi iam migrate-org-access --dry-run`, `migrate_from_cli` |
+| `created_ontologies_bound.py` | Startup, once, after `organization_allow_lists`: each created ontology (an IRI) a workspace offers (`OfferOntologies`, `OfferOntologiesOrg`) opened in its organization's access, one write per organization (`container_defaults.open_ontologies`, issue #2295; `iam_migrations` `created_ontologies_bound_v1`). Module files are left as each organization chose; a failure is logged and retried at the next start |
 | `model_sets.py` | "Models · member", "Models · all", "Models · embeddings" (platform policies kept in step with `nexus_config.models.member_set` at start, `ensure_configured`); `level_model_policy_ids(iam, level)` for the level groups |
 | `capabilities.py` | Capability groups made on demand (`ensure_capability`): an organization's "Workflow runners", the platform's "Models · all" |
 | `given_files.py` | The files a workspace's offer gives outside it: `GivenOrgFiles`, `GivenPlatformFiles`, `GivenSystemFiles` by mode (`statements`, `mode_of`) |
@@ -183,6 +184,7 @@ module per router family:
 | `users.py` | `user` (platform: the platform's accounts, Platform Settings › Users, `services/accounts`): `ListUsers`, `InviteUser`, `UpdateUser`, `SuspendUser`, `ResumeUser`, `DeleteUser`; no role reaches it, the platform admin holds it |
 | `drives.py` | `drive` (platform: the storage backends, Platform Settings › Drives, `services/drives`): `ListDrives`; no role reaches it, the platform admin holds it |
 | `branding.py` | `platform_branding` (platform singleton: the platform's own colors, Platform Settings › General, `services/tenant`): `UpdatePlatformColors` (change or reset them); no role reaches it, the platform admin holds it. The read is the public `GET /api/tenant`; an organization's and a workspace's branding stay `UpdateOrganization` / `UpdateWorkspace` |
+| `languages.py` | `platform_languages` (platform singleton: the web app's languages and texts over its catalogs, Platform Settings › Language, `services/languages`): `UpdatePlatformLanguages` (change a text; add, rename or remove a language); no role reaches it, the platform admin holds it. The reads are public (`GET /api/languages`, `GET /api/languages/{code}/texts`): every page is rendered with them |
 
 **An action the catalog drops** must leave the customer policies first: IAM refuses a catalog version that
 drops an action a policy still names, and a policy that names an action no catalog declares no longer saves.
@@ -228,6 +230,23 @@ a catalog, run the route matrix.
   that had features there, to attach to newcomers. A feature outside `enabled_features` exists nowhere: it is
   offered nowhere and refused to everyone, the platform admin included, before IAM is asked
   (`authz.feature_exists`).
+- **What a new workspace starts with** (issue #1936). A list of features, and no map of the platform. The first that
+  says it (`new_workspace_features.starting_features`): the organization's admins, in Organization settings ›
+  Workspaces › Default features (`organizations.new_workspace_features`, migration 0092; `GET|PUT
+  /api/organizations/{id}/new-workspace-features`, only features the organization offers, null to go back to the
+  configuration); `nexus_config.organizations[].new_workspace_features`;
+  `nexus_config.feature_flags.new_workspace_features`. The configuration is read, never copied, so a start never
+  takes an admin's choice back. Nobody says it: every feature the platform offers and every map. One rule,
+  `container_defaults.starting_offer`, on the three paths that make one: a route (`workspace_created` through
+  `new_workspace_offer`), one in no organization (which offers no feature either way) and a configured one made at
+  start (`migrate`, `plan_and_apply(starts=)`). A key the platform does not offer gives nothing, Settings is on
+  whatever the offer says (`PINNED_FEATURES`, `user_features.ALWAYS_SHOWN`), and an unknown key is refused when the
+  configuration loads, as in `enabled_features`. The seed's agents, apps and modules are kept, its organization
+  still bounds it (`within_its_organization`), and the organization of a configured workspace still takes every
+  enabled feature, so one can be turned on there later. A workspace already made never changes. One a snapshot
+  import makes (`core/workspaces_import`) goes through none of these: it offers nothing until someone widens it. The
+  maps a configured workspace lists (`workspaces[].maps`) are display defaults, not gifts: with the setting, give
+  them in Settings › Maps › Access.
 - **The move of the role features** (`role_features.migrate_role_features`, at start after the overrides' move
   and the org-wide roles, recorded in `iam_migrations` as `role_features_v1`). It reads what IAM has in force,
   never the configuration: the stored `builtin.features.<key>` an older version made (from `role_baseline`,
@@ -593,8 +612,8 @@ lock; it waits for `container_defaults_v1`. Built from what IAM holds now with S
   given by whoever holds it in V, a workspace admin closes a deployment item and never reopens it. A change a
   workspace with no allow-list would need is refused (409) before anything is written; the writes are one per
   workspace. `read_offer` says `maps` (`given_maps.summary`), which the offer editor shows.
-- **New workspaces** are given every deployment feed and basemap (`container_defaults.platform_maps`, in
-  `new_workspace_offer` and for a configured workspace made by `migrate`); their organization's offer never takes it.
+- **New workspaces** are given every deployment feed and basemap, or none ("What a new workspace starts with");
+  their organization's offer never takes it.
 - **The move** `maps_offer_v1` (`maps_offer.py`, `main._offer_moves` after `graphs_offer`): each workspace gets every
   deployment item, each one a `maps_grants` row narrowed away from it closed, and each item another workspace
   shared with it (by list or with every workspace) by its name there. Its other sections are kept; idempotent.

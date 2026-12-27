@@ -59,11 +59,9 @@ def test_friendly_model_invoke_error_names_context_window() -> None:
 def test_friendly_model_invoke_error_context_window_on_slides() -> None:
     token = slides_active_slug.set("untitled-mtsg9zse")
     try:
-        raw = (
-            "Error code: 400 - ContextWindowExceededError: maximum context length"
-        )
+        raw = "Error code: 400 - ContextWindowExceededError: maximum context length"
         text = _friendly_model_invoke_error(Exception(raw))
-        assert "list_slides_sections" in text
+        assert "read_deck" in text
         assert "read_file" in text
     finally:
         slides_active_slug.reset(token)
@@ -76,7 +74,9 @@ def test_friendly_model_invoke_error_recursion_without_slides() -> None:
         slides_research_queries.set(None),
     )
     try:
-        assert _friendly_model_invoke_error(Exception("Recursion limit of 25 reached")) == (
+        assert _friendly_model_invoke_error(
+            Exception("Recursion limit of 25 reached")
+        ) == (
             "The agent hit its step limit before finishing. "
             "Try a smaller request, or continue from what already landed."
         )
@@ -166,9 +166,7 @@ def test_friendly_model_invoke_error_timeout_on_documents() -> None:
 def test_friendly_model_invoke_error_context_window_on_documents() -> None:
     token = documents_active_slug.set("untitled-mtsg9zse")
     try:
-        raw = (
-            "Error code: 400 - ContextWindowExceededError: maximum context length"
-        )
+        raw = "Error code: 400 - ContextWindowExceededError: maximum context length"
         text = _friendly_model_invoke_error(Exception(raw))
         assert "list_document_sections" in text
         assert "read_file" in text

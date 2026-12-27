@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import shown_order
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DC, DCAT, DCTERMS, OWL, RDF, RDFS, SKOS
 
@@ -25,7 +26,7 @@ def build_workspace_dictionary(
     def literals(graph: Graph, subject: URIRef, predicate: URIRef) -> list[str]:
         values = sorted(
             (v for v in graph.objects(subject, predicate) if isinstance(v, Literal)),
-            key=lambda v: (v.language not in ("en", None), str(v)),
+            key=shown_order,
         )
         return list(dict.fromkeys(str(v) for v in values))
 

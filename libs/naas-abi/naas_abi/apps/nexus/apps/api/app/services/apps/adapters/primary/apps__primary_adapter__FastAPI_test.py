@@ -38,6 +38,29 @@ def test_build_app_info_reads_manifest_agent(tmp_path: Path) -> None:
     assert info.agent == "operations.counter_uas CounterUASAgent"
 
 
+@pytest.mark.parametrize(
+    ("manifest", "expected", "warned"),
+    [
+        ({}, "embed", False),
+        ({"open_in": "embed"}, "embed", False),
+        ({"open_in": "new_tab"}, "new_tab", False),
+        ({"open_in": "window"}, "embed", True),
+        ({"open_in": ["new_tab"]}, "embed", True),
+    ],
+)
+def test_build_app_info_reads_how_the_app_opens(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    manifest: dict,
+    expected: str,
+    warned: bool,
+) -> None:
+    info = adapter._build_app_info("acme.tools", tmp_path / "tool", manifest)
+
+    assert info.open_in == expected
+    assert ("unknown open_in" in caplog.text) is warned
+
+
 def test_remote_module_apps_join_the_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
 
@@ -59,6 +82,8 @@ def test_remote_module_apps_join_the_catalog(monkeypatch: pytest.MonkeyPatch) ->
     assert info.app_id == "remote/acme.research:console"
     assert info.module_path == "remote/acme.research"
     assert info.url == "/app-html/remote/acme.research/console/index.html"
+    # Nexus serves the page itself: always framed.
+    assert info.open_in == "embed"
     # Both Nexus app pages list only installed apps: a READY remote app is one.
     assert info.installed is True
     assert (info.name, info.category, info.icon_emoji) == ("Console", "operations", "🛰")

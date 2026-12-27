@@ -18,13 +18,7 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ orgId: 'acme' }),
   useRouter: () => ({ replace: (to: string) => state.replaced.push(to), push: () => undefined, prefetch: () => undefined }),
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => state.mobile }));
 vi.mock('@/hooks/use-dev-route-warmup', () => ({ useDevRouteWarmup: () => undefined }));
 vi.mock('@/hooks/use-platform-settings-access', () => ({

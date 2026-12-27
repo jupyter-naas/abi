@@ -10,7 +10,6 @@ import {
   pickWorkspaceDefaultAgent,
 } from './pick-workspace-default-agent';
 import {
-  DEFAULT_SLIDES_TEMPLATE_ID,
   jumpToSlidesDeck,
   openSlidesAgentPane,
   parseFastApiDetail,
@@ -25,12 +24,6 @@ describe('untitledSlidesSlug', () => {
     expect(a).toMatch(/^untitled-[a-z0-9]+$/);
     expect(b).toMatch(/^untitled-[a-z0-9]+$/);
     expect(a).not.toBe(b);
-  });
-});
-
-describe('DEFAULT_SLIDES_TEMPLATE_ID', () => {
-  it('seeds Minimal Light', () => {
-    expect(DEFAULT_SLIDES_TEMPLATE_ID).toBe('abi/minimal-light-v1');
   });
 });
 

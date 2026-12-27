@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import type { OfficeKindId } from './office-kinds';
 
@@ -53,7 +54,7 @@ export async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('Failed to read asset'));
+    reader.onerror = () => reject(reader.error || new UserError(msg('documents.office.assetReadFailed')));
     reader.readAsDataURL(blob);
   });
 }

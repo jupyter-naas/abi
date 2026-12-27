@@ -38,13 +38,14 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS, PINNED_FEATURES
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     is_created_ontology,
+    is_platform_ontology,
     ontology_matches_seed,
 )
 from naas_abi.apps.nexus.apps.api.app.services.feature_access import bounds as above_bounds
@@ -80,6 +81,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     nexus_resource,
     org_container,
     org_of,
+    workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     EVERY_ONTOLOGY,
@@ -921,13 +923,24 @@ def ontology_rows(
     for entry in entries:
         hits = _refs_naming(entry, entry["id"], refs)
         named |= hits
+        # The platform ontology is every workspace's (#2234): always on, no offer changes it.
+        platform = bool(entry.get("platform"))
         # Every file is every file of the catalog: a created ontology is given by its IRI.
-        on = (every and not is_created_ontology(entry)) or bool(hits)
-        may_give = entry["id"] in assignable
-        closed_by = above_bounds.ontology_closed_by(
-            bounds, lambda above, e=entry: bool(_refs_naming(e, e["id"], above))
+        on = platform or (every and not is_created_ontology(entry)) or bool(hits)
+        may_give = not platform and entry["id"] in assignable
+        closed_by = (
+            None
+            if platform
+            else above_bounds.ontology_closed_by(
+                bounds, lambda above, e=entry: bool(_refs_naming(e, e["id"], above))
+            )
         )
-        editable = access is not None and widen and (on or (may_give and closed_by is None))
+        editable = (
+            not platform
+            and access is not None
+            and widen
+            and (on or (may_give and closed_by is None))
+        )
         rows.append(
             {
                 "id": entry["id"],
@@ -938,7 +951,8 @@ def ontology_rows(
                 "assignable": may_give,
                 "closed_above": closed_by is not None,
                 "editable": editable,
-                "reason": reason(editable, closed_by),
+                "reason": None if platform else reason(editable, closed_by),
+                "platform": platform,
             }
         )
     for ref in sorted(refs - named):
@@ -1100,6 +1114,21 @@ class _PlatformRecord:
     access_policy_id: str
     members_group_id: str | None = None
     admins_group_id: str | None = None
+
+
+def _workspace_offers(iam: Any) -> Iterator[tuple[str, Any, Offer]]:
+    """Every workspace's access policy ("<W> access"), with its owner and its offer, page
+    by page. As whoever calls (``api``)."""
+    after: str | None = None
+    while True:
+        page = iam.list_policies(limit=500, after=after)
+        for policy in page.items:
+            owner = str(getattr(policy, "owner_scope", ""))
+            if is_workspace_container(owner):
+                yield owner, policy, offer_of(policy.document)
+        after = page.next_after
+        if not after:
+            return
 
 
 class FeatureAccessService:
@@ -1954,7 +1983,9 @@ class FeatureAccessService:
         """The ontology files the workspace offers (Settings › Ontologies, by ref), in one
         write of "<W> access" as the caller: IAM refuses a file beyond the organization's
         offer (422) or one the caller does not hold (403). Answers the offer after."""
-        wanted = frozenset(str(r).strip() for r in refs if str(r).strip())
+        # The platform ontology is every workspace's (#2234): never written in an offer.
+        cleaned = (str(r).strip() for r in refs)
+        wanted = frozenset(r for r in cleaned if r and not is_platform_ontology(r))
         _container, record = await self._where(workspace_id)
         access_id = getattr(record, "access_policy_id", None)
         if EVERY_ONTOLOGY in wanted:
@@ -2899,11 +2930,17 @@ class FeatureAccessService:
 
     async def give_ontology(self, user: Any, workspace_id: str, ref: str) -> None:
         """Offer the created ontology ``ref`` in the workspace (``OfferOntologies``), to
-        read within each person's level. Nexus decided it already (see above)."""
+        read within each person's level. Nexus decided it already (see above). Opened in
+        the workspace's organization first: its "<O> access" bounds the offer (#2295)."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+            open_ontologies,
+        )
+
         access_id = await self._access_policy_id(workspace_id)
 
         def write(iam: Any) -> None:
             policy = iam.get_policy(access_id)
+            open_ontologies(iam, policy.parent_id, {ref})
             offer = offer_of(policy.document)
             if ref in offer.ontologies:
                 return
@@ -2946,8 +2983,13 @@ class FeatureAccessService:
         """Share the created ontology ``ref`` with every workspace of the organization, to
         read, or stop sharing it (``shared=False``): ``OfferOntologiesOrg`` of each of
         their access policies. A workspace made later starts with it
-        (``container_defaults.organization_ontologies``). Answers the containers of the
-        workspaces written."""
+        (``container_defaults.organization_ontologies``). Sharing opens it in the
+        organization's own access first, which bounds them (#2295); stopping leaves that
+        alone. Answers the containers of the workspaces written."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
+            open_ontologies,
+        )
+
         record = await self._defaults_of(org_container(org_id))
         parent = getattr(record, "access_policy_id", None)
         if not parent:
@@ -2955,6 +2997,8 @@ class FeatureAccessService:
 
         def write(iam: Any) -> list[str]:
             written: list[str] = []
+            if shared:
+                open_ontologies(iam, parent, {ref})
             for sub in iam.list_sub_policies(parent):
                 owner = str(getattr(sub, "owner_scope", ""))
                 if not is_workspace_container(owner):
@@ -2978,6 +3022,54 @@ class FeatureAccessService:
         )
         _log.info(f"Ontology {ref} {verb}d with organization {org_id}: {written}")
         return list(written or [])
+
+    async def withdraw_ontology(self, user: Any, ref: str) -> list[str]:
+        """Take the created ontology ``ref`` out of every workspace's offer, given to it
+        (``OfferOntologies``) or shared by its organization (``OfferOntologiesOrg``): the
+        ontology is deleted (#2199). Nexus decided it already (``DeleteOntology`` in the
+        workspace that made it). Answers the containers of the workspaces written."""
+
+        def write(iam: Any) -> list[str]:
+            written: list[str] = []
+            for owner, policy, offer in _workspace_offers(iam):
+                if ref not in offer.ontologies and ref not in offer.ontologies_org:
+                    continue
+                iam.update_policy(
+                    policy.id,
+                    expected_revision=policy.revision,
+                    document=with_offer(
+                        policy.document,
+                        replace(
+                            offer,
+                            ontologies=offer.ontologies - {ref},
+                            ontologies_org=offer.ontologies_org - {ref},
+                        ),
+                    ),
+                )
+                written.append(owner)
+            return written
+
+        written = await self._change_as_nexus(
+            user, "workspace-offer.ontologies", ref, write, detail=f"withdraw={ref}"
+        )
+        _log.info(f"Ontology {ref} withdrawn from {written}")
+        return list(written or [])
+
+    async def ontology_holders(self, ref: str) -> list[str]:
+        """The workspaces whose offer gives the created ontology ``ref``
+        (``OfferOntologies``: the one that made it, those given it; not the ones its
+        organization shares it with). Read as ``api``."""
+
+        def read() -> list[str]:
+            with as_service_account("api"):
+                iam = iam_runtime.iam()
+                return sorted(
+                    workspace
+                    for owner, _policy, offer in _workspace_offers(iam)
+                    if ref in offer.ontologies and (workspace := workspace_of(owner))
+                )
+
+        return await run_in_threadpool(read)
 
     async def set_maps(
         self,

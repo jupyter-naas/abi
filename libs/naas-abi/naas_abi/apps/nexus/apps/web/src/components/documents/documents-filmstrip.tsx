@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { type SectionOutlineItem } from './documents-outline';
 
@@ -23,6 +24,7 @@ export function DocumentsOutline({
   onSelect: (index: number) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }) {
+  const t = useTranslations('documents.outline');
   const [dragging, setDragging] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLOListElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +50,7 @@ export function DocumentsOutline({
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Document outline"
+      aria-label={t('label')}
       data-testid="documents-outline"
       data-orientation="vertical"
     >
@@ -58,7 +60,7 @@ export function DocumentsOutline({
       >
         {sections.map((section) => {
           const active = section.index === selectedIndex;
-          const label = section.title || `Heading ${section.index + 1}`;
+          const label = section.title || t('untitledHeading', { number: section.index + 1 });
           return (
             <li key={`${section.index}-${section.id || 'section'}`} className="w-full">
               <button
@@ -80,7 +82,7 @@ export function DocumentsOutline({
                   setDragging(null);
                 }}
                 className={cn(
-                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left',
+                  'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-start',
                   dragging === section.index && 'opacity-50',
                   active
                     ? 'bg-workspace-accent/10 text-workspace-accent'
@@ -95,7 +97,7 @@ export function DocumentsOutline({
                 >
                   {section.index + 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-xs leading-snug">{label}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate text-xs leading-snug own-direction">{label}</span>
               </button>
             </li>
           );

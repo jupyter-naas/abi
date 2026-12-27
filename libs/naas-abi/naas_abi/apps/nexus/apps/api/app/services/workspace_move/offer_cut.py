@@ -14,7 +14,9 @@ Two cuts, both listed in the move's plan before it is made:
   met with each policy of the chain written as an allow-list. A chain not written as
   one (a ceiling of an older version) bounds nothing here. Given sections and W's own
   Denies are never bounded by the chain (core "Given statements"): they stay, and so
-  does Settings, which no offer switches (``feature_flags.PINNED_FEATURES``).
+  does Settings, which no offer switches (``feature_flags.PINNED_FEATURES``). The
+  created ontologies W was given (``OfferOntologies``, their IRIs, ``created_ontologies``)
+  stay too: the move opens them in O2's access, as giving one does (issue #2295).
 
 Every name here is of the old path: the service writes the result under the new one
 (``names.rebased_json``) once IAM moved the container.
@@ -43,6 +45,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     offer_section,
     with_offer,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import is_created_id
 from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import OfferItem
 from naas_abi_core.services.iam.names import within
 
@@ -101,6 +104,12 @@ def cut_from(
     return with_offer({"statements": kept_statements}, offer), tuple(dropped)
 
 
+def created_ontologies(document: Any) -> frozenset[str]:
+    """The created ontologies (IRIs) ``document`` ("<W> access") was given to read: the
+    move keeps them and opens them in the new organization's access (issue #2295)."""
+    return frozenset(ref for ref in offer_of(document).ontologies if is_created_id(ref))
+
+
 def bounded_by(document: Any, chain: Sequence[Any]) -> tuple[dict[str, Any], tuple[OfferItem, ...]]:
     """``document`` with its instance and id sections met with ``chain`` (the
     documents of the new parent and of the policies above it, nearest first); what was
@@ -118,9 +127,14 @@ def bounded_by(document: Any, chain: Sequence[Any]) -> tuple[dict[str, Any], tup
     uppers = [d for d in chain if in_offer_form(d)]
     for field_name, (sid, _action, _type) in ID_SECTIONS.items():
         ids = set(offer.ids(field_name))
-        # Settings is never an offer switch (``feature_flags.PINNED_FEATURES``): kept,
-        # whatever the chain offers, and never named as trimmed.
-        pinned = ids & set(PINNED_FEATURES) if field_name == "features" else set()
+        # Kept whatever the chain offers, and never named as trimmed: Settings, never an
+        # offer switch (``feature_flags.PINNED_FEATURES``), and the created ontologies,
+        # which the move opens in the new organization (#2295).
+        pinned: set[str] = set()
+        if field_name == "features":
+            pinned = ids & set(PINNED_FEATURES)
+        elif field_name == "ontologies":
+            pinned = set(created_ontologies(document))
         for upper in uppers:
             if not _bounds(upper, sid):
                 continue

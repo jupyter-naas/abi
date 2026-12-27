@@ -19,7 +19,7 @@ import {
   viewFlagFromCookies,
 } from './view-flag';
 import { VIEW_STORAGE_GUARD } from './view-storage-guard';
-import { middleware } from '../middleware';
+import { proxy } from '../proxy';
 
 const ENDS = () => new Date(Date.now() + 15 * 60_000).toISOString();
 
@@ -149,7 +149,7 @@ describe('the persisted stores during a view', () => {
   });
 });
 
-describe('the middleware during a view', () => {
+describe('the proxy during a view', () => {
   const requestFor = (pathname: string, cookies: Record<string, string> = {}) => {
     const req = new NextRequest(`https://nexus.example.com${pathname}`);
     for (const [k, v] of Object.entries(cookies)) req.cookies.set(k, v);
@@ -158,17 +158,17 @@ describe('the middleware during a view', () => {
   const flag = encodeURIComponent(JSON.stringify({ workspaceId: 'ws-view', returnTo: null }));
 
   it('does not set the last-workspace cookie in a view', () => {
-    const response = middleware(requestFor('/workspace/ws-view/chat', { 'nexus-auth-flag': 'true', [VIEW_FLAG_COOKIE]: flag }));
+    const response = proxy(requestFor('/workspace/ws-view/chat', { 'nexus-auth-flag': 'true', [VIEW_FLAG_COOKIE]: flag }));
     expect(response.cookies.get('nexus-last-workspace')).toBeUndefined();
   });
 
   it('sets it as before without a view', () => {
-    const response = middleware(requestFor('/workspace/ws-1/chat', { 'nexus-auth-flag': 'true' }));
+    const response = proxy(requestFor('/workspace/ws-1/chat', { 'nexus-auth-flag': 'true' }));
     expect(response.cookies.get('nexus-last-workspace')?.value).toBe('ws-1');
   });
 
   it('lands in the viewed workspace, not the viewer’s last one', () => {
-    const response = middleware(
+    const response = proxy(
       requestFor('/', { 'nexus-auth-flag': 'true', 'nexus-last-workspace': 'viewers-own', [VIEW_FLAG_COOKIE]: flag }),
     );
     expect(response.headers.get('location')).toContain('/workspace/ws-view/home');

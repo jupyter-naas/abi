@@ -73,6 +73,7 @@ function composer() {
       autoMode: !ws.agentExplicitlySelected,
       inConversation: Boolean(ws.activeConversationId),
       agentName: agent?.name,
+      labels: { auto: 'Auto', agent: 'Agent' },
     }),
   };
 }

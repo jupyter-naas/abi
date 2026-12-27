@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
+import { msg, translate } from '@/i18n/message';
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import type { MapsPinMarker } from '../lib/leaflet-map';
 import { wildfiresFeedLegend } from '../lib/maps-layer-feed-legends';
@@ -36,19 +39,16 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
     const acres =
       point?.magnitudeValue != null && point.magnitudeUnit
-        ? `${point.magnitudeValue.toLocaleString()} ${point.magnitudeUnit}`
+        ? `${formatter().number(point.magnitudeValue)} ${point.magnitudeUnit}`
         : null;
     const when = point?.date
-      ? new Date(point.date).toLocaleString(undefined, {
-          dateStyle: 'medium',
-          timeStyle: 'short',
-        })
+      ? dateTime(formatter(), point.date)
       : null;
     pins.push({
       id: String(event.id ?? `${lat},${lng}`),
       lat,
       lng,
-      label: event.title ?? 'Wildfire',
+      label: event.title ?? translate(msg('maps.feeds.wildfires.pinFallback')),
       detail: [acres, when].filter(Boolean).join(' · '),
       color: '#dc2626',
     });
@@ -62,6 +62,7 @@ export async function fetchPins(signal: AbortSignal): Promise<MapsPinMarker[]> {
  * configured on nexus-web (proxied via /api/maps/firms).
  */
 export function MapsWildfires() {
+  const t = useTranslations('maps.feeds.wildfires');
   const [firmsEnabled, setFirmsEnabled] = useState(false);
 
   const onMapReady = useCallback(
@@ -107,13 +108,9 @@ export function MapsWildfires() {
 
   return (
     <MapsFeedCanvas
-      title="Wildfires"
-      loadingLabel="Loading EONET…"
-      readyMeta={(count) =>
-        firmsEnabled
-          ? `VIIRS 24h hotspots (FIRMS) · ${count} named incidents (EONET, 7d)`
-          : `${count} named incidents (EONET, 7d) · FIRMS WMS off (no MAP_KEY)`
-      }
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(count) => t(firmsEnabled ? 'readyFirms' : 'readyNoFirms', { count })}
       sourceHref="https://eonet.gsfc.nasa.gov/"
       sourceLabel="EONET"
       fetchPins={fetchPins}

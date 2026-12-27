@@ -7,6 +7,7 @@ import { createElement, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Table2 } from 'lucide-react';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import { MEDIA } from '@/lib/breakpoints';
 import { createSchema, type ViewConfig } from './model';
 import { useDatabaseViews, type DatabaseViewsOptions } from './use-database-views';
 import { ViewBar, type ServerFilters } from './view-bar';
@@ -56,10 +57,36 @@ function Bar({ server }: { server?: ServerFilters<Key> }) {
   });
 }
 
+function SingleRowBar() {
+  const api = useDatabaseViews<Key, 'table'>('scope', VIEWS);
+  const [search, setSearch] = useState('');
+  return createElement(ViewBar<Row, Key, 'table'>, {
+    api,
+    schema: SCHEMA,
+    viewTypes: [{ type: 'table', label: 'Table', icon: Table2 }],
+    records: ROWS,
+    search,
+    onSearchChange: setSearch,
+    defaultFilterProperty: 'team',
+    singleRow: true,
+  });
+}
+
 let mounted: Mounted | null = null;
+// Read live: useIsMobile keeps one media query list per query for the whole file.
+let phone = false;
 beforeEach(() => {
   localStorage.clear();
   seen = null;
+  phone = false;
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() {
+      return phone && query === MEDIA.mobile;
+    },
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
 });
 afterEach(async () => {
   await mounted?.unmount();
@@ -114,6 +141,28 @@ describe('ViewBar filters', () => {
     const [, nameOperator, typed] = [...document.querySelectorAll('[class*="space-y-1"] select, [class*="space-y-1"] input')];
     expect(options(nameOperator as HTMLSelectElement).map(([v]) => v)).toEqual(['is', 'is_not']);
     expect(typed.tagName).toBe('INPUT');
+  });
+});
+
+describe('ViewBar Search', () => {
+  it('keeps the field on a wide screen', async () => {
+    mounted = await mount(Bar, {});
+    expect(mounted.host.querySelector('input[placeholder="Search"]')).not.toBeNull();
+    expect(mounted.host.querySelector('button[aria-label="Search"]')).toBeNull();
+  });
+  it('gives the open field the room of the tabs on a phone', async () => {
+    phone = true;
+    mounted = await mount(SingleRowBar, {});
+    expect(mounted.host.textContent).toContain('Table');
+    await mounted.click(mounted.host.querySelector('button[aria-label="Search"]'));
+    const item = mounted.host.querySelector<HTMLElement>('[data-toolbar-item="search"]');
+    expect(item?.dataset.grow).toBe('');
+    expect(mounted.host.querySelector('input[placeholder="Search"]')?.className).toContain('w-full');
+    expect(mounted.host.textContent).not.toContain('Table');
+    (mounted.host.querySelector('input[placeholder="Search"]') as HTMLInputElement).blur();
+    await mounted.flush();
+    expect(mounted.host.textContent).toContain('Table');
+    expect(mounted.host.querySelector<HTMLElement>('[data-toolbar-item="search"]')?.dataset.grow).toBeUndefined();
   });
 });
 

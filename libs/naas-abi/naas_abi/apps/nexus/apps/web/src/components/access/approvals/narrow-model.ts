@@ -3,6 +3,7 @@
  * remove: an Allow statement loses actions and resources, never gains any, and a Deny
  * statement stays as submitted. Everything here is pure; the view only holds a `Choice`.
  */
+import { msg, type Message } from '@/i18n/message';
 import type { PolicyDocument, PolicyStatement } from '@/lib/iam-admin/types';
 
 /** What stays, per statement of the submitted document (same order). A Deny entry is
@@ -88,23 +89,22 @@ export function summarize(document: PolicyDocument, choice: Choice): NarrowSumma
   return summary;
 }
 
-export function summaryText(summary: NarrowSummary): string {
-  if (summary.actionsRemoved === 0 && summary.resourcesRemoved === 0) return 'Approved as submitted.';
-  const parts = [
-    `${summary.actionsRemoved} of ${summary.actionsTotal} actions removed`,
-    `${summary.resourcesRemoved} of ${summary.resourcesTotal} resources removed`,
-  ];
-  if (summary.statementsDropped > 0) {
-    parts.push(`${summary.statementsDropped} statement${summary.statementsDropped === 1 ? '' : 's'} dropped`);
-  }
-  return parts.join(', ');
+export function summaryText(summary: NarrowSummary): Message {
+  if (summary.actionsRemoved === 0 && summary.resourcesRemoved === 0) return msg('access.approvals.summary.asSubmitted');
+  return msg('access.approvals.summary.narrowed', {
+    actionsRemoved: summary.actionsRemoved,
+    actionsTotal: summary.actionsTotal,
+    resourcesRemoved: summary.resourcesRemoved,
+    resourcesTotal: summary.resourcesTotal,
+    dropped: summary.statementsDropped,
+  });
 }
 
 /** Why this selection cannot be approved, or null. */
-export function problem(document: PolicyDocument, choice: Choice): string | null {
+export function problem(document: PolicyDocument, choice: Choice): Message | null {
   const allows = document.statements.filter((s) => s.effect === 'Allow');
   if (allows.length === 0) return null;
   const remaining = narrowed(document, choice).statements.filter((s) => s.effect === 'Allow');
-  if (remaining.length === 0) return 'Nothing would be granted: reject the manifest instead.';
+  if (remaining.length === 0) return msg('access.approvals.nothingGranted');
   return null;
 }

@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { testText } from '@/i18n/testing';
+import { msg } from '@/i18n/message';
 import {
   levelLabel,
-  MEMBER_EXPORT_HEADERS,
   memberCellValues,
+  memberExportHeaders,
   memberExportRow,
   memberSearchTexts,
   readWorkspaceMember,
   sortMembers,
   type WorkspaceMemberRow,
 } from './members-model';
+
+/** A `Text` in English, as `useText()` shows it. */
+const text = testText();
 
 const raw = (over: Record<string, unknown> = {}) => ({
   id: 'm1',
@@ -36,7 +41,7 @@ describe('a member of the workspace', () => {
     const row = readWorkspaceMember(raw({ role: 'owner', level: null, name: null, email: null, created_at: null }));
     expect(row).toMatchObject({ level: null, admin: true, name: 'Unknown', email: '', joinedAt: null });
     expect(levelLabel(null)).toBe('—');
-    expect(levelLabel('viewer')).toBe('Viewer');
+    expect(levelLabel('viewer')).toEqual(msg('people.levels.viewer'));
   });
 
   it('reads their roles, and gives each column the texts its filter and facets see', () => {
@@ -58,16 +63,16 @@ describe('a member of the workspace', () => {
       { kind: 'group', id: 'grp_1', name: 'Alpha workspace', scope: null, implied: true },
       { kind: 'policy', id: 'pol_1', name: 'Alpha reports', scope: 'abi:nexus:organization/o/nexus:workspace/w', implied: false },
     ]);
-    expect(memberCellValues(ann, 'member')).toEqual(['Ann', 'ann@example.com']);
-    expect(memberCellValues(ann, 'role')).toEqual(['Alpha workspace', 'Alpha reports']);
-    expect(memberCellValues(ann, 'joined')).toEqual(['2026-11-01']);
+    expect(memberCellValues(ann, 'member', text)).toEqual(['Ann', 'ann@example.com']);
+    expect(memberCellValues(ann, 'role', text)).toEqual(['Alpha workspace', 'Alpha reports']);
+    expect(memberCellValues(ann, 'joined', text)).toEqual(['2026-11-01']);
     const old = readWorkspaceMember(raw({ role: 'viewer', level: null, created_at: null, principal_id: null }));
     expect(old.principalId).toBeNull();
-    expect(memberCellValues(old, 'role')).toEqual(['No role']);
-    expect(memberCellValues(old, 'joined')).toEqual(['No date']);
+    expect(memberCellValues(old, 'role', text)).toEqual(['No role']);
+    expect(memberCellValues(old, 'joined', text)).toEqual(['No date']);
     const moved = readWorkspaceMember(raw({ created_at: null, joined_before: '2026-11-24T09:00:00Z' }));
     expect(moved.joinedBefore?.toISOString().startsWith('2026-11-24')).toBe(true);
-    expect(memberCellValues(moved, 'joined')).toEqual(['before 2026-11-24']);
+    expect(memberCellValues(moved, 'joined', text)).toEqual(['before 2026-11-24']);
   });
 
   it('exports as the table shows them, a name and an email, their status', () => {
@@ -80,13 +85,13 @@ describe('a member of the workspace', () => {
         ],
       })
     );
-    expect(MEMBER_EXPORT_HEADERS).toEqual(['Name', 'Email', 'Status', 'Role', 'Joined']);
-    expect(memberExportRow(row)).toEqual(['Bob', 'bob@example.com', 'Invited', 'Alpha workspace; Members', '2026-11-01']);
+    expect(memberExportHeaders(text)).toEqual(['Name', 'Email', 'Status', 'Role', 'Joined']);
+    expect(memberExportRow(row, text)).toEqual(['Bob', 'bob@example.com', 'Invited', 'Alpha workspace; Members', '2026-11-01']);
   });
 
   it('is found by any column, by their level and by Invited', () => {
     const row = readWorkspaceMember(raw({ status: 'invited', source: 'organization' }));
-    const texts = memberSearchTexts(row).join(' ');
+    const texts = memberSearchTexts(row, text).join(' ');
     for (const word of ['Bob', 'bob@example.com', 'Member', 'Invited']) {
       expect(texts).toContain(word);
     }
@@ -99,10 +104,10 @@ describe('a member of the workspace', () => {
       readWorkspaceMember(raw({ user_id: 'b', name: 'Bob', role: 'viewer', level: 'viewer', created_at: '2026-11-05T09:00:00' })),
     ];
     const ids = (sorted: WorkspaceMemberRow[]) => sorted.map((r) => r.user_id);
-    expect(ids(sortMembers(rows, 'member', 'asc'))).toEqual(['a', 'b', 'c']);
-    expect(ids(sortMembers(rows, 'member', 'desc'))).toEqual(['c', 'b', 'a']);
-    expect(ids(sortMembers(rows, 'role', 'asc'))).toEqual(['a', 'b', 'c']);
-    expect(ids(sortMembers(rows, 'joined', 'asc'))).toEqual(['c', 'b', 'a']);
-    expect(ids(sortMembers(rows, 'joined', 'desc'))).toEqual(['b', 'c', 'a']);
+    expect(ids(sortMembers(rows, 'member', 'asc', text))).toEqual(['a', 'b', 'c']);
+    expect(ids(sortMembers(rows, 'member', 'desc', text))).toEqual(['c', 'b', 'a']);
+    expect(ids(sortMembers(rows, 'role', 'asc', text))).toEqual(['a', 'b', 'c']);
+    expect(ids(sortMembers(rows, 'joined', 'asc', text))).toEqual(['c', 'b', 'a']);
+    expect(ids(sortMembers(rows, 'joined', 'desc', text))).toEqual(['b', 'c', 'a']);
   });
 });

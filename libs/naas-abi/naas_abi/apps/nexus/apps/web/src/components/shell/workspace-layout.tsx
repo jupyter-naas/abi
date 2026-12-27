@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
+import { useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import { Sidebar } from './sidebar';
 import { SectionPanel } from './sidebar/section-panel';
@@ -14,7 +15,7 @@ import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
 import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
-import { navFeature } from './nav-registry';
+import { navFeature, useNavText } from './nav-registry';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -30,6 +31,7 @@ import { parseOrchestrationsRoute } from '@/lib/orchestrations-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
+import { OntologyVersionsFollower } from '@/components/ontology/ontology-versions-follower';
 import { getWorkspacePath } from './sidebar/utils';
 import { isWorkspacePathAllowed, pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
@@ -42,7 +44,6 @@ import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 import { ChatLauncher } from './chat-launcher';
 import { ShellDrawer } from './shell-drawer';
 import { closeShellPane, useShellPanes } from './shell-panes';
-import { SECTION_LABELS } from './sidebar/section-labels';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -110,6 +111,9 @@ function hexToHSL(hex: string): string {
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
+  const navText = useNavText();
+  const t = useTranslations('shell.layout');
+  const tc = useTranslations('common');
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -329,17 +333,17 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const mobileDetailBack: { href: string; label: string } | null = !isMobile
     ? null
     : isFilesRoute && isFilesBrowse
-      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: 'Back to files' }
+      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: t('backToFiles') }
       : isMapsRoute && isMapsDataset
-        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: 'Back to maps' }
+        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: t('backToMaps') }
         : mobileOffice && officeRoute.isDetail
-          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: `Back to ${mobileOffice.label.toLowerCase()}` }
+          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: t('backToOffice', { kind: mobileOffice.id }) }
           : isAgentSessionsRoute && isAgentSessionDetail
-            ? { href: getWorkspacePath(currentWorkspaceId, '/agent-sessions'), label: 'Back to agent sessions' }
+            ? { href: getWorkspacePath(currentWorkspaceId, '/agent-sessions'), label: t('backToAgentSessions') }
             : workRoute.isWorkRoute && workRoute.isDetail && workBackLink
               ? workBackLink
               : orchestrationsRoute.backHref
-                ? { href: orchestrationsRoute.backHref, label: 'Back to orchestrations' }
+                ? { href: orchestrationsRoute.backHref, label: t('backToOrchestrations') }
                 : null;
   const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
@@ -377,14 +381,14 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           variant={showMobileDetail ? 'detail' : 'top'}
           // List screens are shell-owned, so no page Header is mounted to name them.
           title={
-            showMobileChatList ? 'Chat'
-              : showMobileFilesList ? 'Files'
-                : showMobileMapsList ? 'Maps'
-                  : MobileOfficeSection ? mobileOffice?.label
-                    : showMobileAgentSessionsList ? 'Agent sessions'
-                      : showMobileWorkList ? 'Work'
+            showMobileChatList ? navText.label('chat')
+              : showMobileFilesList ? navText.label('files')
+                : showMobileMapsList ? navText.label('maps')
+                  : MobileOfficeSection && mobileOffice ? navText.label(mobileOffice.id)
+                    : showMobileAgentSessionsList ? navText.label('agent-sessions')
+                      : showMobileWorkList ? navText.label('work')
                         // The page registers no title: its runs and jobs are named in it.
-                        : orchestrationsRoute.isOrchestrationsRoute ? 'Orchestrations'
+                        : orchestrationsRoute.isOrchestrationsRoute ? navText.label('orchestrations')
                           : undefined
           }
           // The page passes its actions to the desktop Header, but mobile chrome
@@ -399,6 +403,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           style={showMobileDetail ? PHONE_BOTTOM_INSET : undefined}
         >
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
           <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {showMobileChatList ? (
@@ -418,11 +423,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                 <MobileOfficeSection collapsed={false} detailOnly phoneList />
               </nav>
             ) : showMobileAgentSessionsList ? (
-              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Agent sessions">
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={navText.label('agent-sessions')}>
                 <AgentSessionsSection />
               </nav>
             ) : showMobileWorkList ? (
-              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Work">
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={navText.label('work')}>
                 <WorkSection />
               </nav>
             ) : showMobileChatThread ? (
@@ -485,6 +490,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               beside a per-page-scoped header. */}
           <main className="flex flex-1 flex-col overflow-hidden">
             {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
             <ArchiveJobsWatcher />
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}
@@ -498,8 +504,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             drawer && (
               <ShellDrawer
                 key={drawer}
-                side={drawer === 'column' ? 'left' : 'right'}
-                label={drawer === 'column' && column ? SECTION_LABELS[column] : drawer === 'ai' ? 'Abi' : 'Activity'}
+                side={drawer === 'column' ? 'start' : 'end'}
+                label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : tc('activity')}
                 onClose={() => closeShellPane(drawer)}
               >
                 {drawer === 'column' ? <SectionPanel /> : drawer === 'ai' ? <AIPane /> : <ActivityPane />}

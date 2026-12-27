@@ -63,6 +63,7 @@ vi.mock('@/stores/auth', async (importOriginal) => {
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useSettingsTabs } from '@/hooks/use-settings-levels';
 import { useSettingsHref } from '@/hooks/use-avatar-settings-links';
+import { useText } from '@/i18n/message';
 
 /**
  * `tabs`: their labels, none with one level; `opens`: where each tab leads. `level`: the
@@ -80,13 +81,14 @@ type Seen = {
 function Probe() {
   const { tabs, level } = useSettingsTabs();
   const settings = useSettingsHref();
+  const text = useText();
   const seen: Seen = {
     settings,
-    tabs: tabs.map((tab) => tab.label),
-    opens: Object.fromEntries(tabs.map((tab) => [tab.label, tab.href])),
-    level: level?.label ?? null,
+    tabs: tabs.map((tab) => text(tab.label)),
+    opens: Object.fromEntries(tabs.map((tab) => [text(tab.label), tab.href])),
+    level: level ? text(level.label) : null,
     column: Object.fromEntries(
-      (level?.groups ?? []).map((group) => [group.label ?? level?.label, group.links.map((link) => link.label)])
+      (level?.groups ?? []).map((group) => [text(group.label ?? level?.label), group.links.map((link) => link.label)])
     ),
   };
   return createElement('pre', null, JSON.stringify(seen));
@@ -132,7 +134,13 @@ const IAM_ALL = [
   'iam:ListManifests',
   'iam:Explain',
 ];
-const ALL_PLATFORM = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives', ...IAM_ALL];
+const ALL_PLATFORM = [
+  'nexus:ReadSystem',
+  'nexus:ListUsers',
+  'nexus:ListDrives',
+  'nexus:UpdatePlatformLanguages',
+  ...IAM_ALL,
+];
 // At an organization or a workspace IAM answers its platform-only actions false.
 const IAM_CONTAINER = ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListGroups', 'iam:ListAttachments'];
 // The first group has no heading: the test names it after its level (Platform).
@@ -173,7 +181,15 @@ describe('who sees what in Settings', () => {
     expect(seen.opens.Platform).toBe('/settings/general');
     expect(platform.level).toBe('Platform');
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
-    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations', 'Users', 'Groups']);
+    expect(platform.column.Platform).toEqual([
+      'General',
+      'Theme',
+      'Language',
+      'Organizations',
+      'Users',
+      'Groups',
+      'Analytics',
+    ]);
     expect(platform.column.Resources).toContain('Drives');
     expect(platform.column.Access).toEqual(PLATFORM_ACCESS);
     // A feature's detail, as a workspace's Features group (#1911).
@@ -185,7 +201,7 @@ describe('who sees what in Settings', () => {
 
     const organization = await seenBy(root, seen.opens.Organization);
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups'],
+      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });
@@ -224,7 +240,7 @@ describe('who sees what in Settings', () => {
     const organization = await seenBy(olivia, seen.opens.Organization);
     expect(organization.level).toBe('Organization');
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users'],
+      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });
@@ -354,7 +370,7 @@ describe('who sees what in Settings', () => {
     const platform = await seenBy(sam, seen.opens.Platform);
     expect(platform.level).toBe('Platform');
     expect(Object.keys(platform.column)).toEqual(PLATFORM_GROUPS);
-    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations']);
+    expect(platform.column.Platform).toEqual(['General', 'Theme', 'Organizations', 'Analytics']);
     expect(platform.column.Access).toEqual(['Features', 'Core Services', 'Modules']);
     expect(platform.column.Features).toEqual(FEATURE_PAGES_COLUMN);
     expect(platform.column.System).toEqual(expect.arrayContaining(['Overview', 'Layers', 'Diagrams']));

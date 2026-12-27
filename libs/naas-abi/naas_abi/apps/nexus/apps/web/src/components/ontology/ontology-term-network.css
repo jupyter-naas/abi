@@ -3,7 +3,7 @@
 .ontology-term-head { min-width:0; }
 .ontology-term-toolbar h1 { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-lg,18px); font-weight:600; line-height:1.4; }
 .ontology-term-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; }
-.ontology-term-legend { display:flex; align-items:center; gap:6px; min-height:28px; margin-left:auto; color:var(--foreground-hex); font-size:12px; cursor:pointer; }
+.ontology-term-legend { display:flex; align-items:center; gap:6px; min-height:28px; margin-inline-start:auto; color:var(--foreground-hex); font-size:12px; cursor:pointer; }
 .ontology-term-legend input { width:13px; height:13px; margin:0; accent-color:var(--workspace-accent,var(--color-primary)); cursor:pointer; }
 .ontology-term-toolbar button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:28px; padding:4px 8px; border:1px solid transparent; border-radius:0; background:transparent; color:var(--muted-foreground-hex); font-size:12px; cursor:pointer; }
 .ontology-term-toolbar button:hover { background:var(--muted-bg-hex); color:var(--foreground-hex); }
@@ -20,9 +20,9 @@
 .ontology-term-toolbar .ontology-quick-filter:hover { background-color:color-mix(in srgb,var(--workspace-accent,var(--color-primary)) 22%,transparent); color:var(--workspace-accent,var(--color-primary)); }
 .ontology-term-toolbar .ontology-quick-filter[aria-pressed="true"],
 .ontology-term-toolbar .ontology-quick-filter[aria-pressed="true"]:hover { background-color:var(--workspace-accent,var(--color-primary)); color:#fff; }
-.ontology-term-toolbar .ontology-term-title { display:block; max-width:100%; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--foreground-hex); font:inherit; text-align:left; }
+.ontology-term-toolbar .ontology-term-title { display:block; max-width:100%; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--foreground-hex); font:inherit; text-align:start; }
 .ontology-term-toolbar .ontology-term-title:hover { background:transparent; color:var(--workspace-accent,var(--color-primary)); }
-.ontology-term-status-hint { margin-left:auto; font-size:var(--font-size-caption); }
+.ontology-term-status-hint { margin-inline-start:auto; font-size:var(--font-size-caption); }
 .ontology-term-body { display:flex; flex:1; min-width:0; min-height:0; }
 .ontology-term-canvas { position:relative; flex:1; min-width:0; min-height:0; background:var(--background-hex); }
 .ontology-term-viewport { position:absolute; inset:0; display:flex; min-width:0; min-height:0; }

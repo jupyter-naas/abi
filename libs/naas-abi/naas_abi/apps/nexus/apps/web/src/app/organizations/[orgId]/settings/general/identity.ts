@@ -2,6 +2,9 @@
  * Organization Settings › General: the organization's identity, the pure part (what
  * the form edits, and the `PATCH /api/organizations/<id>` body of what changed).
  */
+import { useMemo } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, type Text } from '@/i18n/message';
 
 export const IDENTITY_FIELDS = [
   'name',
@@ -30,25 +33,57 @@ export type IdentityFieldSpec = {
   autoComplete?: string;
 };
 
-export const ORGANIZATION_FIELDS: IdentityFieldSpec[] = [
-  { field: 'name', label: 'Name', placeholder: 'Acme', hint: 'How the organization is shown in Nexus' },
-  { field: 'legal_name', label: 'Legal name', placeholder: 'Acme Holding SAS', autoComplete: 'organization' },
-  { field: 'registration_number', label: 'Registration number', placeholder: 'SIREN, company number…' },
-  { field: 'vat_number', label: 'VAT number', placeholder: 'FR12345678901' },
+/** The fields with a placeholder (`settings.organization.general.identity.placeholders`). */
+type PlaceholderField = Exclude<IdentityField, 'postal_code' | 'city' | 'country'>;
+
+type IdentityFieldDef = Omit<IdentityFieldSpec, 'label' | 'placeholder' | 'hint'> & {
+  placeholder?: PlaceholderField;
+  hint?: 'name';
+};
+
+const ORGANIZATION_DEFS: IdentityFieldDef[] = [
+  { field: 'name', placeholder: 'name', hint: 'name' },
+  { field: 'legal_name', placeholder: 'legal_name', autoComplete: 'organization' },
+  { field: 'registration_number', placeholder: 'registration_number' },
+  { field: 'vat_number', placeholder: 'vat_number' },
 ];
 
-export const CONTACT_FIELDS: IdentityFieldSpec[] = [
-  { field: 'website', label: 'Website', placeholder: 'https://acme.com', type: 'url', autoComplete: 'url' },
-  { field: 'contact_email', label: 'Contact email', placeholder: 'contact@acme.com', type: 'email', autoComplete: 'email' },
+const CONTACT_DEFS: IdentityFieldDef[] = [
+  { field: 'website', placeholder: 'website', type: 'url', autoComplete: 'url' },
+  { field: 'contact_email', placeholder: 'contact_email', type: 'email', autoComplete: 'email' },
 ];
 
-export const ADDRESS_FIELDS: IdentityFieldSpec[] = [
-  { field: 'address_line1', label: 'Address', placeholder: 'Street and number', autoComplete: 'address-line1' },
-  { field: 'address_line2', label: 'Address, line 2', placeholder: 'Building, floor…', autoComplete: 'address-line2' },
-  { field: 'postal_code', label: 'Postal code', autoComplete: 'postal-code' },
-  { field: 'city', label: 'City', autoComplete: 'address-level2' },
-  { field: 'country', label: 'Country', autoComplete: 'country-name' },
+const ADDRESS_DEFS: IdentityFieldDef[] = [
+  { field: 'address_line1', placeholder: 'address_line1', autoComplete: 'address-line1' },
+  { field: 'address_line2', placeholder: 'address_line2', autoComplete: 'address-line2' },
+  { field: 'postal_code', autoComplete: 'postal-code' },
+  { field: 'city', autoComplete: 'address-level2' },
+  { field: 'country', autoComplete: 'country-name' },
 ];
+
+export type IdentityFieldGroups = {
+  organization: IdentityFieldSpec[];
+  contact: IdentityFieldSpec[];
+  address: IdentityFieldSpec[];
+};
+
+/** The identity form's inputs, in the page's language, in three groups (memoized). */
+export function useIdentityFields(): IdentityFieldGroups {
+  const t = useTranslations('settings.organization.general.identity');
+  return useMemo(() => {
+    const spec = ({ placeholder, hint, ...def }: IdentityFieldDef): IdentityFieldSpec => ({
+      ...def,
+      label: t(`fields.${def.field}`),
+      ...(placeholder ? { placeholder: t(`placeholders.${placeholder}`) } : {}),
+      ...(hint ? { hint: t(`hints.${hint}`) } : {}),
+    });
+    return {
+      organization: ORGANIZATION_DEFS.map(spec),
+      contact: CONTACT_DEFS.map(spec),
+      address: ADDRESS_DEFS.map(spec),
+    };
+  }, [t]);
+}
 
 /** The form's values from `GET /api/organizations/<id>`: a missing field is blank. */
 export function identityFrom(data: Partial<Record<IdentityField, unknown>>): OrganizationIdentity {
@@ -86,20 +121,22 @@ export function normalizeWebsite(value: string): string {
   return `https://${trimmed}`;
 }
 
-/** The API's refusal of a save, in words for the page. */
-export function identitySaveError(status: number, detail: unknown): string {
-  if (status === 403) return "Only the organization's administrators can change its details.";
+/** The API's refusal of a save, in words for the page (its own `detail` as it says it, D6). */
+export function identitySaveError(status: number, detail: unknown): Text {
+  if (status === 403) return msg('settings.organization.general.saveError.forbidden');
   if (status === 422 && Array.isArray(detail)) {
     const fields = detail
       .map((issue) => (Array.isArray(issue?.loc) ? issue.loc[issue.loc.length - 1] : null))
       .filter((field): field is string => typeof field === 'string');
-    if (fields.includes('website')) return 'The website is an http(s) address, such as https://example.com.';
-    if (fields.includes('contact_email')) return 'The contact email is not an email address.';
-    if (fields.includes('timezone')) return 'The timezone is not one the server knows.';
-    if (fields.length) return `Check ${fields.join(', ').replace(/_/g, ' ')}.`;
+    if (fields.includes('website')) return msg('settings.organization.general.saveError.website');
+    if (fields.includes('contact_email')) return msg('settings.organization.general.saveError.contactEmail');
+    if (fields.includes('timezone')) return msg('settings.organization.general.saveError.timezone');
+    if (fields.length) {
+      return msg('settings.organization.general.saveError.check', { fields: fields.join(', ').replace(/_/g, ' ') });
+    }
   }
   if (typeof detail === 'string' && detail) return detail;
-  return 'The changes could not be saved.';
+  return msg('settings.organization.general.saveError.generic');
 }
 
 /**

@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 /**
  * Detach, asked first: the one control every access table uses (a person's page, a group's,
  * where a policy is attached). ``confirming`` is whether this row asks now; the table keeps
@@ -11,7 +13,7 @@ export function ConfirmDetach({
   onAsk,
   onKeep,
   onConfirm,
-  verb = 'Detach',
+  verb = 'detach',
 }: {
   /** What the Detach button says to assistive technology: what, from whom, where. */
   label: string;
@@ -20,22 +22,23 @@ export function ConfirmDetach({
   onKeep: () => void;
   onConfirm: () => void;
   /** The action said on the button: Detach, or Remove (a member from a group). */
-  verb?: string;
+  verb?: 'detach' | 'remove';
 }) {
+  const t = useTranslations('access.holdings');
   if (!confirming) {
     return (
       <button type="button" className="access-button" aria-label={label} onClick={onAsk}>
-        {verb}
+        {t('verb', { verb })}
       </button>
     );
   }
   return (
     <span className="access-holding-confirm">
       <button type="button" className="access-button access-holding-danger" onClick={onConfirm}>
-        Confirm {verb.toLowerCase()}
+        {t('confirmVerb', { verb })}
       </button>
       <button type="button" className="access-button" onClick={onKeep}>
-        Keep
+        {t('keep')}
       </button>
     </span>
   );

@@ -1,5 +1,5 @@
 import { isTransientPanelSection, type SidebarSection } from '@/stores/workspace';
-import { SECTION_LABELS } from './sidebar/section-labels';
+import { SIDEBAR_SECTIONS } from './sidebar/section-labels';
 
 /** True on a workspace's Home desk (`/workspace/<id>/home`). */
 export function isWorkspaceHome(pathname: string | null | undefined, workspaceId: string | null): boolean {
@@ -35,7 +35,7 @@ export function pageSection(
   const prefix = `/workspace/${workspaceId}/`;
   if (!pathname.startsWith(prefix)) return null;
   const segment = pathname.slice(prefix.length).split(/[/?#]/)[0];
-  const section = (Object.keys(SECTION_LABELS) as SidebarSection[]).find((s) => s === segment);
+  const section = SIDEBAR_SECTIONS.find((s) => s === segment);
   return section && !NO_COLUMN_SECTIONS.has(section) ? section : null;
 }
 

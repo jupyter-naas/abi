@@ -1,7 +1,9 @@
 import type { ComponentProps, ReactNode } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { ArrowLeft, Download, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isMessage, useText, type Message } from '@/i18n/message';
 import { PageHeader } from '@/components/ui/page-header';
 import type { ToolbarItem } from '@/components/ui/toolbar';
 import { SearchBox } from '@/components/ui/search-box';
@@ -16,7 +18,15 @@ import { USERS_EXPORT_FORMATS, UsersExportMenu } from '@/components/settings/use
  * A settings page's header: the kit's PageHeader, with Reload first of the secondary actions
  * (in the ⋯ menu once they fold).
  */
-export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
+export function SettingsPageHeader({
+  description,
+  ...props
+}: Omit<Parameters<typeof PageHeader>[0], 'description'> & {
+  /** The line under the title: a message of the catalog (`settings-page-descriptions`), or a text. */
+  description?: Parameters<typeof PageHeader>[0]['description'] | Message;
+}) {
+  const text = useText();
+  const tc = useTranslations('common');
   const reload = useSettingsReload();
   const reloadItem: ToolbarItem | null = reload && {
     id: 'reload',
@@ -24,7 +34,7 @@ export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
     menu: [
       {
         id: 'reload',
-        label: 'Reload',
+        label: tc('reload'),
         icon: <RefreshCw size={14} />,
         disabled: reload.reloading,
         onSelect: () => void reload.reload(),
@@ -32,7 +42,13 @@ export function SettingsPageHeader(props: Parameters<typeof PageHeader>[0]) {
     ],
   };
   const secondary = reloadItem ? [reloadItem, ...(props.secondary ?? [])] : props.secondary;
-  return <PageHeader {...props} secondary={secondary} />;
+  return <PageHeader {...props} description={isMessage(description) ? text(description) : description} secondary={secondary} />;
+}
+
+/** Export, in the page's language, where only a node fits (a menu row built outside a component). */
+function ExportLabel() {
+  const tc = useTranslations('common');
+  return <>{tc('export')}</>;
 }
 
 /** A header's Export (CSV or Excel) as a secondary action: an Export sub-menu once folded. */
@@ -44,7 +60,7 @@ export function settingsExportItem(props: ComponentProps<typeof UsersExportMenu>
       {
         kind: 'submenu',
         id: 'export',
-        label: 'Export',
+        label: <ExportLabel />,
         icon: <Download size={14} />,
         disabled: props.disabled,
         items: USERS_EXPORT_FORMATS.map(({ format, label }) => ({
@@ -65,8 +81,9 @@ export const settingsTable = {
   wrapper: 'max-h-[65vh] overflow-auto border border-border bg-card',
   // Separate borders: with collapsed borders a sticky header loses its bottom border on scroll.
   table: 'w-full border-separate border-spacing-0 text-sm',
-  headRow: 'text-left',
-  th: 'sticky top-0 z-[1] border-b border-border bg-muted px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground',
+  headRow: 'text-start',
+  // `text-start` on the cell too: a header cell centres itself when it inherits `start` (#2241).
+  th: 'sticky top-0 z-[1] border-b border-border bg-muted px-3 py-2 text-start text-xs font-medium uppercase tracking-wide text-muted-foreground',
   row: 'transition-colors hover:bg-muted/40 [&:last-child>td]:border-b-0',
   td: 'border-b border-border px-3 py-3 align-middle',
 };
@@ -128,20 +145,15 @@ export function SettingsTableToolbar({
   className?: string;
 }) {
   return (
-    <div className={cn('space-y-2', className)}>
-      {meta ? <p className="text-xs text-muted-foreground">{meta}</p> : null}
+    <div className={cn('flex flex-col gap-2', className)}>
+      {/* Empty while its content (Clear) shows nothing: no room taken then. */}
+      {meta ? <p className="empty:hidden text-xs text-muted-foreground">{meta}</p> : null}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <SearchBox value={search} onChange={onSearchChange} placeholder={searchPlaceholder} className="flex-1" />
         {filters ? <div className="flex flex-wrap items-center gap-2">{filters}</div> : null}
       </div>
     </div>
   );
-}
-
-/** "3 of 12 agents" when filtered, "12 agents" otherwise. */
-export function countLabel(shown: number, total: number, noun: string, plural = `${noun}s`): string {
-  const word = total === 1 ? noun : plural;
-  return shown === total ? `${total} ${word}` : `${shown} of ${total} ${word}`;
 }
 
 /**
@@ -151,16 +163,18 @@ export function countLabel(shown: number, total: number, noun: string, plural = 
 export function SettingsBackButton({ label, href, onClick }: { label: string; href?: string; onClick?: () => void }) {
   const className =
     'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
+  const t = useTranslations('access.kit.settingsUi');
+  const back = t('backTo', { label });
   const icon = <ArrowLeft size={14} />;
   if (href) {
     return (
-      <Link href={href} className={className} aria-label={`Back to ${label}`} title={`Back to ${label}`} data-action="back">
+      <Link href={href} className={className} aria-label={back} title={back} data-action="back">
         {icon}
       </Link>
     );
   }
   return (
-    <button type="button" className={className} onClick={onClick} aria-label={`Back to ${label}`} title={`Back to ${label}`} data-action="back">
+    <button type="button" className={className} onClick={onClick} aria-label={back} title={back} data-action="back">
       {icon}
     </button>
   );

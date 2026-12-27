@@ -1,15 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
+import { useNavText } from '@/components/shell/nav-registry';
+import { errorText, msg, useText, UserError, type Text } from '@/i18n/message';
 import { PageHeader } from '@/components/ui/page-header';
 import { appsPath } from './lib/apps-route';
 import {
-  AppWindow, ExternalLink, RefreshCw, AlertTriangle, Info,
+  AppWindow, ExternalLink, RefreshCw, Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { appIframeSandbox, applyDevAppUrl, isBundledAppHtmlUrl, portalPagesSsoEmbedUrl, remoteAppGrantUrl, remoteAppParts, resolveAppEmbedUrl, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
+import { appBaseEmbedUrl, applyDevAppUrl, isBundledAppHtmlUrl, remoteAppGrantUrl, remoteAppParts, resolveAppExternalUrl, portalSsoTokenRequest, withAppHtmlAccessToken, withPagesSsoToken, withRemoteAppWorkspace, remoteGrantRenewDelayMs } from '@/lib/app-html';
 import { getApiUrl, getDevAppUrlOverrides, getEnvironment } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { useAppsStore } from '@/stores/apps';
@@ -18,12 +21,14 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { usePrompt } from '@/components/ui/dialogs';
 import { useDocumentTitleDetail } from '@/contexts/tenant-context';
-import { appEditorPath, appProjectsApi, type AppProject } from '@/lib/app-projects';
+import { appEditorPath, appProjectsApi, appProjectsErrorText, type AppProject } from '@/lib/app-projects';
 import { AppsMenuBar } from '@/components/apps-builder/apps-menu-bar';
 import type { MenuEntry } from '@/components/ui/menu';
 import { ViewBar } from './components/view-bar';
 import { parseAppsFacets, withAppsFacets } from './lib/apps-facets';
-import { appsBadge, visibleAppCount, visibleAppGroups } from './lib/apps-count';
+import { visibleAppCount, visibleAppGroups } from './lib/apps-count';
+import { EmbedBody } from './components/embed-body';
+import { useAppsSchema } from './components/use-apps-schema';
 import { DatabaseBody } from './components/views';
 import { useAppViews } from './components/use-app-views';
 import {
@@ -67,18 +72,19 @@ function EmbedView({
     env: getEnvironment(),
     overrides: getDevAppUrlOverrides(),
   });
-  const baseEmbedUrl = useMemo(() => {
-    const resolved = resolveAppEmbedUrl(catalogUrl);
-    if (portalSsoTokenRequest(record.id, resolved, workspaceId)) {
-      return portalPagesSsoEmbedUrl(resolved);
-    }
-    return resolved;
-  }, [catalogUrl, record.id, workspaceId]);
+  // Kept across a refresh of the list, which makes new records: an open app is not reloaded.
+  const portalApp = useMemo(
+    () => ({ id: record.id, portalSignIn: record.portalSignIn }),
+    [record.id, record.portalSignIn],
+  );
+  const baseEmbedUrl = useMemo(() => appBaseEmbedUrl(portalApp, catalogUrl), [portalApp, catalogUrl]);
   const [embedUrl, setEmbedUrl] = useState<string | null>(
     isBundledAppHtmlUrl(catalogUrl) ? null : baseEmbedUrl,
   );
-  const [embedError, setEmbedError] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState(false);
+  const [embedError, setEmbedError] = useState<Text | null>(null);
+  const t = useTranslations('apps.embed');
+  const tc = useTranslations('common');
+  const tShell = useTranslations('shell.sidebar.apps');
   const [reloadKey, setReloadKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ssoChildMinting = useRef(false);
@@ -100,7 +106,7 @@ function EmbedView({
       if (data?.type !== 'nexus:pages-sso-request') return;
       const now = Date.now();
       if (ssoChildMinting.current || now - ssoChildMintAt.current < 2500) return;
-      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      const ssoRequest = portalSsoTokenRequest(portalApp, baseEmbedUrl, workspaceId);
       if (!ssoRequest) return;
       ssoChildMinting.current = true;
       (async () => {
@@ -130,7 +136,7 @@ function EmbedView({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [baseEmbedUrl, workspaceId, record.id]);
+  }, [baseEmbedUrl, workspaceId, portalApp]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,7 +144,7 @@ function EmbedView({
 
     if (!isBundledAppHtmlUrl(catalogUrl)) {
       // The proof is for the origin actually framed. OpenApp on this app is enough.
-      const ssoRequest = portalSsoTokenRequest(record.id, baseEmbedUrl, workspaceId);
+      const ssoRequest = portalSsoTokenRequest(portalApp, baseEmbedUrl, workspaceId);
       if (!ssoRequest) {
         setEmbedUrl(baseEmbedUrl);
         return () => {
@@ -186,7 +192,7 @@ function EmbedView({
             body: JSON.stringify({ module_id: remote.moduleId, app: remote.app, workspace_id: workspaceId }),
           });
           if (!res.ok) {
-            throw new Error(`remote-grant HTTP ${res.status}`);
+            throw new UserError(msg('apps.embed.remoteGrantHttp', { status: res.status }));
           }
           const data = (await res.json()) as { path?: string; expires_in?: number };
           const path = String(data.path || '').trim();
@@ -202,7 +208,7 @@ function EmbedView({
           }
         } catch (err) {
           if (!cancelled) {
-            setEmbedError(err instanceof Error ? err.message : 'Failed to open the app');
+            setEmbedError(errorText(err, msg('apps.embed.openFailed')));
           }
         }
       })();
@@ -225,7 +231,7 @@ function EmbedView({
           }),
         });
         if (!res.ok) {
-          throw new Error(`access-token HTTP ${res.status}`);
+          throw new UserError(msg('apps.embed.accessTokenHttp', { status: res.status }));
         }
         const data = (await res.json()) as { access_token?: string };
         const token = String(data.access_token || '').trim();
@@ -237,7 +243,7 @@ function EmbedView({
         }
       } catch (err) {
         if (!cancelled) {
-          setEmbedError(err instanceof Error ? err.message : 'Failed to mint app token');
+          setEmbedError(errorText(err, msg('apps.embed.tokenFailed')));
         }
       }
     })();
@@ -245,30 +251,9 @@ function EmbedView({
     return () => {
       cancelled = true;
     };
-  }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id]);
+  }, [url, catalogUrl, baseEmbedUrl, reloadKey, workspaceId, record.id, portalApp]);
 
-  const handleLoad = useCallback(() => {
-    // Same-origin bundled apps are proxied via /app-html/ — never flag them blocked.
-    if (isBundledAppHtmlUrl(catalogUrl)) {
-      setBlocked(false);
-      return;
-    }
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      if (doc && (!doc.body || doc.body.innerHTML === '')) {
-        setBlocked(true);
-        return;
-      }
-    } catch {
-      // SecurityError = cross-origin page loaded successfully.
-    }
-    setBlocked(false);
-  }, [catalogUrl]);
-
-  const handleReload = () => {
-    setBlocked(false);
-    setReloadKey((k) => k + 1);
-  };
+  const handleReload = () => setReloadKey((k) => k + 1);
 
   // Metadata is opt-in: the panel only shows it when the user asks for it here.
   const detailShown = activePanelSection === 'apps' && appDetailOpen;
@@ -297,7 +282,7 @@ function EmbedView({
   // straight in the editor. Apps that cannot be edited stay visible but greyed,
   // so the menu reads as the whole catalogue rather than a filtered remnant.
   const editItems: MenuEntry[] = [
-    { id: 'apps-heading', kind: 'heading', label: 'Apps' },
+    { id: 'apps-heading', kind: 'heading', label: tc('apps') },
     ...records.map((candidate) => ({
       id: `app-${candidate.id}`,
       label: candidate.name,
@@ -305,18 +290,18 @@ function EmbedView({
       disabled: candidate.source !== 'module' || !onEdit,
       title:
         candidate.source === 'module'
-          ? `Edit a copy of ${candidate.name} in the Apps editor`
-          : `${candidate.name} is an external app — there is no source to edit`,
+          ? t('editMenu.editCopy', { name: candidate.name })
+          : t('editMenu.external', { name: candidate.name }),
       onSelect: () => onEdit?.(candidate),
     })),
     ...(projects.length
       ? ([
           { id: 'sep-projects', kind: 'separator' },
-          { id: 'projects-heading', kind: 'heading', label: 'App projects' },
+          { id: 'projects-heading', kind: 'heading', label: t('editMenu.projects') },
           ...projects.map((project) => ({
             id: `project-${project.slug}`,
             label: `${project.icon_emoji ? `${project.icon_emoji} ` : ''}${project.title}`,
-            title: `Open ${project.title} in the Apps editor`,
+            title: t('editMenu.openProject', { name: project.title }),
             onSelect: () => onOpenProject(project),
           })),
         ] satisfies MenuEntry[])
@@ -330,12 +315,12 @@ function EmbedView({
         nav={
           <AppsMenuBar
             onNewApp={onNewApp}
-            fileExtras={[{ id: 'all-apps', label: 'All apps', onSelect: onBack }]}
+            fileExtras={[{ id: 'all-apps', label: tShell('allApps'), onSelect: onBack }]}
             editItems={editItems}
             editDisabled={!APP_EDIT_ENABLED}
-            editDisabledTitle="Editing an app is temporarily unavailable"
+            editDisabledTitle={t('editUnavailable')}
             trailing={
-              <span className="ml-2 min-w-0 truncate border-l border-border pl-2 text-xs font-medium text-foreground">
+              <span className="ms-2 min-w-0 truncate border-s border-border ps-2 text-xs font-medium text-foreground">
                 {record.name}
               </span>
             }
@@ -346,7 +331,7 @@ function EmbedView({
             <button
               type="button"
               onClick={toggleDetail}
-              title={detailShown ? 'Hide details' : 'Show details'}
+              title={detailShown ? t('hideDetails') : t('showDetails')}
               className={headerBtn(detailShown)}
             >
               <Info size={16} />
@@ -354,7 +339,7 @@ function EmbedView({
             <button
               type="button"
               onClick={handleReload}
-              title="Reload"
+              title={tc('reload')}
               className={headerBtn(false)}
             >
               <RefreshCw size={16} />
@@ -363,7 +348,7 @@ function EmbedView({
               href={externalHref}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open in new tab"
+              title={tc('openInNewTab')}
               className={headerBtn(false)}
             >
               <ExternalLink size={16} />
@@ -372,61 +357,16 @@ function EmbedView({
         }
       />
 
-      {/* Body: full-width iframe. Detail lives in the left section panel. */}
+      {/* Body: full-width iframe, or the "Open" button of a new-tab app. Detail lives in the left section panel. */}
       <div className="relative flex-1 overflow-hidden bg-muted/20">
-        {embedError ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-            <AlertTriangle size={36} className="text-amber-500" />
-            <div>
-              <p className="font-semibold text-foreground">Could not open app</p>
-              <p className="mt-1 max-w-xs text-sm text-muted-foreground">{embedError}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleReload}
-              className="flex items-center gap-2 bg-workspace-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-workspace-accent/90"
-            >
-              <RefreshCw size={14} />
-              Retry
-            </button>
-          </div>
-        ) : blocked ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-            <AlertTriangle size={36} className="text-amber-500" />
-            <div>
-              <p className="font-semibold text-foreground">Embedding blocked</p>
-              <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-                This site has disabled embedding via{' '}
-                <code className="rounded bg-muted px-1 py-0.5 text-xs">X-Frame-Options</code>. Open it
-                in a new tab instead.
-              </p>
-            </div>
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 bg-workspace-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-workspace-accent/90"
-            >
-              <ExternalLink size={14} />
-              Open {record.name}
-            </a>
-          </div>
-        ) : !embedUrl ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            Preparing secure app session…
-          </div>
-        ) : (
-          <iframe
-            key={`${reloadKey}:${embedUrl}`}
-            ref={iframeRef}
-            src={embedUrl}
-            title={record.name}
-            onLoad={handleLoad}
-            className="h-full w-full border-0"
-            sandbox={appIframeSandbox(url)}
-            allow="fullscreen"
-          />
-        )}
+        <EmbedBody
+          record={record}
+          embedUrl={embedUrl}
+          error={embedError}
+          onRetry={handleReload}
+          reloadKey={reloadKey}
+          iframeRef={iframeRef}
+        />
       </div>
     </div>
   );
@@ -437,10 +377,11 @@ function EmbedView({
 // ---------------------------------------------------------------------------
 
 function EmptyState({ filtered }: { filtered: boolean }) {
+  const t = useTranslations('apps.empty');
   if (filtered) {
     return (
       <p className="py-16 text-center text-sm text-muted-foreground">
-        No apps match this view. Adjust the search or the filters.
+        {t('noMatch')}
       </p>
     );
   }
@@ -448,10 +389,8 @@ function EmptyState({ filtered }: { filtered: boolean }) {
     <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
       <AppWindow size={40} className="text-muted-foreground/30" />
       <div>
-        <p className="font-medium text-foreground">No apps installed yet</p>
-        <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-          Install modules from the Marketplace to see their apps here.
-        </p>
+        <p className="font-medium text-foreground">{t('noAppsTitle')}</p>
+        <p className="mt-1 max-w-sm text-sm text-muted-foreground">{t('noApps')}</p>
       </div>
     </div>
   );
@@ -462,11 +401,12 @@ function EmptyState({ filtered }: { filtered: boolean }) {
 // ---------------------------------------------------------------------------
 
 function AppProjectsStrip({ projects, onOpen }: { projects: AppProject[]; onOpen: (p: AppProject) => void }) {
+  const t = useTranslations('apps.projects');
   if (!projects.length) return null;
   return (
     <section className="mb-6">
       <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        App projects
+        {t('title')}
       </h2>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
         {projects.map((project) => (
@@ -474,21 +414,21 @@ function AppProjectsStrip({ projects, onOpen }: { projects: AppProject[]; onOpen
             key={project.slug}
             type="button"
             onClick={() => onOpen(project)}
-            className="flex items-start gap-2 border border-border bg-background p-3 text-left transition-colors hover:border-workspace-accent/50 hover:bg-muted/40"
+            className="flex items-start gap-2 border border-border bg-background p-3 text-start transition-colors hover:border-workspace-accent/50 hover:bg-muted/40"
           >
             <span className="text-lg leading-none">{project.icon_emoji || '✨'}</span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-foreground">{project.title}</span>
+              <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{project.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
                 {project.submission
-                  ? `Submitted · ${project.submission.branch}`
+                  ? t('submitted', { branch: project.submission.branch })
                   : project.origin
-                    ? `Copy of ${project.origin.app_id}`
-                    : 'Built in Nexus'}
+                    ? t('copyOf', { app: project.origin.app_id })
+                    : t('builtInNexus')}
               </span>
             </span>
             {project.dirty && (
-              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-500" title="Unsaved changes" />
+              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-500" title={t('unsaved')} />
             )}
           </button>
         ))}
@@ -525,8 +465,13 @@ export default function AppsPage() {
   const [activeApp, setActiveApp] = useState<AppRecord | null>(null);
   const [search, setSearch] = useState('');
   const [projects, setProjects] = useState<AppProject[]>([]);
-  const [projectError, setProjectError] = useState<string | null>(null);
+  const [projectError, setProjectError] = useState<Text | null>(null);
   const { prompt, dialog: promptDialog } = usePrompt();
+  const t = useTranslations('apps');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  const text = useText();
+  const schema = useAppsSchema();
 
   const views = useAppViews(urlWorkspaceId);
   // Category and module picked in the Apps sidebar (#1661), kept in the URL.
@@ -540,17 +485,17 @@ export default function AppsPage() {
 
   const handleNewApp = async () => {
     const title = await prompt({
-      title: 'New app',
-      description: 'A static app (HTML, CSS, JavaScript) you build with the Apps agent.',
-      placeholder: 'Your App Name',
-      confirmLabel: 'Create',
+      title: t('newApp.title'),
+      description: t('newApp.description'),
+      placeholder: t('newApp.placeholder'),
+      confirmLabel: tc('create'),
     });
     if (!title) return;
     try {
       const created = await appProjectsApi.create(urlWorkspaceId, title.trim());
       router.push(appEditorPath(urlWorkspaceId, created.slug));
     } catch (e) {
-      setProjectError((e as Error).message);
+      setProjectError(appProjectsErrorText(e));
     }
   };
 
@@ -559,7 +504,7 @@ export default function AppsPage() {
       const copy = await appProjectsApi.importModuleApp(urlWorkspaceId, record.id);
       router.push(appEditorPath(urlWorkspaceId, copy.slug));
     } catch (e) {
-      setProjectError((e as Error).message);
+      setProjectError(appProjectsErrorText(e));
     }
   };
 
@@ -631,8 +576,8 @@ export default function AppsPage() {
 
   const view = views.activeView;
   const groups = useMemo(
-    () => visibleAppGroups(records, facets, view, search),
-    [records, facets, view, search],
+    () => visibleAppGroups(schema, records, facets, view, search),
+    [schema, records, facets, view, search],
   );
 
   const visibleCount = useMemo(() => visibleAppCount(groups), [groups]);
@@ -643,7 +588,7 @@ export default function AppsPage() {
       <div className="flex h-full flex-col">
         {projectError && (
           <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-            {projectError}
+            {text(projectError)}
           </div>
         )}
         <EmbedView
@@ -664,24 +609,25 @@ export default function AppsPage() {
   return (
     <div className="flex h-full flex-col">
       <Header
-        title="Apps"
-        subtitle="Your installed and configured apps"
+        title={nav.label('apps')}
+        subtitle={t('page.subtitle')}
         nav={<AppsMenuBar onNewApp={() => void handleNewApp()} />}
       />
       {promptDialog}
       {projectError && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {projectError}
+          {text(projectError)}
         </div>
       )}
 
       <div className="flex-1 overflow-auto">
         <div className="space-y-4 px-6 pb-6 pt-4">
           <PageHeader
-            title="Apps"
-            description="Your installed and configured apps"
-            // What the database below holds, after the facets, the view's filters and the search.
-            badge={appsBadge(visibleCount, !(loading && records.length === 0))}
+            title={nav.label('apps')}
+            description={t('page.subtitle')}
+            // What the database below holds, after the facets, the view's filters and the search;
+            // none until the apps have loaded.
+            badge={loading && records.length === 0 ? undefined : t('count', { count: visibleCount })}
           />
           <ViewBar
             api={views}
@@ -692,12 +638,12 @@ export default function AppsPage() {
           />
           {loading && (
             <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
-              <AppWindow size={18} className="mr-2 animate-pulse" /> Loading apps...
+              <AppWindow size={18} className="me-2 animate-pulse" /> {t('page.loading')}
             </div>
           )}
           {error && (
             <div className="border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
-              Failed to load: {error}
+              {t('page.loadFailed', { error })}
             </div>
           )}
           <AppProjectsStrip

@@ -2,6 +2,7 @@
 
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -111,6 +112,8 @@ export function useSettingsReload(): Pick<SettingsReloadValue, 'reload' | 'reloa
 
 /** Reload button for settings page headers, an icon as on every Users page (`useSettingsReload`). */
 export function SettingsReloadButton({ className }: { className?: string }) {
+  const t = useTranslations('access.kit.settingsReload');
+  const tc = useTranslations('common');
   const context = useSettingsReload();
   if (!context) return null;
   return (
@@ -118,8 +121,8 @@ export function SettingsReloadButton({ className }: { className?: string }) {
       variant="secondary"
       onClick={() => void context.reload()}
       disabled={context.reloading}
-      title="Reload: skip the 24h cache and fetch this page's data again"
-      aria-label="Reload"
+      title={t('title')}
+      aria-label={tc('reload')}
       data-action="reload"
       className={className}
     >

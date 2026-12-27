@@ -20,6 +20,8 @@ class User(BaseModel):
     bio: str | None = None
     linkedin_url: str | None = None
     github_handle: str | None = None
+    # The web app's language the person chose (Account > Appearance); null: none.
+    language: str | None = None
     is_superadmin: bool = False
 
 
@@ -33,6 +35,8 @@ class UserUpdate(BaseModel):
     # An empty string clears the field.
     linkedin_url: str | None = Field(None, max_length=500)
     github_handle: str | None = Field(None, max_length=100)
+    # The web app's language (``core/languages.py``); an empty string clears the choice.
+    language: str | None = Field(None, max_length=16)
 
     @field_validator("linkedin_url")
     @classmethod
@@ -55,4 +59,3 @@ class UserUpdate(BaseModel):
         if normalized is None:
             raise ValueError("Enter a GitHub username, like octocat")
         return normalized
-

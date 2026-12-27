@@ -6,7 +6,9 @@
  * minimap or double-click a span to zoom.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertCircle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Layers, ZoomOut } from 'lucide-react';
+import { inlineStep } from '@/i18n/bidi';
 import { Button } from '@/components/ui/button';
 import { SearchBox } from '@/components/ui/search-box';
 import { Hint } from '../data/data-ui';
@@ -62,6 +64,7 @@ function Minimap({
   return (
     <div
       ref={ref}
+      dir="ltr"
       className="trace-minimap"
       role="presentation"
       onPointerDown={(e) => {
@@ -89,7 +92,7 @@ function Minimap({
           return (
             <rect
               key={row.span.span_id}
-              x={p.left}
+              x={p.start}
               width={Math.max(p.width, 0.15)}
               y={(i % lanes) + 0.15}
               height={0.7}
@@ -102,7 +105,7 @@ function Minimap({
         <span
           className="trace-minimap-window"
           style={{
-            left: `${(Math.min(...selection) / total) * 100}%`,
+            insetInlineStart: `${(Math.min(...selection) / total) * 100}%`,
             width: `${(Math.abs(selection[1] - selection[0]) / total) * 100}%`,
           }}
         />
@@ -115,9 +118,9 @@ function Ruler({ window }: { window: [number, number] }) {
   const marks = ticks(window[0], window[1]);
   const total = Math.max(window[1] - window[0], 1e-6);
   return (
-    <div className="trace-ruler" aria-hidden="true">
+    <div className="trace-ruler" dir="ltr" aria-hidden="true">
       {marks.map((t) => (
-        <span key={t} className="trace-tick" style={{ left: `${((t - window[0]) / total) * 100}%` }}>
+        <span key={t} className="trace-tick" style={{ insetInlineStart: `${((t - window[0]) / total) * 100}%` }}>
           {formatSpanMs(t)}
         </span>
       ))}
@@ -144,6 +147,8 @@ function SpanRow({
   onToggle: () => void;
   onZoom: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.traces');
+  const tc = useTranslations('common');
   const { span } = row;
   const color = serviceColor(span.service);
   const p = placement(span.start_ms, span.duration_ms, window);
@@ -162,12 +167,12 @@ function SpanRow({
       onClick={onSelect}
       onDoubleClick={onZoom}
     >
-      <span className="trace-label" style={{ paddingLeft: 8 + depth * 14 }}>
+      <span className="trace-label" style={{ paddingInlineStart: 8 + depth * 14 }}>
         {row.children ? (
           <button
             type="button"
             className="trace-caret"
-            aria-label={collapsed ? 'Expand' : 'Collapse'}
+            aria-label={collapsed ? t('expand') : t('collapse')}
             onClick={(e) => {
               e.stopPropagation();
               onToggle();
@@ -185,13 +190,13 @@ function SpanRow({
         <span className="trace-name" title={span.name}>
           {span.name}
         </span>
-        {error && <AlertCircle size={12} className="trace-error-icon" aria-label="Error" />}
+        {error && <AlertCircle size={12} className="trace-error-icon" aria-label={tc('error')} />}
         {collapsed && row.children > 0 && <span className="trace-hidden-count">+{row.children}</span>}
       </span>
-      <span className="trace-lane">
+      <span className="trace-lane" dir="ltr">
         <span
           className="trace-bar"
-          style={{ left: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
+          style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: error ? '#EF4444' : color }}
         >
           {span.duration_ms > 0 && row.selfMs < span.duration_ms && (
             <span className="trace-bar-children" style={{ width: `${100 - (row.selfMs / span.duration_ms) * 100}%` }} />
@@ -200,7 +205,7 @@ function SpanRow({
             <span
               key={i}
               className="trace-bar-event"
-              style={{ left: `${span.duration_ms ? (event.offset_ms / span.duration_ms) * 100 : 0}%` }}
+              style={{ insetInlineStart: `${span.duration_ms ? (event.offset_ms / span.duration_ms) * 100 : 0}%` }}
               title={event.name}
             />
           ))}
@@ -209,10 +214,10 @@ function SpanRow({
           className={`trace-bar-label trace-bar-label-${side}`}
           style={
             side === 'right'
-              ? { left: `calc(${p.left + p.width}% + 6px)` }
+              ? { insetInlineStart: `calc(${p.start + p.width}% + 6px)` }
               : side === 'left'
-                ? { right: `calc(${100 - p.left}% + 6px)` }
-                : { right: `calc(${100 - p.left - p.width}% + 6px)` }
+                ? { insetInlineEnd: `calc(${100 - p.start}% + 6px)` }
+                : { insetInlineEnd: `calc(${100 - p.start - p.width}% + 6px)` }
           }
         >
           {formatSpanMs(span.duration_ms)}
@@ -222,15 +227,19 @@ function SpanRow({
   );
 }
 
-function groupSummary(group: SpanGroup): string {
+function groupSummary(group: SpanGroup, t: ReturnType<typeof useTranslations<'settings.platform.system.traces'>>): string {
   const calls = group.spans.length;
   const longest = Math.max(...group.spans.map((s) => s.duration_ms));
   return [
-    `${calls} calls to ${group.name}`,
-    `${formatSpanMs(group.total_ms)} in total, ${formatSpanMs(group.total_ms / calls)} on average, ${formatSpanMs(longest)} at most`,
-    group.every_ms !== null ? `one every ${formatSpanMs(group.every_ms)}` : null,
-    `from +${formatSpanMs(group.start_ms)} to +${formatSpanMs(group.end_ms)}`,
-    group.errors ? `${group.errors} failed` : null,
+    t('group.calls', { count: calls, name: group.name }),
+    t('group.totals', {
+      total: formatSpanMs(group.total_ms),
+      average: formatSpanMs(group.total_ms / calls),
+      longest: formatSpanMs(longest),
+    }),
+    group.every_ms !== null ? t('group.every', { every: formatSpanMs(group.every_ms) }) : null,
+    t('group.range', { start: formatSpanMs(group.start_ms), end: formatSpanMs(group.end_ms) }),
+    group.errors ? t('group.failed', { count: group.errors }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -252,6 +261,7 @@ function GroupRow({
   onToggle: () => void;
   onZoom: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.traces');
   const color = serviceColor(group.service);
   const range = placement(group.start_ms, group.end_ms - group.start_ms, window);
   return (
@@ -264,15 +274,15 @@ function GroupRow({
       data-group={group.key}
       className={`trace-row trace-group-row${group.errors ? ' trace-row-error' : ''}`}
       style={{ height: ROW_HEIGHT }}
-      title={groupSummary(group)}
+      title={groupSummary(group, t)}
       onClick={onToggle}
       onDoubleClick={onZoom}
     >
-      <span className="trace-label" style={{ paddingLeft: 8 + depth * 14 }}>
+      <span className="trace-label" style={{ paddingInlineStart: 8 + depth * 14 }}>
         <button
           type="button"
           className="trace-caret"
-          aria-label={open ? 'Fold calls' : 'Unfold calls'}
+          aria-label={open ? t('group.fold') : t('group.unfold')}
           onClick={(e) => {
             e.stopPropagation();
             onToggle();
@@ -292,13 +302,14 @@ function GroupRow({
           </span>
         )}
         <span className="trace-group-stats">
-          {formatSpanMs(group.total_ms)} total{group.every_ms !== null ? ` · every ${formatSpanMs(group.every_ms)}` : ''}
+          {t('group.total', { total: formatSpanMs(group.total_ms) })}
+          {group.every_ms !== null ? t('group.everyShort', { every: formatSpanMs(group.every_ms) }) : ''}
         </span>
       </span>
-      <span className="trace-lane">
+      <span className="trace-lane" dir="ltr">
         <span
           className="trace-group-range"
-          style={{ left: `${range.left}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
+          style={{ insetInlineStart: `${range.start}%`, width: `max(${range.width}%, 2px)`, borderColor: color }}
         />
         {group.spans.slice(0, GROUP_TICKS).map((span) => {
           const p = placement(span.start_ms, span.duration_ms, window);
@@ -306,7 +317,7 @@ function GroupRow({
             <span
               key={span.span_id}
               className="trace-group-tick"
-              style={{ left: `${p.left}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
+              style={{ insetInlineStart: `${p.start}%`, width: `max(${p.width}%, 2px)`, backgroundColor: span.status === 'error' ? '#EF4444' : color }}
             />
           );
         })}
@@ -327,6 +338,7 @@ export function Waterfall({
   /** Fixed height (embedded); otherwise fills its container. */
   height?: number;
 }) {
+  const t = useTranslations('settings.platform.system.traces');
   const tree = useMemo(() => buildTree(trace), [trace]);
   const rows = useMemo(() => flattenTree(tree), [tree]);
   const childCount = useMemo(() => new Map(rows.map((r) => [r.span.span_id, r.children])), [rows]);
@@ -428,7 +440,9 @@ export function Waterfall({
       const current = shown[index];
       if (current.kind !== 'span') return;
       const id = current.row.span.span_id;
-      if ((event.key === 'ArrowLeft') !== collapsed.has(id) && current.row.children) toggle(id);
+      // ← collapses and → expands, the other way round right to left: the tree's labels mirror (the lanes do not).
+      const collapse = inlineStep(event.key, event.currentTarget) === -1;
+      if (collapse !== collapsed.has(id) && current.row.children) toggle(id);
     }
   };
 
@@ -438,45 +452,45 @@ export function Waterfall({
         <SearchBox
           size="sm"
           className="trace-filter"
-          placeholder="Filter spans (name, service, attribute)"
-          label="Filter spans"
+          placeholder={t('filterPlaceholder')}
+          label={t('filterLabel')}
           value={filter}
           onChange={setFilter}
         />
         <span className="data-muted trace-count">
-          {matches ? `${matches.size} of ${rows.length} spans` : `${rows.length} spans`}
-          {!matches && groups > 0 ? ` · ${groups} folded` : ''}
-          {trace.truncated ? ' (truncated)' : ''}
+          {matches ? t('countMatches', { matches: matches.size, total: rows.length }) : t('count', { total: rows.length })}
+          {!matches && groups > 0 ? t('folded', { count: groups }) : ''}
+          {trace.truncated ? t('truncated') : ''}
         </span>
         <span className="data-spacer" />
         {zoomed && (
           <button type="button" className="data-text-button" onClick={() => setWindow([0, total])}>
-            <ZoomOut size={13} aria-hidden="true" /> Reset zoom
+            <ZoomOut size={13} aria-hidden="true" /> {t('resetZoom')}
           </button>
         )}
-        <Hint label={grouping ? 'Show repeated calls one by one' : 'Fold repeated calls into one row'}>
+        <Hint label={grouping ? t('unfoldHint') : t('foldHint')}>
           <Button
             variant="ghost"
             size="icon"
             className="trace-toggle h-7 w-7"
-            aria-label="Fold repeated calls"
+            aria-label={t('foldLabel')}
             aria-pressed={grouping}
             onClick={() => setGrouping((on) => !on)}
           >
             <Layers size={14} aria-hidden="true" />
           </Button>
         </Hint>
-        <Hint label="Expand all">
-          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Expand all" onClick={() => setCollapsed(new Set())}>
+        <Hint label={t('expandAll')}>
+          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={t('expandAll')} onClick={() => setCollapsed(new Set())}>
             <ChevronsUpDown size={14} aria-hidden="true" />
           </Button>
         </Hint>
-        <Hint label="Collapse all (then open one level at a time)">
+        <Hint label={t('collapseAllHint')}>
           <Button
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            aria-label="Collapse all"
+            aria-label={t('collapseAll')}
             onClick={() => {
               setCollapsed(new Set(rows.filter((r) => r.children).map((r) => r.span.span_id)));
               setOpenGroups(new Set());
@@ -488,14 +502,14 @@ export function Waterfall({
       </div>
       <Minimap rows={rows} total={total} window={window} onZoom={setWindow} />
       <div className="trace-head">
-        <span className="trace-head-label">Service · operation</span>
+        <span className="trace-head-label">{t('serviceOperation')}</span>
         <Ruler window={window} />
       </div>
       <div
         ref={scroller}
         className="trace-rows"
         role="tree"
-        aria-label="Spans"
+        aria-label={t('spans')}
         tabIndex={0}
         onKeyDown={onKeyDown}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}

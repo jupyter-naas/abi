@@ -36,6 +36,8 @@ export interface User {
   bio?: string;
   linkedin_url?: string;
   github_handle?: string;
+  /** The web app's language the person chose (Account › Appearance); null: none (#2138). */
+  language?: string | null;
   is_superadmin?: boolean;
   createdAt: Date;
 }

@@ -13,13 +13,14 @@ import {
   type TriggerClass,
 } from '@/app/settings/system/orchestrations/jobs-model';
 import type { JobView } from '@/app/settings/system/orchestrations/jobs-types';
+import { msg, type Message, type Text } from '@/i18n/message';
 
 export type OrchestrationsLayout = 'alphabetical' | 'modules' | 'types';
 
-export const ORCHESTRATIONS_LAYOUTS: { value: OrchestrationsLayout; label: string }[] = [
-  { value: 'alphabetical', label: 'A–Z' },
-  { value: 'modules', label: 'Modules' },
-  { value: 'types', label: 'Types' },
+export const ORCHESTRATIONS_LAYOUTS: { value: OrchestrationsLayout; label: Message }[] = [
+  { value: 'alphabetical', label: msg('shell.sidebar.orchestrations.layouts.alphabetical') },
+  { value: 'modules', label: msg('shell.sidebar.orchestrations.layouts.modules') },
+  { value: 'types', label: msg('shell.sidebar.orchestrations.layouts.types') },
 ];
 
 /** Where the layout is remembered, per browser. */
@@ -71,13 +72,14 @@ export function shownJobs(jobs: JobView[], facets: JobFacets, query: string): Jo
   );
 }
 
-export type OrchestrationsGroup = { key: string; label: string; title?: string; jobs: JobView[] };
+/** A group's label: a module's own label (as it names itself), or a type's message. */
+export type OrchestrationsGroup = { key: string; label: Text; title?: string; jobs: JobView[] };
 
 const TYPE_ORDER: TriggerClass[] = ['automation', 'event', 'manual'];
-const TYPE_GROUP_LABELS: Record<TriggerClass, string> = {
-  automation: 'Automations',
-  event: 'Events',
-  manual: 'Manual',
+const TYPE_GROUP_LABELS: Record<TriggerClass, Message> = {
+  automation: msg('shell.sidebar.orchestrations.types.automation'),
+  event: msg('shell.sidebar.orchestrations.types.event'),
+  manual: msg('shell.sidebar.orchestrations.types.manual'),
 };
 
 /** The jobs under their module (by its label) or their type (Automations, Events, Manual). */
@@ -97,7 +99,10 @@ export function groupJobs(jobs: JobView[], by: Exclude<OrchestrationsLayout, 'al
   }
   const found = [...groups.values()];
   if (by === 'types') return found.sort((a, b) => TYPE_ORDER.indexOf(a.key as TriggerClass) - TYPE_ORDER.indexOf(b.key as TriggerClass));
-  return found.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key));
+  // By module: the labels are the modules' own (strings).
+  return found.sort(
+    (a, b) => String(a.label).localeCompare(String(b.label), undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key),
+  );
 }
 
 /** The module picker's choices: each module that has an orchestration, by label. */
@@ -109,18 +114,19 @@ export function moduleOptions(jobs: JobView[]): { value: string; label: string; 
 
 // The Type picker's choices: Events left out for now (a job another job starts reads
 // "manual"; #1678 records such runs as job-triggered). The Types grouping keeps it.
-export const TYPE_OPTIONS: { value: TriggerClass; label: string }[] = TYPE_ORDER.filter((value) => value !== 'event').map(
+export const TYPE_OPTIONS: { value: TriggerClass; label: Message }[] = TYPE_ORDER.filter((value) => value !== 'event').map(
   (value) => ({ value, label: TYPE_GROUP_LABELS[value] }),
 );
 
-/** The picker's label: its choice, or All. */
-export function pickerLabel(kind: 'module' | 'type', facets: JobFacets): string {
-  if (kind === 'module') return facets.module ? moduleLabel(facets.module) : 'All modules';
-  return facets.type === 'all' ? 'All jobs' : TYPE_GROUP_LABELS[facets.type];
+/** The picker's label: its choice (a module's own label), or All. */
+export function pickerLabel(kind: 'module' | 'type', facets: JobFacets): Text {
+  if (kind === 'module') return facets.module ? moduleLabel(facets.module) : msg('shell.sidebar.orchestrations.allModules');
+  return facets.type === 'all' ? msg('shell.sidebar.orchestrations.allJobs') : TYPE_GROUP_LABELS[facets.type];
 }
 
 /** "12 of 192 orchestrations" when the pickers or the search keep some, "192 orchestrations" otherwise. */
-export function orchestrationsCount(shown: number, total: number): string {
-  const noun = total === 1 ? 'orchestration' : 'orchestrations';
-  return shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`;
+export function orchestrationsCount(shown: number, total: number): Message {
+  return shown === total
+    ? msg('shell.sidebar.orchestrations.count', { total })
+    : msg('shell.sidebar.orchestrations.countOf', { shown, total });
 }

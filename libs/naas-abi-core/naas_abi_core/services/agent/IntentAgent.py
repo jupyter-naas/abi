@@ -638,7 +638,7 @@ Last user message: "{last_human_message.content}"
                     messages.append(message)
 
             response = self._chat_model.invoke(messages)
-            if response.content == "true":
+            if self._content_to_text(response.content).strip() == "true":
                 filtered_intents.append(intent)
 
         logger.debug(

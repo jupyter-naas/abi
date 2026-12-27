@@ -11,10 +11,12 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.primary import (
     organizations__primary_adapter__FastAPI as org_api,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.port import (
+    OrganizationRecord,
     OrganizationWorkspaceRecord,
 )
 from naas_abi.apps.nexus.apps.api.app.services.organizations.service import (
@@ -155,3 +157,96 @@ def test_listing_resolves_module_logo_paths(monkeypatch) -> None:
         == "https://api.example.com/modules/src/external/axa/assets/public/axa-logo.png"
     )
     assert logos["edf"] is None
+
+
+# -- the features a new workspace starts with (#1936) ----------------------------------------
+
+FEATURES = "/organizations/org-1/new-workspace-features"
+
+
+def _organization_client(role: str, stored: list[str] | None = None):
+    """The client and the organization's record, which an update replaces."""
+    saved = SimpleNamespace(row=_organization(stored))
+
+    async def _update(org_id, updates):
+        saved.row = replace(saved.row, **{f: getattr(updates, f) for f in updates.set_fields})
+        return saved.row
+
+    adapter = SimpleNamespace(
+        db=None,
+        get_organization_by_id=AsyncMock(side_effect=lambda org_id: saved.row),
+        update_organization=AsyncMock(side_effect=_update),
+    )
+    client = _client(role=role, store=_store())
+    client.app.dependency_overrides[org_api.get_organization_service] = lambda: OrganizationService(
+        adapter=adapter
+    )
+    return client, saved
+
+
+def _organization(stored: list[str] | None) -> OrganizationRecord:
+    return OrganizationRecord(
+        id="org-1", name="Acme", slug="acme", owner_id="owner", new_workspace_features=stored
+    )
+
+
+def _selected(body: dict) -> set[str]:
+    return {f["key"] for f in body["features"] if f["selected"]}
+
+
+def test_an_admin_chooses_the_features_a_new_workspace_starts_with() -> None:
+    client, saved = _organization_client("admin")
+    before = client.get(FEATURES).json()
+    offered = {f["key"] for f in before["features"]}
+    # Nobody chose: every one. Settings is always on, so it is no choice.
+    assert before["custom"] is False and _selected(before) == offered >= {"chat", "files"}
+    assert "settings" not in offered
+
+    resp = client.put(FEATURES, json={"features": ["files", "chat"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["custom"] is True and _selected(resp.json()) == {"chat", "files"}
+    assert set(saved.row.new_workspace_features) == {"chat", "files"}
+    assert client.get(FEATURES).json() == resp.json()
+
+    assert _selected(client.put(FEATURES, json={"features": []}).json()) == set()
+    assert saved.row.new_workspace_features == []
+    assert client.put(FEATURES, json={"features": None}).json() == before
+    assert saved.row.new_workspace_features is None
+
+
+@pytest.mark.parametrize("feature", ["teleport", "settings"])
+def test_a_feature_the_organization_does_not_offer_is_refused(feature) -> None:
+    client, saved = _organization_client("owner", ["chat"])
+    resp = client.put(FEATURES, json={"features": ["chat", feature]})
+    assert resp.status_code == 400 and feature in resp.json()["detail"]
+    assert saved.row.new_workspace_features == ["chat"]
+
+
+def test_only_what_the_organization_offers_is_a_choice(monkeypatch) -> None:
+    monkeypatch.setattr(
+        org_api.authz.AUTHZ, "offer_of", AsyncMock(return_value=Offer.of(features=["chat"]))
+    )
+    client, _ = _organization_client("admin")
+    assert client.get(FEATURES).json()["features"] == [{"key": "chat", "selected": True}]
+    assert client.put(FEATURES, json={"features": ["files"]}).status_code == 400
+
+
+def test_a_member_neither_reads_nor_chooses_them() -> None:
+    client, saved = _organization_client("member")
+    assert client.get(FEATURES).status_code == 403
+    assert client.put(FEATURES, json={"features": ["chat"]}).status_code == 403
+    assert saved.row.new_workspace_features is None
+
+
+def test_the_listing_shows_what_each_workspace_offers(monkeypatch) -> None:
+    async def _offer_of(container):
+        # The organization allows chat and files; ws-1 offers a feature refused since.
+        if str(container).endswith("ws-1"):
+            return Offer.of(features=["chat", "graph"])
+        return None if str(container).endswith("ws-2") else Offer.of(features=["chat", "files"])
+
+    monkeypatch.setattr(org_api.authz.AUTHZ, "offer_of", _offer_of)
+    resp = _client(role="admin", store=_store()).get("/organizations/org-1/workspaces")
+    features = {ws["id"]: ws["features"] for ws in resp.json()}
+    # Settings is in no offer and always on.
+    assert features == {"ws-1": ["chat", "settings"], "ws-2": ["chat", "files", "settings"]}

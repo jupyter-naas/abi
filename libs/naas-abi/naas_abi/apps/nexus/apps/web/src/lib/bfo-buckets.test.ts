@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { BFO_BUCKET_BY_TYPE, bfoBucketName } from './bfo-buckets';
+import { testText } from '@/i18n/testing';
+import { BFO_BUCKET_BY_TYPE, bfoBucketName, bfoBucketTag } from './bfo-buckets';
+
+const english = testText();
+const french = testText('fr');
 
 describe('a bucket as the charts name it', () => {
   it('reads its type and its question, GDC as Information', () => {
-    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.Process)).toBe('Process (What)');
-    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.GDC)).toBe('Information (How we know)');
-    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.Unknown)).toBe('Unknown');
+    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.Process, english)).toBe('Process (What)');
+    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.GDC, english)).toBe('Information (How we know)');
+    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.Unknown, english)).toBe('Unknown');
+    expect(bfoBucketName(BFO_BUCKET_BY_TYPE.Entity, english)).toBe('Entity');
+  });
+
+  it('tags a bucket with its question first, in the page language', () => {
+    expect(bfoBucketTag(BFO_BUCKET_BY_TYPE['Material Entity'], english)).toBe('Who · Material Entity');
+    expect(bfoBucketTag(BFO_BUCKET_BY_TYPE.Process, french)).toBe('Quoi · Processus');
   });
 });

@@ -12,10 +12,13 @@ import time
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.ontology import service as ontology_service
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    OntologyImportError,
     OntologyParseError,
     OntologyQueryError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.service import OntologyService
+from rdflib import Literal, URIRef
+from rdflib.namespace import OWL, RDF, SKOS
 
 TTL = b"""
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -74,15 +77,12 @@ async def test_ontology_routes_keep_class_iris_to_iris_before_loading(method: st
 
 
 def test_ontology_import_keeps_what_the_file_declares() -> None:
-    ontology = ontology_service._parse_ontology(TTL, "uploads/example.ttl")
-    assert ontology.name == "Example ontology"
-    assert [(c.iri, c.label, c.definition, c.examples) for c in ontology.classes] == [
-        ("http://example.com/onto/Person", "Person", "A human being.", "Ada"),
-        ("http://example.com/onto/Thing", "Thing", None, None),
-    ]
-    assert [(p.iri, p.label, p.definition) for p in ontology.properties] == [
-        ("http://example.com/onto/knows", "knows", "Is acquainted with.")
-    ]
+    graph = ontology_service._parse_import(TTL.encode(), "example.ttl")
+    assert ontology_service._ontology_title(graph) == "Example ontology"
+    person = URIRef("http://example.com/onto/Person")
+    assert (person, RDF.type, OWL.Class) in graph
+    assert graph.value(person, SKOS.definition) == Literal("A human being.")
+    assert (URIRef("http://example.com/onto/knows"), RDF.type, OWL.ObjectProperty) in graph
 
 
 @pytest.mark.asyncio
@@ -95,17 +95,27 @@ async def test_ontology_import_keeps_to_linear_parsing() -> None:
     )
     started = time.monotonic()
     with pytest.raises(OntologyParseError):
-        await OntologyService().import_ontology(body, "slow.ttl")
+        await _import(body.encode(), "slow.ttl")
     assert time.monotonic() - started < 30
+
+
+async def _import(content: bytes, filename: str):
+    return await OntologyService().import_ontology(
+        namespace="http://ontology.naas.ai/",
+        workspace_id="ws-1",
+        user_id="u",
+        content=content,
+        filename=filename,
+    )
 
 
 @pytest.mark.asyncio
 async def test_ontology_import_keeps_the_event_loop_free(monkeypatch) -> None:
-    def slow_parse(content: str, file_path: str):
+    def slow_parse(content: bytes, filename: str):
         time.sleep(1.0)
-        return ontology_service._reference_ontology_from_graph(ontology_service.Graph(), file_path)
+        return ontology_service.Graph()
 
-    monkeypatch.setattr(ontology_service, "_parse_ontology", slow_parse)
+    monkeypatch.setattr(ontology_service, "_parse_import", slow_parse)
     ticks = 0
 
     async def ticker() -> None:
@@ -115,7 +125,8 @@ async def test_ontology_import_keeps_the_event_loop_free(monkeypatch) -> None:
             ticks += 1
 
     task = asyncio.create_task(ticker())
-    await OntologyService().import_ontology("", "empty.ttl")
+    with pytest.raises(OntologyImportError):  # the empty graph declares no ontology
+        await _import(b"x", "empty.ttl")
     task.cancel()
     assert ticks >= 10
 
@@ -141,13 +152,10 @@ RDF_XML = """<?xml version="1.0"?>
 
 @pytest.mark.parametrize("name", ["people.owl", "people.rdf"])
 def test_ontology_import_keeps_the_format_of_the_file_name(name: str) -> None:
-    ontology = ontology_service._parse_ontology(RDF_XML, f"uploads/{name}")
-    assert ontology.name == "XML ontology"
-    assert ontology.format == name.rsplit(".", 1)[1]
-    assert [(c.iri, c.label) for c in ontology.classes] == [
-        ("http://example.com/onto/Person", "Person")
-    ]
-    assert [p.iri for p in ontology.properties] == ["http://example.com/onto/knows"]
+    graph = ontology_service._parse_import(RDF_XML.encode(), name)
+    assert ontology_service._ontology_title(graph) == "XML ontology"
+    assert (URIRef("http://example.com/onto/Person"), RDF.type, OWL.Class) in graph
+    assert (URIRef("http://example.com/onto/knows"), RDF.type, OWL.ObjectProperty) in graph
 
 
 def test_ontology_import_keeps_the_ontologys_own_title() -> None:
@@ -158,18 +166,14 @@ def test_ontology_import_keeps_the_ontologys_own_title() -> None:
         + "<http://example.com/onto> a <http://www.w3.org/2002/07/owl#Ontology> .\n"
     )
     for _ in range(3):
-        assert ontology_service._parse_ontology(ttl, "x.ttl").name == "Example ontology"
+        graph = ontology_service._parse_import(ttl.encode(), "x.ttl")
+        assert ontology_service._ontology_title(graph) == "Example ontology"
 
 
 def test_ontology_import_still_reads_an_owl_file_in_turtle() -> None:
-    ontology = ontology_service._parse_ontology(TTL, "uploads/example.owl")
-    assert ontology.name == "Example ontology"
-    assert len(ontology.classes) == 2
-
-
-def test_ontology_import_names_an_untitled_ontology_after_its_file() -> None:
-    ttl = "<http://e/A> a <http://www.w3.org/2002/07/owl#Class> ."
-    assert ontology_service._parse_ontology(ttl, "uploads/my.onto.ttl").name == "my.onto"
+    graph = ontology_service._parse_import(TTL.encode(), "example.owl")
+    assert ontology_service._ontology_title(graph) == "Example ontology"
+    assert len(set(graph.subjects(RDF.type, OWL.Class))) == 2
 
 
 def test_ontology_import_keeps_one_parse_for_other_formats(monkeypatch) -> None:
@@ -181,10 +185,10 @@ def test_ontology_import_keeps_one_parse_for_other_formats(monkeypatch) -> None:
         return real(content, fmt, **kwargs)
 
     monkeypatch.setattr(ontology_service.rdf_upload, "parse_upload", counted)
-    with pytest.raises(ontology_service.rdf_upload.RdfUploadError):
-        ontology_service._parse_ontology("<not rdf/xml", "uploads/bad.rdf")
+    with pytest.raises(OntologyParseError, match="bad.rdf could not be read as RDF/XML"):
+        ontology_service._parse_import(b"<not rdf/xml", "bad.rdf")
     assert calls == ["xml"]
     calls.clear()
-    with pytest.raises(ontology_service.rdf_upload.RdfUploadError):
-        ontology_service._parse_ontology("<not rdf/xml", "uploads/bad.owl")
+    with pytest.raises(OntologyParseError, match="RDF/XML or Turtle"):
+        ontology_service._parse_import(b"<not rdf/xml", "bad.owl")
     assert calls == ["xml", "turtle"]

@@ -3,7 +3,7 @@
 .org-settings-general-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 .org-settings-general-grid {

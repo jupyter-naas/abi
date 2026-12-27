@@ -33,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     deployment_catalog,
     offered_features,
 )
+from naas_abi.apps.nexus.apps.api.app.core.languages import LanguageResponse, WorkspaceLanguage
 from naas_abi.apps.nexus.apps.api.app.core.workspace_config_seeds import workspace_seed_rows
 from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import catalog_seed_rows
 from naas_abi.apps.nexus.apps.api.app.services.agents.adapters.primary.agents__primary_adapter__FastAPI import (
@@ -73,6 +74,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     role_options,
     roles_of_batch,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.adapters.primary.languages__primary_adapter__dependencies import (  # noqa: E501
+    get_languages_service,
+    require_language,
+)
+from naas_abi.apps.nexus.apps.api.app.services.languages.service import LanguagesService
 from naas_abi.apps.nexus.apps.api.app.services.organizations import (
     logo_store as org_logo_store,
 )
@@ -183,6 +189,8 @@ class Workspace(BaseModel):
     font_family: str | None = None
     description: str | None = None
     workspace_group: str | None = None
+    # Not set (null), ``en`` or ``fr``: the language of the people who chose none (#2186).
+    language: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     organization_name: str | None = None
@@ -240,6 +248,8 @@ class WorkspaceUpdate(BaseModel):
     font_family: str | None = None
     description: str | None = Field(default=None, max_length=200)
     workspace_group: str | None = Field(default=None, max_length=100)
+    # A language of the web app, or "" / null for Not set (``core/languages.py``).
+    language: WorkspaceLanguage = Field(default=None, max_length=16)
 
 
 class MemberRoleView(BaseModel):
@@ -422,6 +432,7 @@ def _to_schema(
         font_family=record.font_family,
         description=record.description,
         workspace_group=record.workspace_group,
+        language=record.language,
         created_at=record.created_at,
         updated_at=record.updated_at,
         organization_name=record.organization_name,
@@ -649,6 +660,7 @@ async def update_workspace(
     current_user: User = Depends(get_current_user_required),
     service: WorkspaceService = Depends(get_workspace_service),
     org_service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> Workspace:
     # The drive flags of earlier versions are gone: Platform Files and System Files are
     # IAM's (``GET /api/files/views``). An older client sending them is ignored.
@@ -659,6 +671,7 @@ async def update_workspace(
             detail="A workspace moves to another organization with "
             f"POST /api/workspaces/{workspace_id}/move",
         )
+    await require_language(languages, changes.get("language"))
     role = await service.get_workspace_role(current_user.id, workspace_id)
 
     if "accent_color" in changes:
@@ -887,6 +900,8 @@ async def _access_moved_at(db: AsyncSession) -> datetime | None:
     if row is None or row[0] is None:
         return None
     at = row[0]
+    if isinstance(at, str):  # SQLite hands a raw text() column back as a string
+        at = datetime.fromisoformat(at)
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
@@ -1529,6 +1544,21 @@ async def upload_workspace_logo(
         _delete_legacy_logo(workspace.logo_url)
 
     return {"logo_url": logo_url, "filename": saved.key, "changed": saved.changed}
+
+
+@router.get("/{workspace_id}/language")
+async def get_workspace_language(
+    workspace_id: str,
+    service: WorkspaceService = Depends(get_workspace_service),
+    languages: LanguagesService = Depends(get_languages_service),
+) -> LanguageResponse:
+    """The language the workspace gives the people who chose none (its own, else its
+    organization's, else English) and nothing else. Public: the web server renders the first
+    paint of a workspace page in it, and has no session to ask with (#2186). ``workspace_id``
+    is an id or a slug; an unknown one reads as English, so no workspace is revealed."""
+    return LanguageResponse(
+        language=await service.effective_language(workspace_id, await languages.codes())
+    )
 
 
 @router.get("/{workspace_id}/logo")

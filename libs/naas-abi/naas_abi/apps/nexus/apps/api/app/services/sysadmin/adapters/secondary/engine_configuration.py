@@ -27,7 +27,11 @@ def _kind(entry: Any) -> str | None:
 
 
 def adapter_kinds(service: Any) -> tuple[str, ...]:
-    """``x_adapter`` (one), ``x_adapters`` (a fanout) or ``adapters`` (cache tiers)."""
+    """``x_adapter`` (one), ``x_adapters`` (a fanout) or ``adapters`` (cache tiers).
+
+    An optional service left out of the configuration (``None``) has none."""
+    if service is None:
+        return ()
     kinds: list[str] = []
     for name in _fields(service):
         if not (name.endswith("_adapter") or name.endswith("_adapters") or name == "adapters"):

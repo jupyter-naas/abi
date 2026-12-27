@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequest, type APIRequestContext, type Page, type TestInfo } from '@playwright/test';
 
 /**
  * Sign-in for the e2e specs: Nexus has no password. The login page routes an email to
@@ -24,6 +24,28 @@ const POLL_MS = 500;
 // The code page carries the address too, in a hidden field: not the email page's.
 const CODE_FIELD = 'input[name="code"]';
 const EMAIL_FIELD = 'input[name="email"]:not([type="hidden"])';
+
+/**
+ * The workspace a spec opens: `NEXUS_E2E_WORKSPACE`, else the first one the API lists to the
+ * project's session (`NEXUS_API_URL`, else the web app's origin). Throws when there is none.
+ */
+export async function firstWorkspace(
+  request: APIRequest,
+  testInfo: TestInfo,
+): Promise<{ id: string; api: APIRequestContext }> {
+  const api = await request.newContext({
+    baseURL: process.env.NEXUS_API_URL || testInfo.project.use.baseURL,
+    storageState: testInfo.project.use.storageState,
+  });
+  const response = process.env.NEXUS_E2E_WORKSPACE ? null : await api.get('/api/workspaces');
+  const id =
+    process.env.NEXUS_E2E_WORKSPACE || (response?.ok() ? ((await response.json()) as { id: string }[])[0]?.id : undefined);
+  if (!id) {
+    await api.dispose();
+    throw new Error('No workspace: set NEXUS_E2E_WORKSPACE, or NEXUS_API_URL to the API the session opens');
+  }
+  return { id, api };
+}
 
 export function mailDirectory(): string {
   const configured = process.env.NEXUS_E2E_MAIL_DIR;

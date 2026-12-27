@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { Search, X } from 'lucide-react';
 import { buildHoverTitle } from './vis-network';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
@@ -10,8 +11,13 @@ import './instance-network-canvas.css';
 
 const VisNetwork = dynamic(() => import('./vis-network').then(module => module.VisNetwork), {
   ssr: false,
-  loading: () => <p className="instance-network-status" role="status">Loading network…</p>,
+  loading: () => <NetworkLoading />,
 });
+
+function NetworkLoading() {
+  const t = useTranslations('graph.instanceNetworkCanvas');
+  return <p className="instance-network-status" role="status">{t('loading')}</p>;
+}
 
 /** Ego-graph spacing for the instance Details pin and Network tab. */
 export const INSTANCE_EGO_NODE_SPACING = 60;
@@ -26,7 +32,7 @@ export function InstanceNetworkCanvas({
   onNodeDoubleClick,
   viewStateKey,
   toolbar = true,
-  searchPlaceholder = 'Search instances…',
+  searchPlaceholder,
   fillContainer = true,
   nodeSpacing,
   minimumAutoFitScale = 0.35,
@@ -55,6 +61,8 @@ export function InstanceNetworkCanvas({
   /** Draw ontology terms as the Network page does: labelled cards, square connectors, zones hidden. */
   ontologyCards?: boolean;
 }) {
+  const t = useTranslations('graph.instanceNetworkCanvas');
+  const tc = useTranslations('common');
   const [search, setSearch] = useState('');
   const filtered = useMemo(
     () => filterInstanceNetwork(nodes, edges, { search }),
@@ -77,18 +85,18 @@ export function InstanceNetworkCanvas({
               type="text"
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder={searchPlaceholder}
-              aria-label="Search this network"
+              placeholder={searchPlaceholder ?? t('searchInstances')}
+              aria-label={t('searchLabel')}
             />
             {search && (
-              <button type="button" onClick={() => setSearch('')} aria-label="Clear search">
+              <button type="button" onClick={() => setSearch('')} aria-label={tc('clearSearch')}>
                 <X size={14} />
               </button>
             )}
           </div>
           {search && (
             <span className="instance-network-count">
-              Showing {filtered.nodes.length} of {nodes.length}
+              {t('showing', { shown: filtered.nodes.length, total: nodes.length })}
             </span>
           )}
         </div>

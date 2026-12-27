@@ -1,6 +1,7 @@
 'use client';
 
 /** A sent email as a reader shows it. HTML renders in a sandbox with no scripts. */
+import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { Tabs } from '@/components/ui/tabs';
 import { absoluteTime } from '../data-model';
@@ -27,28 +28,29 @@ export function EmailView({
   html?: string;
   sent_at?: string;
 }) {
+  const t = useTranslations('settings.platform.system.data.viewers.email');
   const [mode, setMode] = useState<'html' | 'text'>(html ? 'html' : 'text');
   return (
     <article className="mail">
-      <h3 className="mail-subject">{subject || '(no subject)'}</h3>
+      <h3 className="mail-subject">{subject || t('noSubject')}</h3>
       <dl className="mail-headers">
         {from && (
           <>
-            <dt>From</dt>
+            <dt>{t('from')}</dt>
             <dd>{from}</dd>
           </>
         )}
-        <dt>To</dt>
+        <dt>{t('to')}</dt>
         <dd>{list(to) || '—'}</dd>
         {list(cc) && (
           <>
-            <dt>Cc</dt>
+            <dt>{t('cc')}</dt>
             <dd>{list(cc)}</dd>
           </>
         )}
         {sent_at && (
           <>
-            <dt>Sent</dt>
+            <dt>{t('sent')}</dt>
             <dd>{absoluteTime(sent_at)}</dd>
           </>
         )}
@@ -56,18 +58,18 @@ export function EmailView({
       {html && text && (
         <Tabs
           variant="segmented"
-          label="Body format"
+          label={t('bodyFormat')}
           className="w-fit"
           value={mode}
           onChange={setMode}
           items={[
-            { id: 'html', label: 'HTML' },
-            { id: 'text', label: 'Text' },
+            { id: 'html', label: t('html') },
+            { id: 'text', label: t('text') },
           ]}
         />
       )}
       {mode === 'html' && html ? (
-        <iframe className="mail-frame" title="Email body" sandbox="" srcDoc={html} />
+        <iframe className="mail-frame" title={t('body')} sandbox="" srcDoc={html} />
       ) : (
         <pre className="mail-text">{text || ''}</pre>
       )}

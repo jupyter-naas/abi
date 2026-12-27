@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import {
   CheckCircle2,
   GitMerge,
@@ -16,6 +17,8 @@ import {
 import { authFetch } from '@/stores/auth';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
+import { ltrText } from '@/i18n/bidi';
+import { useText, type Text } from '@/i18n/message';
 import {
   Avatar,
   Branch,
@@ -23,6 +26,7 @@ import {
   Proposal,
   btnOutline,
   btnPrimary,
+  failureText,
   readJson,
 } from './_components/prkit';
 
@@ -35,6 +39,9 @@ function rowIcon(state: string) {
 }
 
 export default function RepoPullsPage() {
+  const t = useTranslations('code.pulls');
+  const tc = useTranslations('common');
+  const text = useText();
   const params = useParams();
   const search = useSearchParams();
   const router = useRouter();
@@ -49,7 +56,7 @@ export default function RepoPullsPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [filter, setFilter] = useState<Filter>('open');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   // Create-PR form
   const [showCreate, setShowCreate] = useState(false);
@@ -69,7 +76,7 @@ export default function RepoPullsPage() {
       setProposals(data);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setLoading(false);
     }
@@ -127,7 +134,7 @@ export default function RepoPullsPage() {
       );
       router.push(`${repoBase}/pulls/${created.number}`);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -138,16 +145,16 @@ export default function RepoPullsPage() {
       {/* Filter tabs + actions. What does not fit folds into ⋯: New pull request and the open filter stay. */}
       <div className="flex flex-shrink-0 border-b border-border/50 px-4 py-2">
         <ToolbarItems
-          label="More pull request actions"
+          label={t('moreActions')}
           className="flex-1 gap-1"
           items={[
             ...(
               [
-                ['open', 'Open', openCount, GitPullRequest],
-                ['closed', 'Closed', closedCount, GitPullRequestClosed],
-                ['all', 'All', proposals.length, null],
+                ['open', openCount, GitPullRequest],
+                ['closed', closedCount, GitPullRequestClosed],
+                ['all', proposals.length, null],
               ] as const
-            ).map(([key, label, count, Icon]) => ({
+            ).map(([key, count, Icon]) => ({
               id: key,
               node: (
                 <button
@@ -160,25 +167,25 @@ export default function RepoPullsPage() {
                   )}
                 >
                   {Icon ? <Icon size={14} /> : null}
-                  {label}
+                  {t(`filters.${key}`)}
                   <span className="text-xs text-muted-foreground">{count}</span>
                 </button>
               ),
               menu:
                 filter === key
                   ? undefined
-                  : [{ id: key, label: `${label} (${count})`, icon: Icon ? <Icon size={14} /> : undefined, onSelect: () => setFilter(key) }],
+                  : [{ id: key, label: t('filterCount', { filter: key, count }), icon: Icon ? <Icon size={14} /> : undefined, onSelect: () => setFilter(key) }],
             })),
             {
               id: 'refresh',
               end: true,
               node: (
-                <button onClick={() => void refresh()} className={cn(btnOutline, 'mr-1 px-2.5 py-1 text-xs')}>
+                <button onClick={() => void refresh()} className={cn(btnOutline, 'me-1 px-2.5 py-1 text-xs')}>
                   <RefreshCw size={14} />
-                  Refresh
+                  {tc('refresh')}
                 </button>
               ),
-              menu: [{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={14} />, onSelect: () => void refresh() }],
+              menu: [{ id: 'refresh', label: tc('refresh'), icon: <RefreshCw size={14} />, onSelect: () => void refresh() }],
             },
             {
               id: 'new',
@@ -186,7 +193,7 @@ export default function RepoPullsPage() {
               node: (
                 <button onClick={() => setShowCreate((v) => !v)} className={cn(btnPrimary, 'px-2.5 py-1 text-xs')}>
                   <Plus size={14} />
-                  New pull request
+                  {t('new')}
                 </button>
               ),
             },
@@ -196,15 +203,15 @@ export default function RepoPullsPage() {
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
       {showCreate && (
         <div className="space-y-3 border-b border-border/50 bg-workspace-accent-5 px-4 py-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium">New pull request</h2>
-            <button onClick={() => setShowCreate(false)} aria-label="Close">
+            <h2 className="text-sm font-medium">{t('new')}</h2>
+            <button onClick={() => setShowCreate(false)} aria-label={tc('close')}>
               <X size={16} className="text-muted-foreground" />
             </button>
           </div>
@@ -214,14 +221,14 @@ export default function RepoPullsPage() {
               onChange={(e) => setPrSource(e.target.value)}
               className="rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
             >
-              <option value="">source branch…</option>
+              <option value="">{t('sourceBranch')}</option>
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
-                  {b.name}
+                  {ltrText(b.name)}
                 </option>
               ))}
             </select>
-            <span className="text-muted-foreground">→</span>
+            <span className="rtl-mirror text-muted-foreground">→</span>
             <select
               value={prTarget}
               onChange={(e) => setPrTarget(e.target.value)}
@@ -229,7 +236,7 @@ export default function RepoPullsPage() {
             >
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
-                  {b.name}
+                  {ltrText(b.name)}
                 </option>
               ))}
             </select>
@@ -237,13 +244,13 @@ export default function RepoPullsPage() {
           <input
             value={prTitle}
             onChange={(e) => setPrTitle(e.target.value)}
-            placeholder="Title"
+            placeholder={t('title')}
             className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
           />
           <textarea
             value={prBody}
             onChange={(e) => setPrBody(e.target.value)}
-            placeholder="Describe your changes (optional)"
+            placeholder={t('body')}
             rows={3}
             className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
           />
@@ -253,7 +260,7 @@ export default function RepoPullsPage() {
             className={btnPrimary}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <GitPullRequest size={14} />}
-            Create pull request
+            {t('create')}
           </button>
         </div>
       )}
@@ -262,12 +269,12 @@ export default function RepoPullsPage() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-            <Loader2 size={16} className="animate-spin" /> Loading…
+            <Loader2 size={16} className="animate-spin" /> {tc('loading')}
           </div>
         ) : shown.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 p-12 text-center text-sm text-muted-foreground">
             <GitPullRequest size={28} className="opacity-40" />
-            <p>No {filter === 'all' ? '' : filter} pull requests.</p>
+            <p>{t('empty', { filter })}</p>
           </div>
         ) : (
           <ul className="divide-y divide-border/40">
@@ -280,6 +287,7 @@ export default function RepoPullsPage() {
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`${repoBase}/pulls/${p.number}`}
+                    dir="auto"
                     className="text-sm font-semibold hover:text-workspace-accent hover:underline"
                   >
                     {p.title}
@@ -290,7 +298,7 @@ export default function RepoPullsPage() {
                       <Avatar name={p.author} size={14} /> {p.author}
                     </span>
                     <span className="flex items-center gap-1">
-                      <BranchChip name={p.source_branch} /> →{' '}
+                      <BranchChip name={p.source_branch} /> <span className="rtl-mirror">→</span>
                       <BranchChip name={p.target_branch} />
                     </span>
                   </div>

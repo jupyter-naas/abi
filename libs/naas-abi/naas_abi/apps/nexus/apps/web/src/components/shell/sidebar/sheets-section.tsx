@@ -7,22 +7,27 @@ import { clampTabIndex, parseWorkbookTabs } from '@/components/sheets/sheets-out
 import { openSheetsAgentPane } from '@/lib/create-sheets-project';
 import { patchSheetsProject } from '@/lib/sheets-project-actions';
 import { SHEETS_DECK_UPDATED_EVENT, useSheetsStore, type SheetsSidebarView } from '@/stores/sheets';
+import { msg } from '@/i18n/message';
 import { OfficeSection, type OfficeSectionConfig } from './office-section';
 
 export const SHEETS_SECTION: OfficeSectionConfig<SheetsSidebarView> = {
   kind: SHEETS_KIND,
   useStore: useSheetsStore,
   updatedEvent: SHEETS_DECK_UPDATED_EVENT,
-  label: 'Sheets',
-  description: 'Spreadsheets in this workspace',
+  label: msg('shell.sidebar.office.sheets.label'),
+  description: msg('shell.sidebar.office.sheets.description'),
+  search: {
+    label: msg('shell.sidebar.office.sheets.searchLabel'),
+    placeholder: msg('shell.sidebar.office.sheets.searchPlaceholder'),
+  },
   views: {
-    tree: { id: 'sheets', label: 'Sheets' },
+    tree: { id: 'sheets', label: msg('shell.sidebar.office.sheets.treeView') },
     detail: {
       id: 'filmstrip',
-      label: 'Filmstrip',
+      label: msg('shell.sidebar.office.sheets.detailView'),
       icon: <LayoutGrid size={14} />,
-      loading: 'Loading sheets…',
-      empty: 'Open a workbook to see sheet tabs.',
+      loading: msg('shell.sidebar.office.sheets.detailLoading'),
+      empty: msg('shell.sidebar.office.sheets.detailEmpty'),
     },
   },
   patch: patchSheetsProject,

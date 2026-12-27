@@ -7,22 +7,27 @@ import { clampSectionIndex, parseDocumentsOutline } from '@/components/documents
 import { openDocumentsAgentPane } from '@/lib/create-documents-project';
 import { patchDocumentsProject } from '@/lib/documents-project-actions';
 import { DOCUMENTS_UPDATED_EVENT, useDocumentsStore, type DocumentsSidebarView } from '@/stores/documents';
+import { msg } from '@/i18n/message';
 import { OfficeSection, type OfficeSectionConfig } from './office-section';
 
 export const DOCUMENTS_SECTION: OfficeSectionConfig<DocumentsSidebarView> = {
   kind: DOCUMENTS_KIND,
   useStore: useDocumentsStore,
   updatedEvent: DOCUMENTS_UPDATED_EVENT,
-  label: 'Documents',
-  description: 'Documents in this workspace',
+  label: msg('shell.sidebar.office.documents.label'),
+  description: msg('shell.sidebar.office.documents.description'),
+  search: {
+    label: msg('shell.sidebar.office.documents.searchLabel'),
+    placeholder: msg('shell.sidebar.office.documents.searchPlaceholder'),
+  },
   views: {
-    tree: { id: 'documents', label: 'Documents' },
+    tree: { id: 'documents', label: msg('shell.sidebar.office.documents.treeView') },
     detail: {
       id: 'outline',
-      label: 'Outline',
+      label: msg('shell.sidebar.office.documents.detailView'),
       icon: <List size={14} />,
-      loading: 'Loading sections…',
-      empty: 'Open a document to see its sections.',
+      loading: msg('shell.sidebar.office.documents.detailLoading'),
+      empty: msg('shell.sidebar.office.documents.detailEmpty'),
     },
   },
   patch: patchDocumentsProject,

@@ -8,8 +8,17 @@ import {
   agentSearchTexts,
   agentItemFor,
   builtHere,
+  type AgentCellText,
   type AgentProvider,
 } from './agents-model';
+import { testTranslator } from '@/i18n/testing';
+
+const t = testTranslator('en');
+/** The page's words, in English. */
+const text: AgentCellText = {
+  noModel: (reason) => t(`settings.workspace.agents.noModel.${reason}`),
+  enabled: (item) => (!item || item.offered ? t('common.enabled') : t('common.disabled')),
+};
 import type { ModuleItem } from '@/components/settings/module-items-model';
 
 function agent(over: Partial<Agent> & Pick<Agent, 'id' | 'name'>): Agent {
@@ -78,19 +87,19 @@ describe('the agents table (as Settings › Users)', () => {
   });
 
   it('filters the Models column on the model names, or why an agent has none', () => {
-    expect(agentCellValues(writer, 'agent')).toEqual(['Writer']);
-    expect(agentCellValues(writer, 'models')).toEqual(['GPT-4o']);
-    expect(agentCellValues(nobody, 'models')).toEqual(['Not assigned']);
-    expect(agentCellValues(abi, 'models')).toEqual(['Not exposed']);
+    expect(agentCellValues(writer, 'agent', text)).toEqual(['Writer']);
+    expect(agentCellValues(writer, 'models', text)).toEqual(['GPT-4o']);
+    expect(agentCellValues(nobody, 'models', text)).toEqual(['Not assigned']);
+    expect(agentCellValues(abi, 'models', text)).toEqual(['Not exposed']);
   });
 
   it('searches the name, description, module and models', () => {
-    expect(agentSearchTexts(writer)).toEqual(['Writer', 'Writes reports', 'naas_abi.agents', 'GPT-4o']);
+    expect(agentSearchTexts(writer, text)).toEqual(['Writer', 'Writes reports', 'naas_abi.agents', 'GPT-4o']);
   });
 
   it('exports a row as the table shows it', () => {
-    expect(agentExportRow(writer)).toEqual(['Writer', 'naas_abi.agents', 'Writes reports', 'GPT-4o', 'Enabled']);
-    expect(agentExportRow(nobody)).toEqual(['Nobody', '', '', 'Not assigned', 'Enabled']);
+    expect(agentExportRow(writer, text)).toEqual(['Writer', 'naas_abi.agents', 'Writes reports', 'GPT-4o', 'Enabled']);
+    expect(agentExportRow(nobody, text)).toEqual(['Nobody', '', '', 'Not assigned', 'Enabled']);
   });
 });
 
@@ -130,13 +139,13 @@ describe('the agents table and the module items', () => {
     ]);
     const recruiter = rows[3];
     expect(recruiter.module).toBe('acme.people');
-    expect(agentCellValues(recruiter, 'models')).toEqual([]);
-    expect(agentCellValues(recruiter, 'enabled')).toEqual(['Disabled']);
-    expect(agentCellValues(rows[1], 'enabled')).toEqual(['Enabled']);
+    expect(agentCellValues(recruiter, 'models', text)).toEqual([]);
+    expect(agentCellValues(recruiter, 'enabled', text)).toEqual(['Disabled']);
+    expect(agentCellValues(rows[1], 'enabled', text)).toEqual(['Enabled']);
     expect(builtHere(rows[0])).toBe(true);
-    expect(agentCellValues(rows[0], 'enabled')).toEqual(['Enabled']);
+    expect(agentCellValues(rows[0], 'enabled', text)).toEqual(['Enabled']);
     expect(builtHere(rows[1])).toBe(false);
     expect(builtHere(recruiter)).toBe(false);
-    expect(agentExportRow(recruiter)).toEqual(['Recruiter', 'acme.people', '', '', 'Disabled']);
+    expect(agentExportRow(recruiter, text)).toEqual(['Recruiter', 'acme.people', '', '', 'Disabled']);
   });
 });

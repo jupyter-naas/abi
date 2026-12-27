@@ -1,6 +1,7 @@
 'use client';
 
 /** Binary values: images shown, anything else as a hex dump on demand. */
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { Binary, FileQuestion } from 'lucide-react';
 import { formatBytes, isImage } from '../data-model';
@@ -22,6 +23,7 @@ export function hexDump(bytes: Uint8Array): string[] {
 }
 
 function ImagePreview({ name, load }: { name: string; load: () => Promise<Blob | null> }) {
+  const t = useTranslations('settings.platform.system.data.viewers.binary');
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -38,7 +40,7 @@ function ImagePreview({ name, load }: { name: string; load: () => Promise<Blob |
       if (revoked) URL.revokeObjectURL(revoked);
     };
   }, [load]);
-  if (failed) return <EmptyState icon={<FileQuestion size={22} strokeWidth={1.5} />} title="Preview unavailable" />;
+  if (failed) return <EmptyState icon={<FileQuestion size={22} strokeWidth={1.5} />} title={t('unavailable')} />;
   if (!url) return <div className="binary-image-loading" aria-busy="true" />;
   return (
     <figure className="binary-image">
@@ -59,6 +61,8 @@ export function BinaryView({
   size: number | null;
   load?: () => Promise<Blob | null>;
 }) {
+  const t = useTranslations('settings.platform.system.data.viewers.binary');
+  const tc = useTranslations('common');
   const [lines, setLines] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   if (load && isImage(name, mediaType) && (size ?? 0) <= IMAGE_LIMIT) {
@@ -66,7 +70,11 @@ export function BinaryView({
   }
   return (
     <div className="binary">
-      <EmptyState icon={<Binary size={22} strokeWidth={1.5} />} title="Binary content" description={[formatBytes(size), mediaType].filter(Boolean).join(' · ') || 'Not text'} />
+      <EmptyState
+        icon={<Binary size={22} strokeWidth={1.5} />}
+        title={t('title')}
+        description={[formatBytes(size), mediaType].filter(Boolean).join(' · ') || t('notText')}
+      />
       {load && !lines && (
         <div className="binary-actions">
           <Button
@@ -80,14 +88,14 @@ export function BinaryView({
               if (blob) setLines(hexDump(new Uint8Array(await blob.slice(0, HEX_BYTES).arrayBuffer())));
             }}
           >
-            {busy ? 'Loading…' : 'Show hex dump'}
+            {busy ? tc('loading') : t('showHex')}
           </Button>
         </div>
       )}
       {lines && (
         <>
           <pre className="binary-hex">{lines.join('\n')}</pre>
-          {(size ?? 0) > HEX_BYTES && <p className="data-muted">First {formatBytes(HEX_BYTES)} shown.</p>}
+          {(size ?? 0) > HEX_BYTES && <p className="data-muted">{t('firstShown', { size: formatBytes(HEX_BYTES) })}</p>}
         </>
       )}
     </div>

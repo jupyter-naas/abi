@@ -33,7 +33,7 @@
 
 .data-triple-store-meter .data-num {
   min-width: 56px;
-  text-align: right;
+  text-align: end;
   color: var(--foreground-hex);
 }
 
@@ -57,7 +57,7 @@
 }
 
 .data-triple-store-stats > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-triple-store-stats dt {
@@ -166,7 +166,7 @@
   }
 
   .data-triple-store-stats > div:nth-child(3) {
-    border-left: none;
+    border-inline-start: none;
   }
 
   .data-triple-store-meter-track {

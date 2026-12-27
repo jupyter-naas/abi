@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FolderOpen, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { VectorsDashboard } from '@/components/vectors/vectors-dashboard';
@@ -33,8 +34,12 @@ import type { VectorCollection } from '@/components/vectors/vectors-types';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
 import { ROOT_CRUMB, encodeLocation } from '../data-model';
 
-const TITLE = 'Vector store';
-const SUBTITLE = 'Every collection of the vector store, by placement.';
+/** The page's title and subtitle, as every view of it shows them. */
+function useFrameText() {
+  const t = useTranslations('settings.platform.system.data.dashboards');
+  const tNav = useTranslations('settings.platform.nav.items');
+  return { t, title: tNav('vectorStore'), subtitle: t('vectorsSubtitle') };
+}
 
 /** The browser's location: its root (`browse=1`), or a collection open in it. */
 export function vectorsBrowserQuery(collection: string | null): string {
@@ -75,10 +80,11 @@ function useMetadataHint(): string | null {
 }
 
 function BrowseButton({ onClick, title }: { onClick: () => void; title: string }) {
+  const t = useTranslations('settings.platform.system.data.dashboards');
   return (
     <Button variant="secondary" size="sm" onClick={onClick} title={title} data-action="browse">
       <FolderOpen size={14} aria-hidden="true" />
-      Browse and edit
+      {t('browseAndEdit')}
     </Button>
   );
 }
@@ -96,11 +102,12 @@ function usePlatformNavigation() {
 
 /** One collection of the vector store: the workspace's collection page, the platform's rights. */
 export function PlatformVectorCollection({ api, name, tab }: { api: VectorsApi; name: string; tab: CollectionTab }) {
+  const { t, title, subtitle } = useFrameText();
   const { go, replace } = usePlatformNavigation();
   const [reloads, setReloads] = useState(0);
   const metadataHint = useMetadataHint();
   return (
-    <SystemFrame title={TITLE} subtitle={SUBTITLE} bare>
+    <SystemFrame title={title} subtitle={subtitle} bare>
       <div className="p-6">
         <VectorCollectionPage
           key={reloads}
@@ -111,18 +118,18 @@ export function PlatformVectorCollection({ api, name, tab }: { api: VectorsApi; 
           canDrop
           metadataHint={metadataHint}
           onBack={() => go('')}
-          backLabel={TITLE}
+          backLabel={title}
           tab={tab}
           onTabChange={(next) => replace(collectionQuery(name, next))}
           onDropped={() => {
-            toast.success(`${name} deleted`);
+            toast.success(t('collectionDeleted', { name }));
             go('');
           }}
           actions={
             <>
               <BrowseButton
                 onClick={() => go(vectorsBrowserQuery(name))}
-                title="Write vectors as JSON, download or delete them one by one"
+                title={t('collectionBrowseTitle')}
               />
               <SystemRefresh onClick={() => setReloads((n) => n + 1)} />
             </>
@@ -135,6 +142,7 @@ export function PlatformVectorCollection({ api, name, tab }: { api: VectorsApi; 
 
 /** Every collection of the vector store, as the workspace's Vectors page shows its own. */
 export function PlatformVectorsDashboard({ api }: { api: VectorsApi }) {
+  const { t, title, subtitle } = useFrameText();
   const { go } = usePlatformNavigation();
   const [collections, setCollections] = useState<VectorCollection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,20 +161,20 @@ export function PlatformVectorsDashboard({ api }: { api: VectorsApi }) {
         setError(null);
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Failed to load collections');
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : t('collectionsLoadFailed'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, reloads]);
+  }, [api, reloads, t]);
 
   return (
-    <SystemFrame title={TITLE} subtitle={SUBTITLE} bare>
+    <SystemFrame title={title} subtitle={subtitle} bare>
       <div className="p-6">
         <VectorsDashboard
           scope="platform"
-          title={TITLE}
+          title={title}
           collections={collections}
           loading={loading}
           error={error}
@@ -174,11 +182,11 @@ export function PlatformVectorsDashboard({ api }: { api: VectorsApi }) {
           onOpen={(collection) => go(collectionQuery(collection.name))}
           actions={
             <>
-              <BrowseButton onClick={() => go(vectorsBrowserQuery(null))} title="Browse the collections and their raw vectors" />
+              <BrowseButton onClick={() => go(vectorsBrowserQuery(null))} title={t('vectorsBrowseTitle')} />
               <SystemRefresh onClick={() => setReloads((n) => n + 1)} />
               <Button size="sm" onClick={() => setCreating(true)} data-action="new-collection">
                 <Plus size={14} aria-hidden="true" />
-                New collection
+                {t('newCollection')}
               </Button>
             </>
           }
@@ -191,7 +199,7 @@ export function PlatformVectorsDashboard({ api }: { api: VectorsApi }) {
           onClose={() => setCreating(false)}
           onCreated={(created) => {
             setCreating(false);
-            toast.success(`${created.name} created`);
+            toast.success(t('collectionCreated', { name: created.name }));
             go(collectionQuery(created.name));
           }}
         />

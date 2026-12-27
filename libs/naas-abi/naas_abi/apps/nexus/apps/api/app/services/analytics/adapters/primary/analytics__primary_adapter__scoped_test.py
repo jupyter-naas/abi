@@ -1,4 +1,4 @@
-"""Organization and workspace analytics: who reads them, and what their scope holds.
+"""Platform, organization and workspace analytics: who reads them, and what their scope holds.
 
 A real IAM (``team``: ``ws-1`` of ``org-1`` with an owner, an admin, a member and a
 viewer, and ``stranger``) decides; the figures are read from SQLite rollups.
@@ -38,11 +38,13 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.secondary.postgres import (
     ChatSecondaryAdapterPostgres,
 )
+from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
 from naas_abi.apps.nexus.apps.api.app.services.registry import get_service_registry
 
 NOW = datetime(2026, 11, 19, 10, 30, tzinfo=UTC)
 T0 = datetime(2026, 11, 19, 9, 0)
 USERS = ("owner", "admin", "member", "viewer", "stranger", "outsider")
+PLATFORM = "/api/admin/analytics"
 ORG = "/api/organizations/org-1/analytics"
 WS = "/api/workspaces/ws-1/analytics"
 
@@ -161,6 +163,7 @@ async def world(team, nexus_db):
 
 def _client(nexus_db, user: str) -> TestClient:
     app = FastAPI()
+    app.include_router(scoped.platform_router, prefix="/api/admin")
     app.include_router(scoped.organization_router, prefix="/api/organizations")
     app.include_router(scoped.workspace_router, prefix="/api/workspaces")
 
@@ -533,3 +536,199 @@ async def test_included_admins_count_in_every_figure_and_are_marked(world, nexus
 
     assert client.get(f"{WS}/overview").json()["kpi"]["active_users"] == 2
     assert client.get(f"{WS}/overview", params=with_admins).json()["kpi"]["active_users"] == 3
+
+
+# -- the platform (#2192) ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("user", ["owner", "admin", "member", "stranger", "outsider"])
+def test_only_who_reads_the_system_reads_the_platform_s_analytics(
+    world, nexus_db, user: str
+) -> None:
+    """An organization's owner reads theirs, never the platform's."""
+    client = _client(nexus_db, user)
+    for path in (*READS, "activity", "workspaces", "chats/conv-1", "chats/conv-1/export"):
+        assert client.get(f"{PLATFORM}/{path}").status_code == 403, path
+        filtered = client.get(f"{PLATFORM}/{path}", params={"organization_id": "org-1"})
+        assert filtered.status_code == 403, path
+    access = client.get(f"{PLATFORM}/access")
+    assert (access.status_code, access.json()["can_read"]) == (200, False)
+
+
+def test_the_platform_sums_its_organizations(world, nexus_db) -> None:
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    for path in (*READS, "activity", "workspaces"):
+        assert client.get(f"{PLATFORM}/{path}").status_code == 200, path
+    assert client.get(f"{PLATFORM}/access").json() == {
+        "can_read": True,
+        "can_read_conversations": True,  # the platform admin's, as in each organization
+        "can_include_admins": True,
+        # org-1 is in Paris, org-2 in UTC: no shared time zone.
+        "timezone": "UTC",
+    }
+
+    def kpi(base: str) -> dict:
+        return client.get(f"{base}/overview").json()["kpi"]
+
+    platform, one, two = kpi(PLATFORM), kpi(ORG), kpi("/api/organizations/org-2/analytics")
+    assert (one["active_users"], two["active_users"]) == (2, 1)
+    # Nobody is in both: people add up too. ``stranger``, no one's member, is not counted.
+    for figure in ("active_users", "total_sessions", "total_page_views", "workspaces_used"):
+        assert platform[figure] == one[figure] + two[figure], figure
+
+    assert {u["user_id"] for u in client.get(f"{PLATFORM}/users").json()["users"]} == {
+        "member",
+        "viewer",
+        "outsider",
+    }
+    chats = client.get(f"{PLATFORM}/chats").json()
+    assert {c["conversation_id"] for c in chats["chats"]} == {"conv-1", "conv-9"}
+    assert client.get(f"{PLATFORM}/chat-analytics").json()["kpi"]["num_chats"] == 2
+    pages = {
+        p["page_path"]: p["page_title"] for p in client.get(f"{PLATFORM}/pages").json()["pages"]
+    }
+    assert pages["/workspace/ws-1/home"] == pages["/workspace/ws-9/home"] == "Home"
+
+
+@pytest.mark.asyncio
+async def test_a_member_of_one_organization_does_not_count_in_another(world, nexus_db) -> None:
+    """``member`` (org-1) passes through ws-9 (org-2): org-2 does not count them there,
+    so neither does the platform. Each organization's own pages count."""
+    await _record(
+        nexus_db,
+        ("e-passing", "member", "ws-9", None, "/workspace/ws-9/files"),
+        ("e-org-1", "admin", None, "org-1", ORG_PAGE),
+        ("e-org-2", "outsider", None, "org-2", "/organizations/org-2/settings/general"),
+        ("e-org-2-passing", "member", None, "org-2", "/organizations/org-2/settings/users"),
+        # Neither an organization's nor a workspace's.
+        ("e-account", "member", None, None, "/account/profile"),
+    )
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    paths = {p["page_path"] for p in client.get(f"{PLATFORM}/pages").json()["pages"]}
+    assert paths == {
+        "/workspace/ws-1/home",
+        "/workspace/ws-2/home",
+        "/workspace/ws-1/chat/conv-1",
+        "/workspace/ws-9/home",
+        ORG_PAGE,
+        "/organizations/org-2/settings/general",
+    }
+
+
+def test_cut_to_an_organization_the_platform_reads_as_that_organization(world, nexus_db) -> None:
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    one = {"organization_id": "org-1"}
+    for path in ("overview", "users/member", "sessions", "pages", "events", "chats"):
+        platform, own = client.get(f"{PLATFORM}/{path}", params=one), client.get(f"{ORG}/{path}")
+        assert platform.json() == own.json(), path
+    # Its time zone included.
+    assert client.get(f"{PLATFORM}/overview", params=one).json()["period"]["timezone"] == (
+        "Europe/Paris"
+    )
+    # Cut to a workspace, it is that organization's too.
+    in_ws2 = {"workspace_id": "ws-2"}
+    narrowed = client.get(f"{PLATFORM}/overview", params=in_ws2).json()
+    assert narrowed == client.get(f"{ORG}/overview", params=in_ws2).json()
+    # Cut to a user, only the organizations they are in count.
+    outsider = client.get(f"{PLATFORM}/overview", params={"user_id": "outsider"}).json()
+    assert (outsider["kpi"]["active_users"], outsider["kpi"]["workspaces_used"]) == (1, 1)
+
+
+def test_filters_the_platform_does_not_hold_are_not_found(world, nexus_db) -> None:
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    for params, detail in (
+        ({"organization_id": "org-9"}, "Organization not found"),
+        ({"workspace_id": "ws-404"}, "Workspace not found"),
+        ({"organization_id": "org-1", "workspace_id": "ws-9"}, "Workspace not found"),
+        ({"user_id": "stranger"}, "User not found"),
+        ({"organization_id": "org-1", "user_id": "outsider"}, "User not found"),
+    ):
+        response = client.get(f"{PLATFORM}/overview", params=params)
+        assert (response.status_code, response.json()["detail"]) == (404, detail), params
+
+
+def test_the_platform_s_directories_place_people_and_workspaces(world, nexus_db) -> None:
+    """The filters' choices: read whole, whatever is picked."""
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    found = client.get(f"{PLATFORM}/workspaces", params={"organization_id": "org-2"}).json()
+    assert found["organizations"] == [
+        {"organization_id": "org-1", "organization_name": "One", "timezone": "Europe/Paris"},
+        {"organization_id": "org-2", "organization_name": "Two", "timezone": "UTC"},
+    ]
+    assert {w["workspace_id"]: w["organization_id"] for w in found["directory"]} == {
+        "ws-1": "org-1",
+        "ws-2": "org-1",
+        "ws-9": "org-2",
+    }
+    assert [w["workspace_id"] for w in found["workspaces"]] == ["ws-9"]
+    # A row names its workspace's organization, unless cut to that organization.
+    assert found["workspaces"][0]["organization_name"] is None
+    overview = client.get(f"{PLATFORM}/overview").json()
+    assert {w["workspace_id"]: w["organization_name"] for w in overview["workspace_activity"]} == {
+        "ws-1": "One",
+        "ws-2": "One",
+        "ws-9": "Two",
+    }
+    assert overview["kpi"]["most_active_workspace"]["organization_name"] == "One"
+    sessions = client.get(f"{PLATFORM}/sessions").json()["sessions"]
+    assert {s["user_id"]: s["organization_name"] for s in sessions} == {
+        "member": "One",
+        "viewer": "One",
+        "outsider": "Two",
+    }
+    users = client.get(f"{PLATFORM}/users").json()["directory"]
+    organizations = {u["user_id"]: u["organization_ids"] for u in users}
+    assert organizations["member"] == ["org-1"]
+    assert organizations["outsider"] == ["org-2"]
+
+
+@pytest.mark.asyncio
+async def test_the_platform_includes_the_admins_in_every_organization(world, nexus_db) -> None:
+    await _record(nexus_db, ("e-in-2", "stranger", "ws-9", None, "/workspace/ws-9/home"))
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    with_admins = {"include_admins": "true"}
+    assert client.get(f"{PLATFORM}/overview").json()["kpi"]["active_users"] == 3
+    users = client.get(f"{PLATFORM}/users", params=with_admins).json()["users"]
+    by_id = {u["user_id"]: u for u in users}
+    assert {uid: u["platform_admin"] for uid, u in by_id.items()} == {
+        "member": False,
+        "viewer": False,
+        "outsider": False,
+        "stranger": True,
+    }
+    assert by_id["stranger"]["workspaces"] == 2
+
+
+def test_a_conversation_s_messages_still_need_the_policy_on_the_platform(world, nexus_db) -> None:
+    """Someone given ``ReadSystem`` alone reads the figures and no message."""
+    world.allow("stranger", ["nexus:ReadSystem"], [nexus_resource("system")], None)
+    client = _client(nexus_db, "stranger")
+    assert client.get(f"{PLATFORM}/access").json()["can_include_admins"] is False
+    assert client.get(f"{PLATFORM}/chats").json()["can_read_messages"] is False
+    assert client.get(f"{PLATFORM}/chats/conv-9").status_code == 403
+    world.allow(
+        "stranger",
+        ["nexus:ReadAnalyticsConversation"],
+        ["${scope}/nexus:analytics_conversation/*"],
+        world.workspace("org-2", "ws-9"),
+    )
+    assert client.get(f"{PLATFORM}/chats/conv-9").status_code == 200
+    assert client.get(f"{PLATFORM}/chats/conv-1").status_code == 403
+    assert client.get(f"{PLATFORM}/access").json()["can_read_conversations"] is True
+
+
+@pytest.mark.asyncio
+async def test_organizations_of_one_time_zone_give_it_to_the_platform(world, nexus_db) -> None:
+    async with nexus_db() as db:
+        two = await db.get(OrganizationModel, "org-2")
+        two.timezone = "Europe/Paris"
+        await db.commit()
+    world.platform_admin("stranger")
+    client = _client(nexus_db, "stranger")
+    assert client.get(f"{PLATFORM}/access").json()["timezone"] == "Europe/Paris"

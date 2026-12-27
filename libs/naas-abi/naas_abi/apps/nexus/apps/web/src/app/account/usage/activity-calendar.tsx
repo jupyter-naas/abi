@@ -1,13 +1,21 @@
-import { activityLevel, calendarLayout, dayTooltip, type UsageDay } from './calendar';
+'use client';
+
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { activityLevel, calendarLayout, dayTooltip, weekdayLabels, type UsageDay } from './calendar';
 import './usage.css';
 
 const LEVELS = ['bg-muted', 'bg-primary/25', 'bg-primary/50', 'bg-primary/75', 'bg-primary'];
 
 export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; periodStart: string }) {
-  const { columns, cells, months } = calendarLayout(days);
+  const t = useTranslations('account.usage.calendar');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const { columns, cells, months } = calendarLayout(days, format);
   const maximum = Math.max(0, ...days.map((day) => day.events));
   return (
-    <div className="usage-calendar-scroll" tabIndex={0} aria-label="Daily activity over the last year">
+    <div className="usage-calendar-scroll" tabIndex={0} aria-label={t('label')}>
       <div className="usage-calendar-content">
         <div className="usage-calendar" style={{ gridTemplateColumns: `32px repeat(${columns}, 12px)` }}>
           {months.map(({ column, label }) => (
@@ -15,13 +23,13 @@ export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; peri
               {label}
             </span>
           ))}
-          {[[0, 'Mon'], [2, 'Wed'], [4, 'Fri'], [6, 'Sun']].map(([row, label]) => (
+          {weekdayLabels(format).map(([row, label]) => (
             <span className="usage-calendar-day" key={label} style={{ gridColumn: 1, gridRow: Number(row) + 2 }}>
               {label}
             </span>
           ))}
           {cells.map((day) => {
-            const tooltip = dayTooltip(day);
+            const tooltip = text(dayTooltip(day, format));
             return (
               <span
                 key={day.date}
@@ -35,10 +43,10 @@ export function ActivityCalendar({ days, periodStart }: { days: UsageDay[]; peri
             );
           })}
         </div>
-        <div className="usage-calendar-legend text-xs text-muted-foreground" aria-label="Activity intensity">
-          Less
+        <div className="usage-calendar-legend text-xs text-muted-foreground" aria-label={t('intensity')}>
+          {t('less')}
           {LEVELS.map((level) => <span key={level} className={`usage-calendar-cell ${level}`} aria-hidden />)}
-          More
+          {tc('more')}
         </div>
       </div>
     </div>

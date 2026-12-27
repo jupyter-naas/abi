@@ -30,6 +30,31 @@
   min-width: 0;
 }
 
+.data-card-head--stacked {
+  align-items: flex-start;
+}
+
+.data-card-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.data-card-heading .data-card-title {
+  flex: none;
+}
+
+.data-card-id {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-caption, 11px);
+  font-weight: var(--font-weight-normal, 400);
+  line-height: 1.35;
+  color: var(--muted-foreground-hex);
+}
+
 .data-card-icon {
   display: inline-flex;
   flex: none;

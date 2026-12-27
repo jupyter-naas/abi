@@ -8,6 +8,7 @@
  * are no row: always its own. Reopening lifts a Deny of its bound, which only the platform admin
  * does (IAM says so on save). Pure: the view is `vectors-offer.tsx`.
  */
+import { msg, type Text } from '@/i18n/message';
 
 export type PolicyRef = { id: string; name: string; owner_scope: string };
 
@@ -58,38 +59,41 @@ export function bulkChanges(rows: VectorOfferRow[], keys: Iterable<string>, on: 
 }
 
 /** What a row says under its switch: why it cannot change, or that the store lost it. */
-export function rowNote(row: VectorOfferRow): string | null {
+export function rowNote(row: VectorOfferRow): Text | null {
   if (row.reason) return row.reason;
-  if (!row.available) return row.given ? 'No longer in the vector store: given here only.' : 'No longer in the vector store: closed here only.';
-  if (row.editable && !rowSwitchable(row)) return 'Only who holds it gives it (the platform admin).';
+  if (!row.available) return row.given ? msg('settings.workspace.vectors.notes.goneGiven') : msg('settings.workspace.vectors.notes.goneClosed');
+  if (row.editable && !rowSwitchable(row)) return msg('settings.workspace.vectors.notes.holderGives');
   return null;
 }
 
 /** The columns of the table: each sorts and filters, as Settings › Users. */
 export type VectorOfferColumnId = 'collection' | 'offered';
-export const VECTOR_OFFER_COLUMNS: { id: VectorOfferColumnId; label: string }[] = [
-  { id: 'collection', label: 'Collection' },
-  { id: 'offered', label: 'Offered' },
-];
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const VECTOR_OFFER_COLUMN_IDS: readonly VectorOfferColumnId[] = ['collection', 'offered'];
+
+/** Shows a `Text` in the page's language (`useText()`). */
+export type Translate = (text: Text) => string;
 
 /** What a column filter sees of a row (what it holds, not an unsaved change). */
-export function vectorOfferCellValues(row: VectorOfferRow, column: VectorOfferColumnId): string[] {
+export function vectorOfferCellValues(row: VectorOfferRow, column: VectorOfferColumnId, tr: Translate): string[] {
   if (column === 'collection') return [row.collection];
-  return [row.offered ? 'Offered' : 'Not offered'];
+  return [tr(row.offered ? msg('settings.workspace.vectors.offered') : msg('settings.workspace.vectors.notOffered'))];
 }
 
 /** What the search bar reads of a row. */
-export function vectorOfferSearchTexts(row: VectorOfferRow): string[] {
+export function vectorOfferSearchTexts(row: VectorOfferRow, tr: Translate): string[] {
   return [
     row.collection,
-    row.offered ? 'offered' : 'not offered',
-    row.closed_above ? 'closed by the organization' : '',
-    row.available ? '' : 'gone',
+    tr(row.offered ? msg('settings.workspace.vectors.search.offered') : msg('settings.workspace.vectors.search.notOffered')),
+    row.closed_above ? tr(msg('settings.workspace.vectors.search.closedAbove')) : '',
+    row.available ? '' : tr(msg('settings.workspace.vectors.search.gone')),
   ];
 }
 
-export const VECTOR_OFFER_EXPORT_HEADERS = ['Collection', 'Offered', 'Closed by the organization'];
+/** The export's columns, headed in the page's words (`columns.<id>`). */
+export const VECTOR_OFFER_EXPORT_COLUMNS = ['collection', 'offered', 'closedAbove'] as const;
 
-export function vectorOfferExportRow(row: VectorOfferRow): string[] {
-  return [row.collection, row.offered ? 'Yes' : 'No', row.closed_above ? 'Yes' : 'No'];
+export function vectorOfferExportRow(row: VectorOfferRow, tr: Translate): string[] {
+  const yesNo = (value: boolean) => tr(value ? msg('common.yes') : msg('common.no'));
+  return [row.collection, yesNo(row.offered), yesNo(!!row.closed_above)];
 }

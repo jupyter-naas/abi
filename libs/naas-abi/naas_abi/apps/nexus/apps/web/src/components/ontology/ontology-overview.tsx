@@ -7,11 +7,13 @@
  * one (`dashboardFile`): its detail page.
  */
 import { useMemo } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
+import { useText } from '@/i18n/message';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useOntologyStore } from '@/stores/ontology';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
@@ -28,7 +30,6 @@ import './ontology-dashboard.css';
 import './ontology-page.css';
 
 const EMPTY_TERMS: DictionaryTerm[] = [];
-const number = (value: number) => value.toLocaleString();
 
 /** The OWL name under a figure; the reference's definition shows while the pointer is on it. */
 function KpiDefinition({ term, definition }: { term: string; definition: string }) {
@@ -38,10 +39,26 @@ function KpiDefinition({ term, definition }: { term: string; definition: string 
   </span>;
 }
 
+/** The figures over the ontologies listed: the OWL name under each, its definition (`ontology.owl`). */
+const OVERVIEW_FIGURES = [
+  { id: 'ontologies', owl: 'OWL:Ontologies', count: 'ontologies' },
+  { id: 'classes', owl: 'OWL:Classes', count: 'classes' },
+  { id: 'objectProperties', owl: 'OWL:ObjectProperties', count: 'objectProperties' },
+  { id: 'dataProperties', owl: 'OWL:DatatypeProperties', count: 'dataProperties' },
+  { id: 'annotationProperties', owl: 'OWL:AnnotationProperties', count: 'annotationProperties' },
+  { id: 'restrictions', owl: 'OWL:Restrictions', count: 'restrictions' },
+] as const;
+
 export function OntologyOverview({ onNewOntology }: {
   /** Given, "New ontology" shows at the top right (S4, #1718); hidden until then. */
   onNewOntology?: () => void;
 }) {
+  const t = useTranslations('ontology.overview');
+  const tOwl = useTranslations('ontology.owl');
+  const tc = useTranslations('common');
+  const text = useText();
+  const format = useFormatter();
+  const number = (value: number) => format.number(value);
   const router = useRouter();
   const query = useSearchParams()?.toString() || '';
   const params = new URLSearchParams(query);
@@ -76,13 +93,13 @@ export function OntologyOverview({ onNewOntology }: {
   const reload = () => { reloadInventory(); if (workspaceId) void dictionary.load(workspaceId, revision, true); };
 
   if (!inventory || inventory.loading || dictionary.loading || !loaded) {
-    return <div className="ontology-dashboard-state" role="status"><Loader2 size={16} className="animate-spin" />Loading ontologies…</div>;
+    return <div className="ontology-dashboard-state" role="status"><Loader2 size={16} className="animate-spin" />{t('loading')}</div>;
   }
   if (inventory.error || dictionary.error) {
-    return <div className="ontology-dashboard-state" role="alert"><p>{inventory.error || dictionary.error}</p><button type="button" onClick={reload}>Try again</button></div>;
+    return <div className="ontology-dashboard-state" role="alert"><p>{inventory.error || dictionary.error}</p><button type="button" onClick={reload}>{tc('tryAgain')}</button></div>;
   }
   const notice = dictionary.errors.length > 0 && <p className="ontology-dashboard-notice" role="status">
-    {dictionary.errors.length} ontology {dictionary.errors.length === 1 ? 'file could' : 'files could'} not be read. Counts reflect the loaded data. <button type="button" onClick={reload}>Retry</button></p>;
+    {t('unreadFiles', { count: dictionary.errors.length })} <button type="button" onClick={reload}>{tc('retry')}</button></p>;
 
   if (filePath) {
     const tile = scopedTiles.find(item => item.path === filePath);
@@ -92,21 +109,18 @@ export function OntologyOverview({ onNewOntology }: {
   const kpis = ontologiesKpis(shown, workspaceTerms);
   const open = (record: OntologyRecord) => router.push(`?${dashboardRoute(query, record.path)}`, { scroll: false });
   return <div className="ontology-page">
-    <main className="ontology-page-body" aria-label="Ontologies">
-      <PageHeader title="Ontology" description="The workspace's vocabulary: open an ontology to explore its types"
-        badge={ontologiesBadge(shown.length)}
-        actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />New ontology</Button> : undefined} />
+    <main className="ontology-page-body" aria-label={tc('ontologies')}>
+      <PageHeader title={tc('ontology')} description={t('description')}
+        badge={text(ontologiesBadge(shown.length))}
+        actions={onNewOntology ? <Button size="sm" onClick={onNewOntology}><Plus size={14} aria-hidden="true" />{t('newOntology')}</Button> : undefined} />
       {notice}
-      {shown.length > 0 && <div className="ontology-overview-kpis ontology-overview-kpis-row" role="group" aria-label="Ontology figures" data-testid="ontologies-kpis">
-        <KpiCard className="ontology-kpi-card" label="Ontologies" value={number(kpis.ontologies)} hint={<KpiDefinition term="OWL:Ontologies" definition="Information in OWL is gathered into ontologies, which can then be stored as documents in the World Wide Web. An OWL document consists of optional ontology headers plus any number of class axioms, property axioms, and facts about individuals." />} />
-        <KpiCard className="ontology-kpi-card" label="Classes" value={number(kpis.classes)} hint={<KpiDefinition term="OWL:Classes" definition="Classes provide an abstraction mechanism for grouping resources with similar characteristics. Every OWL class is associated with a set of individuals, called the class extension. The individuals in the class extension are called the instances of the class." />} />
-        <KpiCard className="ontology-kpi-card" label="Object Properties" value={number(kpis.objectProperties)} hint={<KpiDefinition term="OWL:ObjectProperties" definition="Object properties link individuals to individuals." />} />
-        <KpiCard className="ontology-kpi-card" label="Data Properties" value={number(kpis.dataProperties)} hint={<KpiDefinition term="OWL:DatatypeProperties" definition="Datatype properties link individuals to data values." />} />
-        <KpiCard className="ontology-kpi-card" label="Annotation Properties" value={number(kpis.annotationProperties)} hint={<KpiDefinition term="OWL:AnnotationProperties" definition="Annotation properties annotate classes, properties, individuals and ontology headers. They carry no logical meaning." />} />
-        <KpiCard className="ontology-kpi-card" label="Restrictions" value={number(kpis.restrictions)} hint={<KpiDefinition term="OWL:Restrictions" definition="A property restriction is a special kind of class description: the class of all individuals that satisfy the restriction (owl:allValuesFrom, owl:someValuesFrom, owl:hasValue, cardinality)." />} />
+      {shown.length > 0 && <div className="ontology-overview-kpis ontology-overview-kpis-row" role="group" aria-label={t('figures')} data-testid="ontologies-kpis">
+        {OVERVIEW_FIGURES.map(({ id, owl, count }) => (
+          <KpiCard key={id} className="ontology-kpi-card" label={tOwl(`${id}.label`)} value={number(kpis[count])} hint={<KpiDefinition term={owl} definition={tOwl(`${id}.definition`)} />} />
+        ))}
       </div>}
       <OntologiesDatabase workspaceId={workspaceId} records={shown} total={tiles.length} onOpen={open}
-        emptyHint="No ontology is offered to this workspace yet: an administrator gives them in Settings › Ontologies." />
+        emptyHint={t('emptyHint')} />
     </main>
   </div>;
 }

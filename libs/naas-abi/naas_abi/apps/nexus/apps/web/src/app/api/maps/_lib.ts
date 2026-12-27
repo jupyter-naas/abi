@@ -1,3 +1,4 @@
+import { getTranslations } from 'next-intl/server';
 import { NextResponse } from 'next/server';
 
 import {
@@ -28,6 +29,14 @@ export function mapsJson(
     },
   });
 }
+
+/** The `maps` catalog in the request's language, for the messages the proxies send back. */
+export async function mapsText() {
+  return getTranslations('maps');
+}
+
+export type MapsText = Awaited<ReturnType<typeof mapsText>>;
+export type MapsTextKey = Parameters<Awaited<ReturnType<typeof mapsText>>>[0];
 
 export async function mapsUpstreamGet(
   url: string,

@@ -1,12 +1,13 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { shellTokens } from '../tokens';
-import { navHomePath, type NavFeature } from '../nav-registry';
+import { navHomePath, useNavText, type NavFeature } from '../nav-registry';
 import { mobileNavTarget } from './mobile-nav-target';
 import { usePhoneNavEntries } from './use-phone-nav-entries';
 
@@ -17,6 +18,8 @@ interface MobileMoreSheetProps {
 
 /** The phone's More sheet: the registry's features a phone opens that are not bottom bar tabs. */
 export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
+  const tc = useTranslations('common');
+  const navText = useNavText();
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -40,7 +43,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
 
   return (
     // data-org-branded: the dialog is a portal, outside the shell, where the radius token lives.
-    <Dialog title="More" size="lg" flush onClose={onClose} data-org-branded="true">
+    <Dialog title={tc('more')} size="lg" flush onClose={onClose} data-org-branded="true">
       {/* Five across on a phone in landscape, which is wide and short: the sheet is a centered
           card there (the kit's sheet is below 768 px), wide enough (`lg`) for five labels. */}
       <div className="grid grid-cols-3 gap-1 overflow-y-auto px-3 pb-4 sm:grid-cols-5">
@@ -54,7 +57,7 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
             <span className="flex h-10 w-10 items-center justify-center">
               <item.icon size={18} />
             </span>
-            <span className={shellTokens.mobile.moreSheet.gridLabel}>{item.label}</span>
+            <span className={shellTokens.mobile.moreSheet.gridLabel}>{navText.label(item.id)}</span>
           </button>
         ))}
       </div>

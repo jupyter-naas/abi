@@ -17,6 +17,7 @@ export class TreeElement {
   matches(selector: string): boolean {
     return selector.split(',').some(part => {
       const s = part.trim();
+      if (s === ':dir(rtl)') return this.closest('[dir]')?.attrs.dir === 'rtl';
       if (s.startsWith('[contenteditable]')) return this.hasAttribute('contenteditable') && this.attrs.contenteditable !== 'false';
       const attribute = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
       return attribute ? this.hasAttribute(attribute[1]) && (attribute[2] === undefined || this.attrs[attribute[1]] === attribute[2]) : this.tag === s;
@@ -69,6 +70,20 @@ test('left/right expand, descend, ascend, and collapse without activating folder
   press(root, folder, 'ArrowLeft'); assert.equal(folder.attrs['aria-expanded'], 'false');
   const end = item('end'); root.append(row().append(end));
   press(root, folder, 'ArrowDown'); assert.equal(TreeElement.focused, end); assert.equal(child.clicks, 1);
+});
+
+test('right to left, ArrowLeft goes into the tree and ArrowRight back out, as the mirrored rows read', () => {
+  const root = new TreeElement('nav', { dir: 'rtl' }); const branch = row(); const folder = item('folder', false);
+  folder.attrs['data-ontology-tree-toggle'] = ''; folder.attrs['aria-expanded'] = 'false';
+  const child = item('child'); const childRow = row().append(child); branch.append(folder); root.append(branch);
+  folder.onClick = () => {
+    const expand = folder.attrs['aria-expanded'] === 'false'; folder.attrs['aria-expanded'] = String(expand);
+    if (expand) branch.append(childRow); else { branch.children = [folder]; childRow.parentElement = null; }
+  };
+  press(root, folder, 'ArrowLeft'); assert.equal(folder.attrs['aria-expanded'], 'true');
+  press(root, folder, 'ArrowLeft'); assert.equal(TreeElement.focused, child);
+  press(root, child, 'ArrowRight'); assert.equal(TreeElement.focused, folder);
+  press(root, folder, 'ArrowRight'); assert.equal(folder.attrs['aria-expanded'], 'false');
 });
 
 test('a separate disclosure button navigates from its term row, including multiple inheritance occurrences', () => {

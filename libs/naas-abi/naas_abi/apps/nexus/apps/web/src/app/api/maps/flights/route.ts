@@ -1,4 +1,4 @@
-import { mapsPinResponse } from '../_lib';
+import { mapsPinResponse, mapsText } from '../_lib';
 import {
   collectFlightPins,
   parseFlightsQuery,
@@ -19,6 +19,7 @@ async function handle(req: Request) {
       query.mode === 'viewport'
         ? await viewportAircraft(query.lat, query.lng, query.radiusNm)
         : await sampleAircraft();
+    const t = await mapsText();
     const pins = collectFlightPins(fetched.aircraft, fetched.source);
     const observedAt = new Date().toISOString();
     const attribution =
@@ -27,8 +28,8 @@ async function handle(req: Request) {
         : 'airplanes.live';
     const coverage =
       query.mode === 'viewport'
-        ? `${query.radiusNm}nm around map center`
-        : 'global sample';
+        ? t('api.flights.coverageViewport', { radius: query.radiusNm })
+        : t('api.flights.coverageSample');
     return mapsPinResponse(pins, {
       empty: pins.length === 0,
       source: fetched.source,
@@ -39,15 +40,16 @@ async function handle(req: Request) {
       message:
         pins.length === 0
           ? query.mode === 'viewport'
-            ? 'No aircraft in this view. Zoom or pan to a busier area.'
-            : 'No aircraft in the Maps sample regions.'
+            ? t('api.flights.emptyView')
+            : t('api.flights.emptySample')
           : undefined,
     });
   } catch (err) {
+    const t = await mapsText();
     return mapsPinResponse(
       [],
       {
-        error: err instanceof Error ? err.message : 'Flights fetch failed',
+        error: err instanceof Error ? err.message : t('api.errors.flightsFailed'),
         empty: true,
         source: 'flights',
       },

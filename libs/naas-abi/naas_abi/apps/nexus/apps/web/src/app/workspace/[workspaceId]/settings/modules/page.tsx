@@ -6,6 +6,7 @@
  * in the URL (`?policy=`), the one every page of Features and Access sets.
  */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams, useSearchParams } from 'next/navigation';
 import { usePagePolicy } from '@/components/settings/settings-policy-picker';
 import { Loading } from '@/components/ui/spinner';
@@ -28,8 +29,9 @@ function Modules() {
 }
 
 export default function ModulesSettingsPage() {
+  const t = useTranslations('settings.workspace.modules');
   return (
-    <Suspense fallback={<Loading label="Loading modules…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Modules />
     </Suspense>
   );

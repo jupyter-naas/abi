@@ -1,6 +1,7 @@
 import { authFetch } from '@/stores/auth';
 import { ceilingAllows, isOffered, type OfferCeiling } from '@/components/access/offer/offer-model';
-import { enabledLabel, type ModuleItem } from '@/components/settings/module-items-model';
+import type { ModuleItem } from '@/components/settings/module-items-model';
+import { msg, UserError } from '@/i18n/message';
 import { OFFER_KINDS, type OfferKind, type OfferState } from '@/lib/access-model/workspace-offer';
 
 /** A workflow, pipeline or job of the workspace's modules, as Settings › Workflows lists it. */
@@ -64,18 +65,16 @@ export function sortedWorkflows<T extends WorkflowSetting>(items: T[]): T[] {
 
 /** The columns of the table: each sorts and filters, as Settings › Users. */
 export type WorkflowColumnId = 'name' | 'type' | 'module' | 'enabled';
-export const WORKFLOW_COLUMNS: { id: WorkflowColumnId; label: string }[] = [
-  { id: 'name', label: 'Name' },
-  { id: 'type', label: 'Type' },
-  { id: 'module', label: 'Module' },
-  { id: 'enabled', label: 'Enabled' },
-];
+export const WORKFLOW_COLUMN_IDS: readonly WorkflowColumnId[] = ['name', 'type', 'module', 'enabled'];
+
+/** What the Enabled column says of a row's item (none: always enabled), in the page's words. */
+export type WorkflowEnabledText = (item: ModuleItem | null) => string;
 
 /** What a column filter sees of a row. */
-export function workflowCellValues(item: WorkflowRow, column: WorkflowColumnId): string[] {
+export function workflowCellValues(item: WorkflowRow, column: WorkflowColumnId, enabled: WorkflowEnabledText): string[] {
   if (column === 'name') return [item.display_name];
   if (column === 'type') return [item.type];
-  if (column === 'enabled') return [enabledLabel(item.item ?? null)];
+  if (column === 'enabled') return [enabled(item.item ?? null)];
   return [item.module_id];
 }
 
@@ -84,11 +83,12 @@ export function workflowSearchTexts(item: WorkflowSetting): string[] {
   return [item.display_name, item.name, item.module_id, item.description];
 }
 
-export const WORKFLOW_EXPORT_HEADERS = ['Name', 'Key', 'Type', 'Module', 'Description', 'Enabled'];
+/** The export's columns, headed in the page's words. */
+export const WORKFLOW_EXPORT_COLUMNS = ['name', 'key', 'type', 'module', 'description', 'enabled'] as const;
 
 /** A row of the CSV / Excel export. */
-export function workflowExportRow(item: WorkflowRow): string[] {
-  return [item.display_name, item.name, item.type, item.module_id, item.description, enabledLabel(item.item ?? null)];
+export function workflowExportRow(item: WorkflowRow, enabled: WorkflowEnabledText): string[] {
+  return [item.display_name, item.name, item.type, item.module_id, item.description, enabled(item.item ?? null)];
 }
 
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
@@ -96,10 +96,11 @@ type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 const settingsUrl = (workspaceId: string) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/orchestrations/settings`;
 
-async function errorOf(response: Response, fallback: string): Promise<string> {
+/** The API's `detail` (D6: shown as received), else ours. */
+async function errorOf(response: Response, fallback: UserError): Promise<Error> {
   try {
     const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === 'string') return body.detail;
+    if (typeof body.detail === 'string') return new Error(body.detail);
   } catch {
     // not JSON
   }
@@ -112,7 +113,10 @@ export async function fetchWorkflowSettings(
 ): Promise<WorkflowSetting[]> {
   const response = await fetcher(settingsUrl(workspaceId));
   if (!response.ok) {
-    throw new Error(await errorOf(response, `Could not load the orchestrations (HTTP ${response.status}).`));
+    throw await errorOf(
+      response,
+      new UserError(msg('settings.workspace.orchestrations.errors.load', { status: response.status }))
+    );
   }
   const body = (await response.json()) as { orchestrations?: WorkflowSetting[] };
   return body.orchestrations ?? [];

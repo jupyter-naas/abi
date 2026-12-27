@@ -1431,10 +1431,11 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
     body = diff.json()
     assert body["base"] == base_sha
     assert body["head"] == head_sha
-    # InMemoryAdapter.get_diff is a stub (no per-commit tree snapshots), so it
-    # always reports no changed files. Only Forgejo/LocalGitAdapter compute a
-    # real diff; this asserts today's stub behavior, not the intended one.
-    assert body["files"] == []
+    # What the save changed since the base: the content and the metadata touch.
+    assert [(f["path"], f["status"]) for f in body["files"]] == [
+        ("documents/ws-test/diff-document/document.html", "modified"),
+        ("documents/ws-test/diff-document/project.json", "modified"),
+    ]
 
     missing = client.get(
         "/documents/projects/does-not-exist/history/diff",

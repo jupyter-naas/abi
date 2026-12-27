@@ -64,11 +64,22 @@ export interface UsersDirectoryEntry {
   user_id: string;
   user_email: string;
   workspace_ids: string[];
+  /** The organizations they are counted in (platform scope only). */
+  organization_ids?: string[];
 }
 
 export interface WorkspacesDirectoryEntry {
   workspace_id: string;
   workspace_name: string;
+  /** Its organization (platform scope only). */
+  organization_id?: string | null;
+}
+
+/** An organization of the platform, whose figures are read in its own time zone. */
+export interface OrganizationsDirectoryEntry {
+  organization_id: string;
+  organization_name: string;
+  timezone: string;
 }
 
 export interface TimeseriesPoint {
@@ -84,7 +95,7 @@ export interface OverviewKpi {
   workspaces_used: number;
   avg_session_duration_seconds: number;
   returning_users: number;
-  most_active_workspace: { id: string; name: string; events: number } | null;
+  most_active_workspace: { id: string; name: string; events: number; organization_name?: string | null } | null;
 }
 
 export interface UserRow {
@@ -112,6 +123,8 @@ export interface WorkspaceRow {
   active_users: number;
   sessions: number;
   events: number;
+  /** Its organization's name (platform scope only): two may have a workspace of one name. */
+  organization_name?: string | null;
 }
 
 export interface SessionRow {
@@ -119,6 +132,8 @@ export interface SessionRow {
   user_id?: string | null;
   user_email: string;
   workspace_name?: string;
+  /** Its workspace's organization (platform scope only). */
+  organization_name?: string | null;
   started_at: string;
   ended_at: string;
   duration_seconds: number;
@@ -181,6 +196,8 @@ export interface UsersResponse {
 export interface WorkspacesResponse {
   workspaces: WorkspaceRow[];
   directory: WorkspacesDirectoryEntry[];
+  /** Every organization (platform scope only). */
+  organizations?: OrganizationsDirectoryEntry[];
 }
 
 export interface SessionsResponse {

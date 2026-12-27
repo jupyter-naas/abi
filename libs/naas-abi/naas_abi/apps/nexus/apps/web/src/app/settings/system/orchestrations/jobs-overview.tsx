@@ -6,6 +6,7 @@
  * the Runs tab's (`RunsFrameBar`, `JobsGantt`).
  */
 import { AlertTriangle, CheckCircle2, CircleCheck, Timer } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { RelativeTime } from '../data/data-ui';
 import { dashboardFigures } from './jobs-dashboard';
@@ -66,25 +67,27 @@ export function frameFigures(runs: RunSummary[], now: number = Date.now()): Fram
  * last 24 h"): Succeeded, Failing, Success rate, and Run time (the median and longest run).
  */
 export function OverviewKpis({ runs, period }: { runs: RunSummary[]; period: string }) {
+  const t = useTranslations('settings.platform.system.orchestrations.overview');
+  const format = useFormatter();
   const f = frameFigures(runs);
   return (
-    <section className="orch-kpis" aria-label="Figures">
-      <KpiCard label="Succeeded" value={f.succeeded} icon={CircleCheck} hint={`Runs ${period}`} />
-      <KpiCard label="Failing" value={f.failed} icon={AlertTriangle} hint={`Failed or timed out ${period}`} />
+    <section className="orch-kpis" aria-label={t('figures')}>
+      <KpiCard label={t('succeeded')} value={f.succeeded} icon={CircleCheck} hint={t('succeededHint', { period })} />
+      <KpiCard label={t('failing')} value={f.failed} icon={AlertTriangle} hint={t('failingHint', { period })} />
       <KpiCard
-        label="Success rate"
-        value={f.rate === null ? '—' : `${Math.round(f.rate * 100)}%`}
+        label={t('rate')}
+        value={f.rate === null ? '—' : format.number(f.rate, { style: 'percent', maximumFractionDigits: 0 })}
         icon={CheckCircle2}
-        hint={f.rate === null ? `No finished run ${period}` : `Of ${f.succeeded + f.failed} finished runs ${period}`}
+        hint={f.rate === null ? t('noFinished', { period }) : t('ofFinished', { count: f.succeeded + f.failed, period })}
       />
       <KpiCard
-        label="Run time"
+        label={t('runTime')}
         value={f.median === null ? '—' : formatMs(f.runTime)}
         icon={Timer}
         hint={
           f.median === null
-            ? `No timed run ${period}`
-            : `Median ${formatMs(f.median)} · longest ${formatMs(f.longest)}`
+            ? t('noTimed', { period })
+            : t('medianLongest', { median: formatMs(f.median), longest: formatMs(f.longest) })
         }
       />
     </section>
@@ -93,10 +96,11 @@ export function OverviewKpis({ runs, period }: { runs: RunSummary[]; period: str
 
 /** What runs next: each orchestration's next tick, soonest first. */
 export function JobsUpNext({ jobs, onOpenJob }: { jobs: JobView[]; onOpenJob: (job: JobView) => void }) {
+  const t = useTranslations('settings.platform.system.orchestrations.overview');
   const { upNext } = dashboardFigures(jobs);
   return (
     <div className="orch-list" data-up-next="">
-      <h3 className="job-card-title">Up next</h3>
+      <h3 className="job-card-title">{t('upNext')}</h3>
       {upNext.length ? (
         <ul>
           {upNext.map((job) => (
@@ -113,7 +117,7 @@ export function JobsUpNext({ jobs, onOpenJob }: { jobs: JobView[]; onOpenJob: (j
           ))}
         </ul>
       ) : (
-        <p className="data-muted text-xs">Nothing scheduled.</p>
+        <p className="data-muted text-xs">{t('nothingScheduled')}</p>
       )}
     </div>
   );
@@ -129,11 +133,12 @@ export function JobsLastRuns({
   jobs: JobView[];
   onOpenRun: (run: RunSummary) => void;
 }) {
+  const t = useTranslations('settings.platform.system.orchestrations.overview');
   const shown = lastRuns(runs);
   const byKey = new Map(jobs.map((j) => [j.key, j]));
   return (
     <div className="orch-list" data-last-runs="">
-      <h3 className="job-card-title">Last runs</h3>
+      <h3 className="job-card-title">{t('lastRuns')}</h3>
       {shown.length ? (
         <ul>
           {shown.map((run) => {
@@ -155,7 +160,7 @@ export function JobsLastRuns({
           })}
         </ul>
       ) : (
-        <p className="data-muted text-xs">No run in this frame.</p>
+        <p className="data-muted text-xs">{t('noRun')}</p>
       )}
     </div>
   );

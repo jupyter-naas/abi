@@ -119,7 +119,7 @@ help:
 	@echo "  oxigraph-down            Stop Oxigraph database"
 	@echo "  oxigraph-status          Check Oxigraph container status"
 	@echo "  local-up                 Start the local Docker stack on NATS (abi stack start)"
-	@echo "  local-up-legacy          Legacy: the stack with Dagster and the RabbitMQ bus (abi stack start --legacy)"
+	@echo "  local-up-legacy          Legacy: the stack with the RabbitMQ bus, without NATS (abi stack start --legacy)"
 	@echo "  local-logs               View logs from all local services"
 	@echo "  local-stop               Stop all local services without removing containers"
 	@echo "  local-down               Stop and remove all local service containers"
@@ -129,15 +129,6 @@ help:
 	@echo "  model-up                 Start Docker model for airgap AI operation"
 	@echo "  model-down               Stop Docker model"
 	@echo "  model-status             Check Docker model status"
-	@echo ""
-	@echo "DAGSTER DATA ORCHESTRATION (legacy, to be removed in the next major; module jobs replace it):"
-	@echo "  dagster-dev              Start Dagster development server (foreground, legacy profile)"
-	@echo "  dagster-up               Start Dagster in background mode (legacy profile)"
-	@echo "  dagster-down             Stop Dagster background service"
-	@echo "  dagster-logs             View Dagster service logs"
-	@echo "  dagster-ui               Open Dagster web interface"
-	@echo "  dagster-status           Check status of Dagster assets"
-	@echo "  dagster-materialize      Materialize all Dagster assets"
 	@echo ""
 	@echo "DATA MANAGEMENT & OPERATIONS:"
 	@echo "  dvc-login                Set up Data Version Control (DVC) authentication"
@@ -725,8 +716,8 @@ local-up: check-docker
 	@echo "  - NATS (monitoring): http://localhost:8222"
 	@echo "  - Docker Models (Airgapped AI): ai/gemma3 ready via 'docker model run'"
 
-# Legacy, to be removed in the next major: the stack with Dagster and the
-# RabbitMQ bus, the engine without NATS.
+# Legacy, to be removed in the next major: the stack with the RabbitMQ bus, the
+# engine without NATS.
 local-up-legacy: check-docker
 	@uv run abi stack start --legacy
 
@@ -800,52 +791,6 @@ dev-status:
 # Legacy, to be removed in the next major: the engine in-process, without NATS.
 dev-up-legacy: deps
 	@uv run abi dev up -d --without-nats
-
-# =============================================================================
-# DAGSTER DATA ORCHESTRATION (legacy, to be removed in the next major)
-# =============================================================================
-# Behind the `legacy` compose profile. Next to the engine on NATS, Dagster joins
-# as a client; `make local-up-legacy` runs the whole legacy stack instead.
-
-# Start Dagster development server in foreground
-dagster-dev:
-	@echo "🚀 Starting Dagster development server..."
-	@docker compose --profile legacy up dagster
-
-# Start Dagster in background mode
-dagster-up:
-	@echo "🚀 Starting Dagster in background..."
-	@docker compose --profile legacy up -d dagster
-	@echo "✓ Dagster started on http://localhost:3001"
-	@echo "📝 Logs: make dagster-logs"
-
-# Stop Dagster background service
-dagster-down:
-	@echo "🛑 Stopping Dagster..."
-	@docker compose --profile legacy down dagster
-	@echo "✓ Dagster stopped"
-
-# View Dagster service logs
-dagster-logs:
-	@echo "📄 Showing Dagster logs..."
-	@docker compose --profile legacy logs -f dagster
-
-# Open Dagster web interface
-dagster-ui:
-	@echo "🌐 Opening Dagster web interface..."
-	@echo "📍 Visit: http://localhost:3001"
-	@command -v open >/dev/null 2>&1 && open "http://localhost:3001" || echo "Open the URL manually in your browser"
-	@docker compose --profile legacy up dagster
-
-# Check status of Dagster assets
-dagster-status:
-	@echo "📊 Checking Dagster asset status..."
-	@docker compose --profile legacy exec dagster uv run dagster asset list -m src.marketplace.__demo__.orchestration.definitions
-
-# Materialize all Dagster assets
-dagster-materialize:
-	@echo "⚙️ Materializing all Dagster assets..."
-	@docker compose --profile legacy exec dagster uv run dagster asset materialize --select "*" -m src.marketplace.__demo__.orchestration.definitions
 
 # =============================================================================
 # DATA MANAGEMENT & OPERATIONS
@@ -933,14 +878,13 @@ clean:
 	sudo find . -name "__pycache__" -delete
 	docker compose down
 	docker compose rm -f
-	rm -f dagster.pid dagster.log
 
 # =============================================================================
 # PHONY TARGETS
 # =============================================================================
 # Declare all targets as phony to avoid conflicts with files of the same name
 
-.PHONY: ollama-models check-package-size check-commit-messages test test-local-embedded-core test-integration-core chat-abi-agent chat-naas-agent chat-ontology-agent chat-support-agent chat-qwen-agent chat-deepseek-agent chat-gemma-agent api sh lock add abi-add help uv oxigraph-up oxigraph-down oxigraph-status local-up local-up-legacy local-down dev-up dev-down dev-status dev-up-legacy container-up container-down model-up model-down model-status airgap dagster-dev dagster-up dagster-down dagster-ui dagster-logs dagster-status dagster-materialize create-module create-agent create-integration create-workflow create-pipeline create-ontology
+.PHONY: ollama-models check-package-size check-commit-messages test test-local-embedded-core test-integration-core chat-abi-agent chat-naas-agent chat-ontology-agent chat-support-agent chat-qwen-agent chat-deepseek-agent chat-gemma-agent api sh lock add abi-add help uv oxigraph-up oxigraph-down oxigraph-status local-up local-up-legacy local-down dev-up dev-down dev-status dev-up-legacy container-up container-down model-up model-down model-status airgap create-module create-agent create-integration create-workflow create-pipeline create-ontology
 
 .PHONY: test-sdk demo-sdk
 test-sdk:

@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { officeApiError, officeErrorText } from '@/components/office/office-page';
+import { officeExportError } from '@/components/office/office-export';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Loader2 } from 'lucide-react';
 import { MonacoEditor } from '@/components/monaco/monaco-editor';
 import { Header } from '@/components/shell/header';
@@ -10,31 +15,36 @@ import {
   SlidesMenuBar,
   type SlidesEditorMode,
 } from '@/components/slides/slides-menu-bar';
-import {
-  SlidesPreviewFrame,
-  type SlidesPreviewFrameHandle,
-} from '@/components/slides/slides-preview-frame';
+import { SlidesPreviewFrame } from '@/components/slides/slides-preview-frame';
 import { downloadOfficeHtml as downloadSlidesHtml, resolveSlidesPreviewAssets } from '@/components/office/office-assets';
-import {
-  applySlidesTextEdits,
-  collectSlidesTextEdits,
-  sanitizeSlidesEditHtml,
-  SLIDES_MANUAL_EDIT_IDLE_MS,
-  type SlidesTextEdit,
-} from '@/components/slides/slides-preview-fit';
 import {
   clampSlideIndex,
   deleteSlide,
-  duplicateSlide,
-  insertSlide,
   parseSlidesOutline,
   reorderSlides,
-  type SlideLayout,
-  type SlideMutationResult,
 } from '@/components/slides/slides-outline';
+import {
+  changedSlots,
+  commitTyped,
+  duplicateSlideOf,
+  fillRequired,
+  indexLayouts,
+  layoutChangeSummary,
+  needsPicture,
+  newItem,
+  reportMarks,
+  slotEditState,
+  unplacedViolations,
+  valueSummary,
+  type StarterWords,
+} from '@/components/slides/slides-editor-model';
+import { SlidesLayoutGallery, useLayoutName } from '@/components/slides/slides-layout-gallery';
+import { SlidesPictureDialog } from '@/components/slides/slides-picture-dialog';
+import { SlidesSlotBar } from '@/components/slides/slides-slot-bar';
+import type { SlotTarget } from '@/components/slides/slides-slot-bridge';
 import { SlidesStatusBar } from '@/components/office/office-status-bar';
 import { OfficeReadFooter, OfficeReadPage } from '@/components/office/office-read';
-import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { OfficeCreateLoader } from '@/components/office/office-create-loader';
 import {
   clearOfficeCreate,
@@ -42,9 +52,36 @@ import {
   useOfficeCreateStore,
 } from '@/components/office/office-create-state';
 import { openSlidesAgentPane, slidesApiErrorMessage } from '@/lib/create-slides-project';
-import { copyDeckToMyDrive } from '@/lib/slides-my-drive';
+import {
+  downloadSlidesExport,
+  exportSlidesDeck,
+  SlidesExportError,
+  slidesExportsFilesHref,
+  type SlidesExportFormat,
+} from '@/lib/slides-exports';
+import {
+  DeckConflictError,
+  DeckRejectedError,
+  failingSlides,
+  insertDeckSlide,
+  previewDeckDocument,
+  previewLayoutChange,
+  publishDeck,
+  readDeckDocument,
+  readDeckHtml,
+  readLayoutGallery,
+  saveDeckDocument,
+  setSlot,
+  type DeckDocument,
+  type DeckMutation,
+  type DeckPicture,
+  type DeckReport,
+  type LayoutChange,
+  type LayoutEntry,
+} from '@/lib/slides-deck';
 import { createOfficeSaveQueue, type OfficeSaveQueue } from '@/lib/office-save-queue';
 import { useConfirm } from '@/components/ui/dialogs';
+import type { MenuEntry } from '@/components/ui/menu';
 import { authFetch } from '@/stores/auth';
 import {
   SLIDES_DECK_UPDATED_EVENT,
@@ -53,136 +90,40 @@ import {
 } from '@/stores/slides';
 import { cn } from '@/lib/utils';
 
-function isGitWriteRaceDetail(detail: string): boolean {
-  const lowered = detail.toLowerCase();
-  return (
-    lowered.includes('pushrejected') ||
-    lowered.includes('cannot lock ref') ||
-    lowered.includes('but expected') ||
-    lowered.includes('git write raced') ||
-    lowered.includes('deck sync raced') ||
-    lowered.includes('deck branch sync raced')
+/** What a slide change did, for the status line (`slides.page.mutation`). */
+type MutationAction = 'moved' | 'inserted' | 'duplicated' | 'deleted';
+
+/** A picture asked for: an image slot of the open slide, or the one a new slide needs. */
+type PictureAsk = { slot: string; value: DeckPicture | null; insert?: LayoutEntry };
+
+type SavedDeck = { document: DeckDocument; commitSha: string };
+
+const pretty = (document: DeckDocument | null) => (document ? `${JSON.stringify(document, null, 2)}\n` : '');
+
+/** The slides' order and the sections' values: what the agenda and the tab bars are drawn from. */
+function structureKey(document: DeckDocument | null): string {
+  if (!document) return '';
+  return JSON.stringify(
+    document.slides.map((s) => (s.layout === 'section' || s.layout === 'agenda' ? [s.id, s.layout, s.slots] : [s.id, s.layout])),
   );
 }
 
-function friendlyRuntimeDetail(detail: string | null | undefined): string | null {
-  if (!detail) return null;
-  const trimmed = detail.trim();
-  if (!trimmed) return null;
-  if (isGitWriteRaceDetail(trimmed)) {
-    return 'Deck branch sync raced; retry open or save. Abi can still edit via Forgejo.';
-  }
-  if (trimmed.startsWith('{') || trimmed.includes('"validations"')) {
-    return 'Reconnecting to existing runtime…';
-  }
-  if (trimmed.toLowerCase().includes('already exists')) {
-    return 'Reconnecting to existing runtime…';
-  }
-  return trimmed;
-}
-
-async function ensureSlidesRuntime(
-  workspaceId: string,
-  slug: string,
-  attempts = 6,
-): Promise<{
-  ensured: boolean;
-  sidecar_ready?: boolean;
-  detail?: string | null;
-  phase?: string | null;
-  coder_workspace?: string | null;
-  branch?: string | null;
-  coder_ui_url?: string | null;
-  environment_id?: string | null;
-}> {
-  let lastDetail: string | null = null;
-  let lastEnsured: {
-    ensured: boolean;
-    sidecar_ready?: boolean;
-    detail?: string | null;
-    phase?: string | null;
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } | null = null;
-  let lastMeta: {
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } = {};
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await authFetch(
-        `/api/slides/projects/${encodeURIComponent(slug)}/runtime?workspace_id=${encodeURIComponent(workspaceId)}`,
-        { method: 'POST' },
-      );
-      const body = (await res.json().catch(() => ({}))) as {
-        ensured?: boolean;
-        sidecar_ready?: boolean;
-        detail?: string;
-        phase?: string;
-        coder_workspace?: string;
-        branch?: string;
-        coder_ui_url?: string;
-        environment_id?: string;
-      };
-      lastMeta = {
-        coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-        branch: body.branch ?? lastMeta.branch,
-        coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-        environment_id: body.environment_id ?? lastMeta.environment_id,
-      };
-      if (res.ok && body.ensured) {
-        const result = {
-          ensured: true,
-          sidecar_ready: Boolean(body.sidecar_ready),
-          detail: friendlyRuntimeDetail(body.detail) ?? null,
-          phase: body.phase ?? null,
-          coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-          branch: body.branch ?? lastMeta.branch,
-          coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-          environment_id: body.environment_id ?? lastMeta.environment_id,
-        };
-        // Settle only when sidecar is healthy. Returning on the first
-        // ensured=true stuck the degraded banner while :8378 was still starting.
-        if (result.sidecar_ready) {
-          return result;
-        }
-        lastEnsured = result;
-        if (i < attempts - 1) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.min(i + 1, 4)));
-          continue;
-        }
-        return result;
-      }
-      lastDetail =
-        friendlyRuntimeDetail(body.detail) || `Runtime ensure failed (${res.status})`;
-    } catch (err) {
-      // Network / connection-reset during optional Coder ensure must not trip
-      // the workspace Async Error overlay; Preview already loaded from Forgejo.
-      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || 'Runtime ensure unavailable';
-    }
-    if (i < attempts - 1) {
-      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
-    }
-  }
-  if (lastEnsured) {
-    return lastEnsured;
-  }
-  return {
-    ensured: false,
-    detail: lastDetail,
-    coder_workspace: lastMeta.coder_workspace ?? null,
-    branch: lastMeta.branch ?? null,
-    coder_ui_url: lastMeta.coder_ui_url ?? null,
-    environment_id: lastMeta.environment_id ?? null,
-  };
-}
-
+/**
+ * The Slides editor (#2207). A deck on layouts is `deck.json`: its slots are typed in place in the
+ * preview, its structure changed from the menus and the bar over the preview, and every change is
+ * saved through the one checked write path on the version it read; a save the checks refuse shows
+ * its report on the slides. A deck made before layouts is read-only. A phone reads.
+ */
 export default function SlidesEditorPage() {
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('documents.office.page');
+  const tk = useTranslations('slides.page');
+  const tm = useTranslations('slides.menu');
+  const te = useTranslations('slides.editor');
+  const tc = useTranslations('common');
+  const text = useText();
+  const nav = useNavText();
+  const layoutName = useLayoutName();
   const params = useParams();
   const router = useRouter();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -195,46 +136,67 @@ export default function SlidesEditorPage() {
   const setFilmstrip = useSlidesStore((s) => s.setFilmstrip);
   const setReorderOpenDeck = useSlidesStore((s) => s.setReorderOpenDeck);
   const setEditorMode = useSlidesStore((s) => s.setEditorMode);
-  const setRuntimeStatus = useSlidesStore((s) => s.setRuntimeStatus);
-  const setRuntimeMeta = useSlidesStore((s) => s.setRuntimeMeta);
+  const setDeckRepo = useSlidesStore((s) => s.setDeckRepo);
   const setDeckDirty = useSlidesStore((s) => s.setDeckDirty);
-  const setDeckSource = useSlidesStore((s) => s.setDeckSource);
-  const runtimeStatus = useSlidesStore((s) => s.runtimeStatus);
-  const runtimeDetail = useSlidesStore((s) => s.runtimeDetail);
   const refreshToken = useSlidesStore((s) => s.refreshToken);
   const agentWriting = useSlidesStore((s) => s.agentWriting);
-  // A phone reads the deck; editing, and so the agent pane and the runtime, are a computer's (D1).
+  // A phone reads the deck; editing, and so the agent pane, are a computer's (D1).
   const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
+  // The render: of deck.json (every slot drawn, for editing), or a deck made before layouts.
   const [html, setHtml] = useState('');
+  const [document, setDocument] = useState<DeckDocument | null>(null);
+  // A deck without deck.json (made before layouts, or before the workspace repository).
+  const [readOnly, setReadOnly] = useState(false);
+  const [layouts, setLayouts] = useState<LayoutEntry[]>([]);
+  const [samples, setSamples] = useState('');
+  const [report, setReport] = useState<DeckReport | null>(null);
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [savingToDrive, setSavingToDrive] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [mode, setMode] = useState<SlidesEditorMode>('preview');
-  const [manualEdit, setManualEdit] = useState(false);
-  const [holdPreview, setHoldPreview] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [error, setError] = useState<Text | null>(null);
+  const [status, setStatus] = useState<Text | null>(null);
+  const [mode, setMode] = useState<SlidesEditorMode>('preview');
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState<Text | null>(null);
+  const [selection, setSelection] = useState<SlotTarget | null>(null);
+  const [focus, setFocus] = useState<SlotTarget | null>(null);
+  const [gallery, setGallery] = useState<'insert' | 'change' | null>(null);
+  const [picture, setPicture] = useState<PictureAsk | null>(null);
   const creating = useOfficeCreateStore((s) => s.kind === 'deck');
-  const previewRef = useRef<SlidesPreviewFrameHandle>(null);
-  const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [previewHtml, setPreviewHtml] = useState('');
+  const documentRef = useRef<DeckDocument | null>(null);
+  const baseRef = useRef('');
+  const renderedRef = useRef('');
+  const editingRef = useRef(false);
+  const pendingRenderRef = useRef<DeckDocument | null>(null);
+  const changeRef = useRef<{ layout: string; change: LayoutChange } | null>(null);
   const dirtyRef = useRef(false);
-  const htmlRef = useRef('');
-  const manualEditRef = useRef(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadGenRef = useRef(0);
+  const renderGenRef = useRef(0);
   const skipTokenEffectRef = useRef(true);
-  const saveRef = useRef<() => Promise<void>>(async () => {});
-  const saveQueueRef = useRef<OfficeSaveQueue<{ commit_sha?: string }> | null>(null);
+  const saveRef = useRef<() => Promise<boolean>>(async () => true);
+  const saveQueueRef = useRef<OfficeSaveQueue<SavedDeck> | null>(null);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
-  // A phone reads without the runtime; a window widened past a phone's width starts it then.
-  const runtimeSkippedRef = useRef(false);
+  const openGalleryRef = useRef<() => void>(() => {});
+  const deleteSelectedSlideRef = useRef<() => void>(() => {});
+
+  const onLayouts = Boolean(document) && !readOnly;
+  const layoutIndex = useMemo(() => indexLayouts(layouts), [layouts]);
+  const words: StarterWords = useMemo(
+    () => ({
+      title: (number) => te('starter.title', { number }),
+      text: te('starter.text'),
+      heading: te('starter.heading'),
+      figure: te('starter.figure'),
+      caption: te('starter.caption'),
+      item: (number) => te('starter.item', { number }),
+    }),
+    [te],
+  );
 
   useEffect(() => {
     if (!slug || isPhone) return;
@@ -251,151 +213,115 @@ export default function SlidesEditorPage() {
   }, [dirty, setDeckDirty]);
 
   useEffect(() => {
-    htmlRef.current = html;
-  }, [html]);
-
-  useEffect(() => {
-    manualEditRef.current = manualEdit;
-  }, [manualEdit]);
-
-  useEffect(() => {
     return () => {
       useSlidesStore.getState().setDeckDirty(false);
-      useSlidesStore.getState().setDeckSource(null);
+      useSlidesStore.getState().setDeckRepo(null);
     };
   }, []);
 
-  const applyRuntime = useCallback(
-    (runtime: Awaited<ReturnType<typeof ensureSlidesRuntime>>) => {
-      setRuntimeMeta({
-        forgejoBranch: runtime.branch ?? (slug ? `slides/${slug}` : null),
-        coderWorkspace: runtime.coder_workspace ?? (slug ? `slides-${slug}` : null),
-        coderPhase: runtime.phase ?? null,
-        coderUiUrl: runtime.coder_ui_url ?? null,
-      });
-      if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? `Runtime ${runtime.phase}` : null);
-      } else if (runtime.ensured) {
-        // Sidecar still warming; Forgejo HTML already drives Preview.
-        setRuntimeStatus(
-          'degraded',
-          runtime.detail || 'Live edit sidecar warming; Preview uses saved HTML.',
-        );
-      } else {
-        // Local / no coding sidecar: Preview is Forgejo HTML. Do not surface a
-        // "Coder runtime unavailable" banner — Coder is deploy-only.
-        setRuntimeStatus('idle', null);
+  /** The document the editor holds now; `saved`: it matches the server's. */
+  const adopt = useCallback((next: DeckDocument | null, { saved = false }: { saved?: boolean } = {}) => {
+    documentRef.current = next;
+    setDocument(next);
+    if (saved) {
+      saveQueueRef.current?.load(next ? JSON.stringify(next) : '');
+      setDirty(false);
+    }
+  }, []);
+
+  const showHtml = useCallback((next: string, rendered: DeckDocument | null) => {
+    renderedRef.current = structureKey(rendered);
+    setHtml(next);
+  }, []);
+
+  /** A draft rendered as it is; while a box is typed in, the render waits for it to be left. */
+  const renderDraft = useCallback(
+    async (next: DeckDocument) => {
+      if (editingRef.current) {
+        pendingRenderRef.current = next;
+        return;
+      }
+      pendingRenderRef.current = null;
+      const gen = ++renderGenRef.current;
+      try {
+        const rendered = await previewDeckDocument(workspaceId, slug, next);
+        if (gen === renderGenRef.current) showHtml(rendered, next);
+      } catch (e) {
+        setError(officeErrorText(e));
       }
     },
-    [setRuntimeMeta, setRuntimeStatus, slug],
+    [workspaceId, slug, showHtml],
   );
 
   const loadDeck = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
+    async (opts?: { quiet?: boolean }) => {
       if (!workspaceId || !slug) return;
       const quiet = Boolean(opts?.quiet);
-      const wantsRuntime = opts?.ensureRuntime !== false;
-      const ensureRuntime = wantsRuntime && !isMobileViewport();
-      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
-      if (quiet) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-        setRuntimeStatus('idle', null);
-      }
+      if (quiet) setRefreshing(true);
+      else setLoading(true);
       setError(null);
       try {
-        const [projRes, deckRes] = await Promise.all([
-          authFetch(
-            `/api/slides/projects/${encodeURIComponent(slug)}?workspace_id=${encodeURIComponent(workspaceId)}&_=${Date.now()}`,
-            { cache: 'no-store' },
-          ),
-          authFetch(
-            `/api/slides/projects/${encodeURIComponent(slug)}/deck?workspace_id=${encodeURIComponent(workspaceId)}&_=${Date.now()}`,
-            { cache: 'no-store' },
-          ),
-        ]);
-        if (gen !== loadGenRef.current) return;
-        if (!projRes.ok || !deckRes.ok) {
-          const body = (await (projRes.ok ? deckRes : projRes)
-            .json()
-            .catch(() => ({}))) as { detail?: unknown };
-          throw new Error(slidesApiErrorMessage(body.detail, 'Failed to load deck'));
+        const projRes = await authFetch(
+          `/api/slides/projects/${encodeURIComponent(slug)}?workspace_id=${encodeURIComponent(workspaceId)}&_=${Date.now()}`,
+          { cache: 'no-store' },
+        );
+        if (!projRes.ok) {
+          const body = (await projRes.json().catch(() => ({}))) as { detail?: unknown };
+          throw officeApiError(slidesApiErrorMessage(body.detail, ''), msg('documents.office.page.loadFailed', { noun: 'deck' }));
         }
         const proj = (await projRes.json()) as {
           title: string;
-          branch?: string;
+          branch: string;
+          repo_id?: string | null;
+          read_only?: boolean;
+          legacy?: boolean;
         };
-        const deck = (await deckRes.json()) as { html: string; source?: string };
+        const before = Boolean(proj.read_only || proj.legacy);
+        let next: DeckDocument | null = null;
+        let rendered: string;
+        if (before) {
+          rendered = (await readDeckHtml(workspaceId, slug, false)).html;
+        } else {
+          const [read, deck] = await Promise.all([
+            readDeckDocument(workspaceId, slug),
+            readDeckHtml(workspaceId, slug, !isPhone),
+          ]);
+          next = read.document;
+          rendered = deck.html;
+          baseRef.current = read.commitSha;
+          if (!isPhone) {
+            void readLayoutGallery(workspaceId, slug)
+              .then((found) => {
+                if (gen !== loadGenRef.current) return;
+                setLayouts(found.layouts);
+                setSamples(found.html);
+              })
+              .catch((e) => setError(officeErrorText(e)));
+          }
+        }
         if (gen !== loadGenRef.current) return;
         setTitle(proj.title);
-        setHoldPreview(false);
-        setHtml(deck.html);
-        setPreviewHtml(deck.html);
+        setReadOnly(before);
+        setReport(null);
+        adopt(next, { saved: true });
+        setCode(next ? pretty(next) : rendered);
+        setCodeError(null);
+        showHtml(rendered, next);
         setSelectedIndex(
-          clampSlideIndex(
-            useSlidesStore.getState().selectedIndex,
-            parseSlidesOutline(deck.html).length,
-          ),
-        );
-        saveQueueRef.current?.load(deck.html);
-        setDirty(false);
-        setDeckSource(
-          deck.source === 'sidecar' || deck.source === 'forgejo' ? deck.source : null,
+          clampSlideIndex(useSlidesStore.getState().selectedIndex, parseSlidesOutline(rendered).length),
         );
         setSelectedSlug(slug);
         setSelectedTitle(proj.title);
-        setRuntimeMeta({
-          forgejoBranch: proj.branch || `slides/${slug}`,
-          coderWorkspace: `slides-${slug}`,
-        });
-        if (quiet) {
-          const src =
-            deck.source === 'sidecar'
-              ? 'workspace'
-              : deck.source === 'forgejo'
-                ? 'Forgejo snapshot'
-                : null;
-          setStatus(src ? `Preview refreshed (${src})` : 'Preview refreshed');
-        }
-        setLoading(false);
-        setRefreshing(false);
+        // The deck's repository and branch, as the API names them (#2209).
+        setDeckRepo({ repoId: proj.repo_id ?? null, branch: proj.branch });
+        if (quiet) setStatus(msg('documents.office.page.refreshed', { noun: 'deck', source: 'forgejo' }));
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
-        if (ensureRuntime) {
-          // Fire-and-forget: Preview already has Forgejo HTML. Coder ensure is
-          // optional (deployed sidecar) and must not block or alarm locally.
-          // Overlay and editor wait only on HTML.
-          void ensureSlidesRuntime(workspaceId, slug, quiet ? 2 : 6)
-            .then((runtime) => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime(runtime);
-            })
-            .catch(() => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime({ ensured: false, detail: null });
-            });
-        } else {
-          setRuntimeStatus('idle', null);
-        }
       } catch (e) {
         if (gen !== loadGenRef.current) return;
-        // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
-        const message = (e as Error).message;
-        // Deck load Forgejo races are not a Coder outage; keep banners separate.
-        setError(
-          isGitWriteRaceDetail(message)
-            ? 'Deck sync raced on Forgejo; refresh to retry.'
-            : message,
-        );
-        if (!quiet && !isGitWriteRaceDetail(message)) {
-          // Missing slug / auth / forgejo — show as page error, not Coder.
-          setRuntimeStatus('idle', null);
-        } else if (!quiet) {
-          setRuntimeStatus('degraded', friendlyRuntimeDetail(message));
-        }
+        setError(officeErrorText(e));
       } finally {
         if (gen === loadGenRef.current) {
           setLoading(false);
@@ -403,40 +329,24 @@ export default function SlidesEditorPage() {
         }
       }
     },
-    [
-      workspaceId,
-      slug,
-      setSelectedSlug,
-      setSelectedTitle,
-      setRuntimeStatus,
-      setRuntimeMeta,
-      setDeckSource,
-      setSelectedIndex,
-      applyRuntime,
-    ],
+    [workspaceId, slug, isPhone, adopt, showHtml, setSelectedSlug, setSelectedTitle, setDeckRepo, setSelectedIndex],
   );
 
   const refresh = useCallback(async () => {
     if (dirtyRef.current) {
       const ok = await confirm({
-        title: 'Discard your unsaved edits?',
-        description: 'Refresh loads the live workspace (Coder when ready; Forgejo snapshot otherwise) in place of your unsaved local edits.',
-        confirmLabel: 'Refresh',
+        title: t('discardTitle'),
+        description: t('discardDescription'),
+        confirmLabel: tc('refresh'),
       });
       if (!ok) return;
     }
-    await loadDeck({ quiet: true, ensureRuntime: true });
-  }, [loadDeck, confirm]);
+    await loadDeck({ quiet: true });
+  }, [loadDeck, confirm, t, tc]);
 
   useEffect(() => {
-    void loadDeck({ quiet: false, ensureRuntime: true });
+    void loadDeck({ quiet: false });
   }, [loadDeck]);
-
-  useEffect(() => {
-    if (isPhone || !runtimeSkippedRef.current) return;
-    runtimeSkippedRef.current = false;
-    void loadDeck({ quiet: true, ensureRuntime: true });
-  }, [isPhone, loadDeck]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a slides write tool.
   useEffect(() => {
@@ -446,10 +356,10 @@ export default function SlidesEditorPage() {
     }
     if (!refreshToken) return;
     if (dirtyRef.current) {
-      setStatus('Deck updated on server (unsaved local edits kept; use View → Refresh)');
+      setStatus(msg('documents.office.page.updatedOnServer', { noun: 'deck' }));
       return;
     }
-    void loadDeck({ quiet: true, ensureRuntime: false });
+    void loadDeck({ quiet: true });
   }, [refreshToken, loadDeck]);
 
   useEffect(() => {
@@ -466,33 +376,14 @@ export default function SlidesEditorPage() {
     setEditorMode(mode);
   }, [mode, setEditorMode]);
 
-  useEffect(() => {
-    if (holdPreview) return;
-    if (previewTimer.current) clearTimeout(previewTimer.current);
-    previewTimer.current = setTimeout(() => setPreviewHtml(html), 350);
-    return () => {
-      if (previewTimer.current) clearTimeout(previewTimer.current);
-    };
-  }, [html, holdPreview]);
-
-  // One save queue per deck: switching decks or unmounting makes in-flight saves stale.
+  // One save queue per deck: switching decks or unmounting makes in-flight saves stale. Every
+  // save is deck.json through the one checked write path, on the version it started from.
   useEffect(() => {
     if (!workspaceId || !slug) return;
-    const queue = createOfficeSaveQueue(async (html: string) => {
-      const res = await authFetch(`/api/slides/projects/${encodeURIComponent(slug)}/deck`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspace_id: workspaceId,
-          html,
-          message: `chore(deck): update ${slug}`,
-        }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        throw new Error(slidesApiErrorMessage(body.detail, `Save failed (${res.status})`));
-      }
-      return (await res.json()) as { commit_sha?: string };
+    const queue = createOfficeSaveQueue(async (content: string): Promise<SavedDeck> => {
+      const saved = await saveDeckDocument(workspaceId, slug, JSON.parse(content) as DeckDocument, baseRef.current);
+      baseRef.current = saved.commitSha;
+      return saved;
     });
     saveQueueRef.current = queue;
     setSaving(false);
@@ -502,44 +393,55 @@ export default function SlidesEditorPage() {
     };
   }, [workspaceId, slug]);
 
-  const save = useCallback(async () => {
+  /** Save what is not saved yet; true once nothing is left unsaved. */
+  const save = useCallback(async (): Promise<boolean> => {
     const queue = saveQueueRef.current;
-    if (!queue) return;
+    if (!queue || !documentRef.current || !queue.isDirty()) return true;
     setSaving(true);
     setError(null);
-    setStatus(null);
+    setStatus(msg('slides.editor.saving'));
     const outcome = await queue.save();
-    if (outcome.status === 'stale' || queue !== saveQueueRef.current) return;
+    if (outcome.status === 'stale' || queue !== saveQueueRef.current) return false;
     setSaving(queue.isSaving());
     setDirty(queue.isDirty());
     if (outcome.status === 'saved') {
-      const sha = outcome.result.commit_sha;
-      const saved = sha ? `Saved ${sha.slice(0, 7)}` : 'Saved';
-      setStatus(outcome.dirty ? `${saved}; newer edits not saved yet` : saved);
-    } else if (outcome.status === 'failed') {
-      setError((outcome.error as Error).message);
+      setReport(null);
+      setStatus(
+        msg('documents.office.page.saved', {
+          sha: outcome.result.commitSha ? outcome.result.commitSha.slice(0, 7) : 'none',
+          newer: outcome.dirty ? 'yes' : 'no',
+        }),
+      );
+      if (!outcome.dirty) {
+        // The write path keeps the agenda in step with the sections: take what it saved.
+        const saved = outcome.result.document;
+        const changed = JSON.stringify(saved) !== JSON.stringify(documentRef.current);
+        if (changed) {
+          adopt(saved, { saved: true });
+          setCode(pretty(saved));
+        }
+        if (changed || structureKey(saved) !== renderedRef.current) void renderDraft(saved);
+      }
+      return !outcome.dirty;
     }
-  }, []);
-
-  const saveToMyDrive = useCallback(async () => {
-    if (!slug || !html) return;
-    setSavingToDrive(true);
-    setError(null);
+    if (outcome.status === 'failed') {
+      const failure = outcome.error;
+      if (failure instanceof DeckRejectedError) {
+        setReport(failure.report);
+        setStatus(null);
+      } else if (failure instanceof DeckConflictError) {
+        // Another writer (the agent, a colleague) saved first: the latest version, calmly.
+        await loadDeck({ quiet: true });
+        setStatus(msg('slides.editor.conflict'));
+      } else {
+        setStatus(null);
+        setError(officeErrorText(failure));
+      }
+      return false;
+    }
     setStatus(null);
-    try {
-      const { relativePath } = await copyDeckToMyDrive({
-        slug,
-        html,
-        title,
-        workspaceId,
-      });
-      setStatus(`Copied to My Files: ${relativePath}`);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSavingToDrive(false);
-    }
-  }, [slug, html, title, workspaceId]);
+    return true;
+  }, [adopt, renderDraft, loadDeck]);
 
   useEffect(() => {
     saveRef.current = save;
@@ -548,18 +450,60 @@ export default function SlidesEditorPage() {
     refreshRef.current = refresh;
   }, [refresh]);
 
-  const deleteSelectedSlideRef = useRef<() => void>(() => {});
+  /** A change made here: kept, drawn when it moves boxes, and saved. */
+  const applyLocal = useCallback(
+    (next: DeckDocument, { render = false, focusOn = null }: { render?: boolean; focusOn?: SlotTarget | null } = {}) => {
+      adopt(next);
+      saveQueueRef.current?.edit(JSON.stringify(next));
+      setDirty(true);
+      setCode(pretty(next));
+      if (render) {
+        setFocus(focusOn);
+        void renderDraft(next);
+      }
+      void saveRef.current();
+    },
+    [adopt, renderDraft],
+  );
 
-  // ⌘/Ctrl+S Save, ⌘/Ctrl+R Refresh (intercept browser reload). Delete slide when not typing.
+  const onSlotCommit = useCallback(
+    (target: SlotTarget, value: string | string[]) => {
+      const current = documentRef.current;
+      if (!current) return;
+      const next = commitTyped(current, target, value);
+      if (JSON.stringify(next) === JSON.stringify(current)) return;
+      applyLocal(next);
+    },
+    [applyLocal],
+  );
+
+  const onSlotSelect = useCallback(
+    (target: SlotTarget | null, editing: boolean) => {
+      editingRef.current = editing;
+      if (target) {
+        setSelection(target.slot ? target : null);
+        const index = documentRef.current?.slides.findIndex((s) => s.id === target.slide) ?? -1;
+        if (index >= 0 && index !== useSlidesStore.getState().selectedIndex) setSelectedIndex(index);
+      }
+      if (!editing && pendingRenderRef.current) void renderDraft(pendingRenderRef.current);
+    },
+    [renderDraft, setSelectedIndex],
+  );
+
+  // File → Show exports in Files: the deck's exports, kept by the server in the
+  // workspace drive (operations/slides/<deck>/).
+  const showExports = useCallback(() => {
+    if (!workspaceId || !slug) return;
+    router.push(slidesExportsFilesHref(workspaceId, slug));
+  }, [router, workspaceId, slug]);
+
+  // ⌘/Ctrl+S Save, ⌘/Ctrl+R Refresh (intercept browser reload), ⌘/Ctrl+M a new slide.
+  // Delete removes the slide when not typing.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) {
-        if (
-          event.key === 'Delete' &&
-          !manualEditRef.current &&
-          !isSlidesTypingTarget(event.target)
-        ) {
+        if (event.key === 'Delete' && !isSlidesTypingTarget(event.target)) {
           event.preventDefault();
           deleteSelectedSlideRef.current();
         }
@@ -576,67 +520,94 @@ export default function SlidesEditorPage() {
         event.preventDefault();
         event.stopPropagation();
         void refreshRef.current();
+        return;
+      }
+      if (key === 'm') {
+        event.preventDefault();
+        openGalleryRef.current();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
-  const exportPptx = async () => {
-    // Preview iframe stays mounted (hidden in Code mode) so export stays available.
-    // Export goes through postMessage; sandbox omits allow-same-origin.
-    if (!previewRef.current) {
-      setError('Preview is not ready for PPTX export.');
+  const exportLegacyHtml = async () => {
+    if (!html) {
+      setError(msg('documents.office.page.emptyExport', { noun: 'deck' }));
       return;
     }
+    try {
+      const inlined = await resolveSlidesPreviewAssets(html, workspaceId, slug);
+      downloadSlidesHtml(`${slug || 'deck'}.html`, inlined);
+      setStatus(msg('documents.office.page.downloadedHtml'));
+    } catch (e) {
+      setError(officeExportError(e, 'HTML'));
+    }
+  };
+
+  // Exports are made on the server from deck.json and kept in the workspace Files
+  // (#2208); the browser downloads what was kept. What is not saved yet is saved first.
+  const exportDeck = async (format: SlidesExportFormat) => {
+    const label = format === 'pptx' ? 'PPTX' : format === 'pdf' ? 'PDF' : 'HTML';
+    if (!(await saveRef.current())) return;
     setExporting(true);
     setError(null);
-    setStatus(null);
+    setStatus(msg('slides.page.exporting', { format: label }));
     try {
-      await previewRef.current.exportPptx();
+      const stored = await exportSlidesDeck(workspaceId, slug, format);
+      await downloadSlidesExport(workspaceId, slug, stored);
+      const differences = stored.parity && stored.parity.passed === false;
       setStatus(
-        'PPTX started from live HTML (closest fit; fonts and wrap will differ from preview)',
+        msg(differences ? 'slides.page.exportedWithDifferences' : 'slides.page.exported', {
+          format: label,
+          version: stored.version,
+        }),
       );
     } catch (e) {
-      setError(`PPTX export failed: ${(e as Error).message}`);
+      if (format === 'html' && e instanceof SlidesExportError && e.status === 409) {
+        // A deck made before layouts: its HTML as it is, from the browser.
+        await exportLegacyHtml();
+        return;
+      }
+      setStatus(null);
+      setError(officeExportError(e, label));
     } finally {
       setExporting(false);
     }
   };
 
-  const exportPdf = async () => {
-    if (!previewRef.current) {
-      setError('Preview is not ready for PDF export.');
-      return;
-    }
-    setExporting(true);
+  // File → Publish: the deck as saved onto the workspace repository's default branch.
+  const publish = async () => {
+    if (!(await saveRef.current())) return;
     setError(null);
-    setStatus(null);
     try {
-      await previewRef.current.exportPdf();
+      await publishDeck(workspaceId, slug);
+      setStatus(msg('slides.editor.published'));
     } catch (e) {
-      setError(`PDF export failed: ${(e as Error).message}`);
-    } finally {
-      setExporting(false);
+      setError(officeErrorText(e));
     }
   };
 
   const slides = useMemo(() => parseSlidesOutline(html), [html]);
-  const currentIndex = clampSlideIndex(selectedIndex, slides.length);
+  const slideCount = document ? document.slides.length : slides.length;
+  const currentIndex = clampSlideIndex(selectedIndex, slideCount);
+  const currentSlide = document?.slides[currentIndex] ?? null;
+  const currentLayout = currentSlide ? layoutIndex[currentSlide.layout] ?? null : null;
 
   // Publish the slide count so the chat pane can tell Abi "slide N of M".
   useEffect(() => {
-    setSlideCount(slides.length);
-  }, [slides.length, setSlideCount]);
+    setSlideCount(slideCount);
+  }, [slideCount, setSlideCount]);
 
+  /** A structure action of the server (insert, delete, reorder), what is unsaved saved first. */
   const applyMutation = useCallback(
-    async (run: () => Promise<SlideMutationResult>, label: string) => {
+    async (run: () => Promise<DeckMutation>, action: MutationAction) => {
       if (!workspaceId || !slug) return;
-      if (dirtyRef.current) {
+      if (dirtyRef.current && !(await saveRef.current())) {
         const ok = await confirm({
-          title: 'Replace your unsaved code edits?',
-          description: 'Unsaved code edits will be replaced by this slide change.',
-          confirmLabel: 'Continue',
+          title: t('replaceCodeTitle'),
+          description: t('replaceCodeDescription', { noun: 'deck' }),
+          confirmLabel: tc('continue'),
         });
         if (!ok) return;
       }
@@ -645,22 +616,23 @@ export default function SlidesEditorPage() {
       setStatus(null);
       try {
         const result = await run();
-        if (result.html) {
-          setHoldPreview(false);
-          setHtml(result.html);
-          setPreviewHtml(result.html);
+        if (result.document) {
+          adopt(result.document, { saved: true });
+          setCode(pretty(result.document));
         }
+        if (result.commit_sha) baseRef.current = result.commit_sha;
+        if (result.html) showHtml(result.html, result.document ?? null);
+        setReport(null);
         setSelectedIndex(result.section_index);
-        saveQueueRef.current?.load(result.html || htmlRef.current);
-        setDirty(false);
-        setStatus(`${label} (${result.section_index + 1}/${result.section_count})`);
+        setStatus(msg('slides.page.mutation', { action, index: result.section_index + 1, count: result.section_count }));
       } catch (e) {
-        setError((e as Error).message);
+        if (e instanceof DeckRejectedError) setReport(e.report);
+        else setError(officeErrorText(e));
       } finally {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex, confirm],
+    [workspaceId, slug, setSelectedIndex, confirm, t, tc, adopt, showHtml],
   );
 
   useEffect(() => {
@@ -671,20 +643,18 @@ export default function SlidesEditorPage() {
     setFilmstrip({
       workspaceId,
       slug,
-      html: holdPreview ? html : previewHtml || html,
-      disabled: mutating || loading || !html,
+      html,
+      disabled: mutating || loading || !html || readOnly,
+      failing: failingSlides(report),
     });
-  }, [workspaceId, slug, previewHtml, html, holdPreview, mutating, loading, setFilmstrip]);
+  }, [workspaceId, slug, html, mutating, loading, readOnly, report, setFilmstrip]);
 
   useEffect(() => {
     setReorderOpenDeck((fromIndex, toIndex) => {
-      if (fromIndex === toIndex) return;
-      void applyMutation(
-        () => reorderSlides(workspaceId, slug, fromIndex, toIndex),
-        'Moved slide',
-      );
+      if (fromIndex === toIndex || readOnly) return;
+      void applyMutation(() => reorderSlides(workspaceId, slug, fromIndex, toIndex), 'moved');
     });
-  }, [workspaceId, slug, applyMutation, setReorderOpenDeck]);
+  }, [workspaceId, slug, applyMutation, setReorderOpenDeck, readOnly]);
 
   useEffect(() => {
     return () => {
@@ -694,89 +664,146 @@ export default function SlidesEditorPage() {
     };
   }, [setFilmstrip, setReorderOpenDeck, setSlideCount]);
 
-  const exportHtml = async () => {
-    const live = previewHtml || html;
-    if (!live) {
-      setError('Deck is empty; nothing to export.');
+  const slideActionsDisabled = mutating || loading || !onLayouts;
+
+  // --- Insert, duplicate, delete, change layout -------------------------------------------
+
+  const insertLayout = (layout: LayoutEntry, picked?: DeckPicture) => {
+    const current = documentRef.current;
+    if (!current) return;
+    const pictureSlot = needsPicture(layout);
+    setGallery(null);
+    if (pictureSlot && !picked) {
+      setPicture({ slot: pictureSlot, value: null, insert: layout });
       return;
     }
-    setExporting(true);
-    setError(null);
-    setStatus(null);
-    try {
-      const inlined = await resolveSlidesPreviewAssets(live, workspaceId, slug);
-      downloadSlidesHtml(`${slug || 'deck'}.html`, inlined);
-      setStatus('Downloaded self-contained HTML');
-    } catch (e) {
-      setError(`HTML export failed: ${(e as Error).message}`);
-    } finally {
-      setExporting(false);
-    }
+    const slots = fillRequired(layout, pictureSlot && picked ? { [pictureSlot]: picked } : {}, current, layoutIndex, words);
+    const after = current.slides.length ? currentIndex : -1;
+    void applyMutation(() => insertDeckSlide(workspaceId, slug, after, layout.id, slots), 'inserted');
   };
 
-  const scheduleManualSave = useCallback(() => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      saveTimer.current = null;
-      void saveRef.current();
-    }, SLIDES_MANUAL_EDIT_IDLE_MS);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    };
-  }, []);
-
-  const onManualEditCommit = useCallback(
-    (edits: SlidesTextEdit[]) => {
-      if (!Array.isArray(edits) || !edits.length) return;
-      const baseline = new Map(
-        collectSlidesTextEdits(htmlRef.current).map((edit) => [edit.path, edit.html]),
-      );
-      const changed = edits.filter((edit) => {
-        const before = baseline.get(edit.path);
-        if (before === undefined) return false;
-        return sanitizeSlidesEditHtml(edit.html) !== sanitizeSlidesEditHtml(before);
-      });
-      if (!changed.length) return;
-      const next = applySlidesTextEdits(htmlRef.current, changed);
-      if (next === htmlRef.current) return;
-      setHoldPreview(true);
-      setHtml(next);
-      saveQueueRef.current?.edit(next);
-      setDirty(true);
-      scheduleManualSave();
-    },
-    [scheduleManualSave],
-  );
-
-  const slideActionsDisabled = mutating || loading || !html;
-
-  const insertSelectedSlide = (layout: SlideLayout) => {
-    const after = slides.length ? currentIndex : -1;
-    void applyMutation(
-      () => insertSlide(workspaceId, slug, after, layout),
-      'Inserted slide',
-    );
+  const openGallery = () => {
+    if (slideActionsDisabled) return;
+    setGallery('insert');
   };
+  openGalleryRef.current = openGallery;
 
   const duplicateSelectedSlide = () => {
-    void applyMutation(
-      () => duplicateSlide(workspaceId, slug, currentIndex),
-      'Duplicated slide',
-    );
+    const current = documentRef.current;
+    if (slideActionsDisabled || !current || !currentSlide) return;
+    const next = duplicateSlideOf(current, currentSlide.id, currentLayout);
+    applyLocal(next, { render: true });
+    setSelectedIndex(currentIndex + 1);
+    setStatus(msg('slides.page.mutation', { action: 'duplicated', index: currentIndex + 2, count: next.slides.length }));
   };
 
   const deleteSelectedSlide = async () => {
-    if (slides.length <= 1) return;
-    if (!(await confirm({ title: 'Delete the selected slide?' }))) return;
-    void applyMutation(
-      () => deleteSlide(workspaceId, slug, currentIndex),
-      'Deleted slide',
-    );
+    if (slideActionsDisabled || slideCount <= 1) return;
+    if (!(await confirm({ title: tk('deleteConfirm') }))) return;
+    void applyMutation(() => deleteSlide(workspaceId, slug, currentIndex), 'deleted');
   };
-  deleteSelectedSlideRef.current = deleteSelectedSlide;
+  deleteSelectedSlideRef.current = () => void deleteSelectedSlide();
+
+  const openChangeLayout = async () => {
+    if (slideActionsDisabled || !currentSlide) return;
+    // The mapping is read from the saved deck: what is unsaved is saved first.
+    if (dirtyRef.current && !(await saveRef.current())) return;
+    changeRef.current = null;
+    setGallery('change');
+  };
+
+  const previewChange = async (layout: LayoutEntry) => {
+    const slide = documentRef.current?.slides[currentIndex];
+    const change = await previewLayoutChange(workspaceId, slug, currentIndex, layout.id);
+    changeRef.current = { layout: layout.id, change };
+    const summary = slide ? layoutChangeSummary(slide, change) : { kept: [], moved: [], dropped: [] };
+    return { ...summary, droppedValues: summary.dropped.map((name) => valueSummary(slide?.slots[name])) };
+  };
+
+  // The server's mapping (`change_layout`), then the slide's required values filled, through the
+  // one write path: a picture the new layout needs and lacks shows on the slide, to be picked.
+  const applyChange = (layout: LayoutEntry) => {
+    const current = documentRef.current;
+    const slide = current?.slides[currentIndex];
+    const planned = changeRef.current;
+    setGallery(null);
+    if (!current || !slide || !planned || planned.layout !== layout.id) return;
+    const slots = fillRequired(layout, changedSlots(slide, planned.change), current, layoutIndex, words);
+    const next: DeckDocument = {
+      ...current,
+      slides: current.slides.map((s) => (s.id === slide.id ? { ...s, layout: layout.id, slots } : s)),
+    };
+    applyLocal(next, { render: true });
+    setStatus(msg('slides.editor.layoutChanged'));
+  };
+
+  const choosePicture = (chosen: DeckPicture) => {
+    const ask = picture;
+    setPicture(null);
+    if (!ask) return;
+    if (ask.insert) {
+      insertLayout(ask.insert, chosen);
+      return;
+    }
+    const current = documentRef.current;
+    const slide = current?.slides[currentIndex];
+    if (!current || !slide) return;
+    applyLocal(setSlot(current, slide.id, ask.slot, chosen), { render: true });
+  };
+
+  // --- Code: deck.json, checked like any save -----------------------------------------------
+
+  const onCodeChange = (value: string) => {
+    setCode(value);
+    if (!onLayouts) return;
+    try {
+      const parsed = JSON.parse(value) as DeckDocument;
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.slides)) {
+        setCodeError(msg('slides.editor.invalidJson', { detail: 'slides' }));
+        return;
+      }
+      setCodeError(null);
+      adopt(parsed);
+      saveQueueRef.current?.edit(JSON.stringify(parsed));
+      setDirty(true);
+    } catch (e) {
+      setCodeError(msg('slides.editor.invalidJson', { detail: (e as Error).message }));
+    }
+  };
+
+  const changeMode = (next: SlidesEditorMode) => {
+    if (next === mode) return;
+    if (next === 'preview' && onLayouts && dirtyRef.current && documentRef.current) {
+      void renderDraft(documentRef.current);
+    }
+    setMode(next);
+  };
+
+  // --- what the preview may edit, and the report ------------------------------------------
+
+  const placeholders = useMemo(() => {
+    const keys = ['title', 'subtitle', 'lead', 'text', 'bullets', 'heading', 'figure', 'caption', 'image', 'items', 'tree', 'field'] as const;
+    return Object.fromEntries(keys.map((key) => [key, te(`placeholder.${key}`)]));
+  }, [te]);
+  const slotEdit = useMemo(
+    () => (onLayouts && document && layouts.length ? slotEditState(document, layoutIndex, placeholders) : null),
+    [onLayouts, document, layouts.length, layoutIndex, placeholders],
+  );
+  const marks = useMemo(() => reportMarks(report, document), [report, document]);
+  const unplaced = useMemo(() => unplacedViolations(report, document), [report, document]);
+
+  const slideMenu: MenuEntry[] = [
+    { id: 'change-layout', label: tm('changeLayout'), disabled: slideActionsDisabled, onSelect: () => void openChangeLayout() },
+    { id: 'duplicate', label: tm('duplicateSlide'), disabled: slideActionsDisabled, onSelect: duplicateSelectedSlide },
+    { id: 'sep', kind: 'separator' },
+    {
+      id: 'delete',
+      label: tm('deleteSlide'),
+      destructive: true,
+      disabled: slideActionsDisabled || slideCount <= 1,
+      onSelect: () => void deleteSelectedSlide(),
+    },
+  ];
 
   const menuBar = (
     <SlidesMenuBar
@@ -785,39 +812,36 @@ export default function SlidesEditorPage() {
       }}
       newDisabled={creating}
       onCommit={() => void save()}
-      commitDisabled={saving || !dirty || loading}
-      onSaveToMyDrive={() => void saveToMyDrive()}
-      saveToMyDriveDisabled={savingToDrive || loading || !html}
-      onExportPdf={() => void exportPdf()}
-      onExportPptx={() => void exportPptx()}
-      onExportHtml={() => void exportHtml()}
+      commitDisabled={saving || !dirty || loading || readOnly}
+      onPublish={() => void publish()}
+      publishDisabled={loading || !onLayouts || saving}
+      onShowExports={showExports}
+      onExportPdf={() => void exportDeck('pdf')}
+      onExportPptx={() => void exportDeck('pptx')}
+      onExportHtml={() => void exportDeck('html')}
       exportDisabled={exporting || loading}
-      onInsertSlide={insertSelectedSlide}
+      onInsertSlide={openGallery}
       insertSlideDisabled={slideActionsDisabled}
       onDuplicateSlide={duplicateSelectedSlide}
-      duplicateSlideDisabled={slideActionsDisabled || !slides.length}
-      onDeleteSlide={deleteSelectedSlide}
-      deleteSlideDisabled={slideActionsDisabled || slides.length <= 1}
+      duplicateSlideDisabled={slideActionsDisabled || !slideCount}
+      onDeleteSlide={() => void deleteSelectedSlide()}
+      deleteSlideDisabled={slideActionsDisabled || slideCount <= 1}
+      onChangeLayout={() => void openChangeLayout()}
+      changeLayoutDisabled={slideActionsDisabled || !currentSlide}
       mode={mode}
-      onModeChange={(next) => {
-        setMode(next);
-        if (next !== 'preview') setManualEdit(false);
-      }}
-      manualEdit={manualEdit}
-      onManualEditChange={setManualEdit}
-      manualEditDisabled={slideActionsDisabled}
+      onModeChange={changeMode}
       onRefresh={() => void refresh()}
       refreshDisabled={loading || refreshing}
       trailing={
-        status || dirty || saving || savingToDrive || refreshing ? (
-          <div className="ml-2 flex items-center gap-2 border-l border-border pl-2">
+        status || dirty || saving || exporting || refreshing ? (
+          <div className="ms-2 flex items-center gap-2 border-s border-border ps-2">
             {status && (
-              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={status}>
-                {status}
+              <span className="max-w-[28rem] truncate text-xs text-muted-foreground" title={text(status)}>
+                {text(status)}
               </span>
             )}
-            {dirty && <span className="text-xs text-amber-600">Unsaved</span>}
-            {(saving || savingToDrive || refreshing) && (
+            {dirty && !saving && <span className="text-xs text-amber-600">{t('unsaved')}</span>}
+            {(saving || exporting || refreshing) && (
               <Loader2 size={14} className="animate-spin text-muted-foreground" />
             )}
           </div>
@@ -829,7 +853,7 @@ export default function SlidesEditorPage() {
   if (creating) {
     return (
       <div className="flex h-full flex-col">
-        <Header title="New presentation" nav={menuBar} />
+        <Header title={tk('newPresentation')} nav={menuBar} />
         {confirmDialog}
         <OfficeCreateLoader kind="deck" phase="creating" />
         <SlidesStatusBar />
@@ -842,7 +866,7 @@ export default function SlidesEditorPage() {
       <OfficeReadPage title={title} loading={loading} loader={<OfficeCreateLoader kind="deck" phase="opening" />} error={error}>
         <SlidesPreviewFrame
           read
-          html={previewHtml}
+          html={html}
           workspaceId={workspaceId}
           slug={slug}
           footer={<OfficeReadFooter noun="deck" />}
@@ -854,11 +878,7 @@ export default function SlidesEditorPage() {
   if (loading) {
     return (
       <div className="flex h-full flex-col">
-        <Header
-          title={title || 'Slides'}
-          subtitle={slug ? `slides/${slug}/deck.html` : undefined}
-          nav={menuBar}
-        />
+        <Header title={title || nav.label('slides')} nav={menuBar} />
         {confirmDialog}
         <OfficeCreateLoader kind="deck" phase="opening" />
         <SlidesStatusBar />
@@ -866,105 +886,159 @@ export default function SlidesEditorPage() {
     );
   }
 
+  const reportLine =
+    report && report.violations.length ? (
+      <button
+        type="button"
+        className="truncate text-xs text-destructive hover:underline"
+        data-testid="slides-report-summary"
+        onClick={() => {
+          // The first slide the report flags, in the preview and the filmstrip.
+          const first = failingSlides(report)[0];
+          const index = document?.slides.findIndex((s) => s.id === first) ?? -1;
+          if (index >= 0) setSelectedIndex(index);
+        }}
+      >
+        {te('rejected', { count: report.violations.length })}
+      </button>
+    ) : null;
+
   return (
     <div className="flex h-full flex-col">
-      <Header
-        title={title}
-        subtitle={`HTML source · PPTX is a 1280x720 reconstruction (closest fit)`}
-        nav={menuBar}
-      />
+      <Header title={title} subtitle={tk('subtitle')} nav={menuBar} />
       {confirmDialog}
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
+        </div>
+      )}
+
+      {unplaced.length > 0 && mode === 'preview' && (
+        <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600" role="alert">
+          {te('rejectedElsewhere', { messages: unplaced.join(' · ') })}
         </div>
       )}
 
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
-          Abi is updating the deck…
+          {tk('agentWriting')}
         </div>
       )}
 
-      {runtimeStatus === 'ensuring' && (
-        <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          Reconnecting to existing runtime…
+      {readOnly && (
+        <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground" data-testid="slides-read-only">
+          {te('legacy')}
         </div>
       )}
 
-      {(runtimeStatus === 'error' || runtimeStatus === 'degraded') && (
-        <div
-          className={cn(
-            'border-b px-4 py-2 text-xs',
-            runtimeStatus === 'error'
-              ? 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              : 'border-border/60 bg-muted/40 text-muted-foreground',
-          )}
-        >
-          {runtimeStatus === 'error'
-            ? runtimeDetail && isGitWriteRaceDetail(runtimeDetail)
-              ? runtimeDetail
-              : `Slides live-edit unavailable: ${runtimeDetail || 'Preview still uses saved HTML.'}`
-            : `Slides live-edit degraded: ${runtimeDetail || 'Sidecar not ready; Preview uses saved HTML.'}`}
-        </div>
+      {onLayouts && mode === 'preview' && (
+        <SlidesSlotBar
+          document={document as DeckDocument}
+          slide={currentSlide}
+          index={currentIndex}
+          layout={currentLayout}
+          layoutName={currentLayout ? layoutName(currentLayout) : currentSlide?.layout ?? ''}
+          selection={selection}
+          disabled={mutating}
+          newItem={(slot, number) => (currentLayout ? newItem(currentLayout, slot, number, words) : {})}
+          onChange={(next, focusOn) => applyLocal(next, { render: true, focusOn })}
+          onPicture={(slot, value) => setPicture({ slot, value })}
+          slideMenu={slideMenu}
+          trailing={reportLine}
+        />
       )}
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1">
-        {/* Keep iframe mounted so PPTX export and live preview stay warm. */}
-        <div
-          className={cn(
-            'absolute inset-0',
-            mode !== 'preview' && 'invisible pointer-events-none',
-          )}
-          aria-hidden={mode !== 'preview'}
-        >
-          <SlidesPreviewFrame
-            ref={previewRef}
-            html={previewHtml}
-            workspaceId={workspaceId}
-            slug={slug}
-            selectedIndex={currentIndex}
-            onSelectedIndexChange={setSelectedIndex}
-            manualEdit={manualEdit}
-            onManualEditCommit={onManualEditCommit}
-          />
-        </div>
-
-        {mode === 'code' && (
-          <div className="absolute inset-0 min-h-0">
-            <MonacoEditor
-              height="100%"
-              language="html"
-              theme="vs-dark"
-              value={html}
-              onChange={(value) => {
-                setHoldPreview(false);
-                setHtml(value ?? '');
-                saveQueueRef.current?.edit(value ?? '');
-                setDirty(true);
-              }}
-              onMount={(editor, monaco) => {
-                // Override Monaco save / browser-reload chords for Slides.
-                editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-                  void saveRef.current();
-                });
-                editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyR, () => {
-                  void refreshRef.current();
-                });
-              }}
-              options={{
-                minimap: { enabled: false },
-                fontSize: 13,
-                wordWrap: 'on',
-                automaticLayout: true,
-              }}
+          {/* Keep the iframe mounted so the live preview stays warm. */}
+          <div
+            className={cn('absolute inset-0', mode !== 'preview' && 'invisible pointer-events-none')}
+            aria-hidden={mode !== 'preview'}
+          >
+            <SlidesPreviewFrame
+              html={html}
+              workspaceId={workspaceId}
+              slug={slug}
+              selectedIndex={currentIndex}
+              onSelectedIndexChange={setSelectedIndex}
+              slotEdit={slotEdit}
+              report={marks}
+              focus={focus}
+              onSlotCommit={onSlotCommit}
+              onSlotSelect={onSlotSelect}
             />
           </div>
-        )}
+
+          {mode === 'code' && (
+            <div className="absolute inset-0 flex min-h-0 flex-col">
+              <div className="min-h-0 flex-1">
+                <MonacoEditor
+                  height="100%"
+                  language={onLayouts ? 'json' : 'html'}
+                  theme="vs-dark"
+                  value={code}
+                  onChange={(value) => onCodeChange(value ?? '')}
+                  onMount={(editor, monaco) => {
+                    // Override Monaco save / browser-reload chords for Slides.
+                    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                      void saveRef.current();
+                    });
+                    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyR, () => {
+                      void refreshRef.current();
+                    });
+                  }}
+                  options={{
+                    minimap: { enabled: false },
+                    fontSize: 13,
+                    wordWrap: 'on',
+                    automaticLayout: true,
+                    readOnly: !onLayouts,
+                  }}
+                />
+              </div>
+              {codeError || (report && report.violations.length) ? (
+                <div
+                  className="max-h-40 shrink-0 overflow-auto border-t border-red-500/30 bg-red-500/5 px-4 py-2 text-xs text-red-600"
+                  data-testid="slides-code-report"
+                  role="alert"
+                >
+                  {codeError ? (
+                    text(codeError)
+                  ) : (
+                    <>
+                      <p className="font-medium">{te('codeRejected')}</p>
+                      <ul className="mt-1 list-disc ps-4">
+                        {report?.violations.map((v, i) => <li key={i}>{v.message}</li>)}
+                      </ul>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
+
+      <SlidesLayoutGallery
+        open={gallery !== null}
+        mode={gallery ?? 'insert'}
+        layouts={layouts}
+        html={samples}
+        current={currentSlide?.layout ?? null}
+        onClose={() => setGallery(null)}
+        onPick={(layout) => (gallery === 'change' ? applyChange(layout) : insertLayout(layout))}
+        onPreview={previewChange}
+      />
+
+      <SlidesPictureDialog
+        open={picture !== null}
+        workspaceId={workspaceId}
+        slug={slug}
+        value={picture?.value ?? null}
+        onClose={() => setPicture(null)}
+        onChoose={choosePicture}
+      />
 
       <SlidesStatusBar onRefresh={() => void refresh()} refreshing={refreshing} />
     </div>

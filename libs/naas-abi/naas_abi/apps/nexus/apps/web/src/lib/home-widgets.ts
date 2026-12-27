@@ -1,4 +1,5 @@
 import { authFetch } from '@/stores/auth';
+import { msg, UserError, type Message } from '@/i18n/message';
 import type { FeatureKey } from '@/lib/feature-access';
 
 /**
@@ -34,8 +35,6 @@ export interface HomeWidget {
 
 export interface HomeWidgetKind {
   type: HomeWidgetType;
-  label: string;
-  description: string;
   /** The feature the widget needs; none: always offered. */
   feature?: FeatureKey;
   defaultSize: HomeWidgetSize;
@@ -48,37 +47,14 @@ export const MAX_HOME_WIDGETS = 24;
 export const MAX_NOTE_LENGTH = 2000;
 export const MAX_LINKS = 8;
 
+/** The kinds of widget; each one's name and description are `home.widgets.<type>`. */
 export const HOME_WIDGET_CATALOG: HomeWidgetKind[] = [
-  { type: 'clock', label: 'Clock', description: 'The time and the date.', defaultSize: 'small' },
-  {
-    type: 'note',
-    label: 'Note',
-    description: 'A message for everyone: a welcome, an announcement.',
-    defaultSize: 'medium',
-    configurable: true,
-  },
-  {
-    type: 'links',
-    label: 'Links',
-    description: 'Bookmarks the team uses every day.',
-    defaultSize: 'medium',
-    configurable: true,
-  },
-  {
-    type: 'conversations',
-    label: 'Recent conversations',
-    description: 'Your latest chats in this workspace.',
-    feature: 'chat',
-    defaultSize: 'medium',
-  },
-  {
-    type: 'starred',
-    label: 'Starred',
-    description: 'Your starred files and folders.',
-    feature: 'files',
-    defaultSize: 'medium',
-  },
-  { type: 'apps', label: 'Apps', description: 'The apps of this workspace.', feature: 'apps', defaultSize: 'medium' },
+  { type: 'clock', defaultSize: 'small' },
+  { type: 'note', defaultSize: 'medium', configurable: true },
+  { type: 'links', defaultSize: 'medium', configurable: true },
+  { type: 'conversations', feature: 'chat', defaultSize: 'medium' },
+  { type: 'starred', feature: 'files', defaultSize: 'medium' },
+  { type: 'apps', feature: 'apps', defaultSize: 'medium' },
 ];
 
 export function widgetKind(type: HomeWidgetType): HomeWidgetKind | undefined {
@@ -249,27 +225,27 @@ export function deskRows(px: number, pitch = DESK_PITCH): number {
 }
 
 /**
- * Where a widget being dragged shows (top-left corner, px from the grid's origin): the
+ * Where a widget being dragged shows (its top corner at the start of the line, px from the grid's origin): the
  * pointer's spot, held inside a desk `columns` wide and `rows` high (cells `pitch` px
  * apart), so the card stops at every edge of the page instead of leaving it.
  */
 export function clampToDesk(
-  left: number,
+  start: number,
   top: number,
   size: HomeWidgetSize,
   columns: number,
   rows: number,
   pitch = DESK_PITCH,
-): { left: number; top: number } {
+): { start: number; top: number } {
   const { w, h } = widgetSpan(size);
-  const maxLeft = Math.max(0, columns - w) * pitch;
+  const maxStart = Math.max(0, columns - w) * pitch;
   const maxTop = Math.max(0, Math.min(rows - h, MAX_DESK_CELL)) * pitch;
-  return { left: Math.min(Math.max(0, left), maxLeft), top: Math.min(Math.max(0, top), maxTop) };
+  return { start: Math.min(Math.max(0, start), maxStart), top: Math.min(Math.max(0, top), maxTop) };
 }
 
-/** The cell a widget shown at (left, top) px lands on: the nearest one. */
-export function nearestCell(left: number, top: number, pitch = DESK_PITCH): { x: number; y: number } {
-  return { x: Math.round(left / pitch), y: Math.round(top / pitch) };
+/** The cell a widget shown at (start, top) px lands on: the nearest one. */
+export function nearestCell(start: number, top: number, pitch = DESK_PITCH): { x: number; y: number } {
+  return { x: Math.round(start / pitch), y: Math.round(top / pitch) };
 }
 
 /** Whether the widget `id` may be dropped on (x, y): on the grid, over no other widget and no blocked cell. */
@@ -286,21 +262,21 @@ export function canDropWidget(
 
 /**
  * The cells a rectangle covers, even partly (px from the grid's origin; the gaps between
- * cells do not count), or null when it lies in a gap or above or left of the grid.
+ * cells do not count), or null when it lies in a gap or above or before the grid.
  */
 export function cellsUnder(
-  left: number,
+  start: number,
   top: number,
   width: number,
   height: number,
   pitch = DESK_PITCH,
 ): DeskBox | null {
-  const span = (start: number, length: number) => {
-    const first = Math.max(0, Math.floor((start - (pitch - DESK_GAP)) / pitch) + 1);
-    const last = Math.ceil((start + length) / pitch) - 1;
+  const span = (from: number, length: number) => {
+    const first = Math.max(0, Math.floor((from - (pitch - DESK_GAP)) / pitch) + 1);
+    const last = Math.ceil((from + length) / pitch) - 1;
     return last >= first ? { first, count: last - first + 1 } : null;
   };
-  const columns = span(left, width);
+  const columns = span(start, width);
   const rows = span(top, height);
   return columns && rows ? { x: columns.first, y: rows.first, w: columns.count, h: rows.count } : null;
 }
@@ -331,19 +307,20 @@ export function isHttpUrl(value: string): boolean {
 
 const base = (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/home-widgets`;
 
-async function errorDetail(response: Response, fallback: string): Promise<string> {
+/** A refused request: the API's `detail` as it said it, else the catalog's message. */
+async function refused(response: Response, fallback: Message): Promise<Error> {
   try {
     const data = (await response.json()) as { detail?: unknown };
-    if (typeof data.detail === 'string') return data.detail;
+    if (typeof data.detail === 'string') return new Error(data.detail);
   } catch {
     // not JSON
   }
-  return fallback;
+  return new UserError(fallback);
 }
 
 export async function fetchHomeWidgets(workspaceId: string): Promise<HomeWidget[]> {
   const response = await authFetch(base(workspaceId));
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not load the widgets'));
+  if (!response.ok) throw await refused(response, msg('home.widgets.loadFailed'));
   const data = (await response.json()) as { widgets?: HomeWidget[] };
   return data.widgets ?? [];
 }
@@ -354,7 +331,7 @@ export async function saveHomeWidgets(workspaceId: string, widgets: HomeWidget[]
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ widgets }),
   });
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not save the widgets'));
+  if (!response.ok) throw await refused(response, msg('home.widgets.saveFailed'));
   const data = (await response.json()) as { widgets?: HomeWidget[] };
   return data.widgets ?? [];
 }

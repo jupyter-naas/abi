@@ -39,7 +39,7 @@
   border-bottom: 1px solid var(--border-hex);
   font-family: inherit;
   font-weight: var(--font-weight-semibold);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   background-color: var(--muted-bg-hex);
 }
@@ -64,18 +64,26 @@
   white-space: nowrap;
 }
 
+/* A text in its own direction (dir="auto") is clipped by itself, not by its cell: it lines up with the
+   column and shows its beginning. Chrome and Safari know only the prefixed value. */
+.data-grid-table .data-grid-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .data-grid-table tbody tr:hover td {
   background-color: var(--data-grid-hover);
 }
 
 .data-grid-rownum {
   width: 1%;
-  text-align: right !important;
+  text-align: end !important;
   color: var(--muted-foreground-hex);
 }
 
 .data-grid-cell-number {
-  text-align: right;
+  text-align: end;
 }
 
 .data-grid-number {

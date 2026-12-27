@@ -7,6 +7,8 @@ import { useHoverTip } from '@/components/ui/hover-tip';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
 import { readOrganization } from '@/lib/organization-resource';
 import { useWorkspaceStore, type Workspace } from '@/stores/workspace';
+import { useTranslations } from 'next-intl';
+import { useText, type Message } from '@/i18n/message';
 import { SCOPE_PICKER_DESCRIPTIONS } from './settings-page-descriptions';
 import {
   organizationSettingsSwitchPath,
@@ -37,18 +39,20 @@ function ScopeDropdown({
   options: Option[];
   onPick: (id: string) => void;
   /** What it picks and what it drives: its tip, after a pause. */
-  description: string;
+  description: Message;
 }) {
+  const t = useTranslations('access.kit.scopeSwitcher');
+  const text = useText();
   const noun = kind.toLowerCase();
   const current = options.find((o) => o.id === value)?.label ?? value;
-  const hover = useHoverTip({ title: kind, description, delay: SCOPE_TIP_DELAY_MS });
+  const hover = useHoverTip({ title: t(`${kind}.title`), description: text(description), delay: SCOPE_TIP_DELAY_MS });
   return (
     <div ref={hover.ref} className="settings-scope-switcher" data-scope-switcher={noun} {...hover.anchorProps}>
       {hover.tip}
       <SearchPicker
         single
         size="sm"
-        ariaLabel={`Switch ${noun}`}
+        ariaLabel={t(`${kind}.switch`)}
         items={options.map((o) => ({ value: o.id, label: o.label }))}
         value={[value]}
         onToggle={(id) => {
@@ -58,7 +62,7 @@ function ScopeDropdown({
         loading={false}
         error={null}
         label={current}
-        noun={`${noun}s`}
+        noun={t(`${kind}.plural`)}
         nativeTitles={false}
       />
     </div>

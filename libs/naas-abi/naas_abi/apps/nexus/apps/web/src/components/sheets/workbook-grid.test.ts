@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import React, { useState } from 'react';
 import { act } from 'react-dom/test-utils';
 import { createRoot, type Root } from 'react-dom/client';
+import { withIntl } from '@/i18n/testing';
 import { WorkbookGrid } from './workbook-grid';
 import { readWorkbook } from './workbook-model';
 vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
@@ -15,7 +16,7 @@ function Harness({ readOnly = false }: { readOnly?: boolean }) {
 function mount(readOnly = false) {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  act(() => root.render(React.createElement(Harness, { readOnly })));
+  act(() => root.render(withIntl(React.createElement(Harness, { readOnly }))));
 }
 function inputValue(input: HTMLInputElement, value: string) {
   act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });

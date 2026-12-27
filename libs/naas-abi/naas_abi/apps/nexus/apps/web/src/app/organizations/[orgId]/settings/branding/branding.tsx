@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { ExternalLink, Eye, Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { readOrganization } from '@/lib/organization-resource';
 import { useOrganizationStore } from '@/stores/organization';
@@ -28,6 +29,8 @@ function usePersistedAuthReady(): boolean {
 
 export default function OrganizationBrandingPage() {
   const params = useParams();
+  const t = useTranslations('settings.organization.branding');
+  const tc = useTranslations('common');
   const orgId = params.orgId as string;
   const authReady = usePersistedAuthReady();
   const token = useAuthStore(selectSession);
@@ -97,25 +100,25 @@ export default function OrganizationBrandingPage() {
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
       } else {
-        setSaveError('Failed to save branding.');
+        setSaveError(t('saveFailed'));
       }
     } catch (error) {
       console.error('Failed to save branding:', error);
-      setSaveError('Failed to save branding.');
+      setSaveError(t('saveFailed'));
     } finally {
       setSaving(false);
     }
   };
 
   if (!authReady || loading) {
-    return <div className="org-settings-loading">Loading...</div>;
+    return <div className="org-settings-loading">{t('loading')}</div>;
   }
 
   return (
     <div className="org-settings-branding-page">
       <OrgSettingsPageHeader
-        title="Branding"
-        subtitle="Logos, colors, login page, and default theme for your organization"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <>
             {orgSlug ? (
@@ -126,7 +129,7 @@ export default function OrganizationBrandingPage() {
                 className="org-settings-preview-link"
               >
                 <Eye size={14} />
-                Preview Login Page
+                {t('previewLogin')}
                 <ExternalLink size={12} />
               </a>
             ) : null}
@@ -141,7 +144,7 @@ export default function OrganizationBrandingPage() {
               }
             >
               <Save size={16} />
-              {saved ? 'Saved!' : saving ? 'Saving...' : 'Save Changes'}
+              {saved ? tc('savedBang') : saving ? t('saving') : t('save')}
             </button>
           </>
         }

@@ -1,0 +1,8 @@
+{#- Four cells in a 2 × 2 grid, each a heading over its text. -#}
+{{ slot("title", "title") }}
+{{ slot("lead", "lead") }}
+{%- for i in range(1, 5) %}
+{{ slot("header_%d" % i, "heading") }}
+{{ slot("body_%d" % i, "text") }}
+{%- endfor %}
+{{ slot("source", "caption") }}

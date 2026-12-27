@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
@@ -37,8 +38,8 @@ const RELATION_TARGET_SEARCH_DEBOUNCE_MS = 300;
 function TargetOptionDisplay({ label, uri }: { label: string; uri: string }) {
   const showUri = Boolean(uri) && label !== uri;
   return (
-    <span className="min-w-0 flex-1 text-left">
-      <span className="block truncate">{label}</span>
+    <span className="min-w-0 flex-1 text-start">
+      <span dir="auto" className="block truncate own-direction">{label}</span>
       {showUri ? (
         <span className="mt-0.5 block truncate font-mono text-[10px] leading-tight text-muted-foreground">
           {uri}
@@ -69,6 +70,7 @@ export function SearchablePicker({
   onChange: (uri: string) => void;
   className?: string;
 }) {
+  const tc = useTranslations('common');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number } | null>(
@@ -143,8 +145,8 @@ export function SearchablePicker({
           (disabled || loading) && 'cursor-not-allowed opacity-50',
         )}
       >
-        <span className={cn('truncate text-left', !selected && 'text-muted-foreground')}>
-          {loading ? 'Loading...' : selected ? selected.label : placeholder}
+        <span className={cn('truncate text-start', !selected && 'text-muted-foreground')}>
+          {loading ? tc('loading') : selected ? selected.label : placeholder}
         </span>
         {loading ? (
           <Loader2 size={14} className="shrink-0 animate-spin text-muted-foreground" />
@@ -167,7 +169,7 @@ export function SearchablePicker({
             <div className="relative mb-1">
               <Search
                 size={14}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <input
                 ref={inputRef}
@@ -183,7 +185,7 @@ export function SearchablePicker({
                   }
                 }}
                 placeholder={searchPlaceholder}
-                className="w-full rounded border-0 bg-muted py-2 pl-8 pr-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
+                className="w-full rounded border-0 bg-muted py-2 ps-8 pe-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
               />
             </div>
             <div className="max-h-60 overflow-y-auto">
@@ -195,12 +197,12 @@ export function SearchablePicker({
                     type="button"
                     onClick={() => handlePick(option.uri)}
                     title={option.uri}
-                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                    className="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
                   >
                     <span className="min-w-0 truncate">
                       {option.label}
                       {option.hint ? (
-                        <span className="ml-1 text-muted-foreground">({option.hint})</span>
+                        <span className="ms-1 text-muted-foreground">({option.hint})</span>
                       ) : null}
                     </span>
                     {isSelected && <Check size={14} className="shrink-0 text-muted-foreground" />}
@@ -238,6 +240,7 @@ export function RelationTargetPicker({
   onChange: (targetUri: string) => void;
   className?: string;
 }) {
+  const t = useTranslations('graph.relationPickers');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -361,11 +364,11 @@ export function RelationTargetPicker({
           (disabled || !predicateUri) && 'cursor-not-allowed opacity-50',
         )}
       >
-        <span className={cn('min-w-0 flex-1 text-left', !selected && 'text-muted-foreground')}>
+        <span className={cn('min-w-0 flex-1 text-start', !selected && 'text-muted-foreground')}>
           {selected ? (
             <TargetOptionDisplay label={selected.label} uri={selected.uri} />
           ) : (
-            <span className="block truncate">Search and select target</span>
+            <span className="block truncate">{t('selectTarget')}</span>
           )}
         </span>
         <ChevronDown
@@ -385,7 +388,7 @@ export function RelationTargetPicker({
             <div className="relative mb-1">
               <Search
                 size={14}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <input
                 ref={inputRef}
@@ -400,15 +403,15 @@ export function RelationTargetPicker({
                     setOpen(false);
                   }
                 }}
-                placeholder="Search target instances..."
-                className="w-full rounded border-0 bg-muted py-2 pl-8 pr-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
+                placeholder={t('searchTargets')}
+                className="w-full rounded border-0 bg-muted py-2 ps-8 pe-3 text-sm outline-none focus:ring-1 focus:ring-primary/30"
               />
             </div>
             <div className="max-h-60 overflow-y-auto">
               {loading ? (
                 <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
                   <Loader2 size={14} className="animate-spin" />
-                  Searching...
+                  {t('searching')}
                 </div>
               ) : (
                 <>
@@ -420,7 +423,7 @@ export function RelationTargetPicker({
                         type="button"
                         onClick={() => handlePick(option.uri)}
                         title={option.uri}
-                        className="flex w-full items-start justify-between gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                        className="flex w-full items-start justify-between gap-2 rounded px-3 py-2 text-start text-sm hover:bg-accent"
                       >
                         <TargetOptionDisplay label={option.label} uri={option.uri} />
                         {isSelected && <Check size={14} className="mt-0.5 shrink-0 text-muted-foreground" />}
@@ -428,7 +431,7 @@ export function RelationTargetPicker({
                     );
                   })}
                   {options.length === 0 && (
-                    <p className="px-3 py-2 text-sm text-muted-foreground">No matching instances</p>
+                    <p className="px-3 py-2 text-sm text-muted-foreground">{t('noMatches')}</p>
                   )}
                 </>
               )}

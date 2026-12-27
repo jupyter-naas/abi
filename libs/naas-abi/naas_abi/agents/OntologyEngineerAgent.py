@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from langchain_core.embeddings import Embeddings
 from naas_abi_core.services.agent.IntentAgent import (
@@ -74,21 +73,15 @@ Use the following ontology as the primary grounding source:
 """
     @staticmethod
     def get_bfo_7_buckets_ontology() -> str:
-        ontology_path = (
-            Path(__file__).resolve().parent.parent
-            / "ontologies"
-            / "imports"
-            / "top-level"
-            / "BFO7BucketsProcessOntology.ttl"
+        # The one copy, the ontology engineer module's (#2234).
+        from naas_abi_marketplace.domains.operations.modules.ontology_engineer.agents.SevenBucketsAgent import (
+            TEMPLATE_ONTOLOGY,
         )
 
-        if ontology_path.exists():
-            return ontology_path.read_text(encoding="utf-8")
+        if TEMPLATE_ONTOLOGY.exists():
+            return TEMPLATE_ONTOLOGY.read_text(encoding="utf-8")
 
-        return (
-            "Ontology file not found at "
-            "`naas_abi/ontologies/imports/top-level/BFO7BucketsProcessOntology.ttl`."
-        )
+        return f"Ontology file not found at `{TEMPLATE_ONTOLOGY}`."
 
     @classmethod
     def _build_agent(

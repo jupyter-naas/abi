@@ -8,7 +8,7 @@ These replace raw SQL strings throughout the codebase.
 from datetime import datetime
 
 from naas_abi.apps.nexus.apps.api.app.core.database import Base
-from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC, utc_now
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -22,12 +22,12 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship
 
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+# Naive UTC, as every date of the database.
+_utcnow = utc_now
 
 
 # ============================================
@@ -81,6 +81,19 @@ class OrganizationModel(Base):
         Boolean, nullable=False, default=False
     )  # Vertical bar between primary and secondary logo
     default_theme = Column(String, nullable=True, default=None)  # "light", "dark", or null (system)
+    # The deck theme (Slides, migration 0089): null is derived from the fields above
+    # (naas_abi/apps/nexus/slides/theme). palette_accents: JSON, six #rrggbb or null.
+    palette_ink = Column(String(16), nullable=True)
+    palette_background = Column(String(16), nullable=True)
+    palette_accents = Column(Text, nullable=True)
+    heading_font = Column(String(64), nullable=True)
+    body_font = Column(String(64), nullable=True)
+    logo_light_url = Column(Text, nullable=True)  # Logo on light backgrounds
+    logo_dark_url = Column(Text, nullable=True)  # Logo on dark backgrounds
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086, ``core/languages.py``). Never empty in the API:
+    # null (an organization from before #2186) reads as ``en``.
+    default_language = Column(String(16), nullable=True)
 
     # Identity (Organization Settings > General), edited in the app: never seeded.
     legal_name = Column(String(200), nullable=True)
@@ -96,6 +109,9 @@ class OrganizationModel(Base):
     # IANA time zone (``Europe/Paris``) the organization's analytics periods follow
     # (migration 0073); its workspaces use it too.
     timezone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
+    # The features its new workspaces start with, a JSON list (migration 0092); null: the
+    # configuration's (``services/iam/new_workspace_features``).
+    new_workspace_features = Column(Text, nullable=True)
     # Made by the configuration's seeding (core/org_seed.py): the only rows it updates.
     # False for what people create; NULL for a row older than the flag.
     seeded = Column(Boolean, nullable=True, default=False)
@@ -191,6 +207,9 @@ class UserModel(Base):
     bio = Column(String, nullable=True)
     linkedin_url = Column(String, nullable=True)  # migration 0063
     github_handle = Column(String, nullable=True)  # migration 0063
+    # The web app's language the person chose (Account > Appearance, migration 0084,
+    # ``core/languages.py``); null: none, the defaults apply.
+    language = Column(String(16), nullable=True)
     is_superadmin = Column(Boolean, nullable=False, default=False, server_default="false")
     # A user signed in through an identity provider: one row per (issuer, sub),
     # whose id is its IAM principal id. The rows of the old built-in login keep
@@ -305,6 +324,9 @@ class WorkspaceModel(Base):
     font_family = Column(String, nullable=True)  # Custom font family name
     description = Column(Text, nullable=True)  # Settings → General
     workspace_group = Column(String(100), nullable=True)  # workspace lists ("Others" if empty)
+    # The web app's language for the people of the workspace who chose none (migration 0087,
+    # ``core/languages.py``); null: Not set, the organization's applies.
+    language = Column(String(16), nullable=True)
     # JSON {feature: bool} saved in Organization Settings; NULL = config overrides.
     feature_overrides = Column(Text, nullable=True)
     # JSON catalog chosen at workspace create (agents, apps, ontologies, …).
@@ -312,6 +334,10 @@ class WorkspaceModel(Base):
 
     # Default git repo (owner/name) cloned for new coding workspaces here.
     coding_default_repo_id = Column(String, nullable=True)
+    # The GitHub repository (owner/name) and folder its module is published to by pull
+    # request (#2210, ``services/github_link``); null: not linked. The token is a secret.
+    github_repo = Column(String(200), nullable=True)
+    github_folder = Column(Text, nullable=True)
     # Made by the configuration's seeding (core/org_seed.py): the only rows it updates,
     # and the only ones its graph assignments reach. NULL for a row older than the flag.
     seeded = Column(Boolean, nullable=True, default=False)
@@ -350,12 +376,13 @@ class WorkspaceModel(Base):
 
 
 class CodingEnvironmentModel(Base):
-    """Binds a Coder workspace to the repo (or Slides slug) it was cloned from.
+    """Binds a Coder workspace to the repo (or office item) it was cloned from.
 
     Coder owns the workspace lifecycle; this row records which repo a workspace
-    belongs to so the workspaces list can be scoped per-repo. For Slides,
-    ``label`` is ``slides/<slug>`` and sidecar credentials let the Nexus Abi
-    pane bind workspace filesystem tools (Continue-parity).
+    belongs to so the workspaces list can be scoped per-repo. For a Documents or
+    Sheets item, ``label`` names it and the sidecar credentials let the Nexus Abi
+    pane bind workspace filesystem tools (Continue-parity). A Slides deck has no
+    runtime since #2209: rows labelled ``slides/...`` are no longer read.
     """
 
     __tablename__ = "coding_environments"
@@ -364,8 +391,8 @@ class CodingEnvironmentModel(Base):
     workspace_id = Column(String, nullable=False, index=True)  # Nexus workspace id
     user_id = Column(String, nullable=False, index=True)  # Nexus user id (provisioner)
     repo_id = Column(String, nullable=True)  # "owner/name" of the cloned repo
-    label = Column(String, nullable=True)  # e.g. slides/<slug> for Slides runtimes
-    sidecar_base = Column(String, nullable=True)  # http://coder-<user>-slides-<slug>:8378
+    label = Column(String, nullable=True)  # e.g. documents/<ws>/<slug> for office runtimes
+    sidecar_base = Column(String, nullable=True)  # http://coder-<user>-<name>:8378
     sidecar_secret = Column(String, nullable=True)  # bearer for abi_sidecar
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
@@ -603,6 +630,59 @@ class OntologyIconModel(Base):
     icon_name = Column(Text, nullable=False)
     updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class OntologyHistoryModel(Base):
+    """The version history of one ontology of a workspace (#2200, migration 0091). One live
+    history per IRI; deleting the ontology retires it (``deleted_at``), purged 30 days later."""
+
+    __tablename__ = "ontology_histories"
+    __table_args__ = (
+        Index(
+            "idx_ontology_histories_live",
+            "iri_key",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+        Index("idx_ontology_histories_deleted", "deleted_at"),
+    )
+
+    id = Column(String(36), primary_key=True)
+    ontology_iri = Column(Text, nullable=False)
+    iri_key = Column(String(64), nullable=False)
+    # No foreign key: the history follows the ontology, which outlives no workspace row.
+    workspace_id = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    deleted_at = Column(DateTime(timezone=False), nullable=True)
+
+
+class OntologyVersionModel(Base):
+    """A saved change to an ontology (#2200): the triples it removed and added (gzip
+    N-Triples), or at a checkpoint its whole content after it. Never changed once written."""
+
+    __tablename__ = "ontology_versions"
+    __table_args__ = (UniqueConstraint("history_id", "number", name="uq_ontology_versions_number"),)
+
+    id = Column(String(36), primary_key=True)
+    history_id = Column(
+        String(36), ForeignKey("ontology_histories.id", ondelete="CASCADE"), nullable=False
+    )
+    number = Column(Integer, nullable=False)
+    # No foreign key: a removed account's versions stay on the record.
+    author_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=False)
+    # created, imported, baseline, added, updated, deleted, renamed, restored
+    action = Column(String(32), nullable=False)
+    subject = Column(Text, nullable=True)
+    subject_label = Column(String(500), nullable=False, default="")
+    restored_from = Column(Integer, nullable=True)
+    triples = Column(Integer, nullable=False)
+    removed_count = Column(Integer, nullable=False, default=0)
+    added_count = Column(Integer, nullable=False, default=0)
+    checkpoint = Column(Boolean, nullable=False, default=False)
+    removed = Column(LargeBinary, nullable=True)
+    added = Column(LargeBinary, nullable=True)
 
 
 # ============================================
@@ -1010,6 +1090,29 @@ class PlatformSettingModel(Base):
     value = Column(Text, nullable=False)  # JSON
     updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class UiLanguageModel(Base):
+    """A language a platform admin added to the web app (Platform Settings › Language)."""
+
+    __tablename__ = "ui_languages"
+
+    code = Column(String(16), primary_key=True)
+    name = Column(String(64), nullable=False)  # its own name
+    created_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+
+
+class UiTextModel(Base):
+    """A text of the web app a platform admin changed, over its catalog's."""
+
+    __tablename__ = "ui_texts"
+
+    language = Column(String(16), primary_key=True)
+    key = Column(String(255), primary_key=True)
+    text = Column(Text, nullable=False)  # ICU MessageFormat
+    updated_by = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
 
 # ============================================

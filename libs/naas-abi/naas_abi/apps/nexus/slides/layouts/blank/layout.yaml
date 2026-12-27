@@ -1,0 +1,6 @@
+id: blank
+name: Blank
+description: 'The footer only: a free slide.'
+role: content
+pptx_layout: Blank
+slots: {}

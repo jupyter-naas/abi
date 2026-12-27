@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
+import { MEDIA } from '@/lib/breakpoints';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { act } from 'react';
 import type { Result } from '../data/data-api';
 import type { TracesApi } from '../traces/traces-api';
 import { TRACE_ID, trace } from '../traces/traces-fixtures';
 import { badgeVariant, mount, type Mounted } from '../system-render';
 import type { JobsApi } from './jobs-api';
-import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures';
+import { INGEST_SCHEMA, job, run, step, workflowJob } from './jobs-fixtures.testkit';
 import type { Failure } from '../data/data-api';
 import type { JobsOverview, JobView, RunDetail, RunStep, RunSummary } from './jobs-types';
 import { JobsTab } from './jobs';
@@ -73,6 +76,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  vi.unstubAllGlobals();
 });
 
 const q = (selector: string) => document.querySelector(selector);
@@ -100,7 +104,7 @@ describe('JobsTab', () => {
     await mounted.flush();
     await mounted.flush();
 
-    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Jobs');
     expect(text()).toContain('2 orchestrations');
     expect(text()).not.toContain('zen');
     expect(q('[aria-label="Refresh"]')).toBeNull();
@@ -350,6 +354,29 @@ describe('JobsTab', () => {
     const selected = document.querySelector('[role="tablist"][aria-label="Orchestrations views"] [aria-selected="true"]');
     expect(selected?.textContent).toBe('Overview');
     expect(q('[data-overview]')).not.toBeNull();
+  });
+
+  it('puts the title, naming the page and its tab, above the tabs (#2322)', async () => {
+    search = '';
+    const { api } = fakeApi();
+    await open(api);
+    const title = q('h2') as HTMLElement;
+    const tabs = q('[role="tablist"][aria-label="Orchestrations views"]') as HTMLElement;
+    expect(title.textContent).toBe('Orchestrations · Overview');
+    expect(title.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('has no Export on a phone, and the tab alone as its title (#2322)', async () => {
+    const { api } = fakeApi();
+    await open(api);
+    expect(button('Export')).not.toBeNull();
+    await mounted?.unmount();
+
+    stubMatchMedia([MEDIA.mobile]);
+    await open(api);
+    expect(button('Export')).toBeNull();
+    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('[data-job="ops.billing/sync"]')).not.toBeNull();
   });
 
   it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {
@@ -677,7 +704,7 @@ describe('JobsTab workflows', () => {
     ]);
     expect(button('Steps3', panel())).not.toBeNull();
     expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain('attempt 2');
-    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain('+0 ms · 1.0 s');
+    expect(panel().querySelector('[data-step="fetch"]')?.textContent).toContain(`+${ltrText('0 ms')} · ${ltrText('1.0 s')}`);
     expect(panel().querySelector('[data-step="map[0]"]')?.textContent).toContain('call');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('ChildRunFailed: map_item:2 FAILED');
     expect(panel().querySelector('[data-step="map[1]"]')?.textContent).toContain('Failed');
@@ -766,7 +793,7 @@ describe('JobsTab in a workspace', () => {
     const views = '[role="tablist"][aria-label="Orchestrations views"]';
     const tabs = [...document.querySelectorAll(`${views} [role="tab"]`)].map((tab) => tab.textContent);
     expect(tabs).toEqual(['Overview', 'Runs', 'Jobs']);
-    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Jobs');
     expect(q('[aria-label="Figures"]')).toBeNull();
     expect(q('[data-job="ops.reports/digest"]')).not.toBeNull();
     expect(q('select[aria-label="Module"]')).toBeNull();
@@ -774,7 +801,7 @@ describe('JobsTab in a workspace', () => {
 
     await mounted.click(button('Runs'));
     await mounted.flush();
-    expect(q('h2')?.textContent).toBe('Runs');
+    expect(q('h2')?.textContent).toBe('Orchestrations · Runs');
     expect(q('[aria-label="Figures"]')).toBeNull();
     expect(q('[aria-label="Timeline"]')).toBeNull();
     expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('view=runs'), expect.anything());

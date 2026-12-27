@@ -14,6 +14,10 @@ import {
   reservedOutputTokensForModel,
   resolveContextWindow,
 } from './chat-context-usage';
+import { formatter } from '@/i18n/format';
+
+const en = formatter('en');
+const fr = formatter('fr');
 
 describe('estimateTokensFromText', () => {
   it('uses ~4 characters per token', () => {
@@ -28,21 +32,23 @@ describe('estimateTokensFromText', () => {
 
 describe('formatCompactTokens', () => {
   it('keeps small counts as integers', () => {
-    expect(formatCompactTokens(42)).toBe('42');
+    expect(formatCompactTokens(42, en)).toBe('42');
   });
 
-  it('formats thousands like Cursor', () => {
-    expect(formatCompactTokens(162145)).toBe('162.1K');
-    expect(formatCompactTokens(262144)).toBe('262.1K');
+  it('formats thousands like Cursor, in the page language', () => {
+    expect(formatCompactTokens(162145, en)).toBe('162.1K');
+    expect(formatCompactTokens(262144, en)).toBe('262.1K');
+    expect(formatCompactTokens(162145, fr)).toBe('162,1\u00a0k');
   });
 });
 
 describe('formatUsagePercent', () => {
   it('rounds, and says <1% for a started conversation below half a percent', () => {
-    expect(formatUsagePercent(0)).toBe('0%');
-    expect(formatUsagePercent(0.12)).toBe('<1%');
-    expect(formatUsagePercent(0.5)).toBe('1%');
-    expect(formatUsagePercent(42.4)).toBe('42%');
+    expect(formatUsagePercent(0, en)).toBe('0%');
+    expect(formatUsagePercent(0.12, en)).toBe('<1%');
+    expect(formatUsagePercent(0.5, en)).toBe('1%');
+    expect(formatUsagePercent(42.4, en)).toBe('42%');
+    expect(formatUsagePercent(42.4, fr)).toMatch(/^42[\u00a0\u202f]%$/);
   });
 });
 
@@ -143,7 +149,6 @@ describe('buildContextUsage', () => {
     expect(snap.hasMeasuredUsage).toBe(true);
     expect(snap.buckets.find((b) => b.id === 'last_request')).toEqual({
       id: 'last_request',
-      label: 'Last request',
       tokens: 162145,
       estimated: false,
     });
@@ -152,7 +157,7 @@ describe('buildContextUsage', () => {
     expect(snap.buckets.find((b) => b.id === 'output_reserve')).toBeUndefined();
     expect(snap.usedTokens).toBe(162145 + 1);
     expect(snap.tone).toBe('calm');
-    expect(snap.reserveFootnote).toBeNull();
+    expect(snap.reserveTokens).toBeNull();
   });
 
   it('keeps reserve off the ring and footnotes only when it would change tone', () => {
@@ -170,7 +175,7 @@ describe('buildContextUsage', () => {
     });
     expect(empty.buckets.find((b) => b.id === 'output_reserve')).toBeUndefined();
     expect(empty.tone).toBe('calm');
-    expect(empty.reserveFootnote).toBeNull();
+    expect(empty.reserveTokens).toBeNull();
 
     const nearWarn = buildContextUsage({
       messages: [],
@@ -186,7 +191,7 @@ describe('buildContextUsage', () => {
     });
     expect(nearWarn.usedTokens).toBe(180000);
     expect(nearWarn.tone).toBe('calm');
-    expect(nearWarn.reserveFootnote).toBe('+~16.4K output reserve');
+    expect(nearWarn.reserveTokens).toBe(16384);
   });
 
   it('estimates conversation when the last request was not reported', () => {
@@ -204,7 +209,7 @@ describe('buildContextUsage', () => {
     });
     expect(snap.hasMeasuredUsage).toBe(false);
     expect(snap.buckets[0]).toMatchObject({ id: 'conversation', tokens: 2, estimated: true });
-    expect(snap.tooltip).toMatch(/^Context usage /);
+    expect(snap.heavyTranscript).toBe(false);
   });
 
   it('calls out a data-URL heavy deck in the transcript', () => {
@@ -226,7 +231,7 @@ describe('buildContextUsage', () => {
       systemPrompt: null,
       reservedOutputTokens: null,
     });
-    expect(snap.tooltip).toContain('Conversation includes a full deck.html with embedded images.');
+    expect(snap.heavyTranscript).toBe(true);
   });
 
   it('does not treat a stored 158K tool dump as 40K prompt tokens', () => {
@@ -263,7 +268,6 @@ describe('buildContextUsage', () => {
       systemPrompt: null,
       reservedOutputTokens: null,
     });
-    expect(snap.tooltip).not.toContain('deck.html');
-    expect(snap.tooltip).not.toContain('not counted');
+    expect(snap.heavyTranscript).toBe(false);
   });
 });

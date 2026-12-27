@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.7"
       - name: Audit uv.lock and the Nexus API's lock
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - name: Run document contract on SQLite and PostgreSQL
@@ -130,6 +130,14 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
         run: make test-agent-memory-core
+      - name: Nexus request sessions hold no transaction while they wait, on PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+        run: |
+          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
+            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/released_session_test.py
 
   # The CLI's own suite, which includes the reference-completeness test: every
   # command and option has a row in https://docs.naas.ai/user-guide/reference/cli.
@@ -137,7 +145,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: '3.12'
@@ -155,7 +163,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: '3.12'
@@ -175,12 +183,64 @@ jobs:
           uv run pytest -q -o asyncio_mode=auto -c /dev/null \
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_types_test.py \
-            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/action_coverage_test.py \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/platform_tables_test.py
+      # The platform ontology (#2234): its generated part (services, features, built-in
+      # roles) is the code's, its onto2py Python matches its Turtle, and it imports every
+      # event ontology and both action-type files.
+      - name: The platform ontology
+        run: |
+          uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology --check
+          uv run python -m naas_abi_core.utils.onto2py --check \
+            libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology.ttl \
+            libs/naas-abi/naas_abi/ontologies/modules/IAMOntology.ttl
+          uv run pytest --import-mode=importlib -q \
+            libs/naas-abi/naas_abi/ontologies/modules/PlatformOntology_test.py
+          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
+            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/iam/iam_ontology_test.py
       - name: The coverage report (counts and exemptions by reason)
         if: always()
         run: uv run python -m naas_abi.apps.nexus.apps.api.app.services.iam.action_coverage
 
-  # The Nexus web app's vitest suite (`pnpm test`): every *.test.ts under src/
+  # The Slides deck contract (docs/adr/20261222_nexus_slides_deck_contract.md): the
+  # files generated from the layout specs are up to date, a valid deck passes, and
+  # each check keeps its exact report. The base layouts
+  # (docs/adr/20261222_nexus_slides_base_layouts.md) render on two themes, and the
+  # stress gallery, every slot at 100 % of its capacity, overflows nowhere.
+  slides-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Install dependencies
+        run: uv sync --python 3.12
+      # Headless Chromium and its fonts (Liberation, metric-compatible with Arial
+      # and Times New Roman): the stress gallery renders every layout at 100 % of
+      # its measured capacity.
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+      # LibreOffice Impress renders the exported PPTX for the parity gate (#2208):
+      # the stress gallery's PPTX against its HTML, blocking.
+      - name: Install LibreOffice Impress
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress
+      - name: The generated files are those of the layout specs (and the PPTX master)
+        run: uv run python -m naas_abi.apps.nexus.slides.generate --check
+      - name: The deck contract, the layouts, the stress gallery, the exports and their parity gate, and the presentation ontology
+        env:
+          SLIDES_REQUIRE_CHROMIUM: "1"
+          SLIDES_REQUIRE_OFFICE: "1"
+        run: |
+          uv run pytest -q -c /dev/null --rootdir libs/naas-abi --import-mode=importlib \
+            libs/naas-abi/naas_abi/apps/nexus/slides \
+            libs/naas-abi/naas_abi/ontologies/modules/PresentationOntology_test.py
+
+  # The Nexus web app's lint (`pnpm lint`) and vitest suite (`pnpm test`): every *.test.ts under src/
   # runs on vitest, none on node:test.
   nexus-web-tests:
     runs-on: ubuntu-latest
@@ -197,6 +257,9 @@ jobs:
       - name: Install dependencies
         working-directory: libs/naas-abi/naas_abi/apps/nexus
         run: pnpm install --frozen-lockfile
+      - name: Lint the web app
+        working-directory: libs/naas-abi/naas_abi/apps/nexus/apps/web
+        run: pnpm lint
       - name: Run the web test suite
         working-directory: libs/naas-abi/naas_abi/apps/nexus/apps/web
         run: pnpm test
@@ -206,7 +269,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: '3.12'
@@ -228,7 +291,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
 
@@ -276,11 +339,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - name: Install Trivy
-        uses: aquasecurity/setup-trivy@e07451d2e059ed86c2870430ea286b3a9e0bf241
+        uses: aquasecurity/setup-trivy@a0e5e8d8f5936915ac0292775f38a64d6fabe7a7
         with:
           version: v0.69.2
           cache: true
