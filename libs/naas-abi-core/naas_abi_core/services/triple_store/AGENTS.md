@@ -241,7 +241,11 @@ principals, in process and over NATS.
   only `api` (Nexus, which rebuilds them) and the engine (which restores snapshots),
   for no user, insert into, remove from, create, clear or drop one. The platform admin
   is refused too, and so is their update that reaches every graph. Reading one is
-  IAM's to give. A platform admin's requests are parsed for this, like a member's.
+  IAM's to give, except the graph about a person (`graph/platform/user/<id>`, #2236, ADR
+  `20261227_user_graphs`): that person alone reads it, the platform admin does not, and
+  its changes are not broadcast. A platform admin's requests are parsed for this, like a
+  member's; one that names its graph by `FROM <iri>` alone is recognised without the
+  SPARQL parser (`sparql_access.named_dataset`).
 * Actions (subject is the operation under `abi.svc.triple_store.v1.`):
 
 | Action | Level | Resource | Subject |

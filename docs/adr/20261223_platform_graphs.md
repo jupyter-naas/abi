@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-23
+- **Followed by:** [20261227_user_graphs.md](20261227_user_graphs.md) (#2236)
 - **Relates to:** #2235 (this), after #2234
   ([20261223_platform_ontology.md](20261223_platform_ontology.md), the terms these graphs are
   typed with), before #2236 (user graphs and what each person may do).

@@ -1255,7 +1255,9 @@ A sealed resource is a resource pattern bound to its owner (`Seal.owner`, and an
 `co_owners`). No other principal is ever allowed on it, whatever its policies say,
 `engine`, `api` and the platform admin included, and acting on behalf of a user never
 opens one. A seal may close only some actions (`Seal.actions`): the others stay IAM's
-to give. Seals are declared
+to give. A seal may leave to each person what is about them (`Seal.person`, a pattern with
+`${principal.id}`): the policies decide for that person as for any resource, and nobody
+else gets past the seal. Seals are declared
 in code by the service that owns them (`iam_catalog.py`, next to each service's
 catalog) and loaded at boot; no API changes them, so editing policies cannot open
 them. The seals: the built-in IdP's document namespace `idp` (namespace, collections
@@ -1263,7 +1265,9 @@ and documents) and secrets `idp%2F*`, sealed to `idp` (and to the module id `idp
 `Seal.module_id`); `secret/iam%2F*`, sealed to `engine`; and the writes of the
 platform's own graphs (`graph/platform` and below, #2235: insert, remove, create,
 clear, drop), sealed to `api`, which rebuilds them, and `engine`, which restores
-snapshots. The first two match at any placement: each is written for the platform and
+snapshots; and the reads of the graphs about one person (`graph/platform/user/<id>`, #2236,
+ADR `20261227_user_graphs`), left to that person: the platform admin's `*` does not read
+them. The first two match at any placement: each is written for the platform and
 for any container (`names.anywhere`, `abi:document:namespace/idp` and
 `abi:*/document:namespace/idp`). The graphs' are the platform's alone. An operator who needs the IdP's data back uses the IdP's own admin API
 or the database directly, outside ABI's authorization by design.
@@ -1860,6 +1864,16 @@ the part of it under the scope, as stored when none can be told). It may say les
 caller reaches there, never more, and it stops listing past `grants.CALL_BUDGET`. Like `explain` of oneself it is about the caller only, so it needs no `iam:*`
 action, and a module's connection may always ask (`broker.IAM_ALWAYS`).
 
+**What may someone do.** `iam.effective_actions(scope, principal_id=None)`
+(`abi.iam.v1.effective_actions`, the SDK's `iam.effective_actions`) lists, in the same form, what
+the caller or `principal_id` may *do* at the scope: as `grantable`, with what was only given to them
+(which is not theirs to grant) counted, and what is sealed left out. It names an action when, and only
+when, `explain` allows it on some resource there (`grant_contract.run_effective_actions`), apart from
+under-reports like `grantable`'s. About oneself it needs no action; about another,
+`iam:ListAttachments` on them at the scope, else they are not found. Both share `_held_there`: the
+answer is kept for whoever holds the same at a container of the same type
+(`Holdings.seen_from`), so a workspace's members cost one computation, not one each.
+
 `iam.grantable("${my workspaces}")` is what may be granted there, which may be any
 container: per catalog, each action and the patterns a role writes for it
 (`${scope}/<service>:<type>/*`, `${scope}` for a container type) that the caller holds below
@@ -1990,6 +2004,8 @@ iam.authorize(action, resource)  # Decision
 iam.allows_every(action, "triple_store", "graph")  # a safe shortcut: False when unsure
 iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the principal; IAM's id, or a user by Nexus's (user-...)
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
+iam.effective_actions(scope)  # what the caller may do there (needs no permission)
+iam.effective_actions(scope, principal_id=...)  # ... someone else: iam:ListAttachments
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(
     scope, parent=policy_id, derive=True
@@ -2462,7 +2478,7 @@ short:
 
 | Source | Publish | Subscribe |
 |---|---|---|
-| Always | IAM's read-only and self-service operations (`broker.IAM_ALWAYS`: `token`, `exchange_token`, `jwks`, `submit_manifest`, `get_manifest`, `find_service_account`, `authorize`, `authorize_declared`, `filter`, `grantable`, and `register_container`, `delete_container`, `get_container`, which IAM decides with the container type's own actions: create, delete, and any action of the type for a read; never `abi.iam.v1.changed`), the engine's broker control `abi.broker.v1.*`, reply and stream inboxes (`broker.REPLY_INBOXES`, `STREAM_INBOXES`), `abi.rpc.overflow.>` | its own inboxes `_INBOX.<key id>.m.>` |
+| Always | IAM's read-only and self-service operations (`broker.IAM_ALWAYS`: `token`, `exchange_token`, `jwks`, `submit_manifest`, `get_manifest`, `find_service_account`, `authorize`, `authorize_declared`, `filter`, `grantable`, `effective_actions`, and `register_container`, `delete_container`, `get_container`, which IAM decides with the container type's own actions: create, delete, and any action of the type for a read; never `abi.iam.v1.changed`), the engine's broker control `abi.broker.v1.*`, reply and stream inboxes (`broker.REPLY_INBOXES`, `STREAM_INBOXES`), `abi.rpc.overflow.>` | its own inboxes `_INBOX.<key id>.m.>` |
 | Hosting | the completion notices of its own jobs' runs (`abi.jobdone.<project>.<module hash>.<job hash>`) | `abi.agent.<project>.<sa>.>`, `abi.mod.<project>.<sa>.>`; its jobs' consumers |
 | `discovery:GetJobRun` on `job_run/<project>/<module>/...` | none | that module's (or job's) completion notices: a notice only wakes a waiter, which reads the run record again |
 | Each action with an Allow (any resource) and no Deny on every resource | that action's catalog `subjects` (a stream action adds the service's transfer subjects); a service without a registered catalog grants its whole `abi.svc.<service>.v1.>` | none |

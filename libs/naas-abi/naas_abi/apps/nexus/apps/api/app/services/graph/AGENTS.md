@@ -79,6 +79,9 @@ rule of its own.
   `administers`): its admins and its organization's, never its members. They define the terms they use, so the
   Explorer reads those definitions beside the schema graph's (`explorer._defining_graphs`):
   an organization's admin does not read the schema graph.
+- The graph about a person (`graph/platform/user/<id>`, #2236, ADR `20261227_user_graphs`) is
+  in every workspace's view, for that person (`graph_iam.own_graph`), and in no other list: IAM
+  seals its reads to them, so a platform administrator is refused it on every route.
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.

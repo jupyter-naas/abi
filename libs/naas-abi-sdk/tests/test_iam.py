@@ -321,6 +321,29 @@ def test_a_module_requires_its_own_actions_by_name():
     )
 
 
+def test_what_someone_may_do_is_asked_of_them_or_of_another():
+    client = AsyncMock()
+    client.effective_actions.return_value = pb.EffectiveActionsResponse(
+        catalogs=[
+            pb.GrantableCatalog(
+                service="triple_store",
+                actions=[
+                    pb.GrantableAction(
+                        action="triple_store:Query",
+                        resources=["${scope}/triple_store:graph/*"],
+                    )
+                ],
+            )
+        ]
+    )
+    [catalog] = run(IAMService(client).effective_actions(WORKSPACE))
+    assert [a["action"] for a in catalog["actions"]] == ["triple_store:Query"]
+    asked = client.effective_actions.call_args.args[0]
+    assert (asked.scope, asked.principal_id) == (WORKSPACE, "")
+    run(IAMService(client).effective_actions(WORKSPACE, principal_id="usr_bob"))
+    assert client.effective_actions.call_args.args[0].principal_id == "usr_bob"
+
+
 def test_what_may_be_granted_and_its_refusal():
     client = AsyncMock()
     client.grantable.return_value = pb.GrantableResponse(
