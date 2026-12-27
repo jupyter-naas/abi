@@ -186,10 +186,10 @@ Who it answers (`create_app(path, token=..., hosts=...)`):
 - only a `Host` that is loopback or the bound address (421 otherwise), so a page
   that rebinds a name to loopback is refused;
 - with a token, only `Authorization: Bearer <token>` (401 otherwise; `/health`
-  excepted). `abi dev` starts it with a fresh token per run (kept while the api or
-  dagster that read it still runs, so restarting the server alone keeps them working),
-  keeps it owner-only in `.abi/dev/oxigraph.token`, and hands it to the api and
-  dagster as `OXIGRAPH_TOKEN`. The `Oxigraph` adapter sends that variable, else the
+  excepted). `abi dev` starts it with a fresh token per run (kept while the api
+  that read it still runs, so restarting the server alone keeps it working),
+  keeps it owner-only in `.abi/dev/oxigraph.token`, and hands it to the api
+  as `OXIGRAPH_TOKEN`. The `Oxigraph` adapter sends that variable, else the
   project's token file when its URL is the local `abi dev` server's (loopback, at
   that port; `resolve.abi_dev_oxigraph_token_for`), never to another server;
 - bodies only with their media type: `application/sparql-query`,
