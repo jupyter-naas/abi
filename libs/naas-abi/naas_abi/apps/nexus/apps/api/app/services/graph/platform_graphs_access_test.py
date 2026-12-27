@@ -56,7 +56,6 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
 from naas_abi.apps.nexus.graph_policy_config import (
     PLATFORM_GRAPH,
     organization_graph,
-    user_graph,
     workspace_graph,
 )
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
@@ -67,6 +66,7 @@ from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceN
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
+from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import Graph, URIRef

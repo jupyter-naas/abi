@@ -15,7 +15,10 @@ from typing import Any
 
 import rdflib
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+)
 from naas_abi_core.services.iam.enforcement import ResourceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
@@ -29,6 +32,7 @@ from naas_abi_core.services.triple_store.iam_catalog import (
     SCHEMA,
     VIEW,
     is_user_graph,
+    user_graph,
 )
 from naas_abi_core.services.triple_store.ontologies.modules.TripleStoreEventOntology import (
     GraphCleared,
@@ -341,18 +345,28 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
             action, GRAPH
         )
 
+    def __listed(self, action: str) -> list[URIRef]:
+        """The store's graphs the caller may do ``action``, a read, on. There is a
+        graph per person: IAM is asked of the caller's own, never of each of the
+        others', which it would refuse; and a caller who reads every graph no seal
+        closes (the platform admin) is asked of no other."""
+        graphs = self.__triple_store_adapter.list_graphs()
+        if self._guard.iam is None or self._guard.allows_every(action, GRAPH):
+            return graphs
+        user = current_call_context().user
+        own = user_graph(user.id) if user is not None else None
+        graphs = [g for g in graphs if not is_user_graph(str(g)) or str(g) == own]
+        if self._guard.allows_every(action, GRAPH, but_sealed=True):
+            asked = [g for g in graphs if str(g) == own]
+            refused = set(asked) - set(self._guard.filter(action, GRAPH, asked, str))
+            return [g for g in graphs if g not in refused]
+        return self._guard.filter(action, GRAPH, graphs, str)
+
     def __dataset(self, action: str, shape: sparql.ReadShape) -> QueryDataset:
         """The graphs a confined read runs over."""
         if shape.has_dataset:
             return QueryDataset(False, shape.from_graphs, shape.from_named)
-        named = tuple(
-            self._guard.filter(
-                action,
-                GRAPH,
-                self.__triple_store_adapter.list_graphs(),
-                lambda graph: str(graph),
-            )
-        )
+        named = tuple(self.__listed(action))
         return QueryDataset(
             self._guard.allowed(action, GRAPH, sparql.DEFAULT_GRAPH),
             named if self.__union_default_graph else (),
@@ -804,12 +818,7 @@ class TripleStoreService(ServiceBase, ITripleStoreService):
 
     def list_graphs(self) -> list[URIRef]:
         """The graphs the caller may list; never fails for that."""
-        return self._guard.filter(
-            "ListGraphs",
-            GRAPH,
-            self.__triple_store_adapter.list_graphs(),
-            lambda graph: str(graph),
-        )
+        return self.__listed("ListGraphs")
 
     def subscribe(
         self,

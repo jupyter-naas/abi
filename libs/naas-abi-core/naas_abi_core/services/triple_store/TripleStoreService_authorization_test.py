@@ -1096,3 +1096,24 @@ def test_what_a_persons_graph_says_is_not_broadcast(tmp_path, monkeypatch):
         assert told == []
         owner.insert(_triple("more"), SHARED)
     assert len(told) == 1
+
+
+@pytest.mark.parametrize("who", ["ann", "admin"])
+def test_listing_the_graphs_asks_iam_of_no_one_elses(tmp_path, monkeypatch, who):
+    """There is one per person: a list would cost IAM a decision for each."""
+    owner, calls, graphs = _people(tmp_path)
+    asked: list[str] = []
+    allowed = owner.services.iam.filter
+
+    def spy(action, names, *args, **kwargs):
+        names = list(names)
+        asked.extend(names)
+        return allowed(action, names, *args, **kwargs)
+
+    monkeypatch.setattr(owner.services.iam, "filter", spy)
+    with use_call_context(calls[who]):
+        listed = set(owner.list_graphs())
+    other = graphs["ann" if who == "admin" else "admin"]
+    assert graphs[who] in listed and other not in listed
+    assert (SHARED in listed) is (who == "admin")
+    assert not [name for name in asked if name.endswith(str(other).rsplit("/", 1)[1])]

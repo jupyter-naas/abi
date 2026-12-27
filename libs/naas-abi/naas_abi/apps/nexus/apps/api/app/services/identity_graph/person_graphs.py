@@ -35,8 +35,8 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PersonAccess,
     PlatformGraph,
 )
-from naas_abi.apps.nexus.graph_policy_config import user_graph
 from naas_abi_core.services.iam.action_types import action_iri
+from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from rdflib import Graph, URIRef
 
 

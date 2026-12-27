@@ -9,6 +9,8 @@ ontology: ``module/<module id>/<path>``), platform-level.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ResourceType,
@@ -173,6 +175,11 @@ GRAPH_READS = tuple(
 def is_user_graph(iri: str) -> bool:
     """Whether ``iri`` is one person's graph, which no one else reads."""
     return iri.startswith(USER_GRAPHS)
+
+
+def user_graph(user_id: str) -> str:
+    """The graph about one person, by the id their calls name them by."""
+    return f"{USER_GRAPHS}{quote(user_id, safe='')}"
 
 
 _USER_GRAPHS_NAME = resource_name(SERVICE, GRAPH, USER_GRAPHS, kind="opaque")
