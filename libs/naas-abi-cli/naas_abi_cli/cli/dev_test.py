@@ -1325,27 +1325,17 @@ def test_without_nats_turns_off_the_project_nats_block(
     assert "--without-nats" in result.output
 
 
-@pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])
-def test_the_restart_hotkey_keeps_the_config_overlay(
-    stack, monkeypatch, tmp_path, mode
-) -> None:
-    """`r` in the live view starts the api with what `abi dev up` gave it: the
-    overlay it wrote, or none when the run has none (#2324)."""
-    overlays: list[Path | None] = []
-    restarted = threading.Event()
-    keyboard: dict = {}
-    start_service = dev._start_service
+@pytest.fixture
+def restart_hotkey(stack, monkeypatch):
+    """`abi dev up` in the foreground presses `r` once, and leaves after the restart.
 
-    def start(name, ports, log_level=None, config_overlay=None):
-        if name == "api":
-            overlays.append(config_overlay)
-            if len(overlays) == 2:
-                restarted.set()
-        return start_service(name, ports, log_level, config_overlay)
+    Gives the keyboard (`press`) and the event the view sets when it quits (`quit`).
+    """
+    view: dict = {}
 
     class Keyboard:
         def __init__(self, on_key) -> None:
-            keyboard["press"] = on_key
+            view["press"] = on_key
 
         def start(self) -> None: ...
 
@@ -1353,21 +1343,119 @@ def test_the_restart_hotkey_keeps_the_config_overlay(
 
     def press_r_then_report_all_dead(started, ports, health, lock, stop) -> None:
         """In the health probe's place: the view leaves once every service is dead."""
-        keyboard["press"]("r")
-        restarted.wait(timeout=10)
+        view["quit"] = stop
+        view["press"]("r")
+        (restart,) = [t for t in threading.enumerate() if t.name == "restart"]
+        restart.join(timeout=10)
         with lock:
             for name in health:
                 health[name] = {"pid": 1, "alive": False, "ready": False}
 
-    monkeypatch.setattr(dev, "_start_service", start)
     monkeypatch.setattr(dev, "_KeyboardReader", Keyboard)
     monkeypatch.setattr(dev, "_health_probe_loop", press_r_then_report_all_dead)
+    return view
+
+
+@pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])
+def test_the_restart_hotkey_keeps_the_config_overlay(
+    stack, restart_hotkey, monkeypatch, tmp_path, mode
+) -> None:
+    """`r` in the live view starts the api with what `abi dev up` gave it: the
+    overlay it wrote, or none when the run has none (#2324)."""
+    overlays: list[Path | None] = []
+    start_service = dev._start_service
+
+    def start(name, ports, log_level=None, config_overlay=None):
+        if name == "api":
+            overlays.append(config_overlay)
+        return start_service(name, ports, log_level, config_overlay)
+
+    monkeypatch.setattr(dev, "_start_service", start)
 
     result = _abi("up", mode)
 
     assert result.exit_code == 0, result.output
     overlay = tmp_path / dev.DEV_OVERLAY_FILENAME if mode == "--with-nats" else None
     assert overlays == [overlay, overlay]
+
+
+def test_the_restart_hotkey_starts_the_stack_as_dev_up_did(
+    stack, restart_hotkey, monkeypatch
+) -> None:
+    """Same order, same readiness waits: the api not before the broker, the
+    modules not before the api."""
+
+    def ready(port, **_) -> bool:
+        stack.append(("wait", port))
+        return True
+
+    monkeypatch.setattr(dev, "_wait_until_ready", ready)
+
+    result = _abi("up", "--with-nats", "--with-tracing")
+
+    assert result.exit_code == 0, result.output
+    names = [call for call in stack if call[0] != "stop"]
+    half = len(names) // 2
+    assert names[:half] == names[half:]
+    first = names[:half]
+    nats = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
+    jaeger = dev.SERVICE_PORT_BASES["jaeger"]
+    api = dev.SERVICE_PORT_BASES["api"]
+    assert first.index(("wait", nats)) < first.index(("start", "api"))
+    assert first.index(("wait", jaeger)) < first.index(("start", "api"))
+    assert first.index(("wait", api)) < first.index(("start", "researcher"))
+
+
+def test_the_restart_hotkey_writes_the_port_the_broker_moved_to(
+    stack, restart_hotkey, monkeypatch, tmp_path
+) -> None:
+    urls: list[str] = []
+    start_service = dev._start_service
+
+    def start(name, ports, log_level=None, config_overlay=None):
+        if name == "nats" and urls:  # the restart finds its port taken
+            ports["nats"] += 1
+        if name == "api":
+            urls.append(dev.read_overlay(config_overlay)["nats"]["nats_url"])
+        return start_service(name, ports, log_level, config_overlay)
+
+    monkeypatch.setattr(dev, "_start_service", start)
+
+    result = _abi("up", "--with-nats")
+
+    assert result.exit_code == 0, result.output
+    base = dev.SERVICE_PORT_BASES["nats"]
+    assert [url.rsplit(":", 1)[1] for url in urls] == [str(base), str(base + 1)]
+
+
+def test_quitting_during_a_restart_starts_nothing_more(
+    stack, restart_hotkey, monkeypatch
+) -> None:
+    """The restart waits for the broker when `q` comes: an api started after
+    that would outlive `abi dev up`."""
+    monitor = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
+    waits: list[int] = []
+
+    def ready(port, **_) -> bool:
+        if port == monitor:
+            waits.append(port)
+            if len(waits) == 2:
+                restart_hotkey["press"]("q")
+                assert restart_hotkey["quit"].wait(timeout=10)
+        return True
+
+    monkeypatch.setattr(dev, "_wait_until_ready", ready)
+
+    result = _abi("up", "--with-nats")
+    for thread in threading.enumerate():
+        if thread.name == "restart":
+            thread.join(timeout=10)
+
+    assert result.exit_code == 0, result.output
+    assert len(waits) == 2
+    assert stack.count(("start", "nats")) == 2
+    assert stack.count(("start", "api")) == 1
+    assert stack.count(("stop", "nats")) == 2
 
 
 @pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])

@@ -54,6 +54,7 @@ import tty
 import urllib.error
 import urllib.request
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1764,15 +1765,14 @@ def _build_hint(
 def _follow_until_interrupt(
     started: list[ServiceSpec],
     ports: dict[str, int],
-    log_level: str | None = None,
-    config_overlay: Path | None = None,
-    start_module=None,
+    start_stack: Callable[[Callable[[ServiceSpec], None], threading.Event], None],
 ) -> None:
     """Live status bar + hint pinned at the bottom; logs scroll above them.
 
     The terminal's own scrollback works (no alt-screen). Hotkeys 1/2/3 filter
-    which service streams; 0 returns to interleaved. `r` restarts the services
-    with the `log_level` and `config_overlay` they were started with.
+    which service streams; 0 returns to interleaved. `r` stops the services
+    and calls `start_stack`, which starts them as `abi dev up` did; it gets what
+    to call with each started service, and an event set when the view quits.
     """
     console = Console()
     outer_stop_event = threading.Event()  # keyboard + probe + main loop
@@ -1795,10 +1795,6 @@ def _follow_until_interrupt(
     focus_lock = threading.Lock()
     index_to_name = {i + 1: spec.name for i, spec in enumerate(started)}
     open_letters = _open_letter_map(started)
-
-    # Remember which services this session manages so restart can re-spawn
-    # the exact same set after stopping them all.
-    selected_names = [spec.name for spec in started]
 
     # Restart guard: hitting `r` rapidly should not start parallel restarts.
     restart_lock = threading.Lock()
@@ -1860,30 +1856,32 @@ def _follow_until_interrupt(
         except Exception as exc:  # pragma: no cover - best-effort  # noqa: BLE001
             console.print(Text(f"   failed to open browser: {exc}", style="red"))
 
-    def _spawn_streamers() -> None:
-        """Start one log streamer per currently-started service.
+    def _spawn_streamer(spec: ServiceSpec) -> None:
+        """Start the log streamer of a service.
 
         Uses the current `session_stop_holder["value"]` event so restart can
         atomically kill the previous generation by `set()`ing its event then
         installing a fresh one before this call.
         """
-        event = session_stop_holder["value"]
-        for spec in started:
-            t = threading.Thread(
-                target=_stream_log_to_console,
-                args=(
-                    spec,
-                    buffers[spec.name],
-                    focus_state,
-                    focus_lock,
-                    console,
-                    event,
-                ),
-                daemon=True,
-                name=f"log-{spec.name}",
-            )
-            t.start()
-            log_threads.append(t)
+        t = threading.Thread(
+            target=_stream_log_to_console,
+            args=(
+                spec,
+                buffers[spec.name],
+                focus_state,
+                focus_lock,
+                console,
+                session_stop_holder["value"],
+            ),
+            daemon=True,
+            name=f"log-{spec.name}",
+        )
+        t.start()
+        log_threads.append(t)
+
+    def track_restarted(spec: ServiceSpec) -> None:
+        started.append(spec)
+        _spawn_streamer(spec)
 
     def restart_services() -> None:
         """Stop everything and start it back up. Meant to run in a thread."""
@@ -1894,7 +1892,7 @@ def _follow_until_interrupt(
         try:
             console.print(Text("── restarting services... ──", style="bold yellow"))
 
-            # 1. Kill streamer threads. New event will be installed below so
+            # 1. Kill streamer threads. New event is installed below so
             #    later streamers don't inherit this one (already set).
             session_stop_holder["value"].set()
             for t in log_threads:
@@ -1917,30 +1915,11 @@ def _follow_until_interrupt(
                         "ready": False,
                     }
 
-            # 4. Re-spawn services in the original order.
+            # 4. Start them again, the way `abi dev up` did, each with a fresh
+            #    streamer at once: the api's boot shows while modules wait for it.
             started.clear()
-            for name in selected_names:
-                if name not in KNOWN_SERVICES:
-                    started.append(start_module(name))
-                    continue
-                spec = _start_service(name, ports, log_level, config_overlay)
-                started.append(spec)
-                # Same boot-dependency wait as the initial `dev_up`.
-                if (
-                    name == "oxigraph"
-                    and "api" in selected_names
-                    and not _wait_until_ready(spec.port, max_wait=15.0, path="/health")
-                ):
-                    console.print(
-                        Text(
-                            "⚠ oxigraph not ready in 15s; continuing anyway",
-                            style="yellow",
-                        )
-                    )
-
-            # 5. Fresh event, fresh streamers.
             session_stop_holder["value"] = threading.Event()
-            _spawn_streamers()
+            start_stack(track_restarted, outer_stop_event)
 
             console.print(Text("── restart complete ──", style="bold green"))
         except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001
@@ -2020,7 +1999,8 @@ def _follow_until_interrupt(
         ) as live:
             live_holder["value"] = live
 
-            _spawn_streamers()
+            for spec in started:
+                _spawn_streamer(spec)
 
             probe_thread = threading.Thread(
                 target=_health_probe_loop,
@@ -2060,8 +2040,9 @@ def _follow_until_interrupt(
             console.print(Text("── force-killing services ──", style="bold red"))
         else:
             console.print(Text("── stopping services ──", style="dim"))
-        for spec in reversed(started):
-            _stop_any(spec.name, ports, force=force)
+        # Popped, not iterated: a restart in flight may still add one.
+        while started:
+            _stop_any(started.pop().name, ports, force=force)
         for t in threads + log_threads:
             t.join(timeout=0.5 if force else 1.0)
 
@@ -2222,8 +2203,20 @@ def dev_up(
         ensure_idp_client_secret(_project_root() / ".env")
 
     started: list[ServiceSpec] = []
-    try:
+
+    def start_stack(
+        on_started: Callable[[ServiceSpec], None], quitting: threading.Event
+    ) -> None:
+        """Start what this run selected, in order.
+
+        For `abi dev up` and for the live view's `r`, so a restart has the same
+        readiness waits, and an overlay with the ports nats/jaeger bind now.
+        Once `quitting` is set, nothing more starts.
+        """
+        nonlocal config_overlay
         for name in selected:
+            if quitting.is_set():
+                return
             if name == "api" and (with_nats or with_tracing or nats_off):
                 # Written once nats/jaeger are up, with the ports they actually bound.
                 env_path = _project_root() / ".env"
@@ -2245,7 +2238,7 @@ def dev_up(
                     else None,
                 )
             spec = _start_service(name, ports, log_level, config_overlay)
-            started.append(spec)
+            on_started(spec)
             if name == "nats":
                 monitor = _nats_monitor_port(spec.port)
                 click.echo("nats: waiting for readiness...")
@@ -2288,8 +2281,13 @@ def dev_up(
                         err=True,
                     )
             for name in to_run:
-                started.append(_start_module(modules[name], overlay))
+                if quitting.is_set():
+                    return
+                on_started(_start_module(modules[name], overlay))
                 ports[name] = 0
+
+    try:
+        start_stack(started.append, threading.Event())
     except Exception:
         if started:
             click.echo(
@@ -2331,16 +2329,7 @@ def dev_up(
     for line in _sign_in_hint(ports):
         Console().print(Text(line, style="dim"))
 
-    _follow_until_interrupt(
-        started,
-        ports,
-        log_level,
-        config_overlay,
-        # Only called to restart a module this run started (the `r` hotkey).
-        start_module=lambda name: _start_module(
-            modules[name], _module_overlay(config_overlay)
-        ),
-    )
+    _follow_until_interrupt(started, ports, start_stack)
 
 
 @dev.command("code")
