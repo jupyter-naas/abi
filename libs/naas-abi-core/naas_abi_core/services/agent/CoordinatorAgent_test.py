@@ -104,6 +104,36 @@ def test_recommender_refuses_a_reply_without_a_tool_call() -> None:
     assert _recommend(AIMessage(content="Weather")) == "coordinator_refusal"
 
 
+def test_recommender_does_not_log_the_text_of_a_provider_failure() -> None:
+    from naas_abi_core.utils.Logger import logger
+
+    class _Refused(_ScriptedModel):
+        def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("sk-private")
+
+    coordinator = _coordinator(AIMessage(content="unused"))
+    coordinator._chat_model = _Refused(responses=[AIMessage(content="unused")])
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="INFO", format="{message}")
+    try:
+        command = coordinator.agent_recommender(
+            {
+                "messages": [HumanMessage(content="Will it rain in Paris?")],
+                "system_prompt": "",
+                "current_active_agent": None,
+                "supervisor_agent": None,
+                "intent_mapping": {"intents": []},
+            }
+        )
+    finally:
+        logger.remove(sink)
+
+    assert command.goto == "coordinator_refusal"
+    text = "".join(logged)
+    assert "Agent recommender LLM call failed: RuntimeError" in text
+    assert "sk-private" not in text
+
+
 def test_coordinator_answers_through_the_selected_agent() -> None:
     reply = _chat_completions_reply({"agent_name": "Weather", "confidence": 0.95})
 

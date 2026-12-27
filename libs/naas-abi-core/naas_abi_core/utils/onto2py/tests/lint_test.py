@@ -7,6 +7,7 @@ never re-linted after the linter's rules moved on.
 """
 
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,7 +44,7 @@ def test_run_ruff_reports_unresolved_violations(capsys):
         args=[], returncode=1, stdout="E501 line too long", stderr=""
     )
     with (
-        patch("naas_abi_core.utils.onto2py.onto2py._find_ruff", return_value="ruff"),
+        patch("naas_abi_core.utils.onto2py.onto2py._find_ruff", return_value=["ruff"]),
         patch(
             "naas_abi_core.utils.onto2py.onto2py.subprocess.run",
             return_value=completed,
@@ -60,7 +61,7 @@ def test_run_ruff_reports_unresolved_violations(capsys):
 def test_run_ruff_is_silent_on_success(capsys):
     completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     with (
-        patch("naas_abi_core.utils.onto2py.onto2py._find_ruff", return_value="ruff"),
+        patch("naas_abi_core.utils.onto2py.onto2py._find_ruff", return_value=["ruff"]),
         patch(
             "naas_abi_core.utils.onto2py.onto2py.subprocess.run",
             return_value=completed,
@@ -139,15 +140,35 @@ def test_find_ruff_prefers_ruff_env_var(monkeypatch):
     with patch(
         "naas_abi_core.utils.onto2py.onto2py.subprocess.run", return_value=completed
     ) as run:
-        assert _find_ruff() == "uvx ruff@0.16.10"
+        assert _find_ruff() == ["uvx", "ruff@0.16.10"]
     assert run.call_args.args[0] == ["uvx", "ruff@0.16.10", "--version"]
 
 
-def test_find_ruff_prefers_uvx_over_local_binaries(monkeypatch):
-    """Without $RUFF, use the gate's default (`uvx ruff`), not a venv pin."""
+def _ruff_lookup(monkeypatch, python: Path, installed: set[str]) -> list[str] | None:
+    """`_find_ruff()` for this Python, when only `installed` commands run."""
+
+    def run(command, **_kwargs):
+        if command[0] not in installed:
+            raise FileNotFoundError(command[0])
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
     monkeypatch.delenv("RUFF", raising=False)
-    completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-    with patch(
-        "naas_abi_core.utils.onto2py.onto2py.subprocess.run", return_value=completed
-    ):
-        assert _find_ruff() == "uvx ruff"
+    monkeypatch.setattr(sys, "executable", str(python))
+    with patch("naas_abi_core.utils.onto2py.onto2py.subprocess.run", side_effect=run):
+        return _find_ruff()
+
+
+def test_find_ruff_prefers_the_running_environment(monkeypatch, tmp_path: Path):
+    """Without $RUFF, use the ruff the project locked, not the latest release."""
+    # A space in the path must not split the command.
+    python = tmp_path / "my project" / ".venv" / "bin" / "python"
+    ruff = str(python.parent / "ruff")
+    assert _ruff_lookup(monkeypatch, python, {ruff, "uvx", "ruff"}) == [ruff]
+
+
+def test_find_ruff_falls_back_to_uvx_then_path(monkeypatch, tmp_path: Path):
+    """A ruff found on PATH can be any version, so it comes last."""
+    python = tmp_path / "bin" / "python"
+    assert _ruff_lookup(monkeypatch, python, {"uvx", "ruff"}) == ["uvx", "ruff"]
+    assert _ruff_lookup(monkeypatch, python, {"ruff"}) == ["ruff"]
+    assert _ruff_lookup(monkeypatch, python, set()) is None

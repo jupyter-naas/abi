@@ -32,6 +32,58 @@ def test_friendly_model_invoke_error_rewrites_429() -> None:
     )
 
 
+CREDITS = (
+    "The model provider's account has no credits left, or not enough for this "
+    "request. An administrator must top it up."
+)
+ACCESS = (
+    "The model provider refused access: its API key is missing, invalid or not "
+    "allowed to use this model. An administrator must check it."
+)
+RATE = "This model is rate limited. Pick another model in the agent menu and try again."
+FAILED = "The model provider failed. Pick another model and try again."
+
+
+@pytest.mark.parametrize(
+    ("code", "sentence"),
+    [
+        ("MODEL_CREDITS_EXHAUSTED", CREDITS),
+        ("MODEL_ACCESS_REFUSED", ACCESS),
+        ("MODEL_RATE_LIMITED", RATE),
+        ("MODEL_ERROR", FAILED),
+    ],
+)
+def test_friendly_model_invoke_error_reads_the_registry_code(code, sentence) -> None:
+    from naas_abi_sdk.transport import RPCError
+
+    assert _friendly_model_invoke_error(RPCError(code, "masked")) == sentence
+
+
+@pytest.mark.parametrize(
+    ("status", "sentence"), [(401, ACCESS), (402, CREDITS), (403, ACCESS), (429, RATE)]
+)
+def test_friendly_model_invoke_error_reads_an_in_process_status(
+    status, sentence
+) -> None:
+    exc = Exception("sk-private")
+    exc.status_code = status  # type: ignore[attr-defined]
+    assert _friendly_model_invoke_error(exc) == sentence
+
+
+def test_friendly_model_invoke_error_keeps_a_local_models_advice() -> None:
+    """Ollama's 404 says what to do; no code of ours says it better."""
+    exc = Exception('model "qwen-2.5-3b" not found, try pulling it first')
+    exc.status_code = 404  # type: ignore[attr-defined]
+    assert "try pulling it first" in _friendly_model_invoke_error(exc)
+
+
+def test_friendly_model_invoke_error_keeps_the_other_codes() -> None:
+    from naas_abi_sdk.transport import RPCError
+
+    timed_out = RPCError("DEADLINE_EXCEEDED", "Model request timed out")
+    assert "timed out" in _friendly_model_invoke_error(timed_out)
+
+
 def test_friendly_model_invoke_error_hides_json_dump() -> None:
     raw = "Error code: 500 - {'error': {'message': 'Provider returned error', 'code': 500}}"
     assert _friendly_model_invoke_error(Exception(raw)) == (
