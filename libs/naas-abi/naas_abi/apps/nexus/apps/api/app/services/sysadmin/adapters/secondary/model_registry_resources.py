@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
+from naas_abi_core.models.Model import ModelType
 
 SERVICE = "model_registry"
 ACTIONS: tuple[Action, ...] = ("read", "download")
@@ -81,19 +82,21 @@ class ModelRegistryResources:
             catalog.setdefault(str(canonical_id), []).append(model)
         return dict(sorted(catalog.items()))
 
-    def _defaults(self, canonical_id: str) -> list[str]:
-        return [
-            kind
-            for kind in ("chat", "embedding", "transcription", "speech")
-            if getattr(self._registry, f"default_{kind}_model_id") == canonical_id
-        ]
+    def _defaults(self) -> dict[str, list[str]]:
+        """The kinds each default model is the default of. Read once per request:
+        over NATS each one lists the registry."""
+        defaults: dict[str, list[str]] = {}
+        for kind in ModelType:
+            canonical_id = getattr(self._registry, f"default_{kind.value}_model_id")
+            if canonical_id:
+                defaults.setdefault(canonical_id, []).append(kind.value)
+        return defaults
 
-    def _entry(self, canonical_id: str, models: list[Any]) -> ResourceEntry:
+    def _entry(self, canonical_id: str, models: list[Any], defaults: list[str]) -> ResourceEntry:
         attributes = {
             "kind": ", ".join(sorted({_kind(m) for m in models})),
             "providers": ", ".join(sorted({str(m.provider) for m in models})),
         }
-        defaults = self._defaults(canonical_id)
         if defaults:
             attributes["default"] = ", ".join(defaults)
         name = _first(models, "name")
@@ -136,8 +139,9 @@ class ModelRegistryResources:
                 raise InvalidResource(SERVICE, f"{parent!r} is a model, not a folder")
             raise ResourceNotFound(SERVICE, parent)
         needle = (query or "").lower()
+        defaults = self._defaults()
         entries = [
-            self._entry(cid, models)
+            self._entry(cid, models, defaults.get(cid, []))
             for cid, models in self._catalog().items()
             if not needle
             or needle in cid.lower()
@@ -146,13 +150,15 @@ class ModelRegistryResources:
         return paginate("", entries, cursor, limit)
 
     def _stat(self, resource_id: str) -> ResourceEntry:
-        return self._entry(*self._models(resource_id))
+        canonical_id, models = self._models(resource_id)
+        return self._entry(canonical_id, models, self._defaults().get(canonical_id, []))
 
     def _sheet(self, resource_id: str) -> tuple[ResourceEntry, dict[str, Any]]:
         canonical_id, models = self._models(resource_id)
+        defaults = self._defaults().get(canonical_id, [])
         body = {
             "canonical_id": canonical_id,
-            "default_for": self._defaults(canonical_id),
+            "default_for": defaults,
             "models": [
                 {
                     "provider": str(m.provider),
@@ -171,7 +177,7 @@ class ModelRegistryResources:
                 for m in models
             ],
         }
-        return self._entry(canonical_id, models), body
+        return self._entry(canonical_id, models, defaults), body
 
     def _document(self, resource_id: str) -> tuple[ResourceEntry, bytes]:
         entry, body = self._sheet(resource_id)

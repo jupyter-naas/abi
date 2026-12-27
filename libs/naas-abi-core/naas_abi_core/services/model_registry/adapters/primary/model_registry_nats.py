@@ -560,14 +560,17 @@ class ModelRegistryNATS(SessionHost):
     async def _transcribe(self, request):
         if request.ref.kind != ModelType.TRANSCRIPTION.value:
             raise ValueError("Transcription requires a transcription reference")
-        if not 1 <= len(request.audio) <= MAX_AUDIO_BYTES:
+        audio = request.audio
+        # One copy of the recording is held while the provider listens, not two.
+        request.ClearField("audio")
+        if not 1 <= len(audio) <= MAX_AUDIO_BYTES:
             raise ValueError("Transcription requires audio, up to 25 MiB")
         canonical, wrapper, _ = await asyncio.to_thread(
             self._resolve, request.ref, "Transcribe"
         )
         with _model_span("transcribe", canonical, wrapper, 1):
             text = await wrapper.model.atranscribe(
-                request.audio,
+                audio,
                 filename=request.filename or "recording.webm",
                 media_type=request.media_type or "application/octet-stream",
             )

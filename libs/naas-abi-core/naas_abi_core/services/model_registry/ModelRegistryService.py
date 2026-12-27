@@ -21,7 +21,7 @@ asks ``authorize_use`` for ``Chat``, ``ChatStream``, ``Embed``, ``Transcribe`` o
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, NamedTuple, TypeVar
+from typing import Any, TypeVar
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -64,27 +64,22 @@ from naas_abi_core.services.ServiceBase import ServiceBase
 AUTHORIZED_METADATA_KEY = "abi_model_registry_authorized"
 
 AnyModel = TypeVar("AnyModel", bound=Model)
-AnyFactory = TypeVar("AnyFactory", bound=Callable[[str], Any])
 
 
-class _Kind(NamedTuple):
-    """One kind of model: its class, and its name in messages and settings."""
-
-    model_class: type[Model]
-    label: str
-    article: str
-
-    @property
-    def config_key(self) -> str:
-        return f"default_{self.label}_model"
-
-
-_KINDS: dict[ModelType, _Kind] = {
-    ModelType.CHAT: _Kind(ChatModel, "chat", "a"),
-    ModelType.EMBEDDING: _Kind(EmbeddingModel, "embedding", "an"),
-    ModelType.TRANSCRIPTION: _Kind(TranscriptionModel, "transcription", "a"),
-    ModelType.SPEECH: _Kind(SpeechModel, "speech", "a"),
+_MODEL_CLASSES: dict[ModelType, type[Model]] = {
+    ModelType.CHAT: ChatModel,
+    ModelType.EMBEDDING: EmbeddingModel,
+    ModelType.TRANSCRIPTION: TranscriptionModel,
+    ModelType.SPEECH: SpeechModel,
 }
+
+
+def _config_key(kind: ModelType) -> str:
+    return f"default_{kind.value}_model"
+
+
+def _with_article(name: str) -> str:
+    return f"{'an' if name[0].lower() in 'aeiou' else 'a'} {name}"
 
 
 def _not_found(canonical_id: str):
@@ -147,10 +142,10 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         # registered wins on lookup. Callers that need a specific variant can
         # import the model file directly and bypass the registry.
         self._models: dict[str, dict[str, list[Model]]] = {}
-        self._chat_providers: dict[str, ChatProviderFactory] = {}
-        self._embedding_providers: dict[str, EmbeddingProviderFactory] = {}
-        self._transcription_providers: dict[str, TranscriptionProviderFactory] = {}
-        self._speech_providers: dict[str, SpeechProviderFactory] = {}
+        # Per kind, each provider's constructor of models off the catalog.
+        self._factories: dict[ModelType, dict[str, Callable[[str], Any]]] = {
+            kind: {} for kind in ModelType
+        }
         self._guard = ServiceGuard.of(CATALOG, self)
         # A host's choice of the chat model a container uses (``substitute_chat_model``).
         self._substitute: ModelSubstitute | None = None
@@ -230,36 +225,38 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         provider: ModelProviderLike,
         factory: ChatProviderFactory,
     ) -> None:
-        name = _norm(provider)
-        assert name is not None
-        self._chat_providers[name] = factory
+        self._register_factory(ModelType.CHAT, provider, factory)
 
     def register_embedding_provider(
         self,
         provider: ModelProviderLike,
         factory: EmbeddingProviderFactory,
     ) -> None:
-        name = _norm(provider)
-        assert name is not None
-        self._embedding_providers[name] = factory
+        self._register_factory(ModelType.EMBEDDING, provider, factory)
 
     def register_transcription_provider(
         self,
         provider: ModelProviderLike,
         factory: TranscriptionProviderFactory,
     ) -> None:
-        name = _norm(provider)
-        assert name is not None
-        self._transcription_providers[name] = factory
+        self._register_factory(ModelType.TRANSCRIPTION, provider, factory)
 
     def register_speech_provider(
         self,
         provider: ModelProviderLike,
         factory: SpeechProviderFactory,
     ) -> None:
+        self._register_factory(ModelType.SPEECH, provider, factory)
+
+    def _register_factory(
+        self,
+        kind: ModelType,
+        provider: ModelProviderLike,
+        factory: Callable[[str], Any],
+    ) -> None:
         name = _norm(provider)
         assert name is not None
-        self._speech_providers[name] = factory
+        self._factories[kind][name] = factory
 
     def register_model_substitute(self, substitute: ModelSubstitute) -> None:
         self._substitute = substitute
@@ -309,10 +306,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
     def _get(self, cid: str, prov: str | None) -> Model:
         if (
             prov is not None
-            and prov not in self._chat_providers
-            and prov not in self._embedding_providers
-            and prov not in self._transcription_providers
-            and prov not in self._speech_providers
+            and not any(prov in factories for factories in self._factories.values())
             and prov
             not in {
                 model.provider
@@ -331,7 +325,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
         # Off-catalog: route through default provider's chat factory.
         # (``get`` without a model type defaults to chat.)
-        return self._gated(cid, self._build_off_catalog_chat(cid, prov))
+        return self._get_chat_model(cid, prov)
 
     def get_chat_model(
         self,
@@ -345,7 +339,10 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     def _get_chat_model(self, cid: str, prov: str | None) -> ChatModel:
         hit = self._registered_as(ChatModel, cid, prov)
-        return self._gated(cid, hit or self._build_off_catalog_chat(cid, prov))
+        if hit is None:
+            provider, model = self._build(ModelType.CHAT, cid, prov)
+            hit = ChatModel(model_id=cid, provider=provider, model=model)
+        return self._gated(cid, hit)
 
     def _registered_as(
         self, model_class: type[AnyModel], cid: str, prov: str | None
@@ -355,10 +352,9 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         hit = self._lookup_registered(cid, prov)
         if hit is None or isinstance(hit, model_class):
             return hit
-        name = model_class.__name__
         raise ModelNotFoundError(
             f"Registered model for canonical_id={cid!r} provider={hit.provider!r} "
-            f"is not {'an' if name[0] in 'AEIOU' else 'a'} {name} "
+            f"is not {_with_article(model_class.__name__)} "
             f"(got {type(hit).__name__})"
         )
 
@@ -374,7 +370,10 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     def _get_embedding_model(self, cid: str, prov: str | None) -> EmbeddingModel:
         hit = self._registered_as(EmbeddingModel, cid, prov)
-        return hit or self._build_off_catalog_embedding(cid, prov)
+        if hit is None:
+            provider, model = self._build(ModelType.EMBEDDING, cid, prov)
+            hit = EmbeddingModel(model_id=cid, provider=provider, model=model)
+        return hit
 
     def get_transcription_model(
         self,
@@ -389,9 +388,8 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
     def _get_transcription_model(
         self, cid: str, prov: str | None
     ) -> TranscriptionModel:
-        return self._registered_as(TranscriptionModel, cid, prov) or self._factory(
-            self._transcription_providers, "transcription", cid, prov
-        )(cid)
+        hit = self._registered_as(TranscriptionModel, cid, prov)
+        return hit or self._build(ModelType.TRANSCRIPTION, cid, prov)[1]
 
     def get_speech_model(
         self,
@@ -404,9 +402,8 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         return self._get_speech_model(cid, _norm(provider))
 
     def _get_speech_model(self, cid: str, prov: str | None) -> SpeechModel:
-        return self._registered_as(SpeechModel, cid, prov) or self._factory(
-            self._speech_providers, "speech", cid, prov
-        )(cid)
+        hit = self._registered_as(SpeechModel, cid, prov)
+        return hit or self._build(ModelType.SPEECH, cid, prov)[1]
 
     def resolve_ref(
         self,
@@ -447,7 +444,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
                     and candidate.model_id == model_id
                 ):
                     if kind and not isinstance(
-                        candidate, _KINDS[ModelType(kind)].model_class
+                        candidate, _MODEL_CLASSES[ModelType(kind)]
                     ):
                         raise ModelNotFoundError()
                     return self._gate_chat(canonical_id, candidate), config
@@ -463,54 +460,23 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     # ------------------------------------------------------------------ off-catalog
 
-    @staticmethod
-    def _require_off_catalog_provider(
-        canonical_id: str, requested_provider: str | None
-    ) -> str:
-        if requested_provider is None:
+    def _build(
+        self, kind: ModelType, canonical_id: str, provider: str | None
+    ) -> tuple[str, Any]:
+        """The provider, and what its factory makes for a model off the catalog."""
+        if provider is None:
             raise ModelNotFoundError(
                 f"Model {canonical_id!r} is not registered. To use it anyway, "
                 f"pass provider= explicitly so the registry knows which provider "
                 f"factory to route through."
             )
-        return requested_provider
-
-    def _factory(
-        self,
-        factories: dict[str, AnyFactory],
-        label: str,
-        canonical_id: str,
-        requested_provider: str | None,
-    ) -> AnyFactory:
-        """The requested provider's constructor of this kind of model."""
-        provider = self._require_off_catalog_provider(canonical_id, requested_provider)
-        factory = factories.get(provider)
+        factory = self._factories[kind].get(provider)
         if factory is None:
             raise ModelNotFoundError(
-                f"Cannot construct off-catalog {label} model {canonical_id!r}: "
-                f"provider {provider!r} has no registered {label} factory"
+                f"Cannot construct off-catalog {kind.value} model {canonical_id!r}: "
+                f"provider {provider!r} has no registered {kind.value} factory"
             )
-        return factory
-
-    def _build_off_catalog_chat(
-        self, canonical_id: str, requested_provider: str | None
-    ) -> ChatModel:
-        base = self._factory(
-            self._chat_providers, "chat", canonical_id, requested_provider
-        )(canonical_id)
-        return ChatModel(
-            model_id=canonical_id, provider=str(requested_provider), model=base
-        )
-
-    def _build_off_catalog_embedding(
-        self, canonical_id: str, requested_provider: str | None
-    ) -> EmbeddingModel:
-        embeddings = self._factory(
-            self._embedding_providers, "embedding", canonical_id, requested_provider
-        )(canonical_id)
-        return EmbeddingModel(
-            model_id=canonical_id, provider=str(requested_provider), model=embeddings
-        )
+        return provider, factory(canonical_id)
 
     # ------------------------------------------------------------------ defaults
 
@@ -533,10 +499,9 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
     def _default_id(self, model_type: ModelType) -> str:
         configured = self._defaults[model_type]
         if configured is None:
-            kind = _KINDS[model_type]
             raise DefaultModelNotResolvedError(
-                f"No default {kind.label} model configured "
-                f"(set services.model_registry.{kind.config_key})"
+                f"No default {model_type.value} model configured "
+                f"(set services.model_registry.{_config_key(model_type)})"
             )
         return configured
 
@@ -569,16 +534,16 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
     def _build_unresolved_default_message(
         self, configured_id: str, model_type: ModelType
     ) -> str:
-        kind = _KINDS[model_type]
-        type_label, article, config_key = kind.label, kind.article, kind.config_key
+        type_label, config_key = model_type.value, _config_key(model_type)
+        a_model = f"{_with_article(type_label)} model"
         registered = sorted(self._registered_ids_for_type(model_type))
         registered_line = (
             ", ".join(repr(i) for i in registered) if registered else "(none)"
         )
         return (
-            f"{config_key}={configured_id!r} is not registered as {article} {type_label} model.\n"
+            f"{config_key}={configured_id!r} is not registered as {a_model}.\n"
             f"  → set in your engine config under services.model_registry.{config_key}, "
-            f"but no loaded module registered {article} {type_label} model with this id.\n"
+            f"but no loaded module registered {a_model} with this id.\n"
             f"  → likely cause: the module that ships {configured_id!r} is not enabled "
             f"in your `modules:` config (or is declared as a `#soft` dependency that "
             f"hasn't been explicitly enabled). Add or enable that module, or change "

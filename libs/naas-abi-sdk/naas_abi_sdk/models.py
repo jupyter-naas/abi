@@ -262,6 +262,8 @@ class TranscriptionModelProxy:
 
 @dataclass(frozen=True)
 class SpokenAudio:
+    """Core's own (``models/Audio.py``) is the same: neither package needs the other."""
+
     content: bytes
     media_type: str
 

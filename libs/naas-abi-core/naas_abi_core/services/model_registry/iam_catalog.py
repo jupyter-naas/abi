@@ -11,19 +11,21 @@ from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, Resour
 SERVICE = "model_registry"
 SUBJECT_PREFIX = "abi.svc.model_registry.v1"
 
+
+def _sessions(name: str) -> tuple[str, ...]:
+    return tuple(
+        f"{SUBJECT_PREFIX}.{name}.{operation}"
+        for operation in ("open", "*.write", "*.start", "*.read", "*.close")
+    )
+
+
 # A large chat, stream or embedding call goes through a transfer session; the
 # operation it opens is checked by the registry like the direct call.
-TRANSFER = tuple(
-    f"{SUBJECT_PREFIX}.transfer.{operation}"
-    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
-)
+TRANSFER = _sessions("transfer")
 
 # A recording and the audio of a reading have their own transfer sessions, so that
 # neither a chat's right opens them nor their load takes a chat's place.
-AUDIO_TRANSFER = tuple(
-    f"{SUBJECT_PREFIX}.audio.{operation}"
-    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
-)
+AUDIO_TRANSFER = _sessions("audio")
 
 
 def _action(

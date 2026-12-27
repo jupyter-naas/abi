@@ -429,6 +429,14 @@ def test_an_audio_model_off_the_catalog_needs_its_provider() -> None:
         reg.get_speech_model("new", provider="openrouter")
 
 
+def test_get_builds_a_chat_model_off_the_catalog() -> None:
+    reg = ModelRegistryService()
+    reg.register_chat_provider("openai", lambda mid: _fake_chat())
+    got = reg.get("new", provider="openai")
+    assert isinstance(got, ChatModel)
+    assert (got.model_id, got.provider) == ("new", "openai")
+
+
 def test_a_reference_names_an_audio_kind() -> None:
     reg = ModelRegistryService()
     speaks = _speech_model("openai", "tts-1")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import cache
+
 from naas_abi.apps.nexus.apps.api.app.services.voice.adapters.secondary.registry_models import (
     RegistryVoiceModels,
 )
@@ -21,6 +23,6 @@ def _registry():
 
 
 def voice_service() -> VoiceService:
-    return VoiceService(
-        [RegistryVoiceModels(_registry, platform_secret), SecretVoiceModels(platform_secret)]
-    )
+    """One per request: a secret is read once for it."""
+    secret = cache(platform_secret)
+    return VoiceService([RegistryVoiceModels(_registry, secret), SecretVoiceModels(secret)])

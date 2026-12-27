@@ -25,23 +25,29 @@ from naas_abi_sdk.model_registry import ModelRegistryClient
 from naas_abi_sdk.services.model_registry import ModelRegistryService as RemoteRegistry
 from naas_abi_sdk.transport import RPCError, Transport
 
-# A provider's failure as the serving engine names it (``model_registry_nats``).
-_PROVIDER_ERRORS = {
-    "PROVIDER_ERROR": ModelProviderError,
-    "PROVIDER_TIMEOUT": ModelProviderTimeoutError,
-}
+
+def _domain_error(exc: RPCError) -> Exception:
+    """The serving engine's error (``model_registry_nats``) as the registry's own."""
+    match exc.code:
+        case "MODEL_NOT_FOUND":
+            return ModelNotFoundError(str(exc))
+        case "PERMISSION_DENIED":
+            return PermissionDeniedError(message=str(exc))
+        case "PROVIDER_ERROR":
+            return ModelProviderError(exc.message)
+        case "PROVIDER_TIMEOUT":
+            return ModelProviderTimeoutError(exc.message)
+    return exc
 
 
-async def _provider_errors(coroutine):
+async def _with_domain_errors(coroutine):
     try:
         return await coroutine
     except RPCError as exc:
-        error = _PROVIDER_ERRORS.get(exc.code)
-        if error is not None:
-            raise error(exc.message) from exc
-        if exc.code == "PERMISSION_DENIED":
-            raise PermissionDeniedError(message=str(exc)) from exc
-        raise
+        error = _domain_error(exc)
+        if error is exc:
+            raise
+        raise error from exc
 
 
 class _RemoteTranscriber(Transcriber):
@@ -51,7 +57,7 @@ class _RemoteTranscriber(Transcriber):
     async def atranscribe(
         self, audio, *, filename="recording.webm", media_type="application/octet-stream"
     ):
-        return await _provider_errors(
+        return await _with_domain_errors(
             self.proxy.atranscribe(audio, filename=filename, media_type=media_type)
         )
 
@@ -61,7 +67,7 @@ class _RemoteSpeechSynthesizer(SpeechSynthesizer):
         self.proxy = proxy
 
     async def aspeak(self, text, *, voice=None, narration=False):
-        spoken = await _provider_errors(
+        spoken = await _with_domain_errors(
             self.proxy.aspeak(text, voice=voice, narration=narration)
         )
         return SpokenAudio(spoken.content, spoken.media_type)
@@ -92,14 +98,7 @@ class ModelRegistryNATSClient(ModelRegistryService):
         self.remote = RemoteRegistry(ModelRegistryClient(self.transport))
 
     def _call(self, coroutine):
-        try:
-            return nats_runtime.run_coro(coroutine, timeout=125)
-        except RPCError as exc:
-            if exc.code == "MODEL_NOT_FOUND":
-                raise ModelNotFoundError(str(exc)) from exc
-            if exc.code == "PERMISSION_DENIED":
-                raise PermissionDeniedError(message=str(exc)) from exc
-            raise
+        return nats_runtime.run_coro(_with_domain_errors(coroutine), timeout=125)
 
     @staticmethod
     def _wrap(value):

@@ -68,7 +68,7 @@ class SecretVoiceModels(VoiceModels):
             )
         return openai.speech_model(self._secret("OPENAI_TTS_MODEL") or "tts-1", key)
 
-    def _narrator(self, *, long: bool) -> SpeechModel | None:
+    def narrator(self, default: SpeechModel, *, long: bool) -> SpeechModel | None:
         found = self._key("OPENAI_SPEECH_API_KEY")
         if found is None or found[0] != ModelProvider.OPENROUTER:
             return None
@@ -78,11 +78,11 @@ class SecretVoiceModels(VoiceModels):
             model_id if "/" in model_id else f"microsoft/{model_id}", found[1]
         )
 
-    def narrator(self, default: SpeechModel, *, long: bool) -> SpeechModel | None:
-        return self._narrator(long=long)
-
     def named(self, model_id: str) -> SpeechModel | None:
-        known = (self.speech(), self._narrator(long=True), self._narrator(long=False))
+        default = self.speech()
+        if default is None:
+            return None
+        known = (default, *(self.narrator(default, long=long) for long in (True, False)))
         return next((m for m in known if m is not None and m.model_id == model_id), None)
 
     def settings(self, default: SpeechModel) -> SpeechSettings:
