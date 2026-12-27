@@ -62,3 +62,30 @@ def test_a_failed_postgres_checkpointer_does_not_log_the_password(
     text = "\n".join(logged)
     assert "s3cret-pw" not in text
     assert "Falling back to in-memory checkpointer" in text
+
+
+def test_a_provider_refusal_outside_the_model_node_does_not_log_its_text(logged):
+    """A model called while routing fails the whole turn, not the model node."""
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    agent = agent_module.Agent(
+        name="Refused",
+        description="d",
+        chat_model=FakeListChatModel(responses=["unused"]),
+        tools=[],
+        agents=[],
+        configuration=agent_module.AgentConfiguration(),
+    )
+
+    def refuse(_prompt):
+        error = RuntimeError("sk-private")
+        error.status_code = 401  # type: ignore[attr-defined]
+        raise error
+
+    agent.invoke = refuse  # type: ignore[method-assign]
+    events = list(agent.stream_invoke("hello"))
+
+    assert any("refused access" in str(event["data"]) for event in events)
+    text = "".join(logged)
+    assert "MODEL_ACCESS_REFUSED" in text
+    assert "sk-private" not in text
