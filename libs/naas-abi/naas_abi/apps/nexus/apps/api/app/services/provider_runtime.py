@@ -1167,6 +1167,7 @@ def _refresh_inprocess_agent_cache_if_needed(modules: dict[str, object]) -> None
 def _resolve_inprocess_abi_agent(agent_name: str):
     """Resolve an ABI agent instance from in-process loaded modules with caching."""
     from naas_abi import ABIModule
+    from naas_abi_core.engine.call_context import inside
 
     raw_target = (agent_name or "").strip()
     if not raw_target:
@@ -1200,7 +1201,10 @@ def _resolve_inprocess_abi_agent(agent_name: str):
             return existing
 
         try:
-            instance = factory()
+            # Built once and shared by every workspace: with its own models, not those
+            # of the workspace that asked first.
+            with inside(None):
+                instance = factory()
         except Exception:
             from naas_abi_core import logger
 

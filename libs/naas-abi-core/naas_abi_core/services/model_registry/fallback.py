@@ -33,8 +33,10 @@ from naas_abi_core.models.Model import Model, ModelType, SpeechModel
 from naas_abi_core.services.model_registry.model_errors import (
     MODEL_CREDITS_EXHAUSTED,
     MODEL_ERROR,
+    causes,
     describe_model_error,
     model_error_code,
+    provider_is_down,
     provider_status,
 )
 
@@ -52,11 +54,13 @@ _UNREACHABLE = {
     "TransportError",
     "APIConnectionError",
     "HTTPClientError",
+    "NoCredentialsError",
 }
 # What the engine or a module says of a model it serves.
 _UNREACHABLE_CODES = {MODEL_ERROR, "DEADLINE_EXCEEDED", "UNAVAILABLE"}
 
 T = TypeVar("T")
+MessageT = TypeVar("MessageT", bound=BaseMessage)
 
 
 def another_may_answer(exc: BaseException) -> bool:
@@ -66,6 +70,8 @@ def another_may_answer(exc: BaseException) -> bool:
         return False
     if model_error_code(exc) != MODEL_ERROR:
         return True
+    if provider_is_down(exc):
+        return True
     status = provider_status(exc)
     if status is not None:
         return status in (404, 408) or status >= 500
@@ -73,14 +79,11 @@ def another_may_answer(exc: BaseException) -> bool:
         return True
     if getattr(exc, "code", None) in _UNREACHABLE_CODES:
         return True
-    current: BaseException | None = exc
-    for _ in range(5):
-        if current is None:
-            return False
-        if any(parent.__name__ in _UNREACHABLE for parent in type(current).__mro__):
-            return True
-        current = current.__cause__
-    return False
+    return any(
+        parent.__name__ in _UNREACHABLE
+        for cause in causes(exc)
+        for parent in type(cause).__mro__
+    )
 
 
 @dataclass(frozen=True)
@@ -216,18 +219,36 @@ class Route:
 _TOOLS = "_abi_fallback_tools"
 
 
+class _Tools:
+    """Tools given once, written by each provider its own way when it is called."""
+
+    def __init__(self, tools: Any, kwargs: dict[str, Any]) -> None:
+        self._tools, self._kwargs = list(tools), kwargs
+        self._bound: dict[int, tuple[Any, dict[str, Any]]] = {}
+
+    def of(self, candidate: Candidate) -> tuple[Any, dict[str, Any]]:
+        """The candidate's model and the options its ``bind_tools`` gives a call."""
+        key = id(candidate.model)
+        if key not in self._bound:
+            model = candidate.live.bind_tools(self._tools, **self._kwargs)
+            options: dict[str, Any] = {}
+            while isinstance(model, RunnableBinding):
+                options = {**model.kwargs, **options}
+                model = model.bound
+            # For LangChain's tracing: ``BaseChatModel.invoke`` takes it out too.
+            options.pop("ls_structured_output_format", None)
+            self._bound[key] = (model, options)
+        return self._bound[key]
+
+
 def _ready(candidate: Candidate, kwargs: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
-    """The candidate's LangChain model, and the call's options in its own terms: each
-    provider writes tools its way."""
+    """The candidate's LangChain model, and the call's options in its own terms."""
     options = dict(kwargs)
-    tools = options.pop(_TOOLS, None)
-    model = candidate.live
-    if tools is not None:
-        model = model.bind_tools(tools[0], **tools[1])
-        while isinstance(model, RunnableBinding):
-            options = {**model.kwargs, **options}
-            model = model.bound
-    return model, options
+    tools: _Tools | None = options.pop(_TOOLS, None)
+    if tools is None:
+        return candidate.live, options
+    model, own = tools.of(candidate)
+    return model, {**own, **options}
 
 
 def _says_something(chunk: ChatGenerationChunk) -> bool:
@@ -260,6 +281,8 @@ class FallbackChatModel(BaseChatModel):
             "callbacks": own.callbacks,
             "tags": own.tags,
             "metadata": own.metadata,
+            # Each candidate keeps its own answers: a backup's are not the asked model's.
+            "cache": False,
         }
         super().__init__(**fields)
         self._route = route
@@ -281,21 +304,35 @@ class FallbackChatModel(BaseChatModel):
         if tool_choice is not None:
             kwargs["tool_choice"] = tool_choice
         # A model that takes no tools says so here, as it does without backups.
-        self._route.first.live.bind_tools(tools, **kwargs)
-        return self.bind(**{_TOOLS: (list(tools), kwargs)})
+        given = _Tools(tools, kwargs)
+        given.of(self._route.first)
+        return self.bind(**{_TOOLS: given})
 
-    def _signed(self, message: BaseMessage, candidate: Candidate) -> None:
+    def _signed(self, message: MessageT, candidate: Candidate) -> MessageT:
+        """``message``, saying who answered when it is not the model asked. A copy: the
+        candidate may keep its own in a cache."""
         first = self._route.first
         if candidate is first:
-            return
-        message.response_metadata = {
-            **(message.response_metadata or {}),
-            ANSWERED_BY: {
-                "asked": first.canonical_id,
-                "model": candidate.canonical_id,
-                "provider": str(candidate.model.provider),
-            },
+            return message
+        answered = {
+            "asked": first.canonical_id,
+            "model": candidate.canonical_id,
+            "provider": str(candidate.model.provider),
         }
+        metadata = {**(message.response_metadata or {}), ANSWERED_BY: answered}
+        return message.model_copy(update={"response_metadata": metadata})
+
+    def _signed_result(self, result: ChatResult, candidate: Candidate) -> ChatResult:
+        first, *others = result.generations
+        message = self._signed(first.message, candidate)
+        signed = first.model_copy(update={"message": message})
+        return result.model_copy(update={"generations": [signed, *others]})
+
+    def _signed_chunk(
+        self, chunk: ChatGenerationChunk, candidate: Candidate
+    ) -> ChatGenerationChunk:
+        message = self._signed(chunk.message, candidate)
+        return chunk.model_copy(update={"message": message})
 
     def _generate(
         self,
@@ -309,8 +346,7 @@ class FallbackChatModel(BaseChatModel):
             result = model._generate_with_cache(
                 messages, stop=stop, run_manager=run_manager, **options
             )
-            self._signed(result.generations[0].message, candidate)
-            return result
+            return self._signed_result(result, candidate)
 
         return self._route.run(call)
 
@@ -326,8 +362,7 @@ class FallbackChatModel(BaseChatModel):
             result = await model._agenerate_with_cache(
                 messages, stop=stop, run_manager=run_manager, **options
             )
-            self._signed(result.generations[0].message, candidate)
-            return result
+            return self._signed_result(result, candidate)
 
         return await self._route.arun(call)
 
@@ -360,8 +395,8 @@ class FallbackChatModel(BaseChatModel):
                         if not _says_something(chunk):
                             continue
                         started = True
-                        self._signed(held[0].message, candidate)
-                        yield from held
+                        yield self._signed_chunk(held[0], candidate)
+                        yield from held[1:]
                         continue
                     yield chunk
             except Exception as exc:
@@ -398,17 +433,15 @@ class FallbackChatModel(BaseChatModel):
                         held.append(chunk)
                         if _says_something(chunk):
                             started = True
-                            self._signed(held[0].message, candidate)
-                            for first_chunk in held:
-                                yield first_chunk
+                            yield self._signed_chunk(held[0], candidate)
+                            for later in held[1:]:
+                                yield later
                 else:
                     result = await model._agenerate_with_cache(
                         messages, stop=stop, **options
                     )
-                    chunk = _whole(result)
-                    self._signed(chunk.message, candidate)
                     started = True
-                    yield chunk
+                    yield self._signed_chunk(_whole(result), candidate)
             except Exception as exc:
                 if started:
                     raise

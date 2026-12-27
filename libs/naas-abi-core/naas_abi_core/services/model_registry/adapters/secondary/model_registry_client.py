@@ -161,6 +161,11 @@ class ModelRegistryNATSClient(ModelRegistryService):
     def register_speech_provider(self, provider, factory):
         self.owner.register_speech_provider(provider, factory)
 
+    def register_model_substitute(self, substitute):
+        """Asked where the models are served: a remote module's turn and a backup."""
+        super().register_model_substitute(substitute)
+        self.owner.register_model_substitute(substitute)
+
     def get(self, canonical_id, provider=None):
         return self._wrap(self._call(self.remote.get(canonical_id, provider)))
 

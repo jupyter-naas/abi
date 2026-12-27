@@ -27,7 +27,9 @@ provider could have answered.
    connection errors move on. A 400, 413 or 422 is raised at once. A stream may switch until its first words. When
    nothing answers, the asked model's error is the one shown.
 5. **Rights are those of the model asked.** Who may use it may get a backup's answer. A model the container excludes
-   (`substitute_chat_model`: a workspace's offer) is never a backup there.
+   (`substitute_chat_model`: a workspace's offer) is never a backup there, nor when the host cannot say. The host
+   registers its rule on its NATS client, which hands it to the registry that serves; every Nexus turn (chat, complete,
+   OpenAI gateway) names its workspace's container.
 6. **Embeddings fall back to the same model only.** Vectors of two models cannot be compared: a list with two embedding
    models is refused at start.
 7. **Another model says so.** The message's `response_metadata["abi_answered_by"]` names the model asked, the one that
@@ -40,6 +42,9 @@ provider could have answered.
   deployments, the rule that a turn never uses another model.
 - The switch waits for the provider's client to give up: OpenRouter's have a 120 s timeout and 3 retries, so a provider
   that accepts calls and never answers is left after minutes. Refusals are immediate.
+- A Slides, Sheets or Documents turn has 90 s for the whole call: a provider that hangs uses them up before a backup.
+- An HTTP API run apart from the serving engine (`role: api`) cannot hand it the offers: there, a backup is not kept to
+  the workspace's offer. List only models every workspace may use.
 - A tool that only one provider runs (its native web search) may be refused by a backup, which is then skipped.
 - The set-aside state is per process and in memory.
 - A model that runs in ABI's own stack can be the last entry of a list: studied in #2355.

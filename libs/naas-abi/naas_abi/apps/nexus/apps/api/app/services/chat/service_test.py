@@ -1650,11 +1650,16 @@ async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch)
     runs on the workspace's default."""
     from naas_abi.apps.nexus.apps.api.app.services.iam import workspace_models
     from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import WorkspaceModels
+    from naas_abi_core.engine.call_context import current_call_context
 
     async def only_qwen(workspace_id):
         return WorkspaceModels(frozenset({"qwen-3.8"}), "qwen-3.8")
 
+    async def container_of(workspace_id):
+        return f"container-of-{workspace_id}"
+
     monkeypatch.setattr(workspace_models, "models_in_workspace", only_qwen)
+    monkeypatch.setattr(workspace_models, "turn_container", container_of)
     now = datetime.now()
     captured: dict = {}
 
@@ -1662,6 +1667,7 @@ async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch)
         messages, config, system_prompt, thread_id=None, injection_preamble=None, workspace_id=None
     ):
         captured["llm_model"] = config.llm_model
+        captured["container"] = current_call_context().container
         return "answer"
 
     monkeypatch.setattr(
@@ -1719,3 +1725,4 @@ async def test_complete_chat_request_keeps_to_the_workspaces_models(monkeypatch)
     )
     done = await turn(inprocess, None)
     assert done.assistant_content == "answer" and captured["llm_model"] == "qwen-3.8"
+    assert captured["container"] == "container-of-ws-1"

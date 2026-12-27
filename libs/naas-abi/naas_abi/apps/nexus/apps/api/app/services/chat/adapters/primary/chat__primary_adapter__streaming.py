@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__prima
     ChatRequest,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import ProviderNotConfiguredError
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import turn_container
 from naas_abi.apps.nexus.apps.api.app.services.ollama import DEFAULT_CHAT_MODEL_TAG
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     ProviderConfig,
@@ -218,18 +219,6 @@ def _merge_source_urls(*groups: list[str]) -> list[str]:
                 seen.add(url)
                 merged.append(url)
     return merged
-
-
-async def turn_container(workspace_id: str) -> str | None:
-    """The container of a turn's workspace; None when IAM cannot say (it is not
-    there): the turn then fails closed in IAM, never mid-stream here."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
-    from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
-
-    try:
-        return await AUTHZ.container_of(workspace_id)
-    except IAMUnavailableError:
-        return None
 
 
 async def stream_chat_response(

@@ -24,9 +24,9 @@ def _choice(value: ChoiceConfiguration) -> str | ModelChoice:
 
 
 def _default(value: DefaultConfiguration) -> DefaultLike:
-    if value is None or isinstance(value, (str, ModelChoiceConfiguration)):
-        return None if value is None else _choice(value)
-    return [_choice(item) for item in value]
+    if isinstance(value, list):
+        return [_choice(item) for item in value]
+    return None if value is None else _choice(value)
 
 
 class ModelRegistryServiceConfiguration(BaseModel):

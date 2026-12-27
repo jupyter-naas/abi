@@ -34,6 +34,8 @@ def _choices(value: DefaultLike) -> tuple[ModelChoice, ...]:
     if value is None:
         return ()
     items = [value] if isinstance(value, (str, ModelChoice)) else value
+    if not items:
+        raise ValueError("A list of default models names one model at least.")
     return tuple(
         dict.fromkeys(
             ModelChoice(item.model, item.provider and str(item.provider))

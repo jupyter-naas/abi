@@ -85,8 +85,14 @@ def _answers(
     kind = getattr(model, "model_type", None)
     if not isinstance(kind, ModelType):
         return []
+    # The same embedding model set to another vector size never answers for it.
+    size = getattr(model, "dimensions", None)
     serving = {
-        cid: [str(m.provider) for m in models if m.model_type is kind]
+        cid: [
+            str(m.provider)
+            for m in models
+            if m.model_type is kind and getattr(m, "dimensions", None) in (None, size)
+        ]
         for cid, models in catalog.items()
     }
     return [
@@ -148,9 +154,10 @@ class ModelRegistryResources:
             quote(canonical_id, safe=""), canonical_id, "item", ACTIONS, attributes=attributes
         )
 
-    def _models(self, resource_id: str) -> tuple[str, list[Any]]:
+    @staticmethod
+    def _models(catalog: dict[str, list[Any]], resource_id: str) -> tuple[str, list[Any]]:
         canonical_id = unquote(resource_id)
-        models = self._catalog().get(canonical_id)
+        models = catalog.get(canonical_id)
         if not models:
             raise ResourceNotFound(SERVICE, resource_id)
         return canonical_id, models
@@ -175,23 +182,19 @@ class ModelRegistryResources:
         return paginate("", entries, cursor, limit)
 
     def _stat(self, resource_id: str) -> ResourceEntry:
-        canonical_id, models = self._models(resource_id)
+        canonical_id, models = self._models(self._catalog(), resource_id)
         return self._entry(canonical_id, models, self._registry.routing())
 
     def _sheet(self, resource_id: str) -> tuple[ResourceEntry, dict[str, Any]]:
-        canonical_id = unquote(resource_id)
         catalog = self._catalog()
-        models = catalog.get(canonical_id)
-        if not models:
-            raise ResourceNotFound(SERVICE, resource_id)
+        canonical_id, models = self._models(catalog, resource_id)
         routing = self._registry.routing()
-        defaults, backups = _roles(canonical_id, routing)
+        defaults, _ = _roles(canonical_id, routing)
         order = routing.by_preference(canonical_id, [str(m.provider) for m in models])
         models = sorted(models, key=lambda m: order.index(str(m.provider)))
         body = {
             "canonical_id": canonical_id,
             "default_for": defaults,
-            "backup_for": backups,
             # Who is asked for this model, first to last.
             "answers": _answers(canonical_id, models[0], catalog, routing),
             "models": [

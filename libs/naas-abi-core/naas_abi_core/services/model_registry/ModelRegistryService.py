@@ -27,6 +27,7 @@ from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
 
+from naas_abi_core import logger
 from naas_abi_core.models.Model import (
     CanonicalModelIdLike,
     ChatModel,
@@ -373,6 +374,9 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         try:
             found = self.substitute_chat_model(asked, current_call_context().container)
         except PermissionDeniedError:
+            return False
+        except Exception as exc:  # noqa: BLE001 - unknown: not used, the call goes on
+            logger.warning(f"Backup {candidate} skipped: {type(exc).__name__}")
             return False
         return found == asked
 

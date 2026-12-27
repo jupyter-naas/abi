@@ -461,3 +461,99 @@ def test_the_answer_order_is_the_one_calls_follow():
     assert [
         ModelChoice(c.canonical_id, c.model.provider) for c in route.order()
     ] == CHAIN
+
+
+def test_structured_output_goes_through_the_provider_s_own_way():
+    """``with_structured_output`` gives ``bind_tools`` an option for tracing only."""
+    from langchain_core.tools import tool as as_tool
+
+    class Strict(Scripted):
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(**kwargs)
+
+    @as_tool
+    def answer(text: str) -> str:
+        """Answer."""
+        return text
+
+    registry = ModelRegistryService(default_chat_model=[SOL, SONNET])
+    strict = Strict(says="ok", calls=[])
+    registry.register(SOL, ChatModel(SOL, "openai", strict))
+    model = registry.get_default_chat_model().model
+    bound = model.bind_tools([answer], ls_structured_output_format={"schema": {}})
+    assert bound.invoke("hi").content == "ok"
+    assert strict.calls == [{}]
+
+
+def test_tools_are_bound_once_per_model():
+    class Counting(Scripted):
+        bound: list = []
+
+        def bind_tools(self, tools, **kwargs):
+            self.bound.append(1)
+            return super().bind_tools(tools, **kwargs)
+
+    registry = ModelRegistryService(default_chat_model=[SOL, SONNET])
+    counting = Counting(says="ok", calls=[], bound=[])
+    registry.register(SOL, ChatModel(SOL, "openai", counting))
+    model = registry.get_default_chat_model().model.bind_tools([])
+    for _ in range(3):
+        model.invoke("hi")
+    assert len(counting.bound) == 1
+
+
+def test_an_answer_kept_in_a_cache_does_not_say_it_was_a_backup():
+    from langchain_core.caches import InMemoryCache
+
+    registry, _ = _registry(Refused(503), Refused(503))
+    sonnet = registry.get_chat_model(SONNET).model._route.first.live
+    sonnet.cache = InMemoryCache()
+    first = registry.get_default_chat_model().model.invoke("hi")
+    assert first.response_metadata[ANSWERED_BY]["model"] == SONNET
+    assert ANSWERED_BY not in sonnet.invoke("hi").response_metadata
+
+
+def test_a_host_that_cannot_say_leaves_the_backup_out():
+    registry, _ = _registry(Refused(503), Refused(503))
+
+    def unreadable(container, cid):
+        raise TimeoutError
+
+    registry.register_model_substitute(unreadable)
+    with pytest.raises(Refused):
+        registry.get_default_chat_model().model.invoke("hi")
+
+
+def test_an_empty_list_of_defaults_is_refused():
+    with pytest.raises(ValueError, match="at least"):
+        ModelRegistryService(default_chat_model=[])
+
+
+def _named(status: int | None = None, **attributes: Any) -> Exception:
+    exc = Exception(attributes.pop("text", "sk-secret"))
+    exc.__dict__.update(attributes)
+    if status is not None:
+        exc.__dict__["status_code"] = status
+    return exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        # Anthropic: no credits, overloaded in the middle of a 200.
+        _named(400, text="Your credit balance is too low to access the API."),
+        _named(200, body={"type": "error", "error": {"type": "overloaded_error"}}),
+        # OpenAI, inside a stream.
+        _named(code="server_error"),
+        _named(code="rate_limit_exceeded"),
+        # Bedrock, inside a stream.
+        _named(
+            response={
+                "Error": {"Code": "throttlingException"},
+                "ResponseMetadata": {"HTTPStatusCode": 400},
+            }
+        ),
+    ],
+)
+def test_a_failure_only_its_name_tells_moves_on(exc):
+    assert another_may_answer(exc)

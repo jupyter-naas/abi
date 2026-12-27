@@ -169,12 +169,14 @@ async def _stream_agent_text(
     allowed: frozenset[str] | None = None,
     processes: frozenset[tuple[str, str, str]] | None = None,
     models: Any = None,
+    container: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Invoke an abi agent in-process and yield text deltas only; ``allowed``
     are the agent classes the caller may use (the agent and its sub-agents),
     ``processes`` the module workflows and pipelines its tools may run, ``models``
     the chat models of the workspace the turn is decided in
-    (``iam/workspace_models``: its agents switched to its default)."""
+    (``iam/workspace_models``: its agents switched to its default), ``container`` that
+    workspace's, which the engine reads."""
     from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
         Message,
         ProviderConfig,
@@ -195,6 +197,10 @@ async def _stream_agent_text(
         from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import set_for_turn
 
         set_for_turn(models)
+    if container is not None:
+        from naas_abi_core.services.agent.context import agent_container
+
+        agent_container.set(container)
 
     pr_messages = [Message(role=_coerce_role(m.role), content=m.content) for m in messages]
     config = ProviderConfig(id="abi", name="abi", type="abi", enabled=True, model=model)
@@ -602,6 +608,7 @@ async def chat_completions(
         processes = await usable_process_scopes(current_user, where)
         from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
             models_in_workspace,
+            turn_container,
         )
 
         # The turn runs on the models of the workspace it is decided in.
@@ -617,6 +624,7 @@ async def chat_completions(
             allowed=allowed,
             processes=processes,
             models=models,
+            container=await turn_container(where),
         )
 
     prompt = next((m.content for m in reversed(body.messages) if m.role == "user"), "")

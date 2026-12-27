@@ -84,7 +84,10 @@ def _with_client(broker, use, registry=None):
         nc = await nats.connect(broker)
         primary = ModelRegistryNATS(registry or _registry(), SECRET)
         client = ModelRegistryNATSClient(
-            ModelRegistryService(), broker, TEST_TOKENS.source("api"), identity="api"
+            registry or ModelRegistryService(),
+            broker,
+            TEST_TOKENS.source("api"),
+            identity="api",
         )
         try:
             await primary.start(nc)
@@ -255,5 +258,31 @@ def test_the_order_of_the_providers_and_who_answered_cross_the_broker(broker):
         whole = sum(chunks[1:], chunks[0])
         assert whole.content == "hello"
         assert whole.response_metadata[ANSWERED_BY] == expected
+
+    _with_client(broker, use, registry)
+
+
+def test_a_backup_the_container_excludes_is_refused_where_models_are_served(broker):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from naas_abi_core.engine.call_context import inside
+    from naas_abi_core.models.Model import ChatModel
+
+    class Down(FakeListChatModel):
+        def _call(self, *args, **kwargs):
+            raise ConnectionError("down")
+
+    registry = ModelRegistryService(default_chat_model=["a", "b"])
+    registry.register("a", ChatModel("a", "openrouter", Down(responses=["a"])))
+    registry.register("b", ChatModel("b", "openai", FakeListChatModel(responses=["b"])))
+
+    def use(client):
+        # The host registers it on its client, as Nexus does.
+        client.register_model_substitute(
+            lambda container, cid: "a" if container else cid
+        )
+        model = client.get_chat_model("a").model
+        assert model.invoke("hi").content == "b"
+        with inside("ws-a"), pytest.raises(RPCError):
+            model.invoke("hi")
 
     _with_client(broker, use, registry)
