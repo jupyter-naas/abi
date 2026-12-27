@@ -24,6 +24,14 @@
 
 <!-- version list -->
 
+## v7.10.2 (2026-12-27)
+
+### Bug Fixes
+
+- **agent**: Read the coordinator's routing from response.tool_calls
+  ([`d4d3d0e`](https://github.com/jupyter-naas/abi/commit/d4d3d0e3e4ebcfbc44a99680741bf963bd68c104))
+
+
 ## v7.10.1 (2026-12-26)
 
 ### Bug Fixes
