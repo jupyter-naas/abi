@@ -2409,7 +2409,8 @@ class {class_info.name}(_{class_info.name}):
 def _find_ruff() -> str | None:
     """Locate the ruff binary, preferring the one `make check` gates with.
 
-    The gate lints with `$RUFF` (default `uvx ruff`). A venv-pinned ruff can be
+    The gate's ruff is `$RUFF`, which the Makefile passes; without it, `uvx ruff`
+    (the latest release) comes first, since a ruff found in a venv can be
     older and miss default rules the gate enforces, so generated files would
     pass here and fail there; the local binaries are only a fallback.
     """
