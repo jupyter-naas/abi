@@ -31,7 +31,7 @@ describe('paths as a graph', () => {
 
   it('draws one edge per linked pair, without an arrow when triples go both ways', () => {
     expect(pathEdges(paths)).toEqual([
-      { id: 'a|z', source: 'a', target: 'z', label: 'owns, hired', directed: false },
+      { id: 'a|z', source: 'a', target: 'z', label: 'owns +1', directed: false },
       { id: 'a|b', source: 'a', target: 'b', label: 'knows', directed: true },
       { id: 'b|z', source: 'z', target: 'b', label: 'employs', directed: true },
     ]);

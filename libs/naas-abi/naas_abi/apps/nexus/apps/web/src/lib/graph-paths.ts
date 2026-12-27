@@ -77,7 +77,8 @@ export interface PathEdge {
   directed: boolean;
 }
 
-/** One edge per linked pair, whatever the triples between them: their names share its label. */
+/** One edge per linked pair, whatever the triples between them: named after the first, with how
+ *  many more there are (the list names them all; side by side, long labels would overlap). */
 export function pathEdges(paths: FoundPath[]): PathEdge[] {
   const edges = new Map<string, PathEdge & { labels: Set<string> }>();
   for (const triple of paths.flatMap((path) => path.hops.flat())) {
@@ -87,7 +88,7 @@ export function pathEdges(paths: FoundPath[]): PathEdge[] {
     if (edge.source !== triple.source) edge.directed = false;
     edges.set(id, edge);
   }
-  return [...edges.values()].map(({ labels, ...edge }) => ({ ...edge, label: [...labels].join(', ') }));
+  return [...edges.values()].map(({ labels, ...edge }) => ({ ...edge, label: labels.size > 1 ? `${[...labels][0]} +${labels.size - 1}` : [...labels][0] }));
 }
 
 /** Room between two cards along a path (their relation is named there), and between two paths. */
