@@ -60,6 +60,7 @@ from naas_abi_core.services.iam.names import (
     is_below,
     literal_prefix,
     matches,
+    parse_container,
     split_action,
     substitute,
     validate_scope,
@@ -514,6 +515,7 @@ def _search(
     return False
 
 
+@lru_cache(maxsize=16384)
 def _breadth(pattern: str) -> tuple[int, int]:
     """Sorts the broadest patterns first: fewer literal characters, then shorter."""
     tokens = _glob(pattern)
@@ -832,7 +834,24 @@ class Uncovered:
     reason: str
 
 
-StatementsByAction = dict[tuple[str, ...], list[HeldStatement]]
+@dataclass
+class _ByAction:
+    """Statements by the action patterns they name: a role names hundreds of whole
+    actions, each found at once; only the wildcards are matched."""
+
+    named: dict[str, list[HeldStatement]] = field(default_factory=dict)
+    wild: dict[str, list[HeldStatement]] = field(default_factory=dict)
+
+    def add(self, statement: HeldStatement) -> None:
+        for pattern in dict.fromkeys(statement.actions):
+            group = self.wild if "*" in pattern or "?" in pattern else self.named
+            group.setdefault(pattern, []).append(statement)
+
+    def of(self, action: str) -> Iterator[HeldStatement]:
+        yield from self.named.get(action, ())
+        for pattern, group in self.wild.items():
+            if matches(pattern, action):
+                yield from group
 
 
 @dataclass
@@ -844,24 +863,22 @@ class Holdings:
         default_factory=dict
     )
 
-    _allow_groups: list[StatementsByAction] = field(init=False, default_factory=list)
-    _deny_groups: list[StatementsByAction] = field(init=False, default_factory=list)
+    _allow_groups: list[_ByAction] = field(init=False, default_factory=list)
+    _deny_groups: list[_ByAction] = field(init=False, default_factory=list)
 
     _unrestricted_allow: bool = field(init=False)
 
     def __post_init__(self) -> None:
         for side in self.sides:
-            allows: StatementsByAction = {}
-            denies: StatementsByAction = {}
+            allows, denies = _ByAction(), _ByAction()
             for statement in side.statements:
-                groups = allows if statement.effect == "Allow" else denies
-                groups.setdefault(statement.actions, []).append(statement)
+                (allows if statement.effect == "Allow" else denies).add(statement)
             self._allow_groups.append(allows)
             self._deny_groups.append(denies)
         self._unrestricted_allow = (
             len(self.sides) == 1
             and self.sides[0].active
-            and any("*" in s.resources for s in self._allow_groups[0].get(("*",), ()))
+            and any("*" in s.resources for s in self._allow_groups[0].wild.get("*", ()))
         )
 
     # -- what one side holds for one action ------------------------------------
@@ -882,9 +899,7 @@ class Holdings:
                     sorted(
                         {
                             r
-                            for actions, group in self._allow_groups[index].items()
-                            if any(matches(p, action) for p in actions)
-                            for s in group
+                            for s in self._allow_groups[index].of(action)
                             for r in (
                                 *s.resources,
                                 *(s.containers_only if on_containers else ()),
@@ -924,9 +939,7 @@ class Holdings:
                 sorted(
                     {
                         (r, s.policy_id)
-                        for actions, group in self._deny_groups[index].items()
-                        if any(matches(p, action) for p in actions)
-                        for s in group
+                        for s in self._deny_groups[index].of(action)
                         for r in s.resources
                     },
                     key=lambda d: (d[0], d[1] or ""),
@@ -1108,6 +1121,33 @@ class Holdings:
                         else f"a Deny refuses {shown(pattern)}"
                     )
         return None
+
+    def seen_from(self, scope: str) -> tuple[object, ...]:
+        """What ``grantable`` at ``scope`` depends on, written from there: the same for
+        everyone who holds the same at containers of the same types, whichever they
+        are (the members of an install's workspaces hold one of four roles)."""
+        scope = container_of_scope(validate_scope(scope))
+
+        def reads(patterns: Iterable[str]) -> tuple[object, ...]:
+            return tuple(
+                seen for p in patterns if (seen := _seen_from(p, scope)) is not None
+            )
+
+        sides = []
+        for side in self.sides:
+            said = (
+                (
+                    s.effect,
+                    s.actions,
+                    reads(s.resources),
+                    reads(s.containers_only),
+                    reads(s.not_platform_own),
+                )
+                for s in side.statements
+            )
+            sides.append((side.active, tuple(s for s in said if any(s[2:]))))
+        at = tuple((step.service, step.type) for step in parse_container(scope))
+        return (at, *sides)
 
     # -- what may be granted -------------------------------------------------------
 
@@ -1358,6 +1398,22 @@ def _written_at(pattern: str, scope: str) -> str:
     if pattern == scope:
         return "${scope}"
     return shown("${scope}/" + pattern.removeprefix(_under(scope)))
+
+
+@lru_cache(maxsize=65536)
+def _seen_from(pattern: str, scope: str) -> object:
+    """``pattern`` as it reads from ``scope``: from there on when it is written below
+    it; whole, with what is left of it there, when it is wider; None when it names
+    neither the scope nor anything under it."""
+    under = _under(scope)
+    if pattern == scope:
+        return ("",)
+    if pattern.startswith(under):
+        return (pattern[len(under) :],)
+    if not _compatible(pattern, under):  # another container's: most of what is read
+        return None
+    names_it, rests = matches(pattern, scope), _after(pattern, under)
+    return (pattern, names_it, rests) if names_it or rests else None
 
 
 @lru_cache(maxsize=16384)

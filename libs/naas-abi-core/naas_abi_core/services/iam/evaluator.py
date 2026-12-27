@@ -150,7 +150,7 @@ class Evaluator:
         if not but_sealed and any(
             seal.closes(action)
             and not opens(seal, ctx)
-            and _may_name_type(seal.pattern, service, resource_type)
+            and may_name_type(seal.pattern, service, resource_type)
             for seal in self._source.seals()
         ):
             return False
@@ -581,7 +581,7 @@ _PROBES = ("\x00", "\x00\x00")
 _NAMED_TYPE = re.compile(r"(?:^abi:|/)([a-z][a-z0-9_]*):([a-z][a-z0-9_]*)/[^:]*$")
 
 
-def _may_name_type(pattern: str, service: str, resource_type: str) -> bool:
+def may_name_type(pattern: str, service: str, resource_type: str) -> bool:
     """Whether ``pattern`` may match some resource of the type."""
     named = _NAMED_TYPE.search(pattern)
     if named is None:

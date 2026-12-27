@@ -75,7 +75,11 @@ from naas_abi_core.services.iam.catalog import (
     ResourceType,
     removed_actions,
 )
-from naas_abi_core.services.iam.evaluator import opens, token_statements
+from naas_abi_core.services.iam.evaluator import (
+    may_name_type,
+    opens,
+    token_statements,
+)
 from naas_abi_core.services.iam.exchange import TokenExchanger
 from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
@@ -569,6 +573,9 @@ class IAMService(IIAMService, PolicySource):
         subject_ttl = max(subject_ttl_seconds, cache_ttl_seconds)
         self._subjects = _TTLCache(subject_ttl, cache_size)
         self._policies = _TTLCache(subject_ttl, cache_size)
+        # What is held at a container, by what it is read from (``_held_there``):
+        # never stale, a change of a policy is another key.
+        self._held = _TTLCache(subject_ttl, cache_size)
         # Never staler than cache_ttl_seconds, the bound the configuration keeps.
         self._revision_check_seconds = min(revision_check_seconds, cache_ttl_seconds)
         self._revision_checked_at = time.monotonic()
@@ -4232,8 +4239,26 @@ class IAMService(IIAMService, PolicySource):
         chain = self._grantable_chain(parent, scope, derive=derive) if parent else None
         holdings = self._holdings(current_call_context(), scope)
         if chain is None:
-            return holdings.grantable(scope)
+            return self._held_there(holdings, scope)
         return holdings.grantable(scope, parents=chain)
+
+    def _held_there(
+        self, holdings: grants.Holdings, scope: str
+    ) -> list[GrantableCatalog]:
+        """``holdings.grantable(scope)``, kept for whoever holds the same at such a
+        container: the graphs of what each person may do (#2236) ask it of every
+        membership of the platform."""
+        catalogs = tuple(self._registry.all())
+        key = holdings.seen_from(scope)
+
+        def read() -> tuple[tuple[ActionCatalog, ...], list[GrantableCatalog]]:
+            return catalogs, holdings.grantable(scope)
+
+        of, found = self._held.get(key, read)
+        if of != catalogs:  # a catalog was registered since
+            self._held.clear()
+            _of, found = self._held.get(key, read)
+        return list(found)
 
     def effective_actions(
         self, scope: str, *, principal_id: str | None = None
@@ -4269,7 +4294,7 @@ class IAMService(IIAMService, PolicySource):
                     "What a user or a service account may do is read, not a group"
                 )
             ctx = CallContext(principal=_call_principal(record))
-        return self._holdings(ctx, scope, given=True).grantable(scope)
+        return self._held_there(self._holdings(ctx, scope, given=True), scope)
 
     def _grantable_anywhere(self) -> list[GrantableCatalog]:
         """What the caller may grant at ``${my workspaces}``, which may reach any
@@ -4654,6 +4679,18 @@ class IAMService(IIAMService, PolicySource):
             )
         return grants.Holdings(sides, self._registry)
 
+    def _acting_on(self, pattern: str) -> tuple[str, ...]:
+        """The actions that may be on what ``pattern`` names: those of the services
+        with a type it may name."""
+        return tuple(
+            f"{catalog.service}:*"
+            for catalog in self._registry.all()
+            if any(
+                may_name_type(pattern, catalog.service, t.name)
+                for t in catalog.resource_types
+            )
+        )
+
     def _held_side(
         self,
         ctx: CallContext,
@@ -4667,7 +4704,9 @@ class IAMService(IIAMService, PolicySource):
         if subject is None:
             return grants.Side((), lacks, active=False)
         sealed = (
-            grants.HeldStatement("Deny", seal.actions or ("*",), (seal.pattern,))
+            grants.HeldStatement(
+                "Deny", seal.actions or self._acting_on(seal.pattern), (seal.pattern,)
+            )
             for seal in self.seals()
             if given and not opens(seal, ctx)
         )

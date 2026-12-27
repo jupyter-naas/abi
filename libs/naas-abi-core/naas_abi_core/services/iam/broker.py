@@ -490,8 +490,8 @@ def reads_live_events(
     Deny on one container's would be lost on the live subject)."""
     from naas_abi_core.services.iam.evaluator import (
         _PROBES,
-        _may_name_type,
         _values,
+        may_name_type,
     )
     from naas_abi_core.services.iam.names import substitute
 
@@ -510,7 +510,7 @@ def reads_live_events(
         if any(
             e.statement.effect == "Deny"
             and any(
-                _may_name_type(r, "event", "event_type") for r in e.statement.resources
+                may_name_type(r, "event", "event_type") for r in e.statement.resources
             )
             for e in relevant
         ):
