@@ -59,6 +59,11 @@ then says exactly what the pages show.
   them takes 10 s the first time and 6 s after, in a worker thread, at each sync; a person's graph is
   about 3,200 triples (5,000 at most) and writes in about 0.2 s; the first sync writes the 287 of
   them in under a minute, a sync where nothing changed takes 0.1 s more than what asking IAM costs.
+- "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
+  for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
+  0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.
+  Listing the graphs asks IAM of the caller's own person graph, never of the others'
+  (1.5 ms against 1.0 for 300 graphs).
 - What someone may do changes in the graph at the next sync, a couple of seconds later. The graph
   informs; IAM decides each call.
 - A person an administrator suspends keeps their graph, and cannot sign in to read it.

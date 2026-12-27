@@ -16,10 +16,7 @@ from urllib.parse import unquote
 from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of, workspace_of
-from naas_abi.apps.nexus.graph_policy_config import (
-    SCHEMA_GRAPH,
-    is_nexus_system_graph,
-)
+from naas_abi.apps.nexus.graph_policy_config import SCHEMA_GRAPH, is_nexus_system_graph
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam.names import PLATFORM, encode_id, resource_name
 from naas_abi_core.services.triple_store.iam_catalog import GRAPH, SERVICE, user_graph

@@ -13,8 +13,8 @@ SCHEMA_GRAPH = "http://ontology.naas.ai/graph/schema"
 NEXUS_IDENTITY_GRAPH = "http://ontology.naas.ai/graph/nexus-identity"
 # What the platform is made of (#2235), for its administrators (``PLATFORM_GRAPH``), and
 # below it one graph per organization and one per workspace, for the admins of each, and one
-# per person, for that person alone (#2236, core ``iam_catalog.user_graph``). The identity graph sync writes
-# them; no one else does (core ``triple_store/iam_catalog.SEALS``).
+# per person, for that person alone (#2236, core ``iam_catalog.user_graph``). The identity
+# graph sync writes them; no one else does (core ``triple_store/iam_catalog.SEALS``).
 ORGANIZATION_GRAPHS = f"{PLATFORM_GRAPH}/organization/"
 WORKSPACE_GRAPHS = f"{PLATFORM_GRAPH}/workspace/"
 
