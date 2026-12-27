@@ -311,6 +311,7 @@ def test_a_grant_one_held_pattern_embeds_takes_no_search(monkeypatch):
     under a ``*``, the rest character for character."""
     monkeypatch.setattr(grants, "CALL_BUDGET", 0)
     grants._covered.cache_clear()
+    grants._rest_after.cache_clear()
     try:
         with grants.budget():
             assert covered(
@@ -814,6 +815,96 @@ def test_grantable_compares_a_workspace_s_patterns_with_its_own_only(
     assert compared <= 2 * sum(answered)
 
 
+def _admin_of_each_workspace(count: int, *denies: HeldStatement) -> Holdings:
+    """Someone who holds, in each workspace, what its admin does: patterns of several
+    types, so most of them name nothing of the types of one action."""
+    statements = list(denies)
+    for n in range(count):
+        w = container_name("nexus", "workspace", f"w{n}", parent=O)
+        statements.append(
+            _allow(
+                ["*"],
+                [
+                    w,
+                    *(f"{w}/triple_store:graph/g{g}" for g in range(5)),
+                    f"{w}/triple_store:graph/g0/*",
+                    f"{w}/activity_log:note/*",
+                    f"{w}/nexus:feature/*",
+                    f"{w}/*/activity_log:note/*",
+                ],
+            )
+        )
+    return Holdings([_side(*statements)], _registry())
+
+
+def _level_caps(count: int) -> list[HeldStatement]:
+    """What a cap of access levels writes in each workspace: a Deny of some actions."""
+    return [
+        _deny(
+            ["triple_store:DropGraph", "activity_log:ReadNote"],
+            [f"{w}/triple_store:*", f"{w}/activity_log:note/*"],
+        )
+        for n in range(count)
+        for w in [container_name("nexus", "workspace", f"w{n}", parent=O)]
+    ]
+
+
+_BROAD_DENIES = {
+    "level caps": _level_caps,
+    "a feature everywhere": lambda _count: [_deny(["*"], ["abi:*/nexus:feature/x"])],
+    "a graph everywhere": lambda _count: [
+        _deny(["*"], ["abi:*/triple_store:graph/g1"])
+    ],
+    "a workspace": lambda _count: [
+        _deny(["*"], [container_name("nexus", "workspace", "w1", parent=O) + "/*"])
+    ],
+}
+
+
+def _forget() -> None:
+    for value in vars(grants).values():
+        if hasattr(value, "cache_clear"):
+            value.cache_clear()
+
+
+@pytest.mark.parametrize("scope", ["abi:", O])
+@pytest.mark.parametrize("denies", _BROAD_DENIES.values(), ids=_BROAD_DENIES)
+def test_grantable_with_denies_stays_within_its_budget_for_many_workspaces(
+    monkeypatch, denies, scope
+):
+    """Issue #2335: once a Deny applies to an action, each pattern held is proven. What
+    one workspace's patterns name is searched once, not once per workspace, so no action
+    runs past its budget, and every action listed is held."""
+    spent: dict[str, int] = {}
+    held_at = Holdings._held_at
+
+    def counted(self, action, *asked):
+        left = grants._LEFT.get()
+        before = left[0]
+        try:
+            return held_at(self, action, *asked)
+        finally:
+            spent[action] = before - left[0]
+
+    monkeypatch.setattr(Holdings, "_held_at", counted)
+    holdings = _admin_of_each_workspace(40, *denies(40))
+    _forget()
+    found = holdings.grantable(scope)
+    # About one search a workspace, for the pattern a Deny takes a part of.
+    assert max(spent.values()) <= grants.CALL_BUDGET / 4, spent
+    monkeypatch.setattr(grants, "CALL_BUDGET", 10**9)
+    _forget()
+    assert found == holdings.grantable(scope)
+    for catalog in found:
+        for action in catalog.actions:
+            for resource in action.resources:
+                refused = holdings.first_uncovered(
+                    [_grant([action.action], [resource])], scope
+                )
+                # A pattern a Deny takes a part of is listed with that part excluded.
+                assert refused is None or (action.excluded and "Deny" in refused.reason)
+
+
 def test_with_no_user_a_user_variable_is_held_by_no_one():
     statement = _grant(
         ["triple_store:Query"],
@@ -1214,6 +1305,78 @@ def test_embeds_shortcuts_decide_as_the_alignment_does():
                 grant,
                 held,
             )
+
+
+def _names_and_patterns(count: int, seed: int) -> list[str]:
+    """Patterns written of steps of the registered types, whole or cut."""
+    import random
+
+    rng = random.Random(seed)
+    pieces = [
+        "nexus:organization/",
+        "nexus:workspace/",
+        "activity_log:note/",
+        "triple_store:graph/",
+        "o/",
+        "w/",
+        "x",
+        "*",
+        "*/",
+        "?",
+        ":",
+        P,
+    ]
+    opens = ["abi:", "abi:", f"{W}/", f"{O}/", f"{O}/*/", "abi:*/", "*", ""]
+    found = {
+        rng.choice(opens)
+        + "".join(rng.choice(pieces) for _ in range(rng.randint(0, 4)))
+        for _ in range(count)
+    }
+    return sorted(found - {""})
+
+
+@pytest.mark.parametrize(
+    "within",
+    [
+        NOTES,
+        GRAPHS,
+        universe("nexus", "workspace", CONTAINERS, ("nexus:organization",)),
+        universe("triple_store", "graph", CONTAINERS, flat=True),
+        grants.UNCATALOGUED["bus"][1],
+        EVERYTHING,
+    ],
+    ids=["notes", "graphs", "workspaces", "flat", "topics", "everything"],
+)
+def test_an_example_decides_as_the_full_search_does(within):
+    """Issue #2335: one name of a pattern, and the steps it writes out, decide without
+    searching it with the others, never otherwise than that search."""
+    import random
+
+    rng = random.Random(31)
+    patterns = _names_and_patterns(130, seed=31)
+    outcomes = set()
+    for grant in patterns:
+        example = grants._example(grant, within)
+        assert (example is None) == (
+            grants._search(grant, (), within, "uncovered") is None
+        ), grant
+        if example is not None:
+            assert grants._embeds(example, grant), (example, grant)
+            assert within.accepts(grants._read(within.start(), example, within))
+        for _ in range(3):
+            others = tuple(sorted(rng.sample(patterns, rng.randint(1, 4))))
+            uncovered = grants._search(grant, others, within, "uncovered")
+            overlap = grants._search(grant, others, within, "overlap")
+            assert covered(grant, others, within) == (uncovered is None), (
+                grant,
+                others,
+            )
+            assert overlaps(grant, others, within) == (overlap is not None), (
+                grant,
+                others,
+            )
+            outcomes.add((uncovered is None, overlap is None))
+    assert len(outcomes) >= 3
 
 
 def test_meet_compares_only_compatible_prefixes_with_the_same_result():

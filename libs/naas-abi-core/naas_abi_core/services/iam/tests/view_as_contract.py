@@ -529,6 +529,7 @@ def run_an_unproven_grant_is_refused(iam, as_user) -> None:
     saved = grants.CALL_BUDGET
     grants.CALL_BUDGET = 0
     grants._covered.cache_clear()  # a proof made before costs nothing now
+    grants._rest_after.cache_clear()
     try:
         found = verdict(as_user, c.carol, c.zed)
         assert not found.allowed

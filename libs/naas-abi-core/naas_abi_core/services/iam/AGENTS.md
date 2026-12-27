@@ -1829,7 +1829,10 @@ On every resource:
   a policy, as any other grant.
 - **Unproven is refused.** A grant one held pattern embeds (each `*` of it within a `*`,
   each `?` within a `?` or a `*`, the rest character for character) is covered without a
-  search: the built-in roles, at a container or below one, mostly are. The
+  search: the built-in roles, at a container or below one, mostly are. Outside a chain, a
+  grant that names nothing of the type, or whose first name found (`_example`) nothing held
+  matches, is decided by that name alone, found once for all the containers of a type: with
+  a Deny, `grantable` asks it of every pattern held (#2335). The
   rest is decided on the product of the patterns' automata. One search past `grants.STATE_BUDGET` states is not proven, and refused as not held; the
   searches of one change together past `grants.CALL_BUDGET` (every statement, action, scope
   and, for `add_group_member`, every attachment: `grants.budget()`) leave the rest unproven,

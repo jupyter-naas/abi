@@ -453,10 +453,12 @@ def _search(
     within: Universe,
     goal: Literal["uncovered", "overlap"],
     bounds: Bounds = (),
-) -> bool:
-    """Whether some name of ``within`` that one pattern of each level of
-    ``bounds`` matches too matches ``grant`` and none of ``others``
-    (``uncovered``), or ``grant`` and one of ``others`` (``overlap``)."""
+    start_at: frozenset[object] | None = None,
+) -> str | None:
+    """A name of ``within`` that one pattern of each level of ``bounds`` matches
+    too and that matches ``grant`` and none of ``others`` (``uncovered``), or
+    ``grant`` and one of ``others`` (``overlap``); None when there is none.
+    ``start_at``: the states of ``within`` to start from, for the rest of a name."""
     g, u = _glob(grant), within
     hs = [_glob(other) for other in others]
     bs = [[_glob(pattern) for pattern in level] for level in bounds]
@@ -469,14 +471,16 @@ def _search(
     ]
     start: State = (
         _close(g, (0,)),
-        u.start(),
+        u.start() if start_at is None else start_at,
         tuple(_close(h, (0,)) for h in hs),
         tuple(tuple(_close(b, (0,)) for b in level) for level in bs),
     )
-    seen = {start}
+    # Each state reached, with the state and the character it was reached from.
+    seen: dict[State, tuple[State, str] | None] = {start: None}
     queue = deque([start])
     while queue:
-        gs, us, hstates, bstates = queue.popleft()
+        state = queue.popleft()
+        gs, us, hstates, bstates = state
         if (
             _accepts(g, gs)
             and u.accepts(us)
@@ -487,7 +491,11 @@ def _search(
         ):
             held = any(_accepts(h, s) for h, s in zip(hs, hstates))
             if (goal == "uncovered" and not held) or (goal == "overlap" and held):
-                return True
+                name = ""
+                while (reached := seen[state]) is not None:
+                    state, char = reached
+                    name = char + name
+                return name
         # Where ``grant`` has literals only, no other character opens a state: a grant
         # that is one name is read once, not once per character of the alphabet.
         ahead = [g[index] for index in gs if index < len(g)]
@@ -513,9 +521,9 @@ def _search(
                 if len(seen) >= STATE_BUDGET:
                     raise Unproven(grant)
                 _spend()
-                seen.add(nxt)
+                seen[nxt] = (state, char)
                 queue.append(nxt)
-    return False
+    return None
 
 
 def _breadth(pattern: str) -> tuple[int, int]:
@@ -562,6 +570,44 @@ def _embeds(grant: str, held: str) -> bool:
     return within[0]
 
 
+@lru_cache(maxsize=16384)
+def _read(states: frozenset[object], text: str, within: Universe) -> frozenset[object]:
+    """The states of ``within`` after ``text``, from ``states``."""
+    for char in text:
+        states = within.step(states, char)
+    return states
+
+
+@lru_cache(maxsize=16384)
+def _rest_after(states: frozenset[object], rest: str, within: Universe) -> str | None:
+    return _search(rest, (), within, "uncovered", start_at=states)
+
+
+# A whole step a pattern writes out: ``<service>:<type>/`` right after a ``/``.
+_STEP_WRITTEN = re.compile(r"(?<=/)[^/*?]*:[^/*?]*/")
+
+
+def _example(pattern: str, within: Universe) -> str | None:
+    """A name of ``within`` that ``pattern`` matches, None when there is none;
+    ``Unproven`` as ``_search``. The whole segments ``pattern`` opens with are read,
+    not searched, and what follows is searched once for all the containers of a type:
+    an admin of many holds the same patterns in each (#2335). A name has a ``:`` in
+    its steps only, so a step ``pattern`` writes out that ``within`` has not tells
+    without a search."""
+    if within.final and any(
+        step != within.final and step not in within.containers
+        for step in _STEP_WRITTEN.findall(pattern)
+    ):
+        return None
+    *opening, _last = _prefix(pattern).split("/")
+    states, length = within.start(), 0
+    for segment in opening:
+        states = _read(states, segment + "/", within)
+        length += len(segment) + 1
+    rest = _rest_after(states, pattern[length:], within)
+    return None if rest is None else pattern[:length] + rest
+
+
 def _bounds_for(grant: str, bounds: Bounds) -> Bounds | None:
     """``bounds`` with the patterns no name of ``grant`` can match left out;
     None when a level is left with none: ``grant`` reaches nothing within them."""
@@ -578,14 +624,22 @@ def _covered(
 ) -> bool:
     if grant in held or "*" in held:
         return True
-    held = tuple(h for h in held if _compatible(grant, h))
+    held = tuple(_compatible_in(grant, _by_prefix(held)))
     if any(_embeds(grant, h) for h in held):
         return True
     narrowed = _bounds_for(grant, bounds)
     if narrowed is None:
         return True
     try:
-        return not _search(grant, held, within, "uncovered", narrowed)
+        if not narrowed:
+            # Most patterns name nothing of the type, or a name nothing held matches:
+            # one example tells, without searching them with what is held.
+            example = _example(grant, within)
+            if example is None:
+                return True
+            if not any(_embeds(example, h) for h in held):
+                return False
+        return _search(grant, held, within, "uncovered", narrowed) is None
     except Unproven:
         return False
 
@@ -594,14 +648,28 @@ def _covered(
 def _overlaps(
     grant: str, others: tuple[str, ...], within: Universe, bounds: Bounds = ()
 ) -> bool:
-    others = tuple(o for o in others if _compatible(grant, o))
-    if not others:
-        return False
     narrowed = _bounds_for(grant, bounds)
     if narrowed is None:
         return False
     try:
-        return _search(grant, others, within, "overlap", narrowed)
+        # A pattern of another type (a Deny of ``nexus:*`` on one feature, for an
+        # action on datasets) meets nothing of this one.
+        others = tuple(
+            o
+            for o in _compatible_in(grant, _by_prefix(others))
+            if _example(o, within) is not None
+        )
+        if not others:
+            return False
+        if not narrowed:
+            example = _example(grant, within)
+            if example is None:
+                return False
+            if any(_embeds(example, o) for o in others):
+                return True
+            if example == grant:  # one name
+                return False
+        return _search(grant, others, within, "overlap", narrowed) is not None
     except Unproven:
         return True
 
