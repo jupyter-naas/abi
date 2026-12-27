@@ -469,16 +469,6 @@
     "reason": "A programming error (an API call made outside a workspace); pages show their own message for it (datasetsErrorText), never this text."
   },
   {
-    "text": "Unknown error",
-    "file": "src/app/api/speech/route.ts",
-    "reason": "The server's answer to a failed text-to-speech call (`error`), shown by the chat as the server said it, like the API's messages (D6)."
-  },
-  {
-    "text": "Unknown error",
-    "file": "src/app/api/transcribe/route.ts",
-    "reason": "The server's answer to a failed transcription (`error`), shown by the chat as the server said it, like the API's messages (D6)."
-  },
-  {
     "text": "git config http. .sslVerify false",
     "file": "src/app/workspace/[workspaceId]/code/r/[owner]/[repo]/branches/page.tsx",
     "reason": "A git command line shown to paste in a terminal (trust the local self-signed certificate): code, the same in every language."
