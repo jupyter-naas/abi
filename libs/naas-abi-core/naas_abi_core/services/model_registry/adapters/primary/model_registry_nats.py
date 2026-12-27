@@ -30,6 +30,7 @@ from naas_abi_core.engine.nats_transfer import (
 )
 from naas_abi_core.models.Audio import (
     MAX_AUDIO_BYTES,
+    ModelBusyError,
     MAX_SPEECH_CHARS,
     ModelProviderError,
     ModelProviderTimeoutError,
@@ -172,6 +173,8 @@ def _model_span(operation, canonical, wrapper, inputs):
 def _provider_error(exc: ModelProviderError) -> tuple[str, str]:
     """Code and message of a provider's failure. Its message is written to be shown
     (``ModelProviderError``), unlike any other exception's."""
+    if isinstance(exc, ModelBusyError):
+        return "RESOURCE_EXHAUSTED", str(exc)
     timed_out = isinstance(exc, ModelProviderTimeoutError)
     return "PROVIDER_TIMEOUT" if timed_out else "PROVIDER_ERROR", str(exc)
 
@@ -241,6 +244,8 @@ class ModelRegistryNATS(SessionHost):
         self.streams: dict[str, _Stream] = {}
         self.max_payload = 512 * 1024
         self._active = 0
+        # Apart from ``_active``: recordings never take a chat's place.
+        self._audio_active = 0
         options = {
             "max_upload_bytes": 16 * 1024 * 1024,
             "max_buffered_upload_bytes": 64 * 1024 * 1024,
@@ -734,6 +739,16 @@ class ModelRegistryNATS(SessionHost):
             finally:
                 stream.reading = False
                 stream.touched = asyncio.get_running_loop().time()
+        if operation in {"transcribe", "speak"}:
+            if self._audio_active >= AUDIO_SESSIONS:
+                raise ModelBusyError("too many recordings and readings at once")
+            self._audio_active += 1
+            try:
+                if operation == "transcribe":
+                    return await self._transcribe(request)
+                return await self._speak(request)
+            finally:
+                self._audio_active -= 1
         if self._active + len(self.streams) >= 32:
             raise ValueError("Model inference capacity reached")
         self._active += 1
@@ -761,10 +776,6 @@ class ModelRegistryNATS(SessionHost):
                 return pb.EmbedResponse(
                     vectors=[pb.Vector(values=vector) for vector in vectors]
                 )
-            if operation == "transcribe":
-                return await self._transcribe(request)
-            if operation == "speak":
-                return await self._speak(request)
             canonical, wrapper, model, messages, options = await self._chat(
                 request.chat if operation == "stream_open" else request,
                 "ChatStream" if operation == "stream_open" else "Chat",

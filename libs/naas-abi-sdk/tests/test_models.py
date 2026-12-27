@@ -269,3 +269,13 @@ def test_audio_models_are_resolved_and_used(monkeypatch):
         "heart",
         True,
     )
+
+
+def test_a_kind_this_sdk_does_not_know_is_left_out_of_the_list():
+    async def list_models(request):
+        refs = [pb.ModelRef(canonical_id=k, kind=k) for k in ("chat", "speech", "video")]
+        return pb.ListModelsResponse(models=[pb.ModelDescriptor(ref=ref) for ref in refs])
+
+    registry = ModelRegistryService(SimpleNamespace(list_models=list_models))
+    listed = asyncio.run(registry.list_models())
+    assert [model.model_type for model in listed] == ["chat", "speech"]

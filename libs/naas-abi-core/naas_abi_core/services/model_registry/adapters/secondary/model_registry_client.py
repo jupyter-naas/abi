@@ -4,6 +4,7 @@ from naas_abi_core.engine import nats_runtime
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_naming import connection_name
 from naas_abi_core.models.Audio import (
+    ModelBusyError,
     ModelProviderError,
     ModelProviderTimeoutError,
     SpeechSynthesizer,
@@ -50,6 +51,20 @@ async def _with_domain_errors(coroutine):
         raise error from exc
 
 
+async def _audio(coroutine):
+    """An audio model fails as its port says, whatever failed on the way to it."""
+    try:
+        return await _with_domain_errors(coroutine)
+    except TimeoutError as exc:
+        raise ModelProviderTimeoutError("the model did not answer in time") from exc
+    except RPCError as exc:
+        if exc.code == "RESOURCE_EXHAUSTED":
+            raise ModelBusyError("too many recordings and readings at once") from exc
+        if exc.code == "DEADLINE_EXCEEDED":
+            raise ModelProviderTimeoutError("the model did not answer in time") from exc
+        raise ModelProviderError(f"the model could not be used ({exc.code})") from exc
+
+
 class _RemoteTranscriber(Transcriber):
     def __init__(self, proxy):
         self.proxy = proxy
@@ -57,7 +72,7 @@ class _RemoteTranscriber(Transcriber):
     async def atranscribe(
         self, audio, *, filename="recording.webm", media_type="application/octet-stream"
     ):
-        return await _with_domain_errors(
+        return await _audio(
             self.proxy.atranscribe(audio, filename=filename, media_type=media_type)
         )
 
@@ -67,7 +82,7 @@ class _RemoteSpeechSynthesizer(SpeechSynthesizer):
         self.proxy = proxy
 
     async def aspeak(self, text, *, voice=None, narration=False):
-        spoken = await _with_domain_errors(
+        spoken = await _audio(
             self.proxy.aspeak(text, voice=voice, narration=narration)
         )
         return SpokenAudio(spoken.content, spoken.media_type)

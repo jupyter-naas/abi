@@ -25,6 +25,10 @@ class ModelProviderTimeoutError(ModelProviderError):
     """The provider of a model did not answer in time."""
 
 
+class ModelBusyError(ModelProviderError):
+    """Too many calls at once: the same call may pass a moment later."""
+
+
 @dataclass(frozen=True)
 class SpokenAudio:
     content: bytes

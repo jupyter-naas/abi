@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.voice.port import (
 )
 from naas_abi_core.models.Audio import (
     MAX_AUDIO_BYTES,
+    ModelBusyError,
     ModelProviderError,
     ModelProviderTimeoutError,
 )
@@ -53,6 +54,8 @@ async def transcribe_audio(
         )
     except VoiceNotConfiguredError as exc:
         return JSONResponse({"error": str(exc), **preserved}, status_code=500)
+    except ModelBusyError:
+        return JSONResponse({"error": "Dictation is busy, try again", **preserved}, status_code=503)
     except ModelProviderTimeoutError:
         return JSONResponse(
             {"error": "Transcription request timed out", **preserved}, status_code=504

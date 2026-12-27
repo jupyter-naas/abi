@@ -17,7 +17,11 @@ from naas_abi.apps.nexus.apps.api.app.services.voice.adapters.secondary.registry
 )
 from naas_abi.apps.nexus.apps.api.app.services.voice.service import VoiceService
 from naas_abi.apps.nexus.apps.api.app.services.voice.testing import transcription_model
-from naas_abi_core.models.Audio import ModelProviderError, ModelProviderTimeoutError
+from naas_abi_core.models.Audio import (
+    ModelBusyError,
+    ModelProviderError,
+    ModelProviderTimeoutError,
+)
 from naas_abi_core.services.model_registry.ModelRegistryService import ModelRegistryService
 
 
@@ -152,3 +156,10 @@ def test_a_silent_provider_is_a_gateway_timeout(
 ) -> None:
     _use(monkeypatch, transcription_model(error=ModelProviderTimeoutError("late")))
     assert _post(_signed_in_client("member")).status_code == 504
+
+
+def test_too_many_at_once_is_said_in_json(team: NexusIam, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use(monkeypatch, transcription_model(error=ModelBusyError("full")))
+    response = _post(_signed_in_client("member"))
+    assert response.status_code == 503
+    assert "busy" in response.json()["error"]

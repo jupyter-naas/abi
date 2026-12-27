@@ -165,7 +165,8 @@ registered model, and the call goes to that model only.
 Audio (`transcribe`, `speak`) crosses in its own `TransferHost` (`audio.*`, 32
 sessions, a recording up to `MAX_AUDIO_BYTES`): recordings never take a chat's
 session. A provider's failure crosses as `PROVIDER_ERROR` or `PROVIDER_TIMEOUT`
-with its safe message; the client raises it as the same exception. A speech model's
+with its safe message, too many calls at once as `RESOURCE_EXHAUSTED`; the client
+raises the port's exceptions (`ModelProviderError` and its subclasses) only. A speech model's
 `voices` and `default_voice` are in the descriptor's metadata.
 
 Contracts: `naas-abi-proto/naas_abi_proto/model_registry/v1/model_registry.proto`.

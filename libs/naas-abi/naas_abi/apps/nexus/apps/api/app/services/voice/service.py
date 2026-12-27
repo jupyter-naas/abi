@@ -111,6 +111,9 @@ class VoiceService:
     def _voice(
         model: SpeechModel, default: SpeechModel, settings: SpeechSettings, lang: str
     ) -> str | None:
-        own = settings.default_voice if model is default else None
+        # The configured voice is the default model's, and the only one known for a
+        # model that declares none. By name: each lookup makes another object.
+        same = (model.provider, model.model_id) == (default.provider, default.model_id)
+        own = settings.default_voice if same or not model.voices else None
         fallback = own or model.default_voice
         return model.voices.get(lang, fallback) if settings.follow_language else fallback

@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.apps.api.app.services.voice.adapters.secondary.voice_se
     speech_settings,
 )
 from naas_abi.apps.nexus.apps.api.app.services.voice.port import SpeechSettings, VoiceModels
+from naas_abi_core import logger
 from naas_abi_core.models.Model import ModelProvider, SpeechModel, TranscriptionModel
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
     DefaultModelNotResolvedError,
@@ -47,9 +48,13 @@ class RegistryVoiceModels(VoiceModels):
             return None
         # With the provider: the secret may name a model by its OpenRouter id, which
         # no module registered.
-        return self._registry().get_speech_model(
-            narration_model_id(self._secret, long=long), provider=ModelProvider.OPENROUTER
+        model_id = narration_model_id(self._secret, long=long)
+        found = _found(
+            lambda: self._registry().get_speech_model(model_id, provider=ModelProvider.OPENROUTER)
         )
+        if found is None:
+            logger.warning(f"Narration model {model_id!r} not found: the default reads instead")
+        return found
 
     def named(self, model_id: str) -> SpeechModel | None:
         # Without a provider: registered models only, never any model a caller names.

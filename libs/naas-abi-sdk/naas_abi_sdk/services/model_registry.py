@@ -68,7 +68,14 @@ class ModelRegistryService:
 
     async def list_models(self) -> list[RemoteModel]:
         result = await self._client.list_models(pb.ListModelsRequest())
-        return [self._model(model) for model in result.models]
+        from naas_abi_sdk.models import MODEL_KINDS
+
+        # A newer engine may list kinds this SDK has no proxy for.
+        return [
+            self._model(model)
+            for model in result.models
+            if model.ref.kind in MODEL_KINDS
+        ]
 
     async def list_canonical_ids(self) -> list[str]:
         result = await self._client.list_models(pb.ListModelsRequest())

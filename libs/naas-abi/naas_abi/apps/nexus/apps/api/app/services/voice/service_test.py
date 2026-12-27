@@ -130,6 +130,28 @@ def test_the_secrets_still_set_the_routing() -> None:
     assert _reads(plain, "Ciao", language="it") == ("hexgrad/kokoro-82m", "heart")
 
 
+def test_the_configured_voice_reads_for_a_model_that_declares_none() -> None:
+    fallback = _service(
+        ModelRegistryService(),
+        OPENROUTER_API_KEY=OPENROUTER_KEY,
+        OPENROUTER_TTS_MODEL="org/tts",
+        OPENROUTER_NARRATION_MODEL_FAST="org/teller",
+        OPENROUTER_TTS_VOICE="bella",
+    )
+    assert _reads(fallback, ENGLISH) == ("org/tts", "bella")
+    assert _reads(fallback, ENGLISH, "org/tts") == ("org/tts", "bella")
+    assert _reads(fallback, FRENCH) == ("org/teller", "bella")
+    # A model with voices of its own is never sent another's.
+    assert _reads(fallback, LONG) == ("microsoft/mai-voice-2", "en-US-Harper:MAI-Voice-2")
+
+
+def test_without_its_narration_model_the_default_reads() -> None:
+    registry = _registry()
+    # Registered, but it does not speak.
+    service = _service(registry, OPENROUTER_NARRATION_MODEL="ear")
+    assert _reads(service, LONG) == ("hexgrad/kokoro-82m", "heart")
+
+
 def test_a_request_names_its_model_and_voice_among_the_registered() -> None:
     service = _service(_registry())
     assert _reads(service, ENGLISH, "mai-voice-2", "Ada") == ("microsoft/mai-voice-2", "Ada")

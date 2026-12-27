@@ -11,6 +11,7 @@ from naas_abi_core.engine.nats_test_server import native_nats_server
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.models.Audio import (
     MAX_AUDIO_BYTES,
+    ModelBusyError,
     ModelProviderError,
     ModelProviderTimeoutError,
     SpeechSynthesizer,
@@ -23,6 +24,7 @@ from naas_abi_core.services.model_registry.adapters.primary.model_registry_nats 
 )
 from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
     ModelRegistryNATSClient,
+    _audio,
 )
 from naas_abi_core.services.model_registry.ModelRegistryPort import ModelNotFoundError
 from naas_abi_core.services.model_registry.ModelRegistryService import (
@@ -135,7 +137,7 @@ def test_the_largest_recording_is_taken_and_no_larger(broker):
         ear = client.get_default_transcription_model().model
         said = asyncio.run(ear.atranscribe(b"\x01" * MAX_AUDIO_BYTES))
         assert said.startswith(str(MAX_AUDIO_BYTES))
-        with pytest.raises(RPCError):
+        with pytest.raises(ModelProviderError):
             asyncio.run(ear.atranscribe(b"\x01" * (MAX_AUDIO_BYTES + 1)))
 
     _with_client(broker, use)
@@ -148,7 +150,7 @@ def test_a_providers_failure_keeps_its_name_and_any_other_is_hidden(broker):
             asyncio.run(ear.atranscribe(b"refused"))
         with pytest.raises(ModelProviderTimeoutError):
             asyncio.run(ear.atranscribe(b"slow"))
-        with pytest.raises(RPCError) as exc_info:
+        with pytest.raises(ModelProviderError) as exc_info:
             asyncio.run(ear.atranscribe(b"bug"))
         assert "sk-secret" not in str(exc_info.value)
 
@@ -169,6 +171,44 @@ def test_a_malformed_audio_request_is_refused(operation, request_):
     primary = ModelRegistryNATS(_registry(), SECRET)
     with pytest.raises(ValueError):
         asyncio.run(primary._execute(operation, request_, "caller"))
+
+
+def test_recordings_and_chats_do_not_take_each_others_places():
+    primary = ModelRegistryNATS(_registry(), SECRET)
+    ref = pb.ModelRef(canonical_id="ear", kind="transcription")
+    heard = pb.TranscribeRequest(ref=ref, audio=b"a")
+
+    primary._active = 32
+    assert asyncio.run(primary._execute("transcribe", heard, "caller")).text
+    primary._active, primary._audio_active = 0, 32
+    with pytest.raises(ModelBusyError):
+        asyncio.run(
+            primary._execute(
+                "transcribe", pb.TranscribeRequest(ref=ref, audio=b"a"), "caller"
+            )
+        )
+    # Past the capacity check: what is refused is the request itself.
+    with pytest.raises(ValueError, match="Embedding requires"):
+        asyncio.run(primary._execute("embed", pb.EmbedRequest(), "caller"))
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (RPCError("RESOURCE_EXHAUSTED", "full"), ModelBusyError),
+        (RPCError("DEADLINE_EXCEEDED", "late"), ModelProviderTimeoutError),
+        (TimeoutError(), ModelProviderTimeoutError),
+        (RPCError("INTERNAL", "sk-secret"), ModelProviderError),
+    ],
+)
+def test_what_fails_on_the_way_is_the_models_failure(raised, expected):
+    async def fail():
+        raise raised
+
+    with pytest.raises(ModelProviderError) as exc_info:
+        asyncio.run(_audio(fail()))
+    assert type(exc_info.value) is expected
+    assert "sk-secret" not in str(exc_info.value)
 
 
 def test_an_audio_model_is_never_substituted():

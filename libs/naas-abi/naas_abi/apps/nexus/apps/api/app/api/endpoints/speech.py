@@ -17,7 +17,11 @@ from naas_abi.apps.nexus.apps.api.app.services.voice.port import (
     VoiceNotConfiguredError,
 )
 from naas_abi.apps.nexus.apps.api.app.services.voice.text import prepare_speech_text
-from naas_abi_core.models.Audio import ModelProviderError, ModelProviderTimeoutError
+from naas_abi_core.models.Audio import (
+    ModelBusyError,
+    ModelProviderError,
+    ModelProviderTimeoutError,
+)
 from pydantic import BaseModel, Field
 
 router = APIRouter(
@@ -55,6 +59,8 @@ async def synthesize_speech(body: SpeechRequest) -> Response:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except VoiceNotConfiguredError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
+    except ModelBusyError:
+        return JSONResponse({"error": "Read aloud is busy, try again"}, status_code=503)
     except ModelProviderTimeoutError:
         return JSONResponse({"error": "Speech request timed out"}, status_code=504)
     except ModelProviderError as exc:

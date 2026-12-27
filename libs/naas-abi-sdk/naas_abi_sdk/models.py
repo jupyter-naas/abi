@@ -293,6 +293,7 @@ _PROXIES = {
     "transcription": TranscriptionModelProxy,
     "speech": SpeechModelProxy,
 }
+MODEL_KINDS = frozenset({"chat", *_PROXIES})
 
 
 @dataclass(frozen=True)
