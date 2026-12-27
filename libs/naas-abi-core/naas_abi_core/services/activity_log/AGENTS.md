@@ -38,6 +38,7 @@ class IActivityLogAdapter:
     def query(actor_id: str, query: ActivityLogQuery | None = None) -> list[ActivityEvent]
     def query_stream(actor_id, query=None)  # context manager -> Iterator[ActivityEvent]
     def query_across(query=None, actors=None)  # every actor, by time (default: actors read in turn)
+    def aggregate(groupings, query=None, actors=None) -> Aggregation  # figures (default: query_across, folded)
     def list_actors() -> list[str]
     def shutdown() -> None
 
@@ -53,6 +54,7 @@ record_many(events)                      # a batch, each event under its own act
 query(actor_id, query=None) -> list[ActivityEvent]
 query_stream(actor_id, query=None)       # with ... as events: same filters, lazily
 query_across(query=None, actors=None)    # with ... as events: every actor, by time
+aggregate(groupings, query=None, actors=None)   # the figures of those events
 list_actors() -> list[str]
 shutdown()                               # close adapter resources
 ```
@@ -105,8 +107,9 @@ or every match without a `limit`. The document adapter reads one
 query of the `events` collection ordered by its `timestamp` index, a page at a
 time: a frame is a range of that index, not a read of each actor's log, and
 the order is the events' time even where an actor's `seq` is not (a slow
-request is recorded after quicker ones that arrived later). Nexus's Requests
-page reads its frames this way (#1916). Wired with IAM, the stream keeps the
+request is recorded after quicker ones that arrived later). Nexus's list of
+requests is read this way (#1916): 100,000 events of a day are 100 pages of
+some 50 ms each on SQLite (#2312). Wired with IAM, the stream keeps the
 actors the caller may `QueryStream` and leaves the others out.
 
 Over NATS, `query_across` is ONE transfer session (operation `query_across`,
@@ -116,6 +119,17 @@ the IAM filter happen there, and streams the same `ActivityEvents` frames. The
 client pins `until` to now when the query leaves it open. A list of actors too
 long for a transfer's metadata (16 KiB) is not sent: the engine reads every
 actor the caller may read and the client keeps the ones named.
+
+### Figures
+
+`aggregate(groupings, query, actors)` answers counts, newest dates and quantiles
+(`naas_abi_core/utils/aggregation.py`) of the events `query_across` would stream,
+with the same filters and the same actors left out. A path starts with a field of
+`ActivityEvent` (`("attributes", "status_code")`): the service still knows no event
+type. The document adapter asks the Document Service's `aggregate`, so no event
+leaves the store; the port's default folds `query_across`. Over NATS it is one
+request (`AggregateRequest`). Nexus's Requests page sums its frames this way
+(#2312, ADR `docs/adr/20261226_store_aggregation.md`).
 
 ## Authorization
 
@@ -135,7 +149,7 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
 | `record_many` | `activity_log:Record` | `actor/<each event's actor_id>`, once per actor |
 | `query` | `activity_log:Query` | `actor/<actor_id>` |
 | `query_stream` | `activity_log:QueryStream` | `actor/<actor_id>` |
-| `query_across` | `activity_log:QueryStream` | each actor read (the others left out) |
+| `query_across`, `aggregate` | `activity_log:QueryStream` | each actor read (the others left out) |
 | `list_actors` | `activity_log:ListActors` | each actor listed |
 | `shutdown` | `activity_log:Shutdown` | `service/-` |
 
@@ -272,7 +286,7 @@ Requests and replies above the broker limit (8 MiB, or lower) overflow as
 transfer frames up to 256 MiB; above
 that, at the overflow host's capacity, or with an older peer, the call fails
 with non-retryable `PAYLOAD_TOO_LARGE`. Micro-service error headers raise
-instead of becoming an empty success. Overflowed values are held whole in
+instead of becoming an empty success; `DEADLINE_EXCEEDED` raises `TimeoutError`. Overflowed values are held whole in
 memory; results that should not be require streaming or a storage reference. No RPC is automatically replayed after transport failure:
 a timeout can hide a completed operation. Reconcile its outcome before retrying.
 `close()` releases only the client's transport, including for vector storage.

@@ -10,6 +10,7 @@ from naas_abi_core.services.document.adapters.secondary.document_sql import Docu
 from naas_abi_core.services.document.DocumentPort import (
     DocumentAdapterError,
     DocumentStorageError,
+    DocumentTimeoutError,
     UniqueViolation,
 )
 from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
@@ -109,6 +110,10 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
             # generated SQL, not a transient condition; never retry these.
             raise DocumentAdapterError(
                 "PostgreSQL rejected a malformed document store query"
+            ) from exc
+        except psycopg.errors.QueryCanceled as exc:
+            raise DocumentTimeoutError(
+                "PostgreSQL document storage operation took too long"
             ) from exc
         except (psycopg.Error, PoolTimeout, PoolClosed) as exc:
             raise DocumentStorageError(

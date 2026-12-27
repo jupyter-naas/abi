@@ -75,12 +75,17 @@ describe('Requests live', () => {
     expect(next.since).toBe(SUMMARY.since);
   });
 
-  it('moves the frame forward to the last request: whole buckets drop off its start', () => {
+  it('moves the frame forward to the last request, and loses no request of its length', () => {
     const next = addRequestsToSummary(SUMMARY, [row('usr_a', 4, '2026-12-08T12:20:00Z')]);
-    expect(next.since).toBe('2026-12-08T11:00:00.000Z');
-    expect(next.until).toBe('2026-12-08T13:00:00.000Z');
-    expect(next.timeline.map((b) => b.counts)).toEqual([{ '5xx': 1 }, { '2xx': 1 }]);
-    expect([next.total, next.errors]).toEqual([2, 1]);
+    expect([next.since, next.until]).toEqual([SUMMARY.since, '2026-12-08T12:20:00.000Z']);
+    expect(next.timeline.map((b) => b.counts)).toEqual([{ '2xx': 2 }, { '5xx': 1 }, { '2xx': 1 }]);
+    expect([next.total, next.errors]).toEqual([4, 1]);
+
+    // A whole bucket has passed: the first one is out of the frame.
+    const later = addRequestsToSummary(next, [row('usr_a', 5, '2026-12-08T13:10:00Z')]);
+    expect([later.since, later.until]).toEqual(['2026-12-08T11:00:00.000Z', '2026-12-08T13:10:00.000Z']);
+    expect(later.timeline.map((b) => b.counts)).toEqual([{ '5xx': 1 }, { '2xx': 1 }, { '2xx': 1 }]);
+    expect([later.total, later.errors]).toEqual([3, 1]);
     expect(addRequestsToSummary(SUMMARY, [])).toBe(SUMMARY);
   });
 });

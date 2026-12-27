@@ -1,21 +1,32 @@
+import base64
+import json
 import sqlite3
+import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 from unittest.mock import Mock, patch
 
 import pytest
+from naas_abi_core.services.document.adapters.secondary.document_codec import (
+    sqlite_field,
+)
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
     DocumentSecondaryAdapterSQLite,
 )
 from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     DocumentStorageError,
+    DocumentWrite,
     FieldSpec,
     UniqueViolation,
 )
 from naas_abi_core.services.document.tests.document__secondary_adapter__generic_test import (
     DocumentSecondaryAdapterContract,
 )
+from naas_abi_core.utils.aggregation import Grouping, Key
 
 
 class TestDocumentSecondaryAdapterSQLite(DocumentSecondaryAdapterContract):
@@ -183,6 +194,87 @@ class TestDocumentSecondaryAdapterSQLite(DocumentSecondaryAdapterContract):
             ).fetchall()  # nosec B608
         assert any("abi_doc_" in row[-1] and "<expr>=" in row[-1] for row in plan), plan
 
+    @pytest.mark.parametrize("direction", ["asc", "desc"])
+    def test_a_page_of_a_datetime_range_reads_only_its_own_rows(self, docs, direction):
+        """A page starts its index scan at the cursor and stops when it is full, whatever
+        the size of the range or of the collection (#2312)."""
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="events",
+                fields=(
+                    FieldSpec(name="at", type="datetime", indexed=True),
+                    FieldSpec(name="kind", type="string", indexed=True),
+                ),
+            ),
+        )
+        base = datetime(2026, 12, 8, tzinfo=UTC)
+        docs.put_batch(
+            "module",
+            [
+                # Two documents per instant: a page can end between them.
+                DocumentWrite(
+                    "events",
+                    f"e{n:03d}",
+                    {"at": base + timedelta(minutes=n // 2), "kind": "request"},
+                )
+                for n in range(400)
+            ],
+        )
+        where = [
+            ("kind", "eq", "request"),
+            ("at", "gte", base + timedelta(minutes=10)),
+            ("at", "lte", base + timedelta(minutes=189)),
+        ]
+        expected = [f"e{n:03d}" for n in range(20, 380)]
+        if direction == "desc":
+            expected.reverse()
+
+        parsed = 0
+
+        def counting(raw, key):
+            nonlocal parsed
+            parsed += key == "kind"  # not in the index: once per row looked at
+            return sqlite_field(raw, key)
+
+        with docs.transaction() as connection:
+            connection.create_function(
+                "document_field", 2, counting, deterministic=True
+            )
+
+        found, cursor, costs = [], None, []
+        while True:
+            parsed = 0
+            page = docs.find("module", "events", where, ("at", direction), 25, cursor)
+            costs.append(parsed)
+            found += [document.id for document in page.items]
+            cursor = page.cursor
+            if cursor is None:
+                break
+        assert found == expected
+        assert 0 < max(costs) < 100, costs
+
+    def test_a_tampered_cursor_does_not_leave_the_range(self, docs):
+        docs.ensure_collection(
+            "module",
+            CollectionSpec(
+                name="events",
+                fields=(FieldSpec(name="at", type="datetime", indexed=True),),
+            ),
+        )
+        base = datetime(2026, 12, 8, tzinfo=UTC)
+        for n in range(6):
+            docs.put(
+                "module", "events", f"e{n}", {"at": base + timedelta(minutes=n)}, None
+            )
+        where = [("at", "gte", base + timedelta(minutes=2))]
+        cursor = docs.find("module", "events", where, ("at", "asc"), 1, None).cursor
+        token = json.loads(base64.urlsafe_b64decode(cursor))
+        token["key"][2] = "2000-01-01T00:00:00.000000+00:00"
+        forged = base64.urlsafe_b64encode(json.dumps(token).encode()).decode()
+        page = docs.find("module", "events", where, ("at", "asc"), 10, forged)
+        assert [document.id for document in page.items] == ["e2", "e3", "e4", "e5"]
+
     @pytest.fixture
     def peer(self, tmp_path, adapter):
         peer = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
@@ -347,3 +439,99 @@ class TestConnectionPool:
 def test_negative_pool_size_is_refused(tmp_path):
     with pytest.raises(ValueError, match="pool_size"):
         DocumentSecondaryAdapterSQLite(str(tmp_path / "x.sqlite"), pool_size=-1)
+
+
+def test_an_aggregate_over_a_range_of_dates_calls_no_python_per_row(tmp_path):
+    """Each call SQLite makes to Python waits for the interpreter: next to one busy
+    thread, a read of 1 s took over a minute (#2312)."""
+    module = "naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite"
+    calls: list[str] = []
+
+    def counted(name, function):
+        def call(*args):
+            calls.append(name)
+            return function(*args)
+
+        return call
+
+    names = (
+        "compare_numeric_text",
+        "encoded_bytes_sort_key",
+        "sqlite_field",
+        "sqlite_json_key",
+        "sqlite_numeric_text",
+    )
+    with ExitStack() as stack:
+        for name in names:
+            original = getattr(sys.modules[module], name)
+            stack.enter_context(patch(f"{module}.{name}", counted(name, original)))
+        store = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        fields = (FieldSpec(name="at", type="datetime", indexed=True),)
+        store.ensure_collection("module", CollectionSpec(name="events", fields=fields))
+        base, total = datetime(2026, 1, 1, tzinfo=UTC), 1_000
+        store.put_batch(
+            "module",
+            [
+                DocumentWrite(
+                    "events",
+                    f"e{n}",
+                    {"at": base + timedelta(seconds=n), "kind": "a", "in": {"n": n}},
+                )
+                for n in range(total)
+            ],
+        )
+        where = [
+            ("kind", "eq", "a"),
+            ("at", "gte", base),
+            ("at", "lte", base + timedelta(seconds=total)),
+        ]
+        groupings = (Grouping(by=(Key(("kind",)),), quantile_of=("in", "n")),)
+        for limit in (None, total - 1):
+            calls.clear()
+            figures = store.aggregate(
+                "module", "events", where, groupings, ("at", "asc"), limit
+            )
+            assert figures.groupings[0][0].count == (limit or total)
+            assert len(calls) < 50, Counter(calls)
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("field", ["n", "é"])  # projected, or read from the document
+def test_an_aggregate_its_limit_cuts_closes_its_rows_in_the_transaction(
+    tmp_path, field
+):
+    """Closed later, a PostgreSQL cursor would be closed on a pooled connection
+    another caller may hold by then."""
+    store = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    steps: list[str] = []
+    transaction, json_rows = store.transaction, store.json_rows
+
+    @contextmanager
+    def watched_transaction(**options):
+        with transaction(**options) as connection:
+            yield connection
+        steps.append("transaction ended")
+
+    def watched_rows(*args):
+        try:
+            yield from json_rows(*args)
+        finally:
+            steps.append("rows closed")
+
+    try:
+        store.ensure_collection("module", CollectionSpec(name="records"))
+        for n in range(4):
+            store.put("module", "records", f"d{n}", {field: n}, None)
+        with (
+            patch.object(store, "transaction", watched_transaction),
+            patch.object(store, "json_rows", watched_rows),
+        ):
+            figures = store.aggregate(
+                "module", "records", (), (Grouping(quantile_of=(field,)),), None, 2
+            )
+        assert figures.truncated
+        assert steps == ["rows closed", "transaction ended"]
+    finally:
+        store.close()
