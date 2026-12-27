@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earthを利用できません",
-        "layerLookupFailed": "レイヤーの検索に失敗しました",
-        "feedFailed": "{title}のフィードの取得に失敗しました",
         "firmsFailed": "FIRMSの取得元でエラーが発生しました",
         "flightsFailed": "フライトの取得に失敗しました",
         "gdacsFailed": "GDACSの取得に失敗しました",

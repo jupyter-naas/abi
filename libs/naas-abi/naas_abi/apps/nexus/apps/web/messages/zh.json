@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth 不可用",
-        "layerLookupFailed": "查找图层失败",
-        "feedFailed": "{title} 数据源出错",
         "firmsFailed": "FIRMS 上游出错",
         "flightsFailed": "无法获取航班",
         "gdacsFailed": "无法获取 GDACS 数据",

@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth를 사용할 수 없음",
-        "layerLookupFailed": "레이어 조회 실패",
-        "feedFailed": "{title} 피드 실패",
         "firmsFailed": "FIRMS 업스트림 실패",
         "flightsFailed": "항공편을 가져오지 못했습니다",
         "gdacsFailed": "GDACS를 가져오지 못했습니다",

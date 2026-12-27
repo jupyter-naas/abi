@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth nicht verfügbar",
-        "layerLookupFailed": "Die Ebene konnte nicht gefunden werden",
-        "feedFailed": "Der Feed {title} ist fehlgeschlagen",
         "firmsFailed": "Die FIRMS-Quelle ist fehlgeschlagen",
         "flightsFailed": "Die Flüge konnten nicht abgerufen werden",
         "gdacsFailed": "Die GDACS-Daten konnten nicht abgerufen werden",

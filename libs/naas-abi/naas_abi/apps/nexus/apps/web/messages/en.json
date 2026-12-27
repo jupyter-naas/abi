@@ -5580,8 +5580,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth unavailable",
-        "layerLookupFailed": "Layer lookup failed",
-        "feedFailed": "{title} feed failed",
         "firmsFailed": "FIRMS upstream failed",
         "flightsFailed": "Flights fetch failed",
         "gdacsFailed": "GDACS fetch failed",

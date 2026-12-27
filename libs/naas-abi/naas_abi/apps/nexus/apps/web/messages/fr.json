@@ -5580,8 +5580,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth indisponible",
-        "layerLookupFailed": "Échec de la recherche de la couche",
-        "feedFailed": "Échec du flux {title}",
         "firmsFailed": "Échec de la source FIRMS",
         "flightsFailed": "Échec de la récupération des vols",
         "gdacsFailed": "Échec de la récupération GDACS",

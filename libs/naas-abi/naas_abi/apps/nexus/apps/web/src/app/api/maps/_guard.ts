@@ -3,8 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireSignedIn } from '@/lib/web-pass-server';
 
 /**
- * What every Maps proxy keeps (`/api/maps/*`, but `custom/`, which takes the
- * caller's Bearer token):
+ * What every Maps proxy keeps (`/api/maps/*`):
  *
  * - it answers signed-in users only (their web pass, `lib/web-pass-server.ts`);
  * - each user makes at most `perMinute` requests a minute to one proxy;
