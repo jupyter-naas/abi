@@ -30,7 +30,6 @@ DATA_SERVICES = {
     "nats",
     "mcp-server",
     "rabbitmq",
-    "dagster",
 }
 
 

@@ -239,8 +239,7 @@ ABI_SMOKE_DIR=~/abi-smoke ABI_SMOKE_KEEP=1 scripts/cli_smoke.sh nats   # keep it
   is the package's `workflows/`, `pipelines/` or `integrations/` folder
   (`component_destination`), the only folders discovery scans; an explicit path
   elsewhere warns and prints no "builds it" promise. Elsewhere the
-  in-engine templates are unchanged. `abi new orchestration` still refuses
-  (`_REMOTE_ALTERNATIVES`). The SDK's rules for these classes (names, building,
+  in-engine templates are unchanged. The SDK's rules for these classes (names, building,
   `expose_workflow`) are in `libs/naas-abi-sdk/AGENTS.md`; the module template's
   `workflows/`, `pipelines/` and `integrations/` folders each carry an `AGENTS.md`.
 - Messages tell the user the next command to run; failures raise
@@ -305,10 +304,7 @@ Decision:
 - Nothing waits for Jaeger. The engine sends spans in the background and drops them
   while Jaeger is down, so a tracing problem never stops the platform.
 - OTLP and the query API have no login, so Jaeger is on the `tracing` network only,
-  which only the engines join: `abi` (the engine and the Nexus API) and, where it runs,
-  `dagster` (legacy: `abi stack start --legacy`, a project without NATS, Dokploy
-  without NATS), which builds an `Engine()` from the same config and so sends spans to
-  `telemetry.otlp_endpoint`. Remote modules, the IdP, mcp-server and nexus-web are on
+  which only the engine joins: `abi` (the engine and the Nexus API). Remote modules, the IdP, mcp-server and nexus-web are on
   `abi-network` and cannot read traces (`/api/v3/traces`) or write spans. `jaeger-init`
   is on `tracing` too (it only changes the volume owner). A remote module reaches the
   platform through NATS only.

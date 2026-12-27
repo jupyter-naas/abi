@@ -1,8 +1,8 @@
 """The ABI repository's own setup runs on NATS, like a generated project.
 
 Its `config.yaml` (`abi dev up`) and `config.local.yaml` (`abi stack start`)
-have a `nats:` block, and its docker-compose.yml keeps Dagster and RabbitMQ
-behind the `legacy` profile.
+have a `nats:` block, and its docker-compose.yml keeps RabbitMQ behind the
+`legacy` profile.
 """
 
 import importlib
@@ -25,7 +25,7 @@ dev = importlib.import_module("naas_abi_cli.cli.dev")
 stack = importlib.import_module("naas_abi_cli.cli.stack")
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-LEGACY_SERVICES = {"dagster", "rabbitmq"}
+LEGACY_SERVICES = {"rabbitmq"}
 NATS_SECRETS = {
     "NATS_ENGINE_PASSWORD": "nats-engine-password-for-the-test",
     "NATS_AUTH_PASSWORD": "nats-auth-password-for-the-test",
@@ -124,21 +124,18 @@ def test_the_repository_stack_runs_on_nats() -> None:
         assert not LEGACY_SERVICES & set(service.get("depends_on", {})), name
 
 
-def test_dagster_and_rabbitmq_are_behind_the_legacy_profile() -> None:
-    assert LEGACY_SERVICES <= set(_services(("legacy",)))
-    for name in LEGACY_SERVICES:
-        assert _services(("legacy",))[name]["profiles"] == ["legacy"]
-    # Next to an engine on NATS, Dagster's engine never serves.
-    assert "ABI_ENGINE_ROLE=client" in _services(("legacy",))["dagster"]["environment"]
+def test_rabbitmq_is_behind_the_legacy_profile() -> None:
+    legacy = _services(("legacy",))
+
+    assert set(legacy) - set(_services()) == LEGACY_SERVICES
+    assert legacy["rabbitmq"]["profiles"] == ["legacy"]
 
 
-def test_the_legacy_overlay_reaches_the_engines() -> None:
-    """`abi stack start --legacy` hands its overlay to abi and dagster."""
+def test_the_legacy_overlay_reaches_the_engine() -> None:
+    """`abi stack start --legacy` hands its overlay to abi."""
     passed = f"ABI_CONFIG_OVERLAY=${{{stack.STACK_OVERLAY_ENV}:-}}"
-    services = _services(("legacy",))
 
-    for name in ("abi", "dagster"):
-        assert passed in services[name]["environment"], name
+    assert passed in _services(("legacy",))["abi"]["environment"]
 
 
 def _compose_services(tmp_path: Path, *profiles: str) -> set[str]:

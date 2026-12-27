@@ -31,11 +31,11 @@ from .stack_runtime import (
 from .stack_services import SERVICE_CATALOG, evaluate_service_readiness
 from .stack_tui import StackTUI
 
-# Dagster and the RabbitMQ bus, legacy: the ABI repository's docker-compose.yml
-# keeps them behind this profile.
+# The RabbitMQ bus, legacy: the ABI repository's docker-compose.yml keeps it
+# behind this profile.
 LEGACY_PROFILE = "legacy"
-# The compose variable the repository's abi and dagster services pass on to the
-# engine as ABI_CONFIG_OVERLAY. Its own name, so a shell's ABI_CONFIG_OVERLAY
+# The compose variable the repository's abi service passes on to the engine as
+# ABI_CONFIG_OVERLAY. Its own name, so a shell's ABI_CONFIG_OVERLAY
 # (a host path) never reaches the containers.
 STACK_OVERLAY_ENV = "ABI_STACK_CONFIG_OVERLAY"
 # Relative to the project, which the containers mount as their working directory.
@@ -199,16 +199,16 @@ def _write_legacy_overlay(project: Path) -> Path:
 
 
 def _start_legacy_stack(project: Path) -> None:
-    """Start the `legacy` profile too (Dagster, RabbitMQ) and run the engine
-    without NATS, its bus on RabbitMQ."""
+    """Start the `legacy` profile too (RabbitMQ) and run the engine without
+    NATS, its bus on it."""
     _require_legacy_profile()
     overlay = _write_legacy_overlay(project)
     _use_profile(LEGACY_PROFILE)
     os.environ[STACK_OVERLAY_ENV] = overlay.relative_to(project).as_posix()
     click.echo(
-        "Legacy stack: Dagster and the RabbitMQ bus, with the engine's `nats:` block "
-        f"off ({LEGACY_OVERLAY}). They are legacy and will be removed in the next "
-        "major."
+        "Legacy stack: the RabbitMQ bus, with the engine's `nats:` block off "
+        f"({LEGACY_OVERLAY}). It is legacy and will be removed in the next major, "
+        "and nothing schedules module orchestrations or dataset maintenance on it."
     )
 
 
@@ -318,7 +318,7 @@ def stack() -> None:
     default=False,
     help=(
         "Legacy, to be removed in the next major: also start the `legacy` "
-        "profile (Dagster, RabbitMQ) and run the engine without NATS, its bus on "
+        "profile (RabbitMQ) and run the engine without NATS, its bus on "
         "RabbitMQ. Default: the stack on NATS."
     ),
 )
@@ -369,7 +369,7 @@ def stack_tui(interval: float) -> None:
     default=False,
     help=(
         "Legacy, to be removed in the next major: also start the `legacy` "
-        "profile (Dagster, RabbitMQ) and run the engine without NATS, its bus on "
+        "profile (RabbitMQ) and run the engine without NATS, its bus on "
         "RabbitMQ. Default: the stack on NATS."
     ),
 )

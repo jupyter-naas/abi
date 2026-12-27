@@ -1,7 +1,7 @@
 """
 Minimal HTTP SPARQL server wrapping :class:`pyoxigraph.Store`.
 
-This exists for the `abi dev` no-docker dev runtime: api and dagster need to
+This exists for the `abi dev` no-docker dev runtime: several processes may
 share a triple store concurrently, but the in-process oxigraph adapter is
 single-writer file-locked. Running this server in its own process gives the
 other services a real SPARQL 1.1 endpoint over HTTP, while staying inside

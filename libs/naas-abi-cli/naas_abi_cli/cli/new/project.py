@@ -218,10 +218,10 @@ def _print_next_steps(project_path: str, nats: bool, admin_email: str) -> None:
         "Run the project on NATS (default): kernel services, the bus, jobs and "
         "module discovery go through a NATS broker, and modules can run in "
         "their own process. --without-nats (legacy) creates the classic "
-        "in-process project (RabbitMQ in docker-compose, Dagster, no broker "
-        "for `abi dev`), with the legacy naas-abi-core[dagster,rabbitmq] "
-        "extras. Dagster, RabbitMQ and --without-nats are legacy and will be "
-        "removed in the next major."
+        "in-process project (RabbitMQ in docker-compose, no broker for `abi "
+        "dev`, nothing that schedules work), with the legacy "
+        "naas-abi-core[rabbitmq] extra. RabbitMQ and --without-nats are legacy "
+        "and will be removed in the next major."
     ),
 )
 @click.option(
@@ -321,13 +321,11 @@ def new_project(
 
     # The project's own module holds the default agent, which the engine loads,
     # so it stays in-engine in both modes. `abi new module` adds remote ones.
-    # Only a classic project gets a Dagster orchestration: NATS ones use jobs.
     new_module(
         project_name,
         os.path.join(project_path, "src"),
         quiet=True,
         kind="in-engine",
-        orchestration=not with_nats,
     )
 
     if with_local_deploy:
@@ -360,7 +358,7 @@ def new_project(
     # naas-abi-core[all] includes the nats extra. A NATS project also adds the
     # SDK with its agent extra, which the remote modules under src/ import, and
     # naas-abi-idp, the built-in identity provider. A classic one adds the
-    # legacy extras, which [all] leaves out: Dagster and RabbitMQ.
+    # legacy extra, which [all] leaves out: RabbitMQ.
     core_extras = ",".join(("all",) if with_nats else ("all", *LEGACY_EXTRAS))
     subprocess.run(
         [

@@ -10,7 +10,6 @@ Managed services:
   - api         (FastAPI, uvicorn; its Slides render check needs a Chromium:
                  without a Chrome or Chromium on PATH, Playwright's headless
                  shell is installed once, see `slides_chromium.py`)
-  - dagster     (Dagster dev UI; legacy, needs naas-abi-core[dagster])
   - nexus-web   (Next.js dev server)
 
 Added by a mode or a flag:
@@ -18,12 +17,10 @@ Added by a mode or a flag:
   - jaeger      (Jaeger v2, OpenTelemetry traces; requires the `jaeger` binary)
 
 `abi dev up` runs the engine in NATS mode when the project config has a
-`nats:` block: it starts nats first and leaves dagster out (module jobs replace
-it, and a second engine would compete for the serving lease). A project
-without one runs in-process, with dagster and without the broker or the
-modules. Dagster is legacy, to be removed in the next major: it starts only
-when the project installs the naas-abi-core[dagster] extra. `--with-nats` and
-`--without-nats` choose the mode whatever the config says. `--with-tracing` starts a
+`nats:` block: it starts nats first, and module jobs run in the engine. A
+project without one runs in-process (legacy), without the broker, the modules
+or anything that schedules work. `--with-nats` and `--without-nats` choose the
+mode whatever the config says. `--with-tracing` starts a
 native Jaeger and has the engine export spans to it. Jaeger keeps the traces on
 disk in `storage/jaeger` for 7 days, across restarts. The project config is
 left untouched: a generated overlay (`.abi/dev/dev.overlay.yaml`, via
@@ -61,7 +58,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import click
-from naas_abi_core.utils.LegacyExtras import LEGACY_NOTICE, install_hint
 from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
@@ -78,6 +74,7 @@ from naas_abi_cli.cli.admin_credentials import (
     nats_callout_issuer,
     nats_login,
 )
+from naas_abi_cli.cli.deploy.local import MIGRATE_TO_NATS_DOC
 from naas_abi_cli.cli.dev_modules import (
     IDP_ISSUER_ENV,
     builtin_identity,
@@ -137,7 +134,6 @@ PORT_RELEASE_WAIT_SECONDS = 5.0
 SERVICE_PORT_BASES = {
     "oxigraph": 7878,  # 7878..8777
     "api": 9879,  # 9879..10778
-    "dagster": 11000,  # 11000..11899
     "nexus-web": 12000,  # 12000..12899
     "nats": 13000,  # 13000..13899 (client port; see NATS_MONITOR_PORT_OFFSET)
     "jaeger": 15000,  # 15000..15899 (query API + UI; see _jaeger_ports)
@@ -160,10 +156,10 @@ NEXUS_WEB_DIR = NEXUS_ROOT / "apps" / "web"
 ALT_NEXUS_ROOT = Path(".abi") / NEXUS_ROOT
 ALT_NEXUS_WEB_DIR = ALT_NEXUS_ROOT / "apps" / "web"
 
-# Order matters: oxigraph must come up before api/dagster, since they connect
-# to it on boot. nexus-web is independent of oxigraph but ordered last so
+# Order matters: oxigraph must come up before the api, which connects to
+# it on boot. nexus-web is independent of oxigraph but ordered last so
 # the API URL is available when Next.js starts polling it.
-ALL_SERVICES = ("oxigraph", "api", "dagster", "nexus-web")
+ALL_SERVICES = ("oxigraph", "api", "nexus-web")
 
 # Selectable via `--service`, and added by their mode: nats in NATS mode (a
 # project with a `nats:` block, or `--with-nats`), jaeger with `--with-tracing`.
@@ -181,9 +177,9 @@ NATS_MAX_PAYLOAD = "8MB"
 # nothing is explicitly selected.
 KNOWN_SERVICES = ALL_SERVICES + OPTIONAL_SERVICES
 
-# Start order. nats comes before the api and dagster: in NATS mode their engine
-# connects to it while booting. Stopping goes the other way round.
-START_ORDER = ("oxigraph", "nats", "jaeger", "api", "dagster", "nexus-web")
+# Start order. nats comes before the api: in NATS mode its engine connects to
+# it while booting. Stopping goes the other way round.
+START_ORDER = ("oxigraph", "nats", "jaeger", "api", "nexus-web")
 
 # The overlay `abi dev up` hands the engine through this variable.
 CONFIG_OVERLAY_ENV = "ABI_CONFIG_OVERLAY"
@@ -205,13 +201,13 @@ JAEGER_GRPC_PORT_OFFSET = 2000
 # boot — `Engine.load()`, behind the lazy app factory — narrates itself only at
 # DEBUG. At the library default (WARNING) that whole phase is silent, so a boot
 # that is merely slow is indistinguishable from one that is wedged. Default the
-# api and dagster processes to DEBUG here and let `--log-level` dial it back.
+# api process to DEBUG here and let `--log-level` dial it back.
 LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
 DEFAULT_LOG_LEVEL = "DEBUG"
 
 
 def _resolve_log_level(log_level: str | None) -> str:
-    """Pick the LOG_LEVEL handed to the api/dagster processes.
+    """Pick the LOG_LEVEL handed to the api process.
 
     Explicit `--log-level` wins; otherwise a LOG_LEVEL already exported in the
     parent environment is honoured (so the flag adds a knob without taking the
@@ -431,13 +427,11 @@ def _wait_until_ready(port: int, max_wait: float = 90.0, path: str = "/") -> boo
 
 
 def _oxigraph_url(ports: dict[str, int]) -> str:
-    # Server-to-server (api/dagster -> oxigraph), same host, never a browser.
+    # Server-to-server (api -> oxigraph), same host, never a browser.
     return f"http://{PROBE_HOST}:{ports['oxigraph']}"
 
 
 OXIGRAPH_TOKEN_ENV = "OXIGRAPH_TOKEN"
-# The stack services that read the token when they start.
-OXIGRAPH_CLIENTS = ("api", "dagster")
 
 
 def _oxigraph_token_path() -> Path:
@@ -465,15 +459,13 @@ def _oxigraph_token() -> str:
 
 
 def _oxigraph_launch_token() -> str:
-    """The token of the SPARQL server about to start: the current one while a
-    service that read it at its start (api, dagster) still runs, so restarting
-    the server alone keeps them working; a fresh one otherwise."""
+    """The token of the SPARQL server about to start: the current one while the
+    api, which read it at its start, still runs, so restarting the server alone
+    keeps it working; a fresh one otherwise."""
     current = _oxigraph_token()
-    if current:
-        for name in OXIGRAPH_CLIENTS:
-            pid = _read_pid(_service_spec(name, 0))
-            if pid is not None and _pid_alive(pid):
-                return current
+    api_pid = _read_pid(_service_spec("api", 0))
+    if current and api_pid is not None and _pid_alive(api_pid):
+        return current
     return _new_oxigraph_token()
 
 
@@ -506,7 +498,7 @@ def _launch_oxigraph(spec: ServiceSpec) -> int:
 
 
 def _nats_url(ports: dict[str, int]) -> str:
-    # Server-to-server (api/dagster -> nats), same host, never a browser.
+    # Server-to-server (api -> nats), same host, never a browser.
     return f"nats://{PROBE_HOST}:{ports['nats']}"
 
 
@@ -574,29 +566,11 @@ def _api_origin(ports: dict[str, int]) -> str:
     return f"http://{BROWSER_HOST}:{ports['api']}"
 
 
-DAGSTER_MISSING = (
-    "dagster: not installed in this project, so it is left out. "
-    f"{LEGACY_NOTICE} Start on NATS with `--with-nats` (module jobs and "
-    "dataset maintenance run in the engine), or keep Dagster. "
-    f"{install_hint('dagster')}"
+IN_PROCESS_NOTICE = (
+    "In-process mode (legacy): nothing schedules module orchestrations or dataset "
+    "maintenance. Module jobs do on NATS: start with `--with-nats`, or move the "
+    f"project to it ({MIGRATE_TO_NATS_DOC})."
 )
-
-
-def _project_lacks_dagster() -> bool:
-    """Whether the project's environment exists without the `dagster` command.
-
-    naas-abi-core installs Dagster only with its legacy `dagster` extra. A
-    project with no environment yet is not judged: `uv run` creates it.
-    """
-    venv = Path(os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")
-    if not venv.is_absolute():
-        venv = _project_root() / venv
-    if not venv.is_dir():
-        return False
-    return not any(
-        (venv / folder / name).exists()
-        for folder, name in (("bin", "dagster"), ("Scripts", "dagster.exe"))
-    )
 
 
 def _jaeger_ports(query_port: int) -> dict[str, int]:
@@ -948,7 +922,7 @@ def _launch_api(
 
 
 def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> None:
-    """The stack's public origins, for every engine process: configs render
+    """The stack's public origins, for the api: configs render
     {{ secret.PUBLIC_WEB_HOST }} and {{ secret.PUBLIC_API_HOST }}, and a
     missing secret fails the config without a TTY."""
     # Ensure Nexus API builds links (invitations) against the dynamically
@@ -971,50 +945,9 @@ def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> No
     env["API_URL"] = api_origin
     # The built-in IdP's issuer (config: `{{ secret.ABI_IDP_ISSUER }}`): Nexus
     # serves it at /idp on this origin. Like the origins above, only when the
-    # .env does not say otherwise (the dotenv adapter reads .env first). Every
-    # engine process loads the project's config, so every one gets it: without
-    # it a config naming the issuer hard-fails (no TTY to ask).
+    # .env does not say otherwise (the dotenv adapter reads .env first).
+    # Without it a config naming the issuer hard-fails (no TTY to ask).
     env[IDP_ISSUER_ENV] = f"{api_origin}/idp"
-
-
-def _launch_dagster(
-    spec: ServiceSpec,
-    ports: dict[str, int],
-    log_level: str | None = None,
-    skip_ontology_loading: bool = True,
-    config_overlay: Path | None = None,
-) -> int:
-    env = os.environ.copy()
-    if config_overlay is not None:
-        env[CONFIG_OVERLAY_ENV] = str(config_overlay)
-    env.setdefault("DAGSTER_HOME", str(_project_root() / ".dagster"))
-    Path(env["DAGSTER_HOME"]).mkdir(parents=True, exist_ok=True)
-    # dagster and the api share this stack's single oxigraph, so the ontology
-    # bootstrap only needs to happen once. Letting both do it doubles tens of
-    # thousands of triple inserts and makes them contend for the same writes.
-    # The api owns it — except when it isn't running, where dagster has to do
-    # the bootstrap itself or the store stays empty.
-    if skip_ontology_loading:
-        env["ABI_SKIP_ONTOLOGY_LOADING"] = "true"
-    # Dagster loads the same engine in its code server, so it goes silent in
-    # the same way the api does. This is our loguru sink, not dagster's own
-    # `--log-level` (left at its default so the daemon doesn't drown the pane).
-    env["LOG_LEVEL"] = _resolve_log_level(log_level)
-    _point_at_oxigraph(env, ports)
-    _set_public_hosts(env, ports["nexus-web"], ports["api"])
-    cmd = [
-        "uv",
-        "run",
-        "dagster",
-        "dev",
-        "--host",
-        BIND_HOST,
-        "--port",
-        str(spec.port),
-        "-m",
-        "naas_abi_core.apps.dagster.dagster",
-    ]
-    return _spawn(spec, cmd, _project_root(), env)
 
 
 def _launch_nexus_web(spec: ServiceSpec, ports: dict[str, int]) -> int:
@@ -1123,7 +1056,6 @@ def _ensure_nexus_web_sources(project_root: Path) -> None:
 SERVICE_READY_PATHS = {
     "oxigraph": "/health",
     "api": "/",
-    "dagster": "/",
     "nexus-web": "/",
     "nats": "/healthz",  # probed against the derived monitor port, not ports["nats"] -- see _ready_probe_port
     "jaeger": "/",  # the query API / UI port
@@ -1143,7 +1075,6 @@ def _start_service(
     name: str,
     ports: dict[str, int],
     log_level: str | None = None,
-    selected: list[str] | None = None,
     config_overlay: Path | None = None,
 ) -> ServiceSpec:
     existing_spec = _service_spec(name, ports[name])
@@ -1184,14 +1115,6 @@ def _start_service(
         pid = _launch_api(spec, ports, log_level, **extra)
     elif name == "nexus-web":
         pid = _launch_nexus_web(spec, ports)
-    elif name == "dagster":
-        # No explicit selection == the default `abi dev up`, which starts the
-        # api too, so it is the ontology owner.
-        api_is_running = "api" in (selected if selected is not None else ALL_SERVICES)
-        extra = {"config_overlay": config_overlay} if config_overlay else {}
-        pid = _launch_dagster(
-            spec, ports, log_level, skip_ontology_loading=api_is_running, **extra
-        )
     else:
         raise click.ClickException(f"Unknown service: {name}")
     _pid_path(spec).write_text(f"{pid}\n")
@@ -1204,7 +1127,7 @@ def _stop_service(name: str, port: int, force: bool = False) -> None:
 
     Default: SIGTERM the process group, wait up to 10s, escalate to
     SIGKILL only if it doesn't die in time (graceful shutdown lets
-    uvicorn/dagster flush logs and release sockets cleanly).
+    uvicorn flush logs and release sockets cleanly).
 
     With ``force=True``: send SIGKILL immediately. No grace period. Used
     by the `Q` hotkey when you want out *now*.
@@ -1432,7 +1355,6 @@ def _stop_any(name: str, ports: dict[str, int], force: bool = False) -> None:
 _SERVICE_STYLES = {
     "oxigraph": "cyan",
     "api": "green",
-    "dagster": "blue",
     "nexus-web": "magenta",
     "nats": "yellow",
 }
@@ -1977,8 +1899,8 @@ def _follow_until_interrupt(
                 t.join(timeout=1.5)
             log_threads.clear()
 
-            # 2. Stop the service processes (reverse order: api/dagster
-            #    before oxigraph so they don't get cranky losing the store).
+            # 2. Stop the service processes (reverse order: the api
+            #    before oxigraph so it doesn't get cranky losing the store).
             for spec in reversed(started):
                 _stop_any(spec.name, ports)
 
@@ -1999,12 +1921,12 @@ def _follow_until_interrupt(
                 if name not in KNOWN_SERVICES:
                     started.append(start_module(name))
                     continue
-                spec = _start_service(name, ports, log_level, selected_names)
+                spec = _start_service(name, ports, log_level)
                 started.append(spec)
                 # Same boot-dependency wait as the initial `dev_up`.
                 if (
                     name == "oxigraph"
-                    and any(n in selected_names for n in ("api", "dagster"))
+                    and "api" in selected_names
                     and not _wait_until_ready(spec.port, max_wait=15.0, path="/health")
                 ):
                     console.print(
@@ -2162,19 +2084,14 @@ def _validate_services(selected: tuple[str, ...]) -> list[str]:
 def _services_for(
     services: tuple[str, ...], *, with_nats: bool, with_tracing: bool = False
 ) -> list[str]:
-    """Services `abi dev up` starts. With NATS, dagster is left out unless asked
-    for: a second engine would compete for the serving lease and for discovery,
-    and module jobs replace its schedules. nats comes with an engine (api,
-    dagster): a selection without one, such as nexus-web, needs no broker.
-    With tracing, jaeger is added."""
-    engine = not services or any(s in ("api", "dagster") for s in services)
+    """Services `abi dev up` starts. nats comes with the engine (api): a
+    selection without it, such as nexus-web, needs no broker. With tracing,
+    jaeger is added."""
+    engine = not services or "api" in services
     extra = (("nats",) if with_nats and engine else ()) + (
         ("jaeger",) if with_tracing else ()
     )
-    if services:
-        return _validate_services((*services, *extra))
-    defaults = [s for s in ALL_SERVICES if not (with_nats and s == "dagster")]
-    return _validate_services((*defaults, *extra))
+    return _validate_services((*(services or ALL_SERVICES), *extra))
 
 
 def _services_to_stop(services: tuple[str, ...]) -> list[str]:
@@ -2196,8 +2113,7 @@ def dev() -> None:
     help=(
         "Limit to the given service(s) or dev module(s). Repeat the flag. "
         "Default in NATS mode: oxigraph, nats, api, nexus-web, then every "
-        "`dev.modules` entry; in-process (legacy): oxigraph, api, dagster "
-        "(legacy), nexus-web."
+        "`dev.modules` entry; in-process (legacy): oxigraph, api, nexus-web."
     ),
 )
 @click.option(
@@ -2213,7 +2129,7 @@ def dev() -> None:
     type=click.Choice(LOG_LEVELS, case_sensitive=False),
     default=None,
     help=(
-        "LOG_LEVEL for the api and (legacy) dagster processes. "
+        "LOG_LEVEL for the api process. "
         f"Default: $LOG_LEVEL, else {DEFAULT_LOG_LEVEL} "
         "(engine boot phases are logged at DEBUG)."
     ),
@@ -2225,12 +2141,10 @@ def dev() -> None:
     help=(
         "NATS mode: start nats first and give the api the project "
         "config plus a generated `nats:` overlay (discovery, monitoring, jobs), "
-        "then the SDK modules of `dev.modules`; dagster is left out unless "
-        "selected with --service. Needs `nats-server` on PATH. "
+        "then the SDK modules of `dev.modules`. Needs `nats-server` on PATH. "
         "--without-nats (legacy, to be removed in the next major) runs the "
         "engine in-process, as before NATS, even when the project config has a "
-        "`nats:` block, with dagster when the project installs the legacy "
-        "naas-abi-core[dagster] extra. "
+        "`nats:` block; nothing schedules work then. "
         "Default: NATS mode when the project config has a `nats:` block, "
         "in-process otherwise."
     ),
@@ -2258,8 +2172,8 @@ def dev_up(
     every started service until you hit Ctrl+C (which stops them cleanly).
     Pass `-d/--detach` to spawn them in the background instead.
 
-    The api and dagster processes run at LOG_LEVEL=DEBUG so engine boot
-    narrates itself; pass `--log-level INFO` (or lower) to quieten them.
+    The api process runs at LOG_LEVEL=DEBUG so engine boot narrates itself;
+    pass `--log-level INFO` (or lower) to quieten it.
     """
     if with_nats is None:
         # The project's own mode: NATS only when its config enables it.
@@ -2278,11 +2192,8 @@ def dev_up(
     else:
         selected = _services_for((), with_nats=with_nats, with_tracing=with_tracing)
         to_run = list(modules) if with_nats else []
-    if "dagster" in selected and _project_lacks_dagster():
-        if "dagster" in core:
-            raise click.ClickException(DAGSTER_MISSING)
-        click.echo(f"{DAGSTER_MISSING} Starting without it.")
-        selected.remove("dagster")
+    if "api" in selected and not with_nats:
+        click.echo(IN_PROCESS_NOTICE)
     if "nats" in selected:
         _nats_server_binary()  # before anything starts
     if "api" in selected:
@@ -2311,11 +2222,7 @@ def dev_up(
     started: list[ServiceSpec] = []
     try:
         for name in selected:
-            if (
-                (with_nats or with_tracing or nats_off)
-                and name in ("api", "dagster")
-                and config_overlay is None
-            ):
+            if name == "api" and (with_nats or with_tracing or nats_off):
                 # Written once nats/jaeger are up, with the ports they actually bound.
                 env_path = _project_root() / ".env"
                 config_overlay = _write_dev_overlay(
@@ -2335,7 +2242,7 @@ def dev_up(
                     if builtin_idp and not has_identity_providers(identity)
                     else None,
                 )
-            spec = _start_service(name, ports, log_level, selected, config_overlay)
+            spec = _start_service(name, ports, log_level, config_overlay)
             started.append(spec)
             if name == "nats":
                 monitor = _nats_monitor_port(spec.port)
@@ -2354,9 +2261,9 @@ def dev_up(
                         "jaeger or delete `storage/jaeger/data` (the traces only), "
                         "not all of storage/ with `abi dev nuke`."
                     )
-            # api & dagster connect to the oxigraph HTTP endpoint at engine
-            # boot; block briefly until it answers so they don't race-crash.
-            if name == "oxigraph" and any(n in selected for n in ("api", "dagster")):
+            # The api connects to the oxigraph HTTP endpoint at engine boot;
+            # block briefly until it answers so it doesn't race-crash.
+            if name == "oxigraph" and "api" in selected:
                 click.echo("oxigraph: waiting for readiness...")
                 if not _wait_until_ready(spec.port, max_wait=15.0, path="/health"):
                     click.echo(
@@ -2592,7 +2499,7 @@ def dev_ports() -> None:
 # What `abi dev nuke` removes. Paths are relative to project root.
 _NUKE_TARGETS: tuple[str, ...] = (
     "storage",  # SQLite DBs, oxigraph store, vector store, kv, bus, email, traces
-    ".dagster",  # Dagster home (run history, logs)
+    ".dagster",  # Left by versions that ran Dagster (run history, logs)
     ".abi/dev/logs",  # Per-session log files
 )
 
@@ -2683,8 +2590,8 @@ def dev_nuke(yes: bool, start: bool, reset_env: bool) -> None:
     """Wipe all persistent dev state for this worktree.
 
     Removes the SQLite databases (nexus, kv, bus, vector store), the
-    oxigraph triple store, the Jaeger traces, Dagster's run history, and
-    stale log files.
+    oxigraph triple store, the Jaeger traces, what an older
+    version's Dagster left in `.dagster`, and stale log files.
     Refuses to run while any managed service is alive — stop first with
     `abi dev down`.
 
