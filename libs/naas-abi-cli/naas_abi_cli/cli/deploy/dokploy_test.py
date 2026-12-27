@@ -27,7 +27,6 @@ from naas_abi_cli.cli.deploy.dokploy import (
     setup_dokploy_deploy,
 )
 from naas_abi_cli.cli.deploy.local import (
-    MIGRATE_TO_NATS_DOC,
     NO_SCHEDULER_NOTICE,
     setup_local_deploy,
 )
@@ -209,7 +208,6 @@ def test_a_project_without_nats_is_told_that_nothing_schedules_work(
 
     out = capsys.readouterr().out
     assert (NO_SCHEDULER_NOTICE in out) is not nats
-    assert (MIGRATE_TO_NATS_DOC in out) is not nats
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
@@ -655,6 +653,7 @@ def test_the_dokploy_config_keeps_secrets_on_volumes(
     )
     # The service that reads the config has the writable secrets volume.
     assert "abi_secrets:/var/lib/abi-secrets" in services["abi"]["volumes"]
+    assert "abi_secrets" in compose["volumes"]
     command = services["abi"]["command"][-1]
     assert command.startswith("touch /var/lib/abi-secrets/.env .env && ")
     # The config's own secrets are added empty to the volume file; never
@@ -662,8 +661,6 @@ def test_the_dokploy_config_keeps_secrets_on_volumes(
     assert "for k in OPENROUTER_API_KEY; do" in command
     if coding:
         assert "coding_secrets:/run/abi-secrets:ro" in services["abi"]["volumes"]
-    assert "abi_secrets" in compose["volumes"]
-    if coding:
         init = services["coding-init"]
         assert "coding_secrets:/run/abi-secrets" in init["volumes"]
         assert init["environment"]["CODING_SECRETS_FILE"] == CODING_SECRETS_FILE

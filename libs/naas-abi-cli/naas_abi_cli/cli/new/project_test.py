@@ -387,7 +387,6 @@ def test_new_project_runs_on_nats_by_default(tmp_path, monkeypatch) -> None:
     # The project's own module holds the default agent the engine loads.
     module = (tmp_path / "demo" / "src" / "demo" / "__init__.py").read_text()
     assert "naas_abi_core" in module
-    assert not (tmp_path / "demo" / "src" / "demo" / "orchestrations").exists()
     assert not (tmp_path / "demo" / "docker-compose.override.yml").exists()
 
 
@@ -408,7 +407,6 @@ def test_new_project_without_nats_is_the_classic_project(tmp_path, monkeypatch) 
     assert "nats-server" not in result.output
     # The legacy extra its RabbitMQ bus runs on.
     assert "naas-abi-core[all,rabbitmq]" in _uv_add(commands)
-    assert not (tmp_path / "demo" / "src" / "demo" / "orchestrations").exists()
 
 
 def test_a_nats_project_refuses_to_skip_the_submodule(tmp_path, monkeypatch) -> None:

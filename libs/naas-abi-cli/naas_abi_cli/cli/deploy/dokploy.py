@@ -39,7 +39,6 @@ from ..admin_credentials import (
 from ..private_dir import is_secret_file, private_directory, private_file
 from .local import (
     DEFAULT_ENV_VALUES,
-    MIGRATE_TO_NATS_DOC,
     NO_SCHEDULER_NOTICE,
     _build_hosts_from_domain,
     _build_nexus_api_url,
@@ -848,7 +847,7 @@ def setup_dokploy_deploy(
     if not nats:
         print(
             "This project runs without NATS (its config has no `nats:` block). "
-            f"{NO_SCHEDULER_NOTICE}\nTo move it to NATS, follow {MIGRATE_TO_NATS_DOC}\n"
+            f"{NO_SCHEDULER_NOTICE}\n"
         )
     if not os.path.exists(os.path.join(project_path, "Dockerfile")):
         print(

@@ -36,7 +36,8 @@ MIGRATE_TO_NATS_DOC = "https://docs.naas.ai/user-guide/upgrade/migrate-to-3"
 # Without NATS, nothing took over from the Dagster these stacks ran.
 NO_SCHEDULER_NOTICE = (
     "The stack no longer runs Dagster: nothing schedules module orchestrations "
-    "or dataset maintenance until the project is on NATS, where module jobs do."
+    "or dataset maintenance until the project is on NATS, where module jobs do.\n"
+    f"To move it to NATS, follow {MIGRATE_TO_NATS_DOC}"
 )
 # The configs a project's mode is read from, the one docker-compose runs first.
 _PROJECT_CONFIGS = ("config.local.yaml", "config.yaml")
@@ -231,7 +232,6 @@ def _print_classic_stack_notice() -> None:
         "the stack keeps RabbitMQ, and the `nats` service stays behind the "
         "`nats` profile. RabbitMQ is legacy and will be removed in the next "
         f"major. {NO_SCHEDULER_NOTICE}\n"
-        f"To move it to NATS, follow {MIGRATE_TO_NATS_DOC}\n"
     )
 
 

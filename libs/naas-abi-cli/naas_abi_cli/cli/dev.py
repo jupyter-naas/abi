@@ -432,8 +432,6 @@ def _oxigraph_url(ports: dict[str, int]) -> str:
 
 
 OXIGRAPH_TOKEN_ENV = "OXIGRAPH_TOKEN"
-# The stack services that read the token when they start.
-OXIGRAPH_CLIENTS = ("api",)
 
 
 def _oxigraph_token_path() -> Path:
@@ -461,15 +459,13 @@ def _oxigraph_token() -> str:
 
 
 def _oxigraph_launch_token() -> str:
-    """The token of the SPARQL server about to start: the current one while a
-    service that read it at its start (the api) still runs, so restarting
-    the server alone keeps them working; a fresh one otherwise."""
+    """The token of the SPARQL server about to start: the current one while the
+    api, which read it at its start, still runs, so restarting the server alone
+    keeps it working; a fresh one otherwise."""
     current = _oxigraph_token()
-    if current:
-        for name in OXIGRAPH_CLIENTS:
-            pid = _read_pid(_service_spec(name, 0))
-            if pid is not None and _pid_alive(pid):
-                return current
+    api_pid = _read_pid(_service_spec("api", 0))
+    if current and api_pid is not None and _pid_alive(api_pid):
+        return current
     return _new_oxigraph_token()
 
 
@@ -926,7 +922,7 @@ def _launch_api(
 
 
 def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> None:
-    """The stack's public origins, for every engine process: configs render
+    """The stack's public origins, for the api: configs render
     {{ secret.PUBLIC_WEB_HOST }} and {{ secret.PUBLIC_API_HOST }}, and a
     missing secret fails the config without a TTY."""
     # Ensure Nexus API builds links (invitations) against the dynamically
@@ -949,9 +945,8 @@ def _set_public_hosts(env: dict[str, str], nexus_port: int, api_port: int) -> No
     env["API_URL"] = api_origin
     # The built-in IdP's issuer (config: `{{ secret.ABI_IDP_ISSUER }}`): Nexus
     # serves it at /idp on this origin. Like the origins above, only when the
-    # .env does not say otherwise (the dotenv adapter reads .env first). Every
-    # engine process loads the project's config, so every one gets it: without
-    # it a config naming the issuer hard-fails (no TTY to ask).
+    # .env does not say otherwise (the dotenv adapter reads .env first).
+    # Without it a config naming the issuer hard-fails (no TTY to ask).
     env[IDP_ISSUER_ENV] = f"{api_origin}/idp"
 
 
@@ -2096,9 +2091,7 @@ def _services_for(
     extra = (("nats",) if with_nats and engine else ()) + (
         ("jaeger",) if with_tracing else ()
     )
-    if services:
-        return _validate_services((*services, *extra))
-    return _validate_services((*ALL_SERVICES, *extra))
+    return _validate_services((*(services or ALL_SERVICES), *extra))
 
 
 def _services_to_stop(services: tuple[str, ...]) -> list[str]:
@@ -2229,11 +2222,7 @@ def dev_up(
     started: list[ServiceSpec] = []
     try:
         for name in selected:
-            if (
-                (with_nats or with_tracing or nats_off)
-                and name == "api"
-                and config_overlay is None
-            ):
+            if name == "api" and (with_nats or with_tracing or nats_off):
                 # Written once nats/jaeger are up, with the ports they actually bound.
                 env_path = _project_root() / ".env"
                 config_overlay = _write_dev_overlay(

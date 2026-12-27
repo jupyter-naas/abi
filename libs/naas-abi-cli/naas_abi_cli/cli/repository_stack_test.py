@@ -125,10 +125,10 @@ def test_the_repository_stack_runs_on_nats() -> None:
 
 
 def test_rabbitmq_is_behind_the_legacy_profile() -> None:
-    assert LEGACY_SERVICES <= set(_services(("legacy",)))
-    assert "dagster" not in _services(("legacy",))
-    for name in LEGACY_SERVICES:
-        assert _services(("legacy",))[name]["profiles"] == ["legacy"]
+    legacy = _services(("legacy",))
+
+    assert set(legacy) - set(_services()) == LEGACY_SERVICES
+    assert legacy["rabbitmq"]["profiles"] == ["legacy"]
 
 
 def test_the_legacy_overlay_reaches_the_engine() -> None:

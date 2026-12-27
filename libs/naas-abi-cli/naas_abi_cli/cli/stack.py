@@ -208,7 +208,7 @@ def _start_legacy_stack(project: Path) -> None:
     click.echo(
         "Legacy stack: the RabbitMQ bus, with the engine's `nats:` block off "
         f"({LEGACY_OVERLAY}). It is legacy and will be removed in the next major, "
-        "and nothing schedules module jobs or orchestrations on it."
+        "and nothing schedules module orchestrations or dataset maintenance on it."
     )
 
 

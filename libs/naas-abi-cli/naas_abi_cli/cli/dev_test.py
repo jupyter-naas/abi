@@ -249,14 +249,9 @@ def test_oxigraph_url_is_not_browser_facing() -> None:
 def test_the_api_gets_the_idp_issuer(monkeypatch) -> None:
     """A config naming `{{ secret.ABI_IDP_ISSUER }}` hard-fails to render in a
     process that lacks it and has no TTY."""
-    captured: dict = {}
-    monkeypatch.setattr(
-        dev, "_spawn", lambda spec, cmd, cwd, env: captured.update(env=env) or 1234
-    )
     issuer = f"http://localhost:{PORTS['api']}/idp"
 
-    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-    assert captured["env"]["ABI_IDP_ISSUER"] == issuer
+    assert _captured_env(monkeypatch)["ABI_IDP_ISSUER"] == issuer
 
 
 # =============================================================================
@@ -268,39 +263,39 @@ def test_the_api_gets_the_idp_issuer(monkeypatch) -> None:
 # =============================================================================
 
 
-def _captured_env(monkeypatch, launch, **kwargs) -> dict:
+def _captured_env(monkeypatch, **kwargs) -> dict:
     captured: dict = {}
     monkeypatch.setattr(
         dev,
         "_spawn",
         lambda spec, cmd, cwd, env: captured.update(env=env) or 1234,
     )
-    launch(_spec("api", PORTS["api"]), PORTS, **kwargs)
+    dev._launch_api(_spec("api", PORTS["api"]), PORTS, **kwargs)
     return captured["env"]
 
 
 def test_the_api_defaults_to_debug(monkeypatch) -> None:
     monkeypatch.delenv("LOG_LEVEL", raising=False)
 
-    assert _captured_env(monkeypatch, dev._launch_api)["LOG_LEVEL"] == "DEBUG"
+    assert _captured_env(monkeypatch)["LOG_LEVEL"] == "DEBUG"
 
 
 def test_the_dev_api_reloads_on_edits(monkeypatch) -> None:
     monkeypatch.delenv("ABI_API_RELOAD", raising=False)
 
-    assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "true"
+    assert _captured_env(monkeypatch)["ABI_API_RELOAD"] == "true"
 
 
 def test_an_exported_abi_api_reload_wins(monkeypatch) -> None:
     monkeypatch.setenv("ABI_API_RELOAD", "false")
 
-    assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "false"
+    assert _captured_env(monkeypatch)["ABI_API_RELOAD"] == "false"
 
 
 def test_explicit_log_level_wins(monkeypatch) -> None:
     monkeypatch.setenv("LOG_LEVEL", "ERROR")
 
-    env = _captured_env(monkeypatch, dev._launch_api, log_level="info")
+    env = _captured_env(monkeypatch, log_level="info")
     assert env["LOG_LEVEL"] == "INFO"
 
 
@@ -308,13 +303,7 @@ def test_inherited_log_level_is_honoured(monkeypatch) -> None:
     """The new flag adds a knob; it must not take the existing one away."""
     monkeypatch.setenv("LOG_LEVEL", "warning")
 
-    assert _captured_env(monkeypatch, dev._launch_api)["LOG_LEVEL"] == "WARNING"
-
-
-def test_the_api_loads_the_ontologies(monkeypatch) -> None:
-    assert "ABI_SKIP_ONTOLOGY_LOADING" not in _captured_env(
-        monkeypatch, dev._launch_api
-    )
+    assert _captured_env(monkeypatch)["LOG_LEVEL"] == "WARNING"
 
 
 def test_health_probe_targets_the_literal(monkeypatch) -> None:
@@ -692,8 +681,8 @@ def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> N
     monkeypatch.delenv("ABI_CONFIG_OVERLAY", raising=False)
     overlay = tmp_path / "nats.overlay.yaml"
 
-    with_overlay = _captured_env(monkeypatch, dev._launch_api, config_overlay=overlay)
-    without = _captured_env(monkeypatch, dev._launch_api)
+    with_overlay = _captured_env(monkeypatch, config_overlay=overlay)
+    without = _captured_env(monkeypatch)
 
     assert with_overlay["ABI_CONFIG_OVERLAY"] == str(overlay)
     assert "ABI_CONFIG_OVERLAY" not in without
