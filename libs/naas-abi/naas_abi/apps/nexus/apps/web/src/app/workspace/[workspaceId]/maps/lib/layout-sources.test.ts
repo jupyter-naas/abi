@@ -58,6 +58,19 @@ describe('a layer fed by a Nexus API path', () => {
     );
   });
 
+  it('gives up on a feed that hangs, so the other layers still show', async () => {
+    const bound = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(bound.signal);
+    fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+    }));
+    const load = sourceOf('/api/acme/sites?kind=office')!(new AbortController().signal);
+    bound.abort(new Error('timed out'));
+    await expect(load).rejects.toThrow('timed out');
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    timeout.mockRestore();
+  });
+
   it('never sends the session anywhere else than the Nexus API', () => {
     for (const url of ['', 'https://evil.test/api/x', '//evil.test/api/x', '/other', '/api/../x', '/api//evil.test', '/api/\\evil', '/api/a b']) {
       expect(sourceOf(url), url).toBeNull();
@@ -72,7 +85,8 @@ describe('a layer fed by a Nexus API path', () => {
       types = useFeedTypes('ws-1', record).types;
       return null;
     };
-    await mount(Probe, {});
-    await vi.waitFor(() => expect(types).toEqual([{ label: 'Office', count: 1 }]));
+    const view = await mount(Probe, {});
+    await view.waitFor(() => expect(types).toEqual([{ label: 'Office', count: 1 }]));
+    await view.unmount();
   });
 });

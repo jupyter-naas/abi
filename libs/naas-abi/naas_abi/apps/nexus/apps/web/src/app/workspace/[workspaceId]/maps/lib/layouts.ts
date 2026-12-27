@@ -134,7 +134,7 @@ export interface LayoutEntry extends MapsDataset {
   feedTitle?: string;
   feedLogoUrl?: string;
   feedColor?: string;
-  /** API feeds: the Nexus API path of their pins. */
+  /** Of an API feed: the Nexus API path of its pins. */
   feedUrl?: string;
   /** Feature types kept from the feed (pin classLabel); empty = all. */
   classLabels?: string[];
@@ -230,7 +230,7 @@ export function buildLayoutEntries(
       feedTitle: feed.title,
       feedLogoUrl: feedLogo,
       feedColor: feed.color,
-      feedUrl: apiFeed ? feed.feed_url : undefined,
+      feedUrl: feed.feed_url,
       classLabels: layer.class_labels,
       storagePath: stored ? layer.storage_path || undefined : undefined,
       ownIcon: Boolean(layer.icon),

@@ -24,7 +24,7 @@ import {
   type WorkspaceMapLayout,
 } from '../lib/layouts';
 import { useMapsStore, workspaceLayoutsOf } from '@/stores/maps';
-import { fetchMapsFeedPins } from '../lib/maps-feed';
+import { fetchApiFeedPins } from '../lib/maps-feed';
 import { collectClassLabels } from '../lib/maps-layer-class-styles';
 import { MapsIconGallery } from './maps-icon-gallery';
 import { Notice } from '@/components/ui/notice';
@@ -73,7 +73,7 @@ export function useFeedTypes(workspaceId: string, feed: WorkspaceMapLayout | nul
     }
     const controller = new AbortController();
     setState({ types: null, error: null });
-    fetchMapsFeedPins(url, controller.signal, getAuthHeader())
+    fetchApiFeedPins(url, controller.signal, getAuthHeader())
       .then((result) => setState({ types: collectClassLabels(result.pins), error: null }))
       .catch((e: unknown) => {
         if (!controller.signal.aborted) {
