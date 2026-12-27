@@ -25,6 +25,7 @@ from naas_abi_core.services.document.adapters.secondary.document_codec import (
 )
 from naas_abi_core.services.document.DocumentPort import (
     MAX_AGGREGATE_IN_VALUES,
+    MAX_IN_VALUES,
     CollectionNotFound,
     CollectionSpec,
     Document,
@@ -64,12 +65,10 @@ DOCUMENT_OVERHEAD = 64
 # PostgreSQL field indexes hold this many characters of a string, datetime or
 # bytes value: their B-tree entries stay bounded (``DocumentSQL.index_text``).
 INDEX_TEXT_PREFIX = 256
-# Next to a range, whose index already narrows the rows, a longer ``in`` goes
-# without its GIN candidates on PostgreSQL: each row would be tested against each
-# value (12 s for 500 values on 100,000 rows, 1 s without).
+# In an aggregate over an indexed range, which already narrows the rows, a longer
+# ``in`` goes without its GIN candidates on PostgreSQL: each row would be tested
+# against each value (3 s and more for 500 values on 100,000 rows, 1 s without).
 HINTED_VALUES = 100
-# The groups SQLite joins in one row of an aggregate's answer.
-JOINED_ROWS = 2_000
 
 
 class SortParts(NamedTuple):
@@ -103,11 +102,11 @@ class DocumentSQL(ABC):
             value = value.replace("%", "%%")
         return "'" + value + "'"
 
-    def field(self, name: str) -> str:
+    def field(self, name: str, source: str = "data") -> str:
         key = storage_key(name)
         if self.pg:
-            return f"(data -> {self.literal(key)})"
-        return f"document_field(data, {self.literal(key)})"
+            return f"({source} -> {self.literal(key)})"
+        return f"document_field({source}, {self.literal(key)})"
 
     def kind(self, expression: str) -> str:
         return f"jsonb_typeof({expression})" if self.pg else f"json_type({expression})"
@@ -225,6 +224,8 @@ class DocumentSQL(ABC):
         where: Sequence[Predicate],
         params: list[Any],
         resumed: OrderBy = None,
+        *,
+        hinted: int = MAX_IN_VALUES,
     ) -> str:
         """Compile predicates and append their bound values to `params`.
 
@@ -232,6 +233,8 @@ class DocumentSQL(ABC):
         the range's bound on that side is still checked but kept from the
         index (unary ``+``): SQLite uses one bound per side, and it must be
         the cursor's.
+
+        ``hinted``: the longest ``in`` PostgreSQL looks up in the GIN index.
 
         Each clause below must append to `params` in the same left-to-right
         order its own placeholders appear in the SQL it returns, since the
@@ -241,7 +244,6 @@ class DocumentSQL(ABC):
         placeholder.
         """
         clauses = []
-        ranged = any(operator in ("lt", "lte", "gt", "gte") for _, operator, _ in where)
         for field, operator, value in where:
             expression = self.field(field)
             if operator == "exists":
@@ -262,7 +264,7 @@ class DocumentSQL(ABC):
                     clause = (
                         f"{expression} IS NOT NULL AND NOT COALESCE({clause}, FALSE)"
                     )
-                elif self.pg and value and not (ranged and len(value) > HINTED_VALUES):
+                elif self.pg and 0 < len(value) <= hinted:
                     clause += f" AND {self.gin_hint(field, value, params)}"
             elif operator == "contains":
                 if self.pg:
@@ -952,26 +954,25 @@ class DocumentSQL(ABC):
         where = validate_query(where, order_by, max_in_values=MAX_AGGREGATE_IN_VALUES)
         groupings = validate_groupings(groupings)
         validate_limit(limit)
-        params: list[Any] = []
+        # What each path is read as, then each SQL value the groups are made of.
         paths = {path: f"p{i}" for i, path in enumerate(paths_of(groupings))}
-        keys = {key: "" for grouping in groupings for key in grouping.by}
-        keys = {key: f"k{i}" for i, key in enumerate(keys)}
+        columns: dict[str, str] = {}
+        kept = "" if limit is None else f" WHERE place <= {limit}"
+        parts = [
+            self.grouped(i, grouping, paths, columns, kept)
+            for i, grouping in enumerate(groupings)
+        ]
+        typed = [f"{value} AS {name}" for value, name in columns.items()]
+        if limit is not None:
+            typed.append("place")
+            more = self.json_array(["-1", "NULL", "count(*)", "NULL", "NULL"])
+            parts.append(f"SELECT {more} AS fields FROM figures WHERE place > {limit}")  # nosec B608
+        params: list[Any] = []
         with self.transaction() as connection:
             spec = self.require_collection(connection, namespace, collection)
             matched = self.matched(
                 spec, namespace, where, order_by, limit, paths, params
             )
-            typed = self.typed_columns(groupings, paths, keys)
-            kept, parts = "figures", []
-            if limit is not None:
-                typed.append("place")
-                kept = f"figures WHERE place <= {limit}"
-                more = self.json_array(["-1", "NULL", "count(*)", "NULL", "NULL"])
-                parts = [f"SELECT {more} AS fields FROM figures WHERE place > {limit}"]  # nosec B608
-            parts += [
-                self.grouped(i, grouping, paths, keys, kept, params)
-                for i, grouping in enumerate(groupings)
-            ]
             statement = f"WITH figures AS MATERIALIZED (SELECT {', '.join(typed) or '1'} FROM ({matched}) AS matched) {' UNION ALL '.join(parts)}"  # nosec B608
             rows = self.json_rows(connection, statement, params)
         groups: list[list[Group]] = [[] for _ in groupings]
@@ -1012,7 +1013,13 @@ class DocumentSQL(ABC):
         table = self.documents_table
         dated = self.date_range(spec, where, order_by)
         if dated is None:
-            condition = self.predicates(where, params)
+            indexed = {field.name for field in spec.fields if field.indexed}
+            ranged = any(
+                field in indexed and operator in ("lt", "lte", "gt", "gte")
+                for field, operator, _ in where
+            )
+            hinted = HINTED_VALUES if ranged else MAX_IN_VALUES
+            condition = self.predicates(where, params, hinted=hinted)
             ordering = self.ordering(where, order_by)
         else:
             condition = self.native_predicates(where, dated, params)
@@ -1032,66 +1039,50 @@ class DocumentSQL(ABC):
             params.append(limit + 1)
         return f"SELECT {', '.join(fields) or '1'} FROM {table} WHERE {self.owned(namespace, spec.name)} AND ({condition}){end}"  # nosec B608
 
-    def typed_columns(
-        self,
-        groupings: Sequence[Grouping],
-        paths: Mapping[Path, str],
-        keys: Mapping[Key, str],
-    ) -> list[str]:
-        """What the groupings read of the values at ``paths``: the cell of each
-        key (NULL when the value is not one), dates as text, numbers."""
-        dates = dict.fromkeys(paths[g.latest] for g in groupings if g.latest)
-        numbers = dict.fromkeys(
-            paths[g.quantile_of] for g in groupings if g.quantile_of
-        )
-        return [
-            *paths.values(),
-            *(f"{self.date_text(name)} AS {name}_date" for name in dates),
-            *(f"{self.ranked_number(name)} AS {name}_number" for name in numbers),
-            *(
-                f"{self.cell(paths[key.path]) if key.since is None else self.step(paths[key.path], key)} AS {name}"
-                for key, name in keys.items()
-            ),
-        ]
-
     def grouped(
         self,
         index: int,
         grouping: Grouping,
         paths: Mapping[Path, str],
-        keys: Mapping[Key, str],
+        columns: dict[str, str],
         kept: str,
-        params: list[Any],
     ) -> str:
         """The groups of one grouping, a JSON row each: the grouping's index,
-        the keys, the count, the newest date and what gives the quantile."""
-        by = [keys[key] for key in grouping.by]
-        shown = [
-            # A number as its document writes it, not as SQLite reads it.
-            f"json(CASE WHEN {keys[key]} IS NOT NULL THEN {paths[key.path]} END)"
-            if key.since is None and not self.pg
-            else keys[key]
-            for key in grouping.by
-        ]
+        the keys, the count, the newest date and what gives the quantile. The
+        SQL values it reads are added to ``columns``, each once, by name."""
+
+        def column(value: str) -> str:
+            return columns.setdefault(value, f"c{len(columns)}")
+
+        by, shown = [], []
+        for key in grouping.by:
+            value = paths[key.path]
+            cell = column(
+                self.cell(value) if key.since is None else self.step(value, key)
+            )
+            by.append(cell)
+            if key.since is None and not self.pg:
+                # A number as its document writes it, not as SQLite reads it.
+                cell = f"json(CASE WHEN {cell} IS NOT NULL THEN {column(value)} END)"
+            shown.append(cell)
         latest = ranked = "NULL"
         if grouping.latest is not None:
-            latest = f"max({paths[grouping.latest]}_date COLLATE {self.id_collation})"
+            date = column(self.date_text(paths[grouping.latest]))
+            latest = f"max({date} COLLATE {self.id_collation})"
         if grouping.quantile_of is not None:
-            number = f"{paths[grouping.quantile_of]}_number"
-            if self.pg:
-                ranked = f"percentile_disc({self.p}) WITHIN GROUP (ORDER BY {number})"
-                params.append(float(grouping.quantile))
-            else:
-                # SQLite has no percentile everywhere, and ranks in a window
-                # slower than Python (``nearest_rank``) does the group's numbers.
-                ranked = (
-                    f"json('[' || coalesce(group_concat({number}, ','), '') || ']')"
-                )
+            number = column(self.ranked_number(paths[grouping.quantile_of]))
+            # SQLite has no percentile everywhere, and ranks in a window slower
+            # than Python (``nearest_rank``) does the group's numbers.
+            ranked = (
+                f"percentile_disc({float(grouping.quantile)}) WITHIN GROUP (ORDER BY {number})"
+                if self.pg
+                else f"json('[' || coalesce(group_concat({number}, ','), '') || ']')"
+            )
         fields = self.json_array(
             [str(index), self.json_array(shown), "count(*)", latest, ranked]
         )
         end = f" GROUP BY {', '.join(by)}" if by else ""
-        return f"SELECT {fields} AS fields FROM {kept}{end}"  # nosec B608
+        return f"SELECT {fields} AS fields FROM figures{kept}{end}"  # nosec B608
 
     def json_array(self, values: Sequence[str]) -> str:
         name = "jsonb_build_array" if self.pg else "json_array"
@@ -1151,15 +1142,12 @@ class DocumentSQL(ABC):
     ) -> list[Any]:
         """The one JSON column of ``statement``. SQLite hands the interpreter
         over at each row it returns, and waits for it back (#2312): it joins
-        ``JOINED_ROWS`` of them itself, and returns that many times fewer."""
+        them itself, in one."""
         if self.pg:
             return [row for (row,) in connection.execute(statement, params)]
-        joined = f"SELECT '[' || group_concat(fields, ',') || ']' FROM (SELECT fields, (row_number() OVER () - 1) / {JOINED_ROWS} AS part FROM ({statement})) GROUP BY part"  # nosec B608
-        return [
-            row
-            for (rows,) in connection.execute(joined, params)
-            for row in json.loads(rows)
-        ]
+        joined = f"SELECT '[' || coalesce(group_concat(fields, ','), '') || ']' FROM ({statement})"  # nosec B608
+        ((rows,),) = connection.execute(joined, params)
+        return json.loads(rows)
 
     def date_range(
         self, spec: CollectionSpec, where: Sequence[Predicate], order_by: OrderBy
@@ -1230,14 +1218,12 @@ class DocumentSQL(ABC):
 
     def value_at(self, path: Path) -> str:
         """The JSON value at ``path``, NULL when absent."""
-        if self.pg:
-            return " -> ".join(["data", *(self.literal(storage_key(k)) for k in path)])
-        # SQLite's own lookup is far cheaper than a Python function per field.
-        if all(_PLAIN_KEY.fullmatch(key) for key in path):
+        if not self.pg and all(_PLAIN_KEY.fullmatch(key) for key in path):
+            # SQLite's own lookup is far cheaper than a Python function per field.
             return f"data -> {self.json_path(path)}"
         value = "data"
         for key in path:
-            value = f"document_field({value}, {self.literal(storage_key(key))})"
+            value = self.field(key, value)
         return value
 
 

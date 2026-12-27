@@ -57,12 +57,12 @@ reads at once took longer.
 
 ## Consequences
 
-- A summary of 100,000 requests takes 1.2 to 1.8 s in the store, on SQLite and on PostgreSQL. Four at
-  once take 1.5 to 2.3 s each on PostgreSQL (5.7 to 7.7 s when Python folded the rows) and 2.5 to
-  3.0 s on SQLite (5.0 to 5.7 s), with the same figures. Alone, SQLite was a little faster with
-  the fold (1.0 s).
-- For 600 named actors out of 700: 1.0 to 1.1 s on PostgreSQL (6 to 7 s when the events were read)
-  and 0.8 to 1.1 s on SQLite (4.3 to 4.6 s).
+- A summary of 100,000 requests takes 1.0 to 1.5 s in the store, on SQLite and on PostgreSQL. Four at
+  once take 1.2 to 1.4 s each on PostgreSQL (5.7 to 7.7 s when Python folded the rows) and 2.0 to
+  2.9 s on SQLite (5.0 to 5.7 s), with the same figures. Alone, SQLite was as fast with the fold
+  (1.0 s).
+- For 600 named actors out of 700: 1.0 to 1.2 s on PostgreSQL (6 to 7 s when the events were read)
+  and 1.1 to 1.4 s on SQLite (4.3 to 4.6 s).
 - **Custom document adapters** must implement `aggregate`: the runtime protocol check at boot refuses
   one without it. Custom activity log adapters inherit the default.
 - **Upgrade order:** the engine must know `aggregate` before a Nexus API that calls it. Until then the

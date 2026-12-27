@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import islice
@@ -152,11 +152,9 @@ def fold(
     rows: Iterable[Sequence[Any]],
     groupings: Sequence[Grouping],
     limit: int | None,
-    decode: Callable[[Any], Any] | None = None,
 ) -> Aggregation:
     """The figures of ``rows``, each one record's values at ``paths_of(groupings)``;
     of the first ``limit`` of them, ``truncated`` when there is one more.
-    ``decode`` reads a value as its store holds it (a string is held as it is).
 
     Rows are taken ``BATCH`` at a time and summed column by column: a value two
     groupings share is read once."""
@@ -180,11 +178,6 @@ def fold(
         columns: dict[Path, Sequence[Any]] = dict(
             zip(paths, zip(*batch, strict=True), strict=True)
         )
-        if decode is not None:
-            columns = {
-                path: [v if type(v) is str else decode(v) for v in column]
-                for path, column in columns.items()
-            }
         cells = {key: _cells(key, columns[key.path]) for key in keys}
         for i, grouping in enumerate(groupings):
             shared: list[Any] = (
