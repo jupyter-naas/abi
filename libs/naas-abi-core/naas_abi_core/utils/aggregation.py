@@ -133,13 +133,14 @@ def _cell(value: Any) -> Any:
     return value if isinstance(value, (str, int, float, datetime)) else None
 
 
-def _shared(key: Key, cell: Any) -> Scalar:
+def shared_value(key: Key, cell: Any) -> Scalar:
+    """What a group shares, from the cell it was grouped by."""
     if key.since is not None and cell is not None:
         return key.since + cell * timedelta(seconds=key.step_seconds or 1)
     return cell[0] if type(cell) is tuple else cell
 
 
-def _nearest_rank(numbers: list[int | float], quantile: float) -> int | float | None:
+def nearest_rank(numbers: list[int | float], quantile: float) -> int | float | None:
     if not numbers:
         return None
     numbers.sort()
@@ -210,12 +211,12 @@ def fold(
             tuple(
                 Group(
                     tuple(
-                        _shared(key, cell)
+                        shared_value(key, cell)
                         for key, cell in zip(grouping.by, group, strict=True)
                     ),
                     count,
                     newest[i].get(group),
-                    _nearest_rank(numbers[i].get(group, []), grouping.quantile),
+                    nearest_rank(numbers[i].get(group, []), grouping.quantile),
                 )
                 for group, count in counts[i].items()
             )

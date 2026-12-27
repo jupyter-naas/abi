@@ -14,7 +14,13 @@ from naas_abi_core.services.document.DocumentPort import (
     UniqueViolation,
     VersionConflict,
 )
-from naas_abi_core.utils.aggregation import Group, Grouping, Key
+from naas_abi_core.utils.aggregation import (
+    Group,
+    Grouping,
+    Key,
+    fold,
+    paths_of,
+)
 
 ROUND_TRIP_VALUES = [
     True,
@@ -1047,6 +1053,87 @@ class DocumentSecondaryAdapterContract(ABC):
         docs.put("module", "records", "d", {key: {key: "deep"}, "a": {"b": "no"}}, None)
         found, _ = self._aggregate(docs, Grouping(by=(Key((key, key)),)))
         assert set(found) == {("deep",)}
+
+    def test_aggregate_answers_the_figures_of_the_python_fold(self, docs):
+        """The SQL of each store against ``fold``, the reference, over every kind
+        of value: groups, newest dates, ranks, steps before and after ``since``."""
+        base = datetime(2026, 1, 1, tzinfo=UTC)
+        numbers = [
+            *(0, 1, 1.0, -3, 2.5, 0.1, 0.30000000000000004, 1e-7, 5e-324, 1e300),
+            *(2**53, 2.0**53, 2**53 + 1, 2**63 - 1, -(2**63), 1e19, -1e19),
+            *(1.0000000000000001e18, 10**18 + 100, 10**18 + 128),
+        ]
+        others = [
+            *(True, False, None, "", "1", "true", "null", "é", 'a"b', b"1", b""),
+            *([], [1], {}, {"$t": "datetime", "$v": "2026"}, {"ms": 1}),
+        ]
+        dates = [
+            base,
+            base.astimezone(timezone(timedelta(hours=-5))),
+            base - timedelta(microseconds=1),
+            base + timedelta(seconds=7, microseconds=999_999),
+            base + timedelta(seconds=14),
+            datetime(2, 1, 1, tzinfo=UTC),
+            datetime(9999, 12, 31, 23, 59, 59, 999_999, tzinfo=UTC),
+        ]
+        values = [*numbers, *others, *dates]
+        total = 3 * len(values)
+        for n in range(total):
+            data = {
+                "n": n,
+                "x": {"y": values[n % len(values)]},
+                "ms": values[(n * 7) % len(values)],
+                "at": dates[n % len(dates)] if n % 5 else values[n % len(values)],
+                "who": "abc"[n % 3],
+            }
+            if n % 11 == 0:
+                del data["x"]
+            docs.put("module", "records", f"d{n:04}", data, None)
+
+        x, ms, at, who = ("x", "y"), ("ms",), ("at",), ("who",)
+        step = Key(at, since=base, step_seconds=7)
+        groupings = (
+            Grouping(),
+            Grouping(latest=at, quantile_of=ms, quantile=1),
+            Grouping(by=(Key(x),), latest=at, quantile_of=ms, quantile=0.5),
+            Grouping(by=(Key(who),), quantile_of=ms, quantile=0.95),
+            Grouping(by=(Key(who),), quantile_of=ms, quantile=1e-9),
+            Grouping(by=(step, Key(who)), quantile_of=x, quantile=0.3),
+            Grouping(by=(Key(at, datetime(1, 1, 1, tzinfo=UTC), 10**10),)),
+            Grouping(by=(Key(at),), latest=x),
+            Grouping(by=(Key(ms), Key(x))),
+        )
+        read = docs.find("module", "records", (), ("n", "asc"), 1_000, None).items
+        assert len(read) == total
+
+        def at_path(value, path):
+            for name in path:
+                value = value.get(name) if isinstance(value, dict) else None
+            return value
+
+        rows = [
+            [at_path(doc.data, path) for path in paths_of(groupings)] for doc in read
+        ]
+
+        def by_group(figures):
+            return [
+                {
+                    tuple((type(key) is bool, key) for key in group.keys): group
+                    for group in groups
+                }
+                for groups in figures.groupings
+            ]
+
+        for limit in (None, 1, total - 1, total):
+            found = docs.aggregate(
+                "module", "records", (), groupings, ("n", "asc"), limit
+            )
+            expected = fold(rows, groupings, limit)
+            assert found.truncated == expected.truncated
+            for grouping, ours, theirs in zip(
+                groupings, by_group(found), by_group(expected), strict=True
+            ):
+                assert ours == theirs, (grouping, limit)
 
     def test_aggregate_refuses_what_find_refuses(self, docs):
         with pytest.raises(CollectionNotFound):

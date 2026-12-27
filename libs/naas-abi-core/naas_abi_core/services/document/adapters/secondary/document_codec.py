@@ -102,13 +102,14 @@ def dumps(value: Any) -> str:
 
 
 @lru_cache(maxsize=8)
-def sqlite_field(raw: str, key: str) -> str | None:
+def sqlite_field(raw: str | None, key: str) -> str | None:
     """Look up a literal key, including quotes/backslashes on older SQLite.
 
     One statement asks for the same field of a row several times (rank, value,
-    order): the last few answers are kept, so the row is parsed once per field."""
-    data = json.loads(raw)
-    return dumps(data[key]) if key in data else None
+    order): the last few answers are kept, so the row is parsed once per field.
+    Only an object has fields: None for the field of anything else."""
+    data = None if raw is None else json.loads(raw)
+    return dumps(data[key]) if isinstance(data, dict) and key in data else None
 
 
 def equality_key(value: Any) -> Any:
