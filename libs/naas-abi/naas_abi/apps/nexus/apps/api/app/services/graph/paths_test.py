@@ -10,7 +10,7 @@ import pytest
 from naas_abi.apps.nexus.apps.api.app.services.graph import paths as paths_module
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
 from naas_abi.apps.nexus.apps.api.app.services.graph.paths import PathSearch, find_paths
-from rdflib import RDF, RDFS, Dataset, Literal, URIRef
+from rdflib import OWL, RDF, RDFS, Dataset, Literal, URIRef
 
 G1, G2, SCHEMA = "urn:g1", "urn:g2", "urn:schema"
 
@@ -168,6 +168,14 @@ def test_types_and_literals_link_nothing(store: Store) -> None:
     for name in ("a", "z"):
         graph.add((URIRef(n(name)), RDF.type, URIRef(n("Person"))))
         graph.add((URIRef(n(name)), URIRef(n("city")), Literal("Paris")))
+    assert chains(search(store)) == []
+
+
+def test_no_path_goes_through_a_class(store: Store) -> None:
+    # A graph that defines its terms: a service and a feature name the same action.
+    store.link(("a", "hasAction", "Drop"), ("z", "gatesAction", "Drop"))
+    assert chains(search(store)) == ["a-Drop-z"]
+    store.data.graph(URIRef(G1)).add((URIRef(n("Drop")), RDF.type, OWL.Class))
     assert chains(search(store)) == []
 
 

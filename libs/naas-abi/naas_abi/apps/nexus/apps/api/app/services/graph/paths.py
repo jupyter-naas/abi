@@ -146,6 +146,7 @@ class _Finder:
             GRAPH ?g {{
                 {" UNION ".join(patterns[side] for side in sides)}
                 FILTER(isIRI(?other) && ?p != rdf:type) {narrow}
+                FILTER NOT EXISTS {{ ?other a owl:Class }}
             }}
         }} LIMIT {int(limit)}"""
 
@@ -403,8 +404,8 @@ def find_paths(
     two individuals, with the graph that holds it. ``limits`` says what cut the search:
     ``paths`` (there are more), ``neighbors`` (an individual had more links than one step
     follows), ``links`` or ``timeout`` (the search stopped before its end). ``hubs`` are
-    the individuals met and not crossed, ``hub_count`` how many. ``rdf:type`` and literal
-    objects are not relations."""
+    the individuals met and not crossed, ``hub_count`` how many. ``rdf:type``, literal
+    objects and the classes an individual names are not relations."""
     _check(search)
     result: dict[str, Any] = {
         "source": search.source,

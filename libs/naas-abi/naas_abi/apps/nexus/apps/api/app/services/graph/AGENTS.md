@@ -140,7 +140,8 @@ rule of its own.
 - **Paths are a bounded search** (#2027, ADR `20261216_graph_exploration_workspace`, decision 7).
   `POST /explorer/paths`, and the same under `/admin` and `/organizations/{id}`, run
   `paths.find_paths` over the scope's graphs: a breadth-first search from both ends, whose every query carries a `LIMIT` and whose
-  whole is bounded by a time and a link budget. An end is always read, even when it is a hub.
+  whole is bounded by a time and a link budget. An end is always read, even when it is a hub; no path goes through a class, as `network`
+  draws none.
   The answer names what cut it (`limits`: `paths`, `neighbors`, `links`, `timeout`; `hubs`);
   a store that hangs past the time given answers 503. Keep its `VALUES (?g ?node)` pairs: with
   graphs and individuals in two `VALUES`, Oxigraph scans the whole graph. Tests:
