@@ -1830,7 +1830,10 @@ On every resource:
 - **Unproven is refused.** A grant one held pattern embeds (each `*` of it within a `*`,
   each `?` within a `?` or a `*`, the rest character for character) is covered without a
   search: the built-in roles, at a container or below one, mostly are. The
-  rest is decided on the product of the patterns' automata. One search past `grants.STATE_BUDGET` states is not proven, and refused as not held; the
+  rest is decided on the product of the patterns' automata. Outside a chain, the literal
+  prefix of the grant is read, not searched, and what is left is searched once for all the
+  containers of a type (`_search_after_prefix`): with a Deny, `grantable` proves every
+  pattern held, in each container (#2335). One search past `grants.STATE_BUDGET` states is not proven, and refused as not held; the
   searches of one change together past `grants.CALL_BUDGET` (every statement, action, scope
   and, for `add_group_member`, every attachment: `grants.budget()`) leave the rest unproven,
   and the change is refused as too costly to prove. Each is about a second of work; a
