@@ -118,7 +118,12 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
             if authorization is not None:
                 code = authorization
             # Backend details may contain connection credentials or document contents.
-            if code in ("INTERNAL", "STORAGE_ERROR", "ADAPTER_ERROR"):
+            if code in (
+                "INTERNAL",
+                "STORAGE_ERROR",
+                "ADAPTER_ERROR",
+                "DEADLINE_EXCEEDED",
+            ):
                 logger.warning(
                     f"document NATS {operation} failed: {type(exc).__name__}"
                 )

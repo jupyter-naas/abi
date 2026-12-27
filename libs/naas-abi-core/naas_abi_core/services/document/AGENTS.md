@@ -36,7 +36,9 @@ the namespaces holding at least one collection (sorted, platform administration)
 Every adapter must implement every
 method. Domain exceptions are `CollectionNotFound`, `DocumentNotFound`,
 `VersionConflict`, and `UniqueViolation`. Driver, locking, and pool failures
-surface as `DocumentStorageError`, with the original exception as its cause.
+surface as `DocumentStorageError`, with the original exception as its cause. A
+statement PostgreSQL cancels (`statement_timeout`) is a `DocumentTimeoutError`, a
+`DocumentStorageError` and a `TimeoutError`: `DEADLINE_EXCEEDED` over NATS.
 A failed write may have an unknown outcome; this exception does not authorize
 automatic replay. A backend rejecting adapter-generated SQL as malformed
 (syntax/undefined-object errors) instead surfaces as `DocumentAdapterError`:

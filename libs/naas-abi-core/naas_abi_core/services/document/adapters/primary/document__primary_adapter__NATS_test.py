@@ -8,6 +8,7 @@ from naas_abi_core.services.document.adapters.document_nats_codec import ERRORS
 from naas_abi_core.services.document.adapters.primary.document__primary_adapter__NATS import (
     DocumentPrimaryAdapterNATS,
 )
+from naas_abi_core.services.document.DocumentPort import DocumentTimeoutError
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
     ResourceNotFoundError,
@@ -98,9 +99,10 @@ def test_authorization_outcomes_keep_their_code(error, code):
         primary._dispatch.close()
 
 
-def test_a_store_out_of_time_is_a_timeout_for_the_caller():
+@pytest.mark.parametrize("error", [TimeoutError, DocumentTimeoutError])
+def test_a_store_out_of_time_is_a_timeout_for_the_caller(error):
     primary = DocumentPrimaryAdapterNATS(Mock(), SECRET)
-    primary._call = Mock(side_effect=TimeoutError("nats://user:pw@store"))
+    primary._call = Mock(side_effect=error("nats://user:pw@store"))
     request = SimpleNamespace(
         data=pb.AggregateRequest(
             namespace="module", collection="state"

@@ -25,7 +25,10 @@ from naas_abi_proto.document.values import (
     encode_value,
 )
 
+# The first class an error is an instance of names its code: a
+# ``DocumentTimeoutError`` is a ``DocumentStorageError`` too.
 ERRORS = {
+    "DEADLINE_EXCEEDED": TimeoutError,
     "DOCUMENT_NOT_FOUND": DocumentNotFound,
     "COLLECTION_NOT_FOUND": CollectionNotFound,
     "VERSION_CONFLICT": VersionConflict,
@@ -34,7 +37,6 @@ ERRORS = {
     "ADAPTER_ERROR": DocumentAdapterError,
     "INVALID_ARGUMENT": ValueError,
     "PERMISSION_DENIED": PermissionError,
-    "DEADLINE_EXCEEDED": TimeoutError,
 }
 
 

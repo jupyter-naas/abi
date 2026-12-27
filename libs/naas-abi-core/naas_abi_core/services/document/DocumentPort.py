@@ -56,6 +56,11 @@ class DocumentStorageError(RuntimeError):
     """
 
 
+class DocumentTimeoutError(DocumentStorageError, TimeoutError):
+    """The backend gave up on an operation that took too long: the caller can
+    ask for less. A ``TimeoutError`` for the callers that know no document."""
+
+
 class DocumentAdapterError(RuntimeError):
     """The adapter sent the backend a malformed query: a code defect, not a
     transient condition. Unlike DocumentStorageError, retrying will fail
