@@ -515,7 +515,7 @@ check-core: deps
 	@#uv run pyrefly check libs/naas-abi-core
 
 	@echo "\n\033[1;4m🔒 Running security checks (bandit)...\033[0m\n"
-	@uv run --frozen --only-group security bandit -c bandit.yaml -r libs/naas-abi-core libs/naas-abi-cli libs/naas-abi -ll -ii
+	@$(MAKE) --no-print-directory bandit
 	@echo "\n✅ CORE security checks passed!"
 
 # Code quality checks for marketplace modules
