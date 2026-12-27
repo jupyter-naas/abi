@@ -43,7 +43,9 @@ on one resource, `grantable` for what one may give to others.
    broadcast. The next sync writes them again.
 6. **It is in every workspace's Graph pages**, for that person: `build_scope` adds it as it adds the
    workspace's own graph to its admins. Viewing as someone shows theirs, as view-as does for the
-   rest. Its record in the catalog says "My access", never a name.
+   rest. Its record in the catalog says "My access", never a name; until the sync has written
+   it, the pages do not list it. What is cached for a workspace's graphs is by the graphs the
+   caller reads, so it is no longer shared between its members.
 7. **The identity graph sync keeps them** (`PersonAccessPort`, `person_graphs.py`). What a person may
    do is part of what their graph's digest is made from, so only the graphs of those whose access
    changed are written. A change made by hand in IAM's pages (a policy attached, a member of a

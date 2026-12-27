@@ -36,6 +36,7 @@ from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
+from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import Graph, Literal, URIRef
@@ -151,7 +152,8 @@ async def test_the_members_roles_reach_exactly_their_workspaces_graphs(world) ->
         "member2": set(),
         "admin2": set(),
     }.items():
-        assert (await world.view(user, "ws-1")).readable == expected, user
+        # And the graph about them, from any workspace (#2236): theirs, no one else's.
+        assert (await world.view(user, "ws-1")).readable == expected | {user_graph(user)}, user
     for user in ("stranger", "member2", "admin2", "viewer2"):
         with pytest.raises(Exceptions.GraphNotFoundError):
             world.select(user, created.uri)
@@ -161,7 +163,7 @@ async def test_the_members_roles_reach_exactly_their_workspaces_graphs(world) ->
 async def test_viewers_query_but_neither_insert_create_nor_drop(world) -> None:
     created = await world.create("admin", "ws-1")
     viewer = await world.view("viewer", "ws-1")
-    assert viewer.readable == {created.uri}
+    assert viewer.readable == {created.uri, user_graph("viewer")}
     assert viewer.writable == frozenset()
     assert viewer.can_create is False
     service = await world.service("viewer", "ws-1")
@@ -206,8 +208,9 @@ async def test_a_user_in_two_workspaces_sees_one_workspaces_graphs_at_a_time(wor
     team.grant("both", "member", workspace_container("org-1", "ws-2"))
     first = await world.create("both", "ws-1", "One")
     second = await world.create("both", "ws-2", "Two")
-    assert (await world.view("both", "ws-1")).readable == {first.uri}
-    assert (await world.view("both", "ws-2")).readable == {second.uri}
+    own = user_graph("both")
+    assert (await world.view("both", "ws-1")).readable == {first.uri, own}
+    assert (await world.view("both", "ws-2")).readable == {second.uri, own}
     # The kernel lets them read both; the workspace's pages offer its own.
     assert world.select("both", second.uri) == []
     service = await world.service("both", "ws-1")
@@ -227,6 +230,7 @@ async def test_nexus_catalog_graph_is_reached_by_no_role_but_listing_works(world
     service = await world.service("viewer", "ws-1")
     with world.acting("viewer"):
         packs = await service.list_graphs("ws-1")
+    # The graph about them is not written yet: it is not listed.
     assert [g.uri for pack in packs for g in pack.graphs] == [created.uri]
 
 
