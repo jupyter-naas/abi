@@ -1009,6 +1009,8 @@ class DocumentResponse(BaseModel):
     html: str
     # The revision read or saved: the ``base`` of the next save.
     commit_sha: str | None = None
+    # Where the document was read from: its git repository ("forgejo", also for
+    # local git). The Coder sidecar is gone (#2351).
     source: str | None = None
 
 
@@ -1517,34 +1519,21 @@ async def get_document(
         raise HTTPException(status_code=422, detail="Invalid slug")
     sc, repo_id = _sections_sc(request)
 
-    def _resolve() -> dict[str, str]:
+    def _run() -> DocumentResponse:
         paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
         if paths is None:
             raise RepoNotFoundError(f"sections project {slug}")
-        # Do not claim here: get_project already claims on open, and parallel
-        # claim+claim was racing Forgejo Contents API (PushRejected / ref lock).
-        return paths
+        saved = read_content(sc, _content_file(repo_id, paths))
+        return DocumentResponse(
+            slug=slug,
+            path=paths["document_path"],
+            html=saved.text,
+            commit_sha=saved.revision,
+            source="forgejo",
+        )
 
     try:
-        paths = await run_in_threadpool(_resolve)
-    except RepoNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SourceControlError as exc:
-        raise _source_control_http_error(exc) from exc
-
-    try:
-
-        def _get_forgejo() -> DocumentResponse:
-            saved = read_content(sc, _content_file(repo_id, paths))
-            return DocumentResponse(
-                slug=slug,
-                path=paths["document_path"],
-                html=saved.text,
-                commit_sha=saved.revision,
-                source="forgejo",
-            )
-
-        return await run_in_threadpool(_get_forgejo)
+        return await run_in_threadpool(_run)
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:

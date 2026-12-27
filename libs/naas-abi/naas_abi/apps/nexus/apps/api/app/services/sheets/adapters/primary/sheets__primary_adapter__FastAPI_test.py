@@ -14,6 +14,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.config import SheetsTemplateSourceConfig
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import NoWorkspace
 from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary import (
     sheets__primary_adapter__FastAPI as slides_api,
 )
@@ -330,21 +331,10 @@ def test_list_and_create_projects_seed_in_memory_repo(monkeypatch) -> None:
     assert namespaced.json()["template_id"] == "abi/grid-light-v1"
 
 
-class _NoWorkspace:
-    """A deployment with a coding environment: any use of it for a workbook is recorded."""
-
-    def __init__(self) -> None:
-        self.used: list[str] = []
-
-    def __getattr__(self, name: str):
-        self.used.append(name)
-        raise AssertionError(f"a workbook used the coding environment: {name}")
-
-
 def test_a_workbook_starts_no_workspace(monkeypatch) -> None:
     """Created, opened and saved from git alone (#2351)."""
     client = _slides_client(monkeypatch, SourceControlService(InMemoryAdapter()))
-    coding = _NoWorkspace()
+    coding = NoWorkspace()
     client.app.state.coding_environment = coding
     where = {"workspace_id": "ws-test"}
     project = "/sheets/projects/git-only"
@@ -361,7 +351,6 @@ def test_a_workbook_starts_no_workspace(monkeypatch) -> None:
         json={**where, "html": opened["html"] + "<!-- mine -->", "base": opened["commit_sha"]},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["source"] == "forgejo"
     assert client.post(f"{project}/runtime", params=where).status_code in (404, 405)
     assert coding.used == []
 

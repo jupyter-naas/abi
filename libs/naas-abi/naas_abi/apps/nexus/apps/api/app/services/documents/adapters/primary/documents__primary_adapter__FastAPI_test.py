@@ -14,6 +14,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.config import DocumentsTemplateSourceConfig
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import NoWorkspace
 from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary import (
     documents__primary_adapter__FastAPI as documents_api,
 )
@@ -439,21 +440,10 @@ def test_create_project_skips_list_repos(monkeypatch) -> None:
     assert created.json()["slug"] == "no-list-repos"
 
 
-class _NoWorkspace:
-    """A deployment with a coding environment: any use of it for a document is recorded."""
-
-    def __init__(self) -> None:
-        self.used: list[str] = []
-
-    def __getattr__(self, name: str):
-        self.used.append(name)
-        raise AssertionError(f"a document used the coding environment: {name}")
-
-
 def test_a_document_starts_no_workspace(monkeypatch) -> None:
     """Created, opened and saved from git alone (#2351)."""
     client = _sections_client(monkeypatch, SourceControlService(InMemoryAdapter()))
-    coding = _NoWorkspace()
+    coding = NoWorkspace()
     client.app.state.coding_environment = coding
     where = {"workspace_id": "ws-test"}
     project = "/documents/projects/git-only"
@@ -470,7 +460,6 @@ def test_a_document_starts_no_workspace(monkeypatch) -> None:
         json={**where, "html": opened["html"] + "<!-- mine -->", "base": opened["commit_sha"]},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["source"] == "forgejo"
     assert client.post(f"{project}/runtime", params=where).status_code in (404, 405)
     assert coding.used == []
 

@@ -57,9 +57,7 @@ function isGitWriteRaceDetail(detail: string): boolean {
     lowered.includes('pushrejected') ||
     lowered.includes('cannot lock ref') ||
     lowered.includes('but expected') ||
-    lowered.includes('git write raced') ||
-    lowered.includes('workbook sync raced') ||
-    lowered.includes('workbook branch sync raced')
+    lowered.includes('git write raced')
   );
 }
 

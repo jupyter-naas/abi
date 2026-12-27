@@ -421,7 +421,6 @@ async def stream_chat_response(
                 documents_ctx = (
                     client_ctx.get("documents") if isinstance(client_ctx, dict) else None
                 )
-                open_slug = ""
                 if isinstance(slides_ctx, dict):
                     open_slug = str(slides_ctx.get("slug") or "").strip()
                     if open_slug:
@@ -432,7 +431,6 @@ async def stream_chat_response(
                             slides_active_title.set(title)
                         if mode:
                             slides_active_mode.set(mode)
-                open_document_slug = ""
                 if isinstance(documents_ctx, dict):
                     open_document_slug = str(documents_ctx.get("slug") or "").strip()
                     if open_document_slug:
@@ -461,7 +459,6 @@ async def stream_chat_response(
                 )
 
                 sheets_ctx = client_ctx.get("sheets") if isinstance(client_ctx, dict) else None
-                open_sheet_slug = ""
                 if isinstance(sheets_ctx, dict):
                     open_sheet_slug = str(sheets_ctx.get("slug") or "").strip()
                     if open_sheet_slug:

@@ -11,6 +11,7 @@ import { useFilesStore } from '@/stores/files';
 import { usePlatformStatusStore } from '@/stores/platform-status';
 import { useSlidesStore } from '@/stores/slides';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { parseOfficeRoute } from '@/lib/office-route';
 import { officeSurfaceFromPath } from '@/lib/pick-workspace-default-agent';
 import { cn } from '@/lib/utils';
 import { FOOTER_HEIGHT } from '@/lib/shell-columns';
@@ -121,7 +122,8 @@ export function PlatformStatusFooter() {
   const deckDirty = useSlidesStore((s) => s.deckDirty);
   const requestDeckRefresh = useSlidesStore((s) => s.requestDeckRefresh);
 
-  const { onSlides: isSlides, onDocuments, onSheets } = officeSurfaceFromPath(pathname);
+  const isSlides = officeSurfaceFromPath(pathname).onSlides;
+  const isOffice = parseOfficeRoute(pathname).kind !== null;
   const isCode = pathname.includes('/code');
   const pathRepo = parseCodeRepoFromPath(pathname);
 
@@ -226,7 +228,7 @@ export function PlatformStatusFooter() {
           }
         />
         {/* Office items have no Coder workspace (#2209, #2351): git is the one copy. */}
-        {!(isSlides || onDocuments || onSheets) ? (
+        {!isOffice ? (
           <>
             <span className="text-border/80" aria-hidden>
               /
