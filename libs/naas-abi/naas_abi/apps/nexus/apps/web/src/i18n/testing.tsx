@@ -40,6 +40,15 @@ export function withIntl(element: ReactElement, options: IntlTestOptions = {}): 
   return createElement(IntlTestProvider, options, element);
 }
 
+/**
+ * For a test of code outside components whose words come from `translate` (a model of `lib`): the
+ * whole catalog of the language, as a page would have received it. The registry is the browser's, so
+ * the test file runs in jsdom (`// @vitest-environment jsdom`).
+ */
+export function registerTestCatalog(locale: TestLocale = 'en'): void {
+  registerMessages(locale, TEST_CATALOGS[locale] as AbstractIntlMessages);
+}
+
 /** Static markup of an element, rendered with the catalog (English by default). */
 export function renderWithIntl(element: ReactElement, options: IntlTestOptions = {}): string {
   return renderToStaticMarkup(withIntl(element, options));

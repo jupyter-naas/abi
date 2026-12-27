@@ -12,6 +12,7 @@
  */
 import { useRef, useState } from 'react';
 import { CalendarClock, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
@@ -34,6 +35,8 @@ import './schedules.css';
 type Open = { dialog: 'new' } | { dialog: RowDialog; id: number };
 
 export default function WorkSchedulesRoute() {
+  const t = useTranslations('work.schedules.page');
+  const tWork = useTranslations('work');
   const shared = useWorkspaceWork();
   const state = useSchedules(shared);
   const [open, setOpen] = useState<Open | null>(null);
@@ -42,9 +45,9 @@ export default function WorkSchedulesRoute() {
   const canCreate = creatable.length > 0;
 
   useShortcuts([
-    ...(canCreate ? [{ keys: ['n'], label: 'New schedule', group: 'Schedules', run: () => setOpen({ dialog: 'new' }) }] : []),
-    { keys: ['j'], label: 'Next schedule', group: 'Schedules', run: () => moveRowFocus(table.current, 1, document.activeElement) },
-    { keys: ['k'], label: 'Previous schedule', group: 'Schedules', run: () => moveRowFocus(table.current, -1, document.activeElement) },
+    ...(canCreate ? [{ keys: ['n'], label: t('new'), group: t('title'), run: () => setOpen({ dialog: 'new' }) }] : []),
+    { keys: ['j'], label: t('next'), group: t('title'), run: () => moveRowFocus(table.current, 1, document.activeElement) },
+    { keys: ['k'], label: t('previous'), group: t('title'), run: () => moveRowFocus(table.current, -1, document.activeElement) },
   ]);
 
   if (!shared) return null;
@@ -59,33 +62,33 @@ export default function WorkSchedulesRoute() {
 
   return (
     <div className="work-page" data-testid="work-schedules">
-      <Header title="Work" subtitle="Schedules" />
+      <Header title={tWork('board.title')} subtitle={t('title')} />
       <PageHeader
         className="work-page-header"
-        title="Schedules"
+        title={t('title')}
         badge={schedules ? String(schedules.length) : undefined}
-        description="A schedule makes a task in its project at each due time. While the last task it made is open, the next run is skipped."
+        description={t('description')}
         actions={
           canCreate ? (
             <Button onClick={() => setOpen({ dialog: 'new' })} data-testid="work-new-schedule">
               <Plus size={14} aria-hidden="true" />
-              New schedule
+              {t('new')}
             </Button>
           ) : undefined
         }
       />
       <div className="work-page-body" ref={table}>
         {error && <Notice tone="error">{error}</Notice>}
-        {shown === null && !error && <Loading label="Loading schedules…" />}
+        {shown === null && !error && <Loading label={t('loading')} />}
         {shown !== null && shown.length === 0 && (
           <EmptyState
             framed
             icon={<CalendarClock size={28} aria-hidden="true" />}
-            title="No schedule yet"
+            title={t('empty')}
             description={
-              canCreate ? 'Make one to get a task at the times you choose.' : 'An admin of this workspace makes them.'
+              canCreate ? t('emptyCreate') : t('emptyAsk')
             }
-            action={canCreate ? <Button onClick={() => setOpen({ dialog: 'new' })}>New schedule</Button> : undefined}
+            action={canCreate ? <Button onClick={() => setOpen({ dialog: 'new' })}>{t('new')}</Button> : undefined}
           />
         )}
         {shown !== null && shown.length > 0 && (
@@ -104,7 +107,7 @@ export default function WorkSchedulesRoute() {
         <ScheduleForm
           shared={shared}
           projects={creatable}
-          onSaved={(schedule) => saved(schedule, 'Schedule made')}
+          onSaved={(schedule) => saved(schedule, t('made'))}
           onClose={() => setOpen(null)}
         />
       )}
@@ -113,7 +116,7 @@ export default function WorkSchedulesRoute() {
           shared={shared}
           schedule={opened}
           projects={creatable}
-          onSaved={(schedule) => saved(schedule, 'Schedule saved')}
+          onSaved={(schedule) => saved(schedule, t('saved'))}
           onClose={() => setOpen(null)}
         />
       )}

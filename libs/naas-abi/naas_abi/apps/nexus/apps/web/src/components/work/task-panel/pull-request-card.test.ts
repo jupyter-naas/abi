@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
-import { FAKE_DEFINITION, fakeDetail, fakeTask } from '@/lib/work/testing';
+import { FAKE_DEFINITION, fakeDetail, fakeTask } from '@/lib/work/work.testkit';
 import type { TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 import type { Read } from './use-changes';

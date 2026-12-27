@@ -5,6 +5,7 @@
  * also shows its upload (a spinner), a failure (its message) and Remove.
  */
 import { AlertCircle, File as FileIcon, FileImage, FileText, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { fileKind, formatBytes, type AttachmentStatus } from '@/lib/agent-sessions/attachments';
@@ -26,6 +27,7 @@ export function FileChip({
   error?: string | null;
   onRemove?: () => void;
 }) {
+  const t = useTranslations('agentSessions.file');
   const Icon = ICONS[fileKind(mimeType, name)];
   const sizeText = formatBytes(size);
   return (
@@ -39,14 +41,14 @@ export function FileChip({
       )}
       <span className="agent-session-file-name">{name}</span>
       {sizeText && <span className="agent-session-file-size">{sizeText}</span>}
-      {status === 'uploading' && <span className="sr-only">Uploading</span>}
+      {status === 'uploading' && <span className="sr-only">{t('uploading')}</span>}
       {status === 'failed' && error && <span className="agent-session-file-error">{error}</span>}
       {onRemove && status !== 'uploading' && (
         <Button
           size="icon"
           variant="ghost"
           className="agent-session-file-remove"
-          aria-label={`Remove ${name}`}
+          aria-label={t('remove', { name })}
           onClick={onRemove}
           data-testid="agent-session-file-remove"
         >

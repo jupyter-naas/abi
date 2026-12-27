@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { renderWithIntl } from '@/i18n/testing';
 import type { EnrolCode, Machine } from '@/lib/machines';
 import { CodePanel, MachinesTable } from './machines-view';
 
@@ -27,7 +28,7 @@ const machine = (over: Partial<Machine> = {}): Machine => ({
 
 const noop = vi.fn();
 const table = (machines: Machine[], over: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(
+  renderWithIntl(
     createElement(MachinesTable, {
       machines,
       confirmingId: null,
@@ -78,8 +79,8 @@ describe('CodePanel', () => {
     api_url: 'https://api.example.com/',
   };
   const panel = (left: string | null) =>
-    renderToStaticMarkup(
-      createElement(CodePanel, { code, left, copied: false, onCopy: noop, onDismiss: noop }),
+    renderWithIntl(
+      createElement(CodePanel, { code, timeLeft: left, copied: false, onCopy: noop, onDismiss: noop }),
     );
 
   it('shows the code, its time left and the three commands', () => {

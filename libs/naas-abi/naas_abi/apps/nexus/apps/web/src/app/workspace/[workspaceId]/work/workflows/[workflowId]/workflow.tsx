@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, FileQuestion } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -28,6 +29,8 @@ import '../../work.css';
 import './workflow.css';
 
 export default function WorkWorkflowRoute() {
+  const t = useTranslations('work.workflow');
+  const tWork = useTranslations('work');
   const { workflowId: raw } = useParams<{ workflowId: string }>();
   const workflowId = /^[1-9][0-9]{0,15}$/.test(raw ?? '') ? Number(raw) : null;
   const shared = useWorkspaceWork();
@@ -88,41 +91,41 @@ export default function WorkWorkflowRoute() {
   const allowed = workflow ? may(workflow.allowed, 'UpdateWorkflow') : false;
   const others = (shared.workflows ?? []).filter((other) => other.id !== workflowId);
   const back = (
-    <Link href={workWorkflowsPath(shared.workspaceId)} className="work-workflow-back" aria-label="All workflows">
+    <Link href={workWorkflowsPath(shared.workspaceId)} className="work-workflow-back" aria-label={t('all')}>
       <ArrowLeft size={16} aria-hidden="true" />
     </Link>
   );
 
   return (
     <div className="work-page" data-testid="work-workflow">
-      <Header title="Work" subtitle={workflow?.name ?? 'Workflow'} />
+      <Header title={tWork('board.title')} subtitle={workflow?.name ?? t('workflow')} />
       {workflowId === null || error?.gone ? (
         <EmptyState
           className="work-workflow-gone"
           icon={<FileQuestion size={28} aria-hidden="true" />}
-          title="This workflow is not here"
-          description="It was deleted, or you may not see it."
+          title={t('notHere')}
+          description={t('notHereDetail')}
         />
       ) : (
         <>
           <PageHeader
             className="work-page-header"
             leading={back}
-            title={workflow?.name ?? 'Workflow'}
-            badge={workflow?.default ? 'Default' : undefined}
+            title={workflow?.name ?? t('workflow')}
+            badge={workflow?.default ? t('default') : undefined}
           />
           <div className="work-workflow-body">
             {error && <Notice tone="error">{error.text}</Notice>}
             {workflow && !allowed && (
-              <Notice>You may read this workflow. Only the workspace&apos;s administrators change it.</Notice>
+              <Notice>{t('readOnly')}</Notice>
             )}
             {workflow && allowed && phone && (
-              <Notice>On a phone the editor is read only: open this workflow on a larger screen to change it.</Notice>
+              <Notice>{t('phone')}</Notice>
             )}
             {workflow && allowed && optionsError && (
-              <Notice tone="error">The editor&apos;s options cannot be read now, so it is read only: {optionsError}</Notice>
+              <Notice tone="error">{t('optionsFailed', { error: optionsError })}</Notice>
             )}
-            {!workflow && !error && <Loading label="Loading the workflow…" />}
+            {!workflow && !error && <Loading label={t('loading')} />}
             {workflow && (
               <WorkflowEditor
                 key={workflow.id}

@@ -6,6 +6,7 @@
  */
 import { useRef, useState } from 'react';
 import { Download, Paperclip, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Notice } from '@/components/ui/notice';
@@ -36,6 +37,8 @@ async function download(fetchFn: DownloadFetch, url: string, name: string): Prom
 }
 
 export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState; fetchFile?: DownloadFetch }) {
+  const t = useTranslations('work.files');
+  const tCommon = useTranslations('common');
   const { api, task, detail, allowed } = panel;
   const input = useRef<HTMLInputElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
       }
       panel.done();
     } catch (error) {
-      panel.report(error, 'The file was not added');
+      panel.report(error, t('notAdded'));
       panel.reload();
     } finally {
       setUploading(null);
@@ -75,7 +78,7 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
       panel.done();
     } catch (error) {
       setRemoving(null);
-      panel.report(error, 'The file was not removed');
+      panel.report(error, t('notRemoved'));
     } finally {
       setBusy(false);
     }
@@ -84,21 +87,21 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
   return (
     <section className="work-panel-section" aria-labelledby="work-panel-files">
       <h2 id="work-panel-files" className="work-panel-section-title">
-        Files {files.length > 0 && <span className="work-panel-count">{files.length}</span>}
+        {tCommon('files')}{' '} {files.length > 0 && <span className="work-panel-count">{files.length}</span>}
       </h2>
       {files.length === 0 ? (
-        <p className="work-panel-none">No file.</p>
+        <p className="work-panel-none">{t('none')}</p>
       ) : (
-        <ul className="work-panel-rows" aria-label="Files">
+        <ul className="work-panel-rows" aria-label={tCommon('files')}>
           {files.map((file) => (
             <li key={file.id} className="work-panel-file" data-testid="work-file">
               <button
                 type="button"
                 className="work-panel-file-name"
-                title={`Download ${file.name}`}
+                title={t('download', { name: file.name })}
                 onClick={() =>
                   void download(fetchFile, api.filePath(task.id, file.id), file.name).catch((error: unknown) =>
-                    toast({ tone: 'error', title: 'The file was not downloaded', detail: errorMessage(error) }),
+                    toast({ tone: 'error', title: t('notDownloaded'), detail: errorMessage(error) }),
                   )
                 }
               >
@@ -112,7 +115,7 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
                 <Button
                   size="icon"
                   variant="destructive-ghost"
-                  aria-label={`Remove ${file.name}`}
+                  aria-label={t('remove', { name: file.name })}
                   onClick={() => setRemoving(file)}
                 >
                   <Trash2 size={14} aria-hidden="true" />
@@ -143,16 +146,16 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
           />
           <Button size="sm" variant="secondary" disabled={uploading !== null} onClick={() => input.current?.click()}>
             {uploading ? <Spinner size={12} /> : <Paperclip size={12} aria-hidden="true" />}
-            {uploading ? `Adding ${uploading}…` : 'Add files'}
+            {uploading ? t('adding', { name: uploading }) : t('add')}
           </Button>
-          <span className="work-panel-hint">Up to {formatSize(MAX_FILE_BYTES)} a file.</span>
+          <span className="work-panel-hint">{t('upTo', { max: formatSize(MAX_FILE_BYTES) })}</span>
         </div>
       )}
       <ConfirmDialog
         open={removing !== null}
-        title="Remove this file?"
-        description={removing ? `${removing.name} is removed from the task. Agents no longer get it.` : undefined}
-        confirmLabel="Remove"
+        title={t('removeTitle')}
+        description={removing ? t('removeDetail', { name: removing.name }) : undefined}
+        confirmLabel={tCommon('remove')}
         busy={busy}
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}

@@ -1,6 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { emptyView, reduceEvents, type SessionEvent } from './reducer';
 import { IDLE_NOTE, lastStopDetail, stoppedNote } from './stop-note';
+import { registerTestCatalog, testText } from '@/i18n/testing';
+
+registerTestCatalog();
+const idleNote = testText()(IDLE_NOTE);
 
 let seq = 0;
 const status = (state: string, detail: string | null = null): SessionEvent =>
@@ -12,8 +17,8 @@ const viewOf = (...events: SessionEvent[]) => reduceEvents(emptyView(), events);
 
 describe('stoppedNote', () => {
   it('says the agent stopped with no work only for an idle stop', () => {
-    expect(stoppedNote(viewOf(status('idle'), status('stopped', 'idle')), null)).toBe(IDLE_NOTE);
-    expect(stoppedNote(viewOf(), null)).toBe(IDLE_NOTE);
+    expect(stoppedNote(viewOf(status('idle'), status('stopped', 'idle')), null)).toBe(idleNote);
+    expect(stoppedNote(viewOf(), null)).toBe(idleNote);
   });
 
   it('names the real reason: a login removed, logins not offered, a usage limit', () => {
@@ -31,7 +36,7 @@ describe('stoppedNote', () => {
   it('says a usage wait first, whatever the last stop', () => {
     const view = viewOf(status('stopped', 'usage limit'));
     expect(stoppedNote(view, '2026-12-10T12:00:00Z')).toMatch(/continues by itself/);
-    expect(stoppedNote(view, '2026-12-10T12:00:00Z')).not.toBe(IDLE_NOTE);
+    expect(stoppedNote(view, '2026-12-10T12:00:00Z')).not.toBe(idleNote);
   });
 
   it('reads the last stop, not an earlier one', () => {
@@ -42,6 +47,6 @@ describe('stoppedNote', () => {
       status('stopped', 'idle'),
     );
     expect(lastStopDetail(view)).toBe('idle');
-    expect(stoppedNote(view, null)).toBe(IDLE_NOTE);
+    expect(stoppedNote(view, null)).toBe(idleNote);
   });
 });

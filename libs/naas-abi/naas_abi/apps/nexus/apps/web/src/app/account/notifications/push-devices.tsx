@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { BellOff, BellRing, Send, Smartphone, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { formatter, mediumDate } from '@/i18n/format';
+import { msg, translate, type Message } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -22,18 +25,20 @@ import {
 } from '@/lib/notifications/push';
 import { DEFAULT_APP_NAME } from '@/lib/web-manifest';
 
-const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const messageOf = (error: unknown, fallback: Message) => (error instanceof Error ? error.message : translate(fallback));
 
 function formatDate(value: string | null): string {
-  if (!value) return 'Never';
+  if (!value) return translate(msg('common.never'));
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Never' : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? translate(msg('common.never')) : mediumDate(formatter(), date);
 }
 
 type Busy = 'on' | 'off' | 'test' | null;
 
 /** "This device" (push on this browser) and the list of the user's devices. */
 export function PushDevices() {
+  const t = useTranslations('account.notifications.devices');
+  const tCommon = useTranslations('common');
   const tenant = useTenant();
   const platformName = tenant.name?.trim() || DEFAULT_APP_NAME;
   const [state, setState] = useState<DeviceState | null>(null);
@@ -59,7 +64,7 @@ export function PushDevices() {
         }),
       );
     } catch (error) {
-      setLoadError(messageOf(error, 'Could not load your devices.'));
+      setLoadError(messageOf(error, msg('account.notifications.devices.errors.load')));
       setState(deviceState({ ...environment, subscribed: subscription !== null, known: false }));
     }
   }, []);
@@ -75,7 +80,7 @@ export function PushDevices() {
       await action();
       if (done) toast.success(done);
     } catch (error) {
-      setActionError(messageOf(error, 'Something went wrong.'));
+      setActionError(messageOf(error, msg('account.notifications.devices.errors.action')));
     } finally {
       setBusy(null);
       void load();
@@ -90,7 +95,7 @@ export function PushDevices() {
       if (device.current) await turnOffPush();
       else await removeDevice(device.id);
     } catch (error) {
-      setActionError(messageOf(error, 'Could not remove the device.'));
+      setActionError(messageOf(error, msg('account.notifications.devices.errors.remove')));
     } finally {
       setRemoving(null);
       void load();
@@ -101,28 +106,28 @@ export function PushDevices() {
   return (
     <>
       <Card
-        title="This device"
-        description="Push notifications reach this browser even when the page is closed."
+        title={t('thisDevice')}
+        description={t('thisDeviceHint')}
         actions={
           <>
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => void run('test', sendTest, 'Test notification sent')}
+              onClick={() => void run('test', sendTest, t('testSent'))}
               disabled={busy !== null}
             >
               {busy === 'test' ? <Spinner size={14} /> : <Send size={14} />}
-              Send a test
+              {t('test')}
             </Button>
             {state === 'on' ? (
               <Button size="sm" variant="secondary" onClick={() => void run('off', turnOffPush)} disabled={busy !== null}>
                 {busy === 'off' ? <Spinner size={14} /> : <BellOff size={14} />}
-                Turn off
+                {t('turnOff')}
               </Button>
             ) : canTurnOn ? (
-              <Button size="sm" onClick={() => void run('on', turnOnPush, 'Push is on for this device')} disabled={busy !== null}>
+              <Button size="sm" onClick={() => void run('on', turnOnPush, t('turnedOn'))} disabled={busy !== null}>
                 {busy === 'on' ? <Spinner size={14} /> : <BellRing size={14} />}
-                Turn on push
+                {t('turnOn')}
               </Button>
             ) : null}
           </>
@@ -130,7 +135,7 @@ export function PushDevices() {
       >
         <div className="account-notifications-device">
           {state === null ? (
-            <Loading label="Checking this device…" className="account-notifications-device-loading" />
+            <Loading label={t('checking')} className="account-notifications-device-loading" />
           ) : (
             <p className="account-notifications-device-state" data-device-state={state}>
               {deviceStateText(state, platformName)}
@@ -140,27 +145,27 @@ export function PushDevices() {
         </div>
       </Card>
 
-      <Card title="Your devices" description="Every browser where you turned push on." flush>
+      <Card title={t('yours')} description={t('yoursHint')} flush>
         {loadError ? (
           <div className="account-notifications-devices-error">
             <Notice tone="error">{loadError}</Notice>
           </div>
         ) : devices === null ? (
-          <Loading label="Loading devices…" />
+          <Loading label={t('loading')} />
         ) : devices.length === 0 ? (
-          <EmptyState icon={<Smartphone size={20} />} title="No devices yet" description="Turn on push on a device to list it here." />
+          <EmptyState icon={<Smartphone size={20} />} title={t('empty')} description={t('emptyHint')} />
         ) : (
           <ul className="account-notifications-devices">
             {devices.map((device) => (
               <li key={device.id} className="account-notifications-device-row" data-device={device.id}>
                 <div className="account-notifications-device-text">
                   <p className="account-notifications-device-label">
-                    {device.label || 'Browser'}
-                    {device.current ? <Badge variant="primary">This device</Badge> : null}
-                    {device.stale ? <Badge variant="warning">Turn push on again</Badge> : null}
+                    {device.label || t('browser')}
+                    {device.current ? <Badge variant="primary">{t('thisDevice')}</Badge> : null}
+                    {device.stale ? <Badge variant="warning">{t('turnOnAgain')}</Badge> : null}
                   </p>
                   <p className="account-notifications-device-meta">
-                    Added {formatDate(device.added_at)} · Last success {formatDate(device.last_success_at)}
+                    {t('seen', { added: formatDate(device.added_at), lastSuccess: formatDate(device.last_success_at) })}
                   </p>
                 </div>
                 <Button
@@ -168,10 +173,10 @@ export function PushDevices() {
                   variant="destructive-ghost"
                   onClick={() => void remove(device)}
                   disabled={removing !== null}
-                  aria-label={`Remove ${device.label || 'this device'}`}
+                  aria-label={t('remove', { device: device.label || t('thisDeviceInline') })}
                 >
                   {removing === device.id ? <Spinner size={14} /> : <Trash2 size={14} />}
-                  Remove
+                  {tCommon('remove')}
                 </Button>
               </li>
             ))}

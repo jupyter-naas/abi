@@ -2,6 +2,7 @@
 
 /** Asks for an optional reason before an answer that refuses (Decline, Deny). */
 import { useId, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -23,6 +24,7 @@ export function ReasonDialog({
   onConfirm: (reason: string) => void;
   onCancel: () => void;
 }) {
+  const tCommon = useTranslations('common');
   const id = useId();
   const [reason, setReason] = useState('');
   return (
@@ -34,7 +36,7 @@ export function ReasonDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button variant="destructive" onClick={() => onConfirm(reason.trim())} disabled={busy} data-testid="reason-confirm">
             {confirmLabel}

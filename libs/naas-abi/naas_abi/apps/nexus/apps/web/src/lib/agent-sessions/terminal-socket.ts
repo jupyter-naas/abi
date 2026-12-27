@@ -19,6 +19,7 @@
  *
  * This module keeps no terminal byte: it passes them on.
  */
+import { msg, translate } from '@/i18n/message';
 import { AGENT_SESSIONS_API } from './api';
 
 /** The largest message, both ways (the service closes with 1009 above it). */
@@ -109,27 +110,27 @@ export function parseControl(text: string): TerminalControlMessage | null {
 export function terminalEndLabel(reason: string): string {
   switch (reason) {
     case 'button':
-      return 'The terminal was given back to the agent.';
+      return translate(msg('agentSessions.terminal.end.givenBack'));
     case 'tui_exit':
-      return 'The terminal program exited. The agent starts again.';
+      return translate(msg('agentSessions.terminal.end.exited'));
     case 'no_browser':
-      return 'No browser tab was open for a long time: the terminal was given back.';
+      return translate(msg('agentSessions.terminal.end.noTab'));
     case 'engine_stop':
-      return 'The engine stopped. The terminal ended.';
+      return translate(msg('agentSessions.terminal.end.engineStopped'));
     case 'close':
-      return 'The session was closed.';
+      return translate(msg('agentSessions.terminal.end.sessionClosed'));
     case 'error':
-      return 'The terminal failed. The agent starts again.';
+      return translate(msg('agentSessions.terminal.end.failed'));
     case 'access':
-      return 'Your access to this terminal ended.';
+      return translate(msg('agentSessions.terminal.end.accessEnded'));
     case 'too_large':
-      return 'A message was too large: the terminal closed this tab.';
+      return translate(msg('agentSessions.terminal.end.tooLarge'));
     case 'lost':
-      return 'The connection to the terminal was lost.';
+      return translate(msg('agentSessions.terminal.end.lost'));
     case 'not_taken_over':
-      return 'The session is not taken over any more.';
+      return translate(msg('agentSessions.terminal.end.notTakenOver'));
     default:
-      return reason ? `The terminal ended (${reason}).` : 'The terminal ended.';
+      return reason ? translate(msg('agentSessions.terminal.end.endedReason', { reason })) : translate(msg('agentSessions.terminal.end.ended'));
   }
 }
 

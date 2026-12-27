@@ -63,7 +63,7 @@ describe('workspace settings nav', () => {
 
   it('shows Access › Sandbox policy (the link of an access request) only with agent sessions', () => {
     const item = settingsItemFor('/workspace/ws-1/settings/sandbox-policy');
-    expect(item?.label).toBe('Sandbox policy');
+    expect(item && name(item)).toBe('Sandbox policy');
     expect(item?.feature).toBe('agent_session');
     const shown = (features: string[]) => labels(visibleSettingsGroups(resources({ features }), undefined, SETTINGS_GROUPS));
     expect(shown(['settings'])).not.toContain('Sandbox policy');

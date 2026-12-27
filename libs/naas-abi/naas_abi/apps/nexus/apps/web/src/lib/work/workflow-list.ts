@@ -2,6 +2,8 @@
  * The workflows page's model: the order of the list, the projects that use each workflow, and
  * the workflow that "New" copies.
  */
+import { formatter } from '@/i18n/format';
+import { msg, translate } from '@/i18n/message';
 import type { Project, Workflow } from './types';
 
 /** The name of the workflow that a workspace gets first: "New" offers a copy of it. */
@@ -36,10 +38,10 @@ export function standardOf(workflows: readonly Workflow[]): Workflow | null {
 
 /** "Used by A, B and 3 more", or what an unused workflow says. */
 export function usedBy(projects: readonly Project[], shown = 3): string {
-  if (!projects.length) return 'No project uses it';
+  if (!projects.length) return translate(msg('work.workflows.unused'));
   const names = projects.slice(0, shown).map((project) => project.name);
   const more = projects.length - names.length;
-  if (more > 0) return `Used by ${names.join(', ')} and ${more} more`;
-  if (names.length === 1) return `Used by ${names[0]}`;
-  return `Used by ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  if (more > 0) return translate(msg('work.workflows.usedByMore', { names: names.join(', '), more }));
+  if (names.length === 1) return translate(msg('work.workflows.usedBy', { names: names[0] }));
+  return translate(msg('work.workflows.usedBy', { names: formatter().list(names) }));
 }

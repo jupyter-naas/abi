@@ -14,6 +14,8 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Download, Paperclip, Trash2, UserRound } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Dialog } from '@/components/ui/dialog';
@@ -49,9 +51,9 @@ async function download(fetchFn: SignedFetch, url: string, name: string): Promis
 
 /** The words for a refused schedule write that is not a form's. */
 export function scheduleActionError(error: unknown): string {
-  if (isWorkError(error, 'forbidden')) return 'You may not change this schedule.';
-  if (isWorkError(error, 'not_found')) return 'This schedule is gone.';
-  if (isWorkError(error, 'conflict')) return 'Someone changed this schedule first. It is read again: try again.';
+  if (isWorkError(error, 'forbidden')) return translate(msg('work.schedules.dialogs.forbidden'));
+  if (isWorkError(error, 'not_found')) return translate(msg('work.schedules.dialogs.gone'));
+  if (isWorkError(error, 'conflict')) return translate(msg('work.schedules.dialogs.conflict'));
   return errorMessage(error);
 }
 
@@ -69,6 +71,8 @@ export function ScheduleFilesDialog({
   onClose: () => void;
   fetchFile?: SignedFetch;
 }) {
+  const t = useTranslations('work.schedules.dialogs');
+  const tCommon = useTranslations('common');
   const input = useRef<HTMLInputElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -120,8 +124,8 @@ export function ScheduleFilesDialog({
 
   return (
     <Dialog
-      title={`Files of ${schedule.title}`}
-      description="Each run's task gets a copy of these files."
+      title={t('filesOf', { title: schedule.title })}
+      description={t('filesHint')}
       icon={<Paperclip size={18} aria-hidden="true" />}
       onClose={onClose}
       dismissible={uploading === null && !busy}
@@ -129,23 +133,23 @@ export function ScheduleFilesDialog({
       data-testid="work-schedule-files"
       footer={
         <Button variant="secondary" onClick={onClose} disabled={uploading !== null || busy}>
-          Close
+          {tCommon('close')}
         </Button>
       }
     >
       {files.length === 0 ? (
-        <p className="work-schedule-none">No file.</p>
+        <p className="work-schedule-none">{t('noFile')}</p>
       ) : (
-        <ul className="work-schedule-files" aria-label="Files">
+        <ul className="work-schedule-files" aria-label={tCommon('files')}>
           {files.map((file) => (
             <li key={file.id} className="work-schedule-file" data-testid="work-schedule-file">
               <button
                 type="button"
                 className="work-schedule-file-name"
-                title={`Download ${file.name}`}
+                title={t('download', { name: file.name })}
                 onClick={() =>
                   void download(fetchFile, shared.api.scheduleFilePath(schedule.id, file.id), file.name).catch(
-                    (error: unknown) => toast.error('The file was not downloaded', errorMessage(error)),
+                    (error: unknown) => toast.error(t('notDownloaded'), errorMessage(error)),
                   )
                 }
               >
@@ -159,7 +163,7 @@ export function ScheduleFilesDialog({
                 <Button
                   size="icon"
                   variant="destructive-ghost"
-                  aria-label={`Remove ${file.name}`}
+                  aria-label={t('remove', { name: file.name })}
                   onClick={() => setRemoving(file)}
                   data-testid="work-schedule-file-remove"
                 >
@@ -191,16 +195,16 @@ export function ScheduleFilesDialog({
           />
           <Button size="sm" variant="secondary" disabled={uploading !== null} onClick={() => input.current?.click()}>
             {uploading ? <Spinner size={12} /> : <Paperclip size={12} aria-hidden="true" />}
-            {uploading ? `Adding ${uploading}…` : 'Add files'}
+            {uploading ? t('adding', { name: uploading }) : t('add')}
           </Button>
-          <span className="work-schedule-meta">Up to {formatSize(MAX_FILE_BYTES)} a file.</span>
+          <span className="work-schedule-meta">{t('upTo', { max: formatSize(MAX_FILE_BYTES) })}</span>
         </div>
       )}
       <ConfirmDialog
         open={removing !== null}
-        title="Remove this file?"
-        description={removing ? `The next tasks do not get ${removing.name}. The tasks made already keep their copy.` : undefined}
-        confirmLabel="Remove"
+        title={t('removeTitle')}
+        description={removing ? t('removeDetail', { name: removing.name }) : undefined}
+        confirmLabel={tCommon('remove')}
         busy={busy}
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
@@ -243,6 +247,8 @@ export function HandOverDialog({
   onClose: () => void;
   fetchMembers?: SignedFetch;
 }) {
+  const t = useTranslations('work.schedules.dialogs');
+  const tCommon = useTranslations('common');
   const selectId = useId();
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -263,7 +269,7 @@ export function HandOverDialog({
           setCandidates(candidatesOf(rows).filter((c) => c.principalId !== schedule.owner_id));
         },
         (error: unknown) => {
-          if (!controller.signal.aborted) setReadError(`The members were not read. ${errorMessage(error)}`);
+          if (!controller.signal.aborted) setReadError(t('membersNotRead', { error: errorMessage(error) }));
         },
       );
     return () => controller.abort();
@@ -276,7 +282,7 @@ export function HandOverDialog({
     try {
       const saved = await shared.api.handOverSchedule(schedule.id, owner);
       onSaved(saved);
-      toast.success('Handed over', saved.title);
+      toast.success(t('handedOver'), saved.title);
       onClose();
     } catch (error) {
       setProblem(isWorkError(error, 'invalid') ? error.message : scheduleActionError(error));
@@ -286,8 +292,8 @@ export function HandOverDialog({
 
   return (
     <Dialog
-      title="Hand over the schedule"
-      description="The schedule, and the tasks of its next runs, go to this person. They must work on its project."
+      title={t('handOverTitle')}
+      description={t('handOverDetail')}
       icon={<UserRound size={18} aria-hidden="true" />}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -297,10 +303,10 @@ export function HandOverDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={!owner || saving} data-testid="work-schedule-hand-over-save">
-            Hand over
+            {t('handOver')}
           </Button>
         </>
       }
@@ -308,7 +314,7 @@ export function HandOverDialog({
       {readError && <Notice tone="error">{readError}</Notice>}
       {!readError && candidates === null && <Spinner size={14} />}
       {candidates !== null && (
-        <Field label="New owner" htmlFor={selectId} error={problem}>
+        <Field label={t('newOwner')} htmlFor={selectId} error={problem}>
           <Select
             id={selectId}
             value={owner}
@@ -318,7 +324,7 @@ export function HandOverDialog({
             }}
             data-testid="work-schedule-owner"
           >
-            <option value="">Choose a person</option>
+            <option value="">{t('choosePerson')}</option>
             {candidates.map((c) => (
               <option key={c.principalId} value={c.principalId}>
                 {c.label}

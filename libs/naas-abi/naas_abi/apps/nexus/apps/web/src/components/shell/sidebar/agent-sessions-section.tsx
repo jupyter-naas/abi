@@ -9,6 +9,7 @@ import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useAgentSessionsList } from '@/components/agent-session/workspace-agent-sessions';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -22,6 +23,8 @@ import {
 import '@/components/agent-session/agent-session.css';
 
 export function AgentSessionsSection() {
+  const t = useTranslations('shell.sidebar.agentSessions');
+  const tCommon = useTranslations('common');
   const shared = useAgentSessionsList();
   const pathname = usePathname();
   const route = parseAgentSessionsRoute(pathname);
@@ -55,7 +58,7 @@ export function AgentSessionsSection() {
         data-testid="agent-sessions-new"
       >
         <Plus size={14} aria-hidden="true" />
-        <span>New session</span>
+        <span>{t('newSession')}</span>
       </Link>
       {error && (
         <Notice tone="error" className="agent-session-list-notice">
@@ -65,10 +68,10 @@ export function AgentSessionsSection() {
       {sessions === null && !error && (
         <div className="agent-session-list-loading" role="status" aria-busy="true">
           <Spinner size={14} />
-          Loading sessions…
+          {t('loading')}
         </div>
       )}
-      {sessions !== null && sessions.length === 0 && <p className="agent-session-list-empty">No session yet</p>}
+      {sessions !== null && sessions.length === 0 && <p className="agent-session-list-empty">{t('empty')}</p>}
       {groups.map((group) => (
         <section key={group.key} className="agent-session-list-group" aria-label={group.label}>
           <p className="agent-session-list-label">{group.label}</p>
@@ -99,7 +102,7 @@ export function AgentSessionsSection() {
         <div ref={sentinel} className="agent-session-list-more">
           <Button variant="ghost" size="sm" onClick={loadMore} disabled={shared.loadingMore}>
             {shared.loadingMore && <Spinner size={12} />}
-            Show more
+            {tCommon('showMore')}
           </Button>
         </div>
       )}

@@ -8,6 +8,8 @@
  */
 import { forwardRef, useEffect, useId, useState, type ReactNode, type Ref } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, Lock, Plus, Trash2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
@@ -78,9 +80,10 @@ export interface WorkflowPanelProps {
   connectRef?: Ref<HTMLSelectElement>;
 }
 
-const KIND_LABEL = { workflow: 'Workflow', column: 'Column', agent: 'Agent', edge: 'Edge' } as const;
+const KIND_LABEL = { workflow: msg('work.panel.kinds.workflow'), column: msg('work.panel.kinds.column'), agent: msg('work.panel.kinds.agent'), edge: msg('work.panel.kinds.edge') } as const;
 
 export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(function WorkflowPanel(props, ref) {
+  const t = useTranslations('work.panel');
   const { graph, selection, refusal, onClose } = props;
   const column =
     selection.kind === 'column'
@@ -92,34 +95,34 @@ export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(functio
   const edge = selection.kind === 'edge' ? edgeOf(graph, selection.from, selection.to) : undefined;
   const title =
     selection.kind === 'workflow'
-      ? graph.name || 'Workflow'
+      ? graph.name || t('kinds.workflow')
       : selection.kind === 'column'
-        ? column?.label || 'Column'
+        ? column?.label || t('kinds.column')
         : selection.kind === 'agent'
-          ? agent?.label || 'Agent'
+          ? agent?.label || t('kinds.agent')
           : edge
             ? edgeName(graph, edge)
-            : 'Edge';
+            : t('kinds.edge');
   const here = refusal && refusal.at && sameSelection(refusal.at, selection) ? refusal.message : null;
 
   return (
-    <aside ref={ref} className="work-flow-panel" aria-label={`${KIND_LABEL[selection.kind]}: ${title}`} data-testid="workflow-panel">
+    <aside ref={ref} className="work-flow-panel" aria-label={`${translate(KIND_LABEL[selection.kind])}: ${title}`} data-testid="workflow-panel">
       <header className="work-flow-panel-head">
         {selection.kind === 'agent' && column && (
           <Button
             variant="ghost"
             size="icon"
             onClick={() => props.onSelect({ kind: 'column', id: column.id })}
-            aria-label={`Back to ${column.label}`}
+            aria-label={t('backTo', { label: column.label })}
           >
             <ArrowLeft size={16} aria-hidden="true" />
           </Button>
         )}
         <div className="work-flow-panel-title">
-          <p className="work-flow-panel-kind">{KIND_LABEL[selection.kind]}</p>
+          <p className="work-flow-panel-kind">{translate(KIND_LABEL[selection.kind])}</p>
           <h2 className="work-flow-panel-name">{title}</h2>
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close the panel" title="Close (Esc)">
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label={t('close')} title={t('closeKey')}>
           <X size={16} aria-hidden="true" />
         </Button>
       </header>
@@ -223,9 +226,10 @@ function ColumnChoice({
   onChange: (value: string | null) => void;
   disabled?: boolean;
 }) {
+  const tCommon = useTranslations('common');
   return (
     <Select id={id} value={value ?? ''} disabled={disabled} onChange={(event) => onChange(event.target.value || null)}>
-      <option value="">None</option>
+      <option value="">{tCommon('none')}</option>
       {graph.columns.map((column) => (
         <option key={column.id} value={column.id}>
           {column.label || column.id}
@@ -236,39 +240,41 @@ function ColumnChoice({
 }
 
 function WorkflowSettings({ graph, others, limits, editable, onChange, onAddColumn }: WorkflowPanelProps) {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('work.panel');
   const id = useId();
   const set = (changes: Partial<WorkflowGraph>) => onChange({ ...graph, ...changes });
   const off = !editable;
   return (
     <>
-      <Field label="Name" htmlFor={`${id}-name`}>
+      <Field label={tCommon('name')} htmlFor={`${id}-name`}>
         <Input id={`${id}-name`} value={graph.name} maxLength={MAX_NAME} disabled={off} onChange={(e) => set({ name: e.target.value })} />
       </Field>
       <Field
-        label="Send-back limit"
+        label={t('sendBackLimit')}
         htmlFor={`${id}-sendback`}
-        hint={`Backward moves in all, 1 to ${MAX_LIMIT}, before a task is held for you.`}
-        error={isLimit(graph.send_back_limit) ? undefined : LIMIT_HINT}
+        hint={t('sendBackHint', { max: MAX_LIMIT })}
+        error={isLimit(graph.send_back_limit) ? undefined : translate(LIMIT_HINT)}
       >
         <NumberInput id={`${id}-sendback`} value={graph.send_back_limit} disabled={off} onChange={(n) => set({ send_back_limit: n })} />
       </Field>
       <Section
-        title={`Columns · ${graph.columns.length} of ${limits.columns}`}
+        title={t('columnsOf', { count: graph.columns.length, max: limits.columns })}
         action={
           editable ? (
             <Button variant="secondary" size="sm" onClick={onAddColumn} disabled={graph.columns.length >= limits.columns}>
-              <Plus size={14} aria-hidden="true" /> Add column
+              <Plus size={14} aria-hidden="true" /> {' '}{t('addColumn')}
             </Button>
           ) : undefined
         }
       >
-        {graph.default && <p className="work-flow-hint">New projects get this workflow.</p>}
+        {graph.default && <p className="work-flow-hint">{t('defaultHint')}</p>}
       </Section>
-      <Section title="Subtasks">
+      <Section title={t('subtasks')}>
         <Field
-          label="Subtask workflow"
+          label={t('subtaskWorkflow')}
           htmlFor={`${id}-subtasks`}
-          hint="The workflow that the subtasks of a split task follow. Without one, tasks here cannot be split."
+          hint={t('subtaskWorkflowHint')}
         >
           <Select
             id={`${id}-subtasks`}
@@ -276,7 +282,7 @@ function WorkflowSettings({ graph, others, limits, editable, onChange, onAddColu
             disabled={off}
             onChange={(e) => set({ subtasks: e.target.value ? Number(e.target.value) : null })}
           >
-            <option value="">None</option>
+            <option value="">{tCommon('none')}</option>
             {others.map((other) => (
               <option key={other.id} value={other.id}>
                 {other.name}
@@ -284,16 +290,16 @@ function WorkflowSettings({ graph, others, limits, editable, onChange, onAddColu
             ))}
           </Select>
         </Field>
-        <Field label="Go" htmlFor={`${id}-go`} hint="When a parent task enters this column, its subtasks start.">
+        <Field label={t('go')} htmlFor={`${id}-go`} hint={t('goHint')}>
           <ColumnChoice id={`${id}-go`} graph={graph} value={graph.go} disabled={off} onChange={(go) => set({ go })} />
         </Field>
-        <Field label="Final review" htmlFor={`${id}-final`} hint="Where a parent task goes when all its subtasks have landed.">
+        <Field label={t('finalReview')} htmlFor={`${id}-final`} hint={t('finalReviewHint')}>
           <ColumnChoice id={`${id}-final`} graph={graph} value={graph.final_review} disabled={off} onChange={(v) => set({ final_review: v })} />
         </Field>
         <Field
-          label="Start"
+          label={t('start')}
           htmlFor={`${id}-start`}
-          hint="As a subtask workflow: subtasks that start move into this column."
+          hint={t('startHint')}
         >
           <ColumnChoice id={`${id}-start`} graph={graph} value={graph.start} disabled={off} onChange={(start) => set({ start })} />
         </Field>
@@ -318,6 +324,8 @@ function ColumnSettings({
   onRemove,
   connectRef,
 }: WorkflowPanelProps & { column: WorkflowColumn }) {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('work.panel');
   const id = useId();
   const off = !editable;
   const fixed = isFixedId(saved, column.id);
@@ -347,7 +355,7 @@ function ColumnSettings({
 
   return (
     <>
-      <Field label="Label" htmlFor={`${id}-label`}>
+      <Field label={tCommon('label')} htmlFor={`${id}-label`}>
         <Input
           id={`${id}-label`}
           value={column.label}
@@ -360,16 +368,16 @@ function ColumnSettings({
         />
       </Field>
       <Field
-        label="Id"
+        label={t('id')}
         htmlFor={`${id}-id`}
-        error={taken ? `Another column has the id ${idText}.` : undefined}
+        error={taken ? t('idTaken', { id: idText }) : undefined}
         hint={
           fixed ? (
             <span className="work-flow-fixed">
-              <Lock size={12} aria-hidden="true" /> Fixed once saved: tasks and agents name the column with it.
+              <Lock size={12} aria-hidden="true" /> {' '}{t('idFixed')}
             </span>
           ) : (
-            'Fixed once saved: a-z, 0-9 and _, starting with a letter.'
+            t('idHint')
           )
         }
       >
@@ -392,28 +400,28 @@ function ColumnSettings({
       {editable && (
         <div className="work-flow-actions">
           <Button variant="secondary" size="sm" onClick={() => onMove(column.id, -1)} disabled={at <= 0} title="Alt+←">
-            <ArrowLeft size={14} aria-hidden="true" /> Move left
+            <ArrowLeft size={14} aria-hidden="true" /> {' '}{t('moveLeft')}
           </Button>
           <Button variant="secondary" size="sm" onClick={() => onMove(column.id, 1)} disabled={at >= graph.columns.length - 1} title="Alt+→">
-            Move right <ArrowRight size={14} aria-hidden="true" />
+            {t('moveRight')}{' '} <ArrowRight size={14} aria-hidden="true" />
           </Button>
         </div>
       )}
-      <Section title="What it does">
+      <Section title={t('whatItDoes')}>
         <Toggle
-          label="Incoming"
-          detail="Tasks from sources come here and wait for you. The first column only, with no agent and nothing else on."
+          label={t('incoming')}
+          detail={t('incomingHint')}
           checked={column.incoming}
           disabled={off}
           onChange={(incoming) => set({ incoming })}
         />
-        <Toggle label="Lands" detail="When a task enters it, its branch lands. One column at most." checked={column.lands} disabled={off} onChange={(lands) => set({ lands })} />
+        <Toggle label={t('lands')} detail={t('landsHint')} checked={column.lands} disabled={off} onChange={(lands) => set({ lands })} />
         {column.lands && (
           <Field
-            label="Landing refusal limit"
+            label={t('refusalLimit')}
             htmlFor={`${id}-refusals`}
-            hint={`Times git may refuse the landing, 1 to ${MAX_LIMIT}, before the task is held for you.`}
-            error={isLimit(column.landing_refusal_limit) ? undefined : LIMIT_HINT}
+            hint={t('refusalHint', { max: MAX_LIMIT })}
+            error={isLimit(column.landing_refusal_limit) ? undefined : translate(LIMIT_HINT)}
           >
             <NumberInput
               id={`${id}-refusals`}
@@ -424,21 +432,21 @@ function ColumnSettings({
           </Field>
         )}
         <Toggle
-          label="Pull request"
-          detail="When a task enters it, its branch is pushed and its pull request opened or updated. One column at most, before the one that lands."
+          label={t('pullRequest')}
+          detail={t('pullRequestHint')}
           checked={column.pull_request}
           disabled={off}
           onChange={(pull_request) => set({ pull_request })}
         />
-        <Toggle label="Final" detail="Tasks here can be archived." checked={column.final} disabled={off} onChange={(final) => set({ final })} />
-        <Toggle label="Splits" detail="A task here can be split into subtasks. It needs a subtask workflow." checked={column.split} disabled={off} onChange={(split) => set({ split })} />
+        <Toggle label={t('final')} detail={t('finalHint')} checked={column.final} disabled={off} onChange={(final) => set({ final })} />
+        <Toggle label={t('splits')} detail={t('splitsHint')} checked={column.split} disabled={off} onChange={(split) => set({ split })} />
       </Section>
       <Section
-        title={`Agents · ${column.agents.length} of ${limits.agents_per_column}`}
+        title={t('agentsOf', { count: column.agents.length, max: limits.agents_per_column })}
         action={
           editable ? (
             <Button variant="secondary" size="sm" onClick={addingAgent} disabled={column.agents.length >= limits.agents_per_column}>
-              <Plus size={14} aria-hidden="true" /> Add agent
+              <Plus size={14} aria-hidden="true" /> {' '}{t('addAgent')}
             </Button>
           ) : undefined
         }
@@ -452,13 +460,13 @@ function ColumnSettings({
                   type="button"
                   className="work-flow-list-row"
                   onClick={() => onSelect({ kind: 'agent', column: column.id, index })}
-                  aria-label={`Edit the agent ${agent.label || agent.id}`}
+                  aria-label={t('editAgent', { name: agent.label || agent.id })}
                 >
                   <span className="work-flow-list-text">
                     <span className="work-flow-list-name">{agent.label || agent.id}</span>
                     <span className="work-flow-hint">
-                      {ROLES.find((r) => r.role === agent.role)?.label} ·{' '}
-                      {STARTS.find((s) => s.start === agent.start)?.label.toLowerCase()} ·{' '}
+                      {translate(ROLES.find((r) => r.role === agent.role)?.label ?? agent.role)} ·{' '}
+                      {translate(STARTS.find((s) => s.start === agent.start)?.label ?? agent.start)} ·{' '}
                       {profileOfRecipe(agent.recipe.provider, profiles, providers)}
                     </span>
                   </span>
@@ -468,14 +476,14 @@ function ColumnSettings({
             ))}
           </ul>
         ) : (
-          <p className="work-flow-hint">No agent: tasks here wait for you.</p>
+          <p className="work-flow-hint">{t('noAgent')}</p>
         )}
       </Section>
-      <Section title="Edges">
-        <EdgeList graph={graph} edges={leaving} label="Goes to" onSelect={onSelect} />
-        <EdgeList graph={graph} edges={arriving} label="Comes from" onSelect={onSelect} />
+      <Section title={t('edges')}>
+        <EdgeList graph={graph} edges={leaving} label={t('goesTo')} onSelect={onSelect} />
+        <EdgeList graph={graph} edges={arriving} label={t('comesFrom')} onSelect={onSelect} />
         {editable && (
-          <Field label="Connect to" htmlFor={`${id}-connect`} hint="Or drag from the column's handle to another column (c).">
+          <Field label={t('connectTo')} htmlFor={`${id}-connect`} hint={t('connectHint')}>
             <div className="work-flow-actions">
               <Select
                 id={`${id}-connect`}
@@ -489,7 +497,7 @@ function ColumnSettings({
                   connecting();
                 }}
               >
-                <option value="">{targets.length ? 'Choose a column' : 'All columns are connected'}</option>
+                <option value="">{targets.length ? t('chooseColumn') : t('allConnected')}</option>
                 {targets.map((target) => (
                   <option key={target.id} value={target.id}>
                     {target.label || target.id}
@@ -497,7 +505,7 @@ function ColumnSettings({
                 ))}
               </Select>
               <Button variant="secondary" size="sm" onClick={connecting} disabled={!chosen}>
-                <Plus size={14} aria-hidden="true" /> Connect
+                <Plus size={14} aria-hidden="true" /> {' '}{t('connect')}
               </Button>
             </div>
           </Field>
@@ -506,7 +514,7 @@ function ColumnSettings({
       {editable && (
         <div className="work-flow-remove">
           <Button variant="destructive-ghost" size="sm" onClick={() => onRemove({ kind: 'column', id: column.id })}>
-            <Trash2 size={14} aria-hidden="true" /> Remove {column.label || 'the column'}
+            <Trash2 size={14} aria-hidden="true" /> {' '}{t('removeNamed', { named: column.label ? 'yes' : 'no', name: column.label })}
           </Button>
         </div>
       )}
@@ -525,6 +533,7 @@ function EdgeList({
   label: string;
   onSelect: (selection: GraphSelection) => void;
 }) {
+  const t = useTranslations('work.panel');
   if (!edges.length) return null;
   return (
     <div>
@@ -538,7 +547,7 @@ function EdgeList({
                 type="button"
                 className={isBackward(graph, edge) ? 'work-flow-chip work-flow-chip-back' : 'work-flow-chip'}
                 onClick={() => onSelect({ kind: 'edge', from: edge.from, to: edge.to })}
-                aria-label={`Edit the edge ${edgeName(graph, edge)}`}
+                aria-label={t('editEdge', { name: edgeName(graph, edge) })}
               >
                 {edgeName(graph, edge)}
                 {flags.length > 0 && <span className="work-flow-chip-flags"> · {flags.join(' · ')}</span>}
@@ -562,6 +571,8 @@ function AgentSettings({
   onChange,
   onRemove,
 }: WorkflowPanelProps & { column: WorkflowColumn; agent: WorkflowAgent; index: number }) {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('work.panel');
   const id = useId();
   const off = !editable;
   const set = (changes: Partial<WorkflowAgent>) => onChange(updateAgent(graph, column.id, index, changes));
@@ -569,10 +580,10 @@ function AgentSettings({
   const start = STARTS.find((s) => s.start === agent.start);
   return (
     <>
-      <Field label="Label" htmlFor={`${id}-label`}>
+      <Field label={tCommon('label')} htmlFor={`${id}-label`}>
         <Input id={`${id}-label`} value={agent.label} maxLength={MAX_LABEL} disabled={off} onChange={(e) => set({ label: e.target.value })} />
       </Field>
-      <Field label="Id" htmlFor={`${id}-id`} hint="It signs its notes with it: a-z, 0-9 and _, starting with a letter, one of its kind in the workflow.">
+      <Field label={t('id')} htmlFor={`${id}-id`} hint={t('agentIdHint')}>
         <Input
           id={`${id}-id`}
           value={agent.id}
@@ -583,31 +594,31 @@ function AgentSettings({
           onChange={(e) => set({ id: e.target.value })}
         />
       </Field>
-      <Field label="Role" htmlFor={`${id}-role`} hint={role?.detail}>
+      <Field label={tCommon('role')} htmlFor={`${id}-role`} hint={role && translate(role.detail)}>
         <Select id={`${id}-role`} value={agent.role} disabled={off} onChange={(e) => set({ role: e.target.value as WorkflowAgent['role'] })}>
           {ROLES.map((r) => (
             <option key={r.role} value={r.role}>
-              {r.label}
+              {translate(r.label)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="Starts" htmlFor={`${id}-start`} hint={start?.detail}>
+      <Field label={t('starts')} htmlFor={`${id}-start`} hint={start && translate(start.detail)}>
         <Select id={`${id}-start`} value={agent.start} disabled={off} onChange={(e) => set({ start: e.target.value as WorkflowAgent['start'] })}>
           {STARTS.map((s) => (
             <option key={s.start} value={s.start}>
-              {s.label}
+              {translate(s.label)}
             </option>
           ))}
         </Select>
       </Field>
-      <Section title="Recipe">
+      <Section title={t('recipe')}>
         <RecipeFields recipe={agent.recipe} profiles={profiles} providers={providers} disabled={off} onChange={(recipe) => set({ recipe })} />
       </Section>
       {editable && (
         <div className="work-flow-remove">
           <Button variant="destructive-ghost" size="sm" onClick={() => onRemove({ kind: 'agent', column: column.id, index })}>
-            <Trash2 size={14} aria-hidden="true" /> Remove {agent.label || 'the agent'}
+            <Trash2 size={14} aria-hidden="true" /> {' '}{t('removeAgent', { named: agent.label ? 'yes' : 'no', name: agent.label })}
           </Button>
         </div>
       )}
@@ -636,17 +647,19 @@ export function RecipeFields({
   disabled?: boolean;
   onChange: (recipe: Recipe) => void;
 }) {
+  const t = useTranslations('work.panel');
+  const tCommon = useTranslations('common');
   const id = useId();
   const profile = profileOfRecipe(recipe.provider, profiles, providers);
   const option = profiles.find((p) => p.id === profile);
   const models = option?.models ?? [];
   const efforts = option?.efforts ?? [];
   return (
-    <div className="work-flow-recipe" role="group" aria-label="Recipe">
+    <div className="work-flow-recipe" role="group" aria-label={t('recipe')}>
       <Field
-        label="Agent profile"
+        label={t('profile')}
         htmlFor={`${id}-profile`}
-        hint={option ? undefined : 'You may not choose this profile now: choose one of yours, or keep it as saved.'}
+        hint={option ? undefined : t('profileNotYours')}
       >
         <Select
           id={`${id}-profile`}
@@ -654,7 +667,7 @@ export function RecipeFields({
           disabled={disabled}
           onChange={(e) => onChange({ ...recipe, provider: e.target.value, model: null, effort: null })}
         >
-          {!option && <option value={profile}>{profile || 'None'}</option>}
+          {!option && <option value={profile}>{profile || tCommon('none')}</option>}
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -663,11 +676,11 @@ export function RecipeFields({
         </Select>
       </Field>
       <Field
-        label="Model"
+        label={t('model')}
         htmlFor={`${id}-model`}
         hint={
           option && !models.length
-            ? "This workspace does not offer this profile's model: ask the workspace's administrators to offer it, or choose another profile."
+            ? t('modelNotOffered')
             : undefined
         }
       >
@@ -677,7 +690,7 @@ export function RecipeFields({
           disabled={disabled}
           onChange={(e) => onChange({ ...recipe, model: e.target.value || null })}
         >
-          <option value="">The profile's model</option>
+          <option value="">{t('profileModel')}</option>
           {recipe.model && !models.includes(recipe.model) && <option value={recipe.model}>{recipe.model}</option>}
           {models.map((model) => (
             <option key={model} value={model}>
@@ -687,14 +700,14 @@ export function RecipeFields({
         </Select>
       </Field>
       {(efforts.length > 0 || recipe.effort) && (
-        <Field label="Effort" htmlFor={`${id}-effort`}>
+        <Field label={t('effort')} htmlFor={`${id}-effort`}>
           <Select
             id={`${id}-effort`}
             value={recipe.effort ?? ''}
             disabled={disabled}
             onChange={(e) => onChange({ ...recipe, effort: e.target.value || null })}
           >
-            <option value="">Default</option>
+            <option value="">{t('default')}</option>
             {recipe.effort && !efforts.includes(recipe.effort) && <option value={recipe.effort}>{recipe.effort}</option>}
             {efforts.map((effort) => (
               <option key={effort} value={effort}>
@@ -704,7 +717,7 @@ export function RecipeFields({
           </Select>
         </Field>
       )}
-      <Field label="Prompt" htmlFor={`${id}-prompt`} hint="Markdown, added to the agent's brief.">
+      <Field label={t('prompt')} htmlFor={`${id}-prompt`} hint={t('promptHint')}>
         <Textarea
           id={`${id}-prompt`}
           value={recipe.prompt}
@@ -719,6 +732,8 @@ export function RecipeFields({
 }
 
 function EdgeSettings({ graph, editable, edge, onChange, onRemove }: WorkflowPanelProps & { edge: WorkflowEdge }) {
+  const t = useTranslations('work.panel');
+  const tCommon = useTranslations('common');
   const id = useId();
   const off = !editable;
   const backward = isBackward(graph, edge);
@@ -727,16 +742,15 @@ function EdgeSettings({ graph, editable, edge, onChange, onRemove }: WorkflowPan
     <>
       <p className="work-flow-hint">
         <span className={backward ? 'work-flow-direction work-flow-direction-back' : 'work-flow-direction'}>
-          {backward ? 'Backward' : 'Forward'}
-        </span>{' '}
-        From {labelOf(graph, edge.from)} to {labelOf(graph, edge.to)}
+          {backward ? t('backward') : t('forward')}
+        </span>{' '}{t('fromTo', { from: labelOf(graph, edge.from), to: labelOf(graph, edge.to) })}
       </p>
       <fieldset className="work-flow-by" disabled={off}>
-        <legend className="work-flow-section-title">Who moves a task on it</legend>
+        <legend className="work-flow-section-title">{t('whoMoves')}</legend>
         {(
           [
-            ['agents', 'Agents', 'Agents move tasks on it.'],
-            ['you', 'Only you', 'A gate that waits for you: agents cannot take it.'],
+            ['agents', tCommon('agents'), t('agentsHint')],
+            ['you', t('onlyYou'), t('onlyYouHint')],
           ] as const
         ).map(([by, label, detail]) => (
           <label key={by} className="work-flow-radio">
@@ -747,28 +761,28 @@ function EdgeSettings({ graph, editable, edge, onChange, onRemove }: WorkflowPan
             </span>
           </label>
         ))}
-        <p className="work-flow-hint">You can always move a task to any column yourself.</p>
+        <p className="work-flow-hint">{t('youAlways')}</p>
       </fieldset>
-      <Toggle label="Needs a note" detail="The agent must write a note after the task enters the column." checked={edge.note} disabled={off} onChange={(note) => set({ note })} />
+      <Toggle label={t('needsNote')} detail={t('needsNoteHint')} checked={edge.note} disabled={off} onChange={(note) => set({ note })} />
       <Toggle
-        label="Approves"
-        detail={backward ? 'Only forward edges approve.' : 'Taking it records an approval.'}
+        label={t('approves')}
+        detail={backward ? t('approvesForwardOnly') : t('approvesHint')}
         checked={edge.approves}
         disabled={off || (backward && !edge.approves)}
         onChange={(approves) => set({ approves })}
       />
       <Toggle
-        label="Limit"
-        detail="The task is held for you after the edge is taken this many times."
+        label={t('limit')}
+        detail={t('limitHint')}
         checked={edge.limit !== null}
         disabled={off}
         onChange={(on) => set({ limit: on ? 3 : null })}
       />
       {edge.limit !== null && (
         <Field
-          label="Times"
+          label={t('times')}
           htmlFor={`${id}-limit`}
-          error={isLimit(edge.limit) ? undefined : `${LIMIT_HINT} To remove the limit, turn Limit off.`}
+          error={isLimit(edge.limit) ? undefined : t('limitOff', { hint: translate(LIMIT_HINT) })}
         >
           <NumberInput id={`${id}-limit`} value={edge.limit} disabled={off} onChange={(limit) => set({ limit })} />
         </Field>
@@ -776,7 +790,7 @@ function EdgeSettings({ graph, editable, edge, onChange, onRemove }: WorkflowPan
       {editable && (
         <div className="work-flow-remove">
           <Button variant="destructive-ghost" size="sm" onClick={() => onRemove({ kind: 'edge', from: edge.from, to: edge.to })}>
-            <Trash2 size={14} aria-hidden="true" /> Remove the edge
+            <Trash2 size={14} aria-hidden="true" /> {' '}{t('removeEdge')}
           </Button>
         </div>
       )}

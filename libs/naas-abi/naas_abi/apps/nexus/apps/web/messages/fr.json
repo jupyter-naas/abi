@@ -753,7 +753,9 @@
       "rail": {
         "failedRuns": "{count, plural, one {# exécution en échec depuis votre dernière visite} other {# exécutions en échec depuis votre dernière visite}}",
         "failedRunsAtLeast": "{count}+ exécutions en échec depuis votre dernière visite",
-        "badgedLabel": "{label}, {badge}"
+        "badgedLabel": "{label}, {badge}",
+        "sessionsWait": "{count, plural, one {# session vous attend} other {# sessions vous attendent}}",
+        "sessionsWaitAtLeast": "Plus de {count} sessions vous attendent"
       },
       "panel": {
         "resizeColumn": "Faites glisser pour redimensionner la colonne"
@@ -800,47 +802,6 @@
           "workflows": "Workflows",
           "pipelines": "Pipelines"
         }
-      },
-      "tasks": {
-        "label": "Tâches",
-        "description": "Tâches du projet en itérations hebdomadaires",
-        "newTask": "Nouvelle tâche",
-        "newTaskTitle": "Nouvelle tâche dans l’onglet Tâches où vous êtes",
-        "dashboard": "Tableau de bord",
-        "justNow": "à l’instant",
-        "formerMember": "Ancien membre",
-        "memberYou": "{name} (vous)",
-        "unassigned": "Non assignée",
-        "noPriority": "Sans priorité",
-        "noLabel": "Sans étiquette",
-        "anotherIteration": "Une autre itération",
-        "anotherIterationInline": "une autre itération",
-        "pickers": {
-          "assignees": {
-            "all": "Toutes les personnes assignées",
-            "noun": "personnes assignées",
-            "count": "{count, plural, one {# personne assignée} other {# personnes assignées}}"
-          },
-          "priorities": {
-            "all": "Toutes les priorités",
-            "noun": "priorités",
-            "count": "{count, plural, one {# priorité} other {# priorités}}"
-          },
-          "labels": {
-            "all": "Toutes les étiquettes",
-            "noun": "étiquettes",
-            "count": "{count, plural, one {# étiquette} other {# étiquettes}}"
-          }
-        },
-        "loadingActivity": "Chargement de l’activité…",
-        "noActivityMatches": "Aucune activité ne correspond.",
-        "noActivity": "Aucune activité pour l’instant.",
-        "latestActivity": "Activité récente",
-        "someone": "Quelqu’un",
-        "loadingTasks": "Chargement des tâches…",
-        "noTaskMatches": "Aucune tâche ne correspond.",
-        "noTasks": "Aucune tâche pour l’instant.",
-        "countNewestFirst": "{count, plural, one {# tâche} other {# tâches}}, les plus récentes d’abord"
       },
       "apps": {
         "label": "Applications",
@@ -1071,6 +1032,32 @@
         "search": "Rechercher des tables",
         "searchPlaceholder": "Rechercher des tables…",
         "description": "Tables SQL publiées par les modules"
+      },
+      "work": {
+        "newTask": "Nouvelle tâche",
+        "workViews": "Vues de Travail",
+        "views": "Vues",
+        "projects": "Projets",
+        "loadingProjects": "Chargement des projets…",
+        "noProject": "Aucun projet pour l’instant",
+        "view": {
+          "board": "Tableau",
+          "list": "Liste",
+          "projects": "Projets",
+          "workflows": "Workflows",
+          "schedules": "Planifications",
+          "coordinators": "Coordinateurs"
+        },
+        "back": {
+          "board": "Retour au tableau",
+          "workflows": "Retour aux workflows",
+          "work": "Retour à Travail"
+        }
+      },
+      "agentSessions": {
+        "newSession": "Nouvelle session",
+        "loading": "Chargement des sessions…",
+        "empty": "Aucune session pour l’instant"
       }
     },
     "nav": {
@@ -1111,10 +1098,6 @@
           "label": "Cartes",
           "description": "Cartes géographiques et de présence réseau"
         },
-        "tasks": {
-          "label": "Tâches",
-          "description": "Tâches de projet en itérations hebdomadaires"
-        },
         "orchestrations": {
           "label": "Automatisations",
           "description": "Tâches planifiées et workflows : planifications, exécutions et échecs"
@@ -1149,6 +1132,14 @@
         },
         "verticals": {
           "label": "Verticales"
+        },
+        "work": {
+          "label": "Travail",
+          "description": "Des tâches qui avancent dans un workflow, avec des agents à chaque étape"
+        },
+        "agent-sessions": {
+          "label": "Sessions d’agents",
+          "description": "Vos sessions avec des agents qui travaillent dans un bac à sable"
         }
       }
     },
@@ -1176,7 +1167,8 @@
       "backToMaps": "Retour aux cartes",
       "backToOffice": "{kind, select, documents {Retour aux documents} slides {Retour aux présentations} sheets {Retour aux feuilles de calcul} other {Retour}}",
       "backToOrchestrations": "Retour aux automatisations",
-      "abiPane": "Abi"
+      "abiPane": "Abi",
+      "backToAgentSessions": "Retour aux sessions d’agents"
     },
     "apiStatus": {
       "labelConnected": "API : connectée",
@@ -1260,7 +1252,10 @@
       "appearance": "Apparence",
       "apiKeys": "Clés API",
       "usage": "Utilisation",
-      "backToSettings": "Retour aux paramètres"
+      "backToSettings": "Retour aux paramètres",
+      "notifications": "Notifications",
+      "machines": "Machines",
+      "logins": "Connexions"
     },
     "accountMenu": {
       "trigger": "Menu du compte",
@@ -1346,7 +1341,8 @@
         "ontologies": "Ontologies",
         "search": "Recherche",
         "skills": "Compétences",
-        "vectors": "Bases de données vectorielles"
+        "vectors": "Bases de données vectorielles",
+        "sandboxPolicy": "Règles des bacs à sable"
       }
     },
     "orgPortal": {
@@ -1394,6 +1390,44 @@
     "viewMenu": {
       "chatLauncher": "Accès rapide au panneau de droite",
       "chatLauncherHint": "Le bouton de chat dans le coin inférieur droit de la page"
+    },
+    "time": {
+      "inMinutes": "dans {minutes} min",
+      "inHoursMinutes": "dans {hours} h {minutes} min",
+      "inDaysHours": "dans {days} j {hours} h",
+      "justNow": "À l’instant",
+      "minutesAgo": "il y a {minutes} min",
+      "hoursAgo": "il y a {hours} h",
+      "now": "à l’instant",
+      "daysAgo": "il y a {days} jours",
+      "yesterday": "hier"
+    },
+    "notifications": {
+      "needsYou": "En attente de vous",
+      "needsYouEmpty": "Rien n’attend votre réponse.",
+      "recent": "Récentes",
+      "recentEmpty": "Aucune notification pour l’instant.",
+      "errors": {
+        "load": "Impossible de charger vos notifications.",
+        "loadMore": "Impossible de charger d’autres notifications.",
+        "close": "Impossible de fermer cet élément.",
+        "markRead": "Impossible de marquer les notifications comme lues."
+      },
+      "markAllRead": "Tout marquer comme lu",
+      "loading": "Chargement des notifications…",
+      "loadFailed": "Impossible de charger vos notifications",
+      "caughtUp": "Vous êtes à jour",
+      "caughtUpHint": "Les nouvelles notifications apparaissent ici.",
+      "unread": "Non lue",
+      "title": "Notifications",
+      "notOffered": "Les notifications ne sont pas proposées ici",
+      "notOfferedHint": "Cette plateforme n’envoie pas de notifications.",
+      "noAnswer": "Le serveur n’a pas répondu. Vérifiez la connexion, puis réessayez.",
+      "bell": {
+        "unread": "Notifications, {unread, plural, one {# non lue} other {# non lues}}",
+        "waiting": "Notifications, {waits} en attente de vous",
+        "waitingAndUnread": "Notifications, {waits} en attente de vous, {unread, plural, one {# non lue} other {# non lues}}"
+      }
     }
   },
   "auth": {
@@ -1593,6 +1627,187 @@
         "intensity": "Intensité de l’activité",
         "less": "Moins"
       }
+    },
+    "logins": {
+      "setupInstruction": "Exécutez `claude setup-token` sur votre propre ordinateur, puis collez le jeton ici.",
+      "noUsage": "Utilisation indisponible pour ce jeton",
+      "notRead": "Pas encore lue",
+      "empty": "Aucune connexion pour l’instant",
+      "columns": {
+        "state": "État",
+        "usage": "Utilisation"
+      },
+      "newName": "Nouveau nom",
+      "removeConfirm": "Supprimer cette connexion ? Son jeton est supprimé.",
+      "removing": "Suppression…",
+      "keep": "Conserver",
+      "newToken": "Nouveau jeton",
+      "checking": "Vérification…",
+      "replace": "Remplacer",
+      "readUsage": "Relire l’utilisation de {name}",
+      "rename": "Renommer {name}",
+      "replaceToken": "Remplacer le jeton",
+      "remove": "Supprimer {name}",
+      "order": {
+        "title": "Ordre",
+        "hint": "Une session utilise la première connexion prête, puis la suivante.",
+        "organisationKey": "Clé de l’organisation",
+        "up": "Monter {name}",
+        "down": "Descendre {name}",
+        "removeOrganisationKey": "Retirer « Clé de l’organisation »",
+        "addOrganisationKey": "Ajouter « Clé de l’organisation »"
+      },
+      "form": {
+        "title": "Ajouter une connexion",
+        "subscription": "Ajouter un abonnement Claude",
+        "namePlaceholder": "Travail",
+        "token": "Jeton",
+        "acknowledge": "J’ai lu et j’accepte ce texte.",
+        "checking": "Vérification du jeton…"
+      },
+      "errors": {
+        "load": "Impossible de charger vos connexions.",
+        "add": "Impossible d’ajouter la connexion.",
+        "order": "Impossible de modifier l’ordre.",
+        "remove": "Impossible de supprimer la connexion.",
+        "usage": "Impossible de lire l’utilisation.",
+        "rename": "Impossible de renommer la connexion.",
+        "replace": "Impossible de remplacer le jeton.",
+        "gone": "Cette connexion n’existe plus."
+      },
+      "title": "Connexions",
+      "subtitle": "Votre propre abonnement Claude, pour vos sessions d’agents",
+      "add": "Ajouter une connexion",
+      "loading": "Chargement de vos connexions…",
+      "about": {
+        "title": "À propos des connexions",
+        "text": "Une connexion est votre propre abonnement. Son jeton est vérifié une fois, puis scellé : personne ne le revoit, vous non plus. Remplacez-le quand il ne fonctionne plus, et retirez la connexion pour le supprimer."
+      },
+      "notOffered": "Les connexions personnelles ne sont pas proposées sur cette plateforme. Un administrateur de la plateforme peut les proposer.",
+      "states": {
+        "ok": "Prête",
+        "out": "Utilisation épuisée",
+        "rejected": "Jeton refusé",
+        "unreadable": "Collez à nouveau le jeton"
+      },
+      "outUntil": "Épuisée jusqu’à {clock} ({in})",
+      "windows": {
+        "five_hour": "Cinq heures",
+        "seven_day": "Semaine",
+        "seven_day_opus": "Semaine (Opus)",
+        "seven_day_sonnet": "Semaine (Sonnet)"
+      },
+      "readNow": "lue à l’instant",
+      "readMinutes": "lue il y a {minutes} min",
+      "readHours": "lue il y a {hours} h",
+      "readDays": "lue il y a {days} j",
+      "extraOn": "Utilisation supplémentaire activée",
+      "extraOff": "Utilisation supplémentaire désactivée",
+      "resets": "réinitialisation {in}"
+    },
+    "machines": {
+      "enrol": {
+        "region": "Code d’enrôlement",
+        "title": "Enrôler votre machine",
+        "validFor": "Ce code fonctionne une seule fois, pendant encore {time}. Il n’est pas conservé : si vous le perdez, créez-en un autre.",
+        "expired": "Ce code a expiré : créez-en un autre.",
+        "copy": "Copier les commandes",
+        "run": "Sur la machine, exécutez :",
+        "shows": "La machine apparaît dans la liste ci-dessous une fois enrôlée."
+      },
+      "empty": "Aucune machine enrôlée pour l’instant",
+      "columns": {
+        "os": "Système",
+        "nodeVersion": "Version du nœud",
+        "direct": "Direct"
+      },
+      "online": "En ligne",
+      "offline": "Hors ligne",
+      "allowed": "Autorisé",
+      "removeConfirm": "Supprimer cette machine ? Sa clé cesse de fonctionner immédiatement.",
+      "removing": "Suppression…",
+      "keep": "Conserver",
+      "remove": "Supprimer la machine {name}",
+      "errors": {
+        "load": "Impossible de charger vos machines.",
+        "code": "Impossible de créer un code d’enrôlement.",
+        "remove": "Impossible de supprimer la machine.",
+        "gone": "Cette machine n’existe plus.",
+        "tooManyCodes": "Vous avez déjà {max} codes ouverts : utilisez-en un, ou attendez que l’un d’eux expire."
+      },
+      "title": "Machines",
+      "subtitle": "Vos ordinateurs qui exécutent des sessions d’agents avec abi-node",
+      "add": "Ajouter une machine",
+      "loading": "Chargement de vos machines…",
+      "about": {
+        "title": "À propos des machines",
+        "text": "Une machine exécute vos sessions d’agents sur votre propre ordinateur, dans un bac à sable. Elle a sa propre clé, qui n’atteint que les messages de cette machine. Supprimez une machine et sa clé cesse de fonctionner immédiatement."
+      }
+    },
+    "notifications": {
+      "devices": {
+        "errors": {
+          "load": "Impossible de charger vos appareils.",
+          "action": "Une erreur est survenue.",
+          "remove": "Impossible de retirer l’appareil.",
+          "blocked": "Les notifications sont bloquées pour ce site dans les paramètres du navigateur.",
+          "allow": "Autorisez les notifications pour activer le push.",
+          "notSetUp": "Le push n’est pas configuré sur ce serveur.",
+          "incomplete": "Le navigateur a fourni un abonnement incomplet.",
+          "test": "Impossible d’envoyer une notification de test.",
+          "key": "Impossible de lire la clé push.",
+          "turnOn": "Impossible d’activer les notifications push sur cet appareil."
+        },
+        "thisDevice": "Cet appareil",
+        "test": "Envoyer un test",
+        "testSent": "Notification de test envoyée",
+        "turnOff": "Désactiver",
+        "turnOn": "Activer les notifications push",
+        "turnedOn": "Les notifications push sont activées sur cet appareil",
+        "checking": "Vérification de cet appareil…",
+        "yours": "Vos appareils",
+        "loading": "Chargement des appareils…",
+        "empty": "Aucun appareil pour l’instant",
+        "browser": "Navigateur",
+        "turnOnAgain": "Réactivez les notifications push",
+        "seen": "Ajouté le {added} · Dernier envoi réussi : {lastSuccess}",
+        "state": {
+          "homeScreen": "Ajoutez {name} à l’écran d’accueil, puis ouvrez l’application depuis cet écran.",
+          "unsupported": "Ce navigateur ne peut pas recevoir de notifications push.",
+          "blocked": "Les notifications sont bloquées pour ce site. Autorisez-les dans les paramètres du navigateur, puis revenez.",
+          "on": "Les notifications push sont activées sur cet appareil.",
+          "off": "Les notifications push sont désactivées sur cet appareil."
+        },
+        "browserOnSystem": "{browser} sur {system}",
+        "remove": "Retirer {device}",
+        "thisDeviceInline": "cet appareil",
+        "thisDeviceHint": "Les notifications push atteignent ce navigateur même quand la page est fermée.",
+        "yoursHint": "Tous les navigateurs où vous avez activé les notifications push.",
+        "emptyHint": "Activez les notifications push sur un appareil pour le voir ici."
+      },
+      "errors": {
+        "load": "Impossible de charger vos préférences.",
+        "save": "Impossible d’enregistrer vos préférences."
+      },
+      "saved": "Préférences enregistrées",
+      "title": "Notifications",
+      "subtitle": "Choisissez comment être averti",
+      "loading": "Chargement des préférences…",
+      "notOffered": "Les notifications ne sont pas proposées ici",
+      "columns": {
+        "notification": "Notification",
+        "push": "Push"
+      },
+      "emailFor": "Notifications par e-mail pour {label}",
+      "pushFor": "Notifications push pour {label}",
+      "save": "Enregistrer les préférences",
+      "categories": {
+        "needs_you": "Quand un agent ou une tâche attend votre réponse",
+        "agent_finished": "Quand un agent termine une tâche que vous avez démarrée",
+        "mentions": "Quand quelqu’un vous mentionne",
+        "security": "Événements de sécurité importants sur votre compte"
+      },
+      "notOfferedHint": "Cette plateforme n’envoie pas de notifications."
     }
   },
   "chat": {
@@ -2779,241 +2994,6 @@
       "codeRejected": "Non enregistré, les vérifications l’ont refusé :",
       "layoutChanged": "Disposition changée",
       "pictureNeeded": "Cette disposition demande une image : choisissez-la."
-    }
-  },
-  "tasks": {
-    "scopes": {
-      "current": "Itération en cours",
-      "last": "Itération précédente",
-      "next": "Itération suivante",
-      "inbox": "Boîte de réception",
-      "backlog": "Backlog"
-    },
-    "errors": {
-      "requestFailed": "La requête a échoué ({status})",
-      "generic": "Un problème est survenu dans Tâches. Réessayez.",
-      "noWorkspace": "Aucun espace de travail sélectionné"
-    },
-    "viewTypes": {
-      "board": "Kanban",
-      "table": "Table",
-      "gallery": "Galerie",
-      "calendar": "Calendrier"
-    },
-    "properties": {
-      "stage": "Étape",
-      "assignees": "Assignés",
-      "priority": "Priorité",
-      "labels": "Étiquettes",
-      "github_issue": "Ticket GitHub",
-      "due_date": "Échéance",
-      "iteration": "Itération",
-      "created_by": "Créée par",
-      "created_at": "Créée le",
-      "updated_by": "Dernière modification par",
-      "updated_at": "Dernière modification",
-      "title": "Titre",
-      "content": "Contenu",
-      "workspace": "Espace de travail"
-    },
-    "page": {
-      "iterationWithScope": "{range} ({scope, select, last {précédente} next {suivante} other {en cours}})",
-      "movedToScope": "« {title} » déplacée vers {scope, select, current {Itération en cours} last {Itération précédente} next {Itération suivante} inbox {Boîte de réception} other {Backlog}}.",
-      "nothingToCarryOver": "Toutes les tâches sont terminées : rien à déplacer.",
-      "carriedOver": "{count, plural, one {# tâche non terminée déplacée} other {# tâches non terminées déplacées}} vers {scope, select, current {l’itération en cours} other {l’itération suivante}}.",
-      "openScope": "Ouvrir {scope, select, current {l’itération en cours} last {l’itération précédente} next {l’itération suivante} inbox {la boîte de réception} other {le backlog}}",
-      "deleteTitle": "Supprimer la tâche ?",
-      "deleteDescription": "« {title} », ses commentaires et son historique sont supprimés pour tout le monde. Archivez-la plutôt pour pouvoir la récupérer.",
-      "removeCommentTitle": "Supprimer le commentaire ?",
-      "removeCommentDescription": "« {comment} » et ses réponses sont supprimés pour tout le monde.",
-      "filterChip": {
-        "title": "Défini depuis le tableau de bord de la barre latérale : {names}",
-        "clear": {
-          "assignees": "Afficher tous les assignés",
-          "priorities": "Afficher toutes les priorités",
-          "labels": "Afficher toutes les étiquettes"
-        }
-      },
-      "empty": {
-        "noMatchTitle": "Aucune tâche ne correspond",
-        "noTasksTitle": "Aucune tâche pour l’instant",
-        "noMatch": "Modifiez la recherche ou les filtres pour voir plus de tâches.",
-        "noTasks": "{scope, select, inbox {Les nouvelles demandes arrivent ici jusqu’à ce que quelqu’un les trie.} backlog {Faites glisser une tâche sur l’onglet Backlog pour la garder pour plus tard.} other {Créez une tâche ou faites-en glisser une sur cet onglet.}}"
-      },
-      "calendar": {
-        "createdDate": "Date de création",
-        "dueDate": "Échéance"
-      }
-    },
-    "drawer": {
-      "ariaLabel": "Tâche {title}",
-      "removeChip": "Retirer {value}",
-      "reply": "Répondre",
-      "unassign": "Retirer {name}",
-      "assign": "Assigner",
-      "noMembers": "Aucun membre trouvé dans l’espace de travail.",
-      "addLabel": "Ajouter une étiquette",
-      "contentPlaceholder": "Contexte, critères d’acceptation, liens… Markdown pris en charge.",
-      "createdBy": "Créée par {name}",
-      "updatedBy": "Dernière modification par {name}",
-      "archivedOn": "Archivée le {date}",
-      "commentsTab": "Commentaires ({count})",
-      "noComments": "Aucun commentaire pour l’instant.",
-      "replyPlaceholder": "Écrire une réponse…",
-      "commentPlaceholder": "Écrire un commentaire…",
-      "comment": "Commenter"
-    },
-    "create": {
-      "titlePlaceholder": "Titre de la tâche",
-      "submit": "Créer la tâche"
-    },
-    "iterationBar": {
-      "range": "{range} · {week}",
-      "notPlanned": "Pas encore planifiée : {when, select, ended {terminée} other {commence}} vers le {day}",
-      "descriptions": {
-        "inbox": "Nouvelles demandes en attente de tri. Faites-en glisser une sur une itération ou sur le backlog.",
-        "backlog": "Tâches triées, pas encore planifiées dans une itération."
-      },
-      "carryOverTitle": "Déplacer chaque tâche non terminée vers l’itération suivante",
-      "carryOver": "Reporter les tâches non terminées",
-      "hideArchived": "Masquer les archivées",
-      "showArchived": "Afficher les archivées"
-    },
-    "menu": {
-      "label": "Menus de Tâches",
-      "settings": "Paramètres…"
-    },
-    "tabs": {
-      "dragToReorder": "Faites glisser pour réorganiser les onglets",
-      "changeLayout": "Changer de disposition"
-    },
-    "githubIssue": {
-      "open": "Ouvrir {ref} sur GitHub",
-      "invalid": "Collez le lien d’un ticket : {example}"
-    },
-    "markdown": {
-      "placeholder": "Écrivez quelque chose, ou utilisez Markdown…",
-      "syntaxHint": "Markdown : # Titre · **gras** · *italique* · - liste · - [ ] à faire · `code` · [lien](url)"
-    },
-    "settings": {
-      "title": "Paramètres des tâches",
-      "subtitle": "Itérations, étapes, priorités, étiquettes et fil d’activité des tâches de cet espace de travail",
-      "readOnly": "Seuls les propriétaires et les administrateurs de l’espace de travail peuvent modifier ces paramètres.",
-      "back": "Retour aux tâches",
-      "moveUp": "Monter",
-      "moveDown": "Descendre",
-      "required": "{name} est obligatoire",
-      "colors": {
-        "label": "Couleur",
-        "current": "Couleur : {color}",
-        "names": {
-          "slate": "ardoise",
-          "blue": "bleu",
-          "amber": "ambre",
-          "purple": "violet",
-          "cyan": "cyan",
-          "green": "vert",
-          "red": "rouge",
-          "orange": "orange",
-          "yellow": "jaune",
-          "pink": "rose"
-        }
-      },
-      "iterations": {
-        "title": "Itérations",
-        "description": "Une modification s’applique à partir de la fin de l’itération en cours ; les itérations existantes gardent leurs dates.",
-        "length": "Durée",
-        "weeks": "{count, plural, one {# semaine} other {# semaines}}",
-        "startsOn": "Commence le"
-      },
-      "stages": {
-        "title": "Étapes",
-        "description": "Les étapes dans l’ordre, affichées en colonnes dans la disposition Kanban. Boîte de réception (tri) et Terminé sont obligatoires ; ajoutez vos propres étapes entre les deux. Une étape encore utilisée par des tâches ne peut pas être supprimée.",
-        "newName": "Nouvelle étape",
-        "nameLabel": "nom de l’étape",
-        "remove": "Supprimer l’étape",
-        "add": "Ajouter une étape"
-      },
-      "newTasks": {
-        "title": "Nouvelles tâches",
-        "description": "Étape d’une tâche créée dans une itération, ou sortie de la boîte de réception. Enregistrez les nouvelles étapes avant de les choisir.",
-        "startsIn": "Commence dans"
-      },
-      "priorities": {
-        "title": "Priorités",
-        "description": "La plus urgente d’abord : le tri et le regroupement par priorité suivent cet ordre. Une priorité encore utilisée par des tâches ne peut pas être supprimée.",
-        "newName": "Nouvelle priorité",
-        "nameLabel": "nom de la priorité",
-        "remove": "Supprimer la priorité",
-        "add": "Ajouter une priorité"
-      },
-      "labels": {
-        "title": "Étiquettes suggérées",
-        "description": "Proposées lors de l’étiquetage d’une tâche ; toute autre étiquette peut quand même être saisie.",
-        "remove": "Retirer {label}",
-        "placeholder": "Ajoutez une étiquette, puis Entrée"
-      },
-      "feed": {
-        "title": "Fil d’activité",
-        "description": "Les derniers événements des tâches de l’espace de travail, du plus récent au plus ancien, dans la barre latérale Tâches. Désactivé, la barre latérale liste les tâches à la place.",
-        "show": "Afficher dans la barre latérale",
-        "on": "Activé",
-        "limit": "Événements affichés",
-        "groups": {
-          "tasks": "Tâches",
-          "changes": "Modifications",
-          "comments": "Commentaires"
-        },
-        "kinds": {
-          "created": "Tâche créée",
-          "title": "Renommée",
-          "content": "Description modifiée",
-          "stage": "Étape modifiée",
-          "assignees": "Assignés modifiés",
-          "priority": "Priorité modifiée",
-          "due_date": "Échéance modifiée",
-          "labels": "Étiquettes modifiées",
-          "github_issue": "Ticket GitHub lié ou délié",
-          "iteration": "Déplacée vers une autre itération",
-          "archived": "Archivée ou restaurée",
-          "deleted": "Tâche supprimée",
-          "comment_added": "Commentaire ajouté",
-          "comment_replied": "Réponse à un commentaire",
-          "comment_removed": "Commentaire supprimé"
-        }
-      },
-      "save": "Enregistrer les paramètres"
-    },
-    "events": {
-      "summary": {
-        "created": "{mode, select, feed {a créé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a créé la tâche}}",
-        "renamed": "a renommé « {from} » en « {to} »",
-        "content": "{mode, select, feed {a modifié la description de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a modifié la description}}",
-        "stage": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} de {from} à {to}} other {a déplacé la tâche de {from} à {to}}}",
-        "assigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche}}",
-        "unassigned": "{mode, select, feed {a retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a retiré {removed} de la tâche}}",
-        "reassigned": "{mode, select, feed {a assigné {added} à {titled, select, no {« Tâche sans titre »} other {« {task} »}} et retiré {removed} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a assigné {added} à la tâche et retiré {removed} de la tâche}}",
-        "assigneesChanged": "a modifié les assignés{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "prioritySet": "{mode, select, feed {a défini la priorité de {titled, select, no {« Tâche sans titre »} other {« {task} »}} sur {priority}} other {a défini la priorité sur {priority}}}",
-        "priorityRemoved": "a retiré la priorité{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "dueDateSet": "{mode, select, feed {a fixé l’échéance de {titled, select, no {« Tâche sans titre »} other {« {task} »}} au {date}} other {a fixé l’échéance au {date}}}",
-        "dueDateCleared": "a supprimé l’échéance{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "labelsAdded": "a ajouté {count, plural, one {l’étiquette} other {les étiquettes}} {added}{mode, select, feed { à {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "labelsRemoved": "a retiré {count, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "labelsAddedRemoved": "a ajouté {addedCount, plural, one {l’étiquette} other {les étiquettes}} {added} et retiré {removedCount, plural, one {l’étiquette} other {les étiquettes}} {removed}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "labelsChanged": "a modifié les étiquettes{mode, select, feed { de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "githubLinked": "{mode, select, feed {a lié {titled, select, no {« Tâche sans titre »} other {« {task} »}} au ticket GitHub {issue}} other {a lié la tâche au ticket GitHub {issue}}}",
-        "githubUnlinked": "{mode, select, feed {a délié le ticket GitHub {issue} de {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a délié le ticket GitHub {issue}}}",
-        "iteration": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} vers {iteration}} other {a déplacé la tâche vers {iteration}}}",
-        "backlog": "{mode, select, feed {a déplacé {titled, select, no {« Tâche sans titre »} other {« {task} »}} dans le backlog} other {a déplacé la tâche dans le backlog}}",
-        "archived": "{mode, select, feed {a archivé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a archivé la tâche}}",
-        "restored": "{mode, select, feed {a restauré {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a restauré la tâche}}",
-        "deleted": "{mode, select, feed {a supprimé {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {a supprimé la tâche}}",
-        "commented": "a commenté{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
-        "replied": "a répondu{replyTo, select, yes { à {member}} other {}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}{quoted, select, yes { : « {comment} »} other {}}",
-        "commentRemoved": "a supprimé {whose, select, own {son commentaire} member {le commentaire de {member}} other {un commentaire}}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}",
-        "changed": "a modifié {field}{mode, select, feed { sur {titled, select, no {« Tâche sans titre »} other {« {task} »}}} other {}}"
-      }
     }
   },
   "apps": {
@@ -6485,7 +6465,7 @@
       "previewHint": "Ouvrir votre serveur de développement dans un nouvel onglet",
       "editor": "Éditeur de l’espace de code",
       "sandboxReady": "Le bac à sable local est prêt",
-      "sandboxHint": "Il n’y a pas de VS Code intégré en développement local. Parcourez et modifiez les fichiers dans <strong>Code → Dépôts</strong>, ou demandez à Abi dans le chat de modifier le checkout via le harnais OpenCode.",
+      "sandboxHint": "Il n’y a pas de VS Code intégré en développement local. Parcourez et modifiez les fichiers dans <strong>Code → Dépôts</strong>, ou lancez une session d’agent sur le dépôt.",
       "openRepository": "Ouvrir le dépôt",
       "goToRepositories": "Aller aux dépôts",
       "failed": "L’espace de code n’a pas pu démarrer. Supprimez-le puis recréez-le.",
@@ -6597,8 +6577,11 @@
           "sheets": "Les feuilles de calcul.",
           "skills": "Les invites enregistrées exécutées comme commandes.",
           "slides": "Les présentations.",
-          "tasks": "Les tâches et leurs exécutions.",
-          "vectors": "Les bases de données vectorielles inspectées et interrogées ici."
+          "vectors": "Les bases de données vectorielles inspectées et interrogées ici.",
+          "agent_session": "Sessions avec des agents qui travaillent dans un bac à sable ou sur la machine d’une personne.",
+          "agent_session_logins": "Le jeton d’abonnement Claude de chaque personne pour les sessions d’agents qu’elle démarre (Compte › Connexions).",
+          "notifications": "La boîte de réception, la cloche et les notifications push de chaque personne ; proposées par la plateforme uniquement.",
+          "work": "Des tâches qui avancent dans un workflow, avec des agents à chaque étape."
         }
       },
       "general": {
@@ -7982,7 +7965,8 @@
           "domains": "Domaines",
           "servers": "Serveurs",
           "services": "Services",
-          "billing": "Facturation"
+          "billing": "Facturation",
+          "sandbox-policy": "Règles des bacs à sable"
         }
       },
       "layout": {
@@ -8402,9 +8386,12 @@
           "slides": "Présentations",
           "documents": "Documents",
           "sheets": "Feuilles de calcul",
-          "tasks": "Tâches",
           "orchestrations": "Automatisations",
-          "vectors": "Bases de données vectorielles"
+          "vectors": "Bases de données vectorielles",
+          "work": "Travail",
+          "notifications": "Notifications",
+          "agent_session": "Sessions d’agents",
+          "agent_session_logins": "Connexions personnelles"
         }
       },
       "workspaceNew": {
@@ -10661,7 +10648,7 @@
           },
           "badge": {
             "label": "Badges",
-            "use": "Un statut, un type, un nombre à côté d’un libellé. Mono pour les identifiants."
+            "use": "Un statut, un type, un nombre à côté d’un libellé. Mono pour les identifiants. CountBadge : un nombre ou un point sur un bouton à icône."
           },
           "input": {
             "label": "Champs de saisie",
@@ -10721,7 +10708,7 @@
           },
           "menu": {
             "label": "Menus",
-            "use": "Barres de menus (Fichier / Édition / Affichage), débordement (⋯) et menus de ligne, un seul style, sur Radix. Chaque barre d’application (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides, Tasks) est une MenuBar de Menus issus de données ; testId + itemTestIdPrefix nomment le déclencheur, le panneau et les lignes."
+            "use": "Barres de menus (Fichier / Édition / Affichage), débordement (⋯) et menus de ligne, un seul style, sur Radix. Chaque barre d’application (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides) est une MenuBar de Menus issus de données ; testId + itemTestIdPrefix nomment le déclencheur, le panneau et les lignes."
           },
           "hover-tip": {
             "label": "Info-bulle",
@@ -10737,7 +10724,7 @@
           },
           "dialog": {
             "label": "Boîte de dialogue",
-            "use": "Chaque fenêtre modale, cinq largeurs : sm, md, lg, xl, full. Focus piégé, Échap ferme, ⌘↵ valide ; dismissible='{false}' la garde ouverte pendant qu’une action s’exécute."
+            "use": "Chaque fenêtre modale, cinq largeurs : sm, md, lg, xl, full ; side=\"right\" pour un panneau pleine hauteur à droite. Focus piégé, Échap ferme, ⌘↵ valide ; dismissible='{false}' la garde ouverte pendant qu’une action s’exécute."
           },
           "dialogs": {
             "label": "Confirmation et saisie",
@@ -10800,7 +10787,9 @@
             "confirm": "confirmation",
             "tones": "tons",
             "ltr": "isolé",
-            "ltrBare": "non isolé"
+            "ltrBare": "non isolé",
+            "side": "côté",
+            "onIcon": "sur une icône"
           },
           "primary": "Principal",
           "secondary": "Secondaire",
@@ -10882,7 +10871,9 @@
           "toastArchiveReady": "L’archive reports.zip est prête (1,2 Go)",
           "toastArchiveDetail": "Disponible jusqu’à 14:30 (24 h).",
           "toastDownloading": "Téléchargement de reports.zip",
-          "withAction": "Avec une action"
+          "withAction": "Avec une action",
+          "sideRight": "droite",
+          "dialogRight": "Boîte de dialogue · droite"
         }
       },
       "language": {
@@ -10942,7 +10933,8 @@
           "documents": "Documents",
           "sheets": "Feuilles de calcul",
           "slides": "Présentations",
-          "tasks": "Tâches",
+          "work": "Travail",
+          "agentSessions": "Sessions d’agents",
           "apps": "Applications",
           "marketplace": "Marketplace",
           "orchestrations": "Automatisations",
@@ -10957,7 +10949,8 @@
           "settings": {
             "workspace": "Paramètres de l’espace de travail",
             "organization": "Paramètres de l’organisation",
-            "platform": "Paramètres de la plateforme"
+            "platform": "Paramètres de la plateforme",
+            "sandboxPolicy": "Règles des bacs à sable"
           },
           "access": "Accès",
           "people": "Personnes",
@@ -10966,6 +10959,129 @@
           "analytics": "Analytics",
           "requests": "Requêtes"
         }
+      }
+    },
+    "sandboxPolicy": {
+      "floor": {
+        "unreadable": "Vous ne pouvez pas lire les règles des bacs à sable de l’organisation. Ses blocages et son périmètre s’appliquent quand même : une entrée qu’ils refusent apparaît sous Entrées inactives, et un enregistrement dit pourquoi.",
+        "allowed": "Autorisés par l’organisation",
+        "noBoundary": "Aucun périmètre : l’espace de travail peut autoriser tout hôte qui n’est pas bloqué.",
+        "accessRequests": "{allowed, select, true {Demandes d’accès : activées (un agent peut demander un autre hôte)} other {Demandes d’accès : désactivées (le bac à sable refuse aussitôt)}}",
+        "directMode": "{allowed, select, true {Mode direct sur les machines enrôlées : autorisé (un agent peut s’exécuter sous le compte de son utilisateur, sans bac à sable)} other {Mode direct sur les machines enrôlées : désactivé (tout agent sur une machine s’exécute dans son bac à sable)}}",
+        "title": "Les règles de l’organisation",
+        "description": "Elles s’appliquent à tous les bacs à sable de cet espace de travail. Lecture seule."
+      },
+      "none": "Aucun.",
+      "blocked": "Hôtes bloqués",
+      "boundary": "Périmètre",
+      "allowed": "Hôtes autorisés",
+      "requests": {
+        "process": "Processus :",
+        "processNotNamed": "non nommé",
+        "allowSandbox": "Autoriser dans ce bac à sable",
+        "allowWorkspace": "Autoriser dans cet espace de travail",
+        "reject": "Refuser",
+        "moreFailed": "Les demandes suivantes n’ont pas pu être lues",
+        "notOpen": "Cette demande n’est plus ouverte",
+        "answerFailed": "La réponse n’a pas été envoyée",
+        "policyNotReread": "L’hôte est autorisé, mais les règles n’ont pas été relues",
+        "reloadFirst": "Rechargez la page avant d’enregistrer : un enregistrement serait refusé maintenant.",
+        "title": "Demandes d’accès en attente",
+        "description": "Le bac à sable d’un agent a refusé ces connexions. Autorisez l’hôte dans ce bac à sable seulement, ou dans tous ceux de cet espace de travail.",
+        "empty": "Aucune demande n’attend de réponse."
+      },
+      "title": "Règles des bacs à sable",
+      "workspace": {
+        "description": "Les hôtes que les bacs à sable des agents de cet espace de travail peuvent joindre. Les blocages de l’organisation l’emportent sur toute entrée ci-dessous.",
+        "notOffered": "Les sessions d’agents ne sont pas proposées dans cet espace de travail",
+        "forbidden": "Vous ne pouvez pas lire les règles des bacs à sable de cet espace de travail.",
+        "readOnly": "Vous pouvez lire ces règles. Seuls les administrateurs de l’espace de travail les modifient.",
+        "allowedHint": "Tous les bacs à sable de cet espace de travail les joignent, sauf si un niveau les bloque.",
+        "allowedEmpty": "Aucun hôte n’est autorisé dans cet espace de travail.",
+        "blockedHint": "Aucun bac à sable de cet espace de travail ne les joint.",
+        "blockedEmpty": "Aucun hôte n’est bloqué dans cet espace de travail."
+      },
+      "discard": "Abandonner",
+      "loading": "Chargement des règles des bacs à sable…",
+      "unreadable": "Les règles des bacs à sable n’ont pas pu être lues.",
+      "blockHost": "Bloquer un hôte",
+      "inactive": {
+        "title": "Entrées inactives",
+        "description": "Les entrées autorisées qu’un blocage ou le périmètre de l’organisation écarte, et pourquoi.",
+        "empty": "Aucune entrée n’est inactive."
+      },
+      "decisions": {
+        "title": "Décisions récentes",
+        "empty": "Aucune demande n’a encore reçu de réponse.",
+        "workspace": "Autorisé dans cet espace de travail",
+        "project": "Autorisé dans le projet",
+        "sandbox": "Autorisé dans ce bac à sable",
+        "rejected": "Refusé",
+        "refused": "Refusé par les règles",
+        "closed": "Close sans réponse",
+        "waits": "Attend une réponse",
+        "by": "{who, select, service {par le service} you {par vous} other {par une autre personne}}"
+      },
+      "organization": {
+        "description": "Les hôtes que les bacs à sable des agents peuvent joindre, dans tous les espaces de travail de cette organisation. Un blocage l’emporte sur toute entrée autorisée.",
+        "notOffered": "Les sessions d’agents ne sont pas proposées dans cette organisation",
+        "notOfferedHint": "Proposez la fonctionnalité dans Accès › Fonctionnalités pour définir les hôtes que les bacs à sable des agents peuvent joindre.",
+        "forbidden": "Vous ne pouvez pas lire les règles des bacs à sable de cette organisation.",
+        "readOnly": "Vous pouvez lire ces règles. Seuls les administrateurs de l’organisation les modifient.",
+        "blockedHint": "Aucun bac à sable ne les joint. Aucun espace de travail ni aucune approbation ne les autorise.",
+        "blockedEmpty": "Aucun hôte n’est bloqué.",
+        "boundaryHint": "Quand le périmètre a des entrées, un espace de travail n’autorise que des hôtes qui y figurent, et une approbation aussi. Vide : aucun périmètre.",
+        "boundaryEmpty": "Aucun périmètre : un espace de travail peut autoriser tout hôte qui n’est pas bloqué.",
+        "boundaryAdd": "Ajouter au périmètre",
+        "allowedHint": "Tous les bacs à sable de l’organisation les joignent, sauf si un niveau les bloque.",
+        "allowedEmpty": "Aucun hôte n’est autorisé au niveau de l’organisation.",
+        "accessRequests": "Demandes d’accès",
+        "accessRequestsHint": "Un agent peut demander un hôte que son bac à sable refuse. Un approbateur répond. Désactivé : le bac à sable refuse aussitôt.",
+        "machines": "Machines enrôlées",
+        "machinesHint": "Une personne peut exécuter une session d’agent sur sa propre machine (Compte › Machines). L’agent s’exécute dans un bac à sable sur cette machine, avec ces règles.",
+        "direct": "Autoriser le mode direct : un agent peut s’exécuter directement sous le compte de son utilisateur, sans bac à sable. Le nœud de la machine doit aussi l’autoriser (abi-node up --allow-direct), et la personne le demande au démarrage de la session.",
+        "directHint": "En mode direct, l’agent a accès aux fichiers et aux connexions de l’utilisateur sur cette machine, et ces règles ne s’appliquent pas. Chaque démarrage direct figure dans le journal d’activité."
+      },
+      "lists": {
+        "duplicate": "Cette entrée figure déjà dans la liste.",
+        "remove": "Retirer {label}",
+        "patternHint": "Un nom d’hôte, ou *. et un domaine. Ajoutez :port pour un seul port.",
+        "http": "HTTP, {access}",
+        "defaultProcesses": "Processus par défaut",
+        "duplicateHostPort": "Cet hôte et ce port figurent déjà dans la liste.",
+        "host": "Hôte",
+        "hostHint": "Un nom d’hôte, ou *. et un domaine (un seul niveau dessous). Port 443, sauf si vous ajoutez :port.",
+        "protocol": "Protocole",
+        "full": "Complet",
+        "processesHint": "Facultatif. Chemins absolus, séparés par des virgules. Vide : les processus par défaut de la plateforme.",
+        "note": "Note"
+      },
+      "everyPort": "{host} (tous les ports)",
+      "errors": {
+        "host": "Saisissez un nom d’hôte.",
+        "hostOnly": "Saisissez uniquement un nom d’hôte, sans protocole, chemin ni utilisateur.",
+        "hostBeforePort": "Saisissez un nom d’hôte avant le port.",
+        "port": "Un port est un nombre de 1 à 65535.",
+        "binary": "Un binaire est un chemin absolu : {path}",
+        "conflict": "Les règles ont changé depuis que vous les avez ouvertes. Rechargez la page, puis refaites votre modification.",
+        "forbidden": "Vous ne pouvez pas modifier ces règles.",
+        "notOffered": "Les sessions d’agents ne sont pas proposées ici.",
+        "notSaved": "Les règles n’ont pas été enregistrées. Réessayez."
+      },
+      "sources": {
+        "project": "Projet",
+        "grant": "Demande approuvée"
+      },
+      "reasons": {
+        "blocked": "Bloqué",
+        "outsideBoundary": "Hors du périmètre",
+        "sandboxHost": "L’hôte du bac à sable"
+      },
+      "saved": {
+        "updated": "{count, plural, one {# bac à sable en cours mis à jour} other {# bacs à sable en cours mis à jour}}",
+        "pending": "{count} encore en cours de mise à jour",
+        "failed": "{count} pas encore à jour (ABI réessaie)",
+        "summary": "Enregistré : {parts}."
       }
     }
   },
@@ -11495,7 +11611,8 @@
           "skills": "Des prompts réutilisables, lancés dans le chat avec /{slug}",
           "vectors": "Les bases de données vectorielles que cet espace de travail utilise",
           "workflows": "Les workflows et pipelines de module de cet espace de travail",
-          "orchestrations": "Les tâches, workflows et pipelines des modules que cet espace de travail propose"
+          "orchestrations": "Les tâches, workflows et pipelines des modules que cet espace de travail propose",
+          "sandbox-policy": "Les hôtes que les bacs à sable des agents peuvent joindre, et leurs demandes d’accès"
         },
         "organization": {
           "general": "Nom et identité de l’organisation",
@@ -11521,7 +11638,8 @@
           "domains": "Les domaines e-mail de l’organisation",
           "servers": "Les serveurs de l’organisation",
           "services": "Les services de la plateforme avec une interface web",
-          "billing": "Offre et factures"
+          "billing": "Offre et factures",
+          "sandbox-policy": "Les hôtes que les bacs à sable des agents peuvent joindre, dans tous les espaces de travail"
         },
         "platform": {
           "general": "Nom et identité que toutes les organisations partagent",
@@ -11582,7 +11700,10 @@
           "profile": "Votre nom, votre photo et vos coordonnées",
           "appearance": "Thème clair ou sombre",
           "api-keys": "Vos clés pour appeler l’API",
-          "usage": "Votre activité dans les organisations et les espaces de travail"
+          "usage": "Votre activité dans les organisations et les espaces de travail",
+          "notifications": "Ce dont vous êtes averti, et comment",
+          "machines": "Vos ordinateurs qui exécutent des sessions d’agents",
+          "logins": "Vos connexions d’abonnement pour les sessions d’agents"
         },
         "scope": {
           "workspaceOrganization": "L’organisation de l’espace de travail ci-dessous. Une autre ouvre son premier espace de travail",
@@ -11949,7 +12070,7 @@
     "levelPolicies": {
       "external_viewer": "Un client sur un portail (#2047) : aucun rôle intégré. Fonctionnalités : chat, fichiers et applications ; l’agent et l’application de son groupe de portail, les fichiers de l’espace de travail, ses propres chats. L’ensemble de modèles des membres.",
       "viewer": "Lecture seule, dans les espaces de travail auxquels la personne appartient. Fonctionnalités : applications. Aucun modèle.",
-      "member": "Travailler dans les espaces de travail auxquels la personne appartient : lecture et écriture. Fonctionnalités : applications, chat, fichiers, jeux de données, graphe, cartes, ontologie, recherche, tâches et bases de données vectorielles. Les agents et applications de l’espace de travail, et l’ensemble de modèles des membres du déploiement.",
+      "member": "Travailler dans les espaces de travail auxquels la personne appartient : lecture et écriture. Fonctionnalités : applications, chat, fichiers, jeux de données, graphe, cartes, ontologie, recherche et bases de données vectorielles. Les agents et applications de l’espace de travail, et l’ensemble de modèles des membres du déploiement.",
       "admin": "Administrer un espace de travail : ses paramètres, ses personnes, ses workflows et ses cartes. Toutes les fonctionnalités, les workflows, pipelines et cartes de l’espace de travail, et tous les modèles."
     },
     "capabilityGroups": {
@@ -12758,6 +12879,1266 @@
           "gallery": "Galerie"
         }
       }
+    }
+  },
+  "agentSessions": {
+    "view": {
+      "contextTitle": "Contexte : {used, number} sur {size, number} jetons ({percent} %)",
+      "contextUsed": "Contexte utilisé",
+      "turnRuns": "Un tour est déjà en cours",
+      "turnRunsDetail": "Attendez qu’il se termine, ou arrêtez-le.",
+      "noSlot": "Aucun emplacement d’agent libre. Réessayez plus tard.",
+      "answeredAlready": "Cette demande a déjà reçu une réponse",
+      "answerNotSent": "La réponse n’a pas été envoyée",
+      "notOpen": "Cette demande n’est plus ouverte",
+      "addWhenWaits": "Ajoutez des fichiers quand l’agent attend votre message",
+      "tooBig": "{count, plural, one {Ce fichier est trop volumineux} other {Ces fichiers sont trop volumineux}}",
+      "tooBigDetail": "Un fichier fait au plus {size} : {names}",
+      "tooMany": "Un message contient au plus {max} fichiers",
+      "fileNotAdded": "Le fichier n’a pas été ajouté",
+      "messageNotSent": "Le message n’a pas été envoyé",
+      "turnNotStopped": "Le tour n’a pas été arrêté",
+      "notResumed": "La session n’a pas repris",
+      "notClosed": "La session n’a pas été fermée",
+      "terminalNotStarted": "Le terminal n’a pas démarré",
+      "terminalNotGivenBack": "Le terminal n’a pas été rendu",
+      "resume": "Reprendre",
+      "closeSession": "Fermer la session",
+      "notFound": "Cette session est introuvable",
+      "notFoundDetail": "Elle n’existe pas, ou elle n’est pas à vous.",
+      "backToSessions": "Retour aux sessions",
+      "forbidden": "Vous ne pouvez pas ouvrir cette session.",
+      "tryingAgain": "La session n’a pas pu être lue. Nouvelle tentative…",
+      "loading": "Chargement de la session…",
+      "machine": "Machine {id}",
+      "reconnecting": "Reconnexion…",
+      "reconnectingHint": "La connexion a été coupée : elle se rétablit",
+      "takeOver": "Prendre la main",
+      "takeOverHint": "Travailler dans le terminal de l’agent, dans la même session",
+      "giveBack": "Rendre la main",
+      "giveBackHint": "Arrêter le terminal et rendre la session à l’agent",
+      "stop": "Arrêter",
+      "starts": "L’agent démarre…",
+      "newEvents": "Nouveaux événements",
+      "failedNote": "La session n’a pas pu démarrer. Elle est en lecture seule : démarrez une nouvelle session.",
+      "closedNote": "La session est fermée. Elle est en lecture seule : démarrez une nouvelle session.",
+      "terminalNote": "Vous travaillez dans le terminal ci-dessus. Rendez la main pour écrire à l’agent ici.",
+      "waitsForAnswer": "L’agent attend votre réponse ci-dessus ({count, plural, one {# demande} other {# demandes}}).",
+      "filesToSend": "Fichiers à envoyer",
+      "message": "Message",
+      "messageToAgent": "Message à l’agent",
+      "inTerminal": "La session est dans le terminal",
+      "working": "L’agent travaille…",
+      "writeToAgent": "Écrivez à l’agent (Ctrl+Entrée pour envoyer)",
+      "addFiles": "Ajouter des fichiers",
+      "addFilesHint": "Ajouter des fichiers (ou collez-les, ou déposez-les ici)",
+      "send": "Envoyer",
+      "confirmTakeOver": {
+        "title": "Prendre la main pendant un tour ?",
+        "detail": "Le tour en cours est annulé. Le terminal de l’agent démarre ensuite dans la même session.",
+        "confirm": "Annuler le tour et prendre la main",
+        "keep": "Laisser le tour se terminer"
+      },
+      "confirmClose": {
+        "title": "Fermer cette session ?",
+        "detail": "L’agent s’arrête et la session passe en lecture seule. Vous ne pourrez pas la rouvrir."
+      }
+    },
+    "requests": {
+      "asksPermission": "L’agent demande une permission",
+      "waits": "Attend une réponse",
+      "cancelled": "Annulé",
+      "answered": "Répondu",
+      "closed": "Close sans réponse",
+      "choose": "Choisir…",
+      "asksQuestion": "L’agent a une question",
+      "openLink": "Ouvrir le lien",
+      "accept": "Accepter",
+      "decline": "Décliner",
+      "answeredWith": "Répondu : {summary}",
+      "declined": "Décliné",
+      "closedReason": "Close sans réponse : {reason}",
+      "allowedWorkspace": "Autorisé dans cet espace de travail",
+      "allowedProject": "Autorisé dans le projet",
+      "allowedSandbox": "Autorisé dans ce bac à sable",
+      "rejected": "Refusé",
+      "sent": "Votre réponse a été envoyée.",
+      "notOpen": "Cette demande n’est plus ouverte.",
+      "asksNetwork": "Le bac à sable de l’agent demande un accès réseau",
+      "host": "Hôte",
+      "notNamed": "non nommé",
+      "rule": "Règle",
+      "allowSandbox": "Autoriser dans ce bac à sable",
+      "allowWorkspace": "Autoriser dans cet espace de travail",
+      "reject": "Refuser",
+      "adminMustApproveRejectable": "Un administrateur de l’espace de travail doit l’approuver. Vous pouvez la refuser.",
+      "adminMustApprove": "Un administrateur de l’espace de travail doit l’approuver.",
+      "withBy": "{who, select, service {{answer} (par le service)} you {{answer} (par vous)} other {{answer} (par une autre personne)}}",
+      "wholeNumber": "Un nombre entier",
+      "aNumber": "Un nombre"
+    },
+    "timeline": {
+      "toolStatus": {
+        "pending": "En attente",
+        "running": "En cours",
+        "failed": "Échec"
+      },
+      "tool": "Outil",
+      "input": "Entrée",
+      "output": "Sortie",
+      "result": "Résultat",
+      "terminal": "Terminal {terminal_id}",
+      "plan": "Plan",
+      "thinking": "Réflexion…",
+      "fromTerminal": "Depuis le terminal",
+      "status": {
+        "stopped": "L’agent s’est arrêté",
+        "closed": "La session est fermée",
+        "failed": "La session a échoué"
+      },
+      "takenOver": "{cancelled, select, true {Main prise dans le terminal (le tour en cours a été annulé)} other {Main prise dans le terminal}}",
+      "mode": "Mode : {mode}",
+      "planStatus": "{status, select, completed {terminé} in_progress {en cours} other {en attente}}",
+      "givenBack": "Main rendue à l’agent",
+      "givenBackReason": "Main rendue à l’agent : {reason}",
+      "imported": "{count, plural, =0 {{why} (rien de nouveau depuis le terminal)} one {{why} (# événement depuis le terminal)} other {{why} (# événements depuis le terminal)}}",
+      "importSkipped": "{why} (les tours du terminal n’ont pas pu être ajoutés ici)",
+      "tokens": "{count, plural, one {# jeton} other {# jetons}}"
+    },
+    "start": {
+      "profilesFailed": "Les profils n’ont pas pu être lus",
+      "notStarted": "La session n’a pas démarré",
+      "loadingProfiles": "Chargement des profils…",
+      "noProfile": "Aucun profil d’agent ne vous est accessible dans cet espace de travail. Demandez à un administrateur de l’espace de travail.",
+      "chooseProfile": "Choisir un profil…",
+      "runOn": "Exécuter sur",
+      "sandboxHint": "Dans un bac à sable sur votre machine, sauf si vous choisissez l’exécution directe sous votre compte.",
+      "direct": "Exécuter directement sous votre compte sur cette machine, sans bac à sable : l’agent a accès à vos fichiers et à vos connexions sur cette machine.",
+      "repository": "Dépôt (facultatif)",
+      "repositoryHint": "Cloné dans le bac à sable de la session",
+      "branch": "Branche",
+      "runsOn": "Identifiants utilisés",
+      "runsOnHint": "Votre propre connexion reste hors du bac à sable de l’agent : celui-ci ne voit qu’un substitut.",
+      "title": "Titre (facultatif)",
+      "firstPrompt": "Premier message",
+      "firstPromptHint": "Facultatif : vous pouvez aussi l’écrire quand l’agent est prêt",
+      "start": "Démarrer",
+      "modelNotOffered": "{name} (modèle non proposé ici)"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "since": "Main prise depuis {since}",
+      "connecting": "Connexion…",
+      "reconnecting": "Reconnexion…",
+      "reconnectingHint": "La connexion a été coupée : elle se rétablit",
+      "youType": "Vous saisissez ici",
+      "readOnly": "Lecture seule : un autre onglet a le clavier.",
+      "takeKeyboard": "Reprendre le clavier ici",
+      "connectAgain": "Se reconnecter",
+      "notLoaded": "Le terminal n’a pas pu se charger dans ce navigateur.",
+      "end": {
+        "givenBack": "La main a été rendue à l’agent.",
+        "exited": "Le programme du terminal s’est terminé. L’agent redémarre.",
+        "noTab": "Aucun onglet du navigateur n’est resté ouvert pendant longtemps : la main a été rendue.",
+        "engineStopped": "Le moteur s’est arrêté. Le terminal est terminé.",
+        "sessionClosed": "La session a été fermée.",
+        "failed": "Le terminal a échoué. L’agent redémarre.",
+        "accessEnded": "Votre accès à ce terminal a pris fin.",
+        "tooLarge": "Un message était trop volumineux : le terminal a fermé cet onglet.",
+        "lost": "La connexion au terminal a été perdue.",
+        "notTakenOver": "La main n’est plus prise sur la session.",
+        "endedReason": "Le terminal est terminé ({reason}).",
+        "ended": "Le terminal est terminé."
+      }
+    },
+    "diff": {
+      "new": "nouveau",
+      "noChange": "Aucun changement",
+      "showAll": "{count, plural, one {Tout afficher (# ligne de plus)} other {Tout afficher (# lignes de plus)}}"
+    },
+    "file": {
+      "uploading": "Importation",
+      "remove": "Retirer {name}"
+    },
+    "cut": "Tronqué : le texte complet est trop long pour être affiché",
+    "listFailed": "Les sessions n’ont pas pu être lues",
+    "readFailed": "La session n’a pas pu être lue",
+    "pages": {
+      "title": "Sessions d’agents",
+      "pick": "Choisissez une session ou démarrez-en une",
+      "pickHint": "Un agent travaille dans son propre bac à sable. Il vous demande avant de faire ce que son profil n’autorise pas.",
+      "new": "Nouvelle session",
+      "newAgentSession": "Nouvelle session d’agent",
+      "newHint": "L’agent démarre dans son propre bac à sable, avec le profil que vous choisissez.",
+      "session": "Session d’agent"
+    },
+    "errors": {
+      "notFound": "Introuvable",
+      "forbidden": "Vous ne pouvez pas faire cela",
+      "tooBig": "Le fichier est trop volumineux",
+      "capacity": "Aucun emplacement d’agent libre. Réessayez plus tard.",
+      "unavailable": "Le service d’agents n’est pas disponible ici"
+    },
+    "reasons": {
+      "stopped": "Arrêté",
+      "restart": "Interrompu par un redémarrage",
+      "maxTokens": "Maximum de jetons",
+      "maxTurns": "Maximum de requêtes par tour",
+      "refused": "Refusé",
+      "givenBack": "main rendue",
+      "exited": "le programme du terminal s’est terminé",
+      "noTab": "aucun onglet du navigateur n’est resté ouvert pendant longtemps",
+      "engineStopped": "le moteur s’est arrêté",
+      "sessionClosed": "la session a été fermée",
+      "terminalFailed": "le terminal a échoué"
+    },
+    "list": {
+      "groups": {
+        "waiting": "En attente",
+        "running": "En cours",
+        "recent": "Récentes"
+      },
+      "states": {
+        "starting": "Démarrage",
+        "idle": "Prête",
+        "running": "En cours",
+        "waiting": "Vous attend",
+        "takenOver": "Dans le terminal",
+        "stopped": "Arrêtée",
+        "closed": "Fermée",
+        "failed": "Échec"
+      }
+    },
+    "runOn": {
+      "abi": "ABI (un bac à sable sur la plateforme)",
+      "organizationNoDirect": "L’agent s’exécute dans un bac à sable sur la machine : votre organisation n’autorise pas le mode direct.",
+      "nodeNoDirect": "L’agent s’exécute dans un bac à sable sur la machine : son nœud n’autorise pas le mode direct (abi-node up --allow-direct).",
+      "refused": {
+        "organisation": "votre organisation n’autorise pas le mode direct",
+        "machine": "le nœud de la machine ne l’autorise pas (abi-node up --allow-direct)"
+      },
+      "offline": "{name} (hors ligne)",
+      "direct": "{named, select, yes {S’exécute directement sous votre compte sur la machine {machine}, sans bac à sable.} other {S’exécute directement sous votre compte sur une machine enrôlée, sans bac à sable.}}",
+      "directRefused": "{named, select, yes {S’exécute dans un bac à sable sur la machine {machine} : le mode direct a été demandé, mais {reasons}.} other {S’exécute dans un bac à sable sur une machine enrôlée : le mode direct a été demandé, mais {reasons}.}}",
+      "sandbox": "{named, select, yes {S’exécute dans un bac à sable sur la machine {machine}.} other {S’exécute dans un bac à sable sur une machine enrôlée.}}"
+    },
+    "credential": {
+      "yourOrder": "Votre ordre (Compte › Connexions)",
+      "organisationKey": "Clé de l’organisation",
+      "runsOnOrganisation": "Utilise la clé de l’organisation",
+      "limitNow": "Limite d’utilisation jusqu’à {clock} : la session reprend maintenant",
+      "limitIn": "Limite d’utilisation jusqu’à {clock} : la session reprend d’elle-même {in}",
+      "runsOn": "Utilise {name}",
+      "runsOnOne": "Utilise l’une de vos connexions"
+    },
+    "stopNote": {
+      "idle": "L’agent s’est arrêté après un moment sans travail. Un nouveau message le redémarre.",
+      "usageWait": "L’agent attend la limite d’utilisation de vos connexions et reprend de lui-même à la réinitialisation. Vous pouvez aussi le reprendre avec d’autres identifiants.",
+      "usageLimit": "L’agent s’est arrêté à la limite d’utilisation de vos connexions. Un nouveau message le redémarre quand l’une d’elles a de la marge.",
+      "loginRemoved": "L’agent s’est arrêté parce que sa connexion a été supprimée ou a reçu un nouveau jeton. Un nouveau message le redémarre avec les premiers identifiants de votre ordre qui ont de la marge.",
+      "loginNotOffered": "L’agent s’est arrêté parce que cet espace de travail ne propose plus vos propres connexions. Un nouveau message le redémarre avec des identifiants que l’espace de travail propose.",
+      "stopped": "L’agent s’est arrêté. Un nouveau message le redémarre."
+    }
+  },
+  "work": {
+    "board": {
+      "projectNumber": "Projet {id}",
+      "mayNotMove": "Vous ne pouvez pas déplacer #{id}",
+      "notMoved": "#{id} n’a pas été déplacée",
+      "approvesStage": "Un déplacement vers {label} approuve une étape : vous ne pouvez pas l’approuver.",
+      "notTaken": "Cette colonne ne l’accepte pas",
+      "notArchived": "#{id} n’a pas été archivée",
+      "notFinal": "#{id} n’est pas dans une colonne finale",
+      "notFinalDetail": "Seule une tâche dans une colonne finale (Terminé) s’archive.",
+      "mayNotArchive": "Vous ne pouvez pas archiver #{id}",
+      "allProjects": "Tous les projets",
+      "title": "Travail",
+      "filters": "Filtres du tableau",
+      "search": "Rechercher des tâches (/)",
+      "project": "Projet",
+      "mine": "Les miennes",
+      "needsYou": "En attente de vous",
+      "needsYouKey": "En attente de vous (f)",
+      "hideDone": "Masquer les terminées",
+      "hideDoneKey": "Masquer les terminées (d)",
+      "archived": "Archivées",
+      "viewKey": "Vue (v)",
+      "newTask": "Nouvelle tâche",
+      "newTaskKey": "Nouvelle tâche (n)",
+      "loading": "Chargement du tableau…",
+      "noArchived": "Aucune tâche archivée",
+      "empty": "Aucune tâche pour l’instant",
+      "noMatch": "Aucune tâche ne correspond aux filtres",
+      "emptyHint": "Une nouvelle tâche commence dans la colonne que son workflow lui donne.",
+      "itIsIn": "Elle est dans {where}.",
+      "archiveTitle": "Archiver #{id} ?",
+      "archiveDetail": "{title}\nElle quitte le tableau. La vue Liste l’affiche avec Archivées.",
+      "created": "#{id} créée",
+      "noSuchColumn": "#{id} suit {workflow}, qui n’a pas de colonne {column}.",
+      "noSuchColumnUnnamed": "#{id} suit un workflow qui n’a pas de colonne {column}.",
+      "keys": {
+        "nextTask": "Tâche suivante",
+        "previousTask": "Tâche précédente",
+        "previousColumn": "Colonne précédente",
+        "nextColumn": "Colonne suivante",
+        "openSide": "Ouvrir dans le panneau latéral",
+        "openFull": "Ouvrir en pleine taille",
+        "newTask": "Nouvelle tâche",
+        "moveTo": "Déplacer vers…",
+        "up": "Monter dans sa colonne",
+        "down": "Descendre dans sa colonne",
+        "archive": "Archiver (dans une colonne finale)",
+        "fold": "Replier ou déplier les sous-tâches",
+        "needsYou": "En attente de vous",
+        "toggleDone": "Masquer ou afficher les terminées",
+        "nextView": "Vue suivante",
+        "close": "Fermer le panneau, ou effacer"
+      }
+    },
+    "projects": {
+      "errors": {
+        "conflict": "Quelqu’un a modifié ce projet avant vous. La liste est relue : réessayez.",
+        "forbidden": "Vous ne pouvez pas modifier ce projet.",
+        "gone": "Ce projet n’existe plus."
+      },
+      "new": "Nouveau projet",
+      "title": "Projets",
+      "next": "Projet suivant",
+      "previous": "Projet précédent",
+      "description": "Un projet contient des tâches. Son workflow définit les colonnes que traversent ses nouvelles tâches.",
+      "loading": "Chargement des projets…",
+      "empty": "Aucun projet pour l’instant",
+      "emptyCreate": "Créez-en un pour donner un workflow à ses tâches.",
+      "emptyAsk": "Un administrateur de cet espace de travail les crée.",
+      "default": "{name} (par défaut)",
+      "workflowChanged": "Workflow modifié",
+      "workflowChangedDetail": "Les nouvelles tâches de {name} le suivent.",
+      "workflowNotChanged": "Le workflow n’a pas changé",
+      "openBoard": "Ouvrir le tableau de {name}",
+      "workflow": "Workflow",
+      "made": "Projet créé",
+      "renamed": "Projet renommé",
+      "renameTitle": "Renommer le projet",
+      "make": "Créer le projet"
+    },
+    "workflows": {
+      "next": "Workflow suivant",
+      "previous": "Workflow précédent",
+      "deleted": "{name} est supprimé",
+      "copyOf": "Une copie de {name}",
+      "copyOfStandard": "Une copie de Standard",
+      "empty": "Un workflow vide",
+      "duplicate": "Dupliquer",
+      "makeDefault": "Définir par défaut",
+      "isDefault": "{name} est le workflow par défaut",
+      "description": "Un workflow, ce sont les colonnes qu’une tâche traverse, les agents de chacune, et qui la fait avancer.",
+      "loading": "Chargement des workflows…",
+      "none": "Aucun workflow pour l’instant",
+      "default": "Par défaut",
+      "actionsFor": "Actions pour {name}",
+      "deleteTitle": "Supprimer {name} ?",
+      "deleteUnnamed": "Supprimer le workflow ?",
+      "deleteDetail": "Le workflow est supprimé pour tout l’espace de travail. Un workflow utilisé par des projets, d’autres workflows ou des tâches ne peut pas être supprimé.",
+      "unused": "Aucun projet ne l’utilise",
+      "usedByMore": "Utilisé par {names} et {more, plural, one {# autre} other {# autres}}",
+      "usedBy": "Utilisé par {names}"
+    },
+    "workflow": {
+      "all": "Tous les workflows",
+      "workflow": "Workflow",
+      "notHere": "Ce workflow n’est pas ici",
+      "notHereDetail": "Il a été supprimé, ou vous ne pouvez pas le voir.",
+      "default": "Par défaut",
+      "readOnly": "Vous pouvez lire ce workflow. Seuls les administrateurs de l’espace de travail le modifient.",
+      "phone": "Sur un téléphone, l’éditeur est en lecture seule : ouvrez ce workflow sur un écran plus grand pour le modifier.",
+      "optionsFailed": "Les options de l’éditeur ne peuvent pas être lues pour l’instant, il est donc en lecture seule : {error}",
+      "loading": "Chargement du workflow…"
+    },
+    "coordinators": {
+      "page": {
+        "tabs": {
+          "mine": "Mes coordinateurs",
+          "requests": "Demandes",
+          "master": "Master"
+        },
+        "title": "Coordinateurs",
+        "description": "Vos coordinateurs suivent vos propres tâches dans cet espace de travail Business et agissent pour vous, chacun avec son propre compte. Vous seul les voyez.",
+        "loading": "Chargement de vos coordinateurs…",
+        "empty": "Aucun coordinateur ici",
+        "emptyHint": "Un coordinateur accompagne chaque projet de cet espace de travail Business.",
+        "loadingRequests": "Chargement des demandes…",
+        "myRequests": "Demandes de mes coordinateurs",
+        "noRequest": "Vos coordinateurs ne vous demandent rien pour l’instant.",
+        "approvals": "Mes approbations",
+        "noApproval": "Aucune demande n’attend votre approbation.",
+        "requestSettled": "La demande {request} est réglée, ou ce n’est pas à vous d’y répondre.",
+        "masterSettled": "La demande Master {request} a reçu une réponse, ou ce n’est pas à vous d’y répondre."
+      },
+      "place": {
+        "workspace": "Cet espace de travail Business",
+        "organisation": "L’organisation",
+        "project": "Projet {id}"
+      },
+      "kind": {
+        "organisation": "Organisation",
+        "workspace": "Espace de travail Business",
+        "project": "Projet"
+      },
+      "offIdle": "Sa dernière session reste ouverte, inactive : il n’agit plus. Réactivez-le pour reprendre la même conversation.",
+      "state": {
+        "live": "Actif",
+        "starting": "Démarrage",
+        "refused": "Refusé",
+        "asleep": "En sommeil",
+        "stopped": "Arrêté"
+      },
+      "author": {
+        "coordinator": "Coordinateur"
+      },
+      "settings": {
+        "wholeNumber": "Un nombre entier de {min} à {max}",
+        "chooseProject": "Choisissez un projet",
+        "recipes": {
+          "project": "Coordinateurs de projet",
+          "workspace": "Coordinateurs d’espace de travail Business",
+          "organisation": "Coordinateurs d’organisation",
+          "master": "Masters"
+        },
+        "numbers": {
+          "wait": {
+            "label": "Délai d’attente (minutes)",
+            "hint": "Une attente qu’un coordinateur garde aussi longtemps est transmise à sa personne."
+          },
+          "idle": {
+            "label": "Arrêt par inactivité (minutes)",
+            "hint": "Un coordinateur qui n’a rien à faire s’arrête après ce délai."
+          },
+          "quiet": {
+            "label": "Temps calme (minutes)",
+            "hint": "Un projet sans agent au travail pendant ce temps réveille son coordinateur. 0 : jamais."
+          },
+          "threads": {
+            "label": "Fils ouverts",
+            "hint": "Le nombre maximal de fils ouverts d’un coordinateur."
+          }
+        },
+        "loading": "Chargement des paramètres…",
+        "saved": "Paramètres › Coordinateurs enregistrés",
+        "title": "Paramètres › Coordinateurs",
+        "description": "Ces paramètres valent pour toute l’organisation. Chaque personne active ses propres coordinateurs et choisit leur profil.",
+        "stale": "Quelqu’un a enregistré ces paramètres depuis que vous les avez lus.",
+        "readAgain": "Les relire",
+        "defaultProfiles": "Profils par défaut",
+        "limits": "Limites",
+        "homeProject": "Projet d’accueil",
+        "homeProjectHint": "Où s’exécutent les coordinateurs de l’organisation et les Masters.",
+        "project": "Projet {id}",
+        "model": "Modèle",
+        "agentDefault": "Le choix par défaut de l’agent",
+        "effort": "Effort"
+      },
+      "chat": {
+        "woken": "Coordinateur réveillé",
+        "threadClosed": "Fil fermé",
+        "of": "Discussion de {title}",
+        "back": "Retour à sa discussion",
+        "wake": "Réveiller",
+        "closeThread": "Fermer le fil",
+        "threads": "Fils",
+        "newThread": "Nouveau fil",
+        "noThread": "Aucun fil pour l’instant.",
+        "ended": "Terminé",
+        "closeTitle": "Fermer ce fil ?",
+        "closeDetail": "Son agent s’arrête. Le fil reste lisible ; plus personne n’y écrit.",
+        "loading": "Chargement de la discussion…",
+        "older": "Charger les plus anciens",
+        "empty": "Rien pour l’instant.",
+        "task": "Tâche #{id}",
+        "threadEnded": "Ce fil est terminé : vous pouvez le lire, pas y écrire.",
+        "message": "Message",
+        "write": "Écrivez à votre coordinateur…",
+        "switchOnFirst": "Activez-le pour lui écrire",
+        "send": "Envoyer",
+        "newThreadDetail": "Un fil sur un seul sujet, avec son propre agent. Votre coordinateur garde sa discussion principale.",
+        "openThread": "Ouvrir le fil",
+        "subject": "Sujet",
+        "firstMessage": "Premier message",
+        "threadOf": "Fil de {title}",
+        "wrappedUp": "Conclu",
+        "closed": "Fermé"
+      },
+      "master": {
+        "loading": "Chargement de votre Master…",
+        "stopped": "Master arrêté",
+        "starting": "Master en démarrage",
+        "none": "Vous n’avez pas de Master dans cet espace de travail Business : un Master s’exécute pour les personnes de son organisation, dans un espace de travail Business qui leur appartient. Demandez à un administrateur un rôle dans celui-ci.",
+        "title": "Votre Master",
+        "defaultProfile": "Le profil par défaut",
+        "startAgain": "Redémarrer",
+        "start": "Démarrer",
+        "stop": "Arrêter",
+        "openSession": "Ouvrir sa session",
+        "itsRequests": "Ses demandes d’écriture",
+        "requests": "Demandes d’écriture",
+        "loadingRequests": "Chargement de ses demandes…",
+        "noRequest": "Aucune demande d’écriture.",
+        "noOutput": "(aucune sortie)",
+        "approve": "Approuver",
+        "deny": "Refuser",
+        "showOutput": "Afficher la sortie",
+        "denyTitle": "Refuser la demande Master {id} ?",
+        "why": "Pourquoi (facultatif) : le Master le lit",
+        "requestApproved": "Demande Master {id} approuvée",
+        "requestDenied": "Demande Master {id} refusée",
+        "runsIn": "s’exécute dans {project}",
+        "projectNumber": "projet {id}",
+        "request": "Demande {id}",
+        "masterOf": "Master de {person}",
+        "anotherPerson": "une autre personne",
+        "needs": "requiert {what}",
+        "answered": "réponse {status}",
+        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} other {{state}}}"
+      },
+      "list": {
+        "consent": "Votre coordinateur agit pour vous, avec son propre compte, uniquement sur vos tâches. Il lit vos tâches et les attentes de vos agents, et il peut répondre à vos propres sessions d’agents, leur écrire, les reprendre et les redémarrer. Il vous demande avant d’en faire plus. Désactivez-le à tout moment : cela retire votre consentement et l’arrête.",
+        "default": "Par défaut",
+        "inherited": "{words} (par défaut)",
+        "switchedOn": "Coordinateur activé",
+        "switchedOff": "Coordinateur désactivé",
+        "title": "Mes coordinateurs",
+        "unread": "{unread, plural, one {# non lu} other {# non lus}}, {requests, plural, one {# demande} other {# demandes}}",
+        "chat": "Discussion",
+        "openChat": "Ouvrir la discussion de {title}",
+        "profileOf": "Profil de {title}",
+        "switchOff": "Désactiver",
+        "switchOn": "Activer",
+        "profileSaved": "Profil enregistré",
+        "profileDetail": "L’agent qu’il exécute. Le choix par défaut est celui que Paramètres › Coordinateurs donne à son type.",
+        "agentProfile": "Profil d’agent",
+        "kindDefault": "Choix par défaut de son type",
+        "model": "Modèle",
+        "agentDefault": "Le choix par défaut de l’agent",
+        "effort": "Effort",
+        "switchOnTitle": "Activer le coordinateur de {title} ?"
+      },
+      "requests": {
+        "approved": "Demande {id} approuvée",
+        "declined": "Demande {id} refusée",
+        "task": "Tâche #{id}",
+        "steps": "Étapes",
+        "needsApprover": "Requiert un approbateur",
+        "forYou": "Pour votre approbation",
+        "approve": "Approuver",
+        "decline": "Refuser",
+        "approverSettles": "Un approbateur du projet la règle.",
+        "declineTitle": "Refuser la demande {id} ?",
+        "why": "Pourquoi (facultatif) : son coordinateur le lit",
+        "request": "Demande {id} : {what}",
+        "ownMaster": "un Master à lui",
+        "coordinatorOf": "Coordinateur de {place}",
+        "otherWorkspace": "un autre espace de travail Business ({id})"
+      }
+    },
+    "schedules": {
+      "page": {
+        "new": "Nouvelle planification",
+        "title": "Planifications",
+        "next": "Planification suivante",
+        "previous": "Planification précédente",
+        "description": "Une planification crée une tâche dans son projet à chaque échéance. Tant que la dernière tâche créée est ouverte, l’exécution suivante est ignorée.",
+        "loading": "Chargement des planifications…",
+        "empty": "Aucune planification pour l’instant",
+        "emptyCreate": "Créez-en une pour obtenir une tâche aux moments que vous choisissez.",
+        "emptyAsk": "Un administrateur de cet espace de travail les crée.",
+        "made": "Planification créée",
+        "saved": "Planification enregistrée"
+      },
+      "problems": {
+        "project": "Choisissez un projet.",
+        "title": "Donnez-lui un titre.",
+        "cron": "Donnez les moments, sous forme d’expression cron.",
+        "timezone": "Donnez un fuseau horaire."
+      },
+      "start": {
+        "notIncoming": "La première colonne qui n’est pas Entrantes",
+        "notIncomingNamed": "La première colonne qui n’est pas Entrantes ({label})",
+        "first": "La première colonne ({label})"
+      },
+      "run": {
+        "created": "Créée",
+        "skipped": "Ignorée : la dernière tâche est encore ouverte",
+        "caughtUp": "Rattrapée",
+        "failed": "Échec",
+        "failedFor": "Échec : {reason}"
+      },
+      "pausedOwner": "En pause : son propriétaire ne travaille plus sur ce projet. Confiez-la à quelqu’un d’autre, puis reprenez-la.",
+      "paused": "En pause",
+      "noOwner": "Aucun propriétaire",
+      "form": {
+        "changed": "Quelqu’un a modifié cette planification depuis que vous l’avez ouverte. Elle est relue : enregistrez de nouveau pour garder vos valeurs.",
+        "forbidden": "Vous ne pouvez pas modifier les planifications de ce projet.",
+        "gone": "Cette planification, ou son projet, n’existe plus.",
+        "new": "Nouvelle planification",
+        "change": "Modifier la planification",
+        "make": "Créer la planification",
+        "times": "Horaires",
+        "cron": "Expression cron",
+        "cronHint": "Minute, heure, jour du mois, mois, jour de la semaine. 0 9 * * 1-5 : chaque jour de semaine à 09:00.",
+        "timezone": "Fuseau horaire",
+        "makes": "Chaque exécution crée cette tâche",
+        "project": "Projet",
+        "chooseProject": "Choisissez un projet",
+        "workflow": "Workflow",
+        "projectWorkflow": "Le workflow du projet",
+        "startColumn": "Colonne de départ",
+        "links": "Liens",
+        "linksHint": "Un par ligne.",
+        "branches": "Branches",
+        "target": "Branche cible",
+        "defaultBranch": "Vide : la branche par défaut du projet.",
+        "lands": "Le travail est intégré à la branche cible",
+        "newBranch": "Créer une nouvelle branche pour chaque tâche",
+        "newBranchFrom": "Nouvelle branche à partir de",
+        "startAgent": "Agent de départ",
+        "profile": "Profil d’agent",
+        "workflowAgent": "L’agent du workflow",
+        "model": "Modèle",
+        "profileModel": "Le modèle du profil",
+        "effort": "Effort",
+        "profileEffort": "L’effort du profil",
+        "nextRuns": "Prochaines exécutions",
+        "reading": "Lecture…",
+        "never": "Ces horaires n’arrivent jamais."
+      },
+      "list": {
+        "title": "Planifications",
+        "schedule": "Planification",
+        "times": "Horaires",
+        "next": "Prochaine exécution",
+        "last": "Dernière exécution",
+        "deleted": "Planification supprimée",
+        "project": "Projet {id}",
+        "paused": "En pause",
+        "notYet": "Pas encore",
+        "busy": "Non exécutée : la tâche de la dernière exécution est encore ouverte.",
+        "openTask": "Ouvrir #{id}",
+        "changeNamed": "Modifier {title}",
+        "change": "Modifier",
+        "resumeNamed": "Reprendre {title}",
+        "resume": "Reprendre",
+        "resumed": "Reprise",
+        "pauseNamed": "Mettre {title} en pause",
+        "pause": "Mettre en pause",
+        "pausedNow": "Mise en pause",
+        "runNamed": "Exécuter {title} maintenant",
+        "run": "Exécuter maintenant",
+        "ran": "Exécutée",
+        "filesOf": "Fichiers de {title}",
+        "files": "Fichiers ({count})",
+        "handOverNamed": "Confier {title}",
+        "handOver": "Confier",
+        "deleteNamed": "Supprimer {title}",
+        "deleteTitle": "Supprimer cette planification ?",
+        "deleteDetail": "{title} ne crée plus de tâches. Les tâches déjà créées restent."
+      },
+      "dialogs": {
+        "forbidden": "Vous ne pouvez pas modifier cette planification.",
+        "gone": "Cette planification n’existe plus.",
+        "conflict": "Quelqu’un a modifié cette planification avant vous. Elle est relue : réessayez.",
+        "filesOf": "Fichiers de {title}",
+        "filesHint": "La tâche de chaque exécution reçoit une copie de ces fichiers.",
+        "noFile": "Aucun fichier.",
+        "download": "Télécharger {name}",
+        "notDownloaded": "Le fichier n’a pas été téléchargé",
+        "remove": "Retirer {name}",
+        "adding": "Ajout de {name}…",
+        "add": "Ajouter des fichiers",
+        "upTo": "{max} par fichier au plus.",
+        "removeTitle": "Retirer ce fichier ?",
+        "removeDetail": "Les prochaines tâches ne reçoivent pas {name}. Les tâches déjà créées gardent leur copie.",
+        "membersNotRead": "Les membres n’ont pas été lus. {error}",
+        "handedOver": "Confiée",
+        "handOverTitle": "Confier la planification",
+        "handOverDetail": "La planification, et les tâches de ses prochaines exécutions, passent à cette personne. Elle doit travailler sur son projet.",
+        "handOver": "Confier",
+        "newOwner": "Nouveau propriétaire",
+        "choosePerson": "Choisissez une personne"
+      },
+      "mayNotSee": "Vous ne pouvez pas voir les planifications de cet espace de travail."
+    },
+    "task": {
+      "notHere": "Cette tâche n’est pas ici",
+      "notHereDetail": "Elle a été supprimée, ou vous ne pouvez pas la voir.",
+      "titleNotSaved": "Le titre n’a pas été enregistré",
+      "descriptionNotSaved": "La description n’a pas été enregistrée",
+      "editDescription": "Modifier la description",
+      "task": "Tâche",
+      "moveTo": "Déplacer vers…",
+      "previous": "Tâche précédente",
+      "next": "Tâche suivante",
+      "closePanel": "Fermer le panneau",
+      "backToBoard": "Retour au tableau",
+      "loading": "Chargement de la tâche…",
+      "panel": "Panneau de la tâche",
+      "changes": "Modifications",
+      "notMoved": "La tâche n’a pas été déplacée",
+      "approveTo": "Approuver, vers {column}",
+      "notApproved": "L’étape n’a pas été approuvée",
+      "notDeleted": "La tâche n’a pas été supprimée",
+      "fullSize": "Pleine taille",
+      "openFull": "Ouvrir en pleine taille",
+      "closeKey": "Fermer le panneau (Échap)",
+      "editTitle": "Modifier le titre",
+      "archived": "Archivée",
+      "actions": "Actions sur la tâche",
+      "approve": "Approuver",
+      "approveMenu": "Approuver…",
+      "unarchive": "Désarchiver",
+      "notUnarchived": "La tâche n’a pas été remise",
+      "notArchived": "La tâche n’a pas été archivée",
+      "delete": "Supprimer la tâche",
+      "deleteTitle": "Supprimer #{id} ?",
+      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents restent.",
+      "taskNumber": "Tâche #{id}"
+    },
+    "panel": {
+      "kinds": {
+        "workflow": "Workflow",
+        "column": "Colonne",
+        "agent": "Agent",
+        "edge": "Lien"
+      },
+      "backTo": "Retour à {label}",
+      "close": "Fermer le panneau",
+      "closeKey": "Fermer (Échap)",
+      "sendBackLimit": "Limite de renvois",
+      "sendBackHint": "Nombre total de retours en arrière, de 1 à {max}, avant qu’une tâche soit mise en attente pour vous.",
+      "columnsOf": "Colonnes · {count} sur {max}",
+      "addColumn": "Ajouter une colonne",
+      "defaultHint": "Les nouveaux projets reçoivent ce workflow.",
+      "subtasks": "Sous-tâches",
+      "subtaskWorkflow": "Workflow des sous-tâches",
+      "subtaskWorkflowHint": "Le workflow que suivent les sous-tâches d’une tâche découpée. Sans lui, les tâches ne peuvent pas être découpées ici.",
+      "go": "Go",
+      "goHint": "Quand une tâche parente entre dans cette colonne, ses sous-tâches démarrent.",
+      "finalReview": "Revue finale",
+      "finalReviewHint": "Où va une tâche parente quand toutes ses sous-tâches sont intégrées.",
+      "start": "Départ",
+      "startHint": "Comme workflow de sous-tâches : les sous-tâches qui démarrent passent dans cette colonne.",
+      "id": "Identifiant",
+      "idTaken": "Une autre colonne a l’identifiant {id}.",
+      "idFixed": "Figé une fois enregistré : les tâches et les agents désignent la colonne par lui.",
+      "idHint": "Figé une fois enregistré : a-z, 0-9 et _, en commençant par une lettre.",
+      "moveLeft": "Déplacer à gauche",
+      "moveRight": "Déplacer à droite",
+      "whatItDoes": "Ce qu’elle fait",
+      "incoming": "Entrantes",
+      "incomingHint": "Les tâches venues des sources arrivent ici et vous attendent. La première colonne seulement, sans agent ni autre option activée.",
+      "lands": "Intègre",
+      "landsHint": "Quand une tâche y entre, sa branche est intégrée. Une colonne au plus.",
+      "refusalLimit": "Limite de refus d’intégration",
+      "refusalHint": "Nombre de fois où git peut refuser l’intégration, de 1 à {max}, avant que la tâche soit mise en attente pour vous.",
+      "pullRequest": "Pull request",
+      "pullRequestHint": "Quand une tâche y entre, sa branche est poussée et sa pull request ouverte ou mise à jour. Une colonne au plus, avant celle qui intègre.",
+      "final": "Finale",
+      "finalHint": "Les tâches ici peuvent être archivées.",
+      "splits": "Découpe",
+      "splitsHint": "Une tâche ici peut être découpée en sous-tâches. Il faut un workflow de sous-tâches.",
+      "agentsOf": "Agents · {count} sur {max}",
+      "addAgent": "Ajouter un agent",
+      "editAgent": "Modifier l’agent {name}",
+      "noAgent": "Aucun agent : les tâches ici vous attendent.",
+      "edges": "Liens",
+      "goesTo": "Va vers",
+      "comesFrom": "Vient de",
+      "connectTo": "Relier à",
+      "connectHint": "Ou glissez depuis la poignée de la colonne vers une autre colonne (c).",
+      "chooseColumn": "Choisir une colonne",
+      "allConnected": "Toutes les colonnes sont reliées",
+      "connect": "Relier",
+      "removeNamed": "{named, select, yes {Supprimer {name}} other {Supprimer la colonne}}",
+      "editEdge": "Modifier le lien {name}",
+      "agentIdHint": "Il signe ses notes avec : a-z, 0-9 et _, en commençant par une lettre, unique dans le workflow.",
+      "starts": "Démarre",
+      "recipe": "Recette",
+      "removeAgent": "{named, select, yes {Supprimer {name}} other {Supprimer l’agent}}",
+      "profile": "Profil d’agent",
+      "profileNotYours": "Vous ne pouvez pas choisir ce profil pour l’instant : choisissez l’un des vôtres, ou gardez-le tel qu’enregistré.",
+      "model": "Modèle",
+      "modelNotOffered": "Cet espace de travail ne propose pas le modèle de ce profil : demandez à ses administrateurs de le proposer, ou choisissez un autre profil.",
+      "profileModel": "Le modèle du profil",
+      "effort": "Effort",
+      "default": "Par défaut",
+      "prompt": "Instructions",
+      "promptHint": "Markdown, ajouté au brief de l’agent.",
+      "fromTo": "De {from} à {to}",
+      "backward": "Retour",
+      "forward": "Avant",
+      "whoMoves": "Qui y fait passer une tâche",
+      "agentsHint": "Les agents y font passer des tâches.",
+      "onlyYou": "Vous seul",
+      "onlyYouHint": "Une validation qui vous attend : les agents ne peuvent pas l’emprunter.",
+      "youAlways": "Vous pouvez toujours déplacer vous-même une tâche vers n’importe quelle colonne.",
+      "needsNote": "Exige une note",
+      "needsNoteHint": "L’agent doit écrire une note après l’entrée de la tâche dans la colonne.",
+      "approves": "Approuve",
+      "approvesForwardOnly": "Seuls les liens vers l’avant approuvent.",
+      "approvesHint": "L’emprunter enregistre une approbation.",
+      "limit": "Limite",
+      "limitHint": "La tâche est mise en attente pour vous après autant de passages par ce lien.",
+      "times": "Passages",
+      "limitOff": "{hint} Pour retirer la limite, désactivez Limite.",
+      "removeEdge": "Supprimer le lien"
+    },
+    "editor": {
+      "saved": "{name} est enregistré",
+      "title": "Éditeur de workflow",
+      "notSaved": "Non enregistré",
+      "addColumn": "Ajouter une colonne",
+      "discard": "Abandonner",
+      "saveKey": "Enregistrer (⌘S / Ctrl+S)",
+      "showIt": "Montrer",
+      "keys": {
+        "group": "Éditeur de workflow",
+        "columnBefore": "Colonne précédente",
+        "columnAfter": "Colonne suivante",
+        "nextEdge": "Lien suivant de la colonne",
+        "edgeBefore": "Lien précédent, puis la colonne",
+        "edit": "Modifier la sélection",
+        "moveLeft": "Déplacer la colonne à gauche",
+        "moveRight": "Déplacer la colonne à droite",
+        "connect": "Relier la colonne",
+        "remove": "Supprimer la sélection",
+        "close": "Fermer le panneau"
+      },
+      "conflict": "Quelqu’un d’autre a enregistré ce workflow après que vous l’avez ouvert. Il est relu : refaites vos modifications, puis enregistrez."
+    },
+    "canvas": {
+      "starts": {
+        "on_entry": "à l’entrée",
+        "by_hand": "à la main",
+        "on_landing_refusal": "au refus"
+      },
+      "connectTo": "Relier à {label}",
+      "waitsForYou": "Vous attend",
+      "connectFrom": "Relier depuis {label}",
+      "column": "Colonne {label}, {agents}",
+      "edge": "{backward, select, true {Lien {name}, retour{flags}} other {Lien {name}, avant{flags}}}",
+      "graph": "Graphe du workflow",
+      "help": "{editable, select, true {Les flèches sélectionnent une colonne ou un lien. Entrée le modifie. Alt avec une flèche déplace une colonne, c la relie, Suppr retire la sélection.} other {Les flèches sélectionnent une colonne ou un lien. Entrée le modifie.}}",
+      "agentCount": "{count, plural, =0 {aucun agent} one {# agent} other {# agents}}"
+    },
+    "graph": {
+      "roles": {
+        "plans": {
+          "label": "Planifie",
+          "detail": "Travaille dans le dossier du projet."
+        },
+        "builds": {
+          "label": "Construit",
+          "detail": "Travaille sur la branche de la tâche."
+        },
+        "reviews": {
+          "label": "Relit",
+          "detail": "Lit la branche de la tâche et ne fait jamais de commit."
+        },
+        "helps": {
+          "label": "Aide",
+          "detail": "Travaille avec vous : ne modifie aucun code et vous attend."
+        },
+        "lands": {
+          "label": "Intègre",
+          "detail": "Lève les obstacles et relance l’intégration. Seulement dans la colonne qui intègre."
+        }
+      },
+      "starts": {
+        "on_entry": {
+          "label": "À l’entrée",
+          "detail": "Quand une tâche entre dans la colonne, sauf si la tâche est en attente."
+        },
+        "by_hand": {
+          "label": "À la main",
+          "detail": "Seulement quand vous le démarrez."
+        },
+        "on_landing_refusal": {
+          "label": "Au refus d’intégration",
+          "detail": "Quand git refuse l’intégration. Seulement pour les agents qui intègrent."
+        }
+      },
+      "limitHint": "Saisissez un nombre entier de 1 à {max}.",
+      "sendBackNotNumber": "La limite de renvois n’est pas un nombre. {hint}",
+      "refusalNotNumber": "La limite de refus d’intégration de {name} n’est pas un nombre. {hint}",
+      "edgeNotNumber": "La limite de {name} n’est pas un nombre. {hint} Pour retirer la limite, désactivez Limite.",
+      "flags": {
+        "byYou": "par vous",
+        "approves": "approuve",
+        "note": "note",
+        "limit": "limite {limit}"
+      },
+      "marks": {
+        "incoming": "Entrantes",
+        "lands": "Intègre",
+        "pullRequest": "Pull request",
+        "final": "Finale",
+        "splits": "Découpe",
+        "go": "Go",
+        "finalReview": "Revue finale",
+        "start": "Départ"
+      },
+      "tooManyColumns": "{count, plural, one {Un workflow a au plus # colonne.} other {Un workflow a au plus # colonnes.}}",
+      "newColumn": "Nouvelle colonne",
+      "oneColumn": "Un workflow a besoin d’au moins une colonne.",
+      "edgeJoins": "Un lien relie deux colonnes du workflow.",
+      "edgeSelf": "Un lien ne peut pas aller de {name} vers la même colonne.",
+      "tooManyAgents": "{count, plural, one {Une colonne a au plus # agent.} other {Une colonne a au plus # agents.}}",
+      "selectToRemove": "Sélectionnez une colonne, un agent ou un lien pour le supprimer.",
+      "edgeThere": "{name} existe déjà : sélectionnez-le pour le modifier."
+    },
+    "shortcuts": {
+      "title": "Raccourcis clavier",
+      "description": "Aucune touche n’agit pendant que vous écrivez dans un champ.",
+      "other": "Autres touches"
+    },
+    "landing": {
+      "status": {
+        "landing": "Intégration en cours",
+        "landed": "Intégrée",
+        "failed": "Non intégrée",
+        "conflict": "Conflit : renvoyée à son agent",
+        "not_landed": "Conservée : son intégration est désactivée",
+        "discarding": "Abandon de son travail",
+        "discarded": "Son travail a été abandonné"
+      },
+      "pull": {
+        "open": "Ouverte",
+        "merged": "Fusionnée",
+        "closed": "Fermée",
+        "unknown": "Inconnu",
+        "none": "Aucune pull request",
+        "title": "Pull request #{number}",
+        "name": "Pull request"
+      },
+      "mergeable": {
+        "yes": "Peut être fusionnée",
+        "no": "A des conflits",
+        "unknown": "Pas encore connu"
+      },
+      "checks": {
+        "none": "Aucune vérification",
+        "failing": "en échec",
+        "pending": "en cours",
+        "passing": "réussie",
+        "skipped": "ignorée",
+        "failingCount": "{count} en échec",
+        "pendingCount": "{count} en cours",
+        "passingCount": "{count, plural, one {# réussie} other {# réussies}}",
+        "skippedCount": "{count, plural, one {# ignorée} other {# ignorées}}",
+        "title": "Vérifications"
+      },
+      "discard": {
+        "title": "Abandonner le travail de cette tâche ?",
+        "detail": "Sa branche est supprimée et sa pull request est fermée. Rien n’est intégré. Vous ne pouvez pas annuler.",
+        "confirm": "Abandonner"
+      },
+      "landing": "Intégration",
+      "opening": "Ouverture",
+      "nothingYet": "Elle n’est pas encore intégrée et n’a pas de pull request.",
+      "notOpened": "Elle ne s’est pas ouverte : {reason}",
+      "branch": "Branche",
+      "head": "Dernier commit",
+      "merge": "Fusion",
+      "readFrom": "Lu sur la forge",
+      "starting": "Démarrage",
+      "land": "Intégrer",
+      "reopen": "Rouvrir et réessayer",
+      "started": {
+        "land": "L’intégration a démarré",
+        "retry": "L’intégration a redémarré",
+        "reopen": "La pull request se rouvre, puis la tâche est intégrée",
+        "discard": "Son travail est en cours d’abandon",
+        "openAgain": "La pull request s’ouvre de nouveau"
+      },
+      "refused": {
+        "land": "La tâche n’a pas été intégrée",
+        "reopen": "La pull request n’a pas été rouverte",
+        "discard": "Son travail n’a pas été abandonné",
+        "openAgain": "La pull request ne s’est pas ouverte"
+      },
+      "into": "<code>{head}</code> vers <code>{base}</code>",
+      "asCommit": "sous <code>{commit}</code>"
+    },
+    "moves": {
+      "changedByYou": "Vous avez modifié #{id} avant votre déplacement",
+      "changedBy": "{name} a modifié #{id} avant votre déplacement",
+      "changed": "#{id} a changé avant votre déplacement",
+      "changedSinceRead": "#{id} a changé depuis que vous l’avez lue",
+      "notMade": "Votre déplacement n’a pas été fait.",
+      "changeKept": "Ce changement a été conservé : la tâche est dans {where}. Votre déplacement n’a pas été fait.",
+      "mayNotMove": "Vous ne pouvez pas déplacer #{id}",
+      "notMoved": "#{id} n’a pas été déplacée"
+    },
+    "needs": {
+      "answer": "Son agent attend votre réponse.",
+      "byHand": "Démarrez son agent dans {column}.",
+      "approve": "Approuvez-la dans {column}.",
+      "gate": "Vous attend dans {column}."
+    },
+    "runs": {
+      "mark": {
+        "needsYou": "attend une réponse",
+        "starting": "démarre",
+        "running": "en cours",
+        "failed": "en échec",
+        "stopped": "arrêté",
+        "exited": "terminé"
+      },
+      "status": {
+        "starting": "Démarrage",
+        "running": "En cours",
+        "needs_you": "En attente de vous",
+        "failed": "N’a pas démarré",
+        "stopped": "Arrêté",
+        "exited": "Terminé"
+      },
+      "last": "Dernière exécution : {status}",
+      "live": "{count, plural, one {# agent en cours} other {# agents en cours}}",
+      "notStopped": "L’exécution n’a pas été arrêtée",
+      "stillLive": "Elle est toujours active.",
+      "stoppedNow": "L’exécution a été arrêtée",
+      "notStarted": "L’agent n’a pas démarré",
+      "title": "Exécutions",
+      "start": "Démarrer {agent}",
+      "none": "Aucun agent n’a encore travaillé sur cette tâche.",
+      "runsIn": "Exécutions dans {column}",
+      "noSession": "Pas encore de session d’agent",
+      "hideEvents": "Masquer ses événements",
+      "showEvents": "Afficher ses événements",
+      "openSession": "Ouvrir la session",
+      "stop": "Arrêter",
+      "stopTitle": "Arrêter cette exécution ?",
+      "stopDetail": "{agent} s’arrête définitivement. Sa session et ce qu’il a fait restent sur la tâche."
+    },
+    "author": {
+      "agent": "Agent",
+      "you": "Vous",
+      "person": "Une personne",
+      "someone": "Quelqu’un",
+      "work": "Travail"
+    },
+    "size": {
+      "bytes": "{value} o",
+      "kilobytes": "{value} Ko",
+      "megabytes": "{value} Mo"
+    },
+    "files": {
+      "tooBig": "{name} fait {size} : un fichier peut faire au plus {max}.",
+      "taskFull": "La tâche contiendrait {size} de fichiers : une tâche en contient au plus {max}.",
+      "scheduleFull": "La planification contiendrait {size} de fichiers : elle en contient au plus {max}.",
+      "notAdded": "Le fichier n’a pas été ajouté",
+      "notRemoved": "Le fichier n’a pas été retiré",
+      "none": "Aucun fichier.",
+      "download": "Télécharger {name}",
+      "notDownloaded": "Le fichier n’a pas été téléchargé",
+      "remove": "Retirer {name}",
+      "adding": "Ajout de {name}…",
+      "add": "Ajouter des fichiers",
+      "upTo": "{max} par fichier au plus.",
+      "removeTitle": "Retirer ce fichier ?",
+      "removeDetail": "{name} est retiré de la tâche. Les agents ne le reçoivent plus."
+    },
+    "history": {
+      "edited": "modification {field, select, title {du titre} description {de la description} project {du projet} other {de {field}}}",
+      "editedTask": "modification de la tâche",
+      "moved": "déplacement de {from} vers {to}",
+      "archived": "archivage",
+      "unarchived": "remise sur le tableau",
+      "landing": "lancement de l’intégration",
+      "discarded": "abandon de son travail",
+      "holdLifted": "levée de la mise en attente",
+      "landingOn": "intégration activée",
+      "landingOff": "intégration désactivée",
+      "title": "Historique",
+      "none": "Les déplacements, modifications et archivages s’affichent ici, avec leur auteur.",
+      "earlier": "{count, plural, one {Afficher # plus ancien} other {Afficher # plus anciens}}",
+      "line": "<who>{author}</who> : {what}"
+    },
+    "changes": {
+      "renamedOld": "(ancien)",
+      "tooLarge": "Ce fichier est trop volumineux pour être affiché.",
+      "binary": "C’est un fichier binaire.",
+      "noDiff": "La forge ne donne pas de diff pour ce fichier (un fichier binaire, ou trop volumineux).",
+      "noLine": "Aucune ligne modifiée (seulement son mode ou son nom).",
+      "status": {
+        "added": "Ajouté",
+        "changed": "Modifié",
+        "removed": "Supprimé",
+        "renamed": "Renommé",
+        "copied": "Copié"
+      },
+      "comment": {
+        "tooManyLines": "Un commentaire couvre au plus {max} lignes : cette sélection en a {count}.",
+        "notInDiff": "Ces lignes ne sont plus dans le diff.",
+        "someNotInDiff": "Certaines de ces lignes ne sont pas dans le diff : sélectionnez des lignes d’un seul côté d’une seule partie.",
+        "tooLong": "Ces lignes contiennent plus de {max} caractères : sélectionnez-en moins."
+      },
+      "round": {
+        "empty": "Écrivez d’abord une note, ou un commentaire sur une ligne.",
+        "tooMany": "Un tour contient au plus {max} commentaires : celui-ci en a {count}.",
+        "noText": "Le commentaire sur {place} n’a pas de texte.",
+        "tooLong": "Le commentaire sur {place} dépasse {max} caractères.",
+        "since": "Depuis le tour {number}",
+        "all": "Toutes les modifications"
+      },
+      "alreadySent": "Ce tour a déjà été envoyé",
+      "notMovedAgain": "La tâche n’a pas bougé de nouveau.",
+      "sentBackTo": "Renvoyée vers {column}",
+      "notSentBack": "La tâche n’a pas été renvoyée",
+      "toShow": "Modifications à afficher",
+      "reload": "Relire les modifications",
+      "roundGone": "Le tour {round} ne peut pas s’afficher : {reason} Toutes les modifications sont affichées.",
+      "showNew": "Afficher les nouvelles modifications",
+      "mayNotRead": "Vous ne pouvez pas lire les modifications de ce dépôt. {error}",
+      "loading": "Lecture des modifications…",
+      "nothing": "Il n’y a rien à afficher.",
+      "truncated": "Certains fichiers ne sont pas affichés : le diff a plus de fichiers que l’onglet n’en lit.",
+      "noFile": "Aucun fichier modifié.",
+      "files": "Fichiers modifiés",
+      "binaryShort": "Binaire",
+      "tooLargeShort": "Trop volumineux",
+      "review": "Votre revue",
+      "drafts": "Commentaires en brouillon",
+      "removeDraft": "Supprimer le brouillon sur {place}",
+      "roundNote": "La note du tour (Markdown)",
+      "roundNotePlaceholder": "Ce que l’agent doit changer (Markdown)",
+      "sendBack": "Renvoyer avec les commentaires",
+      "discardDrafts": "Abandonner les brouillons",
+      "goesBackTo": "La tâche retourne à {column} avec cette note et ses commentaires.",
+      "cannotSendBack": "La tâche ne peut pas être renvoyée depuis {column} : ces brouillons restent dans ce navigateur.",
+      "discardThem": "Les abandonner",
+      "rounds": "Tours de revue",
+      "noRound": "Aucun tour pour l’instant : personne n’a renvoyé la tâche.",
+      "loadingRounds": "Lecture des tours…",
+      "roundNumber": "Tour {number}",
+      "sentBackFrom": "Renvoyée depuis {column} par {author}",
+      "lineComments": "Commentaires de ligne",
+      "onCommit": "sur {commit}",
+      "title": "Modifications",
+      "moved": "La branche est passée à <code>{commit}</code> depuis la lecture de ce diff.",
+      "at": "à <code>{commit}</code>",
+      "sinceRound": "depuis le tour {number}",
+      "against": "par rapport à <code>{base}</code>",
+      "commentHint": "Cliquez sur un numéro de ligne pour la commenter ; Maj+clic sur un autre numéro du même côté pour une plage.",
+      "newSideOnly": "Depuis un tour, les commentaires vont seulement du côté nouveau."
+    },
+    "errors": {
+      "notFound": "Introuvable",
+      "forbidden": "Vous ne pouvez pas faire cela",
+      "conflict": "Quelqu’un l’a modifié depuis que vous l’avez lu",
+      "tooLarge": "Le fichier est trop volumineux",
+      "capacity": "Trop de connexions ouvertes. Réessayez plus tard.",
+      "unavailable": "Travail n’est pas disponible pour l’instant. Réessayez.",
+      "unknown": "Le résultat n’est pas connu. Relisez avant de réessayer.",
+      "cancelled": "Annulé",
+      "offline": "Travail est injoignable. Vérifiez votre connexion."
+    },
+    "card": {
+      "held": "En attente",
+      "after": "Après {tasks}",
+      "landsAfter": "Intégrée après {tasks}",
+      "comesAfter": "Vient après {tasks}",
+      "showSubtasks": "{count, plural, one {Afficher la sous-tâche de #{id}} other {Afficher les # sous-tâches de #{id}}}",
+      "hideSubtasks": "Masquer les sous-tâches de #{id}",
+      "noTask": "Aucune tâche",
+      "draggable": "tâche déplaçable",
+      "tasks": "Tâches",
+      "columnTasks": "{column}, {count, plural, one {# tâche} other {# tâches}}",
+      "showMore": "En afficher {count} de plus sur {more}",
+      "task": "tâche",
+      "subtasks": "{count, plural, one {# sous-tâche} other {# sous-tâches}}"
+    },
+    "move": {
+      "mayNot": "Vous ne pouvez pas déplacer cette tâche.",
+      "approves": "Ce déplacement approuve une étape : vous ne pouvez pas l’approuver.",
+      "title": "Déplacer #{id} vers…",
+      "here": "Ici"
+    },
+    "newTask": {
+      "title": "Nouvelle tâche",
+      "create": "⌘/Ctrl+Entrée pour créer",
+      "mayNot": "Vous ne pouvez créer de tâche dans aucun projet de cet espace de travail.",
+      "project": "Projet",
+      "titlePlaceholder": "Ce qu’il faut faire",
+      "markdown": "Markdown.",
+      "descriptionPlaceholder": "De quoi il s’agit, ce que « terminé » veut dire"
+    },
+    "drag": {
+      "task": "la tâche #{id}",
+      "column": "la colonne {id}",
+      "pickedUp": "Vous avez pris {what}.",
+      "over": "Au-dessus de {what}.",
+      "overNothing": "Au-dessus d’aucune colonne.",
+      "dropped": "Déposée sur {what}.",
+      "droppedNothing": "Déposée. Rien n’a bougé.",
+      "cancelled": "Remise en place. Rien n’a bougé."
+    },
+    "after": {
+      "notAdded": "Le lien n’a pas été ajouté",
+      "notRemoved": "Le lien n’a pas été supprimé",
+      "title": "Vient après",
+      "none": "Elle ne vient après aucune tâche.",
+      "hidden": "Une tâche que vous ne pouvez pas voir",
+      "remove": "Supprimer le lien vers #{id}",
+      "add": "Ajouter une tâche qui la précède",
+      "atMost": "Une tâche vient après {max} tâches au plus.",
+      "searchLabel": "Rechercher dans les tâches de l’espace de travail",
+      "search": "Rechercher par titre ou #numéro",
+      "loading": "Chargement des tâches…",
+      "noMatch": "Aucune tâche ne correspond.",
+      "choices": "Tâches qui peuvent la précéder"
+    },
+    "description": {
+      "editKey": "Modifier (E)",
+      "field": "Description (Markdown)",
+      "hint": "Markdown. Ctrl+Entrée enregistre.",
+      "none": "Aucune description.",
+      "summary": "Résumé"
+    },
+    "notes": {
+      "notAdded": "La note n’a pas été ajoutée",
+      "title": "Notes",
+      "none": "Aucune note pour l’instant.",
+      "new": "Nouvelle note (Markdown)",
+      "placeholder": "Ajouter une note (Markdown, Ctrl+Entrée l’ajoute)",
+      "add": "Ajouter la note"
+    },
+    "subtasks": {
+      "title": "Sous-tâches",
+      "notOnBoard": "Pas sur le tableau"
+    },
+    "stale": {
+      "keepMine": "Garder la mienne",
+      "takeTheirs": "Prendre la leur",
+      "changed": "<b>{who}</b> : {field, select, title {titre modifié} other {description modifiée}}{when}, après le début de votre modification. Rien n’a été enregistré : votre texte est toujours là.",
+      "saved": "{field, select, title {Le titre enregistré} other {La description enregistrée}} :",
+      "someone": "Quelqu’un",
+      "noDescription": "Aucune description."
+    },
+    "diff": {
+      "fold": "Replier {path}",
+      "show": "Afficher {path}",
+      "lines": "{count, plural, one {Ce diff a # ligne.} other {Ce diff a # lignes.}}",
+      "showIt": "L’afficher",
+      "of": "Diff de {path}",
+      "earlier": "Tour {round} · {place}",
+      "draft": "Brouillon · {place}",
+      "commentLine": "{side, select, new {Commenter la ligne {line} (nouvelle version). Maj+clic sur une autre ligne pour une plage.} other {Commenter la ligne {line} (ancienne version). Maj+clic sur une autre ligne pour une plage.}}",
+      "lineSide": "{side, select, new {Ligne {line}, côté nouveau : commenter} other {Ligne {line}, côté ancien : commenter}}",
+      "commentOn": "Commentaire sur {place}",
+      "commentOnMarkdown": "Commentaire sur {place} (Markdown)",
+      "write": "Écrire un commentaire (Markdown, Ctrl+Entrée l’ajoute)",
+      "atMost": "Un commentaire a au plus {max} caractères.",
+      "add": "Ajouter le commentaire",
+      "removeDraft": "Supprimer le brouillon sur {place}"
     }
   }
 }

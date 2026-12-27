@@ -69,7 +69,7 @@ function message(error: unknown, fallback: string): string {
 
 /** The features that are a page of the dock: their names are the dock's (`useNavText`). */
 const NAV_FEATURES: readonly string[] = [
-  'chat', 'apps', 'files', 'search', 'documents', 'slides', 'sheets', 'maps', 'tasks', 'orchestrations',
+  'chat', 'apps', 'files', 'search', 'documents', 'slides', 'sheets', 'maps', 'work', 'orchestrations',
   'marketplace', 'ontology', 'graph', 'datasets', 'vectors', 'code', 'settings',
 ] satisfies NavLabelId[];
 const isNavFeature = (key: string): key is NavLabelId => NAV_FEATURES.includes(key);
@@ -81,6 +81,7 @@ export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => st
   return useCallback(
     (row: Pick<FeatureRow, 'key' | 'label'>) => {
       if (isNavFeature(row.key)) return nav.label(row.key);
+      if (row.key === 'agent_session') return nav.label('agent-sessions');
       if (row.key === 'agents' || row.key === 'skills') return t(row.key);
       return row.label;
     },

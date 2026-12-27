@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -41,6 +42,7 @@ export function RequestList({
   projectNames: ReadonlyMap<number, string>;
   onSettled: () => void;
 }) {
+  const t = useTranslations('work.coordinators.requests');
   const [busy, setBusy] = useState<number | null>(null);
   const [declining, setDeclining] = useState<CoordinatorRequest | null>(null);
   const focused = useRef<HTMLLIElement>(null);
@@ -53,7 +55,7 @@ export function RequestList({
     setBusy(request.id);
     try {
       await api.approve(workspaceId, request.id);
-      toast.success(`Request ${request.id} approved`, request.says);
+      toast.success(t('approved', { id: request.id }), request.says);
       onSettled();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -65,7 +67,7 @@ export function RequestList({
     setBusy(request.id);
     try {
       await api.decline(workspaceId, request.id, reason.trim() || undefined);
-      toast.success(`Request ${request.id} declined`, request.says);
+      toast.success(t('declined', { id: request.id }), request.says);
       onSettled();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -91,28 +93,28 @@ export function RequestList({
             <div className="work-coordinators-row-main">
               <div className="min-w-0 flex-1">
                 <span className="work-coordinators-title">
-                  Request {request.id}: {request.kind === 'master' ? 'a Master of its own' : request.says}
+                  {t('request', { id: request.id, what: request.kind === 'master' ? t('ownMaster') : request.says })}
                 </span>
                 <span className="work-coordinators-meta">
-                  Coordinator of {requestPlace(request, workspaceId, projectNames)}
-                  {request.workspace_id && request.workspace_id !== workspaceId ? ` · another Business workspace (${request.workspace_id})` : ''}
+                  {t('coordinatorOf', { place: requestPlace(request, workspaceId, projectNames) })}
+                  {request.workspace_id && request.workspace_id !== workspaceId ? ` · ${t('otherWorkspace', { id: request.workspace_id })}` : ''}
                   {request.task_id !== null && request.workspace_id ? (
                     <>
                       {' · '}
-                      <Link href={workTaskPath(request.workspace_id, request.task_id)}>Task #{request.task_id}</Link>
+                      <Link href={workTaskPath(request.workspace_id, request.task_id)}>{t('task', { id: request.task_id })}</Link>
                     </>
                   ) : request.task_id !== null ? (
-                    ` · Task #${request.task_id}`
+                    ` · ${t('task', { id: request.task_id })}`
                   ) : null}
                 </span>
                 {request.steps.length > 0 && (
-                  <ol className="work-coordinators-steps" aria-label="Steps">
+                  <ol className="work-coordinators-steps" aria-label={t('steps')}>
                     {request.steps.map((step, index) => (
                       <li key={`${index}-${step}`}>
                         {step}
                         {request.needs.includes(step) && (
-                          <Badge variant="warning" className="ml-2">
-                            Needs an approver
+                          <Badge variant="warning" className="ms-2">
+                            {t('needsApprover')}
                           </Badge>
                         )}
                       </li>
@@ -121,7 +123,7 @@ export function RequestList({
                 )}
                 {request.reason && <p className="work-coordinators-reason-text">“{request.reason}”</p>}
               </div>
-              {!request.yours && <Badge variant="info">For your approval</Badge>}
+              {!request.yours && <Badge variant="info">{t('forYou')}</Badge>}
             </div>
             <div className="work-coordinators-row-actions">
               {request.may_approve && (
@@ -132,7 +134,7 @@ export function RequestList({
                   data-testid="request-approve"
                 >
                   <Check size={14} aria-hidden="true" />
-                  Approve
+                  {t('approve')}
                 </Button>
               )}
               {request.may_decline && (
@@ -144,11 +146,11 @@ export function RequestList({
                   data-testid="request-decline"
                 >
                   <X size={14} aria-hidden="true" />
-                  Decline
+                  {t('decline')}
                 </Button>
               )}
               {!request.may_approve && request.yours && request.needs.length > 0 && (
-                <span className="work-coordinators-meta">An approver of the project settles it.</span>
+                <span className="work-coordinators-meta">{t('approverSettles')}</span>
               )}
             </div>
           </li>
@@ -156,9 +158,9 @@ export function RequestList({
       </ul>
       {declining && (
         <ReasonDialog
-          title={`Decline request ${declining.id}?`}
-          label="Why (optional): its coordinator reads it"
-          confirmLabel="Decline"
+          title={t('declineTitle', { id: declining.id })}
+          label={t('why')}
+          confirmLabel={t('decline')}
           busy={busy === declining.id}
           onConfirm={(reason) => void decline(declining, reason)}
           onCancel={() => setDeclining(null)}

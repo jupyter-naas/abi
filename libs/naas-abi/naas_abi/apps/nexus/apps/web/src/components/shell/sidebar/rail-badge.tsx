@@ -36,7 +36,13 @@ export function orchestrationsBadge(text: string | null): RailBadge | null {
 /** The person's agent sessions that wait for them (a permission, a question), as a badge. */
 export function agentSessionsBadge(text: string | null): RailBadge | null {
   if (!text) return null;
-  return { text, title: `${text} ${text === '1' ? 'session waits' : 'sessions wait'} for you` };
+  const count = Number.parseInt(text, 10) || 0;
+  return {
+    text,
+    title: text.endsWith('+')
+      ? msg('shell.sidebar.rail.sessionsWaitAtLeast', { count })
+      : msg('shell.sidebar.rail.sessionsWait', { count }),
+  };
 }
 
 /** Every section's badge in the current workspace. */

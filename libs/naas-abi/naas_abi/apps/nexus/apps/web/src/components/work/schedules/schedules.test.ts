@@ -44,7 +44,7 @@ import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import WorkSchedulesRoute from '@/app/workspace/[workspaceId]/work/schedules/schedules';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import { PREVIEW_DELAY_MS } from '@/lib/work/schedules';
-import { ADMIN_SCHEDULE, fakeSchedule, fakeTask, fakeWorkflow } from '@/lib/work/testing';
+import { ADMIN_SCHEDULE, fakeSchedule, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import type { Project, Schedule } from '@/lib/work/types';
 import { HandOverDialog, ScheduleFilesDialog, candidatesOf } from './schedule-dialogs';
 

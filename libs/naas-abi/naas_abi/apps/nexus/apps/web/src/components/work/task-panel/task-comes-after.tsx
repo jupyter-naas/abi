@@ -6,6 +6,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link2, Plus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { columnOf } from '@/lib/work/board-model';
@@ -20,6 +21,8 @@ export function TaskComesAfter({
   panel: PanelState;
   definitionOf: (task: Task) => WorkflowDefinition | null;
 }) {
+  const t = useTranslations('work.after');
+  const tCommon = useTranslations('common');
   const { api, task, detail, allowed, tasks, needTasks } = panel;
   const links = detail.links;
   const canLink = may(allowed, 'LinkTasks') && task.parent_id === null;
@@ -47,7 +50,7 @@ export function TaskComesAfter({
       setPicking(false);
       panel.done();
     } catch (error) {
-      panel.report(error, 'The link was not added');
+      panel.report(error, t('notAdded'));
     } finally {
       writing.current = false;
       setBusy(null);
@@ -62,7 +65,7 @@ export function TaskComesAfter({
       await api.unlinkTasks(task.id, otherId);
       panel.done();
     } catch (error) {
-      panel.report(error, 'The link was not removed');
+      panel.report(error, t('notRemoved'));
     } finally {
       writing.current = false;
       setBusy(null);
@@ -73,12 +76,12 @@ export function TaskComesAfter({
   return (
     <section className="work-panel-section" aria-labelledby="work-panel-after">
       <h2 id="work-panel-after" className="work-panel-section-title">
-        Comes after {links.length > 0 && <span className="work-panel-count">{links.length}</span>}
+        {t('title')}{' '} {links.length > 0 && <span className="work-panel-count">{links.length}</span>}
       </h2>
       {links.length === 0 ? (
-        <p className="work-panel-none">It comes after no task.</p>
+        <p className="work-panel-none">{t('none')}</p>
       ) : (
-        <ul className="work-panel-rows" aria-label="Comes after">
+        <ul className="work-panel-rows" aria-label={t('title')}>
           {links.map((item) => {
             const other = tasks?.get(item.other_id) ?? null;
             const column = other ? columnOf(definitionOf(other), other.stage)?.label ?? other.stage : null;
@@ -92,7 +95,7 @@ export function TaskComesAfter({
                 >
                   <Link2 size={12} aria-hidden="true" />
                   <span className="work-panel-row-id">#{item.other_id}</span>
-                  <span className="work-panel-row-title">{item.title ?? 'A task you may not see'}</span>
+                  <span className="work-panel-row-title">{item.title ?? t('hidden')}</span>
                   {item.project && <span className="work-panel-row-meta">{item.project}</span>}
                   {column && <span className="work-panel-row-meta">{column}</span>}
                 </button>
@@ -100,7 +103,7 @@ export function TaskComesAfter({
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label={`Remove the link to #${item.other_id}`}
+                    aria-label={t('remove', { id: item.other_id })}
                     disabled={busy === item.other_id}
                     onClick={() => void unlink(item.other_id)}
                   >
@@ -116,21 +119,21 @@ export function TaskComesAfter({
         <div className="work-panel-actions">
           <Button size="sm" variant="secondary" disabled={full} onClick={() => setPicking(true)} data-testid="work-after-add">
             <Plus size={12} aria-hidden="true" />
-            Add a task it comes after
+            {t('add')}
           </Button>
-          {full && <span className="work-panel-hint">A task comes after {MAX_COMES_AFTER} tasks at most.</span>}
+          {full && <span className="work-panel-hint">{t('atMost', { max: MAX_COMES_AFTER })}</span>}
         </div>
       )}
       {canLink && picking && (
         <div className="work-panel-picker">
           <label htmlFor={searchId} className="sr-only">
-            Search the tasks of the workspace
+            {t('searchLabel')}
           </label>
           <div className="work-panel-picker-bar">
             <Input
               id={searchId}
               autoFocus
-              placeholder="Search by title or #number"
+              placeholder={t('search')}
               value={q}
               onChange={(event) => setQ(event.target.value)}
               onKeyDown={(event) => {
@@ -145,15 +148,15 @@ export function TaskComesAfter({
               data-testid="work-after-search"
             />
             <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
-              Cancel
+              {tCommon('cancel')}
             </Button>
           </div>
           {!tasks ? (
-            <p className="work-panel-none">Loading the tasks…</p>
+            <p className="work-panel-none">{t('loading')}</p>
           ) : candidates.length === 0 ? (
-            <p className="work-panel-none">No task matches.</p>
+            <p className="work-panel-none">{t('noMatch')}</p>
           ) : (
-            <ul className="work-panel-rows" aria-label="Tasks it may come after">
+            <ul className="work-panel-rows" aria-label={t('choices')}>
               {candidates.map((other) => (
                 <li key={other.id}>
                   <button

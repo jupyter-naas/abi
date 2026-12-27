@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -38,6 +39,9 @@ import {
   type TaskMap,
 } from './board-model';
 import { may, type Run, type Task, type TaskState, type Workflow, type WorkflowAgent, type WorkflowColumn, type WorkflowDefinition } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function task(id: number, extra: Partial<Task> = {}): Task {
   return {

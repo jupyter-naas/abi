@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import type { NotificationItem } from './api';
@@ -13,6 +14,9 @@ import {
   itemPath,
   timeAgo,
 } from './inbox-model';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function item(id: string, minute: number, extra: Partial<NotificationItem> = {}): NotificationItem {
   const at = new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();

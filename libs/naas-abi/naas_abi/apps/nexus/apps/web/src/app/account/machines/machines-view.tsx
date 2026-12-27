@@ -1,4 +1,5 @@
 import { Check, Copy, Laptop, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import {
   EnrolCode,
   Machine,
@@ -10,22 +11,24 @@ import {
 type CodePanelProps = {
   code: EnrolCode;
   /** "m:ss" left, or null once the code expired. */
-  left: string | null;
+  timeLeft: string | null;
   copied: boolean;
   onCopy: () => void;
   onDismiss: () => void;
 };
 
 /** The code just made, shown once, with the commands to run on the machine. */
-export function CodePanel({ code, left, copied, onCopy, onDismiss }: CodePanelProps) {
+export function CodePanel({ code, timeLeft, copied, onCopy, onDismiss }: CodePanelProps) {
+  const t = useTranslations('account.machines');
+  const tCommon = useTranslations('common');
   const commands = enrolCommands(code.code, code.api_url);
   return (
-    <section className="account-api-keys-secret" aria-label="Enrol code">
-      <h3 className="account-api-keys-secret-title">Enrol your machine</h3>
+    <section className="account-api-keys-secret" aria-label={t('enrol.region')}>
+      <h3 className="account-api-keys-secret-title">{t('enrol.title')}</h3>
       <p role="alert" className="account-api-keys-secret-warning">
-        {left
-          ? `This code works once, for ${left} more. It is not stored: if you lose it, make another.`
-          : 'This code expired: make another.'}
+        {timeLeft
+          ? t('enrol.validFor', { time: timeLeft })
+          : t('enrol.expired')}
       </p>
       <div className="account-api-keys-key-row">
         <code className="account-api-keys-secret-code account-machines-code">{code.code}</code>
@@ -33,7 +36,7 @@ export function CodePanel({ code, left, copied, onCopy, onDismiss }: CodePanelPr
           type="button"
           onClick={onCopy}
           className="account-api-keys-icon-button"
-          aria-label="Copy the commands"
+          aria-label={t('enrol.copy')}
         >
           {copied ? (
             <Check size={14} className="account-api-keys-icon-button-copied" />
@@ -42,13 +45,13 @@ export function CodePanel({ code, left, copied, onCopy, onDismiss }: CodePanelPr
           )}
         </button>
       </div>
-      <p className="account-api-keys-usage-description">On the machine, run:</p>
+      <p className="account-api-keys-usage-description">{t('enrol.run')}</p>
       <pre className="account-api-keys-usage-code">{commands.join('\n')}</pre>
       <p className="account-api-keys-usage-description">
-        The machine shows in the list below when it is enrolled.
+        {t('enrol.shows')}
       </p>
       <button type="button" onClick={onDismiss} className="account-api-keys-create-form-cancel">
-        Done
+        {tCommon('done')}
       </button>
     </section>
   );
@@ -73,11 +76,13 @@ export function MachinesTable({
   onRemove,
   now,
 }: MachinesTableProps) {
+  const t = useTranslations('account.machines');
+  const tCommon = useTranslations('common');
   if (machines.length === 0) {
     return (
       <div className="account-api-keys-empty">
         <Laptop size={32} className="account-api-keys-empty-icon" />
-        <p className="account-api-keys-empty-text">No machines enrolled yet</p>
+        <p className="account-api-keys-empty-text">{t('empty')}</p>
       </div>
     );
   }
@@ -85,14 +90,14 @@ export function MachinesTable({
     <table className="account-api-keys-table">
       <thead>
         <tr className="account-api-keys-table-head-row">
-          <th className="account-api-keys-table-head-cell">Name</th>
-          <th className="account-api-keys-table-head-cell">OS</th>
-          <th className="account-api-keys-table-head-cell">Status</th>
-          <th className="account-api-keys-table-head-cell">Last seen</th>
-          <th className="account-api-keys-table-head-cell">Node version</th>
-          <th className="account-api-keys-table-head-cell">Direct</th>
+          <th className="account-api-keys-table-head-cell">{tCommon('name')}</th>
+          <th className="account-api-keys-table-head-cell">{t('columns.os')}</th>
+          <th className="account-api-keys-table-head-cell">{tCommon('status')}</th>
+          <th className="account-api-keys-table-head-cell">{tCommon('lastSeen')}</th>
+          <th className="account-api-keys-table-head-cell">{t('columns.nodeVersion')}</th>
+          <th className="account-api-keys-table-head-cell">{t('columns.direct')}</th>
           <th className="account-api-keys-table-head-cell account-api-keys-table-head-cell-actions">
-            Actions
+            {tCommon('actions')}
           </th>
         </tr>
       </thead>
@@ -112,7 +117,7 @@ export function MachinesTable({
               <span
                 className={`account-machines-online account-machines-online-${machine.online ? 'yes' : 'no'}`}
               >
-                {machine.online ? 'Online' : 'Offline'}
+                {machine.online ? t('online') : t('offline')}
               </span>
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">
@@ -122,19 +127,19 @@ export function MachinesTable({
               {machine.node_version || '—'}
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">
-              {machine.direct_allowed ? 'Allowed' : 'No'}
+              {machine.direct_allowed ? t('allowed') : tCommon('no')}
             </td>
             <td className="account-api-keys-table-cell account-api-keys-table-cell-actions">
               {confirmingId === machine.id ? (
                 <span className="account-api-keys-confirm">
-                  Remove this machine? Its key stops working at once.
+                  {t('removeConfirm')}
                   <button
                     type="button"
                     onClick={() => onRemove(machine.id)}
                     disabled={removingId === machine.id}
                     className="account-api-keys-confirm-yes"
                   >
-                    {removingId === machine.id ? 'Removing…' : 'Remove'}
+                    {removingId === machine.id ? t('removing') : tCommon('remove')}
                   </button>
                   <button
                     type="button"
@@ -142,7 +147,7 @@ export function MachinesTable({
                     disabled={removingId === machine.id}
                     className="account-api-keys-create-form-cancel"
                   >
-                    Keep
+                    {t('keep')}
                   </button>
                 </span>
               ) : (
@@ -150,7 +155,7 @@ export function MachinesTable({
                   type="button"
                   onClick={() => onAskRemove(machine.id)}
                   className="account-api-keys-icon-button account-api-keys-icon-button-delete"
-                  aria-label={`Remove machine ${machine.name}`}
+                  aria-label={t('remove', { name: machine.name })}
                 >
                   <Trash2 size={16} />
                 </button>

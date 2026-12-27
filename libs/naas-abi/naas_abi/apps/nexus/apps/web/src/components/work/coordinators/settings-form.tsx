@@ -9,6 +9,8 @@
  * Saved over the version read: when someone saved since, the page says so and reads them again.
  */
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
@@ -26,22 +28,22 @@ import {
 } from '@/lib/work/coordinators';
 import type { Project, RecipeOption } from '@/lib/work/types';
 
-const RECIPES: { name: keyof Pick<CoordinatorSettings, 'project_recipe' | 'workspace_recipe' | 'organisation_recipe' | 'master_recipe'>; label: string }[] = [
-  { name: 'project_recipe', label: 'Project coordinators' },
-  { name: 'workspace_recipe', label: 'Business workspace coordinators' },
-  { name: 'organisation_recipe', label: 'Organisation coordinators' },
-  { name: 'master_recipe', label: 'Masters' },
+const RECIPES: { name: keyof Pick<CoordinatorSettings, 'project_recipe' | 'workspace_recipe' | 'organisation_recipe' | 'master_recipe'>; label: Message }[] = [
+  { name: 'project_recipe', label: msg('work.coordinators.settings.recipes.project') },
+  { name: 'workspace_recipe', label: msg('work.coordinators.settings.recipes.workspace') },
+  { name: 'organisation_recipe', label: msg('work.coordinators.settings.recipes.organisation') },
+  { name: 'master_recipe', label: msg('work.coordinators.settings.recipes.master') },
 ];
 
-const NUMBERS: { name: SettingsNumber; label: string; hint: string }[] = [
+const NUMBERS: { name: SettingsNumber; label: Message; hint: Message }[] = [
   {
     name: 'wait_timeout_minutes',
-    label: 'Wait timeout (minutes)',
-    hint: 'A wait that a coordinator holds this long goes to its person.',
+    label: msg('work.coordinators.settings.numbers.wait.label'),
+    hint: msg('work.coordinators.settings.numbers.wait.hint'),
   },
-  { name: 'idle_stop_minutes', label: 'Idle stop (minutes)', hint: 'A coordinator with nothing to do stops after this time.' },
-  { name: 'quiet_minutes', label: 'Quiet time (minutes)', hint: 'A project with no agent at work this long wakes its coordinator. 0: never.' },
-  { name: 'max_open_threads', label: 'Open threads', hint: 'The open threads of one coordinator, at most.' },
+  { name: 'idle_stop_minutes', label: msg('work.coordinators.settings.numbers.idle.label'), hint: msg('work.coordinators.settings.numbers.idle.hint') },
+  { name: 'quiet_minutes', label: msg('work.coordinators.settings.numbers.quiet.label'), hint: msg('work.coordinators.settings.numbers.quiet.hint') },
+  { name: 'max_open_threads', label: msg('work.coordinators.settings.numbers.threads.label'), hint: msg('work.coordinators.settings.numbers.threads.hint') },
 ];
 
 export function CoordinatorSettingsForm({
@@ -55,6 +57,8 @@ export function CoordinatorSettingsForm({
   profiles: readonly RecipeOption[];
   projects: readonly Project[];
 }) {
+  const t = useTranslations('work.coordinators.settings');
+  const tCommon = useTranslations('common');
   const [draft, setDraft] = useState<CoordinatorSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -77,7 +81,7 @@ export function CoordinatorSettingsForm({
   }, [api, workspaceId, reads]);
 
   if (error && !draft) return <Notice tone="error">{error}</Notice>;
-  if (!draft) return <Loading label="Loading the settings…" />;
+  if (!draft) return <Loading label={t('loading')} />;
   const errors = settingsErrors(draft);
   const valid = Object.keys(errors).length === 0;
 
@@ -89,7 +93,7 @@ export function CoordinatorSettingsForm({
     setStale(false);
     try {
       setDraft(await api.saveSettings(workspaceId, draft));
-      toast.success('Settings › Coordinators saved');
+      toast.success(t('saved'));
     } catch (err) {
       if (isWorkError(err, 'conflict')) setStale(true);
       else toast.error(errorMessage(err));
@@ -102,7 +106,7 @@ export function CoordinatorSettingsForm({
   return (
     <form
       className="work-coordinators-settings"
-      aria-label="Settings › Coordinators"
+      aria-label={t('title')}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -110,11 +114,11 @@ export function CoordinatorSettingsForm({
       data-testid="coordinator-settings"
     >
       <p className="work-coordinators-meta">
-        These settings hold for the whole organisation. Each person switches their own coordinators on and chooses their profile.
+        {t('description')}
       </p>
       {stale && (
         <Notice tone="warning">
-          Someone saved these settings since you read them.{' '}
+          {t('stale')}{' '}
           <Button
             size="sm"
             variant="link"
@@ -123,20 +127,20 @@ export function CoordinatorSettingsForm({
               setReads((n) => n + 1);
             }}
           >
-            Read them again
+            {t('readAgain')}
           </Button>
         </Notice>
       )}
       <fieldset className="work-coordinators-fieldset">
-        <legend>Default profiles</legend>
+        <legend>{t('defaultProfiles')}</legend>
         {RECIPES.map(({ name, label }) => (
-          <RecipeField key={name} id={`settings-${name}`} label={label} recipe={draft[name]} profiles={profiles} onChange={(r) => setRecipe(name, r)} />
+          <RecipeField key={name} id={`settings-${name}`} label={translate(label)} recipe={draft[name]} profiles={profiles} onChange={(r) => setRecipe(name, r)} />
         ))}
       </fieldset>
       <fieldset className="work-coordinators-fieldset">
-        <legend>Limits</legend>
+        <legend>{t('limits')}</legend>
         {NUMBERS.map(({ name, label, hint }) => (
-          <Field key={name} label={label} hint={hint} error={errors[name]} htmlFor={`settings-${name}`}>
+          <Field key={name} label={translate(label)} hint={translate(hint)} error={errors[name]} htmlFor={`settings-${name}`}>
             <Input
               id={`settings-${name}`}
               type="number"
@@ -149,8 +153,8 @@ export function CoordinatorSettingsForm({
         ))}
       </fieldset>
       <Field
-        label="Home project"
-        hint="Where the organisation's coordinators and the Masters run."
+        label={t('homeProject')}
+        hint={t('homeProjectHint')}
         error={errors.home_project}
         htmlFor="settings-home-project"
       >
@@ -159,8 +163,8 @@ export function CoordinatorSettingsForm({
           value={draft.home_project === null ? '' : String(draft.home_project)}
           onChange={(e) => setDraft((d) => (d ? { ...d, home_project: e.target.value ? Number(e.target.value) : null } : d))}
         >
-          <option value="">None</option>
-          {!homeKnown && <option value={String(draft.home_project)}>Project {draft.home_project}</option>}
+          <option value="">{tCommon('none')}</option>
+          {!homeKnown && <option value={String(draft.home_project)}>{t('project', { id: String(draft.home_project) })}</option>}
           {projects.map((p) => (
             <option key={p.id} value={String(p.id)}>
               {p.name}
@@ -170,7 +174,7 @@ export function CoordinatorSettingsForm({
       </Field>
       <div>
         <Button type="submit" disabled={!valid || saving} data-testid="settings-save">
-          Save
+          {tCommon('save')}
         </Button>
       </div>
     </form>
@@ -190,6 +194,7 @@ function RecipeField({
   profiles: readonly RecipeOption[];
   onChange: (recipe: CoordinatorRecipe) => void;
 }) {
+  const t = useTranslations('work.coordinators.settings');
   const chosen = profiles.find((p) => p.id === recipe.provider) ?? null;
   return (
     <div className="work-coordinators-recipe">
@@ -204,9 +209,9 @@ function RecipeField({
         </Select>
       </Field>
       {chosen && chosen.models.length > 0 && (
-        <Field label="Model" htmlFor={`${id}-model`}>
+        <Field label={t('model')} htmlFor={`${id}-model`}>
           <Select id={`${id}-model`} value={recipe.model ?? ''} onChange={(e) => onChange({ ...recipe, model: e.target.value || null })}>
-            <option value="">The agent’s default</option>
+            <option value="">{t('agentDefault')}</option>
             {chosen.models.map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -216,9 +221,9 @@ function RecipeField({
         </Field>
       )}
       {chosen && chosen.efforts.length > 0 && (
-        <Field label="Effort" htmlFor={`${id}-effort`}>
+        <Field label={t('effort')} htmlFor={`${id}-effort`}>
           <Select id={`${id}-effort`} value={recipe.effort ?? ''} onChange={(e) => onChange({ ...recipe, effort: e.target.value || null })}>
-            <option value="">The agent’s default</option>
+            <option value="">{t('agentDefault')}</option>
             {chosen.efforts.map((m) => (
               <option key={m} value={m}>
                 {m}

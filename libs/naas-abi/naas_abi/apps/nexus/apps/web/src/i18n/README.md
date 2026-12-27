@@ -207,7 +207,8 @@ namespaces.
 | `search` | `app/workspace/[workspaceId]/search`, `components/search` | S2 |
 | `files` | `app/workspace/[workspaceId]/files`, `components/files` | S2 |
 | `documents`, `sheets`, `slides` | `app/workspace/[workspaceId]/{documents,sheets,slides}`, `components/{documents,sheets,slides,database-view}` | S2 |
-| `tasks` | `app/workspace/[workspaceId]/tasks` | S2 |
+| `work` | `app/workspace/[workspaceId]/work`, `components/work`, `lib/work` | Work platform |
+| `agentSessions` | `app/workspace/[workspaceId]/agent-sessions`, `components/agent-session`, `lib/agent-sessions` | Work platform |
 | `apps`, `marketplace` | `app/workspace/[workspaceId]/{apps,marketplace}`, `components/apps*` | S2 |
 | `orchestrations` | `app/workspace/[workspaceId]/orchestrations` | S2 |
 | `verticals`, `help` | `app/workspace/[workspaceId]/{verticals,help}` | S2 |

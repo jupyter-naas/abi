@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Archive, ArchiveRestore, ArrowLeft, Check, Maximize2, MoreHorizontal, MoveRight, Pencil, Trash2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -40,6 +41,8 @@ export function TaskHeader({
   onClose: () => void;
   onDeleted: () => void;
 }) {
+  const t = useTranslations('work.task');
+  const tCommon = useTranslations('common');
   const { api, task, detail, definition, allowed, workspaceId } = panel;
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -71,18 +74,18 @@ export function TaskHeader({
     label: target.label,
     checked: target.id === task.stage,
     disabled: target.id === task.stage || busy,
-    onSelect: () => void act(() => api.moveTask(task.id, target.id), 'The task was not moved'),
+    onSelect: () => void act(() => api.moveTask(task.id, target.id), t('notMoved')),
   }));
 
   const approveItems: MenuEntry[] = gates.map((edge) => ({
     id: edge.to,
-    label: `Approve, to ${columnLabel(definition, edge.to)}`,
-    onSelect: () => void act(() => api.approveStage(task.id, edge.to), 'The stage was not approved'),
+    label: t('approveTo', { column: columnLabel(definition, edge.to) }),
+    onSelect: () => void act(() => api.approveStage(task.id, edge.to), t('notApproved')),
   }));
 
   const remove = async () => {
     // No read after: the task is gone, and the panel closes.
-    if (await act(() => api.deleteTask(task.id), 'The task was not deleted', false)) {
+    if (await act(() => api.deleteTask(task.id), t('notDeleted'), false)) {
       setConfirmDelete(false);
       onDeleted();
     } else {
@@ -96,17 +99,17 @@ export function TaskHeader({
         {size === 'full' ? (
           <Link href={workTaskBackPath(workspaceId)} className="work-panel-back work-panel-link-button">
             <ArrowLeft size={12} aria-hidden="true" />
-            Board
+            {tCommon('board')}
           </Link>
         ) : (
-          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-link-button" title="Open at full size">
+          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-link-button" title={t('openFull')}>
             <Maximize2 size={12} aria-hidden="true" />
-            Full size
+            {t('fullSize')}
           </Link>
         )}
         <span className="work-panel-header-spacer" />
         {size === 'side' && (
-          <Button size="icon" variant="ghost" aria-label="Close the panel (Esc)" onClick={onClose} data-testid="work-panel-close">
+          <Button size="icon" variant="ghost" aria-label={t('closeKey')} onClick={onClose} data-testid="work-panel-close">
             <X size={16} aria-hidden="true" />
           </Button>
         )}
@@ -125,7 +128,7 @@ export function TaskHeader({
             }}
           >
             <Input
-              aria-label="Title"
+              aria-label={tCommon('title')}
               autoFocus
               value={title.draft}
               maxLength={500}
@@ -141,10 +144,10 @@ export function TaskHeader({
             />
             <Button type="submit" size="sm" disabled={title.saving || !title.draft.trim()}>
               <Check size={12} aria-hidden="true" />
-              Save
+              {tCommon('save')}
             </Button>
             <Button size="sm" variant="ghost" onClick={title.cancel}>
-              Cancel
+              {tCommon('cancel')}
             </Button>
           </form>
         ) : (
@@ -153,7 +156,7 @@ export function TaskHeader({
               {task.title}
             </h1>
             {canEdit && (
-              <Button size="icon" variant="ghost" aria-label="Edit the title" onClick={title.start} data-testid="work-title-edit">
+              <Button size="icon" variant="ghost" aria-label={t('editTitle')} onClick={title.start} data-testid="work-title-edit">
                 <Pencil size={14} aria-hidden="true" />
               </Button>
             )}
@@ -177,10 +180,10 @@ export function TaskHeader({
           {column?.label ?? task.stage}
         </Badge>
         {runs && <Badge variant={runs.tone}>{runs.label}</Badge>}
-        {task.archived_at && <Badge variant="warning">Archived</Badge>}
+        {task.archived_at && <Badge variant="warning">{t('archived')}</Badge>}
       </div>
 
-      <div className="work-panel-actions" role="toolbar" aria-label="Task actions">
+      <div className="work-panel-actions" role="toolbar" aria-label={t('actions')}>
         {canMove && (
           <Menu
             open={moveOpen}
@@ -190,15 +193,15 @@ export function TaskHeader({
             trigger={
               <Button size="sm" variant="secondary" disabled={busy}>
                 <MoveRight size={12} aria-hidden="true" />
-                Move to…
+                {t('moveTo')}
               </Button>
             }
           />
         )}
         {gates.length === 1 && (
-          <Button size="sm" disabled={busy} onClick={() => void act(() => api.approveStage(task.id, gates[0].to), 'The stage was not approved')} data-testid="work-approve">
+          <Button size="sm" disabled={busy} onClick={() => void act(() => api.approveStage(task.id, gates[0].to), t('notApproved'))} data-testid="work-approve">
             <Check size={12} aria-hidden="true" />
-            Approve
+            {t('approve')}
           </Button>
         )}
         {gates.length > 1 && (
@@ -208,21 +211,21 @@ export function TaskHeader({
             trigger={
               <Button size="sm" disabled={busy}>
                 <Check size={12} aria-hidden="true" />
-                Approve…
+                {t('approveMenu')}
               </Button>
             }
           />
         )}
         {canArchive &&
           (task.archived_at ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.unarchiveTask(task.id), 'The task was not put back')} data-testid="work-unarchive">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.unarchiveTask(task.id), t('notUnarchived'))} data-testid="work-unarchive">
               <ArchiveRestore size={12} aria-hidden="true" />
-              Unarchive
+              {t('unarchive')}
             </Button>
           ) : (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.archiveTask(task.id), 'The task was not archived')} data-testid="work-archive">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.archiveTask(task.id), t('notArchived'))} data-testid="work-archive">
               <Archive size={12} aria-hidden="true" />
-              Archive
+              {tCommon('archive')}
             </Button>
           ))}
         {canDelete && (
@@ -232,7 +235,7 @@ export function TaskHeader({
             items={[
               {
                 id: 'delete',
-                label: 'Delete the task',
+                label: t('delete'),
                 icon: <Trash2 size={12} aria-hidden="true" />,
                 destructive: true,
                 keepOpen: false,
@@ -240,7 +243,7 @@ export function TaskHeader({
               },
             ]}
             trigger={
-              <Button size="icon" variant="ghost" aria-label="More actions">
+              <Button size="icon" variant="ghost" aria-label={tCommon('moreActions')}>
                 <MoreHorizontal size={16} aria-hidden="true" />
               </Button>
             }
@@ -250,9 +253,9 @@ export function TaskHeader({
 
       <ConfirmDialog
         open={confirmDelete}
-        title={`Delete #${task.id}?`}
-        description="The task, its notes, files and history go for good. Its agent sessions stay."
-        confirmLabel="Delete"
+        title={t('deleteTitle', { id: task.id })}
+        description={t('deleteDetail')}
+        confirmLabel={tCommon('delete')}
         confirmText={String(task.id)}
         busy={busy}
         onConfirm={() => void remove()}

@@ -3,63 +3,82 @@
  * pull request, and which of Land, Retry, Reopen and retry, Discard and Open it again show. No
  * React; the card reads it. The API still decides each one.
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import { columnOf } from './board-model';
 import type { Landing, PullCheck, PullRequest, Task, TaskEvent, TaskLandingState, WorkflowDefinition } from './types';
 import { may } from './types';
 
 export type CardTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
 
-const LANDING_WORDS: Record<string, { label: string; tone: CardTone }> = {
-  landing: { label: 'Landing', tone: 'info' },
-  landed: { label: 'Landed', tone: 'success' },
-  failed: { label: 'Did not land', tone: 'destructive' },
-  conflict: { label: 'Conflict: sent back to its builder', tone: 'warning' },
-  not_landed: { label: 'Kept: its landing is off', tone: 'neutral' },
-  discarding: { label: 'Discarding its work', tone: 'info' },
-  discarded: { label: 'Its work was discarded', tone: 'neutral' },
+const LANDING_WORDS: Record<string, { label: Message; tone: CardTone }> = {
+  landing: { label: msg('work.landing.status.landing'), tone: 'info' },
+  landed: { label: msg('work.landing.status.landed'), tone: 'success' },
+  failed: { label: msg('work.landing.status.failed'), tone: 'destructive' },
+  conflict: { label: msg('work.landing.status.conflict'), tone: 'warning' },
+  not_landed: { label: msg('work.landing.status.not_landed'), tone: 'neutral' },
+  discarding: { label: msg('work.landing.status.discarding'), tone: 'info' },
+  discarded: { label: msg('work.landing.status.discarded'), tone: 'neutral' },
 };
 
-export function landingWords(status: string): { label: string; tone: CardTone } {
-  return LANDING_WORDS[status] ?? { label: status.replace(/_/g, ' '), tone: 'neutral' };
+/** The words in the page's language. */
+function said<T extends { label: Message }>(words: T | undefined): (Omit<T, 'label'> & { label: string }) | undefined {
+  return words && { ...words, label: translate(words.label) };
 }
 
-const PULL_WORDS: Record<string, { label: string; tone: CardTone }> = {
-  open: { label: 'Open', tone: 'info' },
-  merged: { label: 'Merged', tone: 'success' },
-  closed: { label: 'Closed', tone: 'neutral' },
+export function landingWords(status: string): { label: string; tone: CardTone } {
+  return said(LANDING_WORDS[status]) ?? { label: status.replace(/_/g, ' '), tone: 'neutral' };
+}
+
+const PULL_WORDS: Record<string, { label: Message; tone: CardTone }> = {
+  open: { label: msg('work.landing.pull.open'), tone: 'info' },
+  merged: { label: msg('work.landing.pull.merged'), tone: 'success' },
+  closed: { label: msg('work.landing.pull.closed'), tone: 'neutral' },
 };
 
 export function pullWords(state: string | null): { label: string; tone: CardTone } {
-  if (state === null) return { label: 'Not known', tone: 'neutral' };
-  return PULL_WORDS[state] ?? { label: state, tone: 'neutral' };
+  if (state === null) return { label: translate(msg('work.landing.pull.unknown')), tone: 'neutral' };
+  return said(PULL_WORDS[state]) ?? { label: state, tone: 'neutral' };
 }
 
 /** "Can merge", "Has conflicts", or "Not known yet" (the forge has not said). */
 export function mergeableWords(mergeable: boolean | null): { label: string; tone: CardTone } {
-  if (mergeable === true) return { label: 'Can merge', tone: 'success' };
-  if (mergeable === false) return { label: 'Has conflicts', tone: 'warning' };
-  return { label: 'Not known yet', tone: 'neutral' };
+  if (mergeable === true) return { label: translate(msg('work.landing.mergeable.yes')), tone: 'success' };
+  if (mergeable === false) return { label: translate(msg('work.landing.mergeable.no')), tone: 'warning' };
+  return { label: translate(msg('work.landing.mergeable.unknown')), tone: 'neutral' };
 }
 
 const CHECK_ORDER = ['failing', 'pending', 'passing', 'skipped'];
-const CHECK_WORDS: Record<string, { label: string; tone: CardTone }> = {
-  failing: { label: 'failing', tone: 'destructive' },
-  pending: { label: 'running', tone: 'info' },
-  passing: { label: 'passing', tone: 'success' },
-  skipped: { label: 'skipped', tone: 'neutral' },
+const CHECK_WORDS: Record<string, { label: Message; tone: CardTone }> = {
+  failing: { label: msg('work.landing.checks.failing'), tone: 'destructive' },
+  pending: { label: msg('work.landing.checks.pending'), tone: 'info' },
+  passing: { label: msg('work.landing.checks.passing'), tone: 'success' },
+  skipped: { label: msg('work.landing.checks.skipped'), tone: 'neutral' },
 };
 
 export function checkWords(state: string): { label: string; tone: CardTone } {
-  return CHECK_WORDS[state] ?? { label: state, tone: 'neutral' };
+  return said(CHECK_WORDS[state]) ?? { label: state, tone: 'neutral' };
 }
+
+const CHECK_COUNTS: Record<string, (count: number) => Message> = {
+  failing: (count) => msg('work.landing.checks.failingCount', { count }),
+  pending: (count) => msg('work.landing.checks.pendingCount', { count }),
+  passing: (count) => msg('work.landing.checks.passingCount', { count }),
+  skipped: (count) => msg('work.landing.checks.skippedCount', { count }),
+};
 
 /** "2 failing, 1 running, 3 passing": each state the checks are in, the worst first; "No checks" without. */
 export function checksSummary(checks: readonly PullCheck[]): string {
-  if (checks.length === 0) return 'No checks';
+  if (checks.length === 0) return translate(msg('work.landing.checks.none'));
   const counts = new Map<string, number>();
   for (const check of checks) counts.set(check.state, (counts.get(check.state) ?? 0) + 1);
   const states = [...counts.keys()].sort((a, b) => rank(a) - rank(b));
-  return states.map((state) => `${counts.get(state)} ${checkWords(state).label}`).join(', ');
+  return states
+    .map((state) => {
+      const count = counts.get(state) ?? 0;
+      const words = CHECK_COUNTS[state];
+      return words ? translate(words(count)) : `${count} ${state}`;
+    })
+    .join(', ');
 }
 
 function rank(state: string): number {
@@ -177,5 +196,5 @@ export function hasCard(state: TaskLandingState | null, buttons: LandingButtons 
 
 /** The pull request's line: "#12 · Open", or why it has none. */
 export function pullTitle(pull: PullRequest): string {
-  return pull.number === null ? 'No pull request' : `Pull request #${pull.number}`;
+  return pull.number === null ? translate(msg('work.landing.pull.none')) : translate(msg('work.landing.pull.title', { number: pull.number }));
 }

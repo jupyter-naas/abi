@@ -7,6 +7,7 @@
  * is. The API checks every rule; the editor only keeps a draft that it can show (two columns
  * never share an id, an edge always joins two columns).
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import type {
   AgentRole,
   AgentStart,
@@ -54,18 +55,18 @@ export const MAX_ID = 32;
 export const MAX_LIMIT = 20;
 export const MAX_PROMPT = 10_000;
 
-export const ROLES: { role: AgentRole; label: string; detail: string }[] = [
-  { role: 'plans', label: 'Plans', detail: 'Works in the project folder.' },
-  { role: 'builds', label: 'Builds', detail: 'Works on the task’s branch.' },
-  { role: 'reviews', label: 'Reviews', detail: 'Reads the task’s branch and never commits.' },
-  { role: 'helps', label: 'Helps', detail: 'Works with you: changes no code, and waits for you.' },
-  { role: 'lands', label: 'Lands', detail: 'Clears the way and lands again. Only in the column that lands.' },
+export const ROLES: { role: AgentRole; label: Message; detail: Message }[] = [
+  { role: 'plans', label: msg('work.graph.roles.plans.label'), detail: msg('work.graph.roles.plans.detail') },
+  { role: 'builds', label: msg('work.graph.roles.builds.label'), detail: msg('work.graph.roles.builds.detail') },
+  { role: 'reviews', label: msg('work.graph.roles.reviews.label'), detail: msg('work.graph.roles.reviews.detail') },
+  { role: 'helps', label: msg('work.graph.roles.helps.label'), detail: msg('work.graph.roles.helps.detail') },
+  { role: 'lands', label: msg('work.graph.roles.lands.label'), detail: msg('work.graph.roles.lands.detail') },
 ];
 
-export const STARTS: { start: AgentStart; label: string; detail: string }[] = [
-  { start: 'on_entry', label: 'On entry', detail: 'When a task enters the column, unless the task is held.' },
-  { start: 'by_hand', label: 'By hand', detail: 'Only when you start it.' },
-  { start: 'on_landing_refusal', label: 'On landing refusal', detail: 'When git refuses the landing. Agents that land only.' },
+export const STARTS: { start: AgentStart; label: Message; detail: Message }[] = [
+  { start: 'on_entry', label: msg('work.graph.starts.on_entry.label'), detail: msg('work.graph.starts.on_entry.detail') },
+  { start: 'by_hand', label: msg('work.graph.starts.by_hand.label'), detail: msg('work.graph.starts.by_hand.detail') },
+  { start: 'on_landing_refusal', label: msg('work.graph.starts.on_landing_refusal.label'), detail: msg('work.graph.starts.on_landing_refusal.detail') },
 ];
 
 /** The draft of a workflow as read. */
@@ -107,7 +108,7 @@ export function isLimit(value: number | null): boolean {
   return value !== null && Number.isInteger(value) && value >= 1 && value <= MAX_LIMIT;
 }
 
-export const LIMIT_HINT = `Type a whole number from 1 to ${MAX_LIMIT}.`;
+export const LIMIT_HINT = msg('work.graph.limitHint', { max: MAX_LIMIT });
 
 /**
  * The first number field of the draft that is not a limit (a field cleared while typing is
@@ -116,20 +117,20 @@ export const LIMIT_HINT = `Type a whole number from 1 to ${MAX_LIMIT}.`;
  */
 export function numberProblem(graph: WorkflowGraph): { at: GraphSelection; message: string } | null {
   if (!isLimit(graph.send_back_limit)) {
-    return { at: WORKFLOW, message: `The send-back limit is not a number. ${LIMIT_HINT}` };
+    return { at: WORKFLOW, message: translate(msg('work.graph.sendBackNotNumber', { hint: translate(LIMIT_HINT) })) };
   }
   const column = graph.columns.find((c) => c.lands && !isLimit(c.landing_refusal_limit));
   if (column) {
     return {
       at: { kind: 'column', id: column.id },
-      message: `The landing refusal limit of ${column.label || column.id} is not a number. ${LIMIT_HINT}`,
+      message: translate(msg('work.graph.refusalNotNumber', { name: column.label || column.id, hint: translate(LIMIT_HINT) })),
     };
   }
   const edge = graph.edges.find((e) => e.limit !== null && !isLimit(e.limit));
   if (edge) {
     return {
       at: { kind: 'edge', from: edge.from, to: edge.to },
-      message: `The limit of ${edgeName(graph, edge)} is not a number. ${LIMIT_HINT} To remove the limit, turn Limit off.`,
+      message: translate(msg('work.graph.edgeNotNumber', { name: edgeName(graph, edge), hint: translate(LIMIT_HINT) })),
     };
   }
   return null;
@@ -183,24 +184,24 @@ export function edgeName(graph: WorkflowGraph, edge: Pick<WorkflowEdge, 'from' |
 /** What an edge asks, in short, for its label on the canvas. */
 export function edgeFlags(edge: WorkflowEdge): string[] {
   return [
-    edge.by === 'you' ? 'by you' : '',
-    edge.approves ? 'approves' : '',
-    edge.note ? 'note' : '',
-    edge.limit !== null ? `limit ${edge.limit}` : '',
+    edge.by === 'you' ? translate(msg('work.graph.flags.byYou')) : '',
+    edge.approves ? translate(msg('work.graph.flags.approves')) : '',
+    edge.note ? translate(msg('work.graph.flags.note')) : '',
+    edge.limit !== null ? translate(msg('work.graph.flags.limit', { limit: edge.limit })) : '',
   ].filter(Boolean);
 }
 
 /** What a column is, in short, for its card. */
 export function columnMarks(graph: WorkflowGraph, column: WorkflowColumn): string[] {
   return [
-    column.incoming ? 'Incoming' : '',
-    column.lands ? 'Lands' : '',
-    column.pull_request ? 'Pull request' : '',
-    column.final ? 'Final' : '',
-    column.split ? 'Splits' : '',
-    graph.go === column.id ? 'Go' : '',
-    graph.final_review === column.id ? 'Final review' : '',
-    graph.start === column.id ? 'Start' : '',
+    column.incoming ? translate(msg('work.graph.marks.incoming')) : '',
+    column.lands ? translate(msg('work.graph.marks.lands')) : '',
+    column.pull_request ? translate(msg('work.graph.marks.pullRequest')) : '',
+    column.final ? translate(msg('work.graph.marks.final')) : '',
+    column.split ? translate(msg('work.graph.marks.splits')) : '',
+    graph.go === column.id ? translate(msg('work.graph.marks.go')) : '',
+    graph.final_review === column.id ? translate(msg('work.graph.marks.finalReview')) : '',
+    graph.start === column.id ? translate(msg('work.graph.marks.start')) : '',
   ].filter(Boolean);
 }
 
@@ -244,8 +245,8 @@ export function addColumn(
   limits: WorkflowLimits,
   after?: string | null,
 ): { graph: WorkflowGraph; id: string } | string {
-  if (graph.columns.length >= limits.columns) return `A workflow has at most ${limits.columns} columns.`;
-  const label = freeLabel('New column', new Set(graph.columns.map((column) => column.label.toLowerCase())));
+  if (graph.columns.length >= limits.columns) return translate(msg('work.graph.tooManyColumns', { count: limits.columns }));
+  const label = freeLabel(translate(msg('work.graph.newColumn')), new Set(graph.columns.map((column) => column.label.toLowerCase())));
   const id = freeId(slugFor(label), new Set(graph.columns.map((column) => column.id)));
   const column: WorkflowColumn = {
     id,
@@ -278,7 +279,7 @@ export function moveColumn(graph: WorkflowGraph, id: string, by: number): Workfl
 /** The workflow without the column, its edges and the settings that name it; why not, for the last column. */
 export function removeColumn(graph: WorkflowGraph, id: string): WorkflowGraph | string {
   if (!columnOf(graph, id)) return graph;
-  if (graph.columns.length <= 1) return 'A workflow needs at least one column.';
+  if (graph.columns.length <= 1) return translate(msg('work.graph.oneColumn'));
   const unset = (value: string | null) => (value === id ? null : value);
   return {
     ...graph,
@@ -336,9 +337,9 @@ export function edgeTargets(graph: WorkflowGraph, from: string): WorkflowColumn[
 
 /** A new edge that agents take, with no condition; why not, when it cannot be added. */
 export function connect(graph: WorkflowGraph, from: string, to: string): WorkflowGraph | string {
-  if (!columnOf(graph, from) || !columnOf(graph, to)) return 'An edge joins two columns of the workflow.';
-  if (from === to) return `An edge cannot go from ${labelOf(graph, from)} to the same column.`;
-  if (edgeOf(graph, from, to)) return `${edgeName(graph, { from, to })} is already there: select it to change it.`;
+  if (!columnOf(graph, from) || !columnOf(graph, to)) return translate(msg('work.graph.edgeJoins'));
+  if (from === to) return translate(msg('work.graph.edgeSelf', { name: labelOf(graph, from) }));
+  if (edgeOf(graph, from, to)) return translate(msg('work.graph.edgeThere', { name: edgeName(graph, { from, to }) }));
   return { ...graph, edges: [...graph.edges, { from, to, by: 'agents', note: false, approves: false, limit: null }] };
 }
 
@@ -371,7 +372,7 @@ export function addAgent(
   const column = columnOf(graph, columnId);
   if (!column) return graph;
   if (column.agents.length >= limits.agents_per_column) {
-    return `A column has at most ${limits.agents_per_column} ${limits.agents_per_column === 1 ? 'agent' : 'agents'}.`;
+    return translate(msg('work.graph.tooManyAgents', { count: limits.agents_per_column }));
   }
   const lands = column.lands && !column.agents.some((agent) => agent.role === 'lands');
   const agent: WorkflowAgent = {
@@ -421,7 +422,7 @@ export function removeSelected(
     const neighbour = next.columns[Math.max(0, at)];
     return { graph: next, selection: neighbour ? { kind: 'column', id: neighbour.id } : WORKFLOW };
   }
-  return 'Select a column, an agent or an edge to remove it.';
+  return translate(msg('work.graph.selectToRemove'));
 }
 
 /** Whether the selection names an element that the draft has. */

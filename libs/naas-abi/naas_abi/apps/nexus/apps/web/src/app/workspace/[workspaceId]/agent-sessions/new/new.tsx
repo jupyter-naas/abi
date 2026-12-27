@@ -3,6 +3,7 @@
 /** /workspace/<id>/agent-sessions/new: the start form. */
 import { useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { PageHeader } from '@/components/ui/page-header';
 import { useRegisterShellTitle } from '@/components/shell/shell-title';
 import { StartSessionForm } from '@/components/agent-session/start-session-form';
@@ -13,14 +14,15 @@ import { agentSessionPath } from '../lib/agent-sessions-route';
 import '../agent-sessions.css';
 
 export default function NewAgentSessionRoute() {
+  const t = useTranslations('agentSessions.pages');
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const router = useRouter();
   const shared = useWorkspaceAgentSessions();
   const fallbackApi = useMemo(() => createAgentSessionsApi(authFetch), []);
-  useRegisterShellTitle('New session');
+  useRegisterShellTitle(t('new'));
   return (
     <div className="agent-sessions-page agent-sessions-page-form">
-      <PageHeader title="New agent session" description="The agent starts in a sandbox of its own, with the profile you pick." />
+      <PageHeader title={t('newAgentSession')} description={t('newHint')} />
       <StartSessionForm
         workspaceId={workspaceId}
         api={shared?.api ?? fallbackApi}

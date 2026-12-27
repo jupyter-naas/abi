@@ -2,6 +2,8 @@
  * A pure model of the task panel: what it shows of a task's notes, files, links, history and
  * runs, and which of its actions apply. No React; the panel's parts read it.
  */
+import { formatter } from '@/i18n/format';
+import { msg, translate, type Message } from '@/i18n/message';
 import type {
   Note,
   Run,
@@ -30,9 +32,10 @@ const MB = 1024 * KB;
 
 /** "512 B", "3.4 KB", "25 MB". */
 export function formatSize(bytes: number): string {
-  if (bytes < KB) return `${bytes} B`;
-  const [value, unit] = bytes < MB ? [bytes / KB, 'KB'] : [bytes / MB, 'MB'];
-  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, '') : Math.round(value)} ${unit}`;
+  if (bytes < KB) return translate(msg('work.size.bytes', { value: bytes }));
+  const size = bytes < MB ? bytes / KB : bytes / MB;
+  const value = formatter().number(size, { maximumFractionDigits: size < 10 ? 1 : 0 });
+  return translate(bytes < MB ? msg('work.size.kilobytes', { value }) : msg('work.size.megabytes', { value }));
 }
 
 /**
@@ -41,10 +44,10 @@ export function formatSize(bytes: number): string {
  */
 export function fileRefusal(files: readonly { name: string; size: number }[], held: number): string | null {
   const big = files.find((file) => file.size > MAX_FILE_BYTES);
-  if (big) return `${big.name} is ${formatSize(big.size)}: a file can be at most ${formatSize(MAX_FILE_BYTES)}.`;
+  if (big) return translate(msg('work.files.tooBig', { name: big.name, size: formatSize(big.size), max: formatSize(MAX_FILE_BYTES) }));
   const total = held + files.reduce((sum, file) => sum + file.size, 0);
   if (total > MAX_TASK_BYTES) {
-    return `The task would hold ${formatSize(total)} of files: a task holds at most ${formatSize(MAX_TASK_BYTES)}.`;
+    return translate(msg('work.files.taskFull', { size: formatSize(total), max: formatSize(MAX_TASK_BYTES) }));
   }
   return null;
 }
@@ -109,7 +112,7 @@ export function columnLabel(definition: WorkflowDefinition | null | undefined, s
 
 /** The name of an agent of the workflow, by its id. */
 export function agentLabel(definition: WorkflowDefinition | null | undefined, agentId: string): string {
-  if (!agentId) return 'Agent';
+  if (!agentId) return translate(msg('work.author.agent'));
   for (const column of definition?.columns ?? []) {
     const agent = column.agents.find((a) => a.id === agentId);
     if (agent) return agent.label || agent.id;
@@ -130,11 +133,11 @@ export function authorLabel(
   item: Pick<Note | TaskEvent, 'author' | 'by_name' | 'by_id' | 'by_you'>,
   definition: WorkflowDefinition | null | undefined,
 ): string {
-  if (item.by_you) return 'You';
+  if (item.by_you) return translate(msg('work.author.you'));
   const name = personName(item);
   if (name) return name;
-  if (item.author === 'you') return item.by_id ? 'A person' : 'Someone';
-  if (item.author === 'work') return 'Work';
+  if (item.author === 'you') return item.by_id ? translate(msg('work.author.person')) : translate(msg('work.author.someone'));
+  if (item.author === 'work') return translate(msg('work.author.work'));
   return agentLabel(definition, item.author);
 }
 
@@ -142,23 +145,23 @@ export function authorLabel(
 export function historyText(event: TaskEvent, definition: WorkflowDefinition | null | undefined): string {
   switch (event.kind) {
     case 'moved':
-      return `moved it from ${columnLabel(definition, event.source)} to ${columnLabel(definition, event.target)}`;
+      return translate(msg('work.history.moved', { from: columnLabel(definition, event.source), to: columnLabel(definition, event.target) }));
     case 'edited':
-      return `edited the ${event.field ?? 'task'}`;
+      return translate(event.field ? msg('work.history.edited', { field: event.field }) : msg('work.history.editedTask'));
     case 'archived':
-      return 'archived it';
+      return translate(msg('work.history.archived'));
     case 'unarchived':
-      return 'put it back on the board';
+      return translate(msg('work.history.unarchived'));
     case 'landing':
-      return 'started its landing';
+      return translate(msg('work.history.landing'));
     case 'discarded':
-      return 'discarded its work';
+      return translate(msg('work.history.discarded'));
     case 'hold_lifted':
-      return 'lifted its hold';
+      return translate(msg('work.history.holdLifted'));
     case 'landing_on':
-      return 'turned landing on';
+      return translate(msg('work.history.landingOn'));
     case 'landing_off':
-      return 'turned landing off';
+      return translate(msg('work.history.landingOff'));
     default:
       return event.kind.replace(/_/g, ' ');
   }
@@ -196,13 +199,13 @@ export function isLiveRun(run: Pick<Run, 'status'>): boolean {
   return LIVE.has(run.status);
 }
 
-const RUN_LABELS: Record<string, string> = {
-  starting: 'Starting',
-  running: 'Running',
-  needs_you: 'Needs you',
-  failed: 'Did not start',
-  stopped: 'Stopped',
-  exited: 'Ended',
+const RUN_LABELS: Record<string, Message> = {
+  starting: msg('work.runs.status.starting'),
+  running: msg('work.runs.status.running'),
+  needs_you: msg('work.runs.status.needs_you'),
+  failed: msg('work.runs.status.failed'),
+  stopped: msg('work.runs.status.stopped'),
+  exited: msg('work.runs.status.exited'),
 };
 
 const RUN_TONES: Record<string, RunTone> = {
@@ -215,7 +218,7 @@ const RUN_TONES: Record<string, RunTone> = {
 };
 
 export function runStateLabel(status: string): string {
-  return RUN_LABELS[status] ?? status;
+  return translate(RUN_LABELS[status] ?? status);
 }
 
 export function runStateTone(status: string): RunTone {
@@ -249,10 +252,10 @@ export function groupRuns(runs: readonly Run[], definition: WorkflowDefinition |
 export function runsSummary(runs: readonly Run[]): { label: string; tone: RunTone } | null {
   if (runs.length === 0) return null;
   const live = runs.filter(isLiveRun);
-  if (live.some((run) => run.status === 'needs_you')) return { label: 'Needs you', tone: 'warning' };
-  if (live.length > 0) return { label: live.length === 1 ? '1 agent runs' : `${live.length} agents run`, tone: 'info' };
+  if (live.some((run) => run.status === 'needs_you')) return { label: translate(msg('work.runs.status.needs_you')), tone: 'warning' };
+  if (live.length > 0) return { label: translate(msg('work.runs.live', { count: live.length })), tone: 'info' };
   const [last] = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at));
-  return { label: `Last run: ${runStateLabel(last.status).toLowerCase()}`, tone: runStateTone(last.status) };
+  return { label: translate(msg('work.runs.last', { status: runStateLabel(last.status).toLocaleLowerCase() })), tone: runStateTone(last.status) };
 }
 
 // -- the workspace's tasks -----------------------------------------------------------------

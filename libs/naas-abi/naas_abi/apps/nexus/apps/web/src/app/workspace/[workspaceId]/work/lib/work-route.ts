@@ -13,6 +13,7 @@
  * On a phone, `/work` with no board query is the section list (its views and projects);
  * every other Work URL is a detail with a back link (`workBack`).
  */
+import { msg, translate } from '@/i18n/message';
 import { boardQueryString, hasBoardQuery, type BoardQuery } from '@/lib/work/board-model';
 
 export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow' | 'schedules' | 'coordinators';
@@ -109,7 +110,7 @@ export function workWorkflowPath(workspaceId: string, workflowId: number): strin
  */
 export function workBack(route: WorkRoute, workspaceId: string): { href: string; label: string } | null {
   if (!route.isWorkRoute || !route.isDetail) return null;
-  if (route.page === 'task') return { href: workTaskBackPath(workspaceId), label: 'Back to the board' };
-  if (route.page === 'workflow') return { href: workWorkflowsPath(workspaceId), label: 'Back to workflows' };
-  return { href: workPath(workspaceId), label: 'Back to Work' };
+  if (route.page === 'task') return { href: workTaskBackPath(workspaceId), label: translate(msg('shell.sidebar.work.back.board')) };
+  if (route.page === 'workflow') return { href: workWorkflowsPath(workspaceId), label: translate(msg('shell.sidebar.work.back.workflows')) };
+  return { href: workPath(workspaceId), label: translate(msg('shell.sidebar.work.back.work')) };
 }

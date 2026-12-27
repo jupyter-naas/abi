@@ -31,11 +31,14 @@ function groups(tree: MessageTree, prefix = ''): string[] {
 
 const source = flattenMessages(readCatalog(DEFAULT_LOCALE));
 
-/** The messages that do not keep the variables, forms or tags of the English. */
+/**
+ * The messages that do not keep the variables, forms or tags of the English. Where a language that
+ * lags shows the English itself, that text has the plural forms of English, not of the language.
+ */
 function misfits(messages: ReadonlyMap<string, string>, code: string): string[] {
   return [...source].flatMap(([key, english]) => {
     const text = messages.get(key);
-    return text === undefined ? [] : compareMessages(english, text, code).map((p) => `${key}: ${JSON.stringify(p)}`);
+    return text === undefined ? [] : compareMessages(english, text, text === english ? DEFAULT_LOCALE : code).map((p) => `${key}: ${JSON.stringify(p)}`);
   });
 }
 

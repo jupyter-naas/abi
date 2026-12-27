@@ -753,7 +753,9 @@
       "rail": {
         "failedRuns": "{count, plural, one {# failed run since you last looked} other {# failed runs since you last looked}}",
         "failedRunsAtLeast": "{count}+ failed runs since you last looked",
-        "badgedLabel": "{label}, {badge}"
+        "badgedLabel": "{label}, {badge}",
+        "sessionsWait": "{count, plural, one {# session waits for you} other {# sessions wait for you}}",
+        "sessionsWaitAtLeast": "{count}+ sessions wait for you"
       },
       "panel": {
         "resizeColumn": "Drag to resize column"
@@ -800,47 +802,6 @@
           "workflows": "Workflows",
           "pipelines": "Pipelines"
         }
-      },
-      "tasks": {
-        "label": "Tasks",
-        "description": "Project tasks in weekly iterations",
-        "newTask": "New task",
-        "newTaskTitle": "New task in the Tasks tab you are on",
-        "dashboard": "Dashboard",
-        "justNow": "just now",
-        "formerMember": "Former member",
-        "memberYou": "{name} (you)",
-        "unassigned": "Unassigned",
-        "noPriority": "No priority",
-        "noLabel": "No label",
-        "anotherIteration": "Another iteration",
-        "anotherIterationInline": "another iteration",
-        "pickers": {
-          "assignees": {
-            "all": "All assignees",
-            "noun": "assignees",
-            "count": "{count, plural, one {# assignee} other {# assignees}}"
-          },
-          "priorities": {
-            "all": "All priorities",
-            "noun": "priorities",
-            "count": "{count, plural, one {# priority} other {# priorities}}"
-          },
-          "labels": {
-            "all": "All labels",
-            "noun": "labels",
-            "count": "{count, plural, one {# label} other {# labels}}"
-          }
-        },
-        "loadingActivity": "Loading activity…",
-        "noActivityMatches": "No activity matches.",
-        "noActivity": "No activity yet.",
-        "latestActivity": "Latest activity",
-        "someone": "Someone",
-        "loadingTasks": "Loading tasks…",
-        "noTaskMatches": "No task matches.",
-        "noTasks": "No tasks yet.",
-        "countNewestFirst": "{count, plural, one {# task} other {# tasks}}, newest first"
       },
       "apps": {
         "label": "Apps",
@@ -1071,6 +1032,32 @@
         "search": "Search tables",
         "searchPlaceholder": "Search tables…",
         "description": "SQL tables published by modules"
+      },
+      "work": {
+        "newTask": "New task",
+        "workViews": "Work views",
+        "views": "Views",
+        "projects": "Projects",
+        "loadingProjects": "Loading projects…",
+        "noProject": "No project yet",
+        "view": {
+          "board": "Board",
+          "list": "List",
+          "projects": "Projects",
+          "workflows": "Workflows",
+          "schedules": "Schedules",
+          "coordinators": "Coordinators"
+        },
+        "back": {
+          "board": "Back to the board",
+          "workflows": "Back to workflows",
+          "work": "Back to Work"
+        }
+      },
+      "agentSessions": {
+        "newSession": "New session",
+        "loading": "Loading sessions…",
+        "empty": "No session yet"
       }
     },
     "nav": {
@@ -1111,10 +1098,6 @@
           "label": "Maps",
           "description": "Geographic and network presence maps"
         },
-        "tasks": {
-          "label": "Tasks",
-          "description": "Project tasks in weekly iterations"
-        },
         "orchestrations": {
           "label": "Orchestrations",
           "description": "Jobs and workflows: schedules, runs and failures"
@@ -1149,6 +1132,14 @@
         },
         "verticals": {
           "label": "Verticals"
+        },
+        "work": {
+          "label": "Work",
+          "description": "Tasks that move through a workflow, with agents at each stage"
+        },
+        "agent-sessions": {
+          "label": "Agent sessions",
+          "description": "Your sessions with agents that work in a sandbox"
         }
       }
     },
@@ -1176,7 +1167,8 @@
       "backToMaps": "Back to maps",
       "backToOffice": "{kind, select, documents {Back to documents} slides {Back to slides} sheets {Back to sheets} other {Back}}",
       "backToOrchestrations": "Back to orchestrations",
-      "abiPane": "Abi"
+      "abiPane": "Abi",
+      "backToAgentSessions": "Back to agent sessions"
     },
     "apiStatus": {
       "labelConnected": "API: connected",
@@ -1260,7 +1252,10 @@
       "appearance": "Appearance",
       "apiKeys": "API Keys",
       "usage": "Usage",
-      "backToSettings": "Back to settings"
+      "backToSettings": "Back to settings",
+      "notifications": "Notifications",
+      "machines": "Machines",
+      "logins": "Logins"
     },
     "accountMenu": {
       "trigger": "Account menu",
@@ -1346,7 +1341,8 @@
         "ontologies": "Ontologies",
         "search": "Search",
         "skills": "Skills",
-        "vectors": "Vectors"
+        "vectors": "Vectors",
+        "sandboxPolicy": "Sandbox policy"
       }
     },
     "orgPortal": {
@@ -1394,6 +1390,44 @@
     "viewMenu": {
       "chatLauncher": "Right panel quick access",
       "chatLauncherHint": "The chat button in the bottom right corner of the page"
+    },
+    "time": {
+      "inMinutes": "in {minutes} min",
+      "inHoursMinutes": "in {hours} h {minutes} min",
+      "inDaysHours": "in {days} d {hours} h",
+      "justNow": "Just now",
+      "minutesAgo": "{minutes} min ago",
+      "hoursAgo": "{hours} h ago",
+      "now": "just now",
+      "daysAgo": "{days} days ago",
+      "yesterday": "yesterday"
+    },
+    "notifications": {
+      "needsYou": "Needs you",
+      "needsYouEmpty": "Nothing is waiting for you.",
+      "recent": "Recent",
+      "recentEmpty": "No notifications yet.",
+      "errors": {
+        "load": "Could not load your notifications.",
+        "loadMore": "Could not load more notifications.",
+        "close": "Could not close this item.",
+        "markRead": "Could not mark the notifications read."
+      },
+      "markAllRead": "Mark all read",
+      "loading": "Loading notifications…",
+      "loadFailed": "Could not load your notifications",
+      "caughtUp": "You are all caught up",
+      "caughtUpHint": "New notifications show up here.",
+      "unread": "Unread",
+      "title": "Notifications",
+      "notOffered": "Notifications are not offered here",
+      "notOfferedHint": "This platform does not send notifications.",
+      "noAnswer": "The server did not answer. Check the connection, then try again.",
+      "bell": {
+        "unread": "Notifications, {unread, plural, one {# unread} other {# unread}}",
+        "waiting": "Notifications, {waits} waiting for you",
+        "waitingAndUnread": "Notifications, {waits} waiting for you, {unread, plural, one {# unread} other {# unread}}"
+      }
     }
   },
   "auth": {
@@ -1593,6 +1627,187 @@
         "intensity": "Activity intensity",
         "less": "Less"
       }
+    },
+    "logins": {
+      "setupInstruction": "Run `claude setup-token` on your own computer, then paste the token here.",
+      "noUsage": "Usage not available for this token",
+      "notRead": "Not read yet",
+      "empty": "No logins yet",
+      "columns": {
+        "state": "State",
+        "usage": "Usage"
+      },
+      "newName": "New name",
+      "removeConfirm": "Remove this login? Its token is deleted.",
+      "removing": "Removing…",
+      "keep": "Keep",
+      "newToken": "New token",
+      "checking": "Checking…",
+      "replace": "Replace",
+      "readUsage": "Read the usage of {name} again",
+      "rename": "Rename {name}",
+      "replaceToken": "Replace token",
+      "remove": "Remove {name}",
+      "order": {
+        "title": "Order",
+        "hint": "A session uses the first login that is ready, then the next.",
+        "organisationKey": "Organisation key",
+        "up": "Move {name} up",
+        "down": "Move {name} down",
+        "removeOrganisationKey": "Remove \"Organisation key\"",
+        "addOrganisationKey": "Add \"Organisation key\""
+      },
+      "form": {
+        "title": "Add a login",
+        "subscription": "Add a Claude subscription",
+        "namePlaceholder": "Work",
+        "token": "Token",
+        "acknowledge": "I have read and accept this text.",
+        "checking": "Checking the token…"
+      },
+      "errors": {
+        "load": "Could not load your logins.",
+        "add": "Could not add the login.",
+        "order": "Could not change the order.",
+        "remove": "Could not remove the login.",
+        "usage": "Could not read the usage.",
+        "rename": "Could not rename the login.",
+        "replace": "Could not replace the token.",
+        "gone": "This login is not there any more."
+      },
+      "title": "Logins",
+      "subtitle": "Your own Claude subscription, for your agent sessions",
+      "add": "Add a login",
+      "loading": "Loading your logins…",
+      "about": {
+        "title": "About logins",
+        "text": "A login is your own subscription. Its token is checked once, then sealed: nobody sees it again, you included. Replace it when it stops working, and remove it to delete it."
+      },
+      "notOffered": "Own logins are not offered on this platform. A platform admin can offer them.",
+      "states": {
+        "ok": "Ready",
+        "out": "Out of usage",
+        "rejected": "Token rejected",
+        "unreadable": "Paste the token again"
+      },
+      "outUntil": "Out until {clock} ({in})",
+      "windows": {
+        "five_hour": "Five-hour",
+        "seven_day": "Weekly",
+        "seven_day_opus": "Weekly (Opus)",
+        "seven_day_sonnet": "Weekly (Sonnet)"
+      },
+      "readNow": "read just now",
+      "readMinutes": "read {minutes} min ago",
+      "readHours": "read {hours} h ago",
+      "readDays": "read {days} d ago",
+      "extraOn": "Extra usage on",
+      "extraOff": "Extra usage off",
+      "resets": "resets {in}"
+    },
+    "machines": {
+      "enrol": {
+        "region": "Enrol code",
+        "title": "Enrol your machine",
+        "validFor": "This code works once, for {time} more. It is not stored: if you lose it, make another.",
+        "expired": "This code expired: make another.",
+        "copy": "Copy the commands",
+        "run": "On the machine, run:",
+        "shows": "The machine shows in the list below when it is enrolled."
+      },
+      "empty": "No machines enrolled yet",
+      "columns": {
+        "os": "OS",
+        "nodeVersion": "Node version",
+        "direct": "Direct"
+      },
+      "online": "Online",
+      "offline": "Offline",
+      "allowed": "Allowed",
+      "removeConfirm": "Remove this machine? Its key stops working at once.",
+      "removing": "Removing…",
+      "keep": "Keep",
+      "remove": "Remove machine {name}",
+      "errors": {
+        "load": "Could not load your machines.",
+        "code": "Could not make an enrol code.",
+        "remove": "Could not remove the machine.",
+        "gone": "This machine is not there any more.",
+        "tooManyCodes": "You already have {max} open codes: use one, or wait until one expires."
+      },
+      "title": "Machines",
+      "subtitle": "Your computers that run agent sessions with abi-node",
+      "add": "Add a machine",
+      "loading": "Loading your machines…",
+      "about": {
+        "title": "About machines",
+        "text": "A machine runs your agent sessions on your own computer, in a sandbox. It has its own key, which reaches only that machine’s messages. Remove a machine and its key stops working at once."
+      }
+    },
+    "notifications": {
+      "devices": {
+        "errors": {
+          "load": "Could not load your devices.",
+          "action": "Something went wrong.",
+          "remove": "Could not remove the device.",
+          "blocked": "Notifications are blocked for this site in the browser settings.",
+          "allow": "Allow notifications to turn on push.",
+          "notSetUp": "Push is not set up on this server.",
+          "incomplete": "The browser gave an incomplete subscription.",
+          "test": "Could not send a test notification.",
+          "key": "Could not read the push key.",
+          "turnOn": "Could not turn on push for this device."
+        },
+        "thisDevice": "This device",
+        "test": "Send a test",
+        "testSent": "Test notification sent",
+        "turnOff": "Turn off",
+        "turnOn": "Turn on push",
+        "turnedOn": "Push is on for this device",
+        "checking": "Checking this device…",
+        "yours": "Your devices",
+        "loading": "Loading devices…",
+        "empty": "No devices yet",
+        "browser": "Browser",
+        "turnOnAgain": "Turn push on again",
+        "seen": "Added {added} · Last success {lastSuccess}",
+        "state": {
+          "homeScreen": "Add {name} to the Home Screen, then open it from there.",
+          "unsupported": "This browser cannot receive push notifications.",
+          "blocked": "Notifications are blocked for this site. Allow them in the browser settings, then come back.",
+          "on": "Push notifications are on for this device.",
+          "off": "Push notifications are off for this device."
+        },
+        "browserOnSystem": "{browser} on {system}",
+        "remove": "Remove {device}",
+        "thisDeviceInline": "this device",
+        "thisDeviceHint": "Push notifications reach this browser even when the page is closed.",
+        "yoursHint": "Every browser where you turned push on.",
+        "emptyHint": "Turn on push on a device to list it here."
+      },
+      "errors": {
+        "load": "Could not load your preferences.",
+        "save": "Could not save your preferences."
+      },
+      "saved": "Preferences saved",
+      "title": "Notifications",
+      "subtitle": "Choose how you want to be notified",
+      "loading": "Loading preferences…",
+      "notOffered": "Notifications are not offered here",
+      "columns": {
+        "notification": "Notification",
+        "push": "Push"
+      },
+      "emailFor": "Email notifications for {label}",
+      "pushFor": "Push notifications for {label}",
+      "save": "Save preferences",
+      "categories": {
+        "needs_you": "When an agent or a task waits for your answer",
+        "agent_finished": "When an agent finishes a task you started",
+        "mentions": "When someone mentions you",
+        "security": "Important security events on your account"
+      },
+      "notOfferedHint": "This platform does not send notifications."
     }
   },
   "chat": {
@@ -2779,241 +2994,6 @@
       "codeRejected": "Not saved, the checks refused it:",
       "layoutChanged": "Layout changed",
       "pictureNeeded": "This layout needs a picture: choose one."
-    }
-  },
-  "tasks": {
-    "scopes": {
-      "current": "Current iteration",
-      "last": "Last iteration",
-      "next": "Next iteration",
-      "inbox": "Inbox",
-      "backlog": "Backlog"
-    },
-    "errors": {
-      "requestFailed": "Request failed ({status})",
-      "generic": "Something went wrong with Tasks. Try again.",
-      "noWorkspace": "No workspace selected"
-    },
-    "viewTypes": {
-      "board": "Board",
-      "table": "Table",
-      "gallery": "Gallery",
-      "calendar": "Calendar"
-    },
-    "properties": {
-      "stage": "Stage",
-      "assignees": "Assignees",
-      "priority": "Priority",
-      "labels": "Labels",
-      "github_issue": "GitHub issue",
-      "due_date": "Due date",
-      "iteration": "Iteration",
-      "created_by": "Created by",
-      "created_at": "Created",
-      "updated_by": "Last updated by",
-      "updated_at": "Last updated",
-      "title": "Title",
-      "content": "Content",
-      "workspace": "Workspace"
-    },
-    "page": {
-      "iterationWithScope": "{range} ({scope, select, last {last} next {next} other {current}})",
-      "movedToScope": "Moved \"{title}\" to {scope, select, current {Current iteration} last {Last iteration} next {Next iteration} inbox {Inbox} other {Backlog}}.",
-      "nothingToCarryOver": "Every task is Done: nothing to move.",
-      "carriedOver": "Moved {count, plural, one {# unfinished task} other {# unfinished tasks}} to {scope, select, current {current iteration} other {next iteration}}.",
-      "openScope": "Open {scope, select, current {current iteration} last {last iteration} next {next iteration} inbox {inbox} other {backlog}}",
-      "deleteTitle": "Delete task?",
-      "deleteDescription": "\"{title}\" and its comments and history are deleted for everyone. Archive it instead to keep it recoverable.",
-      "removeCommentTitle": "Remove comment?",
-      "removeCommentDescription": "\"{comment}\" and its replies are removed for everyone.",
-      "filterChip": {
-        "title": "Set from the Board dashboard in the sidebar: {names}",
-        "clear": {
-          "assignees": "Show every assignee",
-          "priorities": "Show every priority",
-          "labels": "Show every label"
-        }
-      },
-      "empty": {
-        "noMatchTitle": "No task matches",
-        "noTasksTitle": "No tasks yet",
-        "noMatch": "Change the search or the filters to see more tasks.",
-        "noTasks": "{scope, select, inbox {New requests land here until someone triages them.} backlog {Drag a task onto the Backlog tab to keep it for later.} other {Create a task or drag one onto this tab.}}"
-      },
-      "calendar": {
-        "createdDate": "Created date",
-        "dueDate": "Due date"
-      }
-    },
-    "drawer": {
-      "ariaLabel": "Task {title}",
-      "removeChip": "Remove {value}",
-      "reply": "Reply",
-      "unassign": "Unassign {name}",
-      "assign": "Assign",
-      "noMembers": "No workspace members found.",
-      "addLabel": "Add a label",
-      "contentPlaceholder": "Context, acceptance criteria, links… Markdown supported.",
-      "createdBy": "Created by {name}",
-      "updatedBy": "Last updated by {name}",
-      "archivedOn": "Archived {date}",
-      "commentsTab": "Comments ({count})",
-      "noComments": "No comments yet.",
-      "replyPlaceholder": "Write a reply…",
-      "commentPlaceholder": "Write a comment…",
-      "comment": "Comment"
-    },
-    "create": {
-      "titlePlaceholder": "Task title",
-      "submit": "Create task"
-    },
-    "iterationBar": {
-      "range": "{range} · {week}",
-      "notPlanned": "Not planned yet: {when, select, ended {ended} other {starts}} around {day}",
-      "descriptions": {
-        "inbox": "New requests waiting for triage. Drag one onto an iteration or the backlog.",
-        "backlog": "Triaged tasks not scheduled in an iteration yet."
-      },
-      "carryOverTitle": "Move every task that is not Done to the following iteration",
-      "carryOver": "Move unfinished to next",
-      "hideArchived": "Hide archived",
-      "showArchived": "Show archived"
-    },
-    "menu": {
-      "label": "Tasks menus",
-      "settings": "Settings…"
-    },
-    "tabs": {
-      "dragToReorder": "Drag to reorder the tabs",
-      "changeLayout": "Change layout"
-    },
-    "githubIssue": {
-      "open": "Open {ref} on GitHub",
-      "invalid": "Paste an issue link: {example}"
-    },
-    "markdown": {
-      "placeholder": "Write something, or use Markdown…",
-      "syntaxHint": "Markdown: # Heading · **bold** · *italic* · - list · - [ ] to-do · `code` · [link](url)"
-    },
-    "settings": {
-      "title": "Tasks settings",
-      "subtitle": "Iterations, stages, priorities, labels and activity feed of this workspace's tasks",
-      "readOnly": "Only workspace owners and admins can change these settings.",
-      "back": "Back to tasks",
-      "moveUp": "Move up",
-      "moveDown": "Move down",
-      "required": "{name} is required",
-      "colors": {
-        "label": "Color",
-        "current": "Color: {color}",
-        "names": {
-          "slate": "slate",
-          "blue": "blue",
-          "amber": "amber",
-          "purple": "purple",
-          "cyan": "cyan",
-          "green": "green",
-          "red": "red",
-          "orange": "orange",
-          "yellow": "yellow",
-          "pink": "pink"
-        }
-      },
-      "iterations": {
-        "title": "Iterations",
-        "description": "A change applies from the end of the current iteration; existing iterations keep their dates.",
-        "length": "Length",
-        "weeks": "{count, plural, one {# week} other {# weeks}}",
-        "startsOn": "Starts on"
-      },
-      "stages": {
-        "title": "Stages",
-        "description": "Stages in order, shown as columns in the Board layout. Inbox (triage) and Done are required; add your own stages between them. A stage still used by tasks cannot be removed.",
-        "newName": "New stage",
-        "nameLabel": "stage name",
-        "remove": "Remove stage",
-        "add": "Add stage"
-      },
-      "newTasks": {
-        "title": "New tasks",
-        "description": "Stage of a task created in an iteration, or moved out of Inbox. Save new stages before picking them.",
-        "startsIn": "Starts in"
-      },
-      "priorities": {
-        "title": "Priorities",
-        "description": "Most urgent first: sorting and grouping by priority follow this order. A priority still used by tasks cannot be removed.",
-        "newName": "New priority",
-        "nameLabel": "priority name",
-        "remove": "Remove priority",
-        "add": "Add priority"
-      },
-      "labels": {
-        "title": "Suggested labels",
-        "description": "Offered when labelling a task; any other label can still be typed.",
-        "remove": "Remove {label}",
-        "placeholder": "Add a label, then Enter"
-      },
-      "feed": {
-        "title": "Activity feed",
-        "description": "The latest task events of the workspace, newest first, in the Tasks sidebar. Turned off, the sidebar lists the tasks instead.",
-        "show": "Show in sidebar",
-        "on": "On",
-        "limit": "Events shown",
-        "groups": {
-          "tasks": "Tasks",
-          "changes": "Changes",
-          "comments": "Comments"
-        },
-        "kinds": {
-          "created": "Task created",
-          "title": "Renamed",
-          "content": "Description edited",
-          "stage": "Stage changed",
-          "assignees": "Assignees changed",
-          "priority": "Priority changed",
-          "due_date": "Due date changed",
-          "labels": "Labels changed",
-          "github_issue": "GitHub issue linked or unlinked",
-          "iteration": "Moved to another iteration",
-          "archived": "Archived or restored",
-          "deleted": "Task deleted",
-          "comment_added": "Comment added",
-          "comment_replied": "Reply to a comment",
-          "comment_removed": "Comment removed"
-        }
-      },
-      "save": "Save settings"
-    },
-    "events": {
-      "summary": {
-        "created": "{mode, select, feed {created {titled, select, no {“Untitled task”} other {“{task}”}}} other {created the task}}",
-        "renamed": "renamed “{from}” to “{to}”",
-        "content": "{mode, select, feed {edited the description of {titled, select, no {“Untitled task”} other {“{task}”}}} other {edited the description}}",
-        "stage": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} from {from} to {to}} other {moved it from {from} to {to}}}",
-        "assigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task}}",
-        "unassigned": "{mode, select, feed {unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unassigned {removed} from the task}}",
-        "reassigned": "{mode, select, feed {assigned {added} to {titled, select, no {“Untitled task”} other {“{task}”}} and unassigned {removed} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {assigned {added} to the task and unassigned {removed} from the task}}",
-        "assigneesChanged": "changed the assignees{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "prioritySet": "{mode, select, feed {set the priority on {titled, select, no {“Untitled task”} other {“{task}”}} to {priority}} other {set the priority to {priority}}}",
-        "priorityRemoved": "removed the priority{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "dueDateSet": "{mode, select, feed {set the due date on {titled, select, no {“Untitled task”} other {“{task}”}} to {date}} other {set the due date to {date}}}",
-        "dueDateCleared": "cleared the due date{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "labelsAdded": "added {count, plural, one {label} other {labels}} {added}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "labelsRemoved": "removed {count, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "labelsAddedRemoved": "added {addedCount, plural, one {label} other {labels}} {added} and removed {removedCount, plural, one {label} other {labels}} {removed}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "labelsChanged": "changed the labels{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "githubLinked": "{mode, select, feed {linked {titled, select, no {“Untitled task”} other {“{task}”}} to GitHub issue {issue}} other {linked it to GitHub issue {issue}}}",
-        "githubUnlinked": "{mode, select, feed {unlinked GitHub issue {issue} from {titled, select, no {“Untitled task”} other {“{task}”}}} other {unlinked GitHub issue {issue}}}",
-        "iteration": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to {iteration}} other {moved it to {iteration}}}",
-        "backlog": "{mode, select, feed {moved {titled, select, no {“Untitled task”} other {“{task}”}} to the backlog} other {moved it to the backlog}}",
-        "archived": "{mode, select, feed {archived {titled, select, no {“Untitled task”} other {“{task}”}}} other {archived the task}}",
-        "restored": "{mode, select, feed {restored {titled, select, no {“Untitled task”} other {“{task}”}}} other {restored the task}}",
-        "deleted": "{mode, select, feed {deleted {titled, select, no {“Untitled task”} other {“{task}”}}} other {deleted the task}}",
-        "commented": "commented{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
-        "replied": "replied{replyTo, select, yes { to {member}} other {}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}{quoted, select, yes {: “{comment}”} other {}}",
-        "commentRemoved": "removed {whose, select, own {their comment} member {{member}’s comment} other {a comment}}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}",
-        "changed": "changed {field}{mode, select, feed { on {titled, select, no {“Untitled task”} other {“{task}”}}} other {}}"
-      }
     }
   },
   "apps": {
@@ -6485,7 +6465,7 @@
       "previewHint": "Open your running dev server in a new tab",
       "editor": "Coding workspace editor",
       "sandboxReady": "Local sandbox is ready",
-      "sandboxHint": "There is no embedded VS Code in local dev. Browse and edit files under <strong>Code → Repos</strong>, or ask Abi in chat to change the checkout via the OpenCode harness.",
+      "sandboxHint": "There is no embedded VS Code in local dev. Browse and edit files under <strong>Code → Repos</strong>, or start an agent session on the repository.",
       "openRepository": "Open repository",
       "goToRepositories": "Go to repositories",
       "failed": "The workspace failed to start. Try deleting and recreating it.",
@@ -6597,8 +6577,11 @@
           "sheets": "Spreadsheets.",
           "skills": "Saved prompts run as commands.",
           "slides": "Slide decks.",
-          "tasks": "Tasks and their runs.",
-          "vectors": "The vector collections inspected and searched here."
+          "vectors": "The vector collections inspected and searched here.",
+          "agent_session": "Sessions with agents that work in a sandbox or on a person’s machine.",
+          "agent_session_logins": "Each person’s own Claude subscription token for the agent sessions they start (Account › Logins).",
+          "notifications": "Each person’s inbox, bell and web push; offered by the platform only.",
+          "work": "Tasks that move through a workflow, with agents at each stage."
         }
       },
       "general": {
@@ -7982,7 +7965,8 @@
           "domains": "Domains",
           "servers": "Servers",
           "services": "Services",
-          "billing": "Billing"
+          "billing": "Billing",
+          "sandbox-policy": "Sandbox policy"
         }
       },
       "layout": {
@@ -8402,9 +8386,12 @@
           "slides": "Slides",
           "documents": "Documents",
           "sheets": "Sheets",
-          "tasks": "Tasks",
           "orchestrations": "Orchestrations",
-          "vectors": "Vectors"
+          "vectors": "Vectors",
+          "work": "Work",
+          "notifications": "Notifications",
+          "agent_session": "Agent sessions",
+          "agent_session_logins": "Own logins"
         }
       },
       "workspaceNew": {
@@ -10661,7 +10648,7 @@
           },
           "badge": {
             "label": "Badges",
-            "use": "A status, a kind, a count beside a label. Mono for identifiers."
+            "use": "A status, a kind, a count beside a label. Mono for identifiers. CountBadge: a count or a dot on an icon button."
           },
           "input": {
             "label": "Inputs",
@@ -10721,7 +10708,7 @@
           },
           "menu": {
             "label": "Menus",
-            "use": "Menu bars (File / Edit / View), overflow (⋯) and row menus, one style, on Radix. Every app bar (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides, Tasks) is a MenuBar of Menus from data; testId + itemTestIdPrefix name the trigger, panel and rows."
+            "use": "Menu bars (File / Edit / View), overflow (⋯) and row menus, one style, on Radix. Every app bar (Apps, Chat, Datasets, Documents, Events, Files, Graph, Home, Maps, Ontology, Search, Sheets, Slides) is a MenuBar of Menus from data; testId + itemTestIdPrefix name the trigger, panel and rows."
           },
           "hover-tip": {
             "label": "Hover tip",
@@ -10737,7 +10724,7 @@
           },
           "dialog": {
             "label": "Dialog",
-            "use": "Every modal, five widths: sm, md, lg, xl, full. Focus trapped, Escape closes, ⌘↵ submits; dismissible='{false}' keeps it open while an action runs."
+            "use": "Every modal, five widths: sm, md, lg, xl, full; side=\"right\" for a full-height panel on the right. Focus trapped, Escape closes, ⌘↵ submits; dismissible='{false}' keeps it open while an action runs."
           },
           "dialogs": {
             "label": "Confirm and prompt",
@@ -10800,7 +10787,9 @@
             "confirm": "confirm",
             "tones": "tones",
             "ltr": "isolated",
-            "ltrBare": "not isolated"
+            "ltrBare": "not isolated",
+            "side": "side",
+            "onIcon": "on an icon"
           },
           "primary": "Primary",
           "secondary": "Secondary",
@@ -10882,7 +10871,9 @@
           "toastArchiveReady": "Archive reports.zip is ready (1.2 GB)",
           "toastArchiveDetail": "Available until 14:30 (24 h).",
           "toastDownloading": "Downloading reports.zip",
-          "withAction": "With an action"
+          "withAction": "With an action",
+          "sideRight": "right",
+          "dialogRight": "Dialog · right"
         }
       },
       "language": {
@@ -10942,7 +10933,8 @@
           "documents": "Documents",
           "sheets": "Sheets",
           "slides": "Slides",
-          "tasks": "Tasks",
+          "work": "Work",
+          "agentSessions": "Agent sessions",
           "apps": "Apps",
           "marketplace": "Marketplace",
           "orchestrations": "Orchestrations",
@@ -10957,7 +10949,8 @@
           "settings": {
             "workspace": "Workspace settings",
             "organization": "Organization settings",
-            "platform": "Platform settings"
+            "platform": "Platform settings",
+            "sandboxPolicy": "Sandbox policy"
           },
           "access": "Access",
           "people": "People",
@@ -10966,6 +10959,129 @@
           "analytics": "Analytics",
           "requests": "Requests"
         }
+      }
+    },
+    "sandboxPolicy": {
+      "floor": {
+        "unreadable": "You cannot read the organization’s sandbox policy. Its blocks and its boundary still apply: an entry that they refuse shows under Inactive entries, and a save says why.",
+        "allowed": "Allowed by the organization",
+        "noBoundary": "No boundary: the workspace may allow any host that is not blocked.",
+        "accessRequests": "{allowed, select, true {Access requests: on (an agent may ask for another host)} other {Access requests: off (the sandbox refuses at once)}}",
+        "directMode": "{allowed, select, true {Direct mode on enrolled machines: allowed (an agent may run as its user, with no sandbox)} other {Direct mode on enrolled machines: off (every agent on a machine runs in its sandbox)}}",
+        "title": "The organization’s rules",
+        "description": "They apply to every sandbox of this workspace. Read only."
+      },
+      "none": "None.",
+      "blocked": "Blocked hosts",
+      "boundary": "Boundary",
+      "allowed": "Allowed hosts",
+      "requests": {
+        "process": "Process:",
+        "processNotNamed": "not named",
+        "allowSandbox": "Allow in this sandbox",
+        "allowWorkspace": "Allow in this workspace",
+        "reject": "Reject",
+        "moreFailed": "More requests could not be read",
+        "notOpen": "This request is not open any more",
+        "answerFailed": "The answer was not sent",
+        "policyNotReread": "The host is allowed, but the policy was not read again",
+        "reloadFirst": "Reload the page before you save: a save now would be refused.",
+        "title": "Pending access requests",
+        "description": "An agent’s sandbox denied these connections. Allow the host in that sandbox only, or in every sandbox of this workspace.",
+        "empty": "No request waits for an answer."
+      },
+      "title": "Sandbox policy",
+      "workspace": {
+        "description": "The hosts that the agents’ sandboxes in this workspace may reach. The organization’s blocks win over every entry here.",
+        "notOffered": "Agent sessions are not offered in this workspace",
+        "forbidden": "You may not read the sandbox policy of this workspace.",
+        "readOnly": "You can read this policy. Only the workspace’s admins change it.",
+        "allowedHint": "Every sandbox of this workspace reaches them, unless a level blocks them.",
+        "allowedEmpty": "No host is allowed in this workspace.",
+        "blockedHint": "No sandbox of this workspace reaches them.",
+        "blockedEmpty": "No host is blocked in this workspace."
+      },
+      "discard": "Discard",
+      "loading": "Loading the sandbox policy…",
+      "unreadable": "The sandbox policy could not be read.",
+      "blockHost": "Block a host",
+      "inactive": {
+        "title": "Inactive entries",
+        "description": "Allowed entries that a block or the organization’s boundary leaves out, and why.",
+        "empty": "No entry is inactive."
+      },
+      "decisions": {
+        "title": "Recent decisions",
+        "empty": "No request was answered yet.",
+        "workspace": "Allowed in this workspace",
+        "project": "Allowed in the project",
+        "sandbox": "Allowed in this sandbox",
+        "rejected": "Rejected",
+        "refused": "Refused by the policy",
+        "closed": "Closed with no answer",
+        "waits": "Waits for an answer",
+        "by": "{who, select, service {by the service} you {by you} other {by another person}}"
+      },
+      "organization": {
+        "description": "The hosts that the agents’ sandboxes may reach, in every workspace of this organization. A block wins over every allowed entry.",
+        "notOffered": "Agent sessions are not offered in this organization",
+        "notOfferedHint": "Offer the feature in Access › Features to set the hosts that the agents’ sandboxes may reach.",
+        "forbidden": "You may not read the sandbox policy of this organization.",
+        "readOnly": "You can read this policy. Only the organization’s admins change it.",
+        "blockedHint": "No sandbox reaches them. No workspace or approval allows them.",
+        "blockedEmpty": "No host is blocked.",
+        "boundaryHint": "When the boundary has entries, a workspace allows only hosts inside it, and an approval too. Empty: no boundary.",
+        "boundaryEmpty": "No boundary: a workspace may allow any host that is not blocked.",
+        "boundaryAdd": "Add to the boundary",
+        "allowedHint": "Every sandbox of the organization reaches them, unless a level blocks them.",
+        "allowedEmpty": "No host is allowed at the organization.",
+        "accessRequests": "Access requests",
+        "accessRequestsHint": "An agent may ask for a host that its sandbox denies. An approver answers. Off: the sandbox refuses at once.",
+        "machines": "Enrolled machines",
+        "machinesHint": "A person can run an agent session on their own machine (Account › Machines). The agent runs in a sandbox on that machine, with this policy.",
+        "direct": "Allow direct mode: an agent may run directly as its user, with no sandbox. The machine’s node must allow it too (abi-node up --allow-direct), and the person asks for it when the session starts.",
+        "directHint": "In direct mode the agent has the user’s files and logins on that machine, and this policy does not apply. Each direct start is in the activity log."
+      },
+      "lists": {
+        "duplicate": "This entry is in the list already.",
+        "remove": "Remove {label}",
+        "patternHint": "A host name, or *. and a domain. Add :port for one port only.",
+        "http": "HTTP, {access}",
+        "defaultProcesses": "Default processes",
+        "duplicateHostPort": "This host and port are in the list already.",
+        "host": "Host",
+        "hostHint": "A host name, or *. and a domain (one label under it). Port 443 unless you add :port.",
+        "protocol": "Protocol",
+        "full": "Full",
+        "processesHint": "Optional. Absolute paths, separated by commas. Empty: the platform’s default processes.",
+        "note": "Note"
+      },
+      "everyPort": "{host} (every port)",
+      "errors": {
+        "host": "Type a host name.",
+        "hostOnly": "Type a host name only, with no scheme, path or user.",
+        "hostBeforePort": "Type a host name before the port.",
+        "port": "A port is a number from 1 to 65535.",
+        "binary": "A binary is an absolute path: {path}",
+        "conflict": "The policy changed since you opened it. Reload the page, then make your change again.",
+        "forbidden": "You may not change this policy.",
+        "notOffered": "Agent sessions are not offered here.",
+        "notSaved": "The policy was not saved. Try again."
+      },
+      "sources": {
+        "project": "Project",
+        "grant": "Approved request"
+      },
+      "reasons": {
+        "blocked": "Blocked",
+        "outsideBoundary": "Outside the boundary",
+        "sandboxHost": "The sandbox’s host"
+      },
+      "saved": {
+        "updated": "{count, plural, one {# running sandbox updated} other {# running sandboxes updated}}",
+        "pending": "{count} still updating",
+        "failed": "{count} not updated yet (ABI tries again)",
+        "summary": "Saved: {parts}."
       }
     }
   },
@@ -11495,7 +11611,8 @@
           "skills": "Reusable prompts, run in the chat with /{slug}",
           "vectors": "The vector collections this workspace uses",
           "workflows": "The module workflows and pipelines of this workspace",
-          "orchestrations": "Jobs, workflows and pipelines of the modules this workspace offers"
+          "orchestrations": "Jobs, workflows and pipelines of the modules this workspace offers",
+          "sandbox-policy": "The hosts the agents’ sandboxes may reach, and their access requests"
         },
         "organization": {
           "general": "Name and identity of the organization",
@@ -11521,7 +11638,8 @@
           "domains": "The email domains of the organization",
           "servers": "The servers of the organization",
           "services": "Platform services with a web UI",
-          "billing": "Plan and invoices"
+          "billing": "Plan and invoices",
+          "sandbox-policy": "The hosts the agents’ sandboxes may reach, in every workspace"
         },
         "platform": {
           "general": "Name and identity every organization shares",
@@ -11582,7 +11700,10 @@
           "profile": "Your name, photo and contact details",
           "appearance": "Light or dark theme",
           "api-keys": "Your keys to call the API",
-          "usage": "Your activity across organizations and workspaces"
+          "usage": "Your activity across organizations and workspaces",
+          "notifications": "What you are told, and how",
+          "machines": "Your computers that run agent sessions",
+          "logins": "Your own subscription logins for agent sessions"
         },
         "scope": {
           "workspaceOrganization": "The organization of the workspace below. Another one opens its first workspace",
@@ -11949,7 +12070,7 @@
     "levelPolicies": {
       "external_viewer": "A client on a portal (#2047): no built-in role. Features: chat, files and apps; the agent and app of their portal group, the workspace’s files, their own chats. The member model set.",
       "viewer": "Read only, in the workspaces they belong to. Features: apps. No model.",
-      "member": "Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search, tasks and vectors. The workspace’s agents and apps, and the deployment’s member model set.",
+      "member": "Work in the workspaces they belong to: read and write. Features: apps, chat, files, datasets, graph, maps, ontology, search and vectors. The workspace’s agents and apps, and the deployment’s member model set.",
       "admin": "Administer a workspace: its settings, people, workflows and maps. Every feature, the workspace’s workflows, pipelines and maps, and every model."
     },
     "capabilityGroups": {
@@ -12758,6 +12879,1266 @@
           "gallery": "Gallery"
         }
       }
+    }
+  },
+  "agentSessions": {
+    "view": {
+      "contextTitle": "Context: {used, number} of {size, number} tokens ({percent}%)",
+      "contextUsed": "Context used",
+      "turnRuns": "A turn runs already",
+      "turnRunsDetail": "Wait for it to end, or stop it.",
+      "noSlot": "No free agent slot. Try again later.",
+      "answeredAlready": "This request is answered already",
+      "answerNotSent": "The answer was not sent",
+      "notOpen": "This request is not open any more",
+      "addWhenWaits": "Add files when the agent waits for your message",
+      "tooBig": "{count, plural, one {This file is too big} other {These files are too big}}",
+      "tooBigDetail": "A file has at most {size}: {names}",
+      "tooMany": "A message has at most {max} files",
+      "fileNotAdded": "The file was not added",
+      "messageNotSent": "The message was not sent",
+      "turnNotStopped": "The turn was not stopped",
+      "notResumed": "The session did not resume",
+      "notClosed": "The session was not closed",
+      "terminalNotStarted": "The terminal did not start",
+      "terminalNotGivenBack": "The terminal was not given back",
+      "resume": "Resume",
+      "closeSession": "Close the session",
+      "notFound": "This session was not found",
+      "notFoundDetail": "It does not exist, or it is not yours.",
+      "backToSessions": "Back to the sessions",
+      "forbidden": "You may not open this session.",
+      "tryingAgain": "The session could not be read. Trying again…",
+      "loading": "Loading the session…",
+      "machine": "Machine {id}",
+      "reconnecting": "Reconnecting…",
+      "reconnectingHint": "The connection dropped: it connects again",
+      "takeOver": "Take over",
+      "takeOverHint": "Work in the agent’s own terminal, in the same session",
+      "giveBack": "Give back",
+      "giveBackHint": "Stop the terminal and give the session back to the agent",
+      "stop": "Stop",
+      "starts": "The agent starts…",
+      "newEvents": "New events",
+      "failedNote": "The session failed to start. It is read only: start a new session.",
+      "closedNote": "The session is closed. It is read only: start a new session.",
+      "terminalNote": "You work in the terminal above. Give it back to write to the agent here.",
+      "waitsForAnswer": "The agent waits for your answer above ({count, plural, one {# request} other {# requests}}).",
+      "filesToSend": "Files to send",
+      "message": "Message",
+      "messageToAgent": "Message to the agent",
+      "inTerminal": "The session is in the terminal",
+      "working": "The agent is working…",
+      "writeToAgent": "Write to the agent (Ctrl+Enter sends)",
+      "addFiles": "Add files",
+      "addFilesHint": "Add files (or paste, or drop them here)",
+      "send": "Send",
+      "confirmTakeOver": {
+        "title": "Take over during a turn?",
+        "detail": "The running turn is cancelled. Then the agent’s own terminal starts in the same session.",
+        "confirm": "Cancel the turn and take over",
+        "keep": "Keep the turn"
+      },
+      "confirmClose": {
+        "title": "Close this session?",
+        "detail": "The agent stops and the session becomes read only. You cannot open it again."
+      }
+    },
+    "requests": {
+      "asksPermission": "The agent asks for permission",
+      "waits": "Waits for an answer",
+      "cancelled": "Cancelled",
+      "answered": "Answered",
+      "closed": "Closed with no answer",
+      "choose": "Choose…",
+      "asksQuestion": "The agent has a question",
+      "openLink": "Open the link",
+      "accept": "Accept",
+      "decline": "Decline",
+      "answeredWith": "Answered: {summary}",
+      "declined": "Declined",
+      "closedReason": "Closed with no answer: {reason}",
+      "allowedWorkspace": "Allowed in this workspace",
+      "allowedProject": "Allowed in the project",
+      "allowedSandbox": "Allowed in this sandbox",
+      "rejected": "Rejected",
+      "sent": "Your answer was sent.",
+      "notOpen": "This request is not open any more.",
+      "asksNetwork": "The agent’s sandbox asks for network access",
+      "host": "Host",
+      "notNamed": "not named",
+      "rule": "Rule",
+      "allowSandbox": "Allow in this sandbox",
+      "allowWorkspace": "Allow in this workspace",
+      "reject": "Reject",
+      "adminMustApproveRejectable": "A workspace admin must approve it. You can reject it.",
+      "adminMustApprove": "A workspace admin must approve it.",
+      "withBy": "{who, select, service {{answer} (by the service)} you {{answer} (by you)} other {{answer} (by another person)}}",
+      "wholeNumber": "A whole number",
+      "aNumber": "A number"
+    },
+    "timeline": {
+      "toolStatus": {
+        "pending": "Pending",
+        "running": "Running",
+        "failed": "Failed"
+      },
+      "tool": "Tool",
+      "input": "Input",
+      "output": "Output",
+      "result": "Result",
+      "terminal": "Terminal {terminal_id}",
+      "plan": "Plan",
+      "thinking": "Thinking…",
+      "fromTerminal": "From the terminal",
+      "status": {
+        "stopped": "The agent stopped",
+        "closed": "The session is closed",
+        "failed": "The session failed"
+      },
+      "takenOver": "{cancelled, select, true {Taken over in the terminal (the running turn was cancelled)} other {Taken over in the terminal}}",
+      "mode": "Mode: {mode}",
+      "planStatus": "{status, select, completed {done} in_progress {in progress} other {pending}}",
+      "givenBack": "Given back to the agent",
+      "givenBackReason": "Given back to the agent: {reason}",
+      "imported": "{count, plural, =0 {{why} (nothing new from the terminal)} one {{why} (# event from the terminal)} other {{why} (# events from the terminal)}}",
+      "importSkipped": "{why} (the terminal’s turns could not be added here)",
+      "tokens": "{count, plural, one {# token} other {# tokens}}"
+    },
+    "start": {
+      "profilesFailed": "The profiles could not be read",
+      "notStarted": "The session did not start",
+      "loadingProfiles": "Loading the profiles…",
+      "noProfile": "No agent profile is available to you in this workspace. Ask a workspace admin.",
+      "chooseProfile": "Choose a profile…",
+      "runOn": "Run on",
+      "sandboxHint": "In a sandbox on your machine, unless you choose to run directly as you.",
+      "direct": "Run directly as you on this machine, with no sandbox: the agent has your files and logins there.",
+      "repository": "Repository (optional)",
+      "repositoryHint": "Cloned into the session’s sandbox",
+      "branch": "Branch",
+      "runsOn": "Runs on",
+      "runsOnHint": "Your own login stays out of the agent’s sandbox: the sandbox sees a placeholder only.",
+      "title": "Title (optional)",
+      "firstPrompt": "First prompt",
+      "firstPromptHint": "Optional: you can also write it once the agent is ready",
+      "start": "Start",
+      "modelNotOffered": "{name} (model not offered here)"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "since": "Taken over since {since}",
+      "connecting": "Connecting…",
+      "reconnecting": "Reconnecting…",
+      "reconnectingHint": "The connection dropped: it connects again",
+      "youType": "You type here",
+      "readOnly": "Read only: another tab has the keyboard.",
+      "takeKeyboard": "Take the keyboard here",
+      "connectAgain": "Connect again",
+      "notLoaded": "The terminal could not load in this browser.",
+      "end": {
+        "givenBack": "The terminal was given back to the agent.",
+        "exited": "The terminal program exited. The agent starts again.",
+        "noTab": "No browser tab was open for a long time: the terminal was given back.",
+        "engineStopped": "The engine stopped. The terminal ended.",
+        "sessionClosed": "The session was closed.",
+        "failed": "The terminal failed. The agent starts again.",
+        "accessEnded": "Your access to this terminal ended.",
+        "tooLarge": "A message was too large: the terminal closed this tab.",
+        "lost": "The connection to the terminal was lost.",
+        "notTakenOver": "The session is not taken over any more.",
+        "endedReason": "The terminal ended ({reason}).",
+        "ended": "The terminal ended."
+      }
+    },
+    "diff": {
+      "new": "new",
+      "noChange": "No change",
+      "showAll": "{count, plural, one {Show all (# more line)} other {Show all (# more lines)}}"
+    },
+    "file": {
+      "uploading": "Uploading",
+      "remove": "Remove {name}"
+    },
+    "cut": "Cut: the full text is too long to show",
+    "listFailed": "The sessions could not be read",
+    "readFailed": "The session could not be read",
+    "pages": {
+      "title": "Agent sessions",
+      "pick": "Pick a session or start one",
+      "pickHint": "An agent works in a sandbox of its own. It asks you before it does what its profile does not allow.",
+      "new": "New session",
+      "newAgentSession": "New agent session",
+      "newHint": "The agent starts in a sandbox of its own, with the profile you pick.",
+      "session": "Agent session"
+    },
+    "errors": {
+      "notFound": "Not found",
+      "forbidden": "You may not do this",
+      "tooBig": "The file is too big",
+      "capacity": "No free agent slot. Try again later.",
+      "unavailable": "The agent service is not available here"
+    },
+    "reasons": {
+      "stopped": "Stopped",
+      "restart": "Interrupted by a restart",
+      "maxTokens": "Max tokens",
+      "maxTurns": "Max turn requests",
+      "refused": "Refused",
+      "givenBack": "given back",
+      "exited": "the terminal program exited",
+      "noTab": "no browser tab was open for a long time",
+      "engineStopped": "the engine stopped",
+      "sessionClosed": "the session was closed",
+      "terminalFailed": "the terminal failed"
+    },
+    "list": {
+      "groups": {
+        "waiting": "Waiting",
+        "running": "Running",
+        "recent": "Recent"
+      },
+      "states": {
+        "starting": "Starting",
+        "idle": "Ready",
+        "running": "Running",
+        "waiting": "Waits for you",
+        "takenOver": "In the terminal",
+        "stopped": "Stopped",
+        "closed": "Closed",
+        "failed": "Failed"
+      }
+    },
+    "runOn": {
+      "abi": "ABI (a sandbox on the platform)",
+      "organizationNoDirect": "The agent runs in a sandbox on the machine: your organization does not allow direct mode.",
+      "nodeNoDirect": "The agent runs in a sandbox on the machine: its node does not allow direct mode (abi-node up --allow-direct).",
+      "refused": {
+        "organisation": "your organization does not allow direct mode",
+        "machine": "the machine’s node does not allow it (abi-node up --allow-direct)"
+      },
+      "offline": "{name} (offline)",
+      "direct": "{named, select, yes {Runs directly as you on the machine {machine}, with no sandbox.} other {Runs directly as you on an enrolled machine, with no sandbox.}}",
+      "directRefused": "{named, select, yes {Runs in a sandbox on the machine {machine}: direct mode was asked, and {reasons}.} other {Runs in a sandbox on an enrolled machine: direct mode was asked, and {reasons}.}}",
+      "sandbox": "{named, select, yes {Runs in a sandbox on the machine {machine}.} other {Runs in a sandbox on an enrolled machine.}}"
+    },
+    "credential": {
+      "yourOrder": "Your order (Account › Logins)",
+      "organisationKey": "Organisation key",
+      "runsOnOrganisation": "Runs on the organisation key",
+      "limitNow": "Usage limit until {clock}: it continues now",
+      "limitIn": "Usage limit until {clock}: it continues by itself {in}",
+      "runsOn": "Runs on {name}",
+      "runsOnOne": "Runs on one of your logins"
+    },
+    "stopNote": {
+      "idle": "The agent stopped after a time with no work. A new message starts it again.",
+      "usageWait": "The agent waits for the usage limit of your logins and continues by itself at the reset. You can also resume it on another credential.",
+      "usageLimit": "The agent stopped at the usage limit of your logins. A new message starts it again when one of them has room.",
+      "loginRemoved": "The agent stopped because its login was removed or got a new token. A new message starts it again on the first credential of your order that has room.",
+      "loginNotOffered": "The agent stopped because this workspace no longer offers your own logins. A new message starts it again on a credential that the workspace offers.",
+      "stopped": "The agent stopped. A new message starts it again."
+    }
+  },
+  "work": {
+    "board": {
+      "projectNumber": "Project {id}",
+      "mayNotMove": "You may not move #{id}",
+      "notMoved": "#{id} did not move",
+      "approvesStage": "A move to {label} approves a stage: you may not approve it.",
+      "notTaken": "This column does not take it",
+      "notArchived": "#{id} was not archived",
+      "notFinal": "#{id} is not in a final column",
+      "notFinalDetail": "Only a task in a final column (Done) is archived.",
+      "mayNotArchive": "You may not archive #{id}",
+      "allProjects": "All projects",
+      "title": "Work",
+      "filters": "Board filters",
+      "search": "Search tasks (/)",
+      "project": "Project",
+      "mine": "Mine",
+      "needsYou": "Needs you",
+      "needsYouKey": "Needs you (f)",
+      "hideDone": "Hide Done",
+      "hideDoneKey": "Hide Done (d)",
+      "archived": "Archived",
+      "viewKey": "View (v)",
+      "newTask": "New task",
+      "newTaskKey": "New task (n)",
+      "loading": "Loading the board…",
+      "noArchived": "No archived task",
+      "empty": "No task yet",
+      "noMatch": "No task matches the filters",
+      "emptyHint": "A new task starts in the column that its workflow gives it.",
+      "itIsIn": "It is in {where}.",
+      "archiveTitle": "Archive #{id}?",
+      "archiveDetail": "{title}\nIt leaves the board. The List view shows it with Archived.",
+      "created": "#{id} created",
+      "noSuchColumn": "#{id} follows {workflow}, which has no {column} column.",
+      "noSuchColumnUnnamed": "#{id} follows a workflow which has no {column} column.",
+      "keys": {
+        "nextTask": "Next task",
+        "previousTask": "Previous task",
+        "previousColumn": "Previous column",
+        "nextColumn": "Next column",
+        "openSide": "Open in the side panel",
+        "openFull": "Open at full size",
+        "newTask": "New task",
+        "moveTo": "Move to…",
+        "up": "Up in its column",
+        "down": "Down in its column",
+        "archive": "Archive (in a final column)",
+        "fold": "Fold or unfold subtasks",
+        "needsYou": "Needs you",
+        "toggleDone": "Hide or show Done",
+        "nextView": "Next view",
+        "close": "Close the panel, or clear"
+      }
+    },
+    "projects": {
+      "errors": {
+        "conflict": "Someone changed this project first. The list is read again: try again.",
+        "forbidden": "You may not change this project.",
+        "gone": "This project is gone."
+      },
+      "new": "New project",
+      "title": "Projects",
+      "next": "Next project",
+      "previous": "Previous project",
+      "description": "A project holds tasks. Its workflow says the columns its new tasks move through.",
+      "loading": "Loading projects…",
+      "empty": "No project yet",
+      "emptyCreate": "Make one to give its tasks a workflow.",
+      "emptyAsk": "An admin of this workspace makes them.",
+      "default": "{name} (the default)",
+      "workflowChanged": "Workflow changed",
+      "workflowChangedDetail": "The new tasks of {name} follow it.",
+      "workflowNotChanged": "The workflow did not change",
+      "openBoard": "Open the board of {name}",
+      "workflow": "Workflow",
+      "made": "Project made",
+      "renamed": "Project renamed",
+      "renameTitle": "Rename the project",
+      "make": "Make the project"
+    },
+    "workflows": {
+      "next": "Next workflow",
+      "previous": "Previous workflow",
+      "deleted": "{name} is deleted",
+      "copyOf": "A copy of {name}",
+      "copyOfStandard": "A copy of Standard",
+      "empty": "An empty workflow",
+      "duplicate": "Duplicate",
+      "makeDefault": "Make default",
+      "isDefault": "{name} is the default",
+      "description": "A workflow is the columns a task moves through, the agents at each, and who moves it on.",
+      "loading": "Loading workflows…",
+      "none": "No workflow yet",
+      "default": "Default",
+      "actionsFor": "Actions for {name}",
+      "deleteTitle": "Delete {name}?",
+      "deleteUnnamed": "Delete the workflow?",
+      "deleteDetail": "The workflow is deleted for all the workspace. A workflow that projects, other workflows or tasks use cannot be deleted.",
+      "unused": "No project uses it",
+      "usedByMore": "Used by {names} and {more, plural, one {# more} other {# more}}",
+      "usedBy": "Used by {names}"
+    },
+    "workflow": {
+      "all": "All workflows",
+      "workflow": "Workflow",
+      "notHere": "This workflow is not here",
+      "notHereDetail": "It was deleted, or you may not see it.",
+      "default": "Default",
+      "readOnly": "You may read this workflow. Only the workspace’s administrators change it.",
+      "phone": "On a phone the editor is read only: open this workflow on a larger screen to change it.",
+      "optionsFailed": "The editor’s options cannot be read now, so it is read only: {error}",
+      "loading": "Loading the workflow…"
+    },
+    "coordinators": {
+      "page": {
+        "tabs": {
+          "mine": "My coordinators",
+          "requests": "Requests",
+          "master": "Master"
+        },
+        "title": "Coordinators",
+        "description": "Your coordinators follow your own tasks in this Business workspace and act for you, each with its own account. Only you see them.",
+        "loading": "Loading your coordinators…",
+        "empty": "No coordinator here",
+        "emptyHint": "A coordinator comes with each project of this Business workspace.",
+        "loadingRequests": "Loading the requests…",
+        "myRequests": "My coordinators’ requests",
+        "noRequest": "Your coordinators ask you nothing now.",
+        "approvals": "Approvals for me",
+        "noApproval": "No request waits for your approval.",
+        "requestSettled": "Request {request} is settled, or it is not yours to answer.",
+        "masterSettled": "Master request {request} is answered, or it is not yours to answer."
+      },
+      "place": {
+        "workspace": "This Business workspace",
+        "organisation": "The organisation",
+        "project": "Project {id}"
+      },
+      "kind": {
+        "organisation": "Organisation",
+        "workspace": "Business workspace",
+        "project": "Project"
+      },
+      "offIdle": "Its last session stays open, idle: it acts no more. Switch it on again to go on with the same conversation.",
+      "state": {
+        "live": "Live",
+        "starting": "Starting",
+        "refused": "Refused",
+        "asleep": "Asleep",
+        "stopped": "Stopped"
+      },
+      "author": {
+        "coordinator": "Coordinator"
+      },
+      "settings": {
+        "wholeNumber": "A whole number from {min} to {max}",
+        "chooseProject": "Choose a project",
+        "recipes": {
+          "project": "Project coordinators",
+          "workspace": "Business workspace coordinators",
+          "organisation": "Organisation coordinators",
+          "master": "Masters"
+        },
+        "numbers": {
+          "wait": {
+            "label": "Wait timeout (minutes)",
+            "hint": "A wait that a coordinator holds this long goes to its person."
+          },
+          "idle": {
+            "label": "Idle stop (minutes)",
+            "hint": "A coordinator with nothing to do stops after this time."
+          },
+          "quiet": {
+            "label": "Quiet time (minutes)",
+            "hint": "A project with no agent at work this long wakes its coordinator. 0: never."
+          },
+          "threads": {
+            "label": "Open threads",
+            "hint": "The open threads of one coordinator, at most."
+          }
+        },
+        "loading": "Loading the settings…",
+        "saved": "Settings › Coordinators saved",
+        "title": "Settings › Coordinators",
+        "description": "These settings hold for the whole organisation. Each person switches their own coordinators on and chooses their profile.",
+        "stale": "Someone saved these settings since you read them.",
+        "readAgain": "Read them again",
+        "defaultProfiles": "Default profiles",
+        "limits": "Limits",
+        "homeProject": "Home project",
+        "homeProjectHint": "Where the organisation’s coordinators and the Masters run.",
+        "project": "Project {id}",
+        "model": "Model",
+        "agentDefault": "The agent’s default",
+        "effort": "Effort"
+      },
+      "chat": {
+        "woken": "Coordinator woken",
+        "threadClosed": "Thread closed",
+        "of": "Chat of {title}",
+        "back": "Back to its chat",
+        "wake": "Wake",
+        "closeThread": "Close thread",
+        "threads": "Threads",
+        "newThread": "New thread",
+        "noThread": "No thread yet.",
+        "ended": "Ended",
+        "closeTitle": "Close this thread?",
+        "closeDetail": "Its agent stops. The thread stays, to read; nobody writes in it again.",
+        "loading": "Loading the chat…",
+        "older": "Load older",
+        "empty": "Nothing yet.",
+        "task": "Task #{id}",
+        "threadEnded": "This thread has ended: you can read it, not write in it.",
+        "message": "Message",
+        "write": "Write to your coordinator…",
+        "switchOnFirst": "Switch it on to write to it",
+        "send": "Send",
+        "newThreadDetail": "A thread on one subject, with an agent of its own. Your coordinator keeps its main chat.",
+        "openThread": "Open thread",
+        "subject": "Subject",
+        "firstMessage": "First message",
+        "threadOf": "Thread of {title}",
+        "wrappedUp": "Wrapped up",
+        "closed": "Closed"
+      },
+      "master": {
+        "loading": "Loading your Master…",
+        "stopped": "Master stopped",
+        "starting": "Master starting",
+        "none": "You have no Master through this Business workspace: a Master runs for the people of its organisation, through a Business workspace of their own. Ask an admin for a role in this one.",
+        "title": "Your Master",
+        "defaultProfile": "The default profile",
+        "startAgain": "Start again",
+        "start": "Start",
+        "stop": "Stop",
+        "openSession": "Open its session",
+        "itsRequests": "Its write requests",
+        "requests": "Write requests",
+        "loadingRequests": "Loading its requests…",
+        "noRequest": "No write request.",
+        "noOutput": "(no output)",
+        "approve": "Approve",
+        "deny": "Deny",
+        "showOutput": "Show output",
+        "denyTitle": "Deny Master request {id}?",
+        "why": "Why (optional): the Master reads it",
+        "requestApproved": "Master request {id} approved",
+        "requestDenied": "Master request {id} denied",
+        "runsIn": "runs in {project}",
+        "projectNumber": "project {id}",
+        "request": "Request {id}",
+        "masterOf": "Master of {person}",
+        "anotherPerson": "another person",
+        "needs": "needs {what}",
+        "answered": "answered {status}",
+        "requestState": "{state, select, pending {pending} approved {approved} denied {denied} other {{state}}}"
+      },
+      "list": {
+        "consent": "Your coordinator acts for you, with its own account, only on your tasks. It reads your tasks and your agents’ waits, and it can answer, tell, resume and restart your own agent sessions. It asks you before it does more. Switch it off at any time: that takes your consent back and stops it.",
+        "default": "Default",
+        "inherited": "{words} (default)",
+        "switchedOn": "Coordinator switched on",
+        "switchedOff": "Coordinator switched off",
+        "title": "My coordinators",
+        "unread": "{unread, plural, one {# unread} other {# unread}}, {requests, plural, one {# request} other {# requests}}",
+        "chat": "Chat",
+        "openChat": "Open the chat of {title}",
+        "profileOf": "Profile of {title}",
+        "switchOff": "Switch off",
+        "switchOn": "Switch on",
+        "profileSaved": "Profile saved",
+        "profileDetail": "The agent it runs. The default is the one Settings › Coordinators gives its kind.",
+        "agentProfile": "Agent profile",
+        "kindDefault": "Default of its kind",
+        "model": "Model",
+        "agentDefault": "The agent’s default",
+        "effort": "Effort",
+        "switchOnTitle": "Switch on the coordinator of {title}?"
+      },
+      "requests": {
+        "approved": "Request {id} approved",
+        "declined": "Request {id} declined",
+        "task": "Task #{id}",
+        "steps": "Steps",
+        "needsApprover": "Needs an approver",
+        "forYou": "For your approval",
+        "approve": "Approve",
+        "decline": "Decline",
+        "approverSettles": "An approver of the project settles it.",
+        "declineTitle": "Decline request {id}?",
+        "why": "Why (optional): its coordinator reads it",
+        "request": "Request {id}: {what}",
+        "ownMaster": "a Master of its own",
+        "coordinatorOf": "Coordinator of {place}",
+        "otherWorkspace": "another Business workspace ({id})"
+      }
+    },
+    "schedules": {
+      "page": {
+        "new": "New schedule",
+        "title": "Schedules",
+        "next": "Next schedule",
+        "previous": "Previous schedule",
+        "description": "A schedule makes a task in its project at each due time. While the last task it made is open, the next run is skipped.",
+        "loading": "Loading schedules…",
+        "empty": "No schedule yet",
+        "emptyCreate": "Make one to get a task at the times you choose.",
+        "emptyAsk": "An admin of this workspace makes them.",
+        "made": "Schedule made",
+        "saved": "Schedule saved"
+      },
+      "problems": {
+        "project": "Choose a project.",
+        "title": "Give it a title.",
+        "cron": "Give the times, as a cron expression.",
+        "timezone": "Give a time zone."
+      },
+      "start": {
+        "notIncoming": "The first column that is not Incoming",
+        "notIncomingNamed": "The first column that is not Incoming ({label})",
+        "first": "The first column ({label})"
+      },
+      "run": {
+        "created": "Created",
+        "skipped": "Skipped: the last task is still open",
+        "caughtUp": "Caught up",
+        "failed": "Failed",
+        "failedFor": "Failed: {reason}"
+      },
+      "pausedOwner": "Paused: its owner no longer works on this project. Hand it over, then resume it.",
+      "paused": "Paused",
+      "noOwner": "No owner",
+      "form": {
+        "changed": "Someone changed this schedule since you opened it. It is read again: save again to keep your values.",
+        "forbidden": "You may not change schedules in this project.",
+        "gone": "This schedule, or its project, is gone.",
+        "new": "New schedule",
+        "change": "Change the schedule",
+        "make": "Make the schedule",
+        "times": "Times",
+        "cron": "Cron expression",
+        "cronHint": "Minute, hour, day of the month, month, day of the week. 0 9 * * 1-5: each weekday at 09:00.",
+        "timezone": "Time zone",
+        "makes": "Each run makes this task",
+        "project": "Project",
+        "chooseProject": "Choose a project",
+        "workflow": "Workflow",
+        "projectWorkflow": "The project’s workflow",
+        "startColumn": "Start column",
+        "links": "Links",
+        "linksHint": "One a line.",
+        "branches": "Branches",
+        "target": "Target branch",
+        "defaultBranch": "Empty: the project’s default branch.",
+        "lands": "The work lands on the target branch",
+        "newBranch": "Make a new branch for each task",
+        "newBranchFrom": "New branch from",
+        "startAgent": "Start agent",
+        "profile": "Agent profile",
+        "workflowAgent": "The workflow’s agent",
+        "model": "Model",
+        "profileModel": "The profile’s model",
+        "effort": "Effort",
+        "profileEffort": "The profile’s effort",
+        "nextRuns": "Next runs",
+        "reading": "Reading…",
+        "never": "These times never come."
+      },
+      "list": {
+        "title": "Schedules",
+        "schedule": "Schedule",
+        "times": "Times",
+        "next": "Next run",
+        "last": "Last run",
+        "deleted": "Schedule deleted",
+        "project": "Project {id}",
+        "paused": "Paused",
+        "notYet": "Not yet",
+        "busy": "Not run: the task of the last run is still open.",
+        "openTask": "Open #{id}",
+        "changeNamed": "Change {title}",
+        "change": "Change",
+        "resumeNamed": "Resume {title}",
+        "resume": "Resume",
+        "resumed": "Resumed",
+        "pauseNamed": "Pause {title}",
+        "pause": "Pause",
+        "pausedNow": "Paused",
+        "runNamed": "Run {title} now",
+        "run": "Run now",
+        "ran": "Ran now",
+        "filesOf": "Files of {title}",
+        "files": "Files ({count})",
+        "handOverNamed": "Hand over {title}",
+        "handOver": "Hand over",
+        "deleteNamed": "Delete {title}",
+        "deleteTitle": "Delete this schedule?",
+        "deleteDetail": "{title} makes no more tasks. The tasks it made stay."
+      },
+      "dialogs": {
+        "forbidden": "You may not change this schedule.",
+        "gone": "This schedule is gone.",
+        "conflict": "Someone changed this schedule first. It is read again: try again.",
+        "filesOf": "Files of {title}",
+        "filesHint": "Each run’s task gets a copy of these files.",
+        "noFile": "No file.",
+        "download": "Download {name}",
+        "notDownloaded": "The file was not downloaded",
+        "remove": "Remove {name}",
+        "adding": "Adding {name}…",
+        "add": "Add files",
+        "upTo": "Up to {max} a file.",
+        "removeTitle": "Remove this file?",
+        "removeDetail": "The next tasks do not get {name}. The tasks made already keep their copy.",
+        "membersNotRead": "The members were not read. {error}",
+        "handedOver": "Handed over",
+        "handOverTitle": "Hand over the schedule",
+        "handOverDetail": "The schedule, and the tasks of its next runs, go to this person. They must work on its project.",
+        "handOver": "Hand over",
+        "newOwner": "New owner",
+        "choosePerson": "Choose a person"
+      },
+      "mayNotSee": "You may not see the schedules of this workspace."
+    },
+    "task": {
+      "notHere": "This task is not here",
+      "notHereDetail": "It was deleted, or you may not see it.",
+      "titleNotSaved": "The title was not saved",
+      "descriptionNotSaved": "The description was not saved",
+      "editDescription": "Edit the description",
+      "task": "Task",
+      "moveTo": "Move to…",
+      "previous": "Previous task",
+      "next": "Next task",
+      "closePanel": "Close the panel",
+      "backToBoard": "Back to the board",
+      "loading": "Loading the task…",
+      "panel": "Task panel",
+      "changes": "Changes",
+      "notMoved": "The task was not moved",
+      "approveTo": "Approve, to {column}",
+      "notApproved": "The stage was not approved",
+      "notDeleted": "The task was not deleted",
+      "fullSize": "Full size",
+      "openFull": "Open at full size",
+      "closeKey": "Close the panel (Esc)",
+      "editTitle": "Edit the title",
+      "archived": "Archived",
+      "actions": "Task actions",
+      "approve": "Approve",
+      "approveMenu": "Approve…",
+      "unarchive": "Unarchive",
+      "notUnarchived": "The task was not put back",
+      "notArchived": "The task was not archived",
+      "delete": "Delete the task",
+      "deleteTitle": "Delete #{id}?",
+      "deleteDetail": "The task, its notes, files and history go for good. Its agent sessions stay.",
+      "taskNumber": "Task #{id}"
+    },
+    "panel": {
+      "kinds": {
+        "workflow": "Workflow",
+        "column": "Column",
+        "agent": "Agent",
+        "edge": "Edge"
+      },
+      "backTo": "Back to {label}",
+      "close": "Close the panel",
+      "closeKey": "Close (Esc)",
+      "sendBackLimit": "Send-back limit",
+      "sendBackHint": "Backward moves in all, 1 to {max}, before a task is held for you.",
+      "columnsOf": "Columns · {count} of {max}",
+      "addColumn": "Add column",
+      "defaultHint": "New projects get this workflow.",
+      "subtasks": "Subtasks",
+      "subtaskWorkflow": "Subtask workflow",
+      "subtaskWorkflowHint": "The workflow that the subtasks of a split task follow. Without one, tasks here cannot be split.",
+      "go": "Go",
+      "goHint": "When a parent task enters this column, its subtasks start.",
+      "finalReview": "Final review",
+      "finalReviewHint": "Where a parent task goes when all its subtasks have landed.",
+      "start": "Start",
+      "startHint": "As a subtask workflow: subtasks that start move into this column.",
+      "id": "Id",
+      "idTaken": "Another column has the id {id}.",
+      "idFixed": "Fixed once saved: tasks and agents name the column with it.",
+      "idHint": "Fixed once saved: a-z, 0-9 and _, starting with a letter.",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "whatItDoes": "What it does",
+      "incoming": "Incoming",
+      "incomingHint": "Tasks from sources come here and wait for you. The first column only, with no agent and nothing else on.",
+      "lands": "Lands",
+      "landsHint": "When a task enters it, its branch lands. One column at most.",
+      "refusalLimit": "Landing refusal limit",
+      "refusalHint": "Times git may refuse the landing, 1 to {max}, before the task is held for you.",
+      "pullRequest": "Pull request",
+      "pullRequestHint": "When a task enters it, its branch is pushed and its pull request opened or updated. One column at most, before the one that lands.",
+      "final": "Final",
+      "finalHint": "Tasks here can be archived.",
+      "splits": "Splits",
+      "splitsHint": "A task here can be split into subtasks. It needs a subtask workflow.",
+      "agentsOf": "Agents · {count} of {max}",
+      "addAgent": "Add agent",
+      "editAgent": "Edit the agent {name}",
+      "noAgent": "No agent: tasks here wait for you.",
+      "edges": "Edges",
+      "goesTo": "Goes to",
+      "comesFrom": "Comes from",
+      "connectTo": "Connect to",
+      "connectHint": "Or drag from the column’s handle to another column (c).",
+      "chooseColumn": "Choose a column",
+      "allConnected": "All columns are connected",
+      "connect": "Connect",
+      "removeNamed": "{named, select, yes {Remove {name}} other {Remove the column}}",
+      "editEdge": "Edit the edge {name}",
+      "agentIdHint": "It signs its notes with it: a-z, 0-9 and _, starting with a letter, one of its kind in the workflow.",
+      "starts": "Starts",
+      "recipe": "Recipe",
+      "removeAgent": "{named, select, yes {Remove {name}} other {Remove the agent}}",
+      "profile": "Agent profile",
+      "profileNotYours": "You may not choose this profile now: choose one of yours, or keep it as saved.",
+      "model": "Model",
+      "modelNotOffered": "This workspace does not offer this profile’s model: ask the workspace’s administrators to offer it, or choose another profile.",
+      "profileModel": "The profile’s model",
+      "effort": "Effort",
+      "default": "Default",
+      "prompt": "Prompt",
+      "promptHint": "Markdown, added to the agent’s brief.",
+      "fromTo": "From {from} to {to}",
+      "backward": "Backward",
+      "forward": "Forward",
+      "whoMoves": "Who moves a task on it",
+      "agentsHint": "Agents move tasks on it.",
+      "onlyYou": "Only you",
+      "onlyYouHint": "A gate that waits for you: agents cannot take it.",
+      "youAlways": "You can always move a task to any column yourself.",
+      "needsNote": "Needs a note",
+      "needsNoteHint": "The agent must write a note after the task enters the column.",
+      "approves": "Approves",
+      "approvesForwardOnly": "Only forward edges approve.",
+      "approvesHint": "Taking it records an approval.",
+      "limit": "Limit",
+      "limitHint": "The task is held for you after the edge is taken this many times.",
+      "times": "Times",
+      "limitOff": "{hint} To remove the limit, turn Limit off.",
+      "removeEdge": "Remove the edge"
+    },
+    "editor": {
+      "saved": "{name} is saved",
+      "title": "Workflow editor",
+      "notSaved": "Not saved",
+      "addColumn": "Add column",
+      "discard": "Discard",
+      "saveKey": "Save (⌘S / Ctrl+S)",
+      "showIt": "Show it",
+      "keys": {
+        "group": "Workflow editor",
+        "columnBefore": "Column before",
+        "columnAfter": "Column after",
+        "nextEdge": "Next edge of the column",
+        "edgeBefore": "Edge before, then the column",
+        "edit": "Edit the selection",
+        "moveLeft": "Move the column left",
+        "moveRight": "Move the column right",
+        "connect": "Connect the column",
+        "remove": "Remove the selection",
+        "close": "Close the panel"
+      },
+      "conflict": "Someone else saved this workflow after you opened it. It is read again: make your changes again, then save."
+    },
+    "canvas": {
+      "starts": {
+        "on_entry": "on entry",
+        "by_hand": "by hand",
+        "on_landing_refusal": "on refusal"
+      },
+      "connectTo": "Connect to {label}",
+      "waitsForYou": "Waits for you",
+      "connectFrom": "Connect from {label}",
+      "column": "Column {label}, {agents}",
+      "edge": "{backward, select, true {Edge {name}, backward{flags}} other {Edge {name}, forward{flags}}}",
+      "graph": "Workflow graph",
+      "help": "{editable, select, true {The arrows select a column or an edge. Enter edits it. Alt with an arrow moves a column, c connects it, Delete removes the selection.} other {The arrows select a column or an edge. Enter edits it.}}",
+      "agentCount": "{count, plural, =0 {no agent} one {# agent} other {# agents}}"
+    },
+    "graph": {
+      "roles": {
+        "plans": {
+          "label": "Plans",
+          "detail": "Works in the project folder."
+        },
+        "builds": {
+          "label": "Builds",
+          "detail": "Works on the task’s branch."
+        },
+        "reviews": {
+          "label": "Reviews",
+          "detail": "Reads the task’s branch and never commits."
+        },
+        "helps": {
+          "label": "Helps",
+          "detail": "Works with you: changes no code, and waits for you."
+        },
+        "lands": {
+          "label": "Lands",
+          "detail": "Clears the way and lands again. Only in the column that lands."
+        }
+      },
+      "starts": {
+        "on_entry": {
+          "label": "On entry",
+          "detail": "When a task enters the column, unless the task is held."
+        },
+        "by_hand": {
+          "label": "By hand",
+          "detail": "Only when you start it."
+        },
+        "on_landing_refusal": {
+          "label": "On landing refusal",
+          "detail": "When git refuses the landing. Agents that land only."
+        }
+      },
+      "limitHint": "Type a whole number from 1 to {max}.",
+      "sendBackNotNumber": "The send-back limit is not a number. {hint}",
+      "refusalNotNumber": "The landing refusal limit of {name} is not a number. {hint}",
+      "edgeNotNumber": "The limit of {name} is not a number. {hint} To remove the limit, turn Limit off.",
+      "flags": {
+        "byYou": "by you",
+        "approves": "approves",
+        "note": "note",
+        "limit": "limit {limit}"
+      },
+      "marks": {
+        "incoming": "Incoming",
+        "lands": "Lands",
+        "pullRequest": "Pull request",
+        "final": "Final",
+        "splits": "Splits",
+        "go": "Go",
+        "finalReview": "Final review",
+        "start": "Start"
+      },
+      "tooManyColumns": "{count, plural, one {A workflow has at most # column.} other {A workflow has at most # columns.}}",
+      "newColumn": "New column",
+      "oneColumn": "A workflow needs at least one column.",
+      "edgeJoins": "An edge joins two columns of the workflow.",
+      "edgeSelf": "An edge cannot go from {name} to the same column.",
+      "tooManyAgents": "{count, plural, one {A column has at most # agent.} other {A column has at most # agents.}}",
+      "selectToRemove": "Select a column, an agent or an edge to remove it.",
+      "edgeThere": "{name} is already there: select it to change it."
+    },
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "description": "No key acts while you type in a field.",
+      "other": "Other keys"
+    },
+    "landing": {
+      "status": {
+        "landing": "Landing",
+        "landed": "Landed",
+        "failed": "Did not land",
+        "conflict": "Conflict: sent back to its builder",
+        "not_landed": "Kept: its landing is off",
+        "discarding": "Discarding its work",
+        "discarded": "Its work was discarded"
+      },
+      "pull": {
+        "open": "Open",
+        "merged": "Merged",
+        "closed": "Closed",
+        "unknown": "Not known",
+        "none": "No pull request",
+        "title": "Pull request #{number}",
+        "name": "Pull request"
+      },
+      "mergeable": {
+        "yes": "Can merge",
+        "no": "Has conflicts",
+        "unknown": "Not known yet"
+      },
+      "checks": {
+        "none": "No checks",
+        "failing": "failing",
+        "pending": "running",
+        "passing": "passing",
+        "skipped": "skipped",
+        "failingCount": "{count} failing",
+        "pendingCount": "{count} running",
+        "passingCount": "{count, plural, one {# passing} other {# passing}}",
+        "skippedCount": "{count, plural, one {# skipped} other {# skipped}}",
+        "title": "Checks"
+      },
+      "discard": {
+        "title": "Discard the work of this task?",
+        "detail": "Its branch is deleted and its pull request is closed. Nothing lands. You cannot undo this.",
+        "confirm": "Discard"
+      },
+      "landing": "Landing",
+      "opening": "Opening",
+      "nothingYet": "It has not landed yet, and has no pull request.",
+      "notOpened": "It did not open: {reason}",
+      "branch": "Branch",
+      "head": "Head",
+      "merge": "Merge",
+      "readFrom": "Read from the forge",
+      "starting": "Starting",
+      "land": "Land",
+      "reopen": "Reopen and retry",
+      "started": {
+        "land": "The landing started",
+        "retry": "The landing started again",
+        "reopen": "The pull request opens again, then the task lands",
+        "discard": "Its work is being discarded",
+        "openAgain": "The pull request opens again"
+      },
+      "refused": {
+        "land": "The task did not land",
+        "reopen": "The pull request was not reopened",
+        "discard": "Its work was not discarded",
+        "openAgain": "The pull request did not open"
+      },
+      "into": "<code>{head}</code> into <code>{base}</code>",
+      "asCommit": "as <code>{commit}</code>"
+    },
+    "moves": {
+      "changedByYou": "#{id} changed by you before your move",
+      "changedBy": "#{id} changed by {name} before your move",
+      "changed": "#{id} changed before your move",
+      "changedSinceRead": "#{id} changed since you read it",
+      "notMade": "Your move was not made.",
+      "changeKept": "That change was kept: the task is in {where}. Your move was not made.",
+      "mayNotMove": "You may not move #{id}",
+      "notMoved": "#{id} did not move"
+    },
+    "needs": {
+      "answer": "Its agent waits for your answer.",
+      "byHand": "Start its agent in {column}.",
+      "approve": "Approve it in {column}.",
+      "gate": "Waiting for you in {column}."
+    },
+    "runs": {
+      "mark": {
+        "needsYou": "waits for an answer",
+        "starting": "starting",
+        "running": "running",
+        "failed": "failed",
+        "stopped": "stopped",
+        "exited": "ended"
+      },
+      "status": {
+        "starting": "Starting",
+        "running": "Running",
+        "needs_you": "Needs you",
+        "failed": "Did not start",
+        "stopped": "Stopped",
+        "exited": "Ended"
+      },
+      "last": "Last run: {status}",
+      "live": "{count, plural, one {# agent runs} other {# agents run}}",
+      "notStopped": "The run was not stopped",
+      "stillLive": "It is still live.",
+      "stoppedNow": "The run was stopped",
+      "notStarted": "The agent did not start",
+      "title": "Runs",
+      "start": "Start {agent}",
+      "none": "No agent ran on this task yet.",
+      "runsIn": "Runs in {column}",
+      "noSession": "No agent session yet",
+      "hideEvents": "Hide its events",
+      "showEvents": "Show its events",
+      "openSession": "Open the session",
+      "stop": "Stop",
+      "stopTitle": "Stop this run?",
+      "stopDetail": "{agent} stops for good. Its session and what it did stay on the task."
+    },
+    "author": {
+      "agent": "Agent",
+      "you": "You",
+      "person": "A person",
+      "someone": "Someone",
+      "work": "Work"
+    },
+    "size": {
+      "bytes": "{value} B",
+      "kilobytes": "{value} KB",
+      "megabytes": "{value} MB"
+    },
+    "files": {
+      "tooBig": "{name} is {size}: a file can be at most {max}.",
+      "taskFull": "The task would hold {size} of files: a task holds at most {max}.",
+      "scheduleFull": "The schedule would hold {size} of files: it holds at most {max}.",
+      "notAdded": "The file was not added",
+      "notRemoved": "The file was not removed",
+      "none": "No file.",
+      "download": "Download {name}",
+      "notDownloaded": "The file was not downloaded",
+      "remove": "Remove {name}",
+      "adding": "Adding {name}…",
+      "add": "Add files",
+      "upTo": "Up to {max} a file.",
+      "removeTitle": "Remove this file?",
+      "removeDetail": "{name} is removed from the task. Agents no longer get it."
+    },
+    "history": {
+      "edited": "edited the {field, select, title {title} description {description} project {project} other {{field}}}",
+      "editedTask": "edited the task",
+      "moved": "moved it from {from} to {to}",
+      "archived": "archived it",
+      "unarchived": "put it back on the board",
+      "landing": "started its landing",
+      "discarded": "discarded its work",
+      "holdLifted": "lifted its hold",
+      "landingOn": "turned landing on",
+      "landingOff": "turned landing off",
+      "title": "History",
+      "none": "Moves, edits and archives show here, with who made them.",
+      "earlier": "{count, plural, one {Show # earlier} other {Show # earlier}}",
+      "line": "<who>{author}</who> {what}"
+    },
+    "changes": {
+      "renamedOld": "(old)",
+      "tooLarge": "This file is too large to show.",
+      "binary": "This is a binary file.",
+      "noDiff": "The forge gives no diff for this file (a binary file, or one too large).",
+      "noLine": "No line changed (its mode, or its name only).",
+      "status": {
+        "added": "Added",
+        "changed": "Changed",
+        "removed": "Removed",
+        "renamed": "Renamed",
+        "copied": "Copied"
+      },
+      "comment": {
+        "tooManyLines": "A comment covers at most {max} lines: this range has {count}.",
+        "notInDiff": "These lines are not in the diff now.",
+        "someNotInDiff": "Some of these lines are not in the diff: select lines of one side of one part of it.",
+        "tooLong": "These lines hold more than {max} characters: select fewer."
+      },
+      "round": {
+        "empty": "Write a note or a comment on a line first.",
+        "tooMany": "A round holds at most {max} comments: this one has {count}.",
+        "noText": "The comment on {place} has no text.",
+        "tooLong": "The comment on {place} is longer than {max} characters.",
+        "since": "Since round {number}",
+        "all": "All changes"
+      },
+      "alreadySent": "This round was sent already",
+      "notMovedAgain": "The task did not move again.",
+      "sentBackTo": "Sent back to {column}",
+      "notSentBack": "The task was not sent back",
+      "toShow": "Changes to show",
+      "reload": "Read the changes again",
+      "roundGone": "Round {round} cannot show: {reason} All the changes show.",
+      "showNew": "Show the new changes",
+      "mayNotRead": "You may not read the changes of this repository. {error}",
+      "loading": "Reading the changes…",
+      "nothing": "There is nothing to show.",
+      "truncated": "Some files are not shown: the diff has more files than the tab reads.",
+      "noFile": "No file changed.",
+      "files": "Changed files",
+      "binaryShort": "Binary",
+      "tooLargeShort": "Too large",
+      "review": "Your review",
+      "drafts": "Draft comments",
+      "removeDraft": "Remove the draft on {place}",
+      "roundNote": "The round’s note (Markdown)",
+      "roundNotePlaceholder": "What the builder must change (Markdown)",
+      "sendBack": "Send back with comments",
+      "discardDrafts": "Discard the drafts",
+      "goesBackTo": "The task goes back to {column} with this note and its comments.",
+      "cannotSendBack": "The task cannot be sent back from {column}: these drafts stay in this browser.",
+      "discardThem": "Discard them",
+      "rounds": "Review rounds",
+      "noRound": "No round yet: no one sent the task back.",
+      "loadingRounds": "Reading the rounds…",
+      "roundNumber": "Round {number}",
+      "sentBackFrom": "{author} sent it back from {column}",
+      "lineComments": "Line comments",
+      "onCommit": "on {commit}",
+      "title": "Changes",
+      "moved": "The branch moved to <code>{commit}</code> since this diff was read.",
+      "at": "at <code>{commit}</code>",
+      "sinceRound": "since round {number}",
+      "against": "against <code>{base}</code>",
+      "commentHint": "Click a line number to comment on it; Shift-click another number of the same side for a range.",
+      "newSideOnly": "Since a round, comments go on the new side only."
+    },
+    "errors": {
+      "notFound": "Not found",
+      "forbidden": "You may not do this",
+      "conflict": "Someone changed it since you read it",
+      "tooLarge": "The file is too large",
+      "capacity": "Too many open connections. Try again later.",
+      "unavailable": "Work is not available now. Try again.",
+      "unknown": "The result is not known. Read it again before you try again.",
+      "cancelled": "Cancelled",
+      "offline": "Work could not be reached. Check your connection."
+    },
+    "card": {
+      "held": "Held",
+      "after": "After {tasks}",
+      "landsAfter": "Lands after {tasks}",
+      "comesAfter": "Comes after {tasks}",
+      "showSubtasks": "{count, plural, one {Show the # subtask of #{id}} other {Show the # subtasks of #{id}}}",
+      "hideSubtasks": "Hide the subtasks of #{id}",
+      "noTask": "No task",
+      "draggable": "draggable task",
+      "tasks": "Tasks",
+      "columnTasks": "{column}, {count, plural, one {# task} other {# tasks}}",
+      "showMore": "Show {count} more of {more}",
+      "task": "task",
+      "subtasks": "{count, plural, one {# subtask} other {# subtasks}}"
+    },
+    "move": {
+      "mayNot": "You may not move this task.",
+      "approves": "This move approves a stage: you may not approve it.",
+      "title": "Move #{id} to…",
+      "here": "Here"
+    },
+    "newTask": {
+      "title": "New task",
+      "create": "⌘/Ctrl+Enter to create",
+      "mayNot": "You may not make a task in any project of this workspace.",
+      "project": "Project",
+      "titlePlaceholder": "What to do",
+      "markdown": "Markdown.",
+      "descriptionPlaceholder": "What it is about, what done means"
+    },
+    "drag": {
+      "task": "task #{id}",
+      "column": "column {id}",
+      "pickedUp": "Picked up {what}.",
+      "over": "Over {what}.",
+      "overNothing": "Over no column.",
+      "dropped": "Dropped over {what}.",
+      "droppedNothing": "Dropped. Nothing moved.",
+      "cancelled": "Put back. Nothing moved."
+    },
+    "after": {
+      "notAdded": "The link was not added",
+      "notRemoved": "The link was not removed",
+      "title": "Comes after",
+      "none": "It comes after no task.",
+      "hidden": "A task you may not see",
+      "remove": "Remove the link to #{id}",
+      "add": "Add a task it comes after",
+      "atMost": "A task comes after {max} tasks at most.",
+      "searchLabel": "Search the tasks of the workspace",
+      "search": "Search by title or #number",
+      "loading": "Loading the tasks…",
+      "noMatch": "No task matches.",
+      "choices": "Tasks it may come after"
+    },
+    "description": {
+      "editKey": "Edit (E)",
+      "field": "Description (Markdown)",
+      "hint": "Markdown. Ctrl+Enter saves.",
+      "none": "No description.",
+      "summary": "Summary"
+    },
+    "notes": {
+      "notAdded": "The note was not added",
+      "title": "Notes",
+      "none": "No note yet.",
+      "new": "New note (Markdown)",
+      "placeholder": "Add a note (Markdown, Ctrl+Enter adds it)",
+      "add": "Add note"
+    },
+    "subtasks": {
+      "title": "Subtasks",
+      "notOnBoard": "Not on the board"
+    },
+    "stale": {
+      "keepMine": "Keep mine",
+      "takeTheirs": "Take theirs",
+      "changed": "<b>{who}</b> changed {field, select, title {the title} other {the description}}{when}, after you started to edit it. Nothing was saved: your text is still here.",
+      "saved": "The saved {field, select, title {title} other {description}}:",
+      "someone": "Someone",
+      "noDescription": "No description."
+    },
+    "diff": {
+      "fold": "Fold {path}",
+      "show": "Show {path}",
+      "lines": "{count, plural, one {This diff has # line.} other {This diff has # lines.}}",
+      "showIt": "Show it",
+      "of": "Diff of {path}",
+      "earlier": "Round {round} · {place}",
+      "draft": "Draft · {place}",
+      "commentLine": "{side, select, new {Comment on line {line} (new). Shift-click another line for a range.} other {Comment on line {line} (old). Shift-click another line for a range.}}",
+      "lineSide": "{side, select, new {Line {line}, new side: comment} other {Line {line}, old side: comment}}",
+      "commentOn": "Comment on {place}",
+      "commentOnMarkdown": "Comment on {place} (Markdown)",
+      "write": "Write a comment (Markdown, Ctrl+Enter adds it)",
+      "atMost": "A comment has at most {max} characters.",
+      "add": "Add comment",
+      "removeDraft": "Remove the draft on {place}"
     }
   }
 }

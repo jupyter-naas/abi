@@ -43,7 +43,7 @@ describe('AccessRequestCard', () => {
       onAnswer: vi.fn(),
     });
     const text = mounted.host.textContent ?? '';
-    expect(text).toContain("The agent's sandbox asks for network access");
+    expect(text).toContain("The agent’s sandbox asks for network access");
     expect(text).toContain('api.example.com:443');
     expect(text).toContain('/usr/bin/curl');
     expect(text).toContain('HTTP, read-write');

@@ -10,6 +10,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, ExternalLink, Play, Square } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -63,6 +65,7 @@ export function useOwnedSessions(api: AgentSessionsApi, sessionIds: readonly str
 }
 
 export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsApi: AgentSessionsApi }) {
+  const t = useTranslations('work.runs');
   const { api, task, detail, definition, allowed, workspaceId } = panel;
   // An agent session's owner is the caller's IAM principal, not the Nexus user id.
   const me = detail.you ?? null;
@@ -87,15 +90,15 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
       setStopping(null);
       if (isLiveRun(run)) {
         // The service kept it live: say why, never "stopped".
-        toast({ tone: 'error', title: 'The run was not stopped', detail: run.error ?? 'It is still live.' });
+        toast({ tone: 'error', title: t('notStopped'), detail: run.error ?? t('stillLive') });
         panel.reload();
       } else {
-        toast({ tone: 'success', title: 'The run was stopped' });
+        toast({ tone: 'success', title: t('stoppedNow') });
         panel.done();
       }
     } catch (error) {
       setStopping(null);
-      panel.report(error, 'The run was not stopped');
+      panel.report(error, t('notStopped'));
       panel.reload();
     } finally {
       setBusy(false);
@@ -109,7 +112,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
       if (run.session_id) setOpen(run.id);
       panel.done();
     } catch (error) {
-      panel.report(error, 'The agent did not start');
+      panel.report(error, t('notStarted'));
     } finally {
       setStarting(null);
     }
@@ -118,7 +121,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
   return (
     <section className="work-panel-section" aria-labelledby="work-panel-runs">
       <h2 id="work-panel-runs" className="work-panel-section-title">
-        Runs {detail.runs.length > 0 && <span className="work-panel-count">{detail.runs.length}</span>}
+        {t('title')}{' '} {detail.runs.length > 0 && <span className="work-panel-count">{detail.runs.length}</span>}
       </h2>
       {startable.length > 0 && (
         <div className="work-panel-actions">
@@ -132,18 +135,18 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
               data-testid="work-run-start"
             >
               {starting === agent.id ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}
-              Start {agent.label || agent.id}
+              {t('start', { agent: agent.label || agent.id })}
             </Button>
           ))}
         </div>
       )}
       {groups.length === 0 ? (
-        <p className="work-panel-none">No agent ran on this task yet.</p>
+        <p className="work-panel-none">{t('none')}</p>
       ) : (
         groups.map((group) => (
           <div key={group.column} className="work-panel-run-group" data-testid="work-run-group">
             <h3 className="work-panel-run-group-title">{group.label}</h3>
-            <ul className="work-panel-runs" aria-label={`Runs in ${group.label}`}>
+            <ul className="work-panel-runs" aria-label={t('runsIn', { column: group.label })}>
               {group.runs.map((run) => {
                 const live = isLiveRun(run);
                 const expanded = open === run.id && run.session_id !== null;
@@ -156,14 +159,14 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                         className="work-panel-run-toggle"
                         aria-expanded={expanded}
                         disabled={run.session_id === null}
-                        title={run.session_id === null ? 'No agent session yet' : expanded ? 'Hide its events' : 'Show its events'}
+                        title={run.session_id === null ? t('noSession') : expanded ? t('hideEvents') : t('showEvents')}
                         onClick={() => setOpen(expanded ? null : run.id)}
                       >
                         {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
                         <span className="work-panel-run-agent">{agent}</span>
                       </button>
                       <Badge variant={runStateTone(run.status)}>{runStateLabel(run.status)}</Badge>
-                      <time className="work-panel-row-meta" dateTime={run.started_at} title={new Date(run.started_at).toLocaleString()}>
+                      <time className="work-panel-row-meta" dateTime={run.started_at} title={dateTime(formatter(), run.started_at)}>
                         {timeAgo(run.started_at)}
                       </time>
                       <span className="work-panel-run-actions">
@@ -174,7 +177,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                             data-testid="work-run-open-session"
                           >
                             <ExternalLink size={12} aria-hidden="true" />
-                            Open the session
+                            {t('openSession')}
                           </Link>
                         )}
                         {live && canStop && (
@@ -185,7 +188,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                             data-testid="work-run-stop"
                           >
                             <Square size={12} aria-hidden="true" />
-                            Stop
+                            {t('stop')}
                           </Button>
                         )}
                       </span>
@@ -216,13 +219,13 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
       )}
       <ConfirmDialog
         open={stopping !== null}
-        title="Stop this run?"
+        title={t('stopTitle')}
         description={
           stopping
-            ? `${agentLabel(definition, stopping.agent)} stops for good. Its session and what it did stay on the task.`
+            ? t('stopDetail', { agent: agentLabel(definition, stopping.agent) })
             : undefined
         }
-        confirmLabel="Stop"
+        confirmLabel={t('stop')}
         busy={busy}
         onConfirm={() => void stop()}
         onCancel={() => setStopping(null)}

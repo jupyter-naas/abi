@@ -9,6 +9,8 @@
  * Every route is a 404 when the platform does not offer the feature
  * `agent_session_logins`: the probe (`probeLogins`) reads that as "off".
  */
+import { formatter } from '@/i18n/format';
+import { msg, translate, TextError, type Message, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 
 export const CLAUDE_CODE_TOKEN = 'claude_code_token';
@@ -18,7 +20,7 @@ export const MAX_TOKEN = 4096;
 /** The code of a list that is a 404: the platform does not offer own logins. */
 export const LOGINS_NOT_OFFERED = 'LOGINS_NOT_OFFERED';
 export const NOT_OFFERED_MESSAGE =
-  'Own logins are not offered on this platform. A platform admin can offer them.';
+  msg('account.logins.notOffered');
 export const MAX_LOGIN_NAME = 100;
 
 export type LoginState = 'ok' | 'out' | 'rejected' | 'unreadable';
@@ -72,19 +74,19 @@ type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 const BASE = '/api/agent-logins';
 
 /** What the API said went wrong, in words for the user. Never a token. */
-export class LoginsError extends Error {
+export class LoginsError extends TextError {
   readonly status: number;
   readonly code: string | null;
 
-  constructor(message: string, status: number, code: string | null = null) {
-    super(message);
+  constructor(text: Text, status: number, code: string | null = null) {
+    super(text);
     this.name = 'LoginsError';
     this.status = status;
     this.code = code;
   }
 }
 
-async function failure(response: Response, fallback: string): Promise<LoginsError> {
+async function failure(response: Response, fallback: Message): Promise<LoginsError> {
   let detail = '';
   let code: string | null = null;
   try {
@@ -99,7 +101,7 @@ async function failure(response: Response, fallback: string): Promise<LoginsErro
   }
   if (response.status === 404) {
     return new LoginsError(
-      detail === 'Not found' ? 'This login is not there any more.' : fallback,
+      detail === 'Not found' ? msg('account.logins.errors.gone') : fallback,
       404,
       code,
     );
@@ -136,7 +138,7 @@ export async function listLogins(
   const response = await fetcher(refresh ? `${BASE}?refresh=true` : BASE);
   // The list is never "a login that is gone": its 404 says the feature is off.
   if (response.status === 404) throw new LoginsError(NOT_OFFERED_MESSAGE, 404, LOGINS_NOT_OFFERED);
-  if (!response.ok) throw await failure(response, 'Could not load your logins.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.load'));
   return (await response.json()) as LoginList;
 }
 
@@ -161,13 +163,13 @@ export async function addLogin(
       acknowledged: input.acknowledged,
     }),
   );
-  if (!response.ok) throw await failure(response, 'Could not add the login.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.add'));
   return (await response.json()) as Login;
 }
 
 export async function renameLogin(id: string, name: string, fetcher: Fetcher = authFetch): Promise<Login> {
   const response = await fetcher(`${BASE}/${encodeURIComponent(id)}`, json('PATCH', { name: name.trim() }));
-  if (!response.ok) throw await failure(response, 'Could not rename the login.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.rename'));
   return (await response.json()) as Login;
 }
 
@@ -176,13 +178,13 @@ export async function replaceToken(id: string, token: string, fetcher: Fetcher =
     `${BASE}/${encodeURIComponent(id)}`,
     json('PATCH', { token: cleanToken(token) }),
   );
-  if (!response.ok) throw await failure(response, 'Could not replace the token.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.replace'));
   return (await response.json()) as Login;
 }
 
 export async function removeLogin(id: string, fetcher: Fetcher = authFetch): Promise<void> {
   const response = await fetcher(`${BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  if (!response.ok) throw await failure(response, 'Could not remove the login.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.remove'));
 }
 
 export async function setLoginOrder(
@@ -191,13 +193,13 @@ export async function setLoginOrder(
   fetcher: Fetcher = authFetch,
 ): Promise<LoginOrder> {
   const response = await fetcher(`${BASE}/order`, json('PUT', { kind, entries }));
-  if (!response.ok) throw await failure(response, 'Could not change the order.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.order'));
   return (await response.json()) as LoginOrder;
 }
 
 export async function refreshLoginUsage(id: string, fetcher: Fetcher = authFetch): Promise<Login> {
   const response = await fetcher(`${BASE}/${encodeURIComponent(id)}/usage`, { method: 'POST' });
-  if (!response.ok) throw await failure(response, 'Could not read the usage.');
+  if (!response.ok) throw await failure(response, msg('account.logins.errors.usage'));
   return (await response.json()) as Login;
 }
 
@@ -232,15 +234,15 @@ export function orderOf(list: LoginList, kind: string): string[] {
 
 // -- words ----------------------------------------------------------------------
 
-const STATES: Record<LoginState, string> = {
-  ok: 'Ready',
-  out: 'Out of usage',
-  rejected: 'Token rejected',
-  unreadable: 'Paste the token again',
+const STATES: Record<LoginState, Message> = {
+  ok: msg('account.logins.states.ok'),
+  out: msg('account.logins.states.out'),
+  rejected: msg('account.logins.states.rejected'),
+  unreadable: msg('account.logins.states.unreadable'),
 };
 
 export function stateLabel(state: LoginState): string {
-  return STATES[state] ?? state;
+  return STATES[state] ? translate(STATES[state]) : state;
 }
 
 /**
@@ -250,58 +252,58 @@ export function stateLabel(state: LoginState): string {
  */
 export function loginStateText(login: Pick<Login, 'state' | 'out_until'>, now: number = Date.now()): string {
   if (login.state === 'out' && login.out_until) {
-    if (Date.parse(login.out_until) <= now) return STATES.ok;
-    return `Out until ${formatClock(login.out_until)} (${formatIn(login.out_until, now)})`;
+    if (Date.parse(login.out_until) <= now) return translate(STATES.ok);
+    return translate(msg('account.logins.outUntil', { clock: formatClock(login.out_until), in: formatIn(login.out_until, now) }));
   }
   return stateLabel(login.state);
 }
 
-const WINDOWS: Record<string, string> = {
-  five_hour: 'Five-hour',
-  seven_day: 'Weekly',
-  seven_day_opus: 'Weekly (Opus)',
-  seven_day_sonnet: 'Weekly (Sonnet)',
+const WINDOWS: Record<string, Message> = {
+  five_hour: msg('account.logins.windows.five_hour'),
+  seven_day: msg('account.logins.windows.seven_day'),
+  seven_day_opus: msg('account.logins.windows.seven_day_opus'),
+  seven_day_sonnet: msg('account.logins.windows.seven_day_sonnet'),
 };
 
 export function windowLabel(name: string): string {
-  return WINDOWS[name] ?? name;
+  return WINDOWS[name] ? translate(WINDOWS[name]) : name;
 }
 
 export function formatUtilization(utilization: number): string {
-  return `${Math.round(utilization)}%`;
+  return formatter().number(Math.round(utilization) / 100, { style: 'percent' });
 }
 
 /** "resets in 2 h 5 min", "resets in 3 d 4 h", or "" with no time. */
 export function formatReset(resetsAt: string | null, now: number = Date.now()): string {
   if (!resetsAt) return '';
-  return `resets ${formatIn(resetsAt, now)}`;
+  return translate(msg('account.logins.resets', { in: formatIn(resetsAt, now) }));
 }
 
 /** "in 5 min", "in 2 h 5 min", "in 3 d 4 h". */
 export function formatIn(at: string, now: number = Date.now()): string {
   const minutes = Math.max(0, Math.round((Date.parse(at) - now) / 60000));
-  if (minutes < 60) return `in ${minutes} min`;
+  if (minutes < 60) return translate(msg('shell.time.inMinutes', { minutes }));
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `in ${hours} h ${minutes % 60} min`;
-  return `in ${Math.floor(hours / 24)} d ${hours % 24} h`;
+  if (hours < 24) return translate(msg('shell.time.inHoursMinutes', { hours, minutes: minutes % 60 }));
+  return translate(msg('shell.time.inDaysHours', { days: Math.floor(hours / 24), hours: hours % 24 }));
 }
 
 /** The day and the time of `at`, in the person's own time zone: "Tue 15:05". */
 export function formatClock(at: string): string {
-  return new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return formatter().dateTime(new Date(at), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 /** "read just now", "read 5 min ago", "read 3 h ago". */
 export function formatReadAt(readAt: string, now: number = Date.now()): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(readAt)) / 60000));
-  if (minutes < 1) return 'read just now';
-  if (minutes < 60) return `read ${minutes} min ago`;
+  if (minutes < 1) return translate(msg('account.logins.readNow'));
+  if (minutes < 60) return translate(msg('account.logins.readMinutes', { minutes }));
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `read ${hours} h ago`;
-  return `read ${Math.floor(hours / 24)} d ago`;
+  if (hours < 24) return translate(msg('account.logins.readHours', { hours }));
+  return translate(msg('account.logins.readDays', { days: Math.floor(hours / 24) }));
 }
 
 export function extraUsageLabel(extra: boolean | null): string {
   if (extra === null) return '';
-  return extra ? 'Extra usage on' : 'Extra usage off';
+  return extra ? translate(msg('account.logins.extraOn')) : translate(msg('account.logins.extraOff'));
 }

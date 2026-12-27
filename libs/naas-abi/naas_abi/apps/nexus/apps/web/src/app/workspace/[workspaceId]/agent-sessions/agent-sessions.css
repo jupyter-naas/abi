@@ -23,8 +23,8 @@
 .agent-sessions-page-form > * {
   width: 100%;
   max-width: 720px;
-  margin-left: auto;
-  margin-right: auto;
+  margin-inline-start: auto;
+  margin-inline-end: auto;
 }
 
 .agent-sessions-page-session {

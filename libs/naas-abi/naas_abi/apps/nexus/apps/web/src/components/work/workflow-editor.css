@@ -133,7 +133,7 @@
 }
 
 .work-flow-agent-detail {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex-shrink: 0;
   color: var(--muted-foreground-hex);
 }
@@ -219,7 +219,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
   background: var(--card-hex);
 }
 
@@ -291,7 +291,7 @@
 }
 
 .work-flow-toggle .work-flow-hint {
-  padding-left: var(--space-6);
+  padding-inline-start: var(--space-6);
 }
 
 .work-flow-fixed {
@@ -306,7 +306,7 @@
 
 .work-flow-number {
   width: 96px;
-  text-align: right;
+  text-align: end;
 }
 
 .work-flow-prompt {
@@ -348,7 +348,7 @@
   gap: var(--space-2);
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
 }
 
@@ -471,11 +471,11 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .work-flow-show {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   height: auto;
 }
 
@@ -507,7 +507,7 @@
 
   .work-flow-panel {
     border-top: 1px solid var(--border-hex);
-    border-left: 0;
+    border-inline-start: 0;
   }
 
   .work-flow-panel-body {

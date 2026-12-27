@@ -8,6 +8,8 @@
  */
 import { useId, useState } from 'react';
 import { ExternalLink, Globe, HelpCircle, ShieldQuestion } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
@@ -28,18 +30,20 @@ import { CutNote } from './cut-note';
 /** Sends an answer; resolves false when it was refused (the card can be used again). */
 export type SendAnswer = (requestId: string, answer: AnswerInput) => Promise<boolean>;
 
-/** Who answered, in words. */
-export function answeredBy(by: string | null, currentUserId: string | null): string {
-  if (!by) return '';
-  if (by === 'service') return 'by the service';
-  if (currentUserId && (by === currentUserId || by.endsWith(`:${currentUserId}`) || by.endsWith(`/${currentUserId}`))) return 'by you';
-  return 'by another person';
+type Answerer = 'service' | 'you' | 'other';
+
+/** Who answered: the service, the viewer, another person; null when nobody is named. */
+export function answeredBy(by: string | null, currentUserId: string | null): Answerer | null {
+  if (!by) return null;
+  if (by === 'service') return 'service';
+  if (currentUserId && (by === currentUserId || by.endsWith(`:${currentUserId}`) || by.endsWith(`/${currentUserId}`))) return 'you';
+  return 'other';
 }
 
 /** "Allow once (by you)". */
 function withBy(text: string, by: string | null, currentUserId: string | null): string {
   const who = answeredBy(by, currentUserId);
-  return who ? `${text} (${who})` : text;
+  return who ? translate(msg('agentSessions.requests.withBy', { answer: text, who })) : text;
 }
 
 function optionVariant(kind: string): ButtonProps['variant'] {
@@ -60,6 +64,7 @@ export function PermissionCard({
   currentUserId: string | null;
   onAnswer: SendAnswer;
 }) {
+  const t = useTranslations('agentSessions.requests');
   const [sending, setSending] = useState<string | null>(null);
   const open = !request.answer && !request.closed;
   const answer = request.answer;
@@ -76,7 +81,7 @@ export function PermissionCard({
     <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="permission">
       <div className="agent-session-card-head">
         <ShieldQuestion size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">{request.title || 'The agent asks for permission'}</span>
+        <span className="agent-session-card-title">{request.title || t('asksPermission')}</span>
       </div>
       {request.truncated && <CutNote />}
       {open && !readOnly && (
@@ -96,15 +101,15 @@ export function PermissionCard({
           ))}
         </div>
       )}
-      {open && readOnly && <p className="agent-session-card-note">Waits for an answer</p>}
+      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
       {answer && (
         <p className="agent-session-card-answer" data-answer="">
           {answer.outcome === 'cancelled'
-            ? 'Cancelled'
-            : withBy(chosen?.name ?? answer.optionId ?? 'Answered', answer.by, currentUserId)}
+            ? t('cancelled')
+            : withBy(chosen?.name ?? answer.optionId ?? t('answered'), answer.by, currentUserId)}
         </p>
       )}
-      {!answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
+      {!answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
     </div>
   );
 }
@@ -122,6 +127,7 @@ function QuestionFieldInput({
   disabled: boolean;
   onChange: (value: string | boolean) => void;
 }) {
+  const t = useTranslations('agentSessions.requests');
   const id = useId();
   if (field.type === 'boolean') {
     return (
@@ -137,7 +143,7 @@ function QuestionFieldInput({
     <Field label={field.label} htmlFor={id} hint={field.description ?? undefined} error={error}>
       {field.type === 'enum' ? (
         <Select id={id} value={String(value)} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-          <option value="">Choose…</option>
+          <option value="">{t('choose')}</option>
           {field.options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -170,6 +176,8 @@ export function QuestionCard({
   currentUserId: string | null;
   onAnswer: SendAnswer;
 }) {
+  const t = useTranslations('agentSessions.requests');
+  const tCommon = useTranslations('common');
   const [values, setValues] = useState<QuestionValues>(() => initialValues(request.schema));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sending, setSending] = useState<string | null>(null);
@@ -199,13 +207,13 @@ export function QuestionCard({
     <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="question">
       <div className="agent-session-card-head">
         <HelpCircle size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">{request.message || 'The agent has a question'}</span>
+        <span className="agent-session-card-title">{request.message || t('asksQuestion')}</span>
       </div>
       {request.truncated && <CutNote />}
       {request.url && (
         <a className="agent-session-card-link" href={request.url} target="_blank" rel="noopener noreferrer">
           <ExternalLink size={12} aria-hidden="true" />
-          Open the link
+          {t('openLink')}
         </a>
       )}
       {open && !readOnly && (
@@ -229,30 +237,30 @@ export function QuestionCard({
           <div className="agent-session-card-actions">
             <Button type="submit" size="sm" disabled={sending !== null}>
               {sending === 'accept' && <Spinner size={12} />}
-              Accept
+              {t('accept')}
             </Button>
             <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => void send('decline')}>
               {sending === 'decline' && <Spinner size={12} />}
-              Decline
+              {t('decline')}
             </Button>
             <Button size="sm" variant="ghost" disabled={sending !== null} onClick={() => void send('cancel')}>
               {sending === 'cancel' && <Spinner size={12} />}
-              Cancel
+              {tCommon('cancel')}
             </Button>
           </div>
         </form>
       )}
-      {open && readOnly && <p className="agent-session-card-note">Waits for an answer</p>}
+      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
       {answer && (
         <p className="agent-session-card-answer" data-answer="">
           {answer.action === 'accept'
-            ? withBy(answer.content ? `Answered: ${contentSummary(answer.content)}` : 'Answered', answer.by, currentUserId)
+            ? withBy(answer.content ? t('answeredWith', { summary: contentSummary(answer.content) }) : t('answered'), answer.by, currentUserId)
             : answer.action === 'decline'
-              ? withBy('Declined', answer.by, currentUserId)
-              : 'Cancelled'}
+              ? withBy(t('declined'), answer.by, currentUserId)
+              : t('cancelled')}
         </p>
       )}
-      {!answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
+      {!answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
     </div>
   );
 }
@@ -274,24 +282,24 @@ export function accessAnswerLabel(request: AccessRequestView, currentUserId: str
   const answer = request.answer;
   if (!answer) return '';
   if (answer.outcome === 'closed') {
-    return answer.reason ? `Closed with no answer: ${answer.reason}` : 'Closed with no answer';
+    return answer.reason ? translate(msg('agentSessions.requests.closedReason', { reason: answer.reason })) : translate(msg('agentSessions.requests.closed'));
   }
   const text =
     answer.outcome === 'approved'
       ? answer.scope === 'workspace'
-        ? 'Allowed in this workspace'
+        ? translate(msg('agentSessions.requests.allowedWorkspace'))
         : answer.scope === 'project'
-          ? 'Allowed in the project'
-          : 'Allowed in this sandbox'
-      : 'Rejected';
+          ? translate(msg('agentSessions.requests.allowedProject'))
+          : translate(msg('agentSessions.requests.allowedSandbox'))
+      : translate(msg('agentSessions.requests.rejected'));
   return withBy(text, answer.by, currentUserId);
 }
 
 /** What the card says while its answer event has not come: after a send, or a send that found
  *  the request answered or closed. */
-const SETTLED_NOTE: Record<Exclude<AccessAnswerResult, 'failed'>, string> = {
-  sent: 'Your answer was sent.',
-  not_open: 'This request is not open any more.',
+const SETTLED_NOTE: Record<Exclude<AccessAnswerResult, 'failed'>, Message> = {
+  sent: msg('agentSessions.requests.sent'),
+  not_open: msg('agentSessions.requests.notOpen'),
 };
 
 export function AccessRequestCard({
@@ -308,6 +316,8 @@ export function AccessRequestCard({
   rights: SessionAccessRights | null;
   onAnswer: SendAccessAnswer;
 }) {
+  const t = useTranslations('agentSessions.requests');
+  const tCommon = useTranslations('common');
   const [sending, setSending] = useState<string | null>(null);
   // A send that the service took, or that found the request not open: no button after it.
   const [settled, setSettled] = useState<Exclude<AccessAnswerResult, 'failed'> | null>(null);
@@ -327,18 +337,18 @@ export function AccessRequestCard({
     <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="access">
       <div className="agent-session-card-head">
         <Globe size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">The agent&apos;s sandbox asks for network access</span>
+        <span className="agent-session-card-title">{t('asksNetwork')}</span>
       </div>
       <dl className="agent-session-card-facts">
-        <dt>Host</dt>
+        <dt>{t('host')}</dt>
         <dd>
           <code>{where}</code>
         </dd>
-        <dt>Process</dt>
+        <dt>{tCommon('process')}</dt>
         <dd>
-          <code>{request.binary || 'not named'}</code>
+          <code>{request.binary || t('notNamed')}</code>
         </dd>
-        <dt>Rule</dt>
+        <dt>{t('rule')}</dt>
         <dd>{rule}</dd>
       </dl>
       {actionable && (rights.approve || rights.reject) && (
@@ -346,7 +356,7 @@ export function AccessRequestCard({
           {rights.approve && (
             <Button size="sm" disabled={sending !== null} onClick={() => void send('sandbox', 'approve', 'sandbox')}>
               {sending === 'sandbox' && <Spinner size={12} />}
-              Allow in this sandbox
+              {t('allowSandbox')}
             </Button>
           )}
           {rights.approve && rights.allow_in_workspace && (
@@ -357,30 +367,30 @@ export function AccessRequestCard({
               onClick={() => void send('workspace', 'approve', 'workspace')}
             >
               {sending === 'workspace' && <Spinner size={12} />}
-              Allow in this workspace
+              {t('allowWorkspace')}
             </Button>
           )}
           {rights.reject && (
             <Button size="sm" variant="destructive-ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
               {sending === 'reject' && <Spinner size={12} />}
-              Reject
+              {t('reject')}
             </Button>
           )}
         </div>
       )}
       {actionable && !rights.approve && (
         <p className="agent-session-card-note">
-          {rights.reject ? 'A workspace admin must approve it. You can reject it.' : 'A workspace admin must approve it.'}
+          {rights.reject ? t('adminMustApproveRejectable') : t('adminMustApprove')}
         </p>
       )}
-      {open && readOnly && <p className="agent-session-card-note">Waits for an answer</p>}
-      {open && !readOnly && settled !== null && <p className="agent-session-card-note">{SETTLED_NOTE[settled]}</p>}
+      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
+      {open && !readOnly && settled !== null && <p className="agent-session-card-note">{translate(SETTLED_NOTE[settled])}</p>}
       {request.answer && (
         <p className="agent-session-card-answer" data-answer="">
           {accessAnswerLabel(request, currentUserId)}
         </p>
       )}
-      {!request.answer && request.closed && <p className="agent-session-card-answer">Closed with no answer</p>}
+      {!request.answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
     </div>
   );
 }

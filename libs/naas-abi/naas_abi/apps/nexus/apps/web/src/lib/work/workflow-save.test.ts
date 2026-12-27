@@ -1,9 +1,13 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 
 import { WorkApiError } from './api';
 import type { Workflow } from './types';
 import { graphOf } from './workflow-graph';
 import { CONFLICT_MESSAGE, saveWorkflow } from './workflow-save';
+import { registerTestCatalog, testText } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const RECIPE = { provider: 'claude-code', model: null, effort: null, prompt: '' };
 
@@ -66,7 +70,7 @@ describe('saveWorkflow', () => {
       throw new WorkApiError('conflict', 409, 'Flow was saved since you read it', { version: 5 });
     });
 
-    expect(await saveWorkflow(api, 'ws', 9, GRAPH, 3)).toEqual({ kind: 'conflict', message: CONFLICT_MESSAGE, version: 5 });
+    expect(await saveWorkflow(api, 'ws', 9, GRAPH, 3)).toEqual({ kind: 'conflict', message: testText()(CONFLICT_MESSAGE), version: 5 });
   });
 
   it('flags the element that a 422 names, in the draft that was sent', async () => {

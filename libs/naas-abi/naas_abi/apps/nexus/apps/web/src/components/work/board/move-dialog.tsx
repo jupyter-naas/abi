@@ -8,6 +8,8 @@
  */
 import { useRef, type KeyboardEvent } from 'react';
 import { ArrowRightLeft, Check } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { Dialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { crossesGate } from '@/lib/work/board-model';
@@ -32,9 +34,9 @@ export function moveChoices(
     const approves = !here && crossesGate(definition, task.stage, column.id);
     const refused =
       !allowed?.includes('MoveTask')
-        ? 'You may not move this task.'
+        ? translate(msg('work.move.mayNot'))
         : approves && !allowed.includes('ApproveStage')
-          ? 'This move approves a stage: you may not approve it.'
+          ? translate(msg('work.move.approves'))
           : null;
     return { id: column.id, label: column.label, here, refused };
   });
@@ -53,6 +55,8 @@ export function MoveDialog({
   onMove: (stage: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslations('work.move');
+  const tCommon = useTranslations('common');
   const choices = moveChoices(task, definition, allowed);
   const list = useRef<HTMLUListElement>(null);
   const start = Math.max(
@@ -81,14 +85,14 @@ export function MoveDialog({
 
   return (
     <Dialog
-      title={`Move #${task.id} to…`}
+      title={t('title', { id: task.id })}
       description={task.title}
       icon={<ArrowRightLeft size={18} aria-hidden="true" />}
       size="sm"
       onClose={onClose}
       data-testid="work-move-dialog"
     >
-      <ul ref={list} className="work-move-list" aria-label="Columns" onKeyDown={onKeyDown}>
+      <ul ref={list} className="work-move-list" aria-label={tCommon('columns')} onKeyDown={onKeyDown}>
         {choices.map((choice, index) => (
           <li key={choice.id}>
             <button
@@ -104,7 +108,7 @@ export function MoveDialog({
               <span className="work-move-label">{choice.label}</span>
               {choice.here && (
                 <span className="work-move-note">
-                  <Check size={12} aria-hidden="true" /> Here
+                  <Check size={12} aria-hidden="true" /> {' '}{t('here')}
                 </span>
               )}
               {!choice.here && choice.refused && <span className="work-move-note">{choice.refused}</span>}

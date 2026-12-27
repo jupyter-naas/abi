@@ -1,4 +1,6 @@
 /** The person's sessions in a workspace, as the sidebar and the rail show them. */
+import { formatter } from '@/i18n/format';
+import { msg, translate, type Message } from '@/i18n/message';
 import { timeAgo } from '@/lib/notifications/inbox-model';
 import type { AgentProfile, AgentSession, SessionState } from './types';
 
@@ -10,10 +12,10 @@ export interface SessionGroup {
   items: AgentSession[];
 }
 
-const GROUP_LABELS: Record<SessionGroupKey, string> = {
-  waiting: 'Waiting',
-  running: 'Running',
-  recent: 'Recent',
+const GROUP_LABELS: Record<SessionGroupKey, Message> = {
+  waiting: msg('agentSessions.list.groups.waiting'),
+  running: msg('agentSessions.list.groups.running'),
+  recent: msg('agentSessions.list.groups.recent'),
 };
 
 export function groupOf(state: SessionState): SessionGroupKey {
@@ -29,7 +31,7 @@ const byActivity = (a: AgentSession, b: AgentSession) =>
 export function groupSessions(sessions: readonly AgentSession[]): SessionGroup[] {
   const groups: SessionGroup[] = (['waiting', 'running', 'recent'] as const).map((key) => ({
     key,
-    label: GROUP_LABELS[key],
+    label: translate(GROUP_LABELS[key]),
     items: [],
   }));
   for (const session of sessions) groups.find((g) => g.key === groupOf(session.state))!.items.push(session);
@@ -37,19 +39,20 @@ export function groupSessions(sessions: readonly AgentSession[]): SessionGroup[]
   return groups.filter((g) => g.items.length > 0);
 }
 
-const STATE_LABELS: Record<SessionState, string> = {
-  starting: 'Starting',
-  idle: 'Ready',
-  running: 'Running',
-  waiting: 'Waits for you',
-  taken_over: 'In the terminal',
-  stopped: 'Stopped',
-  closed: 'Closed',
-  failed: 'Failed',
+const STATE_LABELS: Record<SessionState, Message> = {
+  starting: msg('agentSessions.list.states.starting'),
+  idle: msg('agentSessions.list.states.idle'),
+  running: msg('agentSessions.list.states.running'),
+  waiting: msg('agentSessions.list.states.waiting'),
+  taken_over: msg('agentSessions.list.states.takenOver'),
+  stopped: msg('agentSessions.list.states.stopped'),
+  closed: msg('agentSessions.list.states.closed'),
+  failed: msg('agentSessions.list.states.failed'),
 };
 
 export function stateLabel(state: SessionState | string): string {
-  return STATE_LABELS[state as SessionState] ?? state;
+  const label = STATE_LABELS[state as SessionState];
+  return label ? translate(label) : state;
 }
 
 /** The badge variant of a state (the kit's `Badge`). */
@@ -74,7 +77,7 @@ export function stateTone(state: SessionState | string): 'neutral' | 'primary' |
 function startTime(iso: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '';
-  return new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return formatter().dateTime(new Date(at), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /** The session's title, else its profile's name and its start time. */

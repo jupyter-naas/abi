@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   emptyView,
@@ -9,6 +10,9 @@ import {
   type SessionView,
 } from './reducer';
 import type { SessionEvent } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 let seq = 0;
 function ev(kind: string, data: Record<string, unknown>, turn_id: string | null = 't1'): SessionEvent {

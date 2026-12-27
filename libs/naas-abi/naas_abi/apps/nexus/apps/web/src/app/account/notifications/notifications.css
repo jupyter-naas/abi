@@ -14,7 +14,7 @@
 
 .account-notifications-table-head-row {
   border-bottom: 1px solid var(--border-hex);
-  text-align: left;
+  text-align: start;
   font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
   color: var(--muted-foreground-hex);

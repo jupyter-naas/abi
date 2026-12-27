@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, Play, RotateCcw, Square, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -49,6 +50,8 @@ export function MasterPanel({
   onMaster: (state: MasterState) => void;
   onAnswered: () => void;
 }) {
+  const t = useTranslations('work.coordinators.master');
+  const tCommon = useTranslations('common');
   const [busy, setBusy] = useState<string | null>(null);
   const [denying, setDenying] = useState<MasterRequest | null>(null);
   const [outputs, setOutputs] = useState<Record<number, string>>({});
@@ -58,7 +61,7 @@ export function MasterPanel({
   }, [focus, requests?.length]);
 
   if (error) return <Notice tone="error">{error}</Notice>;
-  if (master === null) return <Loading label="Loading your Master…" />;
+  if (master === null) return <Loading label={t('loading')} />;
 
   const view = master === 'none' ? null : masterState(master);
   const life = async (what: 'start' | 'new' | 'stop') => {
@@ -66,7 +69,7 @@ export function MasterPanel({
     try {
       const call = what === 'start' ? api.startMaster : what === 'new' ? api.newMaster : api.stopMaster;
       onMaster(await call(workspaceId));
-      toast.success(what === 'stop' ? 'Master stopped' : 'Master starting');
+      toast.success(what === 'stop' ? t('stopped') : t('starting'));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -79,7 +82,7 @@ export function MasterPanel({
       const done = approve
         ? await api.approveMaster(workspaceId, request.id, comment)
         : await api.denyMaster(workspaceId, request.id, comment);
-      toast.success(`Master request ${done.id} ${approve ? 'approved' : 'denied'}`);
+      toast.success(approve ? t('requestApproved', { id: done.id }) : t('requestDenied', { id: done.id }));
       onAnswered();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -102,20 +105,19 @@ export function MasterPanel({
     <div className="space-y-4" data-testid="master-panel">
       {master === 'none' || view === null ? (
         <Notice>
-          You have no Master through this Business workspace: a Master runs for the people of its organisation,
-          through a Business workspace of their own. Ask an admin for a role in this one.
+          {t('none')}
         </Notice>
       ) : (
-      <section className="work-coordinators-row" aria-label="Your Master">
+      <section className="work-coordinators-row" aria-label={t('title')}>
         <div className="work-coordinators-row-main">
           <div className="min-w-0 flex-1">
-            <span className="work-coordinators-title">Your Master</span>
+            <span className="work-coordinators-title">{t('title')}</span>
             <span className="work-coordinators-meta">
               {master.provider
                 ? recipeWords({ provider: master.provider, model: master.model, effort: master.effort }, profiles, false, providers)
-                : 'The default profile'}
+                : t('defaultProfile')}
               {master.project_id !== null
-                ? ` · runs in ${projectNames.get(master.project_id) ?? `project ${master.project_id}`}`
+                ? ` · ${t('runsIn', { project: projectNames.get(master.project_id) ?? t('projectNumber', { id: master.project_id }) })}`
                 : ''}
             </span>
             {view.reason && (
@@ -130,32 +132,32 @@ export function MasterPanel({
           {!master.live && !master.starting && (
             <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">
               <Play size={14} aria-hidden="true" />
-              {master.resumes ? 'Start again' : 'Start'}
+              {master.resumes ? t('startAgain') : t('start')}
             </Button>
           )}
           <Button size="sm" variant="secondary" onClick={() => void life('new')} disabled={busy !== null} data-testid="master-new">
             <RotateCcw size={14} aria-hidden="true" />
-            New
+            {tCommon('new')}
           </Button>
           {(master.live || master.starting) && (
             <Button size="sm" variant="secondary" onClick={() => void life('stop')} disabled={busy !== null} data-testid="master-stop">
               <Square size={14} aria-hidden="true" />
-              Stop
+              {t('stop')}
             </Button>
           )}
           {master.session_id && (
             <Link className="work-coordinators-link" href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(master.session_id)}`}>
-              Open its session
+              {t('openSession')}
             </Link>
           )}
         </div>
       </section>
       )}
 
-      <section aria-label="Its write requests" className="work-coordinators-section">
-        <h3 className="work-coordinators-section-title">Write requests</h3>
-        {requests === null && <Loading label="Loading its requests…" />}
-        {requests?.length === 0 && <p className="work-coordinators-meta">No write request.</p>}
+      <section aria-label={t('itsRequests')} className="work-coordinators-section">
+        <h3 className="work-coordinators-section-title">{t('requests')}</h3>
+        {requests === null && <Loading label={t('loadingRequests')} />}
+        {requests?.length === 0 && <p className="work-coordinators-meta">{t('noRequest')}</p>}
         <ul className="work-coordinators-list">
           {shown.map((request) => (
             <li
@@ -170,21 +172,21 @@ export function MasterPanel({
                   <code className="work-coordinators-code">{masterAction(request.action)}</code>
                   {request.why && <p className="work-coordinators-reason-text">“{request.why}”</p>}
                   <span className="work-coordinators-meta">
-                    Request {request.id}
+                    {t('request', { id: request.id })}
                     {request.master !== 'Master' ? ` · ${request.master}` : ''}
-                    {request.yours ? '' : ` · Master of ${request.person_name ?? 'another person'}`}
-                    {request.needs.length > 0 ? ` · needs ${request.needs.join(', ')}` : ''}
-                    {request.status !== null ? ` · answered ${request.status}` : ''}
+                    {request.yours ? '' : ` · ${t('masterOf', { person: request.person_name ?? t('anotherPerson') })}`}
+                    {request.needs.length > 0 ? ` · ${t('needs', { what: request.needs.join(', ') })}` : ''}
+                    {request.status !== null ? ` · ${t('answered', { status: request.status })}` : ''}
                     {request.error ? ` · ${request.error}` : ''}
                     {request.comment ? ` · “${request.comment}”` : ''}
                   </span>
                   {outputs[request.id] !== undefined && (
                     <pre className="work-coordinators-output" data-testid="master-output">
-                      {outputs[request.id] || '(no output)'}
+                      {outputs[request.id] || t('noOutput')}
                     </pre>
                   )}
                 </div>
-                <Badge variant={request.state === 'pending' ? 'warning' : 'outline'}>{request.state}</Badge>
+                <Badge variant={request.state === 'pending' ? 'warning' : 'outline'}>{t('requestState', { state: request.state })}</Badge>
               </div>
               <div className="work-coordinators-row-actions">
                 {request.state === 'pending' && request.may_approve && (
@@ -195,7 +197,7 @@ export function MasterPanel({
                     data-testid="master-request-approve"
                   >
                     <Check size={14} aria-hidden="true" />
-                    Approve
+                    {t('approve')}
                   </Button>
                 )}
                 {request.state === 'pending' && request.may_decline && (
@@ -207,12 +209,12 @@ export function MasterPanel({
                     data-testid="master-request-deny"
                   >
                     <X size={14} aria-hidden="true" />
-                    Deny
+                    {t('deny')}
                   </Button>
                 )}
                 {request.has_output && outputs[request.id] === undefined && (
                   <Button size="sm" variant="ghost" onClick={() => void readOutput(request)}>
-                    Show output
+                    {t('showOutput')}
                   </Button>
                 )}
               </div>
@@ -222,9 +224,9 @@ export function MasterPanel({
       </section>
       {denying && (
         <ReasonDialog
-          title={`Deny Master request ${denying.id}?`}
-          label="Why (optional): the Master reads it"
-          confirmLabel="Deny"
+          title={t('denyTitle', { id: denying.id })}
+          label={t('why')}
+          confirmLabel={t('deny')}
           busy={busy !== null}
           onConfirm={(comment) => void answer(denying, false, comment || undefined)}
           onCancel={() => setDenying(null)}

@@ -11,6 +11,7 @@
  * state is the one its events give.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { msg, translate } from '@/i18n/message';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { emptyView, reduceSession } from '@/lib/agent-sessions/reducer';
 import { followSession, readWithRetry, type FollowState } from '@/lib/agent-sessions/stream';
@@ -87,7 +88,7 @@ export function useAgentSession(
         });
       } catch (err) {
         if (signal.aborted) return;
-        setError(err instanceof AgentSessionApiError ? err : new AgentSessionApiError('other', 0, 'The session could not be read'));
+        setError(err instanceof AgentSessionApiError ? err : new AgentSessionApiError('other', 0, translate(msg('agentSessions.readFailed'))));
       }
     })();
     return () => {

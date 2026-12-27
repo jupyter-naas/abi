@@ -30,7 +30,7 @@ const FULL_SHEET =
 export type DialogSize = keyof typeof widths;
 
 /** Centred, or a panel along the right edge, full height (an inbox, a detail beside the page). */
-export type DialogSide = 'center' | 'right';
+export type DialogSide = 'center' | 'end';
 
 /** Open dialogs, oldest first: only the topmost one answers the keyboard. */
 const openDialogs: object[] = [];
@@ -45,7 +45,7 @@ const FOCUSABLE =
  * submits when `onSubmit` is given. With dialogs stacked (a confirm over a dialog), only the
  * topmost one answers the keyboard. Escape is marked handled, and the panel carries
  * `data-state="open"`, so page-level Escape handlers (leaving Settings) leave it alone. While an action runs,
- * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `side="right"`
+ * `dismissible={false}` keeps it open (no Escape, backdrop or close button). `side="end"`
  * opens it as a panel along the right edge, full height, at the size's width. `bare`: the
  * children are the whole panel and bring their own header and close (a full-screen viewer,
  * with `size="full"`); `title` still names the dialog. `flush`: the kit's header, and a body
@@ -177,10 +177,10 @@ export function Dialog({
       ref={overlay}
       className={cn(
         'fixed inset-0 z-[9999] flex',
-        side === 'right'
+        side === 'end'
           ? 'items-stretch justify-end'
           : 'items-center justify-center p-4 max-md:items-end max-md:p-0',
-        side !== 'right' && size === 'full' && 'phone:p-0'
+        side !== 'end' && size === 'full' && 'phone:p-0'
       )}
     >
       <div
@@ -199,9 +199,9 @@ export function Dialog({
         tabIndex={-1}
         className={cn(
           'relative z-10 flex max-h-full w-full flex-col border-border bg-background shadow-2xl outline-none',
-          side === 'right'
+          side === 'end'
             ? cn(
-                'h-full border-l pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]',
+                'h-full border-s pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]',
                 size === 'full' ? 'max-w-[calc(100vw-4rem)]' : widths[size]
               )
             : cn(

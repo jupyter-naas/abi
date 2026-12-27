@@ -279,56 +279,6 @@
     "reason": "Tailwind classes chosen by a condition, not words."
   },
   {
-    "text": "Inbox",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Ready",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "In progress",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "On hold",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Review",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Done",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Urgent",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "High",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Medium",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
-    "text": "Low",
-    "file": "src/lib/tasks.ts",
-    "reason": "The default stage and priority names of a workspace's Tasks settings, mirroring the API's defaults until the settings load: workspace data people rename (D6), shown as stored, not interface text."
-  },
-  {
     "text": "Starter",
     "file": "src/app/workspace/[workspaceId]/marketplace/page.tsx",
     "reason": "A usage tier of the marketplace configuration's default, mirroring the API's (/api/marketplace config, usage_tiers) until it loads: configuration data shown as received (D6), not interface text."
@@ -552,5 +502,45 @@
     "text": "GCP · abi-naas-app · us-central1-a",
     "file": "src/app/workspace/[workspaceId]/maps/lib/datasets.ts",
     "reason": "The deployment server's technical identifier (cloud, project, zone) shown on its presence pin, not language."
+  },
+  {
+    "text": "*.example.com",
+    "file": "src/components/sandbox-policy/host-lists.tsx",
+    "reason": "An example host in a placeholder: a technical identifier."
+  },
+  {
+    "text": "Alt+←",
+    "file": "src/components/work/workflow-panel.tsx",
+    "reason": "A key of the keyboard, or its symbol: the same in every language."
+  },
+  {
+    "text": "Alt+→",
+    "file": "src/components/work/workflow-panel.tsx",
+    "reason": "A key of the keyboard, or its symbol: the same in every language."
+  },
+  {
+    "text": "Ctrl",
+    "file": "src/lib/work/shortcuts.ts",
+    "reason": "A key of the keyboard, or its symbol: the same in every language."
+  },
+  {
+    "text": "Alt",
+    "file": "src/lib/work/shortcuts.ts",
+    "reason": "A key of the keyboard, or its symbol: the same in every language."
+  },
+  {
+    "text": "Shift",
+    "file": "src/lib/work/shortcuts.ts",
+    "reason": "A key of the keyboard, or its symbol: the same in every language."
+  },
+  {
+    "text": "Unknown modifier in",
+    "file": "src/lib/work/shortcuts.ts",
+    "reason": "A programming error (a shortcut badly written in the code), never shown to a person."
+  },
+  {
+    "text": "No key in",
+    "file": "src/lib/work/shortcuts.ts",
+    "reason": "A programming error (a shortcut badly written in the code), never shown to a person."
   }
 ]

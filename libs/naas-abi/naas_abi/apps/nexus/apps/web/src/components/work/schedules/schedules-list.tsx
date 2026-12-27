@@ -16,6 +16,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Paperclip, Pause, Pencil, Play, Trash2, UserRound, Zap } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -43,18 +44,20 @@ export interface SchedulesListProps {
 }
 
 export function SchedulesList(props: SchedulesListProps) {
+  const t = useTranslations('work.schedules.list');
+  const tCommon = useTranslations('common');
   return (
     <div className="work-schedules-table-frame">
-      <table className="work-schedules-table" aria-label="Schedules">
+      <table className="work-schedules-table" aria-label={t('title')}>
         <thead>
           <tr>
-            <th scope="col">Schedule</th>
-            <th scope="col">Times</th>
-            <th scope="col">Next run</th>
-            <th scope="col">Last run</th>
-            <th scope="col">Owner</th>
+            <th scope="col">{t('schedule')}</th>
+            <th scope="col">{t('times')}</th>
+            <th scope="col">{t('next')}</th>
+            <th scope="col">{t('last')}</th>
+            <th scope="col">{tCommon('owner')}</th>
             <th scope="col">
-              <span className="sr-only">Actions</span>
+              <span className="sr-only">{tCommon('actions')}</span>
             </th>
           </tr>
         </thead>
@@ -90,6 +93,8 @@ function ScheduleRow({
   onDeleted,
   onOpen,
 }: SchedulesListProps & { schedule: Schedule }) {
+  const t = useTranslations('work.schedules.list');
+  const tCommon = useTranslations('common');
   const [busy, setBusy] = useState<string | null>(null);
   /** Run now was refused as busy: the open task, when the answer names it. */
   const [busyRun, setBusyRun] = useState<{ taskId: number | null } | null>(null);
@@ -129,7 +134,7 @@ function ScheduleRow({
       await shared.api.deleteSchedule(schedule.id);
       setDeleting(false);
       onDeleted(schedule.id);
-      toast.success('Schedule deleted', schedule.title);
+      toast.success(t('deleted'), schedule.title);
     } catch (error) {
       if (isWorkError(error, 'not_found')) {
         setDeleting(false);
@@ -150,7 +155,7 @@ function ScheduleRow({
     >
       <td>
         <span className="work-schedules-title">{schedule.title}</span>
-        <span className="work-schedules-meta">{project?.name ?? `Project ${schedule.project_id}`}</span>
+        <span className="work-schedules-meta">{project?.name ?? t('project', { id: schedule.project_id })}</span>
       </td>
       <td>
         <code className="work-schedules-cron">{schedule.cron}</code>
@@ -159,13 +164,13 @@ function ScheduleRow({
       <td data-testid="work-schedule-next">
         {paused ? (
           <span className="work-schedules-paused">
-            <Badge variant={schedule.paused_reason ? 'warning' : 'neutral'}>Paused</Badge>
+            <Badge variant={schedule.paused_reason ? 'warning' : 'neutral'}>{t('paused')}</Badge>
             {schedule.paused_reason && <span className="work-schedules-reason">{paused}</span>}
           </span>
         ) : schedule.next_run ? (
           formatDue(schedule.next_run, schedule.timezone)
         ) : (
-          <span className="work-schedules-meta">None</span>
+          <span className="work-schedules-meta">{tCommon('none')}</span>
         )}
       </td>
       <td data-testid="work-schedule-last">
@@ -185,16 +190,16 @@ function ScheduleRow({
             </span>
           </>
         ) : (
-          <span className="work-schedules-meta">Not yet</span>
+          <span className="work-schedules-meta">{t('notYet')}</span>
         )}
         {busyRun !== null && (
           <Notice tone="warning" className="work-schedules-busy">
             <span data-testid="work-schedule-busy">
-              Not run: the task of the last run is still open.
+              {t('busy')}
               {busyRun.taskId !== null && (
                 <>
                   {' '}
-                  <Link href={workTaskPath(shared.workspaceId, busyRun.taskId)}>Open #{busyRun.taskId}</Link>
+                  <Link href={workTaskPath(shared.workspaceId, busyRun.taskId)}>{t('openTask', { id: busyRun.taskId })}</Link>
                 </>
               )}
             </span>
@@ -208,8 +213,8 @@ function ScheduleRow({
             <Button
               size="icon"
               variant="ghost"
-              aria-label={`Change ${schedule.title}`}
-              title="Change"
+              aria-label={t('changeNamed', { title: schedule.title })}
+              title={t('change')}
               onClick={() => onOpen(schedule, 'edit')}
               data-testid="work-schedule-edit"
             >
@@ -219,10 +224,10 @@ function ScheduleRow({
               <Button
                 size="icon"
                 variant="ghost"
-                aria-label={`Resume ${schedule.title}`}
-                title="Resume"
+                aria-label={t('resumeNamed', { title: schedule.title })}
+                title={t('resume')}
                 disabled={busy !== null}
-                onClick={() => void act('resume', () => shared.api.resumeSchedule(schedule.id), 'Resumed')}
+                onClick={() => void act('resume', () => shared.api.resumeSchedule(schedule.id), t('resumed'))}
                 data-testid="work-schedule-resume"
               >
                 <Play size={14} aria-hidden="true" />
@@ -231,10 +236,10 @@ function ScheduleRow({
               <Button
                 size="icon"
                 variant="ghost"
-                aria-label={`Pause ${schedule.title}`}
-                title="Pause"
+                aria-label={t('pauseNamed', { title: schedule.title })}
+                title={t('pause')}
                 disabled={busy !== null}
-                onClick={() => void act('pause', () => shared.api.pauseSchedule(schedule.id), 'Paused')}
+                onClick={() => void act('pause', () => shared.api.pauseSchedule(schedule.id), t('pausedNow'))}
                 data-testid="work-schedule-pause"
               >
                 <Pause size={14} aria-hidden="true" />
@@ -243,10 +248,10 @@ function ScheduleRow({
             <Button
               size="icon"
               variant="ghost"
-              aria-label={`Run ${schedule.title} now`}
-              title="Run now"
+              aria-label={t('runNamed', { title: schedule.title })}
+              title={t('run')}
               disabled={busy !== null}
-              onClick={() => void act('run', () => shared.api.runSchedule(schedule.id), 'Ran now')}
+              onClick={() => void act('run', () => shared.api.runSchedule(schedule.id), t('ran'))}
               data-testid="work-schedule-run"
             >
               <Zap size={14} aria-hidden="true" />
@@ -257,8 +262,8 @@ function ScheduleRow({
           <Button
             size="icon"
             variant="ghost"
-            aria-label={`Files of ${schedule.title}`}
-            title={`Files (${schedule.files.length})`}
+            aria-label={t('filesOf', { title: schedule.title })}
+            title={t('files', { count: schedule.files.length })}
             onClick={() => onOpen(schedule, 'files')}
             data-testid="work-schedule-files-open"
           >
@@ -269,8 +274,8 @@ function ScheduleRow({
           <Button
             size="icon"
             variant="ghost"
-            aria-label={`Hand over ${schedule.title}`}
-            title="Hand over"
+            aria-label={t('handOverNamed', { title: schedule.title })}
+            title={t('handOver')}
             onClick={() => onOpen(schedule, 'hand-over')}
             data-testid="work-schedule-hand-over-open"
           >
@@ -281,8 +286,8 @@ function ScheduleRow({
           <Button
             size="icon"
             variant="destructive-ghost"
-            aria-label={`Delete ${schedule.title}`}
-            title="Delete"
+            aria-label={t('deleteNamed', { title: schedule.title })}
+            title={tCommon('delete')}
             disabled={busy !== null}
             onClick={() => {
               setDeleteError(null);
@@ -295,8 +300,8 @@ function ScheduleRow({
         )}
         <ConfirmDialog
           open={deleting}
-          title="Delete this schedule?"
-          description={`${schedule.title} makes no more tasks. The tasks it made stay.`}
+          title={t('deleteTitle')}
+          description={t('deleteDetail', { title: schedule.title })}
           busy={busy === 'delete'}
           error={deleteError}
           onConfirm={() => void remove()}

@@ -131,7 +131,7 @@ describe('Platform settings › Language (#2193)', () => {
   it('pages the whole catalog', async () => {
     await open('');
     expect(keys()).toHaveLength(20);
-    expect($('[data-field="rows-shown"]')?.textContent).toMatch(/of \d,\d{3}/);
+    expect($('[data-field="rows-shown"]')?.textContent).toMatch(/of \d{1,3},\d{3}/);
   });
 
   it('saves the edits, then reloads the page in the new texts', async () => {

@@ -30,6 +30,8 @@ import {
   type NodeProps,
   type OnNodesChange,
 } from '@xyflow/react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import '@xyflow/react/dist/style.css';
 import { cn } from '@/lib/utils';
 import type { WorkflowColumn } from '@/lib/work/types';
@@ -79,18 +81,19 @@ type ColumnNode = Node<ColumnNodeData, 'column'>;
 type FlowEdgeData = { geometry: EdgeGeometry; flags: string[]; flagged: boolean; byYou: boolean; select: () => void };
 type FlowEdge = Edge<FlowEdgeData, 'flow'>;
 
-const START_SHORT: Record<string, string> = { on_entry: 'on entry', by_hand: 'by hand', on_landing_refusal: 'on refusal' };
+const START_SHORT: Record<string, Message> = { on_entry: msg('work.canvas.starts.on_entry'), by_hand: msg('work.canvas.starts.by_hand'), on_landing_refusal: msg('work.canvas.starts.on_landing_refusal') };
 
 export const edgeKey = (edge: { from: string; to: string }) => `${edge.from}->${edge.to}`;
 
 function ColumnCard({ data, selected }: NodeProps<ColumnNode>) {
+  const t = useTranslations('work.canvas');
   const { column, marks, flagged } = data;
   return (
     <div
       className={cn('work-flow-card', selected && 'work-flow-card-selected', flagged && 'work-flow-card-flagged')}
       data-column-id={column.id}
     >
-      <Handle type="target" position={Position.Left} className="work-flow-handle" aria-label={`Connect to ${column.label}`} />
+      <Handle type="target" position={Position.Left} className="work-flow-handle" aria-label={t('connectTo', { label: column.label })} />
       <div className="work-flow-card-head">
         <span className="work-flow-card-label">{column.label || column.id}</span>
         <span className="work-flow-card-id">{column.id}</span>
@@ -108,15 +111,15 @@ function ColumnCard({ data, selected }: NodeProps<ColumnNode>) {
             <li key={agent.id} className="work-flow-agent">
               <span className="work-flow-agent-label">{agent.label || agent.id}</span>
               <span className="work-flow-agent-detail">
-                {ROLES.find((r) => r.role === agent.role)?.label ?? agent.role} · {START_SHORT[agent.start] ?? agent.start}
+                {translate(ROLES.find((r) => r.role === agent.role)?.label ?? agent.role)} · {translate(START_SHORT[agent.start] ?? agent.start)}
               </span>
             </li>
           ))
         ) : (
-          <li className="work-flow-agent work-flow-agent-none">Waits for you</li>
+          <li className="work-flow-agent work-flow-agent-none">{t('waitsForYou')}</li>
         )}
       </ul>
-      <Handle type="source" position={Position.Right} className="work-flow-handle" aria-label={`Connect from ${column.label}`} />
+      <Handle type="source" position={Position.Right} className="work-flow-handle" aria-label={t('connectFrom', { label: column.label })} />
     </div>
   );
 }
@@ -172,6 +175,7 @@ export function WorkflowCanvas(props: WorkflowCanvasProps) {
 }
 
 function Canvas({ graph, selection, flagged, editable, onSelect, onEdit, onMove, onConnect }: WorkflowCanvasProps) {
+  const t = useTranslations('work.canvas');
   const flow = useReactFlow<ColumnNode, FlowEdge>();
   const height = nodeHeight(graph);
   const wrapper = useRef<HTMLDivElement>(null);
@@ -186,7 +190,7 @@ function Canvas({ graph, selection, flagged, editable, onSelect, onEdit, onMove,
     return previewOrder(graph, drop).map((column, index) => {
       const previous = before.get(column.id);
       const agents =
-        column.agents.length === 1 ? '1 agent' : column.agents.length ? `${column.agents.length} agents` : 'no agent';
+        t('agentCount', { count: column.agents.length });
       return {
         ...previous,
         id: column.id,
@@ -198,7 +202,7 @@ function Canvas({ graph, selection, flagged, editable, onSelect, onEdit, onMove,
         connectable: editable,
         width: NODE_WIDTH,
         height,
-        ariaLabel: `Column ${column.label}, ${agents}`,
+        ariaLabel: t('column', { label: column.label, agents }),
       };
     });
   };
@@ -241,7 +245,7 @@ function Canvas({ graph, selection, flagged, editable, onSelect, onEdit, onMove,
                     ? 'var(--work-flow-back)'
                     : 'var(--muted-foreground-hex)',
             },
-            ariaLabel: `Edge ${edgeName(graph, edge)}, ${backward ? 'backward' : 'forward'}${flags.length ? `: ${flags.join(', ')}` : ''}`,
+            ariaLabel: t('edge', { name: edgeName(graph, edge), backward: String(backward), flags: flags.length ? `: ${flags.join(', ')}` : '' }),
           };
         }),
     [graph, height, selection, flagged, onSelect],
@@ -285,13 +289,13 @@ function Canvas({ graph, selection, flagged, editable, onSelect, onEdit, onMove,
       ref={wrapper}
       className="work-flow-canvas"
       role="region"
-      aria-label="Workflow graph"
+      aria-label={t('graph')}
       aria-describedby={hintId}
       {...{ [CANVAS_ATTRIBUTE]: '' }}
       data-testid="workflow-canvas"
     >
       <p id={hintId} className="sr-only">
-        The arrows select a column or an edge. Enter edits it.{editable ? ' Alt with an arrow moves a column, c connects it, Delete removes the selection.' : ''}
+        {t('help', { editable: String(!!editable) })}
       </p>
       <ReactFlow<ColumnNode, FlowEdge>
         nodes={nodes}

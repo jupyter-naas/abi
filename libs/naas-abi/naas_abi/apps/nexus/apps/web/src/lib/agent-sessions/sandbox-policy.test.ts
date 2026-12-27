@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { errorFromBody } from './api';
 import {
@@ -14,6 +15,9 @@ import {
   savedSummary,
   type SandboxPolicy,
 } from './sandbox-policy';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const POLICY: SandboxPolicy = {
   container: 'abi:nexus:organization/o1/nexus:workspace/w1',
@@ -151,7 +155,7 @@ describe('why an entry is inactive', () => {
   it('says it in words, the host that the sandbox runs on too', () => {
     expect(inactiveReasonLabel('blocked')).toBe('Blocked');
     expect(inactiveReasonLabel('outside_boundary')).toBe('Outside the boundary');
-    expect(inactiveReasonLabel('host')).toBe("The sandbox's host");
+    expect(inactiveReasonLabel('host')).toBe("The sandbox’s host");
     expect(inactiveReasonLabel('other')).toBe('other');
   });
 });
