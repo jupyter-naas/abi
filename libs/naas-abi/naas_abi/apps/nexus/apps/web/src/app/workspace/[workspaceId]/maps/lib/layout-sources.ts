@@ -16,7 +16,6 @@ import { fetchPins as temperaturePins } from '../components/maps-temperature';
 import { fetchPins as tropicalStormsPins } from '../components/maps-tropical-storms';
 import { fetchPins as volcanoesPins } from '../components/maps-volcanoes';
 import { fetchPins as wildfirePins } from '../components/maps-wildfires';
-import { mapsCustomFeedUrl } from './datasets';
 import type { LayoutEntry } from './layouts';
 import { getImportedMapLayer } from './maps-imported-layers';
 import { feedLayersApi, layoutsApi } from './layouts-api';
@@ -67,8 +66,8 @@ export function layoutPinSource(
   }
   const feedId = entry.feedId ?? entry.id;
   if (entry.kind === 'feed') {
-    // API feed: the authed proxy reads the feed's feed_url from the API.
-    return (signal) => fetchMapsFeedPins(mapsCustomFeedUrl(feedId, workspaceId), signal, authHeader());
+    const url = layoutsApi.apiFeedUrl(workspaceId, entry.feedUrl);
+    return url ? (signal) => fetchMapsFeedPins(url, signal, authHeader()) : null;
   }
   if (entry.kind === 'stored') {
     // The layer's object, every feature: layers sharing it reuse one request and

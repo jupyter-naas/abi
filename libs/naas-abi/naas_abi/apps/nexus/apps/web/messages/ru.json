@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth недоступен",
-        "layerLookupFailed": "Не удалось найти слой",
-        "feedFailed": "Ошибка источника «{title}»",
         "firmsFailed": "Ошибка источника FIRMS",
         "flightsFailed": "Не удалось получить авиарейсы",
         "gdacsFailed": "Не удалось получить данные GDACS",

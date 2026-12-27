@@ -47,7 +47,7 @@ export interface WorkspaceMapLayout {
   order: number;
   /** Defaults to sparql when absent (older API responses). */
   feed_type?: LayoutFeedType;
-  /** geojson_url: Nexus API path the web proxy fetches with the member's token. */
+  /** geojson_url: Nexus API path the page reads with the member's session. */
   feed_url?: string;
   /** Sidebar group label; feeds sharing it form one group. */
   group?: string;
@@ -134,6 +134,8 @@ export interface LayoutEntry extends MapsDataset {
   feedTitle?: string;
   feedLogoUrl?: string;
   feedColor?: string;
+  /** API feeds: the Nexus API path of their pins. */
+  feedUrl?: string;
   /** Feature types kept from the feed (pin classLabel); empty = all. */
   classLabels?: string[];
   /** Stored feeds: the layer's object storage key. */
@@ -228,6 +230,7 @@ export function buildLayoutEntries(
       feedTitle: feed.title,
       feedLogoUrl: feedLogo,
       feedColor: feed.color,
+      feedUrl: apiFeed ? feed.feed_url : undefined,
       classLabels: layer.class_labels,
       storagePath: stored ? layer.storage_path || undefined : undefined,
       ownIcon: Boolean(layer.icon),

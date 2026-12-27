@@ -50,6 +50,8 @@ export interface MapsFeedPayload {
   reason?: string;
   message?: string;
   error?: string;
+  /** The API's own refusals (FastAPI): text, or a list of what is wrong. */
+  detail?: unknown;
   source?: string;
   attribution?: string;
   observedAt?: string;
@@ -158,7 +160,7 @@ export async function fetchMapsFeedPins(
     (Array.isArray(data.pins) && data.pins.length > 0)
     || (data.type === 'FeatureCollection' && Array.isArray(data.features) && data.features.length > 0);
   if (!res.ok && !hasLocations && !data.empty && !data.needsKey) {
-    throw new Error(data.error || data.message || `Feed ${res.status}`);
+    throw new Error(data.error || data.message || text(data.detail) || `Feed ${res.status}`);
   }
   return normalizeFeedLoad(data);
 }
@@ -177,7 +179,7 @@ function parseFeedPins(input: Array<Partial<MapsPinMarker>> | undefined): MapsPi
       id: String(p.id ?? `${p.lat},${p.lng}`),
       lat: p.lat,
       lng: p.lng,
-      label: text(p.label) ?? 'Point',
+      label: text(p.label) ?? text((p as { name?: unknown }).name) ?? 'Point',
       detail: text(p.detail),
       color: /^#[0-9a-f]{3,8}$/i.test(p.color ?? '') ? p.color : undefined,
       size: typeof p.size === 'number' ? Math.min(30, Math.max(4, p.size)) : undefined,

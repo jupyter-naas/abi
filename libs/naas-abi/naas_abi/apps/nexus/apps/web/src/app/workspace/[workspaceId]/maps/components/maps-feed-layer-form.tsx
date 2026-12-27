@@ -9,11 +9,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { getAuthHeader } from '@/stores/auth';
-import { mapsCustomFeedUrl } from '../lib/datasets';
 import {
   LayoutApiError,
   feedLayerDraft,
   feedLayersApi,
+  layoutsApi,
   type FeedLayerDraft,
 } from '../lib/layouts-api';
 import {
@@ -62,7 +62,7 @@ export function useFeedTypes(workspaceId: string, feed: WorkspaceMapLayout | nul
   const url = !feed || !workspaceId
     ? null
     : isFeedLayout(feed)
-      ? mapsCustomFeedUrl(feed.id, workspaceId)
+      ? layoutsApi.apiFeedUrl(workspaceId, feed.feed_url)
       : storedLayerId
         ? feedLayersApi.dataUrl(workspaceId, storedLayerId, { all: true })
         : null;

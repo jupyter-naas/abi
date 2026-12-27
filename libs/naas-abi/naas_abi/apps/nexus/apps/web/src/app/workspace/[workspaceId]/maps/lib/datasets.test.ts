@@ -5,7 +5,6 @@ import {
   getMapsDataset,
   getMapsDatasetsByGroup,
   isMapsDatasetId,
-  mapsCustomFeedUrl,
   MAPS_DATASETS,
   MAPS_PUBLIC_FEEDS,
   mapsDatasets,
@@ -86,14 +85,5 @@ describe('MAPS_PUBLIC_FEEDS', () => {
     expect(MAPS_PUBLIC_FEEDS.news).toBe('/api/maps/news');
     expect(MAPS_PUBLIC_FEEDS.ais).toBe('/api/maps/ais');
     expect(MAPS_PUBLIC_FEEDS.iss).toBe('/api/maps/iss');
-  });
-
-  it('routes Custom datasets through the authed /api/maps/custom proxy', () => {
-    expect(mapsCustomFeedUrl('acme-sites', 'ws-1')).toBe(
-      '/api/maps/custom/acme-sites?workspace_id=ws-1',
-    );
-    expect(mapsCustomFeedUrl('acme sites/../x', 'ws 1')).toBe(
-      '/api/maps/custom/acme%20sites%2F..%2Fx?workspace_id=ws+1',
-    );
   });
 });
