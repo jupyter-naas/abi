@@ -410,6 +410,22 @@ def test_list_repos_reads_every_page() -> None:
     assert len(names) == 51 and names[-1] == "last"
 
 
+def test_list_branches_reads_every_page() -> None:
+    pages = {
+        1: [{"name": f"b{i}", "commit": {"id": "a" * 40}} for i in range(50)],
+        2: [{"name": "last", "commit": {"id": "b" * 40}}],
+    }
+
+    class Paged(FakeSession):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "json": json})
+            page = int(url.rsplit("page=", 1)[1])
+            return FakeResponse(200, pages.get(page, []))
+
+    branches = _adapter(Paged([])).list_branches(repo_id="o/r")
+    assert len(branches) == 51 and branches[-1].name == "last"
+
+
 def test_find_user_reads_the_newest_binding_back() -> None:
     session = FakeSession(
         [
