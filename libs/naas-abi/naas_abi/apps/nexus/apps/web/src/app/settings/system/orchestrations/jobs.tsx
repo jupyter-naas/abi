@@ -12,6 +12,7 @@ import './jobs.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useText } from '@/i18n/message';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AlertTriangle, Play } from 'lucide-react';
@@ -173,6 +174,7 @@ export function JobsTab({
   const text = useText();
   const format = useFormatter();
   const title = titleProp ?? tViews('orchestrations.title');
+  const isMobile = useIsMobile();
   const api = useMemo(() => injected ?? createJobsApi(), [injected]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
   const router = useRouter();
@@ -612,12 +614,7 @@ export function JobsTab({
   ) : (
     <PageHeader
       // The page and its selected tab, above the tabs. On a phone the top bar names the page.
-      title={
-        <>
-          <span className="phone:hidden">{title} · </span>
-          {t(`views.${location.view}`)}
-        </>
-      }
+      title={isMobile ? t(`views.${location.view}`) : `${title} · ${t(`views.${location.view}`)}`}
       // One count: the orchestrations the pickers and the search keep, of all of them.
       badge={
         location.view === 'runs'
@@ -637,7 +634,8 @@ export function JobsTab({
           : t(`viewDescriptions.${location.view}`)
       }
       actions={
-        location.view === 'jobs' && overview ? (
+        // Export is for a computer: none on a phone.
+        location.view === 'jobs' && overview && !isMobile ? (
           <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
         ) : undefined
       }

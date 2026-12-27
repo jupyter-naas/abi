@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ltrText } from '@/i18n/bidi';
+import { MEDIA } from '@/lib/breakpoints';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { act } from 'react';
 import type { Result } from '../data/data-api';
 import type { TracesApi } from '../traces/traces-api';
@@ -74,6 +76,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  vi.unstubAllGlobals();
 });
 
 const q = (selector: string) => document.querySelector(selector);
@@ -361,6 +364,19 @@ describe('JobsTab', () => {
     const tabs = q('[role="tablist"][aria-label="Orchestrations views"]') as HTMLElement;
     expect(title.textContent).toBe('Orchestrations · Overview');
     expect(title.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('has no Export on a phone, and the tab alone as its title (#2322)', async () => {
+    const { api } = fakeApi();
+    await open(api);
+    expect(button('Export')).not.toBeNull();
+    await mounted?.unmount();
+
+    stubMatchMedia([MEDIA.mobile]);
+    await open(api);
+    expect(button('Export')).toBeNull();
+    expect(q('h2')?.textContent).toBe('Jobs');
+    expect(q('[data-job="ops.billing/sync"]')).not.toBeNull();
   });
 
   it('turns Run into Stop while an orchestration runs, and stops it once confirmed', async () => {
