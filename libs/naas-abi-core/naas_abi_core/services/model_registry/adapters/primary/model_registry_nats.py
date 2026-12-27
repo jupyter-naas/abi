@@ -30,8 +30,8 @@ from naas_abi_core.engine.nats_transfer import (
 )
 from naas_abi_core.models.Audio import (
     MAX_AUDIO_BYTES,
-    ModelBusyError,
     MAX_SPEECH_CHARS,
+    ModelBusyError,
     ModelProviderError,
     ModelProviderTimeoutError,
 )

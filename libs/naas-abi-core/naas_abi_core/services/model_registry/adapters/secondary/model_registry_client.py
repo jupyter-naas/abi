@@ -82,9 +82,7 @@ class _RemoteSpeechSynthesizer(SpeechSynthesizer):
         self.proxy = proxy
 
     async def aspeak(self, text, *, voice=None, narration=False):
-        spoken = await _audio(
-            self.proxy.aspeak(text, voice=voice, narration=narration)
-        )
+        spoken = await _audio(self.proxy.aspeak(text, voice=voice, narration=narration))
         return SpokenAudio(spoken.content, spoken.media_type)
 
 
