@@ -24,6 +24,21 @@
 
 <!-- version list -->
 
+## v7.11.0 (2026-12-27)
+
+### Features
+
+- **iam**: The platform's own graphs are sealed for their writes
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`934c10f`](https://github.com/jupyter-naas/abi/commit/934c10f48c58eab335fdf8289183aac13cac0600))
+
+### Performance Improvements
+
+- **core**: Do not parse a read of a caller who reads every graph
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`e4cc1db`](https://github.com/jupyter-naas/abi/commit/e4cc1db74580e87f7f3e4259f8e4d0280b0ae1d4))
+
+
 ## v7.10.2 (2026-12-27)
 
 ### Bug Fixes
