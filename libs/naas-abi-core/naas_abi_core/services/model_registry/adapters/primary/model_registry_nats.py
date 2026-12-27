@@ -25,6 +25,7 @@ from naas_abi_core.engine.nats_auth import InvalidServiceTokenError, TokenVerifi
 from naas_abi_core.engine.nats_identity import caller_context, for_request, refusal
 from naas_abi_core.engine.nats_sessions import SessionHost, session_owner, until
 from naas_abi_core.engine.nats_transfer import (
+    TransferError,
     TransferHost,
     drain_shared,
     same_caller,
@@ -33,10 +34,12 @@ from naas_abi_core.engine.nats_transfer import (
 from naas_abi_core.models.Model import EmbeddingModel
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.model_registry.model_errors import (
+    MODEL_ACCESS_REFUSED,
+    MODEL_CREDITS_EXHAUSTED,
     MODEL_ERROR,
+    MODEL_RATE_LIMITED,
     describe_model_error,
     model_error_code,
-    model_error_message,
     provider_status,
 )
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
@@ -155,12 +158,17 @@ def _model_span(operation, canonical, wrapper, inputs):
     )
 
 
-class ModelCallError(Exception):
-    """A provider call that failed, without the provider's own text."""
+_PROVIDER_MESSAGES = {
+    MODEL_CREDITS_EXHAUSTED: (
+        "The model provider's account has not enough credits for this request"
+    ),
+    MODEL_ACCESS_REFUSED: "The model provider refused the API key, or none is set",
+    MODEL_RATE_LIMITED: "The model is rate limited by its provider",
+}
 
-    def __init__(self, code: str, message: str) -> None:
-        self.code = code
-        super().__init__(message)
+
+class ModelCallError(TransferError):
+    """A provider call that failed, without the provider's own text."""
 
 
 def _error_of(exc: Exception) -> tuple[str, str]:
@@ -186,7 +194,10 @@ def _error_of(exc: Exception) -> tuple[str, str]:
             return "NOT_SUPPORTED", "Provider does not support this operation"
         if isinstance(exc, TimeoutError):
             return "DEADLINE_EXCEEDED", "Model request timed out; it was not replayed"
-    return code, model_error_message(code, status)
+    generic = "Remote model inference failed"
+    if status is not None:
+        generic += f" (HTTP {status})"
+    return code, _PROVIDER_MESSAGES.get(code, generic)
 
 
 def _request_error(exc: Exception) -> tuple[str, str]:
@@ -205,6 +216,15 @@ def _provider_call(canonical: str, wrapper: Any, span: Any = None) -> Iterator[N
         yield
     except (PermissionDeniedError, ModelNotFoundError):
         raise  # the registry's own refusal (its chat gate), not the provider's
+    except asyncio.CancelledError:
+        # The only trace of a provider that hangs: a deadline cancels the call.
+        logger.warning(
+            "Model provider call stopped before its end (deadline, or closed by the "
+            "caller): model={} provider={}",
+            canonical,
+            wrapper.provider,
+        )
+        raise
     except Exception as exc:  # noqa: BLE001 - sanitize provider failures
         code, message = _error_of(exc)
         status, kind = provider_status(exc), type(exc).__name__

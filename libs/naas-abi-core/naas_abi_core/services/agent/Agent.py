@@ -88,8 +88,12 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from naas_abi_core.services.model_registry.model_errors import (
+    MODEL_ERROR,
+    MODEL_ERROR_SENTENCES,
+    MODEL_RATE_LIMITED,
     describe_model_error,
     model_error_sentence,
+    provider_status,
 )
 from sse_starlette.sse import EventSourceResponse
 
@@ -189,7 +193,7 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         or "rate limited" in lowered
         or "temporarily rate-limited" in lowered
     ):
-        return "This model is rate limited. Pick another model in the agent menu and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_RATE_LIMITED]
     if (
         "contextwindowexceeded" in lowered.replace(" ", "")
         or "context window" in lowered
@@ -225,12 +229,13 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
             )
         return "The model timed out. Try a smaller request."
     if (
-        "error code:" in lowered
+        provider_status(exc) is not None
+        or "error code:" in lowered
         or "provider returned error" in lowered
         or (len(text) > 160 and ("{" in text or "'error'" in text or '"error"' in text))
     ):
-        return "The model provider failed. Pick another model and try again."
-    return text or "The model provider failed. Pick another model and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_ERROR]
+    return text or MODEL_ERROR_SENTENCES[MODEL_ERROR]
 
 
 # Documents/Slides ChatOpenAI registrations often use timeout=120 and
@@ -3295,8 +3300,8 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 # raise `KeyError` from inside the logging call and mask the real
                 # failure. `logger.opt(exception=True)` attaches the traceback
                 # without touching the message.
-                if model_error_sentence(e) is not None:
-                    # A provider's refusal: its text and traceback stay out.
+                if provider_status(e) or model_error_sentence(e):
+                    # A provider's failure: its text and traceback stay out.
                     logger.error(
                         f"Agent invoke thread error for '{self._name}': "
                         f"{describe_model_error(e)}"

@@ -7,7 +7,6 @@ import pytest
 from naas_abi_core.services.model_registry.model_errors import (
     describe_model_error,
     model_error_code,
-    model_error_message,
     model_error_sentence,
     provider_status,
 )
@@ -49,12 +48,6 @@ def test_the_status_is_read_by_attribute(exc, status):
 def test_an_openai_account_without_credits_is_not_rate_limited():
     exc = _error(status_code=429, code="insufficient_quota")
     assert model_error_code(exc) == "MODEL_CREDITS_EXHAUSTED"
-
-
-def test_the_message_names_the_status_of_an_unknown_failure_only():
-    assert model_error_message("MODEL_ERROR", 503).endswith("(HTTP 503)")
-    assert "HTTP" not in model_error_message("MODEL_ERROR")
-    assert "HTTP" not in model_error_message("MODEL_CREDITS_EXHAUSTED", 402)
 
 
 def test_the_log_line_and_the_sentence_leave_the_text_out():

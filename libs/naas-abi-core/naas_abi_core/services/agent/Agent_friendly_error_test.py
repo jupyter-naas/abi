@@ -60,7 +60,8 @@ def test_friendly_model_invoke_error_reads_the_registry_code(code, sentence) -> 
 
 
 @pytest.mark.parametrize(
-    ("status", "sentence"), [(401, ACCESS), (402, CREDITS), (403, ACCESS), (429, RATE)]
+    ("status", "sentence"),
+    [(401, ACCESS), (402, CREDITS), (403, ACCESS), (429, RATE), (503, FAILED)],
 )
 def test_friendly_model_invoke_error_reads_an_in_process_status(
     status, sentence

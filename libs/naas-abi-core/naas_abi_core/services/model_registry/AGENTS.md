@@ -148,7 +148,8 @@ contents, so its text is never in the response, the logs or the spans.
 `_provider_call` wraps every provider call (one-shot, stream, transfer): it logs
 one line (error type, HTTP status, canonical id, provider), puts the type and the
 status on the model span (`abi.model.error_type`, `http.response.status_code`) and
-raises `ModelCallError`. `model_errors.py` reads the status by attribute, without
+raises `ModelCallError`. A call cancelled by a deadline or by its caller leaves a
+warning with the same identity. `model_errors.py` reads the status by attribute, without
 importing provider packages:
 
 - `MODEL_CREDITS_EXHAUSTED`: 402, or OpenAI's `insufficient_quota`.

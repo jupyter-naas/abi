@@ -47,6 +47,7 @@ from naas_abi_sdk.agents._messages import (
 from naas_abi_sdk.agents._model_errors import (
     describe_model_error,
     model_error_sentence,
+    provider_status,
 )
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -750,8 +751,8 @@ class Agent(ToolCallRepair):
             try:
                 final_state: Any = await self.invoke(prompt)
             except Exception as e:  # noqa: BLE001
-                if model_error_sentence(e) is not None:
-                    # A provider's refusal: its text and traceback stay out.
+                if provider_status(e) or model_error_sentence(e):
+                    # A provider's failure: its text and traceback stay out.
                     logger.error(
                         "Agent invoke error for '%s': %s",
                         self._name,

@@ -108,7 +108,6 @@ def test_a_stream_open_at_the_handover_goes_on_until_it_ends():
 
 
 def test_provider_errors_are_sanitized_and_mapped():
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from naas_abi_core.services.model_registry.ModelRegistryPort import (
@@ -126,17 +125,9 @@ def test_provider_errors_are_sanitized_and_mapped():
             (TimeoutError(), "DEADLINE_EXCEEDED"),
         ]:
             primary._execute = AsyncMock(side_effect=error)
-            request = pb.ChatRequest()
-            request.context.timeout_ms = 1000
-            msg = SimpleNamespace(
-                data=request.SerializeToString(),
-                headers={"Nats-Auth-Token": TEST_TOKENS.token("caller")},
-                reply="_INBOX.reply.1",
-                respond=AsyncMock(),
-                _client=SimpleNamespace(max_payload=1024 * 1024, publish=AsyncMock()),
-            )
+            msg = _message("chat", pb.ChatRequest(), {})
             await primary._handle("chat", msg)
-            response = pb.ChatResponse.FromString(msg._client.publish.call_args.args[1])
+            response = pb.ChatResponse.FromString(_published(msg))
             assert response.error.code == code
             assert "private provider details" not in response.error.message
 
@@ -253,6 +244,20 @@ def test_a_provider_value_error_or_key_error_is_not_the_callers_text(logged, spa
     assert not any("sk-private" in text for text in (*logged, *recorded))
 
 
+def test_a_provider_that_hangs_past_the_deadline_is_logged(logged):
+    class Hanging(UsageModel):
+        async def _agenerate(self, *args, **kwargs):
+            await asyncio.Event().wait()
+
+    primary = _registry_primary(model=Hanging())
+    primary.verifier = TEST_TOKENS.verifier
+    primary.deadline = 0.05
+
+    assert _one_shot_error(primary).code == "DEADLINE_EXCEEDED"
+    (line,) = [line for line in logged if "stopped before its end" in line]
+    assert "model=gpt-x provider=openai" in line
+
+
 def test_a_refusal_of_the_registry_is_not_a_provider_failure(logged):
     from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
@@ -326,7 +331,7 @@ class UsageModel(BaseChatModel):
             )
 
 
-def _registry_primary(fail=False, error=None):
+def _registry_primary(fail=False, error=None, model=None):
     from langchain_core.embeddings import DeterministicFakeEmbedding
     from naas_abi_core.models.Model import ChatModel, EmbeddingModel
 
@@ -334,7 +339,7 @@ def _registry_primary(fail=False, error=None):
         "gpt-x": ChatModel(
             model_id="gpt-x-2026",
             provider="openai",
-            model=UsageModel(fail=fail, error=error),
+            model=model or UsageModel(fail=fail, error=error),
         ),
         "embed-x": EmbeddingModel(
             model_id="embed-x-v2",

@@ -31,18 +31,8 @@ _CODES = {
 # OpenAI answers 429 for an account out of credits; only its code tells it apart.
 _NO_CREDITS = "insufficient_quota"
 
-# What the caller of the registry gets with the code.
-_MESSAGES = {
-    MODEL_CREDITS_EXHAUSTED: (
-        "The model provider's account has not enough credits for this request"
-    ),
-    MODEL_ACCESS_REFUSED: "The model provider refused the API key, or none is set",
-    MODEL_RATE_LIMITED: "The model is rate limited by its provider",
-    MODEL_ERROR: "Remote model inference failed",
-}
-
 # What a person reads in the chat.
-_SENTENCES = {
+MODEL_ERROR_SENTENCES = {
     MODEL_CREDITS_EXHAUSTED: (
         "The model provider's account has no credits left, or not enough for this "
         "request. An administrator must top it up."
@@ -100,7 +90,9 @@ def provider_status(exc: BaseException) -> int | None:
 def model_error_code(exc: BaseException) -> str:
     """The code of a provider failure; ``MODEL_ERROR`` when nothing says more."""
     own = getattr(exc, "code", None)
-    if isinstance(own, str) and own in _MESSAGES:  # the registry's answer over NATS
+    if (
+        isinstance(own, str) and own in MODEL_ERROR_SENTENCES
+    ):  # the registry's answer over NATS
         return own
     for error in _causes(exc):
         if _NO_CREDITS in (getattr(error, "code", None), _body(error).get("code")):
@@ -108,18 +100,12 @@ def model_error_code(exc: BaseException) -> str:
     return _CODES.get(provider_status(exc) or 0, MODEL_ERROR)
 
 
-def model_error_message(code: str, status: int | None = None) -> str:
-    """The message that goes with ``code``, with the status when the code hides it."""
-    message = _MESSAGES[code]
-    return f"{message} (HTTP {status})" if status and code == MODEL_ERROR else message
-
-
 def model_error_sentence(exc: BaseException) -> str | None:
     """What the chat says of ``exc``, or None when only its text could tell."""
     code = model_error_code(exc)
     if code == MODEL_ERROR and getattr(exc, "code", None) != MODEL_ERROR:
         return None
-    return _SENTENCES[code]
+    return MODEL_ERROR_SENTENCES[code]
 
 
 def describe_model_error(exc: BaseException) -> str:
