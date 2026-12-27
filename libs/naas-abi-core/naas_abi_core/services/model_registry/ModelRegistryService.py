@@ -5,7 +5,8 @@ Lifecycle:
 1. Engine constructs ``ModelRegistryService(default_chat_model=..., ...)``.
 2. Each module, during ``on_load``, calls ``register(...)`` for every model it
    ships and (optionally) ``register_chat_provider`` /
-   ``register_embedding_provider`` for the providers it owns.
+   ``register_embedding_provider`` / ``register_transcription_provider`` /
+   ``register_speech_provider`` for the providers it owns.
 3. After all modules have loaded, the engine calls ``validate_defaults()`` —
    hard-fails if the configured defaults can't be resolved.
 
@@ -13,13 +14,14 @@ Authorization (``model_registry:*``): wired with IAM, resolving a
 model needs ``Resolve`` and listing filters by ``ListModels``. Every chat
 invocation of a model this registry hands out needs ``Chat`` in the context of
 the call that invokes it: a callback on the model checks it. The NATS endpoint
-asks ``authorize_use`` for ``Chat``, ``ChatStream`` or ``Embed`` before it runs
-a model. Registering models is boot work and is not checked.
+asks ``authorize_use`` for ``Chat``, ``ChatStream``, ``Embed``, ``Transcribe`` or
+``Speak`` before it runs a model. Registering models is boot work and is not checked.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, NamedTuple, TypeVar
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -31,6 +33,8 @@ from naas_abi_core.models.Model import (
     Model,
     ModelProviderLike,
     ModelType,
+    SpeechModel,
+    TranscriptionModel,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
@@ -48,6 +52,8 @@ from naas_abi_core.services.model_registry.ModelRegistryPort import (
     ModelNotFoundError,
     ModelSubstitute,
     ProviderNotConfiguredError,
+    SpeechProviderFactory,
+    TranscriptionProviderFactory,
     UseAction,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
@@ -56,6 +62,29 @@ from naas_abi_core.services.ServiceBase import ServiceBase
 # (``authorize_use``): its chat callback does not ask again. Remote callers
 # never pass run configuration, so they cannot set it.
 AUTHORIZED_METADATA_KEY = "abi_model_registry_authorized"
+
+AnyModel = TypeVar("AnyModel", bound=Model)
+AnyFactory = TypeVar("AnyFactory", bound=Callable[[str], Any])
+
+
+class _Kind(NamedTuple):
+    """One kind of model: its class, and its name in messages and settings."""
+
+    model_class: type[Model]
+    label: str
+    article: str
+
+    @property
+    def config_key(self) -> str:
+        return f"default_{self.label}_model"
+
+
+_KINDS: dict[ModelType, _Kind] = {
+    ModelType.CHAT: _Kind(ChatModel, "chat", "a"),
+    ModelType.EMBEDDING: _Kind(EmbeddingModel, "embedding", "an"),
+    ModelType.TRANSCRIPTION: _Kind(TranscriptionModel, "transcription", "a"),
+    ModelType.SPEECH: _Kind(SpeechModel, "speech", "a"),
+}
 
 
 def _not_found(canonical_id: str):
@@ -101,10 +130,17 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         self,
         default_chat_model: str | None = None,
         default_embedding_model: str | None = None,
+        default_transcription_model: str | None = None,
+        default_speech_model: str | None = None,
     ) -> None:
         super().__init__()
-        self._default_chat_model = _norm(default_chat_model)
-        self._default_embedding_model = _norm(default_embedding_model)
+        # The configured default of each kind, by canonical id.
+        self._defaults: dict[ModelType, str | None] = {
+            ModelType.CHAT: _norm(default_chat_model),
+            ModelType.EMBEDDING: _norm(default_embedding_model),
+            ModelType.TRANSCRIPTION: _norm(default_transcription_model),
+            ModelType.SPEECH: _norm(default_speech_model),
+        }
 
         # canonical_id -> { provider -> [Model, ...] }
         # Multiple entries per (canonical_id, provider) are allowed: the first
@@ -113,6 +149,8 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         self._models: dict[str, dict[str, list[Model]]] = {}
         self._chat_providers: dict[str, ChatProviderFactory] = {}
         self._embedding_providers: dict[str, EmbeddingProviderFactory] = {}
+        self._transcription_providers: dict[str, TranscriptionProviderFactory] = {}
+        self._speech_providers: dict[str, SpeechProviderFactory] = {}
         self._guard = ServiceGuard.of(CATALOG, self)
         # A host's choice of the chat model a container uses (``substitute_chat_model``).
         self._substitute: ModelSubstitute | None = None
@@ -137,9 +175,9 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         return any(iam.authorize(lent.action, scope).allowed for scope in scopes)
 
     def authorize_use(self, canonical_id: str, action: UseAction) -> dict[str, Any]:
-        """Require ``action`` (``Chat``, ``ChatStream`` or ``Embed``) on the model
-        for the current caller; the run configuration that tells the model's
-        chat callback this invocation is already authorized."""
+        """Require ``action`` (``UseAction``) on the model for the current caller;
+        the run configuration that tells the model's chat callback this invocation
+        is already authorized."""
         self._require(action, canonical_id)
         return {"metadata": {AUTHORIZED_METADATA_KEY: canonical_id}}
 
@@ -205,6 +243,24 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         assert name is not None
         self._embedding_providers[name] = factory
 
+    def register_transcription_provider(
+        self,
+        provider: ModelProviderLike,
+        factory: TranscriptionProviderFactory,
+    ) -> None:
+        name = _norm(provider)
+        assert name is not None
+        self._transcription_providers[name] = factory
+
+    def register_speech_provider(
+        self,
+        provider: ModelProviderLike,
+        factory: SpeechProviderFactory,
+    ) -> None:
+        name = _norm(provider)
+        assert name is not None
+        self._speech_providers[name] = factory
+
     def register_model_substitute(self, substitute: ModelSubstitute) -> None:
         self._substitute = substitute
 
@@ -255,6 +311,8 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
             prov is not None
             and prov not in self._chat_providers
             and prov not in self._embedding_providers
+            and prov not in self._transcription_providers
+            and prov not in self._speech_providers
             and prov
             not in {
                 model.provider
@@ -286,16 +344,23 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         return self._get_chat_model(cid, _norm(provider))
 
     def _get_chat_model(self, cid: str, prov: str | None) -> ChatModel:
-        hit = self._lookup_registered(cid, prov)
-        if hit is not None:
-            if not isinstance(hit, ChatModel):
-                raise ModelNotFoundError(
-                    f"Registered model for canonical_id={cid!r} provider={hit.provider!r} "
-                    f"is not a ChatModel (got {type(hit).__name__})"
-                )
-            return self._gated(cid, hit)
+        hit = self._registered_as(ChatModel, cid, prov)
+        return self._gated(cid, hit or self._build_off_catalog_chat(cid, prov))
 
-        return self._gated(cid, self._build_off_catalog_chat(cid, prov))
+    def _registered_as(
+        self, model_class: type[AnyModel], cid: str, prov: str | None
+    ) -> AnyModel | None:
+        """The registered model, None when there is none; ``ModelNotFoundError``
+        when it is of another kind."""
+        hit = self._lookup_registered(cid, prov)
+        if hit is None or isinstance(hit, model_class):
+            return hit
+        name = model_class.__name__
+        raise ModelNotFoundError(
+            f"Registered model for canonical_id={cid!r} provider={hit.provider!r} "
+            f"is not {'an' if name[0] in 'AEIOU' else 'a'} {name} "
+            f"(got {type(hit).__name__})"
+        )
 
     def get_embedding_model(
         self,
@@ -308,16 +373,40 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         return self._get_embedding_model(cid, _norm(provider))
 
     def _get_embedding_model(self, cid: str, prov: str | None) -> EmbeddingModel:
-        hit = self._lookup_registered(cid, prov)
-        if hit is not None:
-            if not isinstance(hit, EmbeddingModel):
-                raise ModelNotFoundError(
-                    f"Registered model for canonical_id={cid!r} provider={hit.provider!r} "
-                    f"is not an EmbeddingModel (got {type(hit).__name__})"
-                )
-            return hit
+        hit = self._registered_as(EmbeddingModel, cid, prov)
+        return hit or self._build_off_catalog_embedding(cid, prov)
 
-        return self._build_off_catalog_embedding(cid, prov)
+    def get_transcription_model(
+        self,
+        canonical_id: CanonicalModelIdLike,
+        provider: ModelProviderLike | None = None,
+    ) -> TranscriptionModel:
+        cid = _norm(canonical_id)
+        assert cid is not None
+        self._require("Resolve", cid)
+        return self._get_transcription_model(cid, _norm(provider))
+
+    def _get_transcription_model(
+        self, cid: str, prov: str | None
+    ) -> TranscriptionModel:
+        return self._registered_as(TranscriptionModel, cid, prov) or self._factory(
+            self._transcription_providers, "transcription", cid, prov
+        )(cid)
+
+    def get_speech_model(
+        self,
+        canonical_id: CanonicalModelIdLike,
+        provider: ModelProviderLike | None = None,
+    ) -> SpeechModel:
+        cid = _norm(canonical_id)
+        assert cid is not None
+        self._require("Resolve", cid)
+        return self._get_speech_model(cid, _norm(provider))
+
+    def _get_speech_model(self, cid: str, prov: str | None) -> SpeechModel:
+        return self._registered_as(SpeechModel, cid, prov) or self._factory(
+            self._speech_providers, "speech", cid, prov
+        )(cid)
 
     def resolve_ref(
         self,
@@ -329,14 +418,22 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         action: ModelAction = "Resolve",
     ) -> tuple[Model, dict[str, Any] | None]:
         """A model reference as a remote caller names it, checked with the
-        operation's own action: ``Resolve`` to describe it, ``Chat``,
-        ``ChatStream`` or ``Embed`` to use it. For a use, the run configuration
-        to invoke the model with comes back too.
+        operation's own action: ``Resolve`` to describe it, a ``UseAction`` to use
+        it. For a use, the run configuration to invoke the model with comes back too.
 
         ``model_id`` pins one registered variant (provider and provider id).
         """
-        if kind not in ("", "chat", "embedding"):
-            raise ValueError("Model kind must be chat or embedding")
+        lookups: dict[str, Callable[[str, str | None], Model]] = {
+            "": self._get,
+            ModelType.CHAT.value: self._get_chat_model,
+            ModelType.EMBEDDING.value: self._get_embedding_model,
+            ModelType.TRANSCRIPTION.value: self._get_transcription_model,
+            ModelType.SPEECH.value: self._get_speech_model,
+        }
+        if kind not in lookups:
+            raise ValueError(
+                "Model kind must be chat, embedding, transcription or speech"
+            )
         config = (
             None if action == "Resolve" else self.authorize_use(canonical_id, action)
         )
@@ -349,18 +446,12 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
                     and candidate.provider == provider
                     and candidate.model_id == model_id
                 ):
-                    if (kind == "chat" and not isinstance(candidate, ChatModel)) or (
-                        kind == "embedding"
-                        and not isinstance(candidate, EmbeddingModel)
+                    if kind and not isinstance(
+                        candidate, _KINDS[ModelType(kind)].model_class
                     ):
                         raise ModelNotFoundError()
                     return self._gate_chat(canonical_id, candidate), config
-        lookup = {
-            "chat": self._get_chat_model,
-            "embedding": self._get_embedding_model,
-            "": self._get,
-        }[kind]
-        model = lookup(canonical_id, provider or None)
+        model = lookups[kind](canonical_id, provider or None)
         if model_id and (model.model_id != model_id or str(model.provider) != provider):
             raise ModelNotFoundError()
         return model, config
@@ -384,98 +475,102 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
             )
         return requested_provider
 
+    def _factory(
+        self,
+        factories: dict[str, AnyFactory],
+        label: str,
+        canonical_id: str,
+        requested_provider: str | None,
+    ) -> AnyFactory:
+        """The requested provider's constructor of this kind of model."""
+        provider = self._require_off_catalog_provider(canonical_id, requested_provider)
+        factory = factories.get(provider)
+        if factory is None:
+            raise ModelNotFoundError(
+                f"Cannot construct off-catalog {label} model {canonical_id!r}: "
+                f"provider {provider!r} has no registered {label} factory"
+            )
+        return factory
+
     def _build_off_catalog_chat(
         self, canonical_id: str, requested_provider: str | None
     ) -> ChatModel:
-        provider = self._require_off_catalog_provider(canonical_id, requested_provider)
-        factory = self._chat_providers.get(provider)
-        if factory is None:
-            raise ModelNotFoundError(
-                f"Cannot construct off-catalog chat model {canonical_id!r}: "
-                f"provider {provider!r} has no registered chat factory"
-            )
-        base = factory(canonical_id)
-        return ChatModel(model_id=canonical_id, provider=provider, model=base)
+        base = self._factory(
+            self._chat_providers, "chat", canonical_id, requested_provider
+        )(canonical_id)
+        return ChatModel(
+            model_id=canonical_id, provider=str(requested_provider), model=base
+        )
 
     def _build_off_catalog_embedding(
         self, canonical_id: str, requested_provider: str | None
     ) -> EmbeddingModel:
-        provider = self._require_off_catalog_provider(canonical_id, requested_provider)
-        factory = self._embedding_providers.get(provider)
-        if factory is None:
-            raise ModelNotFoundError(
-                f"Cannot construct off-catalog embedding model {canonical_id!r}: "
-                f"provider {provider!r} has no registered embedding factory"
-            )
-        embeddings = factory(canonical_id)
+        embeddings = self._factory(
+            self._embedding_providers, "embedding", canonical_id, requested_provider
+        )(canonical_id)
         return EmbeddingModel(
-            model_id=canonical_id, provider=provider, model=embeddings
+            model_id=canonical_id, provider=str(requested_provider), model=embeddings
         )
 
     # ------------------------------------------------------------------ defaults
 
     @property
     def default_chat_model_id(self) -> str | None:
-        return self._default_chat_model
+        return self._defaults[ModelType.CHAT]
 
     @property
     def default_embedding_model_id(self) -> str | None:
-        return self._default_embedding_model
+        return self._defaults[ModelType.EMBEDDING]
+
+    @property
+    def default_transcription_model_id(self) -> str | None:
+        return self._defaults[ModelType.TRANSCRIPTION]
+
+    @property
+    def default_speech_model_id(self) -> str | None:
+        return self._defaults[ModelType.SPEECH]
+
+    def _default_id(self, model_type: ModelType) -> str:
+        configured = self._defaults[model_type]
+        if configured is None:
+            kind = _KINDS[model_type]
+            raise DefaultModelNotResolvedError(
+                f"No default {kind.label} model configured "
+                f"(set services.model_registry.{kind.config_key})"
+            )
+        return configured
 
     def get_default_chat_model(self) -> ChatModel:
-        if self._default_chat_model is None:
-            raise DefaultModelNotResolvedError(
-                "No default chat model configured (set services.model_registry.default_chat_model)"
-            )
-        return self.get_chat_model(self._default_chat_model)
+        return self.get_chat_model(self._default_id(ModelType.CHAT))
 
     def get_default_embedding_model(self) -> EmbeddingModel:
-        if self._default_embedding_model is None:
-            raise DefaultModelNotResolvedError(
-                "No default embedding model configured (set services.model_registry.default_embedding_model)"
-            )
-        return self.get_embedding_model(self._default_embedding_model)
+        return self.get_embedding_model(self._default_id(ModelType.EMBEDDING))
+
+    def get_default_transcription_model(self) -> TranscriptionModel:
+        return self.get_transcription_model(self._default_id(ModelType.TRANSCRIPTION))
+
+    def get_default_speech_model(self) -> SpeechModel:
+        return self.get_speech_model(self._default_id(ModelType.SPEECH))
 
     def validate_defaults(self) -> None:
         """Resolve the configured defaults. Hard-fail on any unresolved id.
 
         A configured default must be registered — off-catalog construction is
         an explicit caller-side opt-in, never an implicit default."""
-        errors: list[str] = []
-
-        if self._default_chat_model is not None:
-            if not self._has_registered(self._default_chat_model, ModelType.CHAT):
-                errors.append(
-                    self._build_unresolved_default_message(
-                        config_key="default_chat_model",
-                        configured_id=self._default_chat_model,
-                        model_type=ModelType.CHAT,
-                    )
-                )
-
-        if self._default_embedding_model is not None:
-            if not self._has_registered(
-                self._default_embedding_model, ModelType.EMBEDDING
-            ):
-                errors.append(
-                    self._build_unresolved_default_message(
-                        config_key="default_embedding_model",
-                        configured_id=self._default_embedding_model,
-                        model_type=ModelType.EMBEDDING,
-                    )
-                )
-
+        errors = [
+            self._build_unresolved_default_message(configured_id, model_type)
+            for model_type, configured_id in self._defaults.items()
+            if configured_id is not None
+            and not self._has_registered(configured_id, model_type)
+        ]
         if errors:
             raise DefaultModelNotResolvedError("\n\n".join(errors))
 
     def _build_unresolved_default_message(
-        self,
-        config_key: str,
-        configured_id: str,
-        model_type: ModelType,
+        self, configured_id: str, model_type: ModelType
     ) -> str:
-        type_label = "chat" if model_type == ModelType.CHAT else "embedding"
-        article = "a" if model_type == ModelType.CHAT else "an"
+        kind = _KINDS[model_type]
+        type_label, article, config_key = kind.label, kind.article, kind.config_key
         registered = sorted(self._registered_ids_for_type(model_type))
         registered_line = (
             ", ".join(repr(i) for i in registered) if registered else "(none)"

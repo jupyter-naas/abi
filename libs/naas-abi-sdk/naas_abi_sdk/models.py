@@ -1,4 +1,5 @@
-"""Optional LangChain model proxies. Install naas-abi-sdk[models]."""
+"""Optional model proxies: LangChain ones for chat and embeddings, plain ones for
+audio (LangChain has no base class for it). Install naas-abi-sdk[models]."""
 
 from __future__ import annotations
 
@@ -236,12 +237,68 @@ class EmbeddingModelProxy(Embeddings):
         return self._connection.sync(self.aembed_query(text))
 
 
+class TranscriptionModelProxy:
+    """Speech to text."""
+
+    def __init__(self, connection: ModelConnection, ref: pb.ModelRef):
+        self._connection, self._ref = connection, ref
+
+    async def atranscribe(
+        self,
+        audio: bytes,
+        *,
+        filename: str = "recording.webm",
+        media_type: str = "application/octet-stream",
+    ) -> str:
+        result = await self._connection.result(
+            "transcribe",
+            pb.TranscribeRequest(
+                ref=self._ref, audio=audio, filename=filename, media_type=media_type
+            ),
+            pb.TranscribeResponse,
+        )
+        return result.text
+
+
+@dataclass(frozen=True)
+class SpokenAudio:
+    content: bytes
+    media_type: str
+
+
+class SpeechModelProxy:
+    """Text to speech. The model's voices are in the ``RemoteModel``'s metadata
+    (``voices`` by language, ``default_voice``)."""
+
+    def __init__(self, connection: ModelConnection, ref: pb.ModelRef):
+        self._connection, self._ref = connection, ref
+
+    async def aspeak(
+        self, text: str, *, voice: str | None = None, narration: bool = False
+    ) -> SpokenAudio:
+        result = await self._connection.result(
+            "speak",
+            pb.SpeakRequest(
+                ref=self._ref, text=text, voice=voice or "", narration=narration
+            ),
+            pb.SpeakResponse,
+        )
+        return SpokenAudio(result.audio, result.media_type)
+
+
+_PROXIES = {
+    "embedding": EmbeddingModelProxy,
+    "transcription": TranscriptionModelProxy,
+    "speech": SpeechModelProxy,
+}
+
+
 @dataclass(frozen=True)
 class RemoteModel:
     canonical_id: str
     model_id: str
     provider: str
-    model: BaseChatModel | Embeddings
+    model: BaseChatModel | Embeddings | TranscriptionModelProxy | SpeechModelProxy
     model_type: str
     name: str | None
     description: str | None
@@ -259,7 +316,7 @@ def remote_model(client, descriptor: pb.ModelDescriptor) -> RemoteModel:
             provider=ref.provider,
         )
         if ref.kind == "chat"
-        else EmbeddingModelProxy(connection, ref)
+        else _PROXIES[ref.kind](connection, ref)
     )
     return RemoteModel(
         ref.canonical_id,

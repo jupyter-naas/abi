@@ -1,10 +1,12 @@
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum, StrEnum
 from string import Formatter
-from typing import Annotated
+from typing import Annotated, Any
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
+from naas_abi_core.models.Audio import SpeechSynthesizer, Transcriber
 from pydantic import Field
 
 # The task a query template names when neither the model nor the caller gives one:
@@ -39,6 +41,8 @@ def check_query_template(template: str | None) -> str | None:
 class ModelType(Enum):
     CHAT = "chat"
     EMBEDDING = "embedding"
+    TRANSCRIPTION = "transcription"
+    SPEECH = "speech"
 
 
 class ModelProvider(StrEnum):
@@ -349,6 +353,17 @@ class CanonicalModelId(StrEnum):
     QWEN3_EMBEDDING_8B = "qwen3-embedding-8b"
     QWEN3_EMBEDDING_0_6B = "qwen3-embedding-0.6b"
 
+    # Transcription (speech to text) — OpenAI family
+    GPT_4O_TRANSCRIBE = "gpt-4o-transcribe"
+    GPT_4O_MINI_TRANSCRIBE = "gpt-4o-mini-transcribe"
+
+    # Speech (text to speech)
+    KOKORO_82M = "kokoro-82m"
+    MAI_VOICE_2 = "mai-voice-2"
+    MAI_VOICE_2_FLASH = "mai-voice-2-flash"
+    TTS_1 = "tts-1"
+    GPT_4O_MINI_TTS = "gpt-4o-mini-tts"
+
 
 # Type aliases for registry call sites — accept enum or raw string.
 CanonicalModelIdLike = CanonicalModelId | str
@@ -362,8 +377,9 @@ class ModelDefinition:
     exactly one subclass of ``ModelDefinition`` whose body sets:
 
     * ``CANONICAL_ID`` — a :class:`CanonicalModelId` or raw string.
-    * ``model`` — a :class:`Model` (typically :class:`ChatModel` or
-      :class:`EmbeddingModel`) instance.
+    * ``model`` — a :class:`Model` instance: :class:`ChatModel`,
+      :class:`EmbeddingModel`, :class:`TranscriptionModel` or
+      :class:`SpeechModel`.
 
     ``MODEL_ID`` and ``PROVIDER`` are not required by the loader (the
     ``provider`` and provider-specific ``model_id`` live on the ``Model``
@@ -623,3 +639,47 @@ class EmbeddingModel(Model):
         return self.query_template.format(
             task=task or self.query_task or DEFAULT_QUERY_TASK, text=text
         )
+
+
+class TranscriptionModel(Model):
+    """Speech to text — wraps a ``Transcriber``."""
+
+    model: Transcriber  # type: ignore[assignment]
+    model_type: ModelType = ModelType.TRANSCRIPTION
+
+    def __init__(
+        self, model_id: str, provider: str, model: Transcriber, **details: Any
+    ):
+        """``details``: the descriptive fields of :class:`Model`."""
+        super().__init__(model_id, provider, model, **details)  # type: ignore[arg-type]
+        self.model_type = ModelType.TRANSCRIPTION
+
+
+class SpeechModel(Model):
+    """Text to speech — wraps a ``SpeechSynthesizer``, with the voices it has."""
+
+    model: SpeechSynthesizer  # type: ignore[assignment]
+    voices: Annotated[
+        dict[str, str],
+        Field(description="The voice to use per language (ISO 639-1 code)"),
+    ]
+    default_voice: Annotated[
+        str | None,
+        Field(description="The voice of any other language, if the model needs one"),
+    ]
+    model_type: ModelType = ModelType.SPEECH
+
+    def __init__(
+        self,
+        model_id: str,
+        provider: str,
+        model: SpeechSynthesizer,
+        voices: Mapping[str, str] | None = None,
+        default_voice: str | None = None,
+        **details: Any,
+    ):
+        """``details``: the descriptive fields of :class:`Model`."""
+        super().__init__(model_id, provider, model, **details)  # type: ignore[arg-type]
+        self.voices = dict(voices or {})
+        self.default_voice = default_voice
+        self.model_type = ModelType.SPEECH

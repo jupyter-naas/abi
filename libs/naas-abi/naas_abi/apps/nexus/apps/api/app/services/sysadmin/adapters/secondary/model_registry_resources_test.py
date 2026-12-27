@@ -15,6 +15,10 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     InvalidResource,
     ResourceNotFound,
 )
+from naas_abi.apps.nexus.apps.api.app.services.voice.testing import (
+    speech_model,
+    transcription_model,
+)
 from naas_abi_core.models.Model import ChatModel, EmbeddingModel
 from naas_abi_core.services.model_registry.ModelRegistryService import ModelRegistryService
 
@@ -134,3 +138,15 @@ def test_search_matches_ids_and_names(registry):
 
     assert resources.capabilities.search is True
     assert [e.name for e in asyncio.run(resources.list(query="LLAMA")).entries] == ["meta/llama-4"]
+
+
+def test_the_models_that_listen_and_read_aloud_are_shown_with_their_default():
+    registry = ModelRegistryService(default_transcription_model="ear", default_speech_model="mouth")
+    registry.register("ear", transcription_model())
+    registry.register("mouth", speech_model())
+    resources = ModelRegistryResources(registry)
+
+    for canonical_id, kind in (("ear", "transcription"), ("mouth", "speech")):
+        sheet = asyncio.run(resources.read(canonical_id)).view["value"]
+        assert sheet["default_for"] == [kind]
+        assert sheet["models"][0]["kind"] == kind

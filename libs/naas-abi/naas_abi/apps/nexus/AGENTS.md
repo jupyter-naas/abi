@@ -127,6 +127,7 @@ Where each part of the permission system lives (read the one you touch):
 | The platform's accounts: directory, platform invitations, deactivation, deletion (Platform Settings › Users) | `apps/api/app/services/accounts/AGENTS.md` |
 | Invitations and IdP group bindings | `apps/api/app/services/invites/AGENTS.md` |
 | Graph access (placements and shared graphs as IAM policies) | `apps/api/app/services/graph/AGENTS.md` |
+| Dictation and read aloud, on the model registry's defaults | `apps/api/app/services/voice/AGENTS.md` |
 | The built-in identity provider and its trusted `/idp` route | `libs/naas-abi-idp/AGENTS.md` |
 
 ### Sign-in through identity providers

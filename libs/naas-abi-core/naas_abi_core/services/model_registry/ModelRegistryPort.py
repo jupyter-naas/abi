@@ -27,14 +27,19 @@ from naas_abi_core.models.Model import (
     EmbeddingModel,
     Model,
     ModelProviderLike,
+    SpeechModel,
+    TranscriptionModel,
 )
 
 # What a caller does with a model (the model_registry catalog's actions).
-UseAction = Literal["Chat", "ChatStream", "Embed"]
-ModelAction = Literal["Resolve", "Chat", "ChatStream", "Embed"]
+UseAction = Literal["Chat", "ChatStream", "Embed", "Transcribe", "Speak"]
+ModelAction = Literal["Resolve", "Chat", "ChatStream", "Embed", "Transcribe", "Speak"]
 
 ChatProviderFactory = Callable[[str], BaseChatModel]
 EmbeddingProviderFactory = Callable[[str], Embeddings]
+# The whole model, not only what it wraps: a speech model comes with its voices.
+TranscriptionProviderFactory = Callable[[str], TranscriptionModel]
+SpeechProviderFactory = Callable[[str], SpeechModel]
 
 
 # A host's answer to "which chat model does this container use instead of this one":
@@ -97,6 +102,22 @@ class IModelRegistry:
         """Register a generic embedding-model constructor for a provider."""
         raise NotImplementedError
 
+    def register_transcription_provider(
+        self,
+        provider: ModelProviderLike,
+        factory: TranscriptionProviderFactory,
+    ) -> None:
+        """Register a generic speech-to-text constructor for a provider."""
+        raise NotImplementedError
+
+    def register_speech_provider(
+        self,
+        provider: ModelProviderLike,
+        factory: SpeechProviderFactory,
+    ) -> None:
+        """Register a generic text-to-speech constructor for a provider."""
+        raise NotImplementedError
+
     def register_model_substitute(self, substitute: ModelSubstitute) -> None:
         """Let a host say which chat model a container uses instead of the one asked
         (``substitute(container, canonical_id) -> canonical_id``, or raise
@@ -151,6 +172,22 @@ class IModelRegistry:
         embedding factory."""
         raise NotImplementedError
 
+    def get_transcription_model(
+        self,
+        canonical_id: CanonicalModelIdLike,
+        provider: ModelProviderLike | None = None,
+    ) -> TranscriptionModel:
+        """Like ``get`` but constrained to ``TranscriptionModel``."""
+        raise NotImplementedError
+
+    def get_speech_model(
+        self,
+        canonical_id: CanonicalModelIdLike,
+        provider: ModelProviderLike | None = None,
+    ) -> SpeechModel:
+        """Like ``get`` but constrained to ``SpeechModel``."""
+        raise NotImplementedError
+
     # ------------------------------------------------------------------ defaults
 
     @property
@@ -169,6 +206,18 @@ class IModelRegistry:
         model, or ``None`` when no default is configured. Never raises."""
         raise NotImplementedError
 
+    @property
+    def default_transcription_model_id(self) -> str | None:
+        """The canonical id configured as the engine default speech-to-text model,
+        or ``None``. Never raises."""
+        raise NotImplementedError
+
+    @property
+    def default_speech_model_id(self) -> str | None:
+        """The canonical id configured as the engine default text-to-speech model,
+        or ``None``. Never raises."""
+        raise NotImplementedError
+
     def get_default_chat_model(self) -> ChatModel:
         """Return the chat model configured as the engine default.
 
@@ -181,6 +230,18 @@ class IModelRegistry:
 
         Raises ``DefaultModelNotResolvedError`` if no default is configured or
         the configured canonical id cannot be resolved."""
+        raise NotImplementedError
+
+    def get_default_transcription_model(self) -> TranscriptionModel:
+        """Return the speech-to-text model configured as the engine default.
+
+        Raises ``DefaultModelNotResolvedError`` if none is configured."""
+        raise NotImplementedError
+
+    def get_default_speech_model(self) -> SpeechModel:
+        """Return the text-to-speech model configured as the engine default.
+
+        Raises ``DefaultModelNotResolvedError`` if none is configured."""
         raise NotImplementedError
 
     def validate_defaults(self) -> None:
@@ -206,9 +267,9 @@ class IModelRegistry:
     # ------------------------------------------------------------------ authorization
 
     def authorize_use(self, canonical_id: str, action: UseAction) -> dict[str, Any]:
-        """Require ``model_registry:<action>`` (``Chat``, ``ChatStream`` or
-        ``Embed``) on the model for the current caller. Returns the run
-        configuration to invoke the model with, marking it authorized."""
+        """Require ``model_registry:<action>`` (``UseAction``) on the model for
+        the current caller. Returns the run configuration to invoke a chat model
+        with, marking it authorized."""
         raise NotImplementedError
 
     def resolve_ref(

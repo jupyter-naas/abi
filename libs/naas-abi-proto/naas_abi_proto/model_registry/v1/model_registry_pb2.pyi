@@ -48,16 +48,20 @@ class ListModelsRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
 
 class ListModelsResponse(_message.Message):
-    __slots__ = ("models", "default_chat_model_id", "default_embedding_model_id", "error")
+    __slots__ = ("models", "default_chat_model_id", "default_embedding_model_id", "default_transcription_model_id", "default_speech_model_id", "error")
     MODELS_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_CHAT_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_EMBEDDING_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_TRANSCRIPTION_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_SPEECH_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     models: _containers.RepeatedCompositeFieldContainer[ModelDescriptor]
     default_chat_model_id: str
     default_embedding_model_id: str
+    default_transcription_model_id: str
+    default_speech_model_id: str
     error: _common_pb2.CallError
-    def __init__(self, models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., default_chat_model_id: _Optional[str] = ..., default_embedding_model_id: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+    def __init__(self, models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., default_chat_model_id: _Optional[str] = ..., default_embedding_model_id: _Optional[str] = ..., default_transcription_model_id: _Optional[str] = ..., default_speech_model_id: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class ResolveRequest(_message.Message):
     __slots__ = ("context", "ref")
@@ -178,3 +182,49 @@ class EmbedResponse(_message.Message):
     vectors: _containers.RepeatedCompositeFieldContainer[Vector]
     error: _common_pb2.CallError
     def __init__(self, vectors: _Optional[_Iterable[_Union[Vector, _Mapping]]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class TranscribeRequest(_message.Message):
+    __slots__ = ("context", "ref", "audio", "filename", "media_type")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REF_FIELD_NUMBER: _ClassVar[int]
+    AUDIO_FIELD_NUMBER: _ClassVar[int]
+    FILENAME_FIELD_NUMBER: _ClassVar[int]
+    MEDIA_TYPE_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    ref: ModelRef
+    audio: bytes
+    filename: str
+    media_type: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., ref: _Optional[_Union[ModelRef, _Mapping]] = ..., audio: _Optional[bytes] = ..., filename: _Optional[str] = ..., media_type: _Optional[str] = ...) -> None: ...
+
+class TranscribeResponse(_message.Message):
+    __slots__ = ("text", "error")
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    text: str
+    error: _common_pb2.CallError
+    def __init__(self, text: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class SpeakRequest(_message.Message):
+    __slots__ = ("context", "ref", "text", "voice", "narration")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REF_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    VOICE_FIELD_NUMBER: _ClassVar[int]
+    NARRATION_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    ref: ModelRef
+    text: str
+    voice: str
+    narration: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., ref: _Optional[_Union[ModelRef, _Mapping]] = ..., text: _Optional[str] = ..., voice: _Optional[str] = ..., narration: bool = ...) -> None: ...
+
+class SpeakResponse(_message.Message):
+    __slots__ = ("audio", "media_type", "error")
+    AUDIO_FIELD_NUMBER: _ClassVar[int]
+    MEDIA_TYPE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    audio: bytes
+    media_type: str
+    error: _common_pb2.CallError
+    def __init__(self, audio: _Optional[bytes] = ..., media_type: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...

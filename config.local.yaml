@@ -241,11 +241,14 @@ modules:
 #      kv           -> "python"         (in-memory)
 services:
   # Q: How could I setup default models?
-  # A: Set the default chat and embedding models.
+  # A: Set the default chat and embedding models, and the ones that listen
+  #    (dictation) and speak (read aloud).
 
   model_registry:
     default_chat_model: "claude-sonnet-4.6"
     default_embedding_model: "text-embedding-3-large"
+    default_transcription_model: "gpt-4o-transcribe"
+    default_speech_model: "kokoro-82m"
 
   # Q: How does the app read secret values at startup?
   # A: The dotenv adapter reads every `secret.X` from your .env file.

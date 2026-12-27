@@ -53,3 +53,13 @@ class ModelRegistryClient:
         return await self._transport.call(
             "abi.svc.model_registry.v1.embed", request, pb.EmbedResponse
         )
+
+    async def transcribe(self, request: pb.TranscribeRequest) -> pb.TranscribeResponse:
+        return await self._transport.call(
+            "abi.svc.model_registry.v1.transcribe", request, pb.TranscribeResponse
+        )
+
+    async def speak(self, request: pb.SpeakRequest) -> pb.SpeakResponse:
+        return await self._transport.call(
+            "abi.svc.model_registry.v1.speak", request, pb.SpeakResponse
+        )

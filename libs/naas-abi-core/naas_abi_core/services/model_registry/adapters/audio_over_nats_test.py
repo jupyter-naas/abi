@@ -1,0 +1,179 @@
+"""Audio models used from another process: the registry's host and its client on a
+real broker, recordings and readings above a broker's payload included."""
+
+from __future__ import annotations
+
+import asyncio
+
+import nats
+import pytest
+from naas_abi_core.engine.nats_test_server import native_nats_server
+from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.models.Audio import (
+    MAX_AUDIO_BYTES,
+    ModelProviderError,
+    ModelProviderTimeoutError,
+    SpeechSynthesizer,
+    SpokenAudio,
+    Transcriber,
+)
+from naas_abi_core.models.Model import SpeechModel, TranscriptionModel
+from naas_abi_core.services.model_registry.adapters.primary.model_registry_nats import (
+    ModelRegistryNATS,
+)
+from naas_abi_core.services.model_registry.adapters.secondary.model_registry_client import (
+    ModelRegistryNATSClient,
+)
+from naas_abi_core.services.model_registry.ModelRegistryPort import ModelNotFoundError
+from naas_abi_core.services.model_registry.ModelRegistryService import (
+    ModelRegistryService,
+)
+from naas_abi_proto.model_registry.v1 import model_registry_pb2 as pb
+from naas_abi_sdk.transport import RPCError
+
+SECRET = TEST_TOKENS.verifier
+
+
+class _Ear(Transcriber):
+    async def atranscribe(self, audio, *, filename="", media_type=""):
+        if audio == b"refused":
+            raise ModelProviderError("the provider answered 401")
+        if audio == b"slow":
+            raise ModelProviderTimeoutError("the provider did not answer")
+        if audio == b"bug":
+            raise RuntimeError("the key is sk-secret")
+        return f"{len(audio)} {filename} {media_type}"
+
+
+class _Mouth(SpeechSynthesizer):
+    async def aspeak(self, text, *, voice=None, narration=False):
+        head = f"{text}|{voice}|{narration}|".encode()
+        return SpokenAudio(head + b"\x00" * 3_000_000, "audio/mpeg")
+
+
+def _registry() -> ModelRegistryService:
+    registry = ModelRegistryService(
+        default_transcription_model="ear", default_speech_model="mouth"
+    )
+    registry.register("ear", TranscriptionModel("org/ear", "openrouter", _Ear()))
+    registry.register(
+        "mouth",
+        SpeechModel(
+            "org/mouth",
+            "openrouter",
+            _Mouth(),
+            voices={"fr": "siwis"},
+            default_voice="heart",
+        ),
+    )
+    return registry
+
+
+@pytest.fixture(scope="module")
+def broker(tmp_path_factory):
+    with native_nats_server(tmp_path_factory.mktemp("nats")) as url:
+        yield url
+
+
+def _with_client(broker, use):
+    """Run ``use(client)`` in a plain thread, as Nexus does, beside a serving host."""
+
+    async def scenario():
+        nc = await nats.connect(broker)
+        primary = ModelRegistryNATS(_registry(), SECRET)
+        client = ModelRegistryNATSClient(
+            ModelRegistryService(), broker, TEST_TOKENS.source("api"), identity="api"
+        )
+        try:
+            await primary.start(nc)
+            return await asyncio.to_thread(use, client)
+        finally:
+            await asyncio.to_thread(client.close)
+            await primary.stop()
+            await nc.close()
+
+    return asyncio.run(scenario())
+
+
+def test_the_catalog_carries_the_kinds_the_defaults_and_the_voices(broker):
+    def use(client):
+        kinds = {cid: type(model) for cid, model in client.list_registered_models()}
+        assert kinds == {"ear": TranscriptionModel, "mouth": SpeechModel}
+        assert client.default_transcription_model_id == "ear"
+        assert client.default_speech_model_id == "mouth"
+        assert client.default_chat_model_id is None
+        mouth = client.get_default_speech_model()
+        assert (mouth.model_id, mouth.provider) == ("org/mouth", "openrouter")
+        assert (mouth.voices, mouth.default_voice) == ({"fr": "siwis"}, "heart")
+        with pytest.raises(ModelNotFoundError):
+            client.get_speech_model("ear")
+
+    _with_client(broker, use)
+
+
+def test_a_long_recording_and_a_long_reading_cross_the_broker(broker):
+    def use(client):
+        ear = client.get_default_transcription_model().model
+        said = asyncio.run(
+            ear.atranscribe(
+                b"\x01" * 5_000_000, filename="a.webm", media_type="audio/webm"
+            )
+        )
+        assert said == "5000000 a.webm audio/webm"
+
+        mouth = client.get_speech_model("mouth").model
+        spoken = asyncio.run(mouth.aspeak("Bonjour", voice="siwis", narration=True))
+        assert spoken.media_type == "audio/mpeg"
+        assert spoken.content.startswith(b"Bonjour|siwis|True|")
+        assert len(spoken.content) > 3_000_000
+
+    _with_client(broker, use)
+
+
+def test_the_largest_recording_is_taken_and_no_larger(broker):
+    def use(client):
+        ear = client.get_default_transcription_model().model
+        said = asyncio.run(ear.atranscribe(b"\x01" * MAX_AUDIO_BYTES))
+        assert said.startswith(str(MAX_AUDIO_BYTES))
+        with pytest.raises(RPCError):
+            asyncio.run(ear.atranscribe(b"\x01" * (MAX_AUDIO_BYTES + 1)))
+
+    _with_client(broker, use)
+
+
+def test_a_providers_failure_keeps_its_name_and_any_other_is_hidden(broker):
+    def use(client):
+        ear = client.get_default_transcription_model().model
+        with pytest.raises(ModelProviderError, match="^the provider answered 401$"):
+            asyncio.run(ear.atranscribe(b"refused"))
+        with pytest.raises(ModelProviderTimeoutError):
+            asyncio.run(ear.atranscribe(b"slow"))
+        with pytest.raises(RPCError) as exc_info:
+            asyncio.run(ear.atranscribe(b"bug"))
+        assert "sk-secret" not in str(exc_info.value)
+
+    _with_client(broker, use)
+
+
+@pytest.mark.parametrize(
+    ("operation", "request_"),
+    [
+        ("transcribe", pb.TranscribeRequest(ref=pb.ModelRef(kind="transcription"))),
+        ("transcribe", pb.TranscribeRequest(ref=pb.ModelRef(kind="chat"), audio=b"a")),
+        ("speak", pb.SpeakRequest(ref=pb.ModelRef(kind="speech"))),
+        ("speak", pb.SpeakRequest(ref=pb.ModelRef(kind="speech"), text="a" * 8193)),
+        ("speak", pb.SpeakRequest(ref=pb.ModelRef(kind="embedding"), text="a")),
+    ],
+)
+def test_a_malformed_audio_request_is_refused(operation, request_):
+    primary = ModelRegistryNATS(_registry(), SECRET)
+    with pytest.raises(ValueError):
+        asyncio.run(primary._execute(operation, request_, "caller"))
+
+
+def test_an_audio_model_is_never_substituted():
+    registry = _registry()
+    registry.register_model_substitute(lambda container, cid: "other")
+    primary = ModelRegistryNATS(registry, SECRET)
+    ref = pb.ModelRef(canonical_id="mouth", kind="speech")
+    assert asyncio.run(primary._substituted(ref)).canonical_id == "mouth"

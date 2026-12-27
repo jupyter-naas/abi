@@ -1,7 +1,7 @@
 # ModelRegistry
 
-A process-wide catalog of chat and embedding models contributed by provider
-modules at load time. Callers ask for a model by an **ABI-level canonical
+A process-wide catalog of chat, embedding, transcription and speech models
+contributed by provider modules at load time. Callers ask for a model by an **ABI-level canonical
 id** (e.g. `claude-sonnet-4.5`) and get back a typed `ChatModel` /
 `EmbeddingModel` whose underlying LangChain client already has the right
 api key, region, and provider-specific model id wired in.
@@ -33,6 +33,8 @@ in user-facing config; each provider module owns the mapping.
 registry.register(canonical_id, model)               # concrete entry
 registry.register_chat_provider(provider, factory)   # generic factory
 registry.register_embedding_provider(provider, factory)
+registry.register_transcription_provider(provider, factory)
+registry.register_speech_provider(provider, factory)
 ```
 
 **`register(canonical_id, model)`** — Adds a concrete `(canonical_id,
@@ -49,7 +51,8 @@ caller asks for a model id that *isn't* registered and pins
 try OpenAI's `gpt-future-x` before someone adds a `ModelDefinition`
 file for it" — never touched on normal catalog hits.
 
-Same shape for `register_embedding_provider`.
+Same shape for `register_embedding_provider`. The audio factories return the
+whole `TranscriptionModel` / `SpeechModel`: a speech model comes with its voices.
 
 ## Auto-discovery via `ModelDefinition`
 
@@ -102,6 +105,8 @@ but not register.
 ```python
 registry.get_chat_model(canonical_id, provider=None)
 registry.get_embedding_model(canonical_id, provider=None)
+registry.get_transcription_model(canonical_id, provider=None)
+registry.get_speech_model(canonical_id, provider=None)
 registry.get(canonical_id, provider=None)        # returns base Model
 ```
 
@@ -127,24 +132,28 @@ still the escape hatch when you need a precise variant.
 
 ## Defaults
 
-The engine config carries two defaults:
+The engine config carries one default per kind, each optional:
 
 ```yaml
 services:
   model_registry:
     default_chat_model: "gpt-4.1-mini"
     default_embedding_model: "text-embedding-3-large"
+    default_transcription_model: "gpt-4o-transcribe"   # dictation
+    default_speech_model: "kokoro-82m"                 # read aloud
 ```
 
 `Engine.load()` calls `registry.validate_defaults()` after every module's
-`on_load` has run; it hard-fails if either configured default is not
+`on_load` has run; it hard-fails if a configured default is not
 registered. Catches typos and missing-module-enable mistakes at boot
 instead of on first chat request.
 
 `get_default_chat_model()` / `get_default_embedding_model()` resolve the
 configured defaults at call time. These are what
 `AbiAgent`, `OntologyEngineerAgent`, and the `IntentMapper`'s
-None-fallback path call into.
+None-fallback path call into. `get_default_transcription_model()` and
+`get_default_speech_model()` are Nexus's dictation and read aloud
+(`apps/nexus/apps/api/app/services/voice`).
 
 ## Process-wide accessor
 

@@ -172,6 +172,8 @@ OPERATIONS = {
         "stream_next",
         "stream_close",
         "embed",
+        "transcribe",
+        "speak",
     ],
     "object_storage": [
         "get_object",

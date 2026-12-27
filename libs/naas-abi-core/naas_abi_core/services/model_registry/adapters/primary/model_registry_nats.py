@@ -28,7 +28,13 @@ from naas_abi_core.engine.nats_transfer import (
     same_caller,
     stream_thread,
 )
-from naas_abi_core.models.Model import EmbeddingModel
+from naas_abi_core.models.Audio import (
+    MAX_AUDIO_BYTES,
+    MAX_SPEECH_CHARS,
+    ModelProviderError,
+    ModelProviderTimeoutError,
+)
+from naas_abi_core.models.Model import ModelType
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
     DefaultModelNotResolvedError,
@@ -53,10 +59,27 @@ OPERATIONS = {
     "resolve": (pb.ResolveRequest, pb.ResolveResponse),
     "chat": (pb.ChatRequest, pb.ChatResponse),
     "embed": (pb.EmbedRequest, pb.EmbedResponse),
+    "transcribe": (pb.TranscribeRequest, pb.TranscribeResponse),
+    "speak": (pb.SpeakRequest, pb.SpeakResponse),
     "stream_open": (pb.StreamOpenRequest, pb.StreamOpenResponse),
     "stream_next": (pb.StreamNextRequest, pb.StreamNextResponse),
     "stream_close": (pb.StreamCloseRequest, pb.StreamCloseResponse),
 }
+
+# The kind of model each inference operation runs; any other is a chat.
+_OPERATION_KINDS = {
+    "embed": ModelType.EMBEDDING.value,
+    "transcribe": ModelType.TRANSCRIPTION.value,
+    "speak": ModelType.SPEECH.value,
+}
+
+# Audio has its own transfer sessions, apart from the chats' (iam_catalog.py). The
+# API calls for every person who dictates or listens as itself, one caller, so a
+# caller's share is most of them, not a quarter.
+AUDIO_SESSIONS = 32
+AUDIO_CALLER_SESSIONS = 24
+# Above the audio: the rest of the request (reference, file name).
+AUDIO_UPLOAD_BYTES = MAX_AUDIO_BYTES + 64 * 1024
 
 _USAGE_KEYS = ("input_tokens", "output_tokens", "total_tokens")
 
@@ -137,13 +160,20 @@ def _model_span(operation, canonical, wrapper, inputs):
         f"model {operation} {canonical}",
         {
             "abi.model.id": canonical,
-            "abi.model.kind": "embedding" if operation == "embed" else "chat",
+            "abi.model.kind": _OPERATION_KINDS.get(operation, "chat"),
             "abi.model.provider": str(wrapper.provider),
             "abi.model.provider_model_id": wrapper.model_id,
             "abi.model.adapter": type(wrapper.model).__name__,
             "abi.model.inputs": inputs,
         },
     )
+
+
+def _provider_error(exc: ModelProviderError) -> tuple[str, str]:
+    """Code and message of a provider's failure. Its message is written to be shown
+    (``ModelProviderError``), unlike any other exception's."""
+    timed_out = isinstance(exc, ModelProviderTimeoutError)
+    return "PROVIDER_TIMEOUT" if timed_out else "PROVIDER_ERROR", str(exc)
 
 
 def _add_usage(total, usage):
@@ -234,6 +264,22 @@ class ModelRegistryNATS(SessionHost):
             owner=self.owner,
             **options,
         )
+        self.audio = TransferHost(
+            "abi.svc.model_registry.v1.audio",
+            verifier,
+            self._transfer_frames,
+            operations=("transcribe", "speak"),
+            # As above: the request is the upload, authorized at start.
+            uploads=("transcribe", "speak"),
+            total_seconds=deadline,
+            error_mapper=self._transfer_error,
+            owner=self.owner,
+            max_sessions=AUDIO_SESSIONS,
+            max_caller_sessions=AUDIO_CALLER_SESSIONS,
+            max_upload_bytes=AUDIO_UPLOAD_BYTES,
+            # A caller's share is a quarter: four full recordings at once.
+            max_buffered_upload_bytes=16 * AUDIO_UPLOAD_BYTES,
+        )
         self._reaper: asyncio.Task | None = None
 
     async def start(self, nc) -> None:
@@ -260,6 +306,7 @@ class ModelRegistryNATS(SessionHost):
             await flush_to_broker(nc)
             self._reaper = asyncio.create_task(self._expire())
             await self.transfer.start(nc)
+            await self.audio.start(nc)
         except BaseException:
             await self.stop()
             raise
@@ -268,14 +315,17 @@ class ModelRegistryNATS(SessionHost):
         """Drain the queue group; this owner's streams and transfers go on."""
         await drain_shared(self.subscriptions, self.shared_subscriptions)
         await self.transfer.stop_accepting()
+        await self.audio.stop_accepting()
 
     async def sessions_finished(self) -> None:
         """Calls already received and open streams end, then transfers."""
         await until(lambda: not self.tasks and not self.streams)
         await self.transfer.sessions_finished()
+        await self.audio.sessions_finished()
 
     async def stop(self) -> None:
         await self.transfer.stop()
+        await self.audio.stop()
         for sub in self.subscriptions:
             await sub.unsubscribe()
         self.subscriptions.clear()
@@ -367,6 +417,8 @@ class ModelRegistryNATS(SessionHost):
                 "MODEL_NOT_FOUND",
                 "Model or default is not configured",
             )
+        except ModelProviderError as exc:
+            response.error.code, response.error.message = _provider_error(exc)
         except (ValueError, TypeError, DecodeError):
             response.error.code, response.error.message = (
                 "INVALID_ARGUMENT",
@@ -417,8 +469,8 @@ class ModelRegistryNATS(SessionHost):
         """``ref``, or the chat model the host gives the caller's container instead
         (``substitute_chat_model``): a module asks for its own model, the workspace it
         runs in may use another. The pinned provider and variant go with the model
-        asked. Never an embedding."""
-        if ref.kind == "embedding":
+        asked. Only a chat model."""
+        if ref.kind not in ("", ModelType.CHAT.value):
             return ref
         canonical = ref.canonical_id
         if not canonical and ref.kind == "chat":
@@ -440,10 +492,8 @@ class ModelRegistryNATS(SessionHost):
             raise ValueError("Model identifier is too long")
         canonical = ref.canonical_id
         if not canonical:
-            if ref.kind == "chat":
-                canonical = self.registry.default_chat_model_id
-            elif ref.kind == "embedding":
-                canonical = self.registry.default_embedding_model_id
+            if ref.kind in {kind.value for kind in ModelType}:
+                canonical = getattr(self.registry, f"default_{ref.kind}_model_id")
             if not canonical:
                 raise DefaultModelNotResolvedError()
         model, config = self.registry.resolve_ref(
@@ -463,6 +513,8 @@ class ModelRegistryNATS(SessionHost):
                 "dimensions",
                 "query_template",
                 "query_task",
+                "voices",
+                "default_voice",
                 "pricing",
                 "supported_parameters",
             )
@@ -472,7 +524,7 @@ class ModelRegistryNATS(SessionHost):
                 canonical_id=canonical,
                 provider=str(model.provider),
                 model_id=model.model_id,
-                kind="embedding" if isinstance(model, EmbeddingModel) else "chat",
+                kind=model.model_type.value,
             ),
             model_id=model.model_id,
             name=model.name or "",
@@ -504,6 +556,36 @@ class ModelRegistryNATS(SessionHost):
             raise ValueError("Tool options require tool definitions")
         options = {**options, "stop": list(request.stop) or None, "config": config}
         return canonical, wrapper, model, messages, options
+
+    async def _transcribe(self, request):
+        if request.ref.kind != ModelType.TRANSCRIPTION.value:
+            raise ValueError("Transcription requires a transcription reference")
+        if not 1 <= len(request.audio) <= MAX_AUDIO_BYTES:
+            raise ValueError("Transcription requires audio, up to 25 MiB")
+        canonical, wrapper, _ = await asyncio.to_thread(
+            self._resolve, request.ref, "Transcribe"
+        )
+        with _model_span("transcribe", canonical, wrapper, 1):
+            text = await wrapper.model.atranscribe(
+                request.audio,
+                filename=request.filename or "recording.webm",
+                media_type=request.media_type or "application/octet-stream",
+            )
+        return pb.TranscribeResponse(text=text)
+
+    async def _speak(self, request):
+        if request.ref.kind != ModelType.SPEECH.value:
+            raise ValueError("Speech requires a speech reference")
+        if not 1 <= len(request.text) <= MAX_SPEECH_CHARS:
+            raise ValueError("Speech requires 1 to 8192 characters")
+        canonical, wrapper, _ = await asyncio.to_thread(
+            self._resolve, request.ref, "Speak"
+        )
+        with _model_span("speak", canonical, wrapper, 1):
+            spoken = await wrapper.model.aspeak(
+                request.text, voice=request.voice or None, narration=request.narration
+            )
+        return pb.SpeakResponse(audio=spoken.content, media_type=spoken.media_type)
 
     async def _produce(self, stream, model, messages, options):
         iterator = model.astream(messages, **options)
@@ -546,6 +628,8 @@ class ModelRegistryNATS(SessionHost):
             ),
         ):
             return "MODEL_NOT_FOUND", "Model or default is not configured"
+        if isinstance(exc, ModelProviderError):
+            return _provider_error(exc)
         if isinstance(exc, (ValueError, TypeError, DecodeError)):
             return "INVALID_ARGUMENT", "Invalid model request or provider options"
         if isinstance(exc, NotImplementedError):
@@ -554,7 +638,7 @@ class ModelRegistryNATS(SessionHost):
         return "MODEL_ERROR", "Remote model inference failed"
 
     async def _transfer_frames(self, operation, metadata, source):
-        request_type = pb.EmbedRequest if operation == "embed" else pb.ChatRequest
+        request_type = OPERATIONS["chat" if operation == "stream" else operation][0]
         request = request_type.FromString(
             await stream_thread(source.read) if source else b""
         )
@@ -598,6 +682,10 @@ class ModelRegistryNATS(SessionHost):
                 default_chat_model_id=self.registry.default_chat_model_id or "",
                 default_embedding_model_id=self.registry.default_embedding_model_id
                 or "",
+                default_transcription_model_id=(
+                    self.registry.default_transcription_model_id or ""
+                ),
+                default_speech_model_id=self.registry.default_speech_model_id or "",
             )
         if operation == "resolve":
             ref = await self._substituted(request.ref)
@@ -670,6 +758,10 @@ class ModelRegistryNATS(SessionHost):
                 return pb.EmbedResponse(
                     vectors=[pb.Vector(values=vector) for vector in vectors]
                 )
+            if operation == "transcribe":
+                return await self._transcribe(request)
+            if operation == "speak":
+                return await self._speak(request)
             canonical, wrapper, model, messages, options = await self._chat(
                 request.chat if operation == "stream_open" else request,
                 "ChatStream" if operation == "stream_open" else "Chat",

@@ -82,12 +82,11 @@ class ModelRegistryResources:
         return dict(sorted(catalog.items()))
 
     def _defaults(self, canonical_id: str) -> list[str]:
-        defaults = []
-        if self._registry.default_chat_model_id == canonical_id:
-            defaults.append("chat")
-        if self._registry.default_embedding_model_id == canonical_id:
-            defaults.append("embedding")
-        return defaults
+        return [
+            kind
+            for kind in ("chat", "embedding", "transcription", "speech")
+            if getattr(self._registry, f"default_{kind}_model_id") == canonical_id
+        ]
 
     def _entry(self, canonical_id: str, models: list[Any]) -> ResourceEntry:
         attributes = {

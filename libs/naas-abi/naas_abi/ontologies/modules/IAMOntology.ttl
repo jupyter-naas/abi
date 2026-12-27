@@ -365,18 +365,22 @@
 
 <http://ontology.naas.ai/abi/service/model_registry> a owl:NamedIndividual , abi:Service ;
     rdfs:label "model_registry"@en ;
-    skos:definition "The model_registry service of the ABI platform (a kernel service of the engine): the publisher of the model_registry IAM action catalog, 5 actions."@en ;
+    skos:definition "The model_registry service of the ABI platform (a kernel service of the engine): the publisher of the model_registry IAM action catalog, 7 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/model_registry/Chat> ,
         <http://ontology.naas.ai/abi/action/model_registry/ChatStream> ,
         <http://ontology.naas.ai/abi/action/model_registry/Embed> ,
         <http://ontology.naas.ai/abi/action/model_registry/ListModels> ,
-        <http://ontology.naas.ai/abi/action/model_registry/Resolve> .
+        <http://ontology.naas.ai/abi/action/model_registry/Resolve> ,
+        <http://ontology.naas.ai/abi/action/model_registry/Speak> ,
+        <http://ontology.naas.ai/abi/action/model_registry/Transcribe> .
 
 <http://ontology.naas.ai/abi/action/model_registry/Chat> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
 <http://ontology.naas.ai/abi/action/model_registry/ChatStream> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
 <http://ontology.naas.ai/abi/action/model_registry/Embed> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
 <http://ontology.naas.ai/abi/action/model_registry/ListModels> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
 <http://ontology.naas.ai/abi/action/model_registry/Resolve> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/Speak> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
+<http://ontology.naas.ai/abi/action/model_registry/Transcribe> abi:isActionOf <http://ontology.naas.ai/abi/service/model_registry> .
 
 <http://ontology.naas.ai/abi/service/module> a owl:NamedIndividual , abi:Service ;
     rdfs:label "module"@en ;

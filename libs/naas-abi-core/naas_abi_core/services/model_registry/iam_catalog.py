@@ -1,7 +1,7 @@
 """The ``model_registry`` action catalog.
 
 Every model is platform-level, by canonical model id. Chatting with a model,
-streamed or not, and embedding are read actions.
+streamed or not, embedding, transcribing and speaking are read actions.
 """
 
 from __future__ import annotations
@@ -15,6 +15,13 @@ SUBJECT_PREFIX = "abi.svc.model_registry.v1"
 # operation it opens is checked by the registry like the direct call.
 TRANSFER = tuple(
     f"{SUBJECT_PREFIX}.transfer.{operation}"
+    for operation in ("open", "*.write", "*.start", "*.read", "*.close")
+)
+
+# A recording and the audio of a reading have their own transfer sessions, so that
+# neither a chat's right opens them nor their load takes a chat's place.
+AUDIO_TRANSFER = tuple(
+    f"{SUBJECT_PREFIX}.audio.{operation}"
     for operation in ("open", "*.write", "*.start", "*.read", "*.close")
 )
 
@@ -41,7 +48,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    version=2,
     resource_types=(
         ResourceType(
             "model",
@@ -64,5 +71,7 @@ CATALOG = ActionCatalog(
             *TRANSFER,
         ),
         _action("Embed", "read", ("model",), "embed", *TRANSFER),
+        _action("Transcribe", "read", ("model",), "transcribe", *AUDIO_TRANSFER),
+        _action("Speak", "read", ("model",), "speak", *AUDIO_TRANSFER),
     ),
 )

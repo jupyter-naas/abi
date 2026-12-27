@@ -34,11 +34,27 @@ class ModelRegistryService:
     ) -> RemoteModel:
         return await self._resolve(canonical_id, provider, "embedding")
 
+    async def get_transcription_model(
+        self, canonical_id: str, provider: str | None = None
+    ) -> RemoteModel:
+        return await self._resolve(canonical_id, provider, "transcription")
+
+    async def get_speech_model(
+        self, canonical_id: str, provider: str | None = None
+    ) -> RemoteModel:
+        return await self._resolve(canonical_id, provider, "speech")
+
     async def get_default_chat_model(self) -> RemoteModel:
         return await self._resolve("", None, "chat")
 
     async def get_default_embedding_model(self) -> RemoteModel:
         return await self._resolve("", None, "embedding")
+
+    async def get_default_transcription_model(self) -> RemoteModel:
+        return await self._resolve("", None, "transcription")
+
+    async def get_default_speech_model(self) -> RemoteModel:
+        return await self._resolve("", None, "speech")
 
     async def _resolve(self, canonical_id, provider, kind):
         result = await self._client.resolve(
