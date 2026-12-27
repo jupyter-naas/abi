@@ -24,6 +24,19 @@
 
 <!-- version list -->
 
+## v7.13.1 (2026-12-27)
+
+### Performance Improvements
+
+- **iam**: Grantable compares a pattern with the Denies that may meet it only
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`56be502`](https://github.com/jupyter-naas/abi/commit/56be5024dd3104194e32336cd7945c86b4569ae6))
+
+- **iam**: Grantable no longer compares every pattern of every workspace
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`3f88f9a`](https://github.com/jupyter-naas/abi/commit/3f88f9a6357ea507e3ff26bbccb7cf0e42af2e3e))
+
+
 ## v7.13.0 (2026-12-27)
 
 ### Code Style
