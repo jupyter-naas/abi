@@ -128,7 +128,7 @@ storage/vectorstore/*
 # Same artefacts when this repo is the consumer's `.abi` checkout.
 # `{consumer}/.abi/dev` is `{this-repo}/dev`.
 /dev/
-# Dagster local home dir created by `abi dev up`
+# Dagster local home dir created by older versions of `abi dev up`
 .dagster/
 # Local Docker stack snapshots (abi stack snapshot create)
 .snapshots/

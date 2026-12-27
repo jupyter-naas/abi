@@ -3841,7 +3841,7 @@ wheels = [
 
 [[package]]
 name = "naas-abi"
-version = "8.33.0"
+version = "8.35.0"
 source = { editable = "libs/naas-abi" }
 dependencies = [
     { name = "aiosqlite" },
@@ -3935,7 +3935,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-cli"
-version = "6.4.0"
+version = "6.6.1"
 source = { editable = "libs/naas-abi-cli" }
 dependencies = [
     { name = "naas-abi" },
@@ -3961,7 +3961,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-core"
-version = "7.10.0"
+version = "7.10.2"
 source = { editable = "libs/naas-abi-core" }
 dependencies = [
     { name = "click" },
@@ -4140,7 +4140,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-marketplace"
-version = "6.3.1"
+version = "6.3.3"
 source = { editable = "libs/naas-abi-marketplace" }
 dependencies = [
     { name = "ijson" },
@@ -4244,7 +4244,7 @@ dev = [
 
 [[package]]
 name = "naas-abi-sdk"
-version = "0.16.1"
+version = "0.16.2"
 source = { editable = "libs/naas-abi-sdk" }
 dependencies = [
     { name = "naas-abi-proto" },
@@ -4293,12 +4293,13 @@ dependencies = [
     { name = "beautifulsoup4" },
     { name = "naas-abi" },
     { name = "naas-abi-cli" },
-    { name = "naas-abi-core", extra = ["all", "dagster", "rabbitmq"] },
+    { name = "naas-abi-core", extra = ["all", "rabbitmq"] },
     { name = "naas-abi-idp" },
     { name = "naas-abi-marketplace", extra = ["ai-chatgpt", "ai-claude", "ai-deepseek", "ai-gemini", "ai-gemma", "ai-grok", "ai-llama", "ai-mistral", "ai-perplexity", "ai-qwen", "domains-ontology-engineer", "domains-support"] },
     { name = "openpyxl" },
     { name = "pymupdf" },
     { name = "pymupdf4llm" },
+    { name = "tzdata" },
 ]
 
 [package.optional-dependencies]
@@ -4311,6 +4312,7 @@ dev = [
     { name = "coverage" },
     { name = "coverage-badge" },
     { name = "mypy" },
+    { name = "naas-abi-core", extra = ["dagster"] },
     { name = "pyrefly" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -4331,7 +4333,7 @@ requires-dist = [
     { name = "mkdocs-material", marker = "extra == 'dev'", specifier = ">=9.7.1" },
     { name = "naas-abi", editable = "libs/naas-abi" },
     { name = "naas-abi-cli", editable = "libs/naas-abi-cli" },
-    { name = "naas-abi-core", extras = ["all", "dagster", "rabbitmq"], editable = "libs/naas-abi-core" },
+    { name = "naas-abi-core", extras = ["all", "rabbitmq"], editable = "libs/naas-abi-core" },
     { name = "naas-abi-idp", editable = "libs/naas-abi-idp" },
     { name = "naas-abi-marketplace", extras = ["ai-chatgpt"], editable = "libs/naas-abi-marketplace" },
     { name = "naas-abi-marketplace", extras = ["ai-claude"], editable = "libs/naas-abi-marketplace" },
@@ -4350,6 +4352,7 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
     { name = "pymupdf", specifier = ">=1.27.2.2" },
     { name = "pymupdf4llm", specifier = ">=1.27.2.2" },
+    { name = "tzdata" },
 ]
 provides-extras = ["dev"]
 
@@ -4358,6 +4361,7 @@ dev = [
     { name = "coverage", specifier = ">=7.10.7" },
     { name = "coverage-badge", specifier = ">=1.1.2" },
     { name = "mypy", specifier = ">=1.15.0" },
+    { name = "naas-abi-core", extras = ["dagster"], editable = "libs/naas-abi-core" },
     { name = "pyrefly", specifier = ">=0.16.1" },
     { name = "pytest", specifier = ">=8.3.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1.1.0" },

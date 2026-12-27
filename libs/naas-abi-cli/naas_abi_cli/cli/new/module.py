@@ -1,5 +1,4 @@
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Literal
@@ -13,7 +12,6 @@ from .agent import new_agent
 from .app import new_app
 from .integration import new_integration
 from .new import new
-from .orchestration import new_orchestration
 from .pipeline import new_pipeline
 from .remote_module import (
     create_in_project,
@@ -117,16 +115,12 @@ def new_module(
     kind: ModuleKind | None = None,
     standalone: bool = False,
     abi_ref: str | None = None,
-    orchestration: bool | None = None,
 ):
     """``kind="remote"``: an SDK module, in the enclosing project's ``src/``
     or, outside a project or with ``standalone``, as a repository of its own.
     ``kind="in-engine"``: the classic module the engine loads. None: in-engine
     in a project without NATS, where nothing would run a remote one, else
-    remote.
-
-    ``orchestration``: whether an in-engine module gets a Dagster orchestration
-    (legacy). None: only in a project without NATS, or outside any project."""
+    remote."""
     module_name = to_kebab_case(module_name)
     project = find_project(Path(os.getcwd()))
     if kind is None:
@@ -203,17 +197,6 @@ def new_module(
         os.path.join(module_path, "workflows"),
         extra_values={"module_name_snake": to_snake_case(module_name)},
     )
-
-    if orchestration is None:
-        orchestration = project is None or not project.nats_anywhere()
-    if orchestration:
-        new_orchestration(
-            module_name,
-            os.path.join(module_path, "orchestrations"),
-            extra_values={"module_name_snake": to_snake_case(module_name)},
-        )
-    else:
-        shutil.rmtree(os.path.join(module_path, "orchestrations"))
 
     new_app(
         module_name,

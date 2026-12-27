@@ -7133,7 +7133,6 @@
           "supportedTypes": "Ondersteunde servertypen"
         },
         "dockerServices": {
-          "dagster": "Orkestratie en planning van datapipelines",
           "fuseki": "Beheer van de triplestore en SPARQL-endpoint",
           "qdrant": "Dashboard van de vectordatabase",
           "minio": "Console voor objectopslag",

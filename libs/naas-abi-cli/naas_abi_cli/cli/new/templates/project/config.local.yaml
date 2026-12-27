@@ -36,7 +36,7 @@ nats:
     system_url: "nats://sys:{% raw %}{{ secret.NATS_SYSTEM_PASSWORD }}{% endraw %}@nats:4222"
     issuer_seed: "{% raw %}{{ secret.NATS_AUTH_CALLOUT_SEED }}{% endraw %}"
   # One engine per project hosts the module registry: the `abi` service. The
-  # stack runs no second engine (no Dagster: module jobs replace it).
+  # stack runs no second engine.
   discovery:
     project: "{{ project_name_snake }}"
     # Outlives an engine restart: remote modules renew instead of dropping

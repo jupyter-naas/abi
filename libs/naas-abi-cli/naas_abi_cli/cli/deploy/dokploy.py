@@ -39,6 +39,7 @@ from ..admin_credentials import (
 from ..private_dir import is_secret_file, private_directory, private_file
 from .local import (
     DEFAULT_ENV_VALUES,
+    NO_SCHEDULER_NOTICE,
     _build_hosts_from_domain,
     _build_nexus_api_url,
     _discovery_project,
@@ -71,11 +72,9 @@ _WILDCARD_RESOLVER_KEY = "CODER_WILDCARD_CERT_RESOLVER"
 # .deploy/docker files the compose mounts, rendered from the local and coding
 # templates `abi deploy local` uses.
 _LOCAL_FILES = (
-    "docker/postgres/initdb/001-create-dagster-db.sql",
     "docker/postgres/initdb/002-create-nexus-db.sql",
     "docker/postgres/initdb/005-create-ducklake-db.sql",
     "docker/nats/nats.conf",
-    "docker/dagster/dagster.yaml",
     "docker/jaeger/jaeger.yaml",
     "docker/chromium-seccomp.json",
 )
@@ -845,6 +844,11 @@ def setup_dokploy_deploy(
         )
     if nats is None:
         nats = bool(project_uses_nats(project_path))
+    if not nats:
+        print(
+            "This project runs without NATS (its config has no `nats:` block). "
+            f"{NO_SCHEDULER_NOTICE}\n"
+        )
     if not os.path.exists(os.path.join(project_path, "Dockerfile")):
         print(
             "Warning: no Dockerfile at the project root. Dokploy builds `abi` "
