@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.37.1 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: Dictation and read aloud send the session
+  ([#2334](https://github.com/jupyter-naas/abi/pull/2334),
+  [`7bac395`](https://github.com/jupyter-naas/abi/commit/7bac395bdfcc8a394581f47a260c0528cfa1f427))
+
+
 ## v8.37.0 (2026-12-27)
 
 ### Features
