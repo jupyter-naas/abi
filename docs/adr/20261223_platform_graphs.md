@@ -30,10 +30,12 @@ showed what one node per agent and per workspace costs.
 2. **Types only, never an event.** A graph holds the action types and the event types that record
    them; the events stay in the event log. A person is not an account: the `abi:Person` takes
    part, the `nexus:User` is what the process is known by.
-3. **What a role allows is what its built-in policy holds** (`platform_vocabulary.py`), an exact
-   `abi:hasRealization` from the built-in role to each action type, not its levels: some actions
-   of a level are not the role's. What a role allows *in a workspace* is that, less the actions
-   gated by the features the workspace does not offer. It is read with the query
+3. **What a role allows is what its built-in policy holds** (`platform_vocabulary.py`): the role a
+   person bears `abi:isGrantedBy` the policy, which `abi:grantsPermission` each permission, not its
+   levels: some actions of a level are not the role's. A permission is an individual, part of its
+   service, that leads to the action's type (`abi:permitsAction`); it was the type itself, a class
+   no page draws, until #2236. What a role allows *in a workspace* is that, less the permissions
+   gated (`nexus:gatesPermission`) by the features the workspace does not offer. It is read with the query
    `ALLOWED_ACTIONS`, not written: workspaces x roles x actions would be most of the graph.
 4. **One individual per thing offered.** An agent, an app, a model or an ontology is described
    once, and each workspace offering it links to it; a module offered whole is one individual.
@@ -73,13 +75,14 @@ showed what one node per agent and per workspace costs.
    the same rule, except at a start, which always writes it.
 10. **Explore draws instances.** The Explorer's network leaves out the classes an instance names:
     a role linked to 200 action types hid the people behind them. An instance's own page still
-    lists them.
+    lists them. For the same reason it opens without the permissions, which expanding a policy, a
+    service or a feature loads. No individual of a graph stands alone (#2236).
 
 ## Consequences
 
 - Measured at 100 workspaces offering 200 agents each, 1,000 memberships and 20 organizations:
-  the platform's graph is 61,000 triples, built in about 4 s; an organization's is
-  about 7,900, in under a second; a workspace's about 4,900 in 0.3 s, nearly all of it what the
+  the platform's graph is 63,000 triples, built in about 5 s; an organization's is
+  about 9,000, in 1.5 s; a workspace's about 6,000 in 0.2 s, nearly all of it what the
   roles allow and the definitions, which each graph repeats to be read alone. Finding that none of
   the 121 graphs changed takes 40 ms. The first sync, and the one after a release that changes the
   vocabulary, write them all: 30 to 40 s there, in the background. #1494's row per agent per workspace would be 20,000 nodes; here it is 200.

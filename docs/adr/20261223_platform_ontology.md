@@ -21,7 +21,10 @@ ontology only when its offer named it.
    hand-written): imports `NexusPlatformOntology`, `EventOntology`, `ActionOntology`, every core
    and Nexus `*EventOntology` and both action-type files, and holds the schema the generated part
    needs (`abi:Service`, `abi:BuiltInRole`, `abi:hasAction`, `nexus:gatesAction`,
-   `abi:allowsActionLevel`) and the 7 buckets of `abi:LogProcess`. `PlatformOntology_test.py`
+   `abi:allowsActionLevel`) and the 7 buckets of `abi:LogProcess`. It also holds the terms the
+   platform's graphs say access with, between individuals (#2236): `abi:Permission`,
+   `abi:IAMPolicy`, `abi:grantsPermission`, `abi:isGrantedBy`, `abi:opensService`,
+   `abi:permitsAction`, `nexus:gatesPermission`. `PlatformOntology_test.py`
    fails when an event ontology or an action-type file is not imported.
 2. **What the code decides is generated, never edited**: `IAMOntology.ttl` (`abi:IAMOntology`, what IAM decides), written by
    `naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology` (`--check` in CI, like

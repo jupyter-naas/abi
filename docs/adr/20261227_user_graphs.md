@@ -27,10 +27,11 @@ on one resource, `grantable` for what one may give to others.
    shares the result (`IAMService._held_there`).
 3. **One graph per person**, `graph/platform/user/<id>`, for the whole platform rather than one per
    workspace: their person and account, the organizations and workspaces they belong to, their role
-   in each. From each role, `abi:hasRealization` leads to the actions IAM allows *them* there; from
-   each workspace, `nexus:hasPart` leads to the features they can use there. No new term. It names
-   nobody else, and holds types, never an event. An action allowed on some things only (one's own
-   conversations) is listed: the graph says which actions, not on what.
+   in each. From each role, `abi:grantsPermission` leads to the permissions IAM gives *them* there
+   and `abi:opensService` to their services; from each workspace, `nexus:hasPart` leads to the
+   features they can use there. It names nobody else, and holds types, never an event. An action
+   allowed on some things only (one's own conversations) is listed: the graph says which actions,
+   not on what.
    `<id>` is the id Nexus's calls name the person by (`users.id`), as for My Drive.
 4. **IAM seals its reads to that person.** A seal could only name an owner; `Seal.person` leaves what
    a pattern names to the one person it is about. "Every graph", the platform admin's right, does not
@@ -51,6 +52,27 @@ on one resource, `grantable` for what one may give to others.
    changed are written. A change made by hand in IAM's pages (a policy attached, a member of a
    group) asks for a sync too (`AUTHZ.on_access_changed`).
 
+8. **No individual stands alone, in any of the platform's graphs.** The Graph pages list, draw and
+   follow individuals, never classes. An action was a class only, so a service was a dot linked to
+   nothing, and what a role allows could not be reached from it: 19 of the 76 individuals of an
+   administrator's graph, and 18 in the platform's, an organization's and a workspace's. What a
+   role, a policy, a service and a feature have in common is now an individual, the
+   `abi:Permission` (`abi:permitsAction` leads to the action's type), and a built-in policy is one
+   too (`abi:IAMPolicy`). A feature that nobody offers and that gates nothing is not said.
+   `test_every_individual_is_linked_to_the_others` fails when a graph is in more than one piece.
+   *Not chosen:* drawing classes in the pages (the class behind every individual of every graph
+   would come too), or an action both class and individual (OWL 2 punning, which the ontologies
+   avoid).
+9. **Permissions are drawn when asked for.** A member has 216 of them, which hid the person. They
+   come after the other names in every list; Explore opens without them, on the services each role
+   opens, and expanding a role, a service or a feature loads them.
+10. **Access, activity and contents are separate graphs; "My graph" will be the view over them.**
+   This graph is dropped and written whole when a right changes, sealed against every write, left
+   out of the snapshots, and bounded by what the platform has, not by what the person does. What a
+   person does and makes has the opposite needs: it grows without limit, is appended to, and must
+   be in the snapshots. One graph for both would rewrite, on each change of role, all a person has.
+   The same IRI names the person in each, so a view joins them without copying: #2347.
+
 `user_feature_flags` stays as it is, and the sync calls it: it asks one `filter` for the features of
 every workspace listed, where `effective_actions` would be one call per workspace, and the graph
 then says exactly what the pages show.
@@ -58,9 +80,10 @@ then says exactly what the pages show.
 ## Consequences
 
 - Measured at 100 workspaces, 300 people and 1,000 memberships (in process): asking IAM for all of
-  them takes 10 s the first time and 6 s after, in a worker thread, at each sync; a person's graph is
-  about 3,200 triples (5,000 at most) and writes in about 0.2 s; the first sync writes the 287 of
-  them in under a minute, a sync where nothing changed takes 0.1 s more than what asking IAM costs.
+  them takes 8 s the first time and 7 s after, in a worker thread, at each sync; a person's graph is
+  about 4,200 triples (6,100 at most) and writes in about 0.3 s; the first sync writes the 287 of
+  them in about 80 s, on top of the 34 s of the other graphs; a sync where nothing changed takes
+  0.2 s more than what asking IAM costs.
 - "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
   for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
   0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.
