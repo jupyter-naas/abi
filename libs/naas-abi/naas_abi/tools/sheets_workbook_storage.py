@@ -26,12 +26,22 @@ from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     SourceControlError,
+    ValidationError,
 )
 
 from naas_abi.agents.feature.context import turn_workspace_id
 from naas_abi.agents.sheets import (
     derive_workbook_title,
     is_placeholder_workbook_title,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.content_saves import (
+    ContentFile,
+    read_content,
+    save_content,
+    update_meta,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
+    ProjectConflictError,
 )
 from naas_abi.apps.nexus.sheets.html_io import (
     parse_workbook_html,
@@ -217,6 +227,22 @@ def _legacy_project_path(slug: str) -> str:
     return f"sheets/{slug}/project.json"
 
 
+def _content_file(paths: dict[str, str]) -> ContentFile:
+    return ContentFile(
+        repo_id=repo_id(),
+        branch=paths["branch"],
+        path=paths["workbook_path"],
+        meta_path=paths["project_path"],
+    )
+
+
+CONFLICT_ERROR = (
+    "The workbook changed since you read it (someone else saved). Nothing was "
+    "written. Read it again with read_sheets_workbook, then redo your change on "
+    "that version."
+)
+
+
 def _looks_like_missing_workbook(exc: BaseException, paths: dict[str, str]) -> bool:
     text = str(exc)
     path = paths.get("workbook_path") or ""
@@ -242,56 +268,44 @@ def _display_title(slug: str, stored_title: str | None) -> str:
 
 def _ensure_project_json(
     sc: Any,
-    rid: str,
     paths: dict[str, str],
     slug: str,
     *,
     template_id: str | None = None,
 ) -> str:
-    meta: dict[str, Any] = {}
+    stored = title = ""
+    renamed = False
+
+    def name(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+        nonlocal stored, title, renamed
+        meta = meta or {}
+        stored = str(meta.get("title") or "").strip()
+        title = _display_title(slug, stored)
+        existing_tid = str(meta.get("template_id") or "").strip()
+        resolved_tid = (template_id or "").strip() or existing_tid or "grid-light-v1"
+        renamed = not (meta and stored == title and existing_tid == resolved_tid)
+        if not renamed:
+            return None
+        return {
+            **meta,
+            "slug": slug,
+            "workspace_id": meta.get("workspace_id") or _workspace_id() or "",
+            "title": title,
+            "template_id": resolved_tid,
+        }
+
     try:
-        existing = sc.get_file(
-            repo_id=rid, path=paths["project_path"], ref=paths["branch"]
-        )
-        if existing.text:
-            meta = json.loads(existing.text)
-    except (SourceControlError, json.JSONDecodeError, TypeError):
-        meta = {}
-    stored = str(meta.get("title") or "").strip() if isinstance(meta, dict) else ""
-    title = _display_title(slug, stored)
-    existing_tid = (
-        str(meta.get("template_id") or "").strip() if isinstance(meta, dict) else ""
-    )
-    resolved_tid = (template_id or "").strip() or existing_tid or "grid-light-v1"
-    if (
-        isinstance(meta, dict)
-        and meta
-        and stored == title
-        and existing_tid == resolved_tid
-    ):
-        return title
-    ws = _workspace_id()
-    payload = {
-        **(meta if isinstance(meta, dict) else {}),
-        "slug": slug,
-        "workspace_id": (meta.get("workspace_id") if isinstance(meta, dict) else "")
-        or ws
-        or "",
-        "title": title,
-        "template_id": resolved_tid,
-    }
-    try:
-        sc.upsert_file(
-            repo_id=rid,
-            path=paths["project_path"],
-            content=json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        update_meta(
+            sc,
+            _content_file(paths),
+            name,
             message=f"chore(sheets): name project {slug}",
-            branch=paths["branch"],
-            **agent_author(),
+            author=agent_author(),
         )
-    except SourceControlError:
-        return stored or title
-    sheets_active_title.set(title)
+    except (SourceControlError, ProjectConflictError):
+        return stored or title or _display_title(slug, "")
+    if renamed:
+        sheets_active_title.set(title)
     return title
 
 
@@ -366,7 +380,7 @@ def ensure_sheets_write_paths(
             pass
         except SourceControlError as exc:
             return {"error": friendly_sc_error(exc)}
-    paths["title"] = _ensure_project_json(sc, rid, paths, slug, template_id=template_id)
+    paths["title"] = _ensure_project_json(sc, paths, slug, template_id=template_id)
     return paths
 
 
@@ -435,21 +449,6 @@ def _sidecar_available() -> bool:
     return bool(coder_workspace_base.get())
 
 
-def _load_workbook_via_sidecar(slug: str) -> str | dict[str, Any]:
-    paths = resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call("read_file", {"path": paths["workbook_path"]})
-    if result.get("error"):
-        return {"error": result["error"], "source": "sidecar"}
-    if result.get("binary"):
-        return {"error": "Workbook is not UTF-8 text", "source": "sidecar"}
-    content = result.get("content")
-    if not isinstance(content, str):
-        return {"error": "Sidecar read returned no content", "source": "sidecar"}
-    return content
-
-
 def _write_workbook_via_sidecar(slug: str, html: str) -> dict[str, Any]:
     paths = resolve_paths(slug)
     if paths.get("error"):
@@ -471,32 +470,31 @@ def _write_workbook_via_sidecar(slug: str, html: str) -> dict[str, Any]:
     }
 
 
-def _load_workbook_via_forgejo(slug: str) -> str | dict[str, Any]:
+def _load_workbook_via_forgejo(slug: str) -> tuple[str | dict[str, Any], str | None]:
+    """The workbook and its revision; the seed and None when there is none yet."""
     paths = resolve_paths(slug)
     if paths.get("error"):
-        return {"error": paths["error"], "source": "forgejo"}
-    sc = get_source_control()
+        return {"error": paths["error"], "source": "forgejo"}, None
     try:
-        file = sc.get_file(
-            repo_id=repo_id(), path=paths["workbook_path"], ref=paths["branch"]
-        )
+        saved = read_content(get_source_control(), _content_file(paths))
+    except ValidationError:
+        return {"error": "Workbook is not UTF-8 text", "source": "forgejo"}, None
     except SourceControlError as exc:
         if _looks_like_missing_workbook(exc, paths):
             seed = load_seed_workbook_html()
             if seed:
-                return seed
-            return {"error": _WIPED_WORKBOOK_ERROR, "source": "forgejo"}
-        return {"error": friendly_sc_error(exc), "source": "forgejo"}
-    if file.is_binary or file.text is None:
-        return {"error": "Workbook is not UTF-8 text", "source": "forgejo"}
-    return file.text
+                return seed, None
+            return {"error": _WIPED_WORKBOOK_ERROR, "source": "forgejo"}, None
+        return {"error": friendly_sc_error(exc), "source": "forgejo"}, None
+    return saved.text, saved.revision
 
 
-def _commit_workbook_forgejo(
+def commit_workbook(
     slug: str,
     html: str,
     message: str,
     *,
+    base: str | None,
     default_type: str = "chore",
 ) -> dict[str, Any]:
     paths = resolve_paths(slug)
@@ -504,14 +502,16 @@ def _commit_workbook_forgejo(
         return {"error": paths["error"], "source": "forgejo"}
     sc = get_source_control()
     try:
-        commit = sc.upsert_file(
-            repo_id=repo_id(),
-            path=paths["workbook_path"],
-            content=html,
+        commit = save_content(
+            sc,
+            _content_file(paths),
+            html,
+            base=base,
             message=conventional_message(message, default_type=default_type),
-            branch=paths["branch"],
-            **agent_author(),
+            author=agent_author(),
         )
+    except ProjectConflictError:
+        return {"error": CONFLICT_ERROR, "conflict": True, "source": "forgejo"}
     except SourceControlError as exc:
         return {"error": friendly_sc_error(exc), "source": "forgejo"}
     return {
@@ -520,16 +520,18 @@ def _commit_workbook_forgejo(
         "path": paths["workbook_path"],
         "branch": paths["branch"],
         "commit_sha": commit.sha,
+        "revision": commit.sha,
         "message": commit.message,
         "source": "forgejo",
     }
 
 
-def load_workbook_text(slug: str) -> tuple[str | dict[str, Any], str]:
+def load_workbook_text(slug: str) -> tuple[str | dict[str, Any], str | None]:
+    """The workbook (or an error) and the revision to pass ``persist_workbook``."""
     denied = require_agent_access()
     if denied:
-        return denied, "forgejo"
-    return _load_workbook_via_forgejo(slug), "forgejo"
+        return denied, None
+    return _load_workbook_via_forgejo(slug)
 
 
 def persist_workbook(
@@ -537,16 +539,20 @@ def persist_workbook(
     html: str,
     message: str,
     *,
+    base: str | None,
     default_type: str = "chore",
 ) -> dict[str, Any]:
+    """Save on ``base``, the revision ``load_workbook_text`` gave; a workbook that
+    changed since is left as it is (``conflict``), the sidecar's copy too."""
     denied = require_agent_access(write=True)
     if denied:
         return denied
     try:
-        result = _commit_workbook_forgejo(
+        result = commit_workbook(
             slug,
             html,
             message,
+            base=base,
             default_type=default_type,
         )
         if result.get("error"):

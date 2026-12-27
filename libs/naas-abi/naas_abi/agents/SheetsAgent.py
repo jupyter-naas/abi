@@ -39,7 +39,7 @@ SHEETS_GUIDELINES = """- When the user asks for a spreadsheet or workbook and no
   - Cash runway / burn / cash rollforward → template_id cash-runway-v1
   - Otherwise blank grid-light-v1
 - After a finance seed loads, edit Assumptions inputs and labels. Keep every total, margin, variance, and check cell as a formula. Never paste a computed total over a formula. Never replace the workbook with a 4-row sample grid.
-- The source of truth is the JSON block inside workbook.html (application/vnd.nexus.sheet+json). Use read_sheets_workbook before large edits and write_sheets_workbook to persist tabs/rows.
+- The source of truth is the JSON block inside workbook.html (application/vnd.nexus.sheet+json). Use read_sheets_workbook before large edits and write_sheets_workbook to persist tabs/rows, with the revision the read returned. If a write answers conflict, someone else saved the workbook: read it again and redo your change on that version, never resend the old model.
 - Use evaluate_sheets_formulas after formula edits (read-only check; it does not bake values). Checks / Tie-out Status must be OK.
 - Use import_dataset_to_sheet to pull live rows from a Nexus dataset (namespace/name) into a tab.
 - For time-sensitive numeric briefs, call web_search first (2–4 queries), then write from sources.

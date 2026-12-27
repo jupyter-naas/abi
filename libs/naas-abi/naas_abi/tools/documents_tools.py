@@ -1,7 +1,8 @@
 """DocumentsAgent tools for Nexus Documents projects.
 
-Prefer the Coder workspace sidecar filesystem when a sections runtime is bound
-to the request (Continue-parity). Fall back to Forgejo with an explicit note.
+Git storage is authoritative: tools read the document with its revision and save on
+that revision, so a document that changed in between is left as it is (``conflict``).
+When a Coder workspace sidecar is bound to the request, its copy follows each save.
 
 Documents live at ``documents/<slug>/document.html`` on branch ``documents/<slug>``. When the
 user has a document open in Nexus, ``documents_active_slug`` is set so tools default
@@ -40,9 +41,11 @@ from naas_abi_core.services.agent.context import (
     note_documents_write,
 )
 from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
+from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     SourceControlError,
+    ValidationError,
 )
 
 from naas_abi.agents.documents import (
@@ -50,6 +53,7 @@ from naas_abi.agents.documents import (
     derive_document_title,
     is_placeholder_document_title,
     note_documents_apply_attempt,
+    note_documents_conflict,
     note_documents_list,
     note_documents_section_read,
     note_documents_slot_fill,
@@ -65,6 +69,16 @@ from naas_abi.agents.documents import (
     resolve_document_title,
 )
 from naas_abi.agents.feature.context import turn_workspace_id
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.content_saves import (
+    ContentFile,
+    read_content,
+    read_content_at,
+    save_content,
+    update_meta,
+)
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.port import (
+    ProjectConflictError,
+)
 from naas_abi.tools.documents_html import DocumentHTML, template_fields
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -215,6 +229,27 @@ def _load_seed_document_html() -> str | None:
         return None
 
 
+def _content_file(paths: dict[str, str]) -> ContentFile:
+    return ContentFile(
+        repo_id=_repo_id(),
+        branch=paths["branch"],
+        path=paths["document_path"],
+        meta_path=paths["project_path"],
+    )
+
+
+_CONFLICT_ERROR = (
+    "The document changed since you read it (someone else saved). Nothing was "
+    "written. Read it again and redo your change on the version saved now; tell the "
+    "user if you cannot."
+)
+
+
+def _conflict() -> dict[str, Any]:
+    note_documents_conflict()
+    return {"error": _CONFLICT_ERROR, "conflict": True, "source": "forgejo"}
+
+
 def _looks_like_missing_document(exc: BaseException, paths: dict[str, str]) -> bool:
     text = str(exc)
     document = paths.get("document_path") or ""
@@ -245,53 +280,44 @@ def _display_title(slug: str, stored_title: str | None) -> str:
     )
 
 
-def _ensure_project_json(
-    sc: Any, repo_id: str, paths: dict[str, str], slug: str
-) -> str:
+def _ensure_project_json(sc: Any, paths: dict[str, str], slug: str) -> str:
     """Seed (or retitle) project.json. Returns the document's display title.
 
     Preview GET resolves the project via project.json, and the sidebar tree
     reads its title, so writes must keep it current.
     """
-    meta: dict[str, Any] = {}
+    stored = title = ""
+    renamed = False
+
+    def name(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+        nonlocal stored, title, renamed
+        meta = meta or {}
+        stored = str(meta.get("title") or "").strip()
+        title = _display_title(slug, stored)
+        renamed = not (meta and stored == title)
+        if not renamed:
+            return None
+        return {
+            **meta,
+            "slug": slug,
+            "workspace_id": meta.get("workspace_id") or _workspace_id() or "",
+            "title": title,
+            "template_id": meta.get("template_id") or "minimal-light-v1",
+        }
+
     try:
-        existing = sc.get_file(
-            repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if existing.text:
-            meta = json.loads(existing.text)
-    except (SourceControlError, json.JSONDecodeError, TypeError):
-        meta = {}
-    stored = str(meta.get("title") or "").strip() if isinstance(meta, dict) else ""
-    title = _display_title(slug, stored)
-    if isinstance(meta, dict) and meta and stored == title:
-        return title
-    ws = _workspace_id()
-    payload = {
-        **(meta if isinstance(meta, dict) else {}),
-        "slug": slug,
-        "workspace_id": (meta.get("workspace_id") if isinstance(meta, dict) else "")
-        or ws
-        or "",
-        "title": title,
-        "template_id": (
-            (meta.get("template_id") if isinstance(meta, dict) else "")
-            or "minimal-light-v1"
-        ),
-    }
-    try:
-        sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["project_path"],
-            content=json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        update_meta(
+            sc,
+            _content_file(paths),
+            name,
             message=f"chore(sections): name project {slug}",
-            branch=paths["branch"],
-            **_agent_author(),
+            author=_agent_author(),
         )
-    except SourceControlError:
-        return stored or title
-    # Later tools in this turn (and the open_document note) report the new name.
-    documents_active_title.set(title)
+    except (SourceControlError, ProjectConflictError):
+        return stored or title or _display_title(slug, "")
+    if renamed:
+        # Later tools in this turn (and the open_document note) report the new name.
+        documents_active_title.set(title)
     return title
 
 
@@ -319,7 +345,7 @@ def _ensure_sections_write_paths(slug: str) -> dict[str, str]:
             pass
         except SourceControlError as exc:
             return {"error": _friendly_sc_error(exc)}
-    paths["title"] = _ensure_project_json(sc, repo_id, paths, slug)
+    paths["title"] = _ensure_project_json(sc, paths, slug)
     return paths
 
 
@@ -524,21 +550,6 @@ def _sidecar_available() -> bool:
     return bool(coder_workspace_base.get())
 
 
-def _load_document_via_sidecar(slug: str) -> str | dict[str, Any]:
-    paths = _resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call("read_file", {"path": paths["document_path"]})
-    if result.get("error"):
-        return {"error": result["error"], "source": "sidecar"}
-    if result.get("binary"):
-        return {"error": "Document is not UTF-8 text", "source": "sidecar"}
-    content = result.get("content")
-    if not isinstance(content, str):
-        return {"error": "Sidecar read returned no content", "source": "sidecar"}
-    return content
-
-
 def _write_document_via_sidecar(slug: str, html: str) -> dict[str, Any]:
     paths = _resolve_paths(slug)
     if paths.get("error"):
@@ -560,43 +571,79 @@ def _write_document_via_sidecar(slug: str, html: str) -> dict[str, Any]:
     }
 
 
-def _load_document_via_forgejo(slug: str) -> str | dict[str, Any]:
+def _load_document_text(slug: str) -> tuple[str | dict[str, Any], str | None]:
+    """The document (or an error) and the revision to pass ``_persist_document``.
+
+    Git storage is authoritative; the sidecar's copy is a mirror. A document that
+    is not there yet reads as the seed, with no revision.
+    """
     paths = _resolve_paths(slug)
     if paths.get("error"):
-        return {"error": paths["error"], "source": "forgejo"}
-    sc = _get_source_control()
+        return {"error": paths["error"], "source": "forgejo"}, None
     try:
-        file = sc.get_file(
-            repo_id=_repo_id(), path=paths["document_path"], ref=paths["branch"]
-        )
+        saved = read_content(_get_source_control(), _content_file(paths))
+    except ValidationError:
+        return {"error": "Document is not UTF-8 text", "source": "forgejo"}, None
     except SourceControlError as exc:
         if _looks_like_missing_document(exc, paths):
             seed = _load_seed_document_html()
             if seed:
-                return seed
-            return {"error": _WIPED_DECK_ERROR, "source": "forgejo"}
-        return {"error": _friendly_sc_error(exc), "source": "forgejo"}
-    if file.is_binary or file.text is None:
-        return {"error": "Document is not UTF-8 text", "source": "forgejo"}
-    return file.text
+                return seed, None
+            return {"error": _WIPED_DECK_ERROR, "source": "forgejo"}, None
+        return {"error": _friendly_sc_error(exc), "source": "forgejo"}, None
+    return saved.text, saved.revision
+
+
+def _sections_changed(
+    slug: str, revision: str, html: str, writes: list[dict[str, Any]]
+) -> bool:
+    """Whether a section about to be replaced is no longer what it was at
+    ``revision``, where the agent read it. The rest of the document may differ."""
+    if not commit_ok(revision):
+        return True
+    read = read_content_at(
+        _get_source_control(), _content_file(_resolve_paths(slug)), revision
+    )
+    if read is None:
+        return True
+    if read == html:
+        return False
+    _prefix, before, _suffix = _split_sections(read)
+    _prefix, now, _suffix = _split_sections(html)
+    for write in writes:
+        target = (write.get("index"), write.get("section_id"))
+        new = _resolve_section_index(now, *target)
+        if isinstance(new, dict):
+            continue  # no such section: the write itself reports it
+        old = _resolve_section_index(before, *target)
+        if isinstance(old, dict) or before[old] != now[new]:
+            return True
+    return False
 
 
 def _commit_document_forgejo(
-    slug: str, html: str, message: str, *, default_type: str = "chore"
+    slug: str,
+    html: str,
+    message: str,
+    *,
+    base: str | None,
+    default_type: str = "chore",
 ) -> dict[str, Any]:
     paths = _ensure_sections_write_paths(slug)
     if paths.get("error"):
         return {"error": paths["error"], "source": "forgejo"}
     sc = _get_source_control()
     try:
-        commit = sc.upsert_file(
-            repo_id=_repo_id(),
-            path=paths["document_path"],
-            content=html,
+        commit = save_content(
+            sc,
+            _content_file(paths),
+            html,
+            base=base,
             message=_conventional_message(message, default_type=default_type),
-            branch=paths["branch"],
-            **_agent_author(),
+            author=_agent_author(),
         )
+    except ProjectConflictError:
+        return _conflict()
     except SourceControlError as exc:
         return {"error": _friendly_sc_error(exc), "source": "forgejo"}
     return {
@@ -606,35 +653,23 @@ def _commit_document_forgejo(
         "path": paths["document_path"],
         "branch": paths["branch"],
         "commit_sha": commit.sha,
+        "revision": commit.sha,
         "message": commit.message,
         "source": "forgejo",
     }
 
 
-def _load_document_text(slug: str) -> tuple[str | dict[str, Any], str]:
-    """Load document HTML. Returns (html_or_error, source). Prefer sidecar."""
-    if _sidecar_available():
-        loaded = _load_document_via_sidecar(slug)
-        if isinstance(loaded, str):
-            return loaded, "sidecar"
-        # Fall through to Forgejo when sidecar is bound but read failed.
-        forgejo = _load_document_via_forgejo(slug)
-        if isinstance(forgejo, str):
-            return forgejo, "forgejo-fallback"
-        return loaded, "sidecar"
-    forgejo = _load_document_via_forgejo(slug)
-    if isinstance(forgejo, str):
-        return forgejo, "forgejo"
-    return forgejo, "forgejo"
-
-
 def _persist_document(
-    slug: str, html: str, message: str, *, default_type: str = "chore"
+    slug: str,
+    html: str,
+    message: str,
+    *,
+    base: str | None,
+    default_type: str = "chore",
 ) -> dict[str, Any]:
-    """Write editing context (sidecar) then version storage (Forgejo).
-
-    Product truth when the sections runtime is up: Coder/sidecar is the live
-    editing copy. Forgejo is the commit/history snapshot (Save + dual-write).
+    """Save on ``base``, the revision ``_load_document_text`` gave, then bring the
+    sidecar's copy up to date. A document that changed since is left as it is
+    (``conflict``), the sidecar's copy too.
 
     ``default_type`` is the Conventional Commits type this *tool* implies
     (feat for additions, fix/refactor for edits, ...) — used only when
@@ -649,67 +684,23 @@ def _persist_document(
     )
 
     html = normalize_document_flow(html)
-
-    def _with_leftovers(payload: dict[str, Any]) -> dict[str, Any]:
-        if payload.get("error"):
-            return payload
-        payload.update(leftover_write_note(html))
-        return payload
-
-    sources: list[str] = []
-    sidecar_result: dict[str, Any] | None = None
-    if _sidecar_available():
-        sidecar_result = _write_document_via_sidecar(slug, html)
-        if sidecar_result.get("ok"):
-            sources.append("sidecar")
-        else:
-            # Keep going: Forgejo write still updates version storage.
-            sources.append("sidecar-failed")
     try:
-        forgejo = _commit_document_forgejo(
-            slug, html, message, default_type=default_type
+        result = _commit_document_forgejo(
+            slug, html, message, base=base, default_type=default_type
         )
-        if forgejo.get("error"):
-            if sidecar_result and sidecar_result.get("ok"):
-                return _with_leftovers(
-                    {
-                        **sidecar_result,
-                        "sources": sources,
-                        "forgejo_error": forgejo.get("error"),
-                        "note": (
-                            "Updated Coder workspace (live edit); Forgejo snapshot failed. "
-                            "Preview should follow sidecar. Use File → Save later for history."
-                        ),
-                    }
-                )
-            return {**forgejo, "sources": sources}
-        sources.append("forgejo")
-        result = {**forgejo, "sources": sources}
-        if sidecar_result and not sidecar_result.get("ok"):
-            result["sidecar_error"] = sidecar_result.get("error")
-            result["note"] = (
-                "Wrote git snapshot only; Coder sidecar write failed. "
-                "Preview should refresh from the git copy."
-            )
-        elif "sidecar" in sources:
-            result["note"] = (
-                "Updated Coder workspace (live edit) and committed Forgejo snapshot."
-            )
-        return _with_leftovers(result)
+        if result.get("error"):
+            return result
+        result["sources"] = ["forgejo"]
+        if _sidecar_available():
+            mirror = _write_document_via_sidecar(slug, html)
+            if mirror.get("ok"):
+                result["sources"].append("sidecar")
+            else:
+                result["sidecar_error"] = mirror.get("error")
+        result.update(leftover_write_note(html))
+        return result
     except Exception as exc:  # noqa: BLE001
-        if sidecar_result and sidecar_result.get("ok"):
-            return _with_leftovers(
-                {
-                    **sidecar_result,
-                    "sources": sources,
-                    "forgejo_error": _friendly_sc_error(exc),
-                    "note": (
-                        "Updated Coder workspace (live edit); Forgejo snapshot failed. "
-                        "Preview should follow sidecar. Use File → Save later for history."
-                    ),
-                }
-            )
-        return {"error": _friendly_sc_error(exc), "sources": sources}
+        return {"error": _friendly_sc_error(exc)}
 
 
 def _replace_string_pairs(old: str, new: str) -> list[tuple[str, str]]:
@@ -1452,14 +1443,18 @@ def _run_section_mutation(
     if isinstance(resolved, dict):
         return resolved
     try:
-        original, _source = _load_document_text(resolved)
+        original, base = _load_document_text(resolved)
         if isinstance(original, dict):
             return original
         mutated = mutate(original)
         if mutated.get("error"):
             return {k: v for k, v in mutated.items() if k != "html"}
         result = _persist_document(
-            resolved, str(mutated["html"]), message, default_type=default_type
+            resolved,
+            str(mutated["html"]),
+            message,
+            base=base,
+            default_type=default_type,
         )
         if "error" not in result:
             note_documents_write(write_label)
@@ -1647,39 +1642,27 @@ def _write_project_title(slug: str, title: str) -> str | dict[str, Any]:
     paths = _resolve_paths(slug)
     if paths.get("error"):
         return {"error": paths["error"]}
-    sc = _get_source_control()
-    repo_id = _repo_id()
-    meta: dict[str, Any] = {}
-    try:
-        existing = sc.get_file(
-            repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if existing.text:
-            meta = json.loads(existing.text)
-    except (SourceControlError, json.JSONDecodeError, TypeError):
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
     from datetime import UTC, datetime
 
-    ws = _workspace_id()
-    meta = {
-        **meta,
-        "slug": meta.get("slug") or slug,
-        "workspace_id": str(meta.get("workspace_id") or ws or ""),
-        "title": clean,
-        "updated_at": datetime.now(UTC).isoformat(),
-    }
+    def rename(meta: dict[str, Any] | None) -> dict[str, Any]:
+        meta = meta or {}
+        return {
+            **meta,
+            "slug": meta.get("slug") or slug,
+            "workspace_id": str(meta.get("workspace_id") or _workspace_id() or ""),
+            "title": clean,
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+
     try:
-        sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["project_path"],
-            content=json.dumps(meta, indent=2, ensure_ascii=False) + "\n",
+        update_meta(
+            _get_source_control(),
+            _content_file(paths),
+            rename,
             message=f"chore(document): rename project {slug}",
-            branch=paths["branch"],
-            **_agent_author(),
+            author=_agent_author(),
         )
-    except SourceControlError as exc:
+    except (SourceControlError, ProjectConflictError) as exc:
         return {"error": _friendly_sc_error(exc)}
     documents_active_title.set(clean)
     return clean
@@ -1772,7 +1755,7 @@ def _rename_or_update_document(
     if rename_project and is_placeholder_document_title(clean):
         return {"error": "title must be a real name, not Untitled document"}
     try:
-        html, source = _load_document_text(resolved)
+        html, base = _load_document_text(resolved)
         if isinstance(html, dict):
             return html
         cover_before = _cover_h1_text(html)
@@ -1781,14 +1764,16 @@ def _rename_or_update_document(
             return updated
         result: dict[str, Any]
         if updated != html:
-            result = _persist_document(resolved, updated, message, default_type="feat")
+            result = _persist_document(
+                resolved, updated, message, base=base, default_type="feat"
+            )
             if "error" in result:
                 return result
         else:
             result = {
                 "ok": True,
                 "slug": resolved,
-                "source": source,
+                "source": "forgejo",
                 "title": clean,
             }
         cover_after = _cover_h1_text(updated)
@@ -1818,31 +1803,20 @@ def _write_project_template_id(slug: str, template_id: str) -> None:
     paths = _resolve_paths(slug)
     if paths.get("error"):
         return
-    sc = _get_source_control()
-    repo_id = _repo_id()
-    meta: dict[str, Any] = {}
+
+    def set_template(meta: dict[str, Any] | None) -> dict[str, Any]:
+        meta = meta or {}
+        return {**meta, "template_id": template_id, "slug": meta.get("slug") or slug}
+
     try:
-        existing = sc.get_file(
-            repo_id=repo_id, path=paths["project_path"], ref=paths["branch"]
-        )
-        if existing.text:
-            meta = json.loads(existing.text)
-    except Exception:  # noqa: BLE001
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    meta["template_id"] = template_id
-    meta["slug"] = meta.get("slug") or slug
-    try:
-        sc.upsert_file(
-            repo_id=repo_id,
-            path=paths["project_path"],
-            content=json.dumps(meta, indent=2, ensure_ascii=False) + "\n",
+        update_meta(
+            _get_source_control(),
+            _content_file(paths),
+            set_template,
             message=f"chore(sections): apply template {template_id}",
-            branch=paths["branch"],
-            **_agent_author(),
+            author=_agent_author(),
         )
-    except SourceControlError:
+    except (SourceControlError, ProjectConflictError):
         return
 
 
@@ -1966,14 +1940,14 @@ def documents_tools() -> list[BaseTool]:
                 return {
                     "error": "Documents template is missing; cannot seed a document."
                 }
-            commit = sc.upsert_file(
-                repo_id=repo_id,
-                path=paths["document_path"],
-                content=_seed_document_with_title(seed, clean_title),
-                message=f"feat(sections): create {slug}",
-                branch=paths["branch"],
-                **_agent_author(),
+            created = _commit_document_forgejo(
+                slug,
+                _seed_document_with_title(seed, clean_title),
+                f"feat(sections): create {slug}",
+                base=None,
             )
+            if created.get("error"):
+                return {"error": created["error"]}
 
             _write_project_template_id(slug, template_id)
 
@@ -1990,7 +1964,8 @@ def documents_tools() -> list[BaseTool]:
                 "workspace_id": _workspace_id() or "",
                 "template_id": template_id,
                 "template_fields": template_fields(seed),
-                "commit_sha": commit.sha,
+                "commit_sha": created["commit_sha"],
+                "revision": created["revision"],
                 "note": (
                     f"Created '{clean_title}'. This is now the open document. "
                     "Research the topic with web_search, then fill the open "
@@ -2097,7 +2072,7 @@ def documents_tools() -> list[BaseTool]:
         if isinstance(resolved, dict):
             return resolved
         try:
-            html, source = _load_document_text(resolved)
+            html, _base = _load_document_text(resolved)
             if isinstance(html, dict):
                 return html
             _prefix, sections, _suffix = _split_sections(html)
@@ -2106,7 +2081,7 @@ def documents_tools() -> list[BaseTool]:
                 **_open_document_note(resolved),
                 "slug": resolved,
                 "path": _document_path(resolved),
-                "source": source,
+                "source": "forgejo",
                 "section_count": len(sections),
                 "chars": len(html),
                 "sections": [_section_meta(i, sec) for i, sec in enumerate(sections)],
@@ -2130,7 +2105,7 @@ def documents_tools() -> list[BaseTool]:
         if isinstance(resolved, dict):
             return resolved
         try:
-            html, source = _load_document_text(resolved)
+            html, revision = _load_document_text(resolved)
             if isinstance(html, dict):
                 return html
             _prefix, sections, _suffix = _split_sections(html)
@@ -2148,7 +2123,8 @@ def documents_tools() -> list[BaseTool]:
                 **_open_document_note(resolved),
                 "slug": resolved,
                 "path": _document_path(resolved),
-                "source": source,
+                "source": "forgejo",
+                "revision": revision or "",
                 **meta,
                 "html": redacted,
                 "note": (
@@ -2167,6 +2143,7 @@ def documents_tools() -> list[BaseTool]:
         slug: str = "",
         index: int | None = None,
         section_id: str | None = None,
+        revision: str = "",
         message: str = "refactor(sections): rewrite section via Abi",
     ) -> dict[str, Any]:
         """Replace one section. For a full-document rewrite, use write_document_sections.
@@ -2174,6 +2151,9 @@ def documents_tools() -> list[BaseTool]:
         Omit slug when a document is open. Pass the full ``<section>...</section>``
         for that section. If html still contains ``[REDACTED_DATA_URL]`` placeholders
         from a prior read, original embedded assets are restored automatically.
+
+        ``revision`` is the one read_document_section returned: pass it whenever you
+        read the section. If the section changed since, nothing is written.
 
         For news, current events, or factual briefs: call web_search once this
         turn first. Later writes in the same turn do not need another search.
@@ -2191,12 +2171,13 @@ def documents_tools() -> list[BaseTool]:
         if "<section" not in html.lower():
             return {"error": "html must include a <section>...</section> block"}
         try:
-            original, _source = _load_document_text(resolved)
+            original, base = _load_document_text(resolved)
             if isinstance(original, dict):
                 return original
-            applied = _apply_section_writes(
-                original, [{"html": html, "index": index, "section_id": section_id}]
-            )
+            writes = [{"html": html, "index": index, "section_id": section_id}]
+            if revision and _sections_changed(resolved, revision, original, writes):
+                return _conflict()
+            applied = _apply_section_writes(original, writes)
             if isinstance(applied, dict):
                 return applied
             new_html, written = applied
@@ -2204,6 +2185,7 @@ def documents_tools() -> list[BaseTool]:
                 resolved,
                 new_html,
                 message or "refactor(sections): rewrite section via Abi",
+                base=base,
                 default_type="refactor",
             )
             if "error" not in result and written:
@@ -2218,6 +2200,7 @@ def documents_tools() -> list[BaseTool]:
     def write_document_sections(
         sections: str,
         slug: str = "",
+        revision: str = "",
         message: str = "refactor(sections): rewrite sections via Abi",
     ) -> dict[str, Any]:
         """Replace several sections in one persist. Use this for a full-document rewrite.
@@ -2225,7 +2208,9 @@ def documents_tools() -> list[BaseTool]:
         ``sections`` is a JSON array of objects:
         ``[{"index": 0, "html": "<section>...</section>"}, ...]``
         ``section_id`` may replace ``index``. One persist for the whole batch.
-        Do not list or re-read after this call.
+        Do not list or re-read after this call. ``revision`` is the one
+        read_document_section returned: pass it whenever you read the sections. If
+        one of them changed since, nothing is written.
 
         For news or factual briefs: call web_search once this turn first.
         Later writes in the same turn do not need another search.
@@ -2242,9 +2227,11 @@ def documents_tools() -> list[BaseTool]:
         if isinstance(parsed, dict) and "error" in parsed:
             return parsed
         try:
-            original, _source = _load_document_text(resolved)
+            original, base = _load_document_text(resolved)
             if isinstance(original, dict):
                 return original
+            if revision and _sections_changed(resolved, revision, original, parsed):
+                return _conflict()
             applied = _apply_section_writes(original, parsed)
             if isinstance(applied, dict):
                 return applied
@@ -2253,6 +2240,7 @@ def documents_tools() -> list[BaseTool]:
                 resolved,
                 new_html,
                 message or "refactor(sections): rewrite sections via Abi",
+                base=base,
                 default_type="refactor",
             )
             if "error" not in result and written:
@@ -2307,7 +2295,7 @@ def documents_tools() -> list[BaseTool]:
         if not old:
             return {"error": "old must be a non-empty string"}
         try:
-            html, source = _load_document_text(resolved)
+            html, base = _load_document_text(resolved)
             if isinstance(html, dict):
                 return html
             cover_before = _cover_h1_text(html)
@@ -2321,7 +2309,7 @@ def documents_tools() -> list[BaseTool]:
                 section_id=section_id,
             )
             if isinstance(applied, dict):
-                applied["source"] = source
+                applied["source"] = "forgejo"
                 applied["cover_h1_before"] = cover_before
                 applied["cover_subtitle_before"] = subtitle_before
                 return applied
@@ -2330,6 +2318,7 @@ def documents_tools() -> list[BaseTool]:
                 resolved,
                 updated,
                 message or "fix(sections): replace text via Abi",
+                base=base,
                 default_type="fix",
             )
             if "error" not in result:
@@ -2343,7 +2332,7 @@ def documents_tools() -> list[BaseTool]:
             subtitle_after = _cover_subtitle_text(updated)
             result["matches_found"] = count
             result["replacements"] = replaced
-            result["read_source"] = source
+            result["read_source"] = "forgejo"
             result["cover_h1_before"] = cover_before
             result["cover_h1_after"] = cover_after
             result["cover_h1_updated"] = bool(
@@ -2406,7 +2395,7 @@ def documents_tools() -> list[BaseTool]:
         if isinstance(resolved, dict):
             return resolved
         try:
-            html, source = _load_document_text(resolved)
+            html, base = _load_document_text(resolved)
             if isinstance(html, dict):
                 return html
             if include_assets:
@@ -2415,7 +2404,8 @@ def documents_tools() -> list[BaseTool]:
                     **_open_document_note(resolved),
                     "slug": resolved,
                     "path": _document_path(resolved),
-                    "source": source,
+                    "source": "forgejo",
+                    "revision": base or "",
                     "html": html,
                     "chars": len(html),
                     "warning": (
@@ -2429,7 +2419,8 @@ def documents_tools() -> list[BaseTool]:
                 **_open_document_note(resolved),
                 "slug": resolved,
                 "path": _document_path(resolved),
-                "source": source,
+                "source": "forgejo",
+                "revision": base or "",
                 **view,
             }
         except Exception as exc:  # noqa: BLE001
@@ -2438,6 +2429,7 @@ def documents_tools() -> list[BaseTool]:
     @tool
     def write_document(
         html: str,
+        revision: str,
         slug: str = "",
         message: str = "refactor(sections): rewrite document via Abi",
     ) -> dict[str, Any]:
@@ -2445,6 +2437,9 @@ def documents_tools() -> list[BaseTool]:
 
         Omit slug when a document is open. Do not follow with leftover section writes.
         For a single copy edit, use replace_in_document instead.
+
+        ``revision`` is the one read_document (or the last write) returned. If the
+        document changed since, nothing is written.
 
         For news, current events, or factual briefs: call web_search once this
         turn first. Later writes in the same turn do not need another search.
@@ -2473,7 +2468,7 @@ def documents_tools() -> list[BaseTool]:
         try:
             original = ""
             try:
-                loaded, _source = _load_document_text(resolved)
+                loaded, _revision = _load_document_text(resolved)
                 if isinstance(loaded, str):
                     original = loaded
             except Exception:  # noqa: BLE001
@@ -2483,6 +2478,7 @@ def documents_tools() -> list[BaseTool]:
                 resolved,
                 content,
                 message or "refactor(sections): rewrite document via Abi",
+                base=revision.strip() or None,
                 default_type="refactor",
             )
             if "error" not in result:
@@ -2887,10 +2883,12 @@ def documents_tools() -> list[BaseTool]:
             paths = _ensure_sections_write_paths(target)
             if paths.get("error"):
                 return {"error": paths["error"]}
+            _current, base = _load_document_text(target)
             result = _persist_document(
                 target,
                 seed,
                 f"feat(sections): apply template {resolved}",
+                base=base,
                 default_type="feat",
             )
             if result.get("error"):
