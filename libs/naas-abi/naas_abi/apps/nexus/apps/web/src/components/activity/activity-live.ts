@@ -111,28 +111,46 @@ function withTotals(summary: EventSummary): EventSummary {
   };
 }
 
+/** What a frame's figures are summed from: Activity's and the Requests page's. */
+interface FrameBuckets {
+  since: string;
+  until: string;
+  bucket_seconds: number;
+  timeline: { at: string; counts: Record<string, number> }[];
+}
+
 /**
- * The frame moved forward to `now`: whole buckets drop off its start and empty ones join its
- * end, and its figures by service follow its buckets. The errors and actors, which the buckets
- * do not split, keep what they had.
+ * The frame's buckets moved forward to `now`, its new end. Empty ones join its end, and one
+ * drops off its start only once a whole one has passed: the frame holds its length and at most
+ * a bucket more, never less, so no event of "the last 24 h" leaves its figures early (#2312).
  */
-export function slideSummary(summary: EventSummary, now: number): EventSummary {
+export function slideFrame<S extends FrameBuckets>(summary: S, now: number): S {
   const step = summary.bucket_seconds * 1000;
   const until = Date.parse(summary.until);
   const since = Date.parse(summary.since);
   if (!step || !Number.isFinite(until) || !Number.isFinite(since) || now <= until) return summary;
-  const shift = Math.ceil((now - until) / step);
-  const start = since + shift * step;
-  const timeline = summary.timeline.map((_, i) => ({
-    at: new Date(start + i * step).toISOString(),
-    counts: { ...(summary.timeline[i + shift]?.counts ?? {}) },
-  }));
-  return withTotals({
+  const length = Math.floor((until - since) / step);
+  const reached = Math.floor((now - since) / step) + 1;
+  const dropped = Math.max(0, reached - length - 1);
+  const start = since + dropped * step;
+  return {
     ...summary,
-    since: new Date(start).toISOString(),
-    until: new Date(until + shift * step).toISOString(),
-    timeline,
-  });
+    since: dropped ? new Date(start).toISOString() : summary.since,
+    until: new Date(now).toISOString(),
+    timeline: Array.from({ length: reached - dropped }, (_, i) => ({
+      at: new Date(start + i * step).toISOString(),
+      counts: { ...(summary.timeline[i + dropped]?.counts ?? {}) },
+    })),
+  };
+}
+
+/**
+ * The frame moved forward to `now` (`slideFrame`), its figures by service following its
+ * buckets. The errors and actors, which the buckets do not split, keep what they had.
+ */
+export function slideSummary(summary: EventSummary, now: number): EventSummary {
+  const moved = slideFrame(summary, now);
+  return moved === summary ? summary : withTotals(moved);
 }
 
 /** The frame's figures with the events that arrived counted in (the frame moved to the last). */
