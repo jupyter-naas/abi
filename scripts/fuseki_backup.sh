@@ -35,9 +35,7 @@
 #
 # Scheduling
 # ----------
-# Run this on a schedule (nightly is a sensible default). Since this stack
-# already runs Dagster, the most native option is a Dagster schedule that shells
-# out to this script; a host cron entry works too:
+# Run this on a schedule (nightly is a sensible default), with a host cron entry:
 #   0 3 * * *  FUSEKI_ADMIN_PASSWORD=... /path/to/scripts/fuseki_backup.sh --compact
 #
 set -euo pipefail

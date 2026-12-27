@@ -100,7 +100,7 @@ A module bundles:
 - **Applications**: web UI, REST API, and CLI surfaces that expose module capabilities to end users and operators
 - **Integrations**: connectors to external APIs (GitHub, Salesforce, LinkedIn, Notion, ...) that pull data into the module
 - **Ontologies**: OWL/Turtle files that define the domain as typed entities and relationships in a knowledge graph
-- **Jobs**: scheduled and event-driven work the module runs itself (module jobs on NATS JetStream; Dagster orchestrations are legacy)
+- **Jobs**: scheduled and event-driven work the module runs itself (module jobs on NATS JetStream)
 - **Pipelines**: operations that read and write RDF triples to the knowledge graph (add, merge, insert)
 - **Workflows**: structured callable tools exposed to agents and users that query or act on the knowledge graph
 
@@ -114,7 +114,7 @@ Each infrastructure concern is abstracted as a port with a swappable adapter. Ch
 - **Cache** (sessions and hot data): Community: Redis / Enterprise: Amazon ElastiCache, Azure Cache for Redis, Memorystore
 - **Scheduling** (schedules and event triggers): module jobs on NATS JetStream, run by each module in its own process
 
-New projects run on **NATS**: the engine serves every kernel service over the broker, the bus is JetStream, and modules can run in their own process with `naas-abi-sdk`, registering through discovery. `abi new module` creates such a module; `abi new module --in-engine` and `abi new project --without-nats` keep the classic in-process setup. Dagster and RabbitMQ are legacy extras, removed in the next major. Existing projects move over with [Migrate from 2.x to 3.0](https://docs.naas.ai/user-guide/upgrade/migrate-to-3); the architecture is in [NATS and the Kernel Services](https://docs.naas.ai/user-guide/get-started/nats).
+New projects run on **NATS**: the engine serves every kernel service over the broker, the bus is JetStream, and modules can run in their own process with `naas-abi-sdk`, registering through discovery. `abi new module` creates such a module; `abi new module --in-engine` and `abi new project --without-nats` keep the classic in-process setup. That setup schedules no work, and its RabbitMQ extra is legacy, removed in the next major. Existing projects move over with [Migrate from 2.x to 3.0](https://docs.naas.ai/user-guide/upgrade/migrate-to-3); the architecture is in [NATS and the Kernel Services](https://docs.naas.ai/user-guide/get-started/nats).
 
 The **Context Engine** wires all these services at startup and routes every request to the right agent. **Abi** acts as the supervisor: it reads the intent behind each request and dispatches to the right domain agent or answers directly from the knowledge graph, vector store, or file system.
 
@@ -150,7 +150,7 @@ abi/
 │   ├── naas-abi-proto/        # The protobuf contracts of the kernel services
 │   └── naas-abi-marketplace/  # Domain modules and third-party integrations
 ├── docs/                      # Pointer only: product docs at docs.naas.ai; AGENTS.md in-tree
-├── docker/                    # Caddy, Dagster, Postgres, and service configs
+├── docker/                    # Caddy, Postgres, and service configs
 ├── scripts/                   # Utility scripts (sync, export, datastore, docs generation)
 ├── config.local.yaml          # Module and service configuration (local)
 ├── config.yaml                # Module and service configuration (base)
@@ -159,9 +159,9 @@ abi/
 
 ## Working on ABI (development)
 
-This repository runs what a project from `abi new project` runs: NATS by default, with Dagster and the RabbitMQ bus as opt-in legacy, to be removed in the next major.
+This repository runs what a project from `abi new project` runs: NATS by default, with the RabbitMQ bus as opt-in legacy, to be removed in the next major.
 
-`abi dev` is a no-docker dev runtime for hacking on the project itself. It spawns the API, Nexus web, a bundled Oxigraph SPARQL server and `nats-server` as native processes, sharing one terminal, then the remote modules listed under `dev.modules`: this repository's `config.yaml` has a `nats:` block, like a generated project's. `abi dev up --without-nats` runs the legacy in-process engine instead, with Dagster when the legacy `naas-abi-core[dagster]` extra is installed, and `--with-tracing` adds Jaeger, which keeps traces in `storage/jaeger` for 7 days, across restarts (`abi dev nuke` deletes them). Parallel branches (git worktrees) get their own deterministic ports automatically — no collisions, no `docker compose` shuffling.
+`abi dev` is a no-docker dev runtime for hacking on the project itself. It spawns the API, Nexus web, a bundled Oxigraph SPARQL server and `nats-server` as native processes, sharing one terminal, then the remote modules listed under `dev.modules`: this repository's `config.yaml` has a `nats:` block, like a generated project's. `abi dev up --without-nats` runs the legacy in-process engine instead, where nothing schedules work, and `--with-tracing` adds Jaeger, which keeps traces in `storage/jaeger` for 7 days, across restarts (`abi dev nuke` deletes them). Parallel branches (git worktrees) get their own deterministic ports automatically — no collisions, no `docker compose` shuffling.
 
 ### One-time setup
 
@@ -212,7 +212,7 @@ While `abi dev up` is running:
 |---|---|
 | `1` / `2` / `3` / `4` | Filter logs to one service (other services still log to files) |
 | `0` | Back to interleaved output |
-| `o` / `a` / `n` | Open Oxigraph / API / Nexus web in the browser (`d`: Dagster, legacy) |
+| `o` / `a` / `n` | Open Oxigraph / API / Nexus web in the browser |
 | `r` | Restart the whole stack in place (no need to quit) |
 | `q` / `Ctrl+C` | Graceful stop (SIGTERM, 10s grace, then SIGKILL) |
 | `Q` | Force kill (SIGKILL immediately) |
@@ -225,7 +225,7 @@ When the local DB or triple store gets into a weird state:
 
 ```bash
 abi dev down
-abi dev nuke              # wipes storage/, .dagster/, .abi/dev/logs/, with prompt
+abi dev nuke              # wipes storage/, .abi/dev/logs/, with prompt
 abi dev nuke -y --start   # nuke + immediate restart, no prompt
 abi dev nuke --reset-env  # also strip the seeded admin credentials from .env
 ```
@@ -257,7 +257,7 @@ If the deterministic port is busy (stale process, three-way collision), the CLI 
 | Object storage | MinIO / S3 | Local filesystem (`storage/datastore/`) |
 | Email | SMTP | Filesystem (`storage/email/*.eml`) |
 
-All adapters are interface-compatible — `config.yaml` selects which one. For changes touching schema, concurrency, or filter semantics, also run `abi stack start` (the full docker stack, on NATS; `config.local.yaml`) before opening a PR. `abi stack start --legacy` adds Dagster and the RabbitMQ bus, behind the `legacy` compose profile.
+All adapters are interface-compatible — `config.yaml` selects which one. For changes touching schema, concurrency, or filter semantics, also run `abi stack start` (the full docker stack, on NATS; `config.local.yaml`) before opening a PR. `abi stack start --legacy` adds the RabbitMQ bus, behind the `legacy` compose profile.
 
 ### Logs
 

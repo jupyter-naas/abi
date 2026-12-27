@@ -268,25 +268,25 @@ module discovery go through the broker. The broker's passwords
 (`NATS_AUTH_CALLOUT_SEED`) are generated into `.env` on first run (see
 `.env.example`); modules log in with their own service key, not a shared password.
 
-Dagster and the RabbitMQ bus are legacy, to be removed in the next major. In
-`docker-compose.yml` they sit behind the `legacy` profile, and nothing in the
-default stack depends on them.
+The RabbitMQ bus is legacy, to be removed in the next major. In
+`docker-compose.yml` it sits behind the `legacy` profile, and nothing in the
+default stack depends on it. The CLI and the compose files no longer run Dagster
+(#1335): module jobs and workflows on NATS schedule work, and an engine without
+NATS schedules nothing. What is left of it is the legacy `naas-abi-core[dagster]`
+extra.
 
 ```bash
 # Start the Docker stack on NATS (Postgres, Fuseki, Qdrant, Redis, MinIO, NATS,
 # Jaeger with traces on disk for 7 days, UI on 127.0.0.1:16686, ...)
 abi stack start
 
-# Legacy: also Dagster and RabbitMQ, the engine without NATS, its bus on RabbitMQ
-# (writes .abi/stack/legacy.overlay.yaml for the abi and dagster containers)
+# Legacy: also RabbitMQ, the engine without NATS, its bus on RabbitMQ
+# (writes .abi/stack/legacy.overlay.yaml for the abi container)
 abi stack start --legacy
 
 # Start only infrastructure (Postgres + Fuseki + NATS). The nats service needs
 # its passwords in .env: run `abi stack start` once, or `make local-up`.
 docker compose up -d postgres fuseki nats
-
-# Legacy containers alone, next to the engine on NATS (Dagster joins it as a client)
-docker compose --profile legacy up -d dagster
 
 # Check status
 abi stack status
@@ -303,8 +303,7 @@ abi stack stop
 
 Without Docker, `abi dev up` runs the same engine on a native `nats-server`
 (see "Hosted development environment instructions" below); `abi dev up
---without-nats` is the legacy in-process engine, with Dagster when the
-`naas-abi-core[dagster]` extra is installed.
+--without-nats` is the legacy in-process engine, where nothing schedules work.
 
 `abi chat`, `make api` and tests that build an `Engine()` from the root config
 are on NATS too: they need a broker at `127.0.0.1:4222`, the Docker stack's. To
@@ -446,7 +445,7 @@ abi stack start     # Start all services
 abi stack status    # Check health
 abi stack logs      # View logs
 abi stack stop      # Stop services
-abi stack start --legacy   # Legacy: + Dagster, RabbitMQ bus, engine without NATS
+abi stack start --legacy   # Legacy: + RabbitMQ bus, engine without NATS
 
 # Dev runtime (no Docker, needs nats-server on PATH)
 uv run abi dev up -d   # oxigraph, nats, api, nexus-web
@@ -456,7 +455,6 @@ abi dev up -d --without-nats   # Legacy: in-process engine, no broker
 
 # Docker services
 docker compose up -d postgres fuseki nats       # Infrastructure
-docker compose --profile legacy up -d dagster   # Legacy containers
 docker compose ps                               # Check status
 docker compose logs -f <service>                # View logs
 ```
@@ -471,7 +469,7 @@ The Cloud VM has no Docker, so use the **no-Docker `abi dev` runtime** (backed b
 
 Default is **local-first Ollama** (`qwen-2.5-3b` chat + `nomic-embed-text` embeddings). Before first chat: `ollama serve` (if not already running) and `make ollama-models`.
 
-Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi dev ports` / `abi dev logs <service> -f` (services: `oxigraph`, `nats`, `api`, `nexus-web`; Dagster is legacy and only starts with `--without-nats`). Stop them with `abi dev down`. Standard lint/test/build commands are documented above (`make check`, `make test`, targeted `uv run pytest ...`).
+Run all four services with `uv run abi dev up -d`, then `abi dev status` / `abi dev ports` / `abi dev logs <service> -f` (services: `oxigraph`, `nats`, `api`, `nexus-web`). Stop them with `abi dev down`. Standard lint/test/build commands are documented above (`make check`, `make test`, targeted `uv run pytest ...`).
 
 Non-obvious gotchas discovered during setup:
 
