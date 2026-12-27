@@ -16,6 +16,7 @@ from naas_abi_apps.dependabot.workflows.utils.bumps import (
     Bump,
     mentions_security,
     parse_bumps,
+    unread_count,
 )
 from naas_abi_apps.dependabot.workflows.utils.notes import Note
 
@@ -75,8 +76,9 @@ def _verdict(
     def said(decision: str) -> list[str]:
         return [f"{n.package}: {n.reason}" for n in known if n.decision == decision]
 
+    missing = unread_count(pull.title, bumps)
     # A note to close is about a whole pull request, not one line of a group.
-    if len(bumps) == 1 and (closing := said("close")):
+    if len(bumps) == 1 and not missing and (closing := said("close")):
         return CLOSE, closing
     if holding := said("hold") + said("close"):
         return HOLD, holding
@@ -99,6 +101,8 @@ def _verdict(
             "no note: read its breaking changes against our code"
             for b in unread
         ] or ["could not read what it bumps"]
+    if missing:
+        return REVIEW, [f"{missing} of its updates could not be read: open it"]
     if checking := said("check"):
         return REVIEW, checking
     return MERGE, ["minor and patch bumps, no conflict, every check passed"]

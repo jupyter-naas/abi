@@ -31,6 +31,21 @@ Bumps the same group in another directory:
 """
 
 
+# As #1554 of this repository: the directory with few updates has no table.
+SHORT_LIST = """Bumps the python group with 2 updates in the / directory: [coverage](https://github.com/coveragepy/coveragepy) and [naas-abi-core](https://github.com/jupyter-naas/abi).
+Bumps the python group with 1 update in the /api directory:
+
+| Package | From | To |
+| --- | --- | --- |
+| [mypy](https://github.com/python/mypy) | `2.1.0` | `2.4.1` |
+
+Updates `coverage` from 7.17.2 to 7.17.3
+Updates `naas-abi-core` from 3.6.2 to 5.0.0
+Updates `mypy` from 2.1.0 to 2.4.1
+"""
+SHORT_LIST_TITLE = "bump the python group across 2 directories with 3 updates"
+
+
 def pull(title: str = "bump turbo from 2.11.14 to 2.11.17", **changes) -> PullRequest:
     values = {
         "number": 1,
@@ -49,6 +64,22 @@ def test_a_grouped_pull_request_lists_each_bump_once() -> None:
         Bump("turbo", "2.11.14", "2.11.17"),
         Bump("naas-abi-proto", "0.14.0", "0.15.0"),
     ]
+
+
+def test_a_major_bump_listed_without_a_table_is_read() -> None:
+    done = review(pull(SHORT_LIST_TITLE, body=SHORT_LIST))
+
+    assert [b.package for b in done.bumps] == ["mypy", "coverage", "naas-abi-core"]
+    assert done.verdict == "REVIEW"
+    assert "naas-abi-core 3.6.2 -> 5.0.0" in done.reasons[0]
+
+
+def test_updates_lost_with_the_end_of_the_body_are_not_mergeable() -> None:
+    cut = SHORT_LIST[: SHORT_LIST.index("Updates `naas-abi-core`")]
+    done = review(pull(SHORT_LIST_TITLE, body=cut))
+
+    assert done.verdict == "REVIEW"
+    assert done.reasons == ("1 of its updates could not be read: open it",)
 
 
 @pytest.mark.parametrize(
