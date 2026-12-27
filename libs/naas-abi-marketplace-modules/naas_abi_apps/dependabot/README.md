@@ -8,7 +8,7 @@ merge on a green CI alone. Three parts, on one set of rules:
   `dependabot/<owner>/<repo>/`, and written on GitHub when `DEPENDABOT_ACTIONS` allows it.
 - **Regression test** (`scripts/regression.py`, on a machine with a checkout): merges the
   pull request into today's base branch in a throwaway worktree and runs the checks of
-  `knowledge/regression.yaml` on both sides.
+  `scripts/regression.yaml` on both sides.
 - **Agent** `Dependabot`: answers on both, and writes nothing.
 
 ## Verdicts
@@ -27,7 +27,7 @@ It writes once per commit and verdict, and never merges.
 
 ## What reviews learn
 
-`knowledge/packages.yaml` holds one note per package a review looked into. Add one
+`workflows/utils/packages.yaml` holds one note per package a review looked into. Add one
 when a bump needs more than its CI, or brings nothing: the next pull request on that
 package gets its verdict from it.
 

@@ -203,7 +203,7 @@ graph canvases. Each review started again from nothing.
 
 **Decision.** `applications.dependabot`, on the `github` module's client (as
 `linkedin` uses `google_search`). The verdict is a pure function of the pull
-request's facts and of the notes in `knowledge/packages.yaml`, not a model's
+request's facts and of the notes in `workflows/utils/packages.yaml`, not a model's
 opinion; the agent only explains it. A major bump without a note is never `MERGE`.
 Writing on GitHub is opt-in per action, and there is no merge action. The regression
 test is a script, not a job: it needs a checkout, Node, uv and Docker, which the

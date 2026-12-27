@@ -11,12 +11,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from naas_abi_apps.dependabot.triage.bumps import (
+from naas_abi_apps.dependabot.integrations.DependabotIntegration import PullRequest
+from naas_abi_apps.dependabot.workflows.utils.bumps import (
     Bump,
     mentions_security,
     parse_bumps,
 )
-from naas_abi_apps.dependabot.triage.notes import Note
+from naas_abi_apps.dependabot.workflows.utils.notes import Note
 
 MERGE, WAIT, REBASE, FIX, REVIEW, HOLD, CLOSE = (
     "MERGE",
@@ -28,26 +29,6 @@ MERGE, WAIT, REBASE, FIX, REVIEW, HOLD, CLOSE = (
     "CLOSE",
 )
 _PASSED = {"success", "neutral", "skipped"}
-
-
-@dataclass(frozen=True)
-class Check:
-    name: str
-    # None while it runs.
-    conclusion: str | None
-
-
-@dataclass(frozen=True)
-class PullRequest:
-    number: int
-    title: str
-    body: str
-    head_sha: str
-    url: str
-    # None while GitHub computes it.
-    mergeable: bool | None
-    files: tuple[str, ...]
-    checks: tuple[Check, ...]
 
 
 @dataclass(frozen=True)

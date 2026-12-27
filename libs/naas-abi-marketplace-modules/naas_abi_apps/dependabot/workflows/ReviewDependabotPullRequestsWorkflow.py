@@ -11,8 +11,8 @@ from naas_abi_apps.common.storage import ObjectStorage, archive_json
 from naas_abi_apps.dependabot.integrations.DependabotIntegration import (
     DependabotIntegration,
 )
-from naas_abi_apps.dependabot.triage.notes import Note, load_notes
-from naas_abi_apps.dependabot.triage.review import (
+from naas_abi_apps.dependabot.workflows.utils.notes import Note, load_notes
+from naas_abi_apps.dependabot.workflows.utils.review import (
     CLOSE,
     REBASE,
     WAIT,

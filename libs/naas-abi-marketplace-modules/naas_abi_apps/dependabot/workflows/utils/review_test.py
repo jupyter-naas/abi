@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import pytest
-from naas_abi_apps.dependabot.triage.bumps import (
+from naas_abi_apps.dependabot.integrations.DependabotIntegration import (
+    Check,
+    PullRequest,
+)
+from naas_abi_apps.dependabot.workflows.utils.bumps import (
     Bump,
     mentions_security,
     parse_bumps,
 )
-from naas_abi_apps.dependabot.triage.notes import Note, load_notes, parse_notes
-from naas_abi_apps.dependabot.triage.review import (
-    Check,
-    PullRequest,
+from naas_abi_apps.dependabot.workflows.utils.notes import Note, load_notes, parse_notes
+from naas_abi_apps.dependabot.workflows.utils.review import (
     review,
     review_all,
 )

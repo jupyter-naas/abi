@@ -3,15 +3,35 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import Any
 
-from naas_abi_apps.dependabot.triage.review import Check, PullRequest
 from naas_abi_apps.github.integrations.GitHubIntegration import GitHubIntegration
 
 AUTHOR = "dependabot[bot]"
 PAGE = 100
 # Pull requests read at once: GitHub limits concurrent requests per token.
 CONCURRENCY = 4
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    # None while it runs.
+    conclusion: str | None
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    title: str
+    body: str
+    head_sha: str
+    url: str
+    # None while GitHub computes it.
+    mergeable: bool | None
+    files: tuple[str, ...]
+    checks: tuple[Check, ...]
 
 
 class DependabotIntegration(GitHubIntegration):

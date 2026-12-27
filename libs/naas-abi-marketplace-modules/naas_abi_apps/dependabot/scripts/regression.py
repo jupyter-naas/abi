@@ -4,7 +4,7 @@
 
 The pull request's own CI ran on the ``main`` of the day it was opened. This merges
 it into today's, in a throwaway worktree, runs the checks its files call for
-(``knowledge/regression.yaml``) there and on the base, and reports what fails only
+(``scripts/regression.yaml``) there and on the base, and reports what fails only
 with the bump. Exit status: 0 no regression, 1 regression, 2 conflict.
 
 It installs and runs the bumped packages: use it on Dependabot's pull requests, not
@@ -28,7 +28,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_PLAN = Path(__file__).resolve().parents[1] / "knowledge" / "regression.yaml"
+DEFAULT_PLAN = Path(__file__).with_name("regression.yaml")
 TREES = ("base", "candidate")
 TIMEOUT_SECONDS = 1800
 

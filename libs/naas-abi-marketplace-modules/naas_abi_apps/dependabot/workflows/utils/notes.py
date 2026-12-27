@@ -1,4 +1,4 @@
-"""What earlier reviews learned about a package: ``knowledge/packages.yaml``."""
+"""What earlier reviews learned about a package: ``workflows/utils/packages.yaml``."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from naas_abi_apps.dependabot.triage.bumps import Bump
+from naas_abi_apps.dependabot.workflows.utils.bumps import Bump
 
-DEFAULT_PATH = Path(__file__).resolve().parents[1] / "knowledge" / "packages.yaml"
+DEFAULT_PATH = Path(__file__).with_name("packages.yaml")
 DECISIONS = ("close", "hold", "check")
 
 

@@ -12,12 +12,12 @@ from naas_abi_apps.common.testing import MemoryStorage
 from naas_abi_apps.dependabot.integrations.DependabotIntegration import (
     DependabotIntegration,
 )
-from naas_abi_apps.dependabot.triage.notes import Note
 from naas_abi_apps.dependabot.workflows.ReviewDependabotPullRequestsWorkflow import (
     ReviewDependabotPullRequestsWorkflow,
     ReviewDependabotPullRequestsWorkflowConfiguration,
     ReviewDependabotPullRequestsWorkflowParameters,
 )
+from naas_abi_apps.dependabot.workflows.utils.notes import Note
 from naas_abi_apps.github.integrations.GitHubIntegration import (
     GitHubIntegrationConfiguration,
 )

@@ -4,9 +4,9 @@ Runs in its own process (``python -m naas_abi_apps.dependabot``) and reaches the
 engine only through NATS; GitHub through the ``github`` module's client. Every
 working day the durable workflow
 ``workflow.review_dependabot_pull_requests_workflow`` gives each open Dependabot
-pull request of ``DEPENDABOT_REPOSITORIES`` one verdict (``triage/review.py``)
+pull request of ``DEPENDABOT_REPOSITORIES`` one verdict (``workflows/utils/review.py``)
 from its conflicts, its checks, the size of its bumps and what earlier reviews
-learned (``knowledge/packages.yaml``).
+learned (``workflows/utils/packages.yaml``).
 
 It writes on GitHub only what ``DEPENDABOT_ACTIONS`` names, nothing by default,
 and never merges. The token is the ``GITHUB_ACCESS_TOKEN`` engine secret.

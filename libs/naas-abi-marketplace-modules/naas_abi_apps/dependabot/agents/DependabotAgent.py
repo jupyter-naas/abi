@@ -6,11 +6,11 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 from naas_abi_apps.common.agents import build_agent, tools_prompt
-from naas_abi_apps.dependabot.triage.notes import load_notes
 from naas_abi_apps.dependabot.workflows.ReviewDependabotPullRequestsWorkflow import (
     ReviewDependabotPullRequestsWorkflow,
     ReviewDependabotPullRequestsWorkflowParameters,
 )
+from naas_abi_apps.dependabot.workflows.utils.notes import load_notes
 from naas_abi_sdk.agents import Agent
 from pydantic import BaseModel, Field
 
