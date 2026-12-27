@@ -24,6 +24,37 @@
 
 <!-- version list -->
 
+## v7.13.2 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: List every branch of a Forgejo repository
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`6407ac9`](https://github.com/jupyter-naas/abi/commit/6407ac94ad846d5e48d8c60cc0607d56fb74b008))
+
+- **nexus**: Refuse a stale save of a workbook or a document
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`b0f5b01`](https://github.com/jupyter-naas/abi/commit/b0f5b0162879cdc36e0ccfe80d71dc9ae32ac635))
+
+### Build System
+
+- **repo**: Lint with the ruff of uv.lock everywhere
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`da6ae32`](https://github.com/jupyter-naas/abi/commit/da6ae326f148f215726a07319fe6a41a33c0e2ca))
+
+### Documentation
+
+- **repo**: Shorter notes on the ruff that lints
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`ca2ee3d`](https://github.com/jupyter-naas/abi/commit/ca2ee3dd3ee16dfbaf4eaa6a18c7283485e8b971))
+
+### Refactoring
+
+- **nexus**: One place decides an office save conflict
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`e454b15`](https://github.com/jupyter-naas/abi/commit/e454b1579a758cef9bb6a77f8d4ad4516c527fec))
+
+
 ## v7.13.1 (2026-12-27)
 
 ### Performance Improvements
