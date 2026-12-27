@@ -583,21 +583,30 @@ def _rest_after(states: frozenset[object], rest: str, within: Universe) -> str |
     return _search(rest, (), within, "uncovered", start_at=states)
 
 
-# A whole step a pattern writes out: ``<service>:<type>/`` right after a ``/``.
-_STEP_WRITTEN = re.compile(r"(?<=/)[^/*?]*:[^/*?]*/")
+# A step a pattern writes out right after a ``/``, up to its first wildcard:
+# ``<service>:<type>/``, or ``<service>:`` of ``<service>:*``.
+_STEP_WRITTEN = re.compile(r"(?<=/)[^/*?]*:[^/*?]*/?")
+
+
+def _elsewhere(pattern: str, within: Universe) -> bool:
+    """Whether ``pattern`` writes out a step ``within`` does not have, as a Deny of
+    ``nexus:*`` on one feature does for an action on datasets. It then matches no name of
+    it, as a name has a ``:`` in its steps only. Shown without a search."""
+    if not within.final:
+        return False
+    steps = (within.final, *within.containers)
+    return any(
+        not any(step.startswith(written) for step in steps)
+        for written in _STEP_WRITTEN.findall(pattern)
+    )
 
 
 def _example(pattern: str, within: Universe) -> str | None:
     """A name of ``within`` that ``pattern`` matches, None when there is none;
     ``Unproven`` as ``_search``. The whole segments ``pattern`` opens with are read,
     not searched, and what follows is searched once for all the containers of a type:
-    an admin of many holds the same patterns in each (#2335). A name has a ``:`` in
-    its steps only, so a step ``pattern`` writes out that ``within`` has not tells
-    without a search."""
-    if within.final and any(
-        step != within.final and step not in within.containers
-        for step in _STEP_WRITTEN.findall(pattern)
-    ):
+    an admin of many holds the same patterns in each (#2335)."""
+    if _elsewhere(pattern, within):
         return None
     *opening, _last = _prefix(pattern).split("/")
     states, length = within.start(), 0
@@ -648,26 +657,21 @@ def _covered(
 def _overlaps(
     grant: str, others: tuple[str, ...], within: Universe, bounds: Bounds = ()
 ) -> bool:
+    if _elsewhere(grant, within):
+        return False
+    others = tuple(
+        o for o in others if _compatible(grant, o) and not _elsewhere(o, within)
+    )
+    if not others:
+        return False
     narrowed = _bounds_for(grant, bounds)
     if narrowed is None:
         return False
     try:
-        # A pattern of another type (a Deny of ``nexus:*`` on one feature, for an
-        # action on datasets) meets nothing of this one.
-        others = tuple(
-            o
-            for o in _compatible_in(grant, _by_prefix(others))
-            if _example(o, within) is not None
-        )
-        if not others:
-            return False
         if not narrowed:
-            example = _example(grant, within)
-            if example is None:
-                return False
-            if any(_embeds(example, o) for o in others):
-                return True
-            if example == grant:  # one name
+            if any(_embeds(grant, o) for o in others):
+                return _example(grant, within) is not None
+            if _prefix(grant) == grant:  # one name, that none of them matches
                 return False
         return _search(grant, others, within, "overlap", narrowed) is not None
     except Unproven:

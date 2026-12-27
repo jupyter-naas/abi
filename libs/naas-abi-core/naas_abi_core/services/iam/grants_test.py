@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from naas_abi_core.services.iam import grants
@@ -310,8 +312,7 @@ def test_a_grant_one_held_pattern_embeds_takes_no_search(monkeypatch):
     """An org-wide role covers a workspace's grant without a search: a ``*``
     under a ``*``, the rest character for character."""
     monkeypatch.setattr(grants, "CALL_BUDGET", 0)
-    grants._covered.cache_clear()
-    grants._rest_after.cache_clear()
+    _forget()
     try:
         with grants.budget():
             assert covered(
@@ -1273,8 +1274,6 @@ def _embeds_by_search(grant: str, held: str) -> bool:
 
 
 def _patterns(count: int, seed: int) -> list[str]:
-    import random
-
     rng = random.Random(seed)
     steps = [
         "abi:",
@@ -1309,8 +1308,6 @@ def test_embeds_shortcuts_decide_as_the_alignment_does():
 
 def _names_and_patterns(count: int, seed: int) -> list[str]:
     """Patterns written of steps of the registered types, whole or cut."""
-    import random
-
     rng = random.Random(seed)
     pieces = [
         "nexus:organization/",
@@ -1350,8 +1347,6 @@ def _names_and_patterns(count: int, seed: int) -> list[str]:
 def test_an_example_decides_as_the_full_search_does(within):
     """Issue #2335: one name of a pattern, and the steps it writes out, decide without
     searching it with the others, never otherwise than that search."""
-    import random
-
     rng = random.Random(31)
     patterns = _names_and_patterns(130, seed=31)
     outcomes = set()
