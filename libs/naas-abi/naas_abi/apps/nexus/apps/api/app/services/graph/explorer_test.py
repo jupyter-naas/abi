@@ -105,7 +105,8 @@ class ExplorerProjectionTest(unittest.TestCase):
         """Hundreds in the graph of who may do what (#2236): the people come first, and a
         page draws the permissions it lists, no other."""
         store = Dataset()
-        graph = store.graph(URIRef(G1))
+        platform = "http://ontology.naas.ai/graph/platform"
+        graph = store.graph(URIRef(platform))
         role = URIRef("urn:a-role")
         granted = [URIRef(permission_iri("cache", f"Get{i}")) for i in range(9)]
         for uri, label in ((role, "Member"), (ALICE, "Zoe"), *((p, "cache:Get") for p in granted)):
@@ -115,14 +116,38 @@ class ExplorerProjectionTest(unittest.TestCase):
             graph.add((role, URIRef("urn:grants"), permission))
         graph.add((role, URIRef("urn:inheresIn"), ALICE))
 
-        page = network(store, [G1], [], "", 0, 50, SCHEMA)
+        page = network(store, [platform], [], "", 0, 50, SCHEMA)
         assert [item["uri"] for item in page["items"]] == [str(role), str(ALICE)]
         assert [link["target"] for link in page["relations"]] == [str(ALICE)]
         assert page["neighbors"] == [] and not page["relations_truncated"]
+        # Nothing else comes after them, and the next pages say so too.
+        assert not network(store, [platform], [], "", 0, 5, SCHEMA)["has_more"]
+        assert not network(store, [platform], [], "", 5, 5, SCHEMA)["has_more"]
         # Asked for, they lead to the role.
-        listed = network(store, [G1], [], "cache", 0, 50, SCHEMA)
+        listed = network(store, [platform], [], "cache", 0, 50, SCHEMA)
         assert len(listed["relations"]) == 9
         assert [item["uri"] for item in listed["neighbors"]] == [str(role)]
+        # The role opened by itself: who bears it is drawn, whatever it has no room for.
+        alone = network(store, [platform], [], "", 0, 1, SCHEMA, 4, instance_uris=[str(role)])
+        assert str(ALICE) in [link["target"] for link in alone["relations"]]
+        assert len(alone["relations"]) == 4 and alone["relations_truncated"]
+
+    def test_a_page_with_too_many_links_stays_in_one_piece(self) -> None:
+        """Cut in the order of their names, the links of the first would leave no room for
+        the ones that join the others (#2236)."""
+        store = Dataset()
+        graph = store.graph(URIRef(G1))
+        people = [URIRef(f"urn:p{i}") for i in range(6)]
+        for person in people:
+            graph.add((person, RDF.type, PERSON))
+            graph.add((person, URIRef("urn:worksIn"), URIRef("urn:team")))
+        for i in range(30):
+            graph.add((people[0], URIRef("urn:likes"), URIRef(f"urn:thing{i}")))
+
+        page = network(store, [G1], [str(PERSON)], "", 0, 50, SCHEMA, relation_limit=10)
+        joined = {link["source"] for link in page["relations"] if link["target"] == "urn:team"}
+        assert joined == set(map(str, people))
+        assert len(page["relations"]) == 10 and page["relations_truncated"]
 
     def test_overview_lists_graph_tiles_when_no_graphs_selected(self) -> None:
         data = overview(self.store, self.packs, [], SCHEMA)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
@@ -15,10 +16,11 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
+    sparql_is_permission,
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
-from naas_abi_core.services.iam.action_types import PERMISSION_NAMESPACE
+from naas_abi_core.services.iam.action_types import is_permission
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions as TripleStoreErrors
 
@@ -947,16 +949,19 @@ def _instance_search_filter(search: str) -> str:
                 FILTER(CONTAINS(LCASE(STR(?searchLabel)), {needle})) }})"""
 
 
-# A page of individuals is A-Z, as the term index's, IAM's permissions (hundreds in a graph of
-# who may do what) after the others, then those named by a date (instants). The labels are
+# A page of individuals is A-Z, as the term index's, those named by a date (instants) after the
+# others, then IAM's permissions (hundreds in a graph of who may do what). The labels are
 # joined outside the selection: inside it, 100,000 individuals took over a minute instead of
 # half a second.
 _NAME = "(MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name)"
 _LABEL = '?s rdfs:label ?label . FILTER(STR(?label) != "")'
-_LAST = (
-    'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}") '
-    f'STRSTARTS(STR(?s), "{PERMISSION_NAMESPACE}")'
-)
+
+
+def _last(graphs: Iterable[str]) -> str:
+    """What sends individuals to the end of a page. Only the platform's graphs hold
+    permissions: a large graph is not sorted by them for nothing."""
+    dated = 'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}")'
+    return f"{sparql_is_permission('?s')} {dated}" if any(map(is_platform_graph, graphs)) else dated
 
 
 def _instance_pairs_one_graph(
@@ -991,7 +996,7 @@ def _instance_pairs_one_graph(
           }}
         }} }}
         OPTIONAL {{ GRAPH {sparql_iri(graph_uri)} {{ {_LABEL} }} }}
-      }} GROUP BY ?s ORDER BY {_LAST} ?name ?s LIMIT {limit} OFFSET {offset}
+      }} GROUP BY ?s ORDER BY {_last([graph_uri])} ?name ?s LIMIT {limit} OFFSET {offset}
     """,
     )
     return [(graph_uri, str(row["s"])) for row in batch]
@@ -1043,7 +1048,7 @@ def _instance_page_pairs(
           }}
         }} }}
         OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
-      }} GROUP BY ?g ?s ORDER BY {_LAST} ?name ?s ?g LIMIT {need} OFFSET {offset}
+      }} GROUP BY ?g ?s ORDER BY {_last(graphs)} ?name ?s ?g LIMIT {need} OFFSET {offset}
     """,
     )
     pairs = [(str(row["g"]), str(row["s"])) for row in batch]
@@ -1167,6 +1172,51 @@ def instances(
     return {"items": list(items.values()), "has_more": has_more}
 
 
+# The links a page reads of its individuals, to choose the ones it draws.
+_LINKS_READ = 2_000
+
+
+def _links_to_draw(
+    links: list[dict[str, Any]], listed: set[tuple[str, str]], limit: int
+) -> list[dict[str, Any]]:
+    """``limit`` of the links of the individuals ``listed``, when they have more: first those
+    that hold them in one piece, through what most of them share; then of each property in
+    turn, so that one with hundreds of links hides no other."""
+    if len(links) <= limit:
+        return links
+    ends = [((str(r["g"]), str(r["s"])), (str(r["g"]), str(r["o"]))) for r in links]
+    links_of = Counter(end for pair in ends for end in pair)
+
+    def shared(link: int) -> int:
+        """How many links meet at its end the page does not list; the most if it lists both."""
+        return min((links_of[end] for end in ends[link] if end not in listed), default=len(links))
+
+    joined: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def piece(end: tuple[str, str]) -> tuple[str, str]:
+        while end in joined:
+            end = joined[end]
+        return end
+
+    kept: list[int] = []
+    others: list[int] = []
+    for link in sorted(range(len(links)), key=shared, reverse=True):
+        source, target = map(piece, ends[link])
+        if source == target or shared(link) == 1:
+            others.append(link)
+        else:
+            joined[source] = target
+            kept.append(link)
+    seen: Counter[str] = Counter()
+    turns: list[tuple[int, int]] = []
+    for link in sorted(others):
+        prop = str(links[link]["p"])
+        seen[prop] += 1
+        turns.append((seen[prop], link))
+    kept += [link for _turn, link in sorted(turns)]
+    return [links[link] for link in sorted(kept[:limit])]
+
+
 def network(
     store: QueryStore,
     graphs: list[str],
@@ -1191,10 +1241,11 @@ def network(
         instance_uris=instance_uris,
     )
     if not (class_uris or search.strip() or instance_uris):
-        # Opened on the whole graph: who and where, not the first few permissions of hundreds.
-        page["items"] = [
-            item for item in page["items"] if not item["uri"].startswith(PERMISSION_NAMESPACE)
-        ]
+        # Opened on the whole graph: who and where, not the first permissions of hundreds.
+        # They come last, so nothing else is left after them.
+        others = [item for item in page["items"] if not is_permission(item["uri"])]
+        whole = len(others) == len(page["items"])
+        page = {"items": others, "has_more": page["has_more"] and whole}
     result = {**page, "neighbors": [], "relations": [], "relations_truncated": False}
     if not page["items"]:
         return result
@@ -1207,31 +1258,27 @@ def network(
     )
     # A permission the page does not list is left to whoever expands what it links to: a role
     # has hundreds, which would hide who bears it.
-    shown = ", ".join(sorted({sparql_iri(item["uri"]) for item in page["items"]}))
-    drawn = " && ".join(
-        f'(?{end} IN ({shown}) || !STRSTARTS(STR(?{end}), "{PERMISSION_NAMESPACE}"))'
-        for end in ("s", "o")
-    )
+    drawn = "" if instance_uris else f"FILTER(!{sparql_is_permission('?other')})"
     relations = rows(
         store,
         f"""
         SELECT DISTINCT ?g ?s ?p ?o WHERE {{
             {seeds}
             GRAPH ?g {{
-                {{ ?seed ?p ?o . BIND(?seed AS ?s) }}
-                UNION {{ ?s ?p ?seed . BIND(?seed AS ?o) }}
+                {{ ?seed ?p ?o . BIND(?seed AS ?s) BIND(?o AS ?other) }}
+                UNION {{ ?s ?p ?seed . BIND(?seed AS ?o) BIND(?s AS ?other) }}
                 FILTER(isIRI(?s) && isIRI(?o) && ?p != rdf:type)
-                FILTER({drawn})
+                {drawn}
                 # Between instances: a graph may define the classes its instances name.
                 FILTER NOT EXISTS {{ ?s a owl:Class }}
                 FILTER NOT EXISTS {{ ?o a owl:Class }}
             }}
-        }} ORDER BY ?g ?s ?p ?o LIMIT {relation_limit + 1}
+        }} ORDER BY ?g ?s ?p ?o LIMIT {max(relation_limit, _LINKS_READ) + 1}
     """,
     )
-    result["relations_truncated"] = len(relations) > relation_limit
-    relations = relations[:relation_limit]
     seed_keys = {(item["graph_uri"], item["uri"]) for item in page["items"]}
+    result["relations_truncated"] = len(relations) > relation_limit
+    relations = _links_to_draw(relations, seed_keys, relation_limit)
     neighbors = {
         (str(row["g"]), str(row[side])) for row in relations for side in ("s", "o")
     } - seed_keys

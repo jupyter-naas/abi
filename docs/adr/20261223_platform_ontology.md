@@ -22,7 +22,7 @@ ontology only when its offer named it.
    and Nexus `*EventOntology` and both action-type files, and holds the schema the generated part
    needs (`abi:Service`, `abi:BuiltInRole`, `abi:hasAction`, `nexus:gatesAction`,
    `abi:allowsActionLevel`) and the 7 buckets of `abi:LogProcess`. It also holds the terms the
-   platform's graphs say access with, between individuals (#2236): `abi:Permission`,
+   platform's graphs say access with, as individuals (#2236): `abi:Permission`,
    `abi:IAMPolicy`, `abi:grantsPermission`, `abi:isGrantedBy`, `abi:opensService`,
    `abi:permitsAction`, `nexus:gatesPermission`. `PlatformOntology_test.py`
    fails when an event ontology or an action-type file is not imported.

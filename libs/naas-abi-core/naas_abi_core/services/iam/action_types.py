@@ -78,6 +78,10 @@ def permission_iri(service: str, action: str) -> str:
     return f"{PERMISSION_NAMESPACE}{service}/{action}"
 
 
+def is_permission(iri: str) -> bool:
+    return iri.startswith(PERMISSION_NAMESPACE)
+
+
 def engine_catalogs() -> tuple[ActionCatalog, ...]:
     """The catalogs the engine registers: IAM's own and the kernel services',
     by service."""

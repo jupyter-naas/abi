@@ -415,8 +415,8 @@ class SqlGraphTermIndex(IGraphTermIndex):
         statement = (
             statement.order_by(
                 case((_T.c.kind == literal(CLASS), 0), else_=1),
-                # IAM's permissions after the others, then the names that are dates (instants).
-                case((_DATED, 2), (_PERMISSION, 1), else_=0),
+                # The names that are dates (instants) after the others, then IAM's permissions.
+                case((_PERMISSION, 2), (_DATED, 1), else_=0),
                 func.lower(_T.c.label),
                 _T.c.iri,
                 _T.c.graph,

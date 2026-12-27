@@ -27,7 +27,7 @@ showed what one node per agent and per workspace costs.
    says the same of it alone: it names its organization, not the people or roles there.
    A workspace's members and viewers do not read its graph: it says what others may use and they
    may not. What one person may use is that person's own graph (#2236).
-2. **Types only, never an event.** A graph holds the action types and the event types that record
+2. **Types of events, never an event.** A graph holds the action types and the event types that record
    them; the events stay in the event log. A person is not an account: the `abi:Person` takes
    part, the `nexus:User` is what the process is known by.
 3. **What a role allows is what its built-in policy holds** (`platform_vocabulary.py`): the role a
@@ -76,7 +76,8 @@ showed what one node per agent and per workspace costs.
 10. **Explore draws instances.** The Explorer's network leaves out the classes an instance names:
     a role linked to 200 action types hid the people behind them. An instance's own page still
     lists them. For the same reason it opens without the permissions, which expanding a policy, a
-    service or a feature loads. No individual of a graph stands alone (#2236).
+    service or a feature loads, and no individual stands alone
+    ([20261227_user_graphs.md](20261227_user_graphs.md), points 8 and 9).
 
 ## Consequences
 

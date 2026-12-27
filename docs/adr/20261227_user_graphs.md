@@ -59,13 +59,20 @@ on one resource, `grantable` for what one may give to others.
    role, a policy, a service and a feature have in common is now an individual, the
    `abi:Permission` (`abi:permitsAction` leads to the action's type), and a built-in policy is one
    too (`abi:IAMPolicy`). A feature that nobody offers and that gates nothing is not said.
-   `test_every_individual_is_linked_to_the_others` fails when a graph is in more than one piece.
+   Two tests fail when an individual is apart: one on each graph, one on the page Explore opens
+   with. Left out: an organization or a workspace where nobody bears a role, which Nexus does not
+   let exist (the last owner cannot leave); what roles allow would stand beside it.
+   Explore draws 200 links at most. Cut in the order of their IRIs, they left people and services
+   in pieces from 6 people in a workspace: the page now keeps first the links that hold it in one
+   piece, then some of each property (`explorer._links_to_draw`), in every graph.
    *Not chosen:* drawing classes in the pages (the class behind every individual of every graph
    would come too), or an action both class and individual (OWL 2 punning, which the ontologies
    avoid).
 9. **Permissions are drawn when asked for.** A member has 216 of them, which hid the person. They
-   come after the other names in every list; Explore opens without them, on the services each role
-   opens, and expanding a role, a service or a feature loads them.
+   come last in the lists of individuals and in the searches; Explore opens without them, on the
+   services each role opens, and expanding a role, a service or a feature loads them.
+   *Not chosen:* a general limit on links per individual. Most services hold few permissions, so
+   half of a member's would still be drawn, and every other graph would open differently.
 10. **Access, activity and contents are separate graphs; "My graph" will be the view over them.**
    This graph is dropped and written whole when a right changes, sealed against every write, left
    out of the snapshots, and bounded by what the platform has, not by what the person does. What a

@@ -226,7 +226,7 @@ async def test_the_names_that_are_dates_come_after_the_others(stores) -> None:
     ]
 
 
-async def test_iams_permissions_come_after_the_names_and_before_the_dates(stores) -> None:
+async def test_iams_permissions_come_last(stores) -> None:
     """Hundreds of them in the graph of who may do what: the people come first (#2236)."""
     _, _, terms = stores
     graph, permission = G + "a", permission_iri("cache", "Get")
@@ -239,7 +239,7 @@ async def test_iams_permissions_come_after_the_names_and_before_the_dates(stores
         ],
     )
     found = await terms.search(TermQuery("", frozenset({graph})))
-    assert [t.label for t in found] == ["Zoe", "cache:Get", "2026-12-23T21:21:29"]
+    assert [t.label for t in found] == ["Zoe", "2026-12-23T21:21:29", "cache:Get"]
 
 
 async def test_a_term_too_long_for_its_columns_is_cut_or_left_out(stores) -> None:
