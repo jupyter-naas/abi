@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     MAX_IN_VALUES,
     CollectionSpec,
     FieldSpec,
@@ -106,3 +107,12 @@ def test_query_rejects_oversized_in_lists(operator):
 @pytest.mark.parametrize("operator", ["in", "nin"])
 def test_query_accepts_in_list_at_the_size_limit(operator):
     validate_query([("x", operator, list(range(MAX_IN_VALUES)))])
+
+
+def test_an_aggregate_names_more_values_than_a_page():
+    named = [("x", "in", list(range(MAX_AGGREGATE_IN_VALUES)))]
+    validate_query(named, max_in_values=MAX_AGGREGATE_IN_VALUES)
+    with pytest.raises(ValueError, match=str(MAX_AGGREGATE_IN_VALUES)):
+        validate_query(
+            [("x", "in", [*named[0][2], -1])], max_in_values=MAX_AGGREGATE_IN_VALUES
+        )

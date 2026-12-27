@@ -172,8 +172,11 @@ documents.ensure_collection(
   path inside objects, or a date's step), with the newest date and the
   nearest-rank quantile of a field when asked. A list, an object, bytes and an
   absent field group as None; booleans are not numbers. With `limit`, the first
-  documents in `order_by` are summed and `truncated` says there were more. Both
-  SQL backends read only those fields and share one fold, so their figures agree.
+  documents in `order_by` are summed and `truncated` says there were more. An `in`
+  or `nin` names up to 10,000 values here (`MAX_AGGREGATE_IN_VALUES`), 500 elsewhere; SQLite
+  binds 32,766 values in one query, all its filters together.
+  Both SQL backends group the rows in one statement (`DocumentSQL.aggregate`); the
+  contract tests hold their figures to those of the Python `fold`.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
   an already committed prefix (`put_batch` is the atomic one). `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
@@ -229,7 +232,9 @@ prefix is monotonic), a sort orders by the prefix then the full text (the same
 order, read from the index), and a page's cursor bounds the index columns, so
 each page starts its index scan where the last one stopped. Equality candidates, including `in`,
 continue to use the GIN index; `ne`/`nin` cannot, since containment only
-narrows a positive match.
+narrows a positive match. An `in` is one array, which PostgreSQL hashes. `aggregate`
+leaves the GIN candidates out of an `in` of more than 500 values, or 100 next to an
+indexed range (`HINTED_VALUES`): they would test each row against each value (#2326).
 Collection locks coordinate writes with declaration changes and teardown; CAS
 updates/deletes check the version in the modifying statement. Boot DDL is
 serialized across processes and runs on every adapter initialization.
