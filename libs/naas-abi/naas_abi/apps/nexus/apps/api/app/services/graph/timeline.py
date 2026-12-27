@@ -21,11 +21,16 @@ import calendar
 import logging
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
+    _DATED,
+    _DEFINITION_PREDICATES,
+    _EXAMPLE_PREDICATES,
+    _LABEL,
+    _NAME,
     _NOT_THERE,
     _SCHEMA_TYPE_URIS,
     NAMED,
@@ -33,7 +38,6 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     QueryStore,
     _defining_graphs,
     _instance_class_filter,
-    _instance_search_filter,
     instances,
     local_name,
     rows,
@@ -124,11 +128,10 @@ _LABEL_PROPERTY = "http://www.w3.org/2000/01/rdf-schema#label"
 # Text that may look like a date and dates nothing.
 _TEXT_PROPERTIES = (
     _LABEL_PROPERTY,
-    "http://www.w3.org/2000/01/rdf-schema#comment",
+    *_DEFINITION_PREDICATES,
+    *_EXAMPLE_PREDICATES,
     "http://www.w3.org/2004/02/skos/core#prefLabel",
     "http://www.w3.org/2004/02/skos/core#altLabel",
-    "http://www.w3.org/2004/02/skos/core#definition",
-    "http://www.w3.org/2004/02/skos/core#example",
     f"{_DC}title",
     f"{_DCT}title",
     f"{_DC}identifier",
@@ -140,8 +143,8 @@ _DAY = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
 _IS_DATE = f"""(isLiteral(?raw) && (REGEX(STR(?raw), "^{_DAY}([T ][0-9:.]+)?(Z|[+-][0-9:]+)?$")
       || (DATATYPE(?raw) IN (xsd:gYear, xsd:gYearMonth) && REGEX(STR(?raw), "^[0-9]{{4}}"))))"""
 _PARTS = re.compile(
-    r"^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?)?)?"
-    r"(?:Z|([+-])(\d{2}):?(\d{2}))?$"
+    r"^(\d{4})(?:-(\d{2})(?:-(\d{2})([T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?)?)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?$"
 )
 _XSD = "PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n"
 
@@ -171,16 +174,11 @@ def date_span(value: str) -> Span | None:
     found = _PARTS.match(value.strip())
     if not found:
         return None
-    year, month, day, hour, minute, second, fraction, sign, off_h, off_m = found.groups()
+    year, month, day, clock = found.groups()
     try:
-        if hour:
-            micro = int(((fraction or "") + "000000")[:6])
-            moment = datetime(
-                *map(int, (year, month, day, hour, minute, second or 0)), micro, tzinfo=UTC
-            )
-            if sign:
-                offset = timedelta(hours=int(off_h), minutes=int(off_m))
-                moment += offset if sign == "-" else -offset
+        if clock:
+            moment = datetime.fromisoformat(value.strip())
+            moment = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
             return Span(moment, moment)
         first = date(int(year), int(month or 1), int(day or 1))
         last_month = int(month or 12)
@@ -203,7 +201,7 @@ class PlacedDate(NamedTuple):
     value: str
     kind: str
     property: str
-    graph: str
+    graph_uri: str
 
 
 class Way(NamedTuple):
@@ -330,9 +328,13 @@ def _any(uris: Iterable[str]) -> str:
     return "|".join(sparql_iri(uri) for uri in uris)
 
 
+def _among(variable: str, uris: Iterable[str]) -> str:
+    return f"FILTER({variable} IN ({', '.join(map(sparql_iri, sorted({*uris})))}))"
+
+
 def _apart(links: Iterable[str]) -> str:
     """A region or an instant dates the individual that occupies it, and is not one."""
-    path = _any(sorted({*links} - {""}))
+    path = _any(sorted({*links}))
     return f"FILTER NOT EXISTS {{ ?whole ({path}) ?s }}" if path else ""
 
 
@@ -365,16 +367,10 @@ def _branch(dates: GraphDates, way: Way, kind: str, inside: str) -> str:
         BIND({sparql_iri(dates.graph)} AS ?g) BIND("{kind}" AS ?kind) }}"""
 
 
-def _every_date(
-    dated: Iterable[GraphDates], inside: str = "", only: tuple[Way, str] | None = None
-) -> str:
-    """Every dated ``?s`` of the graphs, once per date, or nothing. ``inside`` joins ``?s``
-    in its graph; ``only`` keeps one way."""
-    branches = [
-        _branch(dates, way, kind, inside)
-        for dates in dated
-        for way, kind in ([only] if only else dates.ways)
-    ]
+def _every_date(dated: Iterable[GraphDates], inside: str = "") -> str:
+    """Every dated ``?s`` of the graphs, once per date, or nothing. ``inside`` narrows or
+    joins ``?s`` in its graph."""
+    branches = [_branch(dates, way, kind, inside) for dates in dated for way, kind in dates.ways]
     if len(branches) > MAX_WAYS:
         raise GraphQuerySpecError("Too many graphs or date properties at once: select fewer graphs")
     return f"{{ {' UNION '.join(branches)} }} {_KEPT}" if branches else ""
@@ -388,23 +384,19 @@ def _lookups(dates: GraphDates) -> list[str]:
         shapes.setdefault((bool(way.occupies), bool(way.bound), way.of_instant), []).append(way)
     found = []
     for (occupies, bound, of_instant), ways in shapes.items():
-
-        def among(variable: str, uris: Iterable[str]) -> str:
-            return f"FILTER({variable} IN ({', '.join(map(sparql_iri, sorted({*uris})))}))"
-
         if not occupies:
-            chain = f"?s ?p ?raw . {among('?p', (way.date for way in ways))} {_apart(dates.links)}"
+            chain = f"?s ?p ?raw . {_among('?p', (way.date for way in ways))} {_apart(dates.links)}"
         elif not of_instant:
-            chain = f"""?s ?o ?r . {among("?o", (way.occupies for way in ways))}
-                ?r ?p ?raw . {among("?p", (way.date for way in ways))}"""
+            chain = f"""?s ?o ?r . {_among("?o", (way.occupies for way in ways))}
+                ?r ?p ?raw . {_among("?p", (way.date for way in ways))}"""
         else:
             chain = (
-                f"""?s ?o ?r . {among("?o", (way.occupies for way in ways))}
-                ?r ?p ?i . {among("?p", (way.bound for way in ways))}"""
+                f"""?s ?o ?r . {_among("?o", (way.occupies for way in ways))}
+                ?r ?p ?i . {_among("?p", (way.bound for way in ways))}"""
                 if bound
-                else f"?s ?p ?i . {among('?p', (way.occupies for way in ways))}"
+                else f"?s ?p ?i . {_among('?p', (way.occupies for way in ways))}"
             )
-            chain += f""" ?i ?d ?raw . {among("?d", (way.date for way in ways))}
+            chain += f""" ?i ?d ?raw . {_among("?d", (way.date for way in ways))}
                 FILTER(?d != rdfs:label || {_UNDATED_INSTANT})"""
         found.append(f"{chain} FILTER({_IS_DATE})")
     return found
@@ -442,10 +434,10 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
         return some
 
     ways = []
-    possible = [GraphDates(graph_uri, tuple(candidates[graph_uri]))]
+    possible = GraphDates(graph_uri, tuple(candidates[graph_uri]))
     for way, kind in candidates[graph_uri]:
-        dated_so = _every_date(possible, "?s a ?cls .", (way, kind))
-        query = f"{_XSD}SELECT ?cls {aggregate} WHERE {{ {dated_so} }} GROUP BY ?cls"
+        branch = _branch(possible, way, kind, "?s a ?cls .")
+        query = f"{_XSD}SELECT ?cls {aggregate} WHERE {{ {branch} {_KEPT} }} GROUP BY ?cls"
         if add(way.property, kind, query):
             ways.append((way, kind))
     for prop in sorted(literals[graph_uri]):
@@ -498,8 +490,7 @@ def _ranked(found: Mapping[Any, dict[str, Any]]) -> list[dict[str, Any]]:
 
 def merge_inventories(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The selection's inventory from its graphs' snapshots, ``None`` when none has one (each
-    was computed before it existed). ``missing`` names the graphs without one, so the page
-    never takes an unknown date for no date."""
+    was computed before it existed)."""
     known = [snap for snap in snapshots if snap.get("temporal") is not None]
     if not known:
         return None
@@ -513,7 +504,6 @@ def merge_inventories(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {
         "properties": _ranked(merged),
         "dated": dated,
-        "missing": [snap["graph_uri"] for snap in snapshots if snap.get("temporal") is None],
     }
 
 
@@ -540,13 +530,14 @@ def place(
     start = min(starts, key=lambda pair: pair[1]) if starts else None
     end = max(ends, key=lambda pair: (pair[1].high, pair[1].low)) if ends else None
     contradictory = bool(start and end and start[1].low > end[1].high)
-    written = {
-        "start": start[0].value if start else None,
-        "end": end[0].value if end else None,
-        "contradictory": contradictory,
-    }
+
+    def placed(status: str | None) -> Placement:
+        return Placement(
+            status, start[0].value if start else None, end[0].value if end else None, contradictory
+        )
+
     if not spans or (since is None and until is None):
-        return Placement(status=None, **written)
+        return placed(None)
     low, high = day_bounds(since or date.min, until or date.max)
     found = {
         IN if span.low >= low and span.high <= high else MAYBE
@@ -563,7 +554,7 @@ def place(
             found.add(IN)
         elif (not start or start[1].low <= high) and (not end or end[1].high >= low):
             found.add(MAYBE)
-    return Placement(status=IN if IN in found else MAYBE if found else OUT, **written)
+    return placed(IN if IN in found else MAYBE if found else OUT)
 
 
 # ── One page of the timeline ─────────────────────────────────────────────────
@@ -572,7 +563,6 @@ def place(
 @dataclass(frozen=True)
 class TimelineSearch:
     class_uris: tuple[str, ...] = ()
-    search: str = ""
     since: date | None = None
     until: date | None = None
     # The individuals without a date instead of those with one.
@@ -617,10 +607,8 @@ def _dated_page(
 ) -> dict[str, list[str]]:
     """The IRIs of a page of dated individuals, the latest first, and one more if any, with
     the graphs that date each. An individual dated in two graphs is one."""
-    narrow = _instance_search_filter(search.search)
-    if search.class_uris:
-        classes = ", ".join(map(sparql_iri, search.class_uris))
-        narrow += f" FILTER EXISTS {{ ?s a ?instanceType . FILTER(?instanceType IN ({classes})) }}"
+    classes = _among("?instanceType", search.class_uris)
+    narrow = f"FILTER EXISTS {{ ?s a ?instanceType . {classes} }}" if search.class_uris else ""
     placed = _every_date(dated, narrow)
     if not placed:
         return {}
@@ -650,17 +638,17 @@ def _undated_page(
     classes = _instance_class_filter([*search.class_uris])
     found = rows(
         store,
-        f"""{_XSD}SELECT ?s (MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name) WHERE {{
+        f"""{_XSD}SELECT ?s {_NAME} WHERE {{
           {{ SELECT DISTINCT ?g ?s WHERE {{
             {values(graphs)} GRAPH ?g {{
               {classes} ?s a ?instanceType . FILTER(isIRI(?s))
-              FILTER NOT EXISTS {{ {SCHEMA_TYPES} ?s a ?schemaType }}
-              {_instance_search_filter(search.search)} {apart}
+              FILTER NOT EXISTS {{ {SCHEMA_TYPES} ?s a ?schemaType }} {apart}
             }}
             {placed}
           }} }}
-          OPTIONAL {{ GRAPH ?g {{ ?s rdfs:label ?label }} }}
-        }} GROUP BY ?s ORDER BY ?name ?s LIMIT {search.limit + 1} OFFSET {search.offset}""",
+          OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
+        }} GROUP BY ?s ORDER BY {_DATED} ?name ?s
+        LIMIT {search.limit + 1} OFFSET {search.offset}""",
     )
     return [str(row["s"]) for row in found]
 
@@ -751,8 +739,11 @@ def timeline(
             uris = uris[: search.limit]
             wanted = {uri: wanted[uri] for uri in uris if uri in wanted}
     dates = _dates_of(store, dated, wanted)
-    graph_of = {uri: found[0].graph for uri, found in dates.items()}
-    graph_of |= _graph_of(store, graphs, uris)
+    if len(graphs) == 1 and not search.instance_uris:
+        graph_of = dict.fromkeys(uris, graphs[0])
+    else:
+        graph_of = {uri: found[0].graph_uri for uri, found in dates.items()}
+        graph_of |= _graph_of(store, graphs, uris)
     described = instances(
         store,
         graphs,
@@ -779,19 +770,8 @@ def timeline(
         result["items"].append(
             {
                 **entry,
-                "status": placement.status,
-                "start": placement.start,
-                "end": placement.end,
-                "contradictory": placement.contradictory,
-                "dates": [
-                    {
-                        "value": one.value,
-                        "kind": one.kind,
-                        "property": one.property,
-                        "graph_uri": one.graph,
-                    }
-                    for one in shown
-                ],
+                **asdict(placement),
+                "dates": [one._asdict() for one in shown],
                 "date_count": len(found),
             }
         )

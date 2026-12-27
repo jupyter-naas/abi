@@ -60,11 +60,11 @@ describe('dates', () => {
 });
 
 describe('rows', () => {
-  const axis = timelineAxis([], '2020-01-01', '2020-12-31');
+  const axis = timelineAxis([item('a', { start: '2020-05-01' })], '2020-01-01', '2020-12-31');
   if (!axis) throw new Error('an axis for a period');
 
   it('spans the dates, or the period asked for', () => {
-    expect(timelineAxis([], '', '')).toBeNull();
+    expect(timelineAxis([], '2020-01-01', '2020-12-31')).toBeNull();
     const found = timelineAxis([item('a', { start: '2010-01-01', end: '2020-01-01' })], '', '');
     expect(found?.low).toBeLessThan(at('2010-01-01T00:00:00Z'));
     expect(found?.high).toBeGreaterThan(at('2020-01-01T23:59:59Z'));
@@ -105,7 +105,6 @@ describe('what a graph carries', () => {
   const entry = (property: string, kind: TemporalInventory['properties'][number]['kind'], cls: string, first = '2020-01-01', last = '2021-01-01') => ({ property, label: property, kind, class: cls, count: 2, first, last });
   const inventory: TemporalInventory = {
     dated: { 'urn:Work': 2, 'urn:Record': 1 },
-    missing: [],
     properties: [
       entry('began', 'start', 'urn:Work'),
       entry('began', 'start', 'urn:Record', '2010-01-01'),
@@ -148,7 +147,7 @@ describe('the network at a date', () => {
     };
     const kept = [item('job', {}, { status: 'in' })];
     const neighbours = [item('old', {}, { status: 'out' }), item('doubt', {}, { status: 'maybe' }), item('alice', {}, { status: null })];
-    const found = temporalNetwork(kept, answer, neighbours, ['urn:Hidden'], bucketOf);
+    const found = temporalNetwork(new Map([...neighbours, ...kept].map((row) => [row.uri, row])), answer, ['urn:Hidden'], bucketOf);
     expect(found.nodes.map((node) => [node.uri, node.standing])).toEqual([
       ['job', 'in'],
       ['alice', 'undated'],

@@ -84,6 +84,11 @@ class OntologyRecord:
     updated_at: datetime | None = None
 
 
+# Raised when a graph's snapshot gains a part (2: ``temporal``, #2028): the start counts again,
+# once, the graphs whose stats were written before.
+GRAPH_STATS_VERSION = 2
+
+
 @dataclass(frozen=True)
 class GraphStats:
     """What a graph's or an ontology's page counts, with when it was computed.

@@ -12,7 +12,7 @@ import { Loading } from '@/components/ui/spinner';
 import { failureText, msg, useText, type Text } from '@/i18n/message';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { CARD_BOX, forceLayout, separateBoxes } from '@/lib/graph-exploration';
-import { temporalNetwork, type NetworkAnswer, type Standing, type TimelineAnswer, type TimelineItem } from '@/lib/graph-timeline';
+import { isShown, temporalNetwork, type NetworkAnswer, type Standing, type TimelineAnswer, type TimelineItem } from '@/lib/graph-timeline';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
 import type { TimelinePages } from './use-timeline-pages';
 import type { ReadExplorer } from './use-explorer-read';
@@ -52,7 +52,7 @@ export function GraphTimelineNetwork({
     const load = async () => {
       const uris = seeds.map((item) => item.uri);
       const answer = await read<NetworkAnswer>('network', { instance_uris: uris, limit: uris.length }, controller.signal);
-      const others = [...new Set(answer.neighbors.map((item) => item.uri))].filter((uri) => !uris.includes(uri));
+      const others = [...new Set(answer.neighbors.filter((item) => isShown(item, hidden, bucketOf)).map((item) => item.uri))].filter((uri) => !uris.includes(uri));
       const dated = others.length ? await read<TimelineAnswer>('timeline', { ...period, instance_uris: others }, controller.signal) : null;
       if (!controller.signal.aborted) setFound({ answer, neighbours: dated?.items ?? [] });
     };
@@ -60,10 +60,11 @@ export function GraphTimelineNetwork({
       if (!controller.signal.aborted) setError(failureText(reason, msg('graph.timelineMode.failed')));
     });
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `seeds` is new with each period
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `seeds` is new with each period and with each class hidden
   }, [read, seeds]);
 
-  const network = useMemo(() => found && temporalNetwork(seeds, found.answer, found.neighbours, hidden, bucketOf), [found, seeds, hidden, bucketOf]);
+  const items = useMemo(() => new Map([...(found?.neighbours ?? []), ...seeds].map((item) => [item.uri, item])), [found, seeds]);
+  const network = useMemo(() => found && temporalNetwork(items, found.answer, hidden, bucketOf), [found, items, hidden, bucketOf]);
   const edges = useMemo<CanvasEdge[]>(
     () => (network?.relations ?? []).map((item) => ({ id: `${item.source}|${item.predicate}|${item.target}`, source: item.source, target: item.target, label: item.label })),
     [network],
@@ -81,7 +82,6 @@ export function GraphTimelineNetwork({
       }),
     [network, bucketOf, labels, t],
   );
-  const items = useMemo(() => new Map([...(found?.neighbours ?? []), ...seeds].map((item) => [item.uri, item])), [found, seeds]);
 
   const failed = kept.error ?? error;
   if (failed) return <Notice tone="error">{text(failed)}</Notice>;
@@ -93,7 +93,7 @@ export function GraphTimelineNetwork({
     network.out ? t('leftOut', { count: network.out }) : '',
   ].filter(Boolean);
   return (
-    <div className="graph-timeline-network">
+    <>
       {notices.length ? (
         <p className="graph-workspace-notice" role="status">
           {notices.join(' ')}
@@ -119,6 +119,6 @@ export function GraphTimelineNetwork({
           </li>
         ))}
       </ul>
-    </div>
+    </>
   );
 }

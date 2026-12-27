@@ -4527,8 +4527,6 @@
       "noClassPicked": "Select a class to place its instances in time.",
       "none": "No instance of this graph carries a date that places it in time.",
       "noneInPeriod": "No instance has dates in this period.",
-      "noClass": "No class",
-      "more": "Load more",
       "now": "Now",
       "uncertain": "Not certain in this period",
       "uncertainHint": "Their dates leave it open: an end or a start that is not stated, a date given by its year, or an end before the start.",
@@ -4552,13 +4550,13 @@
       },
       "recordedHint": "When the data was written, not when things happened: never placed on the timeline.",
       "standing": {
-        "in": "In the period",
+        "in": "Certain",
         "maybe": "Not certain",
         "undated": "No known date"
       },
       "networkCut": "The network of the {count, plural, =1 {latest instance} other {# latest instances}} only: narrow the classes or the period to see the others.",
       "relationsCut": "The first {count, plural, =1 {relation} other {# relations}} only.",
-      "leftOut": "{count, plural, =1 {# linked instance is left out: its dates are outside the period.} other {# linked instances are left out: their dates are outside the period.}}"
+      "leftOut": "{count, plural, =1 {# linked instance is left out: its dates rule it out.} other {# linked instances are left out: their dates rule them out.}}"
     }
   },
   "ontology": {

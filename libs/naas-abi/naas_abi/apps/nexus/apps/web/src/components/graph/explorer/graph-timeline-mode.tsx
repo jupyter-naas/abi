@@ -6,10 +6,11 @@
  * over a period. The panel says which properties date the graph, each family apart; what was only
  * recorded or imported then is listed there and never placed in time.
  */
-import { useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useCallback, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { SlidersHorizontal } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
+import { Input } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs } from '@/components/ui/tabs';
@@ -30,14 +31,15 @@ import {
   type TimelineItem,
   type TimelineState,
 } from '@/lib/graph-timeline';
-import { InstanceInspector } from '../instance-inspector';
 import { FacetHead } from './graph-facet-head';
 import type { NetworkBarSlots } from './graph-network-bar';
 import { GraphTimelineNetwork } from './graph-timeline-network';
 import { GraphTimelineRows } from './graph-timeline-rows';
-import { SelectedInstanceHead } from './selected-instance-head';
+import { SelectedInstancePanel } from './selected-instance-head';
 import { useExplorerRead } from './use-explorer-read';
 import { useTimelinePages } from './use-timeline-pages';
+
+const EMPTY = emptyTimeline();
 
 /** A counted date is one the server read: its first moment. */
 const dayOf = (value: string) => new Date(dateSpan(value)?.low ?? 0);
@@ -67,17 +69,17 @@ export function GraphTimelineMode({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.timelineMode');
-  const te = useTranslations('graph.exploreMode');
   const text = useText();
   const format = useFormatter();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
-  const asked = state.timeline ?? emptyTimeline();
+  const asked = state.timeline ?? EMPTY;
   const set = (change: Partial<TimelineState>) => {
     setSelected(null);
-    setState((current) => ({ ...current, timeline: { ...(current.timeline ?? emptyTimeline()), ...change } }));
+    setState((current) => ({ ...current, timeline: { ...(current.timeline ?? EMPTY), ...change } }));
   };
   const [options, setOptions] = useState(true);
   const [selected, setSelected] = useState<TimelineItem | null>(null);
+  const toggle = useCallback((item: TimelineItem) => setSelected((current) => (current?.uri === item.uri ? null : item)), []);
   const read = useExplorerRead(target, graphUri);
 
   const inventory = overview?.temporal ?? null;
@@ -97,7 +99,7 @@ export function GraphTimelineMode({
   const dateField = (label: string, value: string, onChange: (value: string) => void) => (
     <label className="graph-timeline-field">
       {label}
-      <input type="date" value={value} max="9999-12-31" onChange={(event) => onChange(event.target.value)} />
+      <Input type="date" className="h-7 w-auto px-1.5 text-xs" value={value} max="9999-12-31" onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 
@@ -114,7 +116,7 @@ export function GraphTimelineMode({
       <>
         {dated.items.length ? null : <p className="ontology-dashboard-state graph-paths-empty">{asked.from || asked.to ? t('noneInPeriod') : t('none')}</p>}
         {undated.error ? <Notice tone="error">{text(undated.error)}</Notice> : null}
-        <GraphTimelineRows dated={dated} undated={undated} axis={dated.items.length ? axis : null} bucketOf={bucketOf} labels={labels} selected={selected?.uri ?? null} onSelect={(item) => setSelected((current) => (current?.uri === item.uri ? null : item))} />
+        <GraphTimelineRows dated={dated} undated={undated} axis={axis} bucketOf={bucketOf} labels={labels} selected={selected?.uri ?? null} onSelect={toggle} />
       </>
     );
 
@@ -193,7 +195,7 @@ export function GraphTimelineMode({
             {isNetwork && asked.span === 'date' ? (
               dateField(t('date'), asked.at || today(), (at) => set({ at }))
             ) : (
-              <>
+              <span className="graph-timeline-period">
                 {dateField(t('from'), asked.from, (from) => set({ from }))}
                 {dateField(t('to'), asked.to, (to) => set({ to }))}
                 {asked.from || asked.to ? (
@@ -201,50 +203,37 @@ export function GraphTimelineMode({
                     {t('clear')}
                   </button>
                 ) : null}
-              </>
+              </span>
             )}
           </div>
           <div className="graph-timeline-content">{content}</div>
         </section>
 
         {selected ? (
-          <aside className="graph-workspace-panel graph-workspace-right" aria-label={te('selectedInstance')}>
-            <SelectedInstanceHead
-              label={selected.label || selected.uri}
-              onOpen={onOpenIndividual ? () => onOpenIndividual(selected.uri) : undefined}
-              closeLabel={t('close')}
-              onClose={() => setSelected(null)}
-            />
-            <p className="graph-workspace-meta">
-              <span className="graph-check-swatch" style={{ background: bucketOf(selected.class_uri ?? '').color }} />
-              {[labels.get(selected.class_uri ?? '') || selected.class_label || te('noClass'), bfoBucketName(bucketOf(selected.class_uri ?? ''), text)].join(' · ')}
-            </p>
+          <SelectedInstancePanel
+            instance={selected}
+            classLabel={labels.get(selected.class_uri ?? '') || selected.class_label}
+            bucket={bucketOf(selected.class_uri ?? '')}
+            graphUri={graphUri}
+            graphLabel={graphLabel}
+            workspaceId={workspaceId}
+            closeLabel={t('close')}
+            onClose={() => setSelected(null)}
+            onOpenIndividual={onOpenIndividual}
+          >
             <section className="graph-workspace-section">
               <h4>{t('dates')}</h4>
               {selected.dates.length ? null : <p className="graph-browser-muted">{t('noDate')}</p>}
               {selected.contradictory ? <p className="graph-browser-muted">{t('contradictory')}</p> : null}
               {selected.dates.map((date) => (
                 <div key={`${date.property}|${date.kind}|${date.value}|${date.graph_uri}`} className="graph-timeline-property" title={date.property}>
-                  <span className="graph-check-label">{dated.properties[date.property] ?? undated.properties[date.property] ?? inventory?.properties.find((item) => item.property === date.property)?.label ?? date.property}</span>
+                  <span className="graph-check-label">{dated.properties[date.property] ?? inventory?.properties.find((item) => item.property === date.property)?.label ?? date.property}</span>
                   <span className="graph-check-count">{writtenDate(format, date.value)}</span>
                 </div>
               ))}
               {selected.date_count > selected.dates.length ? <p className="graph-browser-muted">{t('moreDates', { count: selected.date_count - selected.dates.length })}</p> : null}
             </section>
-            {workspaceId ? (
-              <div className="graph-workspace-inspector">
-                <InstanceInspector
-                  key={selected.uri}
-                  headless
-                  instance={{ uri: selected.uri, label: selected.label ?? '', class_uri: selected.class_uri ?? '', class_label: selected.class_label ?? '' }}
-                  graphUri={selected.graph_uri || graphUri}
-                  graphLabel={graphLabel}
-                  workspaceId={workspaceId}
-                  onClose={() => setSelected(null)}
-                />
-              </div>
-            ) : null}
-          </aside>
+          </SelectedInstancePanel>
         ) : null}
       </div>
     </>

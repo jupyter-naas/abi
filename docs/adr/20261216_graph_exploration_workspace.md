@@ -62,6 +62,7 @@ loading the whole graph, and with nothing simulated when the data is not there.
 - Class links and relation types appear for a graph at its next count refresh; until then the
   Overview and Clusters say so.
 - The aggregates cost one extra grouped query per graph refresh; the class pairs are capped.
-- The temporal inventory appears at the next count refresh too; until then Timeline still places the
+- The graphs counted before the temporal inventory are counted again once, at the next start
+  (`GRAPH_STATS_VERSION`); until then Timeline reads their dates from the graph, still places the
   individuals and says that the dates were not counted.
 - Other scopes (connected knowledge, workspace) need server work before they can open.

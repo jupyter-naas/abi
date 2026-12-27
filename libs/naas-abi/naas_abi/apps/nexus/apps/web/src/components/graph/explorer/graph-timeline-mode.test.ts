@@ -53,7 +53,6 @@ const OVERVIEW = {
   ],
   temporal: {
     dated: { 'urn:Work': 1 },
-    missing: [],
     properties: [
       { property: 'urn:began', label: 'began', kind: 'start', class: 'urn:Work', count: 1, first: '2019-10-01', last: '2019-10-01' },
       { property: 'urn:created', label: 'created', kind: 'recorded', class: 'urn:Person', count: 2, first: '2026-01-01', last: '2026-01-01' },

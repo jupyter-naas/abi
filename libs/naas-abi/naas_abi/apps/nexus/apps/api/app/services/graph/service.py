@@ -2685,13 +2685,17 @@ class GraphService:
 
         packs = await self._explorer_packs(workspace_id)
         selected = resolve_graphs(packs, graph_uris) if graph_uris else []
-        reads = asyncio.to_thread(
-            lambda: find_paths(self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI))
+        # The search stops itself between two reads; this answers for a store that hangs.
+        return await self._bounded(
+            search.timeout_seconds + PATHS_GRACE_SECONDS,
+            lambda: find_paths(self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI)),
         )
+
+    async def _bounded(self, seconds: float, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """``read`` off the event loop, given up after ``seconds``: the store has no limit
+        per query, and the thread ends with the read that hangs."""
         try:
-            # The search stops itself between two reads; the store has no limit per query,
-            # so one that hangs is answered here (its thread ends with that read).
-            return await asyncio.wait_for(reads, search.timeout_seconds + PATHS_GRACE_SECONDS)
+            return await asyncio.wait_for(asyncio.to_thread(read), seconds)
         except TimeoutError as exc:
             raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
 
@@ -2711,15 +2715,12 @@ class GraphService:
             for uri, snap in (await self._graph_snapshots(selected)).items()
             if snap and snap.get("temporal")
         ]
-        reads = asyncio.to_thread(
+        return await self._bounded(
+            TIMELINE_SECONDS,
             lambda: timeline(
                 self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI), known
-            )
+            ),
         )
-        try:
-            return await asyncio.wait_for(reads, TIMELINE_SECONDS)
-        except TimeoutError as exc:
-            raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
 
     @workspace_graph_operation()
     async def clear_cache(self, workspace_id: str) -> None:

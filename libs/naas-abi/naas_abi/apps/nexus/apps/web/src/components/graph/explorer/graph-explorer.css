@@ -481,7 +481,7 @@
 
 /* Timeline (#2028): the period, the rows on their axis, the network at a date. */
 .graph-timeline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground-hex); white-space: nowrap; }
-.graph-timeline-field input { height: 28px; padding: 0 6px; border: 1px solid var(--border-hex); background: var(--background-hex); color: var(--foreground-hex); font-size: 12px; }
+.graph-timeline-period { display: inline-flex; align-items: center; gap: 8px; }
 .graph-timeline-property { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .graph-timeline-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .graph-timeline { flex: 1; min-height: 0; overflow-y: auto; font-size: 12px; }
@@ -499,6 +499,8 @@
 .graph-timeline-group > h4 small { font-weight: 400; color: var(--muted-foreground-hex); font-variant-numeric: tabular-nums; }
 .graph-timeline-hint { padding: 0 12px 4px; font-size: var(--font-size-caption); color: var(--muted-foreground-hex); }
 .graph-timeline-row { height: 24px; text-align: start; }
+/* Inside: the list would cut it. */
+.ontology-page .graph-timeline-row:focus-visible { outline-offset: -2px; }
 .graph-timeline-row:hover { background: color-mix(in srgb, var(--muted-bg-hex) 70%, transparent); }
 .graph-timeline-row[aria-pressed='true'] { background: color-mix(in srgb, var(--workspace-accent, var(--color-primary)) 10%, transparent); }
 .graph-timeline-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -509,12 +511,9 @@
 .graph-timeline-point { position: absolute; top: 8px; height: 8px; min-width: 8px; margin-inline-start: -4px; background: currentColor; }
 .graph-timeline-nodate { position: absolute; top: 4px; font-size: var(--font-size-caption); color: var(--muted-foreground-hex); }
 .graph-timeline-more { position: relative; padding: 6px 12px; }
-.graph-timeline-network { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.graph-canvas-card[data-outline='maybe'] { border-style: dashed; }
-.graph-canvas-card[data-outline='undated'] { border-style: dotted; background: var(--muted-bg-hex); }
 .graph-timeline-legend li > span { width: 16px; height: 10px; border: 1.5px solid var(--muted-foreground-hex); border-radius: 0; }
-.graph-timeline-legend li > span[data-outline='maybe'] { border-style: dashed; }
-.graph-timeline-legend li > span[data-outline='undated'] { border-style: dotted; background: var(--muted-bg-hex); }
+:is(.graph-canvas-card, .graph-timeline-legend li > span)[data-outline='maybe'] { border-style: dashed; }
+:is(.graph-canvas-card, .graph-timeline-legend li > span)[data-outline='undated'] { border-style: dotted; background: var(--muted-bg-hex); }
 
 .graph-workspace-hint { margin:0 0 8px; color:var(--muted-foreground-hex); font-size:var(--font-size-caption); line-height:1.45; }
 .graph-facet-head h4 { margin-bottom:2px; }

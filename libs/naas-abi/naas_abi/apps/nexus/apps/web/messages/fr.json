@@ -4527,8 +4527,6 @@
       "noClassPicked": "Sélectionnez une classe pour situer ses instances dans le temps.",
       "none": "Aucune instance de ce graphe ne porte de date qui la situe dans le temps.",
       "noneInPeriod": "Aucune instance n’a de date dans cette période.",
-      "noClass": "Sans classe",
-      "more": "Afficher plus",
       "now": "Maintenant",
       "uncertain": "Incertaines sur cette période",
       "uncertainHint": "Leurs dates laissent un doute : une fin ou un début non précisé, une date réduite à son année, ou une fin avant le début.",
@@ -4552,13 +4550,13 @@
       },
       "recordedHint": "Quand la donnée a été écrite, pas quand les choses ont eu lieu : jamais placé sur la chronologie.",
       "standing": {
-        "in": "Dans la période",
+        "in": "Certaine",
         "maybe": "Incertaine",
         "undated": "Sans date connue"
       },
       "networkCut": "Réseau {count, plural, =1 {de la dernière instance} other {des # dernières instances}} seulement : réduisez les classes ou la période pour voir les autres.",
       "relationsCut": "{count, plural, =1 {La première relation} other {Les # premières relations}} seulement.",
-      "leftOut": "{count, plural, =1 {# instance liée est écartée : ses dates sont hors de la période.} other {# instances liées sont écartées : leurs dates sont hors de la période.}}"
+      "leftOut": "{count, plural, =1 {# instance liée est écartée d’après ses dates.} other {# instances liées sont écartées d’après leurs dates.}}"
     }
   },
   "ontology": {

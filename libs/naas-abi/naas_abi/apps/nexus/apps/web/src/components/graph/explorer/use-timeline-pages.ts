@@ -13,12 +13,19 @@ export interface TimelinePages {
   more: () => void;
 }
 
+interface Pages {
+  /** The read they answer: another one's are never shown. */
+  key: string;
+  answer: TimelineAnswer | null;
+  loading: boolean;
+  error: Text | null;
+}
+const NONE: TimelineAnswer = { items: [], next_offset: null, properties: {} };
+
 /** The pages of one Timeline read, from the first again when it changes; `null` reads nothing. */
 export function useTimelinePages(read: ReadExplorer, body: Record<string, unknown> | null): TimelinePages {
   const key = body && JSON.stringify(body);
-  const [answer, setAnswer] = useState<TimelineAnswer | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Text | null>(null);
+  const [pages, setPages] = useState<Pages | null>(null);
   const running = useRef<AbortController | null>(null);
   const load = useCallback(
     async (offset: number) => {
@@ -26,46 +33,49 @@ export function useTimelinePages(read: ReadExplorer, body: Record<string, unknow
       if (!key) return;
       const controller = new AbortController();
       running.current = controller;
-      setLoading(true);
-      setError(null);
+      const update = (change: (answer: TimelineAnswer | null) => Partial<Pages>) => {
+        if (controller.signal.aborted) return;
+        setPages((current) => {
+          const answer = offset && current?.key === key ? current.answer : null;
+          return { key, answer, loading: false, error: null, ...change(answer) };
+        });
+      };
+      update(() => ({ loading: true }));
       try {
         const page = await read<TimelineAnswer>('timeline', { limit: TIMELINE_PAGE, ...JSON.parse(key), offset }, controller.signal);
-        if (controller.signal.aborted) return;
-        setAnswer((current) => {
-          if (!offset || !current) return page;
-          const known = new Set(current.items.map((item) => item.uri));
+        update((answer) => {
+          if (!answer) return { answer: page };
+          const known = new Set(answer.items.map((item) => item.uri));
           return {
-            items: [...current.items, ...page.items.filter((item) => !known.has(item.uri))],
-            next_offset: page.next_offset,
-            properties: { ...current.properties, ...page.properties },
+            answer: {
+              items: [...answer.items, ...page.items.filter((item) => !known.has(item.uri))],
+              next_offset: page.next_offset,
+              properties: { ...answer.properties, ...page.properties },
+            },
           };
         });
       } catch (reason) {
-        if (!controller.signal.aborted) setError(failureText(reason, msg('graph.timelineMode.failed')));
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        update(() => ({ error: failureText(reason, msg('graph.timelineMode.failed')) }));
       }
     },
     [read, key],
   );
   useEffect(() => {
-    setAnswer(null);
-    setError(null);
-    setLoading(!!key);
     // A date typed digit by digit asks once.
     const wait = window.setTimeout(() => void load(0), 200);
     return () => {
       window.clearTimeout(wait);
       running.current?.abort();
     };
-  }, [load, key]);
-  const next = answer?.next_offset ?? null;
+  }, [load]);
+  const current = pages?.key === key ? pages : null;
+  const { items, next_offset: next, properties } = current?.answer ?? NONE;
   return {
-    items: answer?.items ?? [],
-    properties: answer?.properties ?? {},
+    items,
+    properties,
     hasMore: next !== null,
-    loading,
-    error,
+    loading: !!key && (current?.loading ?? true),
+    error: current?.error ?? null,
     more: () => {
       if (next !== null) void load(next);
     },

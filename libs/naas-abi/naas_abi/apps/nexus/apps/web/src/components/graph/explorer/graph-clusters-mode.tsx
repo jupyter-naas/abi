@@ -11,7 +11,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, SlidersHorizontal, X } from 'lucide-react';
 import { ToolbarButton } from '@/components/database-view/primitives';
-import { Notice } from '@/components/ui/notice';
 import { useFormatter, useTranslations } from 'next-intl';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';

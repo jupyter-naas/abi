@@ -35,6 +35,8 @@ loop and reconciles once at startup.
 - Counting reads whole graphs: only in the background (debounced writes, the store's
   write events, missing stats, the reconciliation) or when someone asks (a graph's
   Recount), as Nexus's `api` service account. Pages read rows. Never by age.
+- A snapshot that gains a part raises `GRAPH_STATS_VERSION` (`port.py`): the next start counts
+  again, once, the graphs whose stats were written before (#2028).
 - Search reads only the graphs given in `TermQuery.graphs`: the caller's readable ones.
 - An empty catalog is "not built yet": callers read the triple store instead.
 - The job runs on its host's loop: it builds its own engine (`NullPool`), never the

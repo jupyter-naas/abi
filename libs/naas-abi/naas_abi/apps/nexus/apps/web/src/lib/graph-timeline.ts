@@ -40,8 +40,6 @@ export interface TemporalInventory {
   properties: Array<{ property: string; label: string; kind: DateKind; class: string; count: number; first: string; last: string }>;
   /** Class IRI -> its individuals placed in time. */
   dated: Record<string, number>;
-  /** The graphs whose dates were not counted yet. */
-  missing: string[];
 }
 
 export type TimelineView = 'process' | 'network';
@@ -63,8 +61,8 @@ export const TIMELINE_PAGE = 100;
 
 // ── Dates ────────────────────────────────────────────────────────────────────
 
-export type Precision = 'year' | 'month' | 'day' | 'time';
-export interface Span {
+type Precision = 'year' | 'month' | 'day' | 'time';
+interface Span {
   low: number;
   high: number;
   precision: Precision;
@@ -104,7 +102,7 @@ export function writtenDate(format: Pick<Formatter, 'dateTime'>, value: string):
 }
 
 /** A whole day from a date field: not one whose year is still being typed. */
-export const isDay = (value: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value);
+const isDay = (value: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value);
 export const today = (now: number = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
 /** The period a view reads: `null` while its fields hold none that can be read. */
@@ -164,12 +162,12 @@ function marksOf(low: number, high: number, { unit, by }: Step): number[] {
   return found;
 }
 
-/** From the first to the last date of the rows, or as far as the period says; `null` without one. */
+/** From the first to the last date of the rows, or as far as the period says; `null` without a row. */
 export function timelineAxis(items: TimelineItem[], from: string, to: string): TimelineAxis | null {
   const spans = items.flatMap((item) => item.dates.map((date) => dateSpan(date.value))).filter((span): span is Span => span !== null);
   const since = isDay(from) ? dateSpan(from) : null;
   const until = isDay(to) ? dateSpan(to) : null;
-  if (!spans.length && !(since && until)) return null;
+  if (!spans.length) return null;
   const first = since?.low ?? spans.reduce((least, span) => Math.min(least, span.low), until?.low ?? Infinity);
   const last = until?.high ?? spans.reduce((most, span) => Math.max(most, span.high), since?.high ?? -Infinity);
   const room = Math.max((last - first) * 0.03, HOUR);
@@ -179,15 +177,16 @@ export function timelineAxis(items: TimelineItem[], from: string, to: string): T
   return {
     low,
     high,
-    marks: marksOf(low, high, step).map((at) => ({ at, x: position(at, { low, high }) })),
+    marks: marksOf(low, high, step).map((at) => ({ at, x: axisPosition(at, { low, high }) })),
     format: { ...MARK_FORMAT[step.unit], timeZone: 'UTC' },
   };
 }
 
-const position = (at: number, { low, high }: Pick<TimelineAxis, 'low' | 'high'>) => ((at - low) / (high - low)) * 100;
+/** Where a moment stands on the axis, in %. */
+export const axisPosition = (at: number, { low, high }: Pick<TimelineAxis, 'low' | 'high'>) => ((at - low) / (high - low)) * 100;
 const within = (value: number) => Math.min(100, Math.max(0, value));
 
-export interface RowShape {
+interface RowShape {
   /** Its interval, in % of the axis; an open side is not stated, and drawn to the axis's end. */
   bar: { x: number; width: number; openStart: boolean; openEnd: boolean } | null;
   /** Its events, and the two dates of an interval that ends before it starts. */
@@ -199,8 +198,8 @@ export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
   const end = dateSpan(item.end);
   let bar: RowShape['bar'] = null;
   if ((start || end) && !item.contradictory) {
-    const x = start ? within(position(start.low, axis)) : 0;
-    const until = end ? within(position(end.high, axis)) : 100;
+    const x = start ? within(axisPosition(start.low, axis)) : 0;
+    const until = end ? within(axisPosition(end.high, axis)) : 100;
     if (until > x) bar = { x, width: until - x, openStart: !start, openEnd: !end };
   }
   const points = item.dates
@@ -208,8 +207,8 @@ export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
     .flatMap(({ value }) => {
       const span = dateSpan(value);
       if (!span || span.high < axis.low || span.low > axis.high) return [];
-      const x = within(position(span.low, axis));
-      return [{ x, width: within(position(span.high, axis)) - x, value }];
+      const x = within(axisPosition(span.low, axis));
+      return [{ x, width: within(axisPosition(span.high, axis)) - x, value }];
     });
   return { bar, points };
 }
@@ -228,11 +227,11 @@ export function timelineGroups(items: TimelineItem[], bucketOf: (classUri: strin
 
 // ── What the graph carries ───────────────────────────────────────────────────
 
-export const isProcess = (bucket: BfoBucketDef) => bucket.type === 'Process';
+const isProcess = (bucket: BfoBucketDef) => bucket.type === 'Process';
 /** Regions and instants say when: they are not what happens. */
-export const isTime = (bucket: BfoBucketDef) => bucket.type === 'Temporal Region';
+const isTime = (bucket: BfoBucketDef) => bucket.type === 'Temporal Region';
 
-export interface TimelineClass {
+interface TimelineClass {
   uri: string;
   label: string;
   dated: number;
@@ -251,9 +250,9 @@ export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInv
  * The families of dates, never mixed: how long a process ran is not how long a role was valid.
  * `interval`: a class no ontology describes here, so neither can be said.
  */
-export type DateFamily = 'process' | 'validity' | 'interval' | 'event' | 'recorded';
+type DateFamily = 'process' | 'validity' | 'interval' | 'event' | 'recorded';
 export const DATE_FAMILIES: DateFamily[] = ['process', 'validity', 'interval', 'event', 'recorded'];
-export interface InventoryEntry {
+interface InventoryEntry {
   property: string;
   label: string;
   first: string;
@@ -290,32 +289,29 @@ export interface NetworkAnswer {
 }
 /** How an individual drawn stands to the period: `undated` says nothing of it, either way. */
 export type Standing = 'in' | 'maybe' | 'undated';
-export interface TemporalNetwork {
+interface TemporalNetwork {
   nodes: Array<ReadIndividual & { standing: Standing }>;
   relations: ReadRelation[];
   /** Neighbours left out: their dates rule them out. */
   out: number;
 }
 
+/** Whether an individual is drawn: a region says when and is not one of them, nor is a hidden class's. */
+export const isShown = (item: ReadIndividual, hidden: string[], bucketOf: (classUri: string) => BfoBucketDef) =>
+  !isTime(bucketOf(item.class_uri ?? '')) && !hidden.includes(item.class_uri ?? '');
+
 /**
  * The individuals the period keeps and what they are linked to. A neighbour its own dates rule
  * out is left out; one without a date is kept and said undated.
  */
-export function temporalNetwork(
-  kept: TimelineItem[],
-  answer: NetworkAnswer,
-  neighbours: TimelineItem[],
-  hidden: string[],
-  bucketOf: (classUri: string) => BfoBucketDef,
-): TemporalNetwork {
-  const status = new Map([...neighbours, ...kept].map((item) => [item.uri, item.status]));
+export function temporalNetwork(items: Map<string, TimelineItem>, answer: NetworkAnswer, hidden: string[], bucketOf: (classUri: string) => BfoBucketDef): TemporalNetwork {
   const nodes = new Map<string, ReadIndividual & { standing: Standing }>();
   let out = 0;
   for (const item of [...answer.items, ...answer.neighbors]) {
-    if (nodes.has(item.uri) || isTime(bucketOf(item.class_uri ?? '')) || hidden.includes(item.class_uri ?? '')) continue;
-    const found = status.get(item.uri);
-    if (found === 'out') out += 1;
-    else nodes.set(item.uri, { ...item, standing: found ?? 'undated' });
+    if (nodes.has(item.uri) || !isShown(item, hidden, bucketOf)) continue;
+    const status = items.get(item.uri)?.status;
+    if (status === 'out') out += 1;
+    else nodes.set(item.uri, { ...item, standing: status ?? 'undated' });
   }
   return { nodes: [...nodes.values()], relations: answer.relations.filter((item) => nodes.has(item.source) && nodes.has(item.target)), out };
 }

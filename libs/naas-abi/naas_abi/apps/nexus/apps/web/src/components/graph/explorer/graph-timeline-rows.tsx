@@ -5,11 +5,11 @@
  * its events as points. A side its dates do not state fades out to the edge. The individuals the
  * period cannot decide on, then those without a date, come after, each in a group of its own.
  */
-import type { ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Loading } from '@/components/ui/spinner';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
-import { rowShape, timelineGroups, writtenDate, type TimelineAxis, type TimelineItem } from '@/lib/graph-timeline';
+import { axisPosition, rowShape, timelineGroups, writtenDate, type TimelineAxis, type TimelineItem } from '@/lib/graph-timeline';
 import type { TimelinePages } from './use-timeline-pages';
 
 export function GraphTimelineRows({
@@ -31,14 +31,14 @@ export function GraphTimelineRows({
   onSelect: (item: TimelineItem) => void;
 }) {
   const t = useTranslations('graph.timelineMode');
+  const te = useTranslations('graph.exploreMode');
   const format = useFormatter();
-  const now = Date.now();
-  const nowAt = axis && now > axis.low && now < axis.high ? ((now - axis.low) / (axis.high - axis.low)) * 100 : null;
+  const nowAt = axis ? axisPosition(Date.now(), axis) : 0;
   const row = (item: TimelineItem) => (
-    <TimelineRow key={item.uri} item={item} axis={axis} color={bucketOf(item.class_uri ?? '').color} selected={item.uri === selected} onSelect={() => onSelect(item)} />
+    <TimelineRow key={item.uri} item={item} axis={axis} color={bucketOf(item.class_uri ?? '').color} selected={item.uri === selected} onSelect={onSelect} />
   );
-  const certain = dated.items.filter((item) => item.status !== 'maybe');
-  const uncertain = dated.items.filter((item) => item.status === 'maybe');
+  const groups = useMemo(() => timelineGroups(dated.items.filter((item) => item.status !== 'maybe'), bucketOf, labels), [dated.items, bucketOf, labels]);
+  const uncertain = useMemo(() => dated.items.filter((item) => item.status === 'maybe'), [dated.items]);
   return (
     <div className="graph-timeline" role="group" aria-label={t('views.process')}>
       {axis ? (
@@ -62,12 +62,12 @@ export function GraphTimelineRows({
               {axis.marks.map((mark) => (
                 <span key={mark.at} className="graph-timeline-rule" style={{ insetInlineStart: `${mark.x}%` }} />
               ))}
-              {nowAt !== null ? <span className="graph-timeline-rule is-now" title={t('now')} style={{ insetInlineStart: `${nowAt}%` }} /> : null}
+              {nowAt > 0 && nowAt < 100 ? <span className="graph-timeline-rule is-now" title={t('now')} style={{ insetInlineStart: `${nowAt}%` }} /> : null}
             </span>
           </div>
         ) : null}
-        {timelineGroups(certain, bucketOf, labels).map((group) => (
-          <TimelineGroup key={group.classUri} title={group.label || t('noClass')} color={group.bucket.color} count={group.items.length}>
+        {groups.map((group) => (
+          <TimelineGroup key={group.classUri} title={group.label || te('noClass')} color={group.bucket.color} count={group.items.length}>
             {group.items.map(row)}
           </TimelineGroup>
         ))}
@@ -90,11 +90,12 @@ export function GraphTimelineRows({
 
 function More({ pages }: { pages: TimelinePages }) {
   const t = useTranslations('graph.timelineMode');
+  const tc = useTranslations('common');
   if (pages.loading) return <Loading label={t('loading')} />;
   if (!pages.hasMore) return null;
   return (
     <button type="button" className="graph-link-row graph-timeline-more" onClick={pages.more}>
-      {t('more')}
+      {tc('loadMore')}
     </button>
   );
 }
@@ -114,27 +115,22 @@ function TimelineGroup({ title, hint, color, count, more = false, children }: { 
   );
 }
 
-/** "Oct 1, 2019 – Mar 15, 2021", an unknown side said; its events, when it has no interval. */
-export function useWhen(): (item: TimelineItem) => string {
+const TimelineRow = memo(function TimelineRow({ item, axis, color, selected, onSelect }: { item: TimelineItem; axis: TimelineAxis | null; color: string; selected: boolean; onSelect: (item: TimelineItem) => void }) {
   const t = useTranslations('graph.timelineMode');
   const format = useFormatter();
-  return (item) => {
+  // "Oct 1, 2019 – Mar 15, 2021", an unknown side said; its events, when it has no interval.
+  const when = () => {
     const events = item.dates.filter((date) => date.kind === 'event').map((date) => writtenDate(format, date.value));
     if (!item.start && !item.end) return events.length ? format.list(events, { type: 'unit' }) : t('noDate');
     const start = item.start ? writtenDate(format, item.start) : t('startUnknown');
     const end = item.end ? writtenDate(format, item.end) : t('endUnknown');
     return t('interval', { start, end });
   };
-}
-
-function TimelineRow({ item, axis, color, selected, onSelect }: { item: TimelineItem; axis: TimelineAxis | null; color: string; selected: boolean; onSelect: () => void }) {
-  const t = useTranslations('graph.timelineMode');
-  const when = useWhen()(item);
   const shape = axis ? rowShape(item, axis) : null;
   const name = item.label || item.uri;
-  const said = item.contradictory ? `${when} · ${t('contradictory')}` : when;
+  const said = item.contradictory ? `${when()} · ${t('contradictory')}` : when();
   return (
-    <button type="button" className="graph-timeline-row" aria-pressed={selected} title={`${name}\n${said}`} onClick={onSelect}>
+    <button type="button" className="graph-timeline-row" aria-pressed={selected} title={`${name}\n${said}`} onClick={() => onSelect(item)}>
       <span dir="auto" className="graph-timeline-name own-direction">{name}</span>
       <span className="sr-only">{said}</span>
       <span className="graph-timeline-track" dir="ltr" aria-hidden="true">
@@ -151,4 +147,4 @@ function TimelineRow({ item, axis, color, selected, onSelect }: { item: Timeline
       </span>
     </button>
   );
-}
+});

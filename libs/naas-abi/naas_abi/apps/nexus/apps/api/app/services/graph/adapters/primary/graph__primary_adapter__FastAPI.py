@@ -239,7 +239,6 @@ class TimelineOptions(BaseModel):
     """What one page of the timeline asks for (#2028)."""
 
     class_uris: list[str] = Field(default_factory=list, max_length=500)
-    search: str = Field(default="", max_length=500)
     # The period, both days included; an absent one leaves its side open.
     from_date: datetime.date | None = None
     to_date: datetime.date | None = None
@@ -253,7 +252,6 @@ class TimelineOptions(BaseModel):
     def timeline(self) -> TimelineSearch:
         return TimelineSearch(
             class_uris=tuple(self.class_uris),
-            search=self.search,
             since=self.from_date,
             until=self.to_date,
             undated=self.undated,

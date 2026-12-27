@@ -298,7 +298,7 @@ def test_picked_individuals_all_answer(store: Store) -> None:
     assert statuses(result) == {"job": "out", "alice": None}
 
 
-def test_pages_search_and_classes(store: Store) -> None:
+def test_pages_and_classes(store: Store) -> None:
     for year in range(2010, 2015):
         store.process(f"job-{year}", f"{year}-01-01")
     store.individual("letter", "Letter", recommendation_date="2020-07-14")
@@ -307,8 +307,6 @@ def test_pages_search_and_classes(store: Store) -> None:
     assert first["next_offset"] == 2
     last = read(store, class_uris=["Working"], limit=2, offset=4)
     assert (names(last), last["next_offset"]) == (["job-2010"], None)
-    assert names(read(store, search="LETT")) == ["letter"]
-    assert names(read(store, undated=True, search="job")) == []
 
 
 def test_an_individual_of_two_graphs_is_one_and_dated_by_either(store: Store) -> None:
@@ -444,7 +442,6 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
         )
     ]
     found = overview(store, packs, [G1, G2], SCHEMA)["temporal"]
-    assert found["missing"] == []
     assert found["dated"] == {"urn:Working": 2}
     assert found["properties"] == [
         {
@@ -464,7 +461,7 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
         return snap if uri == G2 else {k: v for k, v in snap.items() if k != "temporal"}
 
     partly = overview(store, packs, [G1, G2], SCHEMA, snapshot=older)["temporal"]
-    assert (partly["missing"], partly["dated"]) == ([G1], {"urn:Working": 1})
+    assert partly["dated"] == {"urn:Working": 1}
     assert overview(store, packs, [G1], SCHEMA, snapshot=older)["temporal"] is None
     assert merge_inventories([]) is None
 

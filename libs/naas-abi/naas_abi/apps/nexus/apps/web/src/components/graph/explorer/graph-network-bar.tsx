@@ -44,8 +44,9 @@ export function NetworkBar({
   const t = useTranslations('graph.networkBar');
   const text = useText();
   return (
-    <div className="graph-network-bar flex flex-nowrap items-center gap-2 border-b border-border/50 px-0">
-      <div className="flex min-w-0 flex-1 items-center">
+    <div className="graph-network-bar flex flex-nowrap items-center gap-x-2 max-[1400px]:flex-wrap border-b border-border/50 px-0">
+      {/* On a narrow page the tools go under the tabs, which stay whole. */}
+      <div className="flex min-w-0 max-w-full flex-auto items-center">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label={t('modes')}>
           {(modes ? EXPLORATION_MODES : []).map((item, index) => {
             const Icon = MODE_ICONS[item.id];
