@@ -95,4 +95,34 @@ describe('model registry view', () => {
     expect(host.textContent).toContain('text, image');
     expect(host.textContent).toContain('temperature');
   });
+
+  it('lists who answers, in order, when there are backups', async () => {
+    const model = { model_id: 'gpt-6.2-sol', kind: 'chat' };
+    const detail: ResourceDetail = {
+      entry: { ...entry, attributes: { ...entry.attributes, default: '', backup: 'chat' } },
+      content: null,
+      view: {
+        type: 'json',
+        value: {
+          canonical_id: 'gpt-6.2-sol',
+          default_for: [],
+          models: [
+            { ...model, provider: 'openrouter' },
+            { ...model, provider: 'openai' },
+          ],
+          answers: [
+            { model: 'gpt-6.2-sol', provider: 'openrouter' },
+            { model: 'gpt-6.2-sol', provider: 'openai' },
+            { model: 'claude-sonnet-5', provider: 'anthropic' },
+          ],
+        },
+      },
+    };
+    const host = await render(modelRegistryView.preview!(detail, {}));
+
+    const order = [...host.querySelectorAll('.data-models-answers li')].map((li) => li.textContent);
+    expect(order).toEqual(['gpt-6.2-sol openrouter', 'gpt-6.2-sol openai', 'claude-sonnet-5 anthropic']);
+    expect(host.textContent).toContain('backup chat');
+    expect(host.textContent?.match(/asked first/g)).toHaveLength(1);
+  });
 });

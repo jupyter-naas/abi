@@ -77,12 +77,12 @@ def broker(tmp_path_factory):
         yield url
 
 
-def _with_client(broker, use):
+def _with_client(broker, use, registry=None):
     """Run ``use(client)`` in a plain thread, as Nexus does, beside a serving host."""
 
     async def scenario():
         nc = await nats.connect(broker)
-        primary = ModelRegistryNATS(_registry(), SECRET)
+        primary = ModelRegistryNATS(registry or _registry(), SECRET)
         client = ModelRegistryNATSClient(
             ModelRegistryService(), broker, TEST_TOKENS.source("api"), identity="api"
         )
@@ -217,3 +217,43 @@ def test_an_audio_model_is_never_substituted():
     primary = ModelRegistryNATS(registry, SECRET)
     ref = pb.ModelRef(canonical_id="mouth", kind="speech")
     assert asyncio.run(primary._substituted(ref)).canonical_id == "mouth"
+
+
+def test_the_order_of_the_providers_and_who_answered_cross_the_broker(broker):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from naas_abi_core.models.Model import ChatModel, ModelType
+    from naas_abi_core.services.model_registry.fallback import ANSWERED_BY
+    from naas_abi_core.services.model_registry.routing import ModelChoice
+
+    class Down(FakeListChatModel):
+        def _call(self, *args, **kwargs):
+            raise ConnectionError("down")
+
+        def _stream(self, *args, **kwargs):
+            raise ConnectionError("down")
+
+    chain = [ModelChoice("a", "openrouter"), ModelChoice("b")]
+    registry = ModelRegistryService(
+        default_chat_model=chain, provider_order=["openrouter"]
+    )
+    registry.register("a", ChatModel("a", "openrouter", Down(responses=["a"])))
+    registry.register(
+        "b", ChatModel("b", "openai", FakeListChatModel(responses=["hello"]))
+    )
+
+    def use(client):
+        assert client.routing().choices(ModelType.CHAT) == tuple(chain)
+        assert client.routing().provider_order == ("openrouter",)
+        model = client.get_default_chat_model().model
+        expected = {"asked": "a", "model": "b", "provider": "openai"}
+        answer = model.invoke("hi")
+        assert (answer.content, answer.response_metadata[ANSWERED_BY]) == (
+            "hello",
+            expected,
+        )
+        chunks = list(model.stream("hi"))
+        whole = sum(chunks[1:], chunks[0])
+        assert whole.content == "hello"
+        assert whole.response_metadata[ANSWERED_BY] == expected
+
+    _with_client(broker, use, registry)

@@ -153,7 +153,8 @@ leaves the agents silently answering without ever calling a tool.
 
 Two more defaults in `services.model_registry` choose the models of Nexus's
 voice: `default_transcription_model` writes what you dictate,
-`default_speech_model` reads answers aloud. With `ai.openrouter`, French, Spanish,
+`default_speech_model` reads answers aloud. Any default may be a list of
+`{model, provider}`: the next one answers when a provider does not. With `ai.openrouter`, French, Spanish,
 German and long texts are read by a narration model of the same provider; with
 `ai.chatgpt` (`tts-1`, `gpt-4o-mini-tts`) the configured model reads everything.
 

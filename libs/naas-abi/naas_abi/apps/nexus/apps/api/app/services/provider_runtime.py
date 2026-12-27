@@ -1625,6 +1625,16 @@ def agent_event_chunk(
         return None
     if event_name == "ai_message":
         return text
+    if event_name == "model_fallback":
+        # Another model answered than the one asked: the message's footer names both.
+        import json
+
+        answered = json.loads(text)
+        return {
+            "event": event_name,
+            "llm_model": answered["model"],
+            "fallback_from": answered["asked"],
+        }
     key = _AGENT_STEP_EVENTS.get(event_name)
     if not key:
         return None

@@ -2466,6 +2466,7 @@ export function ChatInterface({
                       conversationId,
                       assistantMessageIdRef,
                       effectiveModelId,
+                      typeof parsed.fallback_from === 'string' ? parsed.fallback_from : undefined,
                     );
                   }
                 }
@@ -4163,8 +4164,12 @@ const MessageBubble = React.memo(function MessageBubble({
               agent?.modelId ||
               null;
             const modelLabel = modelDisplayName(catalogModels, modelRaw) ?? modelRaw;
+            const asked = message.fallbackFrom;
+            const instead = asked
+              ? t('insteadOf', { model: modelDisplayName(catalogModels, asked) ?? asked })
+              : null;
             // Each part reads in its own direction: a name, a model and a date mix scripts.
-            return [senderName, modelLabel ? `model: ${modelLabel}` : null, when]
+            return [senderName, modelLabel ? `model: ${modelLabel}` : null, instead, when]
               .filter(Boolean)
               .map((part, index) => (
                 <React.Fragment key={index}>

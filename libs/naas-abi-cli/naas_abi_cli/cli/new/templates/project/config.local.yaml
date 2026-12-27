@@ -221,6 +221,13 @@ services:
   #   default_chat_model: "qwen-2.5-3b"      # ai.ollama, local
   #   default_embedding_model: "nomic-embed-text"  # ai.ollama, local
   #   default_speech_model: "tts-1"          # ai.chatgpt, OpenAI
+  # Backups, tried in order when a provider does not answer (no credits, key refused,
+  # down): a list of {model, provider} instead of one id. `provider_order`: who is asked
+  # first for any other model that several providers serve.
+  #   default_chat_model:
+  #     - { model: "gpt-6.2-sol", provider: "openrouter" }
+  #     - { model: "gpt-6.2-sol", provider: "openai" }      # needs ai.chatgpt
+  #   provider_order: ["openrouter", "openai"]
   model_registry:
     default_chat_model: "gemma-4-26b-a4b-it"
     default_embedding_model: "text-embedding-3-small"

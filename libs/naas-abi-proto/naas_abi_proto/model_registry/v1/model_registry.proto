@@ -16,6 +16,10 @@ message ModelDescriptor {
   bytes metadata_json = 5;
 }
 message ChatMessage { string type = 1; bytes data_json = 2; }
+// A model, at one provider (empty: the preferred one).
+message ModelChoice { string canonical_id = 1; string provider = 2; }
+// The default model of a kind, then what is tried when it does not answer.
+message DefaultModels { string kind = 1; repeated ModelChoice choices = 2; }
 message ListModelsRequest { abi.common.v1.CallContext context = 1; }
 message ListModelsResponse {
   repeated ModelDescriptor models = 1;
@@ -23,6 +27,9 @@ message ListModelsResponse {
   string default_embedding_model_id = 3;
   string default_transcription_model_id = 4;
   string default_speech_model_id = 5;
+  // The defaults with their backups, and the order providers are asked in.
+  repeated DefaultModels defaults = 6;
+  repeated string provider_order = 7;
   abi.common.v1.CallError error = 15;
 }
 message ResolveRequest { abi.common.v1.CallContext context = 1; ModelRef ref = 2; }

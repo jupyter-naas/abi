@@ -87,6 +87,7 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
 )
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
+from naas_abi_core.services.model_registry.fallback import ANSWERED_BY
 from naas_abi_core.services.model_registry.model_errors import (
     MODEL_ERROR,
     MODEL_ERROR_SENTENCES,
@@ -647,6 +648,11 @@ class FinalStateEvent(Event):
 @dataclass
 class CallModelEvent(Event):
     agent_name: str
+
+
+@dataclass
+class ModelFallbackEvent(Event):
+    """Another model answered than the one asked: ``{"asked": ..., "model": ...}``."""
 
 
 @dataclass
@@ -2170,6 +2176,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 },
             )
         logger.debug(f"Model response: {response}")
+        self._notify_model_fallback(response)
 
         # Normalize freshly returned tool inputs so the next turn (and Bedrock
         # re-serialization) always sees a JSON object for toolUse.input.
@@ -2749,6 +2756,17 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         self._publish_agent_event(
             AgentModelCalled(agent_name=agent_name, **self._identity())
         )
+
+    def _notify_model_fallback(self, response: BaseMessage) -> None:
+        """Tell the chat when a backup answered with another model. The same model at
+        another provider is the operator's business: the logs have it."""
+        answered = (getattr(response, "response_metadata", None) or {}).get(ANSWERED_BY)
+        if answered and answered["model"] != answered["asked"]:
+            self._event_queue.put(
+                ModelFallbackEvent(
+                    payload={"asked": answered["asked"], "model": answered["model"]}
+                )
+            )
 
     def _notify_agent_routing(self, agent_name: str):
         self._event_queue.put(
@@ -3349,6 +3367,11 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                     yield {
                         "event": "call_model",
                         "data": str(message.payload),
+                    }
+                elif isinstance(message, ModelFallbackEvent):
+                    yield {
+                        "event": "model_fallback",
+                        "data": json.dumps(message.payload),
                     }
                 elif isinstance(message, AgentRoutingEvent):
                     yield {

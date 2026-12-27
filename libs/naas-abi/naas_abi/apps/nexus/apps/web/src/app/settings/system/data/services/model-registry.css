@@ -111,3 +111,13 @@
   margin: 0;
   font-size: var(--font-size-sm);
 }
+
+.data-models-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 20px;
+  font-size: var(--font-size-sm);
+  list-style: decimal;
+}

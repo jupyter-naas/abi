@@ -14,6 +14,7 @@ from naas_abi_core.models.Audio import (
 from naas_abi_core.models.Model import (
     ChatModel,
     EmbeddingModel,
+    ModelType,
     SpeechModel,
     TranscriptionModel,
 )
@@ -22,6 +23,7 @@ from naas_abi_core.services.model_registry.ModelRegistryPort import ModelNotFoun
 from naas_abi_core.services.model_registry.ModelRegistryService import (
     ModelRegistryService,
 )
+from naas_abi_core.services.model_registry.routing import ModelChoice, ModelRouting
 from naas_abi_sdk.model_registry import ModelRegistryClient
 from naas_abi_sdk.services.model_registry import ModelRegistryService as RemoteRegistry
 from naas_abi_sdk.transport import RPCError, Transport
@@ -214,6 +216,21 @@ class ModelRegistryNATSClient(ModelRegistryService):
     @property
     def default_speech_model_id(self):
         return self._default_ids().default_speech_model_id or None
+
+    def routing(self):
+        known = self._default_ids()
+        # An engine older than the field names each default alone.
+        defaults = {
+            kind: getattr(known, f"default_{kind.value}_model_id") or None
+            for kind in ModelType
+        }
+        for listed in known.defaults:
+            if listed.kind in {kind.value for kind in ModelType}:
+                defaults[ModelType(listed.kind)] = [
+                    ModelChoice(choice.canonical_id, choice.provider or None)
+                    for choice in listed.choices
+                ]
+        return ModelRouting.of(defaults, known.provider_order)
 
     def validate_defaults(self):
         self.owner.validate_defaults()

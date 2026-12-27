@@ -40,6 +40,7 @@ from naas_abi_core.models.Audio import (
 )
 from naas_abi_core.models.Model import ModelType
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.model_registry.fallback import ANSWERED_BY
 from naas_abi_core.services.model_registry.model_errors import (
     MODEL_ACCESS_REFUSED,
     MODEL_CREDITS_EXHAUSTED,
@@ -288,6 +289,14 @@ def _add_usage(total, usage):
         if usage and key in usage:
             total[key] = total.get(key, 0) + usage[key]
     return total
+
+
+def _record_backup(span, message):
+    """Who answered, when it is not the model asked (``fallback.py``)."""
+    answered = (message.response_metadata or {}).get(ANSWERED_BY)
+    if span is not None and answered:
+        span.set_attribute("abi.model.answered_by", answered["model"])
+        span.set_attribute("abi.model.answered_by_provider", answered["provider"])
 
 
 def _record_usage(span, usage):
@@ -726,6 +735,7 @@ class ModelRegistryNATS(SessionHost):
                     if not isinstance(chunk, AIMessageChunk):
                         raise TypeError("Provider returned a non-AI chunk")
                     _add_usage(usage, chunk.usage_metadata)
+                    _record_backup(span, chunk)
                     yield encode_message(chunk).SerializeToString()
             finally:
                 await iterator.aclose()
@@ -746,6 +756,7 @@ class ModelRegistryNATS(SessionHost):
             context = _acting_for_nobody(caller)
         if operation == "list_models":
             entries = await asyncio.to_thread(self.registry.list_registered_models)
+            routing = self.registry.routing()
             return pb.ListModelsResponse(
                 models=[self._descriptor(cid, model) for cid, model in entries],
                 default_chat_model_id=self.registry.default_chat_model_id or "",
@@ -755,6 +766,21 @@ class ModelRegistryNATS(SessionHost):
                     self.registry.default_transcription_model_id or ""
                 ),
                 default_speech_model_id=self.registry.default_speech_model_id or "",
+                defaults=[
+                    pb.DefaultModels(
+                        kind=kind.value,
+                        choices=[
+                            pb.ModelChoice(
+                                canonical_id=choice.model,
+                                provider=choice.provider or "",
+                            )
+                            for choice in choices
+                        ],
+                    )
+                    for kind, choices in routing.defaults.items()
+                    if choices
+                ],
+                provider_order=routing.provider_order,
             )
         if operation == "resolve":
             ref = await self._substituted(request.ref)
@@ -853,6 +879,7 @@ class ModelRegistryNATS(SessionHost):
                 ):
                     message = await model.ainvoke(messages, **options)
                     _record_usage(span, getattr(message, "usage_metadata", None))
+                    _record_backup(span, message)
                 if not isinstance(message, AIMessage):
                     raise TypeError("Provider returned a non-AI message")
                 return pb.ChatResponse(message=encode_message(message))

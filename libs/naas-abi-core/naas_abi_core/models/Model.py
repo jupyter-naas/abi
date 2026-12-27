@@ -423,6 +423,7 @@ class ModelDefinition:
 
 
 class Model:
+    model_type: ModelType  # set by each kind
     model_id: Annotated[str, Field(description="Provider-specific model identifier")]
     provider: Annotated[
         str,

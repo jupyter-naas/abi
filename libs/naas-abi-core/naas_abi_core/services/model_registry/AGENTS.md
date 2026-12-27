@@ -13,6 +13,8 @@ model_registry/
 ├── ModelRegistryPort.py      # IModelRegistry, exceptions, factory type aliases
 ├── ModelRegistryService.py   # in-memory implementation
 ├── ModelRegistryFactory.py   # InMemory(...)
+├── routing.py                # ModelChoice, ModelRouting: which provider is asked, who backs up
+├── fallback.py               # a model answered by its backups, set-aside of what failed
 ├── ModelRegistryService_test.py
 ├── model_errors.py           # why a provider refused a call: codes, chat sentences
 ├── adapters/secondary/openai_compatible_audio.py  # the audio endpoints OpenAI and OpenRouter share
@@ -60,6 +62,7 @@ get_default_embedding_model() -> EmbeddingModel
 get_default_transcription_model() -> TranscriptionModel
 get_default_speech_model() -> SpeechModel
 validate_defaults()         # called at engine startup
+routing() -> ModelRouting   # the defaults with their backups, the provider order
 
 list_models() -> list[Model]
 list_canonical_ids() -> list[str]
@@ -69,14 +72,23 @@ list_canonical_ids() -> list[str]
 
 None for chat and embeddings: the registry uses LangChain's `BaseChatModel` / `Embeddings` directly. Off-catalog providers are registered as callables. LangChain has no base class for audio, so `naas_abi_core/models/Audio.py` holds two ports, `Transcriber` and `SpeechSynthesizer`; `OpenAICompatibleTranscriber` and `OpenAICompatibleSpeech` implement them for the providers that share OpenAI's endpoints. Any failure of a provider is a `ModelProviderError` whose message is safe to show. ADR `docs/adr/20261227_voice_models_in_the_registry.md`.
 
+## Fallback (`routing.py`, `fallback.py`)
+
+With a default list of two or more, or a `provider_order`, every model the registry hands out is a copy whose `.model`
+goes through a `Route`: the model asked, its other providers, then the list. Candidates are read at each call, since
+modules register after agents are built. Do not read a provider's client class off `.model`: it may be a
+`FallbackChatModel`. `another_may_answer(exc)` is the only place that says which failures move on. Embeddings only
+have the same model at another provider. ADR `docs/adr/20261227_model_fallback.md`.
+
 ## Factory (`ModelRegistryFactory.py`)
 
 ```python
 ModelRegistryFactory.InMemory(
-    default_chat_model: str | None = None,
-    default_embedding_model: str | None = None,
-    default_transcription_model: str | None = None,
-    default_speech_model: str | None = None,
+    default_chat_model: DefaultLike = None,   # an id, a ModelChoice, or a list of them
+    default_embedding_model: DefaultLike = None,
+    default_transcription_model: DefaultLike = None,
+    default_speech_model: DefaultLike = None,
+    provider_order: Iterable[str] = (),
 ) -> ModelRegistryService
 ```
 

@@ -60,7 +60,10 @@ class _AudioEndpoint:
                 f"{self._model_id}: the provider answered {response.status_code}: "
                 f"{response.text[:500]}"
             )
-            raise ModelProviderError(f"the provider answered {response.status_code}")
+            raise ModelProviderError(
+                f"the provider answered {response.status_code}",
+                status_code=response.status_code,
+            )
         return response
 
 

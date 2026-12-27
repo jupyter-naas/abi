@@ -143,6 +143,23 @@ services:
     default_speech_model: "kokoro-82m"                 # read aloud
 ```
 
+A default may be a list: the first is the default, the others answer, in order,
+when a provider has no credits left, refuses the key, limits the rate or is down.
+`provider_order` says who is asked first for any other model several providers
+serve, and lets the next ones back it up:
+
+```yaml
+    default_chat_model:
+      - { model: "gpt-6.2-sol", provider: "openrouter" }
+      - { model: "gpt-6.2-sol", provider: "openai" }
+      - { model: "claude-sonnet-5", provider: "anthropic" }
+    provider_order: ["openrouter", "openai"]
+```
+
+The list backs up every model of its kind, not the default alone. An embedding
+list names one model at several providers: vectors of two models cannot be
+compared. ADR `docs/adr/20261227_model_fallback.md`.
+
 `Engine.load()` calls `registry.validate_defaults()` after every module's
 `on_load` has run; it hard-fails if a configured default is not
 registered. Catches typos and missing-module-enable mistakes at boot
@@ -247,7 +264,7 @@ Then one `ModelDefinition` file per concrete model under `models/`. See
 - **Two providers ship the same canonical id and you need to pin one** —
   use the call-site `provider=` argument (or the per-agent
   `abi_agent_provider` / `ontology_engineer_provider` config keys in
-  `naas_abi`). Without a pin, the first-registered wins.
+  `naas_abi`). Without a pin, `provider_order` decides, else the first-registered wins.
 - **Embedding model is a `ChatModel` (or vice versa).** Registration goes
   into the same bucket; `get_chat_model` and `get_embedding_model` apply
   an `isinstance` check and raise if the type doesn't match. Use the

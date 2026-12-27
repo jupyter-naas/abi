@@ -20,7 +20,8 @@ asks ``authorize_use`` for ``Chat``, ``ChatStream``, ``Embed``, ``Transcribe`` o
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import copy
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -37,10 +38,17 @@ from naas_abi_core.models.Model import (
     TranscriptionModel,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.model_registry.agent_models import (
     AGENT_ACTIONS,
     current_agent_models,
+)
+from naas_abi_core.services.model_registry.fallback import (
+    WITH_FALLBACK,
+    Candidate,
+    Cooldowns,
+    Route,
 )
 from naas_abi_core.services.model_registry.iam_catalog import CATALOG
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
@@ -55,6 +63,11 @@ from naas_abi_core.services.model_registry.ModelRegistryPort import (
     SpeechProviderFactory,
     TranscriptionProviderFactory,
     UseAction,
+)
+from naas_abi_core.services.model_registry.routing import (
+    DefaultLike,
+    ModelChoice,
+    ModelRouting,
 )
 from naas_abi_core.services.ServiceBase import ServiceBase
 
@@ -123,19 +136,25 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     def __init__(
         self,
-        default_chat_model: str | None = None,
-        default_embedding_model: str | None = None,
-        default_transcription_model: str | None = None,
-        default_speech_model: str | None = None,
+        default_chat_model: DefaultLike = None,
+        default_embedding_model: DefaultLike = None,
+        default_transcription_model: DefaultLike = None,
+        default_speech_model: DefaultLike = None,
+        provider_order: Iterable[ModelProviderLike] = (),
     ) -> None:
         super().__init__()
-        # The configured default of each kind, by canonical id.
-        self._defaults: dict[ModelType, str | None] = {
-            ModelType.CHAT: _norm(default_chat_model),
-            ModelType.EMBEDDING: _norm(default_embedding_model),
-            ModelType.TRANSCRIPTION: _norm(default_transcription_model),
-            ModelType.SPEECH: _norm(default_speech_model),
-        }
+        self._routing = ModelRouting.of(
+            {
+                ModelType.CHAT: default_chat_model,
+                ModelType.EMBEDDING: default_embedding_model,
+                ModelType.TRANSCRIPTION: default_transcription_model,
+                ModelType.SPEECH: default_speech_model,
+            },
+            provider_order,
+        )
+        self._cooldowns = Cooldowns()
+        # The registered models handed out with their backups, one object per model.
+        self._routed: dict[tuple[str, int], Model] = {}
 
         # canonical_id -> { provider -> [Model, ...] }
         # Multiple entries per (canonical_id, provider) are allowed: the first
@@ -278,20 +297,84 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         bucket = self._models.get(canonical_id)
         if not bucket:
             return None
-        if provider is not None:
-            entries = bucket.get(provider)
-            if entries:
-                return entries[0]
-            # Provider pinned but not present — fall back to any other provider
-            # that has this canonical id registered (first one wins).
-            for other_entries in bucket.values():
-                if other_entries:
-                    return other_entries[0]
-            return None
-        for entries in bucket.values():
-            if entries:
-                return entries[0]
+        if provider is not None and bucket.get(provider):
+            return bucket[provider][0]
+        # No provider pinned, or one that does not have it: the preferred one, else
+        # the first registered.
+        for name in self._routing.by_preference(canonical_id, bucket):
+            if bucket[name]:
+                return bucket[name][0]
         return None
+
+    # ------------------------------------------------------------------ fallback
+
+    def _handed_out(self, canonical_id: str, model: AnyModel) -> AnyModel:
+        """``model`` as callers get it: with its backups when the routing has some,
+        and the chat gate, which asks for the model named and not for a backup."""
+        answering = self._with_backups(canonical_id, model)
+        if isinstance(answering, ChatModel):
+            self._gated(canonical_id, answering)
+        return answering
+
+    def _with_backups(self, canonical_id: str, model: AnyModel) -> AnyModel:
+        if not self._routing.falls_back(model.model_type):
+            return model
+        key = (canonical_id, id(model))
+        known: Any = self._routed.get(key)
+        if known is not None:
+            return known
+        first = Candidate(canonical_id, model)
+        route = Route(
+            first,
+            lambda: self._backups(first),
+            self._cooldowns,
+            self._offered,
+        )
+        routed: Any = copy.copy(model)
+        routed.model = WITH_FALLBACK[model.model_type](route)
+        # A model built off the catalog is the caller's: only registered ones stay.
+        if any(entry is model for _, entry in self._entries()):
+            self._routed[key] = routed
+        return routed
+
+    def _backups(self, first: Candidate) -> Iterator[Candidate]:
+        kind = first.model.model_type
+        for choice in self._routing.backups(kind, first.canonical_id):
+            model = self._chosen(choice, kind)
+            if model is None:
+                continue
+            sizes = {getattr(m, "dimensions", None) for m in (first.model, model)}
+            if len(sizes - {None}) > 1:
+                continue  # the same model, set to another vector size
+            yield Candidate(choice.model, model)
+
+    def _chosen(self, choice: ModelChoice, kind: ModelType) -> Model | None:
+        """The registered model a choice names, of this kind."""
+        bucket = self._models.get(choice.model, {})
+        names = (
+            [choice.provider]
+            if choice.provider
+            else self._routing.by_preference(choice.model, bucket)
+        )
+        for name in names:
+            for model in bucket.get(name, []):
+                if model.model_type == kind:
+                    return model
+        return None
+
+    def _offered(self, candidate: Candidate) -> bool:
+        """Whether the host lets the caller's container use this other model
+        (``substitute_chat_model``): a backup never brings in one it excludes."""
+        if candidate.model.model_type != ModelType.CHAT:
+            return True
+        from naas_abi_core.engine.call_context import current_call_context
+
+        asked = candidate.canonical_id
+        try:
+            found = self.substitute_chat_model(asked, current_call_context().container)
+        except PermissionDeniedError:
+            return False
+        return found == asked
 
     def get(
         self,
@@ -321,7 +404,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
         hit = self._lookup_registered(cid, prov)
         if hit is not None:
-            return self._gated(cid, hit) if isinstance(hit, ChatModel) else hit
+            return self._handed_out(cid, hit)
 
         # Off-catalog: route through default provider's chat factory.
         # (``get`` without a model type defaults to chat.)
@@ -342,7 +425,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         if hit is None:
             provider, model = self._build(ModelType.CHAT, cid, prov)
             hit = ChatModel(model_id=cid, provider=provider, model=model)
-        return self._gated(cid, hit)
+        return self._handed_out(cid, hit)
 
     def _registered_as(
         self, model_class: type[AnyModel], cid: str, prov: str | None
@@ -373,7 +456,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         if hit is None:
             provider, model = self._build(ModelType.EMBEDDING, cid, prov)
             hit = EmbeddingModel(model_id=cid, provider=provider, model=model)
-        return hit
+        return self._handed_out(cid, hit)
 
     def get_transcription_model(
         self,
@@ -389,7 +472,9 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         self, cid: str, prov: str | None
     ) -> TranscriptionModel:
         hit = self._registered_as(TranscriptionModel, cid, prov)
-        return hit or self._build(ModelType.TRANSCRIPTION, cid, prov)[1]
+        return self._handed_out(
+            cid, hit or self._build(ModelType.TRANSCRIPTION, cid, prov)[1]
+        )
 
     def get_speech_model(
         self,
@@ -403,7 +488,7 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     def _get_speech_model(self, cid: str, prov: str | None) -> SpeechModel:
         hit = self._registered_as(SpeechModel, cid, prov)
-        return hit or self._build(ModelType.SPEECH, cid, prov)[1]
+        return self._handed_out(cid, hit or self._build(ModelType.SPEECH, cid, prov)[1])
 
     def resolve_ref(
         self,
@@ -447,16 +532,11 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
                         candidate, _MODEL_CLASSES[ModelType(kind)]
                     ):
                         raise ModelNotFoundError()
-                    return self._gate_chat(canonical_id, candidate), config
+                    return self._handed_out(canonical_id, candidate), config
         model = lookups[kind](canonical_id, provider or None)
         if model_id and (model.model_id != model_id or str(model.provider) != provider):
             raise ModelNotFoundError()
         return model, config
-
-    def _gate_chat(self, canonical_id: str, model: Model) -> Model:
-        return (
-            self._gated(canonical_id, model) if isinstance(model, ChatModel) else model
-        )
 
     # ------------------------------------------------------------------ off-catalog
 
@@ -482,40 +562,44 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
 
     @property
     def default_chat_model_id(self) -> str | None:
-        return self._defaults[ModelType.CHAT]
+        return self._routing.default_id(ModelType.CHAT)
 
     @property
     def default_embedding_model_id(self) -> str | None:
-        return self._defaults[ModelType.EMBEDDING]
+        return self._routing.default_id(ModelType.EMBEDDING)
 
     @property
     def default_transcription_model_id(self) -> str | None:
-        return self._defaults[ModelType.TRANSCRIPTION]
+        return self._routing.default_id(ModelType.TRANSCRIPTION)
 
     @property
     def default_speech_model_id(self) -> str | None:
-        return self._defaults[ModelType.SPEECH]
+        return self._routing.default_id(ModelType.SPEECH)
 
-    def _default_id(self, model_type: ModelType) -> str:
-        configured = self._defaults[model_type]
-        if configured is None:
+    def routing(self) -> ModelRouting:
+        return self._routing
+
+    def _default(self, model_type: ModelType) -> tuple[str, str | None]:
+        """The default model, and the provider it is asked of."""
+        choices = self._routing.choices(model_type)
+        if not choices:
             raise DefaultModelNotResolvedError(
                 f"No default {model_type.value} model configured "
                 f"(set services.model_registry.{_config_key(model_type)})"
             )
-        return configured
+        return choices[0].model, choices[0].provider
 
     def get_default_chat_model(self) -> ChatModel:
-        return self.get_chat_model(self._default_id(ModelType.CHAT))
+        return self.get_chat_model(*self._default(ModelType.CHAT))
 
     def get_default_embedding_model(self) -> EmbeddingModel:
-        return self.get_embedding_model(self._default_id(ModelType.EMBEDDING))
+        return self.get_embedding_model(*self._default(ModelType.EMBEDDING))
 
     def get_default_transcription_model(self) -> TranscriptionModel:
-        return self.get_transcription_model(self._default_id(ModelType.TRANSCRIPTION))
+        return self.get_transcription_model(*self._default(ModelType.TRANSCRIPTION))
 
     def get_default_speech_model(self) -> SpeechModel:
-        return self.get_speech_model(self._default_id(ModelType.SPEECH))
+        return self.get_speech_model(*self._default(ModelType.SPEECH))
 
     def validate_defaults(self) -> None:
         """Resolve the configured defaults. Hard-fail on any unresolved id.
@@ -523,19 +607,43 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
         A configured default must be registered — off-catalog construction is
         an explicit caller-side opt-in, never an implicit default."""
         errors = [
-            self._build_unresolved_default_message(configured_id, model_type)
-            for model_type, configured_id in self._defaults.items()
-            if configured_id is not None
-            and not self._has_registered(configured_id, model_type)
+            self._build_unresolved_default_message(choice, model_type)
+            for model_type, choices in self._routing.defaults.items()
+            for choice in choices
+            if self._chosen(choice, model_type) is None
+        ]
+        known = {provider for bucket in self._models.values() for provider in bucket}
+        known.update(*self._factories.values())
+        errors += [
+            f"provider_order names {provider!r}, which no loaded module registered.\n"
+            f"  → set in your engine config under services.model_registry."
+            f"provider_order.\n"
+            f"  → currently registered providers: "
+            f"{', '.join(repr(p) for p in sorted(known)) or '(none)'}"
+            for provider in self._routing.provider_order
+            if provider not in known
         ]
         if errors:
             raise DefaultModelNotResolvedError("\n\n".join(errors))
 
     def _build_unresolved_default_message(
-        self, configured_id: str, model_type: ModelType
+        self, choice: ModelChoice, model_type: ModelType
     ) -> str:
         type_label, config_key = model_type.value, _config_key(model_type)
         a_model = f"{_with_article(type_label)} model"
+        configured_id = choice.model
+        if choice.provider and self._chosen(ModelChoice(configured_id), model_type):
+            serving = [
+                provider
+                for provider, models in self._models[configured_id].items()
+                if any(m.model_type == model_type for m in models)
+            ]
+            return (
+                f"{config_key} names {choice}, but no loaded module registered "
+                f"this model for that provider.\n"
+                f"  → providers registered for {configured_id!r}: "
+                f"{', '.join(repr(p) for p in sorted(serving))}"
+            )
         registered = sorted(self._registered_ids_for_type(model_type))
         registered_line = (
             ", ".join(repr(i) for i in registered) if registered else "(none)"
@@ -559,16 +667,6 @@ class ModelRegistryService(ServiceBase, IModelRegistry):
             for m in entries
             if getattr(m, "model_type", None) == model_type
         }
-
-    def _has_registered(self, canonical_id: str, model_type: ModelType) -> bool:
-        bucket = self._models.get(canonical_id)
-        if not bucket:
-            return False
-        return any(
-            getattr(m, "model_type", None) == model_type
-            for entries in bucket.values()
-            for m in entries
-        )
 
     # ------------------------------------------------------------------ introspection
 

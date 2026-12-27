@@ -30,6 +30,7 @@ from naas_abi_core.models.Model import (
     SpeechModel,
     TranscriptionModel,
 )
+from naas_abi_core.services.model_registry.routing import ModelRouting
 
 # What a caller does with a model (the model_registry catalog's actions).
 UseAction = Literal["Chat", "ChatStream", "Embed", "Transcribe", "Speak"]
@@ -216,6 +217,11 @@ class IModelRegistry:
     def default_speech_model_id(self) -> str | None:
         """The canonical id configured as the engine default text-to-speech model,
         or ``None``. Never raises."""
+        raise NotImplementedError
+
+    def routing(self) -> ModelRouting:
+        """The configured defaults of each kind with their backups, and the order
+        providers are asked in. Never raises."""
         raise NotImplementedError
 
     def get_default_chat_model(self) -> ChatModel:

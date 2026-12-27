@@ -41,6 +41,22 @@ class ChatMessage(_message.Message):
     data_json: bytes
     def __init__(self, type: _Optional[str] = ..., data_json: _Optional[bytes] = ...) -> None: ...
 
+class ModelChoice(_message.Message):
+    __slots__ = ("canonical_id", "provider")
+    CANONICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    canonical_id: str
+    provider: str
+    def __init__(self, canonical_id: _Optional[str] = ..., provider: _Optional[str] = ...) -> None: ...
+
+class DefaultModels(_message.Message):
+    __slots__ = ("kind", "choices")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    CHOICES_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    choices: _containers.RepeatedCompositeFieldContainer[ModelChoice]
+    def __init__(self, kind: _Optional[str] = ..., choices: _Optional[_Iterable[_Union[ModelChoice, _Mapping]]] = ...) -> None: ...
+
 class ListModelsRequest(_message.Message):
     __slots__ = ("context",)
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
@@ -48,20 +64,24 @@ class ListModelsRequest(_message.Message):
     def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
 
 class ListModelsResponse(_message.Message):
-    __slots__ = ("models", "default_chat_model_id", "default_embedding_model_id", "default_transcription_model_id", "default_speech_model_id", "error")
+    __slots__ = ("models", "default_chat_model_id", "default_embedding_model_id", "default_transcription_model_id", "default_speech_model_id", "defaults", "provider_order", "error")
     MODELS_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_CHAT_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_EMBEDDING_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_TRANSCRIPTION_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_SPEECH_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    DEFAULTS_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_ORDER_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     models: _containers.RepeatedCompositeFieldContainer[ModelDescriptor]
     default_chat_model_id: str
     default_embedding_model_id: str
     default_transcription_model_id: str
     default_speech_model_id: str
+    defaults: _containers.RepeatedCompositeFieldContainer[DefaultModels]
+    provider_order: _containers.RepeatedScalarFieldContainer[str]
     error: _common_pb2.CallError
-    def __init__(self, models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., default_chat_model_id: _Optional[str] = ..., default_embedding_model_id: _Optional[str] = ..., default_transcription_model_id: _Optional[str] = ..., default_speech_model_id: _Optional[str] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+    def __init__(self, models: _Optional[_Iterable[_Union[ModelDescriptor, _Mapping]]] = ..., default_chat_model_id: _Optional[str] = ..., default_embedding_model_id: _Optional[str] = ..., default_transcription_model_id: _Optional[str] = ..., default_speech_model_id: _Optional[str] = ..., defaults: _Optional[_Iterable[_Union[DefaultModels, _Mapping]]] = ..., provider_order: _Optional[_Iterable[str]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class ResolveRequest(_message.Message):
     __slots__ = ("context", "ref")

@@ -314,3 +314,12 @@ def test_a_turn_runs_only_the_agents_its_caller_may_use() -> None:
         agent_workspace_enabled_class_names.reset(token)
     # A caller outside Nexus's routes: nothing is narrowed.
     assert [a.name for a in _turn_copy(lead, "t-1")._agents] == ["Helper", "Hidden"]
+
+
+def test_a_backup_that_answered_names_both_models() -> None:
+    answered = '{"asked": "gpt-6.2-sol", "model": "claude-sonnet-5"}'
+    assert agent_event_chunk("model_fallback", answered, chat_source=True) == {
+        "event": "model_fallback",
+        "llm_model": "claude-sonnet-5",
+        "fallback_from": "gpt-6.2-sol",
+    }

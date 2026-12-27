@@ -20,6 +20,10 @@ class ModelProviderError(Exception):
     """The provider of a model failed. The message is safe to show a person: it
     names the provider's status at most, never its answer."""
 
+    def __init__(self, message: str = "", *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class ModelProviderTimeoutError(ModelProviderError):
     """The provider of a model did not answer in time."""

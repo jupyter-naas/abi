@@ -753,6 +753,8 @@ async def stream_chat_response(
         # if the frontend never PATCHes its final metadata payload.
         steps: list[dict[str, Any]] = []
         web_source_urls: list[str] = []
+        # The models of an answer a backup gave (``model_fallback``), else nothing.
+        answered_by: dict[str, str] = {}
 
         async def maybe_flush_incremental() -> None:
             nonlocal last_flush, buffered_chars
@@ -786,6 +788,10 @@ async def stream_chat_response(
                 elif isinstance(chunk, dict):
                     payload = chunk
                     _ingest_stream_event_into_steps(chunk, steps)
+                    if chunk.get("event") == "model_fallback":
+                        answered_by.update(
+                            llm_model=chunk["llm_model"], fallback_from=chunk["fallback_from"]
+                        )
                     # A tool may opt out of sources (`metadata={"chat_source":
                     # False}`): its URLs are internal identifiers, not references.
                     if (
@@ -820,6 +826,7 @@ async def stream_chat_response(
                 # request here made the footer report a mini model while the
                 # deck was written by the slides model.
                 "llm_model": provider_config.llm_model or request.llm_model,
+                **answered_by,
             }
             try:
                 await persist_stream_metadata(

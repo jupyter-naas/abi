@@ -79,6 +79,20 @@ function DefaultBadges({ value }: { value: string | undefined }) {
   );
 }
 
+function BackupBadges({ value }: { value: string | undefined }) {
+  const t = useTranslations('settings.platform.system.data.services.modelRegistry');
+  if (!value) return null;
+  return (
+    <>
+      {value.split(',').map((d) => (
+        <Badge key={d} title={t('backupTitle', { kind: d.trim() })}>
+          {t('backupBadge', { kind: d.trim() })}
+        </Badge>
+      ))}
+    </>
+  );
+}
+
 function providers(entry: ResourceEntry): string[] {
   return (entry.attributes.providers ?? '')
     .split(',')
@@ -120,6 +134,8 @@ interface SheetModel {
 interface Sheet {
   canonical_id: string;
   default_for: string[];
+  /** Who is asked for this model, first to last; absent from an older API. */
+  answers?: { model: string; provider: string | null }[];
   models: SheetModel[];
 }
 
@@ -155,6 +171,8 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
   const inputs = [...new Set(sheet.models.flatMap((m) => strings(m.architecture?.input_modalities)))];
   const outputs = [...new Set(sheet.models.flatMap((m) => strings(m.architecture?.output_modalities)))];
   const embedding = first?.kind === 'embedding';
+  const answers = sheet.answers ?? [];
+  const several = new Set(sheet.models.map((m) => m.provider)).size > 1;
   return (
     <div className="data-models-sheet">
       <header className="data-models-sheet-head">
@@ -162,6 +180,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
         <span className="data-models-sheet-badges">
           <KindBadge kind={a.kind} />
           <DefaultBadges value={a.default} />
+          <BackupBadges value={a.backup} />
         </span>
       </header>
       {description && <p className="data-models-description own-direction" dir="auto">{description}</p>}
@@ -193,6 +212,12 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
               <tr key={`${m.provider}:${m.model_id}`}>
                 <td>
                   <Badge mono>{m.provider}</Badge>
+                  {several && m === first && (
+                    <>
+                      {' '}
+                      <Badge variant="warning">{t('askedFirst')}</Badge>
+                    </>
+                  )}
                 </td>
                 <td>
                   <span className="data-models-id">
@@ -209,6 +234,19 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
           </tbody>
         </table>
       </section>
+      {answers.length > 1 && (
+        <section className="data-section">
+          <h4 className="data-section-title">{t('answerOrder')}</h4>
+          <p className="data-models-modalities data-muted">{t('answerOrderHint')}</p>
+          <ol className="data-models-answers">
+            {answers.map((a) => (
+              <li key={`${a.model}:${a.provider}`}>
+                <code className="data-mono">{a.model}</code> <Badge mono>{a.provider}</Badge>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {(inputs.length > 0 || outputs.length > 0) && (
         <section className="data-section">
           <h4 className="data-section-title">{t('modalities')}</h4>
@@ -287,6 +325,7 @@ export const modelRegistryView: ServiceView = {
     <>
       <KindBadge kind={entry.attributes.kind} />
       <DefaultBadges value={entry.attributes.default} />
+      <BackupBadges value={entry.attributes.backup} />
     </>
   ),
   facts: (detail) => [

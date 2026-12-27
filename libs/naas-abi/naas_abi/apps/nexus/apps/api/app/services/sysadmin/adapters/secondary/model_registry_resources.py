@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     text_preview,
 )
 from naas_abi_core.models.Model import ModelType
+from naas_abi_core.services.model_registry.routing import ModelRouting
 
 SERVICE = "model_registry"
 ACTIONS: tuple[Action, ...] = ("read", "download")
@@ -66,6 +67,34 @@ def _sentence(text: str, limit: int = 140) -> str:
     return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
 
 
+def _roles(canonical_id: str, routing: ModelRouting) -> tuple[list[str], list[str]]:
+    """The kinds the model is the default of, and those it is only a backup of."""
+    defaults = [k.value for k in ModelType if routing.default_id(k) == canonical_id]
+    backups = [
+        kind.value
+        for kind in ModelType
+        if kind.value not in defaults
+        and any(choice.model == canonical_id for choice in routing.choices(kind))
+    ]
+    return defaults, backups
+
+
+def _answers(
+    canonical_id: str, model: Any, catalog: dict[str, list[Any]], routing: ModelRouting
+) -> list[dict[str, str | None]]:
+    kind = getattr(model, "model_type", None)
+    if not isinstance(kind, ModelType):
+        return []
+    serving = {
+        cid: [str(m.provider) for m in models if m.model_type is kind]
+        for cid, models in catalog.items()
+    }
+    return [
+        {"model": choice.model, "provider": choice.provider}
+        for choice in routing.answers(kind, canonical_id, serving)
+    ]
+
+
 class ModelRegistryResources:
     service = SERVICE
     # The registry is in memory: search filters it directly.
@@ -82,23 +111,18 @@ class ModelRegistryResources:
             catalog.setdefault(str(canonical_id), []).append(model)
         return dict(sorted(catalog.items()))
 
-    def _defaults(self) -> dict[str, list[str]]:
-        """The kinds each default model is the default of. Read once per request:
-        over NATS each one lists the registry."""
-        defaults: dict[str, list[str]] = {}
-        for kind in ModelType:
-            canonical_id = getattr(self._registry, f"default_{kind.value}_model_id")
-            if canonical_id:
-                defaults.setdefault(canonical_id, []).append(kind.value)
-        return defaults
-
-    def _entry(self, canonical_id: str, models: list[Any], defaults: list[str]) -> ResourceEntry:
+    def _entry(self, canonical_id: str, models: list[Any], routing: ModelRouting) -> ResourceEntry:
+        # Who serves the model, the provider asked first at the head.
+        providers = routing.by_preference(canonical_id, sorted({str(m.provider) for m in models}))
         attributes = {
             "kind": ", ".join(sorted({_kind(m) for m in models})),
-            "providers": ", ".join(sorted({str(m.provider) for m in models})),
+            "providers": ", ".join(providers),
         }
+        defaults, backups = _roles(canonical_id, routing)
         if defaults:
             attributes["default"] = ", ".join(defaults)
+        if backups:
+            attributes["backup"] = ", ".join(backups)
         name = _first(models, "name")
         if name:
             attributes["display_name"] = str(name)
@@ -139,9 +163,10 @@ class ModelRegistryResources:
                 raise InvalidResource(SERVICE, f"{parent!r} is a model, not a folder")
             raise ResourceNotFound(SERVICE, parent)
         needle = (query or "").lower()
-        defaults = self._defaults()
+        # Read once per request: over NATS it is a call.
+        routing = self._registry.routing()
         entries = [
-            self._entry(cid, models, defaults.get(cid, []))
+            self._entry(cid, models, routing)
             for cid, models in self._catalog().items()
             if not needle
             or needle in cid.lower()
@@ -151,14 +176,24 @@ class ModelRegistryResources:
 
     def _stat(self, resource_id: str) -> ResourceEntry:
         canonical_id, models = self._models(resource_id)
-        return self._entry(canonical_id, models, self._defaults().get(canonical_id, []))
+        return self._entry(canonical_id, models, self._registry.routing())
 
     def _sheet(self, resource_id: str) -> tuple[ResourceEntry, dict[str, Any]]:
-        canonical_id, models = self._models(resource_id)
-        defaults = self._defaults().get(canonical_id, [])
+        canonical_id = unquote(resource_id)
+        catalog = self._catalog()
+        models = catalog.get(canonical_id)
+        if not models:
+            raise ResourceNotFound(SERVICE, resource_id)
+        routing = self._registry.routing()
+        defaults, backups = _roles(canonical_id, routing)
+        order = routing.by_preference(canonical_id, [str(m.provider) for m in models])
+        models = sorted(models, key=lambda m: order.index(str(m.provider)))
         body = {
             "canonical_id": canonical_id,
             "default_for": defaults,
+            "backup_for": backups,
+            # Who is asked for this model, first to last.
+            "answers": _answers(canonical_id, models[0], catalog, routing),
             "models": [
                 {
                     "provider": str(m.provider),
@@ -177,7 +212,7 @@ class ModelRegistryResources:
                 for m in models
             ],
         }
-        return self._entry(canonical_id, models, defaults), body
+        return self._entry(canonical_id, models, routing), body
 
     def _document(self, resource_id: str) -> tuple[ResourceEntry, bytes]:
         entry, body = self._sheet(resource_id)
