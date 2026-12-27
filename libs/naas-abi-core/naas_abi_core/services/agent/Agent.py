@@ -87,6 +87,10 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
 )
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
+from naas_abi_core.services.model_registry.model_errors import (
+    describe_model_error,
+    model_error_sentence,
+)
 from sse_starlette.sse import EventSourceResponse
 
 from .tools.default_tools import default_tools
@@ -165,6 +169,9 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
 
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    sentence = model_error_sentence(exc)
+    if sentence is not None:
+        return sentence
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -2145,7 +2152,11 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             else:
                 response = chat_model.invoke(messages)
         except Exception as e:  # noqa: BLE001
-            logger.error(f"Model invocation failed for agent '{self._name}': {e}")
+            # Never the text: a provider's can hold credentials or the prompt.
+            logger.error(
+                f"Model invocation failed for agent '{self._name}': "
+                f"{describe_model_error(e)}"
+            )
             return Command(
                 goto="__end__",
                 update={
@@ -3284,9 +3295,16 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 # raise `KeyError` from inside the logging call and mask the real
                 # failure. `logger.opt(exception=True)` attaches the traceback
                 # without touching the message.
-                logger.opt(exception=True).error(
-                    f"Agent invoke thread error for '{self._name}': {e}"
-                )
+                if model_error_sentence(e) is not None:
+                    # A provider's refusal: its text and traceback stay out.
+                    logger.error(
+                        f"Agent invoke thread error for '{self._name}': "
+                        f"{describe_model_error(e)}"
+                    )
+                else:
+                    logger.opt(exception=True).error(
+                        f"Agent invoke thread error for '{self._name}': {e}"
+                    )
                 final_state = _friendly_model_invoke_error(e)
             self._event_queue.put(FinalStateEvent(payload=final_state))
 

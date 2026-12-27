@@ -1,5 +1,6 @@
 import asyncio
 import io
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -8,6 +9,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.model_registry.adapters.primary.model_registry_nats import (
+    ModelCallError,
     ModelRegistryNATS,
     _Stream,
 )
@@ -141,6 +143,129 @@ def test_provider_errors_are_sanitized_and_mapped():
     asyncio.run(scenario())
 
 
+PRIVATE = "sk-private in the secret prompt"
+
+
+class ProviderError(Exception):
+    """An exception like the OpenAI and Anthropic clients'."""
+
+    def __init__(self, status_code=None):
+        super().__init__(PRIVATE)
+        if status_code is not None:
+            self.status_code = status_code
+
+
+PROVIDER_FAILURES = [
+    (401, "MODEL_ACCESS_REFUSED"),
+    (402, "MODEL_CREDITS_EXHAUSTED"),
+    (403, "MODEL_ACCESS_REFUSED"),
+    (429, "MODEL_RATE_LIMITED"),
+    (503, "MODEL_ERROR"),
+    (None, "MODEL_ERROR"),
+]
+
+
+@pytest.fixture
+def logged():
+    from naas_abi_core import logger
+
+    lines: list[str] = []
+    # Loguru's own format: the traceback of a logged exception follows the message.
+    sink = logger.add(lines.append, level="INFO", format="{message}")
+    yield lines
+    logger.remove(sink)
+
+
+def _one_shot_error(primary):
+    return _one_shot(primary, primary.verifier, {}).error
+
+
+def _stream_error(primary):
+    """A stream opened with ``stream_open``, read until its failure."""
+
+    async def scenario():
+        opened = await primary._execute(
+            "stream_open", pb.StreamOpenRequest(chat=_chat_request()), "caller"
+        )
+        msg = _message(
+            "stream_next", pb.StreamNextRequest(stream_id=opened.stream_id), {}
+        )
+        await primary._handle("stream_next", msg)
+        await primary._close(opened.stream_id)
+        return pb.StreamNextResponse.FromString(_published(msg)).error
+
+    return asyncio.run(scenario())
+
+
+def _transfer_error(primary, operation):
+    """The error a transfer's caller reads: what ``TransferHost`` maps."""
+    try:
+        _frames(primary, operation, _chat_request())
+    except Exception as exc:  # noqa: BLE001 - mapped as the host does
+        code, message = primary.transfer._error(exc)
+        return pb.ChatResponse(error={"code": code, "message": message}).error
+    raise AssertionError("the provider did not fail")
+
+
+@pytest.mark.parametrize(("status", "code"), PROVIDER_FAILURES)
+@pytest.mark.parametrize(
+    "call",
+    [
+        _one_shot_error,
+        _stream_error,
+        lambda primary: _transfer_error(primary, "chat"),
+        lambda primary: _transfer_error(primary, "stream"),
+    ],
+    ids=["one-shot", "stream", "transferred chat", "transferred stream"],
+)
+def test_a_provider_failure_says_its_kind_and_never_its_text(
+    logged, spans, call, status, code
+):
+    primary = _registry_primary(error=ProviderError(status))
+    primary.verifier = primary.transfer.verifier = TEST_TOKENS.verifier
+
+    error = call(primary)
+
+    assert error.code == code
+    assert ("(HTTP 503)" in error.message) is (status == 503)
+    failures = [line for line in logged if "Model provider call failed" in line]
+    assert len(failures) == 1
+    for fact in ("ProviderError", f"status={status}", "model=gpt-x", "provider=openai"):
+        assert fact in failures[0]
+    recorded = [span.to_json() for span in spans.get_finished_spans()]
+    for text in (error.message, *logged, *recorded):
+        assert "sk-private" not in text and "secret prompt" not in text
+
+
+def test_a_provider_value_error_or_key_error_is_not_the_callers_text(logged, spans):
+    """Python errors a provider client raises itself: same codes as before for a bad
+    value, never "stream expired" for a KeyError, and no text either."""
+    for error, code in [
+        (ValueError(PRIVATE), "INVALID_ARGUMENT"),
+        (ValueError({"message": PRIVATE, "code": 402}), "MODEL_CREDITS_EXHAUSTED"),
+        (KeyError(PRIVATE), "MODEL_ERROR"),
+        (TimeoutError(PRIVATE), "DEADLINE_EXCEEDED"),
+    ]:
+        primary = _registry_primary(error=error)
+        primary.verifier = TEST_TOKENS.verifier
+        assert _one_shot_error(primary).code == code
+    recorded = [span.to_json() for span in spans.get_finished_spans()]
+    assert not any("sk-private" in text for text in (*logged, *recorded))
+
+
+def test_a_refusal_of_the_registry_is_not_a_provider_failure(logged):
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    denied = PermissionDeniedError("model_registry:Chat", "model/gpt-x")
+    primary = _registry_primary(error=denied)
+    primary.verifier = TEST_TOKENS.verifier
+
+    error = _one_shot_error(primary)
+
+    assert (error.code, error.message) == ("PERMISSION_DENIED", str(denied))
+    assert not any("Model provider call failed" in line for line in logged)
+
+
 def test_model_upload_budgets_apply_without_engine_configuration():
     import pytest
 
@@ -172,6 +297,7 @@ class UsageModel(BaseChatModel):
     """Reports token usage like real providers; can fail like one."""
 
     fail: bool = False
+    error: Any = None
 
     @property
     def _llm_type(self) -> str:
@@ -180,11 +306,15 @@ class UsageModel(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if self.fail:
             raise RuntimeError("provider rejected key sk-private")
+        if self.error is not None:
+            raise self.error
         usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
         message = AIMessage(content="answer text", usage_metadata=usage)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        if self.error is not None:
+            raise self.error
         for content, output in (("ans", 1), ("wer", 2)):
             usage = {
                 "input_tokens": 7 if content == "ans" else 0,
@@ -196,13 +326,15 @@ class UsageModel(BaseChatModel):
             )
 
 
-def _registry_primary(fail=False):
+def _registry_primary(fail=False, error=None):
     from langchain_core.embeddings import DeterministicFakeEmbedding
     from naas_abi_core.models.Model import ChatModel, EmbeddingModel
 
     models = {
         "gpt-x": ChatModel(
-            model_id="gpt-x-2026", provider="openai", model=UsageModel(fail=fail)
+            model_id="gpt-x-2026",
+            provider="openai",
+            model=UsageModel(fail=fail, error=error),
         ),
         "embed-x": EmbeddingModel(
             model_id="embed-x-v2",
@@ -281,34 +413,43 @@ def test_a_transferred_embedding_runs_in_a_model_span_without_content(spans):
     _assert_no_content(span)
 
 
-def test_a_failing_model_call_fails_its_span_and_still_raises(spans):
+def test_a_failing_model_call_fails_its_span_without_the_providers_text(spans):
     from opentelemetry.trace import StatusCode
 
-    with pytest.raises(RuntimeError, match="sk-private"):
+    with pytest.raises(ModelCallError, match="Remote model inference failed"):
         _frames(_registry_primary(fail=True), "chat", _chat_request())
 
     (span,) = spans.get_finished_spans()
     assert span.name == "model chat gpt-x"
     assert span.status.status_code is StatusCode.ERROR
-    assert span.events[0].attributes["exception.type"] == "RuntimeError"
+    assert span.attributes["abi.model.error_type"] == "RuntimeError"
+    assert "http.response.status_code" not in span.attributes
+    assert "sk-private" not in span.to_json()
 
 
-def _one_shot(primary, secret, headers):
+def _message(operation, request, headers):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    request = _chat_request()
     request.context.timeout_ms = 5000
-    msg = SimpleNamespace(
-        subject="abi.svc.model_registry.v1.chat",
+    return SimpleNamespace(
+        subject=f"abi.svc.model_registry.v1.{operation}",
         data=request.SerializeToString(),
         headers={"Nats-Auth-Token": TEST_TOKENS.token("caller"), **headers},
         reply="_INBOX.reply.1",
         respond=AsyncMock(),
         _client=SimpleNamespace(max_payload=1024 * 1024, publish=AsyncMock()),
     )
+
+
+def _published(msg):
+    return msg._client.publish.call_args.args[1]
+
+
+def _one_shot(primary, secret, headers):
+    msg = _message("chat", _chat_request(), headers)
     asyncio.run(primary._handle("chat", msg))
-    return pb.ChatResponse.FromString(msg._client.publish.call_args.args[1])
+    return pb.ChatResponse.FromString(_published(msg))
 
 
 def _caller_headers():

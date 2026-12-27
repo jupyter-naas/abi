@@ -22,6 +22,8 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from naas_abi_sdk.agents._model_errors import model_error_sentence
+
 logger = logging.getLogger("naas_abi_sdk.agents")
 
 
@@ -36,6 +38,9 @@ def validate_name(name: str) -> str:
 
 def friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    sentence = model_error_sentence(exc)
+    if sentence is not None:
+        return sentence
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:

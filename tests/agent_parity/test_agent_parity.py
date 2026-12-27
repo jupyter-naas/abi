@@ -289,6 +289,38 @@ def test_model_failure_becomes_a_friendly_answer(runner):
     ]
 
 
+def test_a_provider_refusal_is_named_and_its_text_is_not_logged(runner, caplog):
+    from naas_abi_core.utils.Logger import logger
+
+    refusal = RuntimeError("sk-private")
+    refusal.status_code = 402
+    model = ScriptedChatModel(script=[refusal])
+    sink = logger.add(caplog.handler, level="INFO", format="{message}")
+    try:
+        events = runner.events(runner.make(model), "hi")
+    finally:
+        logger.remove(sink)
+
+    assert events[-2] == {
+        "event": "message",
+        "data": "The model provider's account has no credits left, or not enough for "
+        "this request. An administrator must top it up.",
+    }
+    assert "MODEL_CREDITS_EXHAUSTED" in caplog.text
+    assert "sk-private" not in caplog.text
+
+
+def test_both_runtimes_read_a_model_error_the_same_way():
+    """Two copies on purpose: core runs without the SDK, the SDK never imports core."""
+    from pathlib import Path
+
+    from naas_abi_core.services.model_registry import model_errors
+    from naas_abi_sdk.agents import _model_errors
+
+    core, sdk = (Path(m.__file__).read_text() for m in (model_errors, _model_errors))
+    assert core == sdk
+
+
 def test_recursion_limit_stops_with_a_friendly_answer(runner):
     model = ScriptedChatModel(script=[_uses(_call("add", {"a": 1, "b": 1}))])
     agent = runner.make(model, [add])
