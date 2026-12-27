@@ -169,6 +169,9 @@ describe('Activity page', () => {
     await open(api);
 
     expect(document.querySelector('h2')?.textContent).toBe('Activity');
+    // The title first, the tabs under it (#2322).
+    const [title, views] = ['h2', '[role="tablist"]'].map((selector) => document.querySelector(selector) as HTMLElement);
+    expect(title.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(text()).toContain('2 event types');
     expect(tabs('Activity views').map((t) => t.textContent?.trim())).toEqual(['Overview', 'Events', 'Types']);
     expect(tab('Activity views', 'Overview').getAttribute('aria-selected')).toBe('true');

@@ -36,10 +36,6 @@
   flex-shrink: 0;
 }
 
-.activity-main > :first-child {
-  margin-bottom: var(--space-2);
-}
-
 .activity-head-icon {
   display: inline-flex;
   align-items: center;
