@@ -101,7 +101,7 @@ A Turtle (`.ttl`) ontology-to-Python generator that:
 ### Ruff integration utilities
 - `apply_linting(code: str) -> str` (formats via temporary file if `ruff` available)
 - `_run_ruff(paths: list[str]) -> None`
-- `_find_ruff() -> Optional[str]`
+- `_find_ruff() -> Optional[list[str]]`
 
 ## Configuration/Dependencies
 
@@ -109,7 +109,7 @@ A Turtle (`.ttl`) ontology-to-Python generator that:
   - `rdflib`
   - `pydantic`
 - Optional tooling:
-  - `ruff` (auto-detected as `ruff`, `<venv>/ruff`, or `uvx ruff`) used for:
+  - `ruff` (`$RUFF`, else the one next to the running Python, else `uvx ruff`, else `ruff` on `PATH`) used for:
     - `ruff check --fix --extend-select I`
     - `ruff format`
 - Ontology expectations:
