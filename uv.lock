@@ -4321,6 +4321,9 @@ dev = [
     { name = "ruff" },
     { name = "types-protobuf" },
 ]
+lint = [
+    { name = "ruff" },
+]
 terminal-agent = [
     { name = "langchain-anthropic" },
     { name = "langchain-openai" },
@@ -4370,6 +4373,7 @@ dev = [
     { name = "ruff", specifier = ">=0.13.0" },
     { name = "types-protobuf" },
 ]
+lint = [{ name = "ruff", specifier = ">=0.13.0" }]
 terminal-agent = [
     { name = "langchain-anthropic", specifier = ">=0.3.0,<0.4" },
     { name = "langchain-openai", specifier = ">=0.3.3,<0.4" },

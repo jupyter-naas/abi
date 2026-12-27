@@ -79,7 +79,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Lint
-        run: uvx ruff check libs/naas-abi-marketplace-modules
+        run: uv run --frozen --only-group lint ruff check libs/naas-abi-marketplace-modules
       - name: Offline tests (no broker, no engine, APIs mocked)
         run: uv run --project libs/naas-abi-marketplace-modules --all-extras --python '${{ matrix.python }}' pytest libs/naas-abi-marketplace-modules -q
 
