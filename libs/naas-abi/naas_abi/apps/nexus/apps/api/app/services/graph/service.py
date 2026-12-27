@@ -72,6 +72,11 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
+from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import (
+    TimelineSearch,
+    known_dates,
+    timeline,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     GRAPH,
     GraphRecord,
@@ -109,6 +114,8 @@ GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 GRAPH_UPLOAD_PARSE_SECONDS = 60.0
 # What a path search has past its own time limit, to end its last read and name what it found.
 PATHS_GRACE_SECONDS = 5.0
+# What one page of the timeline may take in all.
+TIMELINE_SECONDS = 20.0
 
 # New graphs are named ``<namespace>graph/<slug>`` (``ontology_iri``); the system
 # graphs below and the graphs already made keep their IRIs.
@@ -2685,6 +2692,32 @@ class GraphService:
             # The search stops itself between two reads; the store has no limit per query,
             # so one that hangs is answered here (its thread ends with that read).
             return await asyncio.wait_for(reads, search.timeout_seconds + PATHS_GRACE_SECONDS)
+        except TimeoutError as exc:
+            raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
+
+    @workspace_graph_operation()
+    async def explorer_timeline(
+        self, workspace_id: str, graph_uris: list[str], search: TimelineSearch
+    ) -> dict[str, Any]:
+        """The dated individuals of the readable graphs asked for, page by page (#2028). The
+        date properties come from the graphs' inventories (the read model's), or from the
+        graphs while one of them has none."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+
+        packs = await self._explorer_packs(workspace_id)
+        selected = resolve_graphs(packs, graph_uris)
+        known = [
+            known_dates(uri, snap["temporal"])
+            for uri, snap in (await self._graph_snapshots(selected)).items()
+            if snap and snap.get("temporal")
+        ]
+        reads = asyncio.to_thread(
+            lambda: timeline(
+                self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI), known
+            )
+        )
+        try:
+            return await asyncio.wait_for(reads, TIMELINE_SECONDS)
         except TimeoutError as exc:
             raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
 

@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.paths import PathSearch
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import knowledge_team
+from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import TimelineSearch
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary import (
     resource_access_postgres as saved_policies,
@@ -43,7 +44,7 @@ from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__
 )
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
-from rdflib import Graph, Literal, URIRef
+from rdflib import RDF, Graph, Literal, URIRef
 
 _CONFIG = SimpleNamespace(
     configuration=SimpleNamespace(
@@ -260,6 +261,50 @@ async def test_a_path_search_answers_when_the_store_hangs(world) -> None:
         await service.explorer_paths(
             "ws-1", [created.uri], PathSearch("urn:a", "urn:z", timeout_seconds=0.05)
         )
+    release.set()
+
+
+@pytest.mark.asyncio
+async def test_the_timeline_reads_only_the_workspaces_graphs(world, team) -> None:
+    """The individual is dated in the other workspace's graph only: here it has no date."""
+    team.grant("both", "member", workspace_container("org-1", "ws-1"))
+    team.grant("both", "member", workspace_container("org-1", "ws-2"))
+    first = await world.create("both", "ws-1", "One")
+    second = await world.create("both", "ws-2", "Two")
+    a = URIRef("urn:a")
+    hired = URIRef("http://ontology.naas.ai/abi/hire_date")
+    with world.acting("both"):
+        for iri, dates in ((first.uri, []), (second.uri, [Literal("2020-01-01")])):
+            graph = Graph()
+            graph.add((a, RDF.type, URIRef("urn:Record")))
+            for value in dates:
+                graph.add((a, hired, value))
+            world.store.insert(graph, URIRef(iri))
+        service = await world.service("both", "ws-1")
+        # No graph named: every one of the workspace's, and no other.
+        for graphs in ([first.uri], []):
+            assert (await service.explorer_timeline("ws-1", graphs, TimelineSearch()))[
+                "items"
+            ] == []
+            undated = await service.explorer_timeline("ws-1", graphs, TimelineSearch(undated=True))
+            assert [item["uri"] for item in undated["items"]] == [str(a)]
+        with pytest.raises(GraphAccessError):
+            await service.explorer_timeline("ws-1", [first.uri, second.uri], TimelineSearch())
+
+
+@pytest.mark.asyncio
+async def test_the_timeline_answers_when_the_store_hangs(world) -> None:
+    created = await world.create("member", "ws-1")
+    service = await world.service("member", "ws-1")
+    release = threading.Event()
+    module = "naas_abi.apps.nexus.apps.api.app.services.graph.service"
+    with (
+        world.acting("member"),
+        patch(f"{module}.TIMELINE_SECONDS", 0.05),
+        patch(f"{module}.timeline", side_effect=lambda *_: release.wait(30)),
+        pytest.raises(GraphServiceUnavailableError),
+    ):
+        await service.explorer_timeline("ws-1", [created.uri], TimelineSearch())
     release.set()
 
 
