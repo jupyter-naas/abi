@@ -172,7 +172,8 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
   const outputs = [...new Set(sheet.models.flatMap((m) => strings(m.architecture?.output_modalities)))];
   const embedding = first?.kind === 'embedding';
   const answers = sheet.answers ?? [];
-  const several = new Set(sheet.models.map((m) => m.provider)).size > 1;
+  // Said once: by the answer order when there is one, else on the provider's row.
+  const markFirst = answers.length < 2 && new Set(sheet.models.map((m) => m.provider)).size > 1;
   return (
     <div className="data-models-sheet">
       <header className="data-models-sheet-head">
@@ -212,7 +213,7 @@ export function ModelSheet({ detail }: { detail: ResourceDetail }) {
               <tr key={`${m.provider}:${m.model_id}`}>
                 <td>
                   <Badge mono>{m.provider}</Badge>
-                  {several && m === first && (
+                  {markFirst && m === first && (
                     <>
                       {' '}
                       <Badge variant="warning">{t('askedFirst')}</Badge>

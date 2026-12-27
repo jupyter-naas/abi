@@ -97,8 +97,14 @@
   text-transform: uppercase;
 }
 
-.data-models-providers-table th:first-child {
+/* `.data-kv` sizes a label column: here every heading is one. */
+.data-models-providers-table thead th {
   width: auto;
+  word-break: normal;
+}
+
+.data-models-providers-table td:first-child {
+  white-space: nowrap;
 }
 
 .data-models-id {

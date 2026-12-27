@@ -94,7 +94,7 @@ def _registry(router=None, openai=None, sonnet=None, **routing: Any):
     """``gpt-6.2-sol`` at two providers and Claude Sonnet, each failing as told."""
     routing = routing or {"default_chat_model": CHAIN}
     registry = ModelRegistryService(**routing)
-    models = {
+    models: dict[str, Any] = {
         "openai": _chat("openai", "openai", error=openai),
         "router": _chat("router", "openrouter", error=router),
         "sonnet": _chat("sonnet", "anthropic", error=sonnet),
@@ -385,7 +385,8 @@ def test_two_embedding_models_cannot_back_each_other_up():
 
 class _Voice(SpeechSynthesizer):
     def __init__(self, error: Exception | None = None) -> None:
-        self.error, self.voices = error, []
+        self.error = error
+        self.voices: list[str | None] = []
 
     async def aspeak(self, text, *, voice=None, narration=False):
         self.voices.append(voice)

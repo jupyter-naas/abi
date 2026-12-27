@@ -123,6 +123,24 @@ describe('model registry view', () => {
     const order = [...host.querySelectorAll('.data-models-answers li')].map((li) => li.textContent);
     expect(order).toEqual(['gpt-6.2-sol openrouter', 'gpt-6.2-sol openai', 'claude-sonnet-5 anthropic']);
     expect(host.textContent).toContain('backup chat');
+    expect(host.textContent).not.toContain('asked first');
+  });
+
+  it('marks the provider asked first when nothing backs the model up', async () => {
+    const model = { model_id: 'm', kind: 'chat' };
+    const value = {
+      canonical_id: 'm',
+      default_for: [],
+      models: [
+        { ...model, provider: 'openrouter' },
+        { ...model, provider: 'openai' },
+      ],
+      answers: [{ model: 'm', provider: 'openrouter' }],
+    };
+    const detail: ResourceDetail = { entry, content: null, view: { type: 'json', value } };
+    const host = await render(modelRegistryView.preview!(detail, {}));
+
+    expect(host.querySelector('.data-models-answers')).toBeNull();
     expect(host.textContent?.match(/asked first/g)).toHaveLength(1);
   });
 });
