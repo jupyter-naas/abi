@@ -173,7 +173,8 @@ documents.ensure_collection(
   nearest-rank quantile of a field when asked. A list, an object, bytes and an
   absent field group as None; booleans are not numbers. With `limit`, the first
   documents in `order_by` are summed and `truncated` says there were more. An `in`
-  or `nin` names up to 10,000 values here (`MAX_AGGREGATE_IN_VALUES`), 500 elsewhere.
+  or `nin` names up to 10,000 values here (`MAX_AGGREGATE_IN_VALUES`), 500 elsewhere; SQLite
+  binds 32,766 values in one query, all its filters together.
   Both SQL backends group the rows in one statement (`DocumentSQL.aggregate`); the
   contract tests hold their figures to those of the Python `fold`.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
