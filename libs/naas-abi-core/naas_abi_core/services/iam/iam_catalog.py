@@ -20,6 +20,7 @@ from naas_abi_core.services.iam.catalog import (
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
 from naas_abi_core.services.secret.iam_catalog import SEALS as SECRET_SEALS
+from naas_abi_core.services.triple_store.iam_catalog import SEALS as GRAPH_SEALS
 
 SERVICE = "iam"
 SUBJECT_PREFIX = "abi.iam.v1"
@@ -340,4 +341,4 @@ CATALOG = ActionCatalog(
 
 # Sealed in code, each next to its service: no policy, no API and
 # no OBO user opens them.
-SEALS: tuple[Seal, ...] = (*DOCUMENT_SEALS, *SECRET_SEALS)
+SEALS: tuple[Seal, ...] = (*DOCUMENT_SEALS, *SECRET_SEALS, *GRAPH_SEALS)

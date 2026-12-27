@@ -4012,23 +4012,11 @@
       },
       "overview": "Resumen",
       "breakdown": "Desglose",
-      "acrossGraphs": "Las instancias de los grafos seleccionados",
       "instances": {
         "classInstances": "Instancias de la clase",
-        "allInstances": "Todas las instancias",
         "selectedGraph": "Grafo seleccionado",
         "allGraphs": "Todos los grafos",
-        "loading": "Cargando instancias…",
-        "noMatchTitle": "Ninguna instancia coincide con esta búsqueda.",
-        "noMatchDescription": "Nada en {graph} coincide con «{search}».",
-        "none": "No hay instancias en esta selección.",
-        "rowNote": "una fila por instancia y grafo",
-        "inSelectedGraphs": "{count, plural, one {# instancia} other {# instancias}} en los grafos seleccionados",
-        "selectToInspect": "seleccione una instancia para inspeccionarla",
-        "readOnly": "solo lectura",
-        "openInOntology": "Abrir en Ontología",
-        "search": "Buscar instancias",
-        "searchPlaceholder": "Busque instancias y pulse Intro…"
+        "openInOntology": "Abrir en Ontología"
       }
     },
     "networkBar": {
@@ -4235,23 +4223,6 @@
       "universe": "Universo de conocimiento",
       "composition": "Composición del conocimiento",
       "loading": "Cargando el conocimiento de estos grafos…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Etiqueta",
-        "class": "Clase",
-        "graph": "Grafo",
-        "uri": "URI",
-        "bucket": "Categoría",
-        "outgoing": "Salientes",
-        "incoming": "Entrantes",
-        "properties": "Propiedades"
-      },
-      "onPage": "{count, plural, one {# instancia en esta página} other {# instancias en esta página}}",
-      "pagingTitle": "El servidor pagina las instancias; los encabezados ordenan y filtran la página mostrada.",
-      "paging": "los encabezados ordenan y filtran esta página",
-      "label": "Instancias",
-      "noun": "instancias"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",

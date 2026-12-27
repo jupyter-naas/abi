@@ -20,6 +20,7 @@ import {
   Files,
   BrainCircuit,
   Search,
+  GraphStar,
   Bot,
   LayoutGrid,
   Network,
@@ -55,6 +56,7 @@ export type OrgSettingsSlug =
   | 'users'
   | 'groups'
   | 'analytics'
+  | 'knowledge-graph'
   | 'policies'
   | 'features'
   | 'core-services'
@@ -92,6 +94,8 @@ export const orgSettingsNav: readonly OrgSettingsSection[] = [
   { slug: 'groups', icon: Group, needs: 'groups' },
   // The API decides (`ReadOrganizationAnalytics`, its owners and admins by default).
   { slug: 'analytics', icon: BarChart3, needs: 'analytics' },
+  // The organization's own graph (#2235), read only: what it is made of.
+  { slug: 'knowledge-graph', icon: GraphStar, adminOnly: true },
   // "<O> access", the ceiling of every workspace of the organization (or another of its
   // policies, picked in the page): its features, core services and modules.
   // The policies first: Features, Core Services and Modules edit one of them.

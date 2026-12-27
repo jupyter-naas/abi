@@ -614,3 +614,34 @@ async def test_a_graph_holds_one_logo_a_url_or_a_path_set_only_by_its_writers(wi
     viewer = await wired.service("viewer", "ws-1")
     with wired.world.acting("viewer"), pytest.raises(GraphAccessError):
         await viewer.set_graph_logo("ws-1", sales.uri, "url", "https://example.org/x.png")
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_whose_hierarchy_was_not_read_is_not_kept(wired):
+    """A store that timed out once left the classes without a bucket for an hour."""
+    from uuid import uuid4
+
+    from naas_abi.apps.nexus.apps.api.app.services.graph import explorer
+
+    created = await wired.create("member", "ws-1", f"Sales {uuid4().hex[:8]}")
+    await wired.person("member", "ws-1", created.uri, "Alice Martin")
+    await wired.settle()
+    service = await wired.service("member", "ws-1")
+    read = explorer.rows
+
+    def failing(store, query):
+        if "?child ?kind ?parent" in query:
+            raise TimeoutError("the store is busy")
+        return read(store, query)
+
+    async def listed() -> dict:
+        with wired.world.acting("member"):
+            return await service.explorer_catalog("ws-1", [created.uri])
+
+    with patch.object(explorer, "rows", side_effect=failing):
+        assert {c["uri"] for c in (await listed())["classes"]} >= {PERSON}
+    enrich = explorer._enrich_catalog_classes
+    with patch.object(explorer, "_enrich_catalog_classes", side_effect=enrich) as reads:
+        await listed()
+        await listed()
+    assert reads.call_count == 1
