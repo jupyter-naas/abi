@@ -71,11 +71,9 @@ _WILDCARD_RESOLVER_KEY = "CODER_WILDCARD_CERT_RESOLVER"
 # .deploy/docker files the compose mounts, rendered from the local and coding
 # templates `abi deploy local` uses.
 _LOCAL_FILES = (
-    "docker/postgres/initdb/001-create-dagster-db.sql",
     "docker/postgres/initdb/002-create-nexus-db.sql",
     "docker/postgres/initdb/005-create-ducklake-db.sql",
     "docker/nats/nats.conf",
-    "docker/dagster/dagster.yaml",
     "docker/jaeger/jaeger.yaml",
     "docker/chromium-seccomp.json",
 )

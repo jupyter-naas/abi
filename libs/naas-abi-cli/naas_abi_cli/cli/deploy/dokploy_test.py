@@ -189,7 +189,7 @@ def test_the_stack_has_no_edge_of_its_own_and_publishes_no_port(
         assert "ports" not in service, name
     assert compose["networks"]["dokploy-network"] == {"external": True}
     assert ("nats" in services) is nats
-    assert ("dagster" in services) is not nats
+    assert "dagster" not in services
     assert ("rabbitmq" in services) is not nats
     for name in ("coder", "forgejo", "act-runner", "coding-init"):
         assert (name in services) is coding
@@ -636,17 +636,15 @@ def test_the_dokploy_config_keeps_secrets_on_volumes(
     assert _secret_adapters(project) == (
         [_PERSISTENT, _PROJECT_DOTENV] + ([_MINTED] if coding else [])
     )
-    # Every service that reads the config has the writable secrets volume.
-    readers = ["abi"] + ([] if nats else ["dagster"])
-    for name in readers:
-        assert "abi_secrets:/var/lib/abi-secrets" in services[name]["volumes"], name
-        command = services[name]["command"][-1]
-        assert command.startswith("touch /var/lib/abi-secrets/.env .env && ")
-        # The config's own secrets are added empty to the volume file; never
-        # the stack's (set in the Environment tab) or the minted tokens.
-        assert "for k in OPENROUTER_API_KEY; do" in command
-        if coding:
-            assert "coding_secrets:/run/abi-secrets:ro" in services[name]["volumes"]
+    # The service that reads the config has the writable secrets volume.
+    assert "abi_secrets:/var/lib/abi-secrets" in services["abi"]["volumes"]
+    command = services["abi"]["command"][-1]
+    assert command.startswith("touch /var/lib/abi-secrets/.env .env && ")
+    # The config's own secrets are added empty to the volume file; never
+    # the stack's (set in the Environment tab) or the minted tokens.
+    assert "for k in OPENROUTER_API_KEY; do" in command
+    if coding:
+        assert "coding_secrets:/run/abi-secrets:ro" in services["abi"]["volumes"]
     assert "abi_secrets" in compose["volumes"]
     if coding:
         init = services["coding-init"]
@@ -886,7 +884,7 @@ def test_two_stacks_on_one_server_never_call_each_other(tmp_path: Path) -> None:
             if "dokploy-network" not in service.get("networks", []):
                 continue
             # The calls a container on both networks makes: its environment,
-            # and for abi and dagster the engine config.
+            # and for abi the engine config.
             values = list(service.get("environment") or [])
             if isinstance(service.get("environment"), dict):
                 values = list(service["environment"].values())

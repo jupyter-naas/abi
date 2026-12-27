@@ -7,8 +7,10 @@ Command Line Interface (CLI) tool for building and managing ABI (Agentic Brain I
 `naas-abi-cli` provides a comprehensive set of commands to create, configure, deploy, and interact with ABI projects. It serves as the primary entry point for developers working with the ABI framework, enabling quick project setup, agent interaction, and cloud deployment.
 
 Since 3.0, `abi new project` creates projects that run on NATS and `abi new
-module` creates remote modules (`naas-abi-sdk`). Dagster and RabbitMQ are
-legacy extras for projects without NATS, removed in the next major. Upgrading
+module` creates remote modules (`naas-abi-sdk`). RabbitMQ is a
+legacy extra for projects without NATS, removed in the next major. The CLI no
+longer runs Dagster: module jobs on NATS schedule work, and a project without
+NATS schedules none. Upgrading
 a 2.x project: [Migrate from 2.x to 3.0](https://docs.naas.ai/user-guide/upgrade/migrate-to-3).
 Every command: [CLI Reference](https://docs.naas.ai/user-guide/reference/cli). Start with [Install and prerequisites](https://docs.naas.ai/user-guide/get-started/install) and the [Quickstart](https://docs.naas.ai/user-guide/get-started/quickstart); deploy with [Docker](https://docs.naas.ai/user-guide/deploy/local-docker), [Dokploy](https://docs.naas.ai/user-guide/deploy/dokploy) or [production](https://docs.naas.ai/user-guide/deploy/production).
 
@@ -42,9 +44,7 @@ callout and of its connection warden (`NATS_ENGINE_PASSWORD`,
 seed (`NATS_AUTH_CALLOUT_SEED`, `NATS_AUTH_CALLOUT_ISSUER`). Modules log in with
 their own service keys, and the engine gives each connection the subjects its
 approved policy allows. The Docker stack starts the
-`nats` service, keeps RabbitMQ behind the `rabbitmq` profile and runs no
-Dagster: one engine hosts discovery, and module jobs replace Dagster's
-schedules. The broker's monitoring port answers on the stack's `nats-monitor`
+`nats` service, keeps RabbitMQ behind the `rabbitmq` profile. The broker's monitoring port answers on the stack's `nats-monitor`
 network only: `docker compose exec nats wget -qO- http://nats-monitor:8222/healthz`
 (or `/connz`).
 
@@ -89,7 +89,7 @@ holds no signing secret.
   `naas-abi-cli-v<version>`, so they match the CLI and never move),
   `Dockerfile`, `README.md`, `AGENTS.md`, ready for `git init`.
 - **`--in-engine`** (alias `--local`) creates the classic module the engine
-  loads (agents, integrations, pipelines, workflows, orchestrations,
+  loads (agents, integrations, pipelines, workflows,
   ontologies); add it under `modules:`. It is the default in a project whose
   config has no `nats:` block, where nothing would run a remote module;
   **`--remote`** creates a remote one there anyway, ready for when the
@@ -102,8 +102,7 @@ and `abi new integration` write `naas-abi-sdk` classes (`Workflow`, `Pipeline`,
 `Integration`, no `naas_abi_core`) with a test beside them: put them in the
 module's `workflows/`, `pipelines/` and `integrations/` folders, and the module
 finds and builds the workflows and pipelines, whose agents call them with
-`as_tools()`. `abi new orchestration` scaffolds core code, so it refuses and says
-to declare a `@job` instead.
+`as_tools()`. To schedule work, declare a `@job`.
 
 **Example:**
 ```bash
@@ -203,7 +202,7 @@ abi module list
 ### Local dev stack
 
 #### `abi dev up [--service <name>]... [-d] [--with-nats/--without-nats] [--with-tracing]`
-Runs the stack natively (no Docker). When the project config has a `nats:` block, the engine runs in NATS mode: oxigraph, nats, api, nexus-web, then the `dev.modules`. Dagster is left out (module jobs replace it). It needs `nats-server` 2.14 or later on `PATH` and fails with an install hint without it (or with an older one), rather than falling back to in-process mode. A project without a `nats:` block runs in-process with oxigraph, api, dagster and nexus-web. `--with-nats` and `--without-nats` choose the mode whatever the config says; `--without-nats` on a NATS project writes an overlay that sets `nats: null`. `--with-tracing` adds Jaeger: traces stay on disk in `storage/jaeger` (Badger) for 7 days, across restarts, and `abi dev nuke` deletes them. `abi dev down`, `abi dev status`, `abi dev logs <name> [-f]` manage it; pids and logs live in `.abi/dev/`. The discovery project is the config's `nats.discovery.project`, else the folder name.
+Runs the stack natively (no Docker). When the project config has a `nats:` block, the engine runs in NATS mode: oxigraph, nats, api, nexus-web, then the `dev.modules`. It needs `nats-server` 2.14 or later on `PATH` and fails with an install hint without it (or with an older one), rather than falling back to in-process mode. A project without a `nats:` block runs in-process with oxigraph, api and nexus-web, and nothing schedules work there. `--with-nats` and `--without-nats` choose the mode whatever the config says; `--without-nats` on a NATS project writes an overlay that sets `nats: null`. `--with-tracing` adds Jaeger: traces stay on disk in `storage/jaeger` (Badger) for 7 days, across restarts, and `abi dev nuke` deletes them. `abi dev down`, `abi dev status`, `abi dev logs <name> [-f]` manage it; pids and logs live in `.abi/dev/`. The discovery project is the config's `nats.discovery.project`, else the folder name.
 
 In NATS mode, the SDK modules listed under `dev.modules` in the project config (`abi new module` adds them) start once the api is ready, each under a supervisor that restarts it when it exits on its own (backing off from 1 s to 30 s):
 
@@ -255,10 +254,10 @@ Writes the project's Docker Compose stack (`docker-compose.yml`, `.deploy/`).
 `--regenerate` re-renders it from the current templates, after a backup.
 
 - A project with a `nats:` block gets the NATS stack: a `nats` service the
-  engine waits for, no Dagster, RabbitMQ behind the `rabbitmq` profile.
-- A project without one keeps the classic stack (Dagster and RabbitMQ, legacy)
-  with a `nats` service behind the `nats` profile, and `uv add`s the
-  `naas-abi-core[dagster,rabbitmq]` extras it needs (commit `pyproject.toml`
+  engine waits for, RabbitMQ behind the `rabbitmq` profile.
+- A project without one keeps the classic stack (RabbitMQ, legacy, and
+  nothing that schedules work) with a `nats` service behind the `nats` profile,
+  and `uv add`s the `naas-abi-core[rabbitmq]` extra it needs (commit `pyproject.toml`
   and `uv.lock`).
 - It writes `.deploy/docker/nats/nats.conf` (the broker users `engine`,
   `auth` and `sys`, the system account, and the auth callout that admits every
@@ -273,8 +272,7 @@ Writes the project's Docker Compose stack (`docker-compose.yml`, `.deploy/`).
   send their spans to it, and it keeps them on disk (Badger, `jaeger_data`
   volume) for 7 days, so a restart of Jaeger loses none. Read them in Nexus,
   System > Traces. The Jaeger UI has no login: it is on `127.0.0.1:16686` only.
-  Jaeger is on a network that only the engines join (`abi`, and `dagster` in a
-  project without NATS): remote modules cannot read traces or send spans. With `sample_ratio: 1.0` (the default)
+  Jaeger is on a network that only the engine joins (`abi`): remote modules cannot read traces or send spans. With `sample_ratio: 1.0` (the default)
   Jaeger keeps every request for 7 days: on a busy stack, set
   `telemetry.sample_ratio` lower (for example `0.1`) to use less disk.
   A project made before this adds the `telemetry:` block to its
@@ -369,7 +367,7 @@ later or move the deployment to another host.
 **What it does:**
 - Resolves the compose project and its stateful volumes (`postgres_data`,
   `minio_data`, `fuseki_data`, `qdrant_storage`, `redis_data`, `rabbitmq_data`,
-  `headscale_data`); transient volumes (caddy certs, dagster history, caches,
+  `headscale_data`); transient volumes (caddy certs, caches,
   the headscale socket dir) are skipped
 - Gracefully stops the stack so the copy is consistent, archives each volume plus
   the host `storage/` directory, writes a `manifest.json` (timestamp, git commit,

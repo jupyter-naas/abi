@@ -14,9 +14,8 @@ What is captured:
     DuckLake catalog, and DuckLake data files). Because the stack is stopped,
     this is coherent with a PostgreSQL DuckLake catalog in ``postgres_data``.
 
-Transient volumes (caddy certs, dagster run history, build/model caches, and
-the headscale ``headscale_run`` socket dir) are skipped -- they rebuild
-themselves.
+Transient volumes (caddy certs, build/model caches, and the headscale
+``headscale_run`` socket dir) are skipped -- they rebuild themselves.
 """
 
 import hashlib
@@ -43,7 +42,7 @@ from .stack_runtime import run_compose
 # rabbitmq (legacy) holds durable queues (see the hostname note in
 # docker-compose.yml -- the node name must be stable for its data to survive a
 # restore); headscale_data holds the users/nodes SQLite DB + noise key. The headscale_run socket dir, caddy
-# certs, dagster run history, and build/model caches are intentionally excluded.
+# certs and build/model caches are intentionally excluded.
 DATA_VOLUMES: tuple[str, ...] = (
     "postgres_data",
     "minio_data",

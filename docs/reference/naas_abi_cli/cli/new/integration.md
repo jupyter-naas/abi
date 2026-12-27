@@ -17,7 +17,6 @@
 - Click command: `naas-abi-cli new integration INTEGRATION_NAME [INTEGRATION_NAME_PATH]`
   - `_new_integration` detects the target with `is_remote_module(target_dir(integration_path))` and calls `new_integration(..., remote=remote)`.
   - In a remote module it prints what to do next: nothing in the engine consumes an integration: build it in a workflow, pipeline or agent, with credentials from `self.engine.services.secret` (declare the `secret` service).
-  - It does not refuse in a remote module (only `abi new orchestration` does).
 
 ## Configuration/Dependencies
 - **Python packages**
