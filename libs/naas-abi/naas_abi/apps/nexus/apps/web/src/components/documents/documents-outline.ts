@@ -1,5 +1,6 @@
 import { msg } from '@/i18n/message';
 import { officeApiError } from '@/components/office/office-page';
+import { officeConflict } from '@/lib/office-revision';
 import { useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { authFetch } from '@/stores/auth';
@@ -76,6 +77,8 @@ export type SectionMutationResult = {
   section_count: number;
   ids?: Array<string | null>;
   html?: string;
+  /** The revision of `html`. */
+  commit_sha?: string;
   sections?: SectionOutlineItem[];
 };
 
@@ -313,6 +316,7 @@ export function clampSectionIndex(index: number, count: number): number {
 export async function applyDocumentCommands(
   workspaceId: string,
   slug: string,
+  base: string,
   requests: DocumentCommand[],
 ): Promise<SectionMutationResult> {
   const res = await authFetch(
@@ -320,7 +324,7 @@ export async function applyDocumentCommands(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workspace_id: workspaceId, requests }),
+      body: JSON.stringify({ workspace_id: workspaceId, base, requests }),
     },
   );
   const payload = (await res.json().catch(() => ({}))) as {
@@ -328,17 +332,19 @@ export async function applyDocumentCommands(
     heading_index?: number;
     heading_count?: number;
     html?: string;
+    commit_sha?: string;
     outline?: SectionOutlineItem[];
     detail?: unknown;
   };
   if (!res.ok) {
-    throw officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
+    throw officeConflict(res.status, payload.detail) ?? officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return {
     ok: Boolean(payload.ok),
     section_index: payload.heading_index ?? 0,
     section_count: payload.heading_count ?? 0,
     html: payload.html,
+    commit_sha: payload.commit_sha,
     sections: payload.outline,
   };
 }
@@ -346,6 +352,7 @@ export async function applyDocumentCommands(
 async function postSectionMutation(
   workspaceId: string,
   slug: string,
+  base: string,
   action: 'insert' | 'delete' | 'duplicate' | 'reorder',
   body: Record<string, unknown>,
 ): Promise<SectionMutationResult> {
@@ -354,14 +361,14 @@ async function postSectionMutation(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workspace_id: workspaceId, ...body }),
+      body: JSON.stringify({ workspace_id: workspaceId, base, ...body }),
     },
   );
   const payload = (await res.json().catch(() => ({}))) as SectionMutationResult & {
     detail?: unknown;
   };
   if (!res.ok) {
-    throw officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
+    throw officeConflict(res.status, payload.detail) ?? officeApiError(documentsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }
@@ -369,11 +376,12 @@ async function postSectionMutation(
 export function insertSection(
   workspaceId: string,
   slug: string,
+  base: string,
   afterIndex: number,
   layout: SectionLayout,
   title = '',
 ): Promise<SectionMutationResult> {
-  return postSectionMutation(workspaceId, slug, 'insert', {
+  return postSectionMutation(workspaceId, slug, base, 'insert', {
     after_index: afterIndex,
     layout,
     title,
@@ -383,26 +391,29 @@ export function insertSection(
 export function deleteSection(
   workspaceId: string,
   slug: string,
+  base: string,
   index: number,
 ): Promise<SectionMutationResult> {
-  return postSectionMutation(workspaceId, slug, 'delete', { index });
+  return postSectionMutation(workspaceId, slug, base, 'delete', { index });
 }
 
 export function duplicateSection(
   workspaceId: string,
   slug: string,
+  base: string,
   index: number,
 ): Promise<SectionMutationResult> {
-  return postSectionMutation(workspaceId, slug, 'duplicate', { index });
+  return postSectionMutation(workspaceId, slug, base, 'duplicate', { index });
 }
 
 export function reorderSections(
   workspaceId: string,
   slug: string,
+  base: string,
   fromIndex: number,
   toIndex: number,
 ): Promise<SectionMutationResult> {
-  return postSectionMutation(workspaceId, slug, 'reorder', {
+  return postSectionMutation(workspaceId, slug, base, 'reorder', {
     from_index: fromIndex,
     to_index: toIndex,
   });

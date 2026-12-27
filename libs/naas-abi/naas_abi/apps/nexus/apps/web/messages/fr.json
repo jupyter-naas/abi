@@ -2377,6 +2377,12 @@
       "read": {
         "target": "{noun, select, document {ce document} workbook {ce classeur} other {cette présentation}}"
       },
+      "conflict": {
+        "message": "{noun, select, document {Ce document a changé ailleurs : vos modifications ne sont pas enregistrées. Chargez la dernière version (vos modifications sont abandonnées) ou enregistrez la vôtre à la place.} workbook {Ce classeur a changé ailleurs : vos modifications ne sont pas enregistrées. Chargez la dernière version (vos modifications sont abandonnées) ou enregistrez la vôtre à la place.} other {Cette présentation a changé ailleurs : vos modifications ne sont pas enregistrées. Chargez la dernière version (vos modifications sont abandonnées) ou enregistrez la vôtre à la place.}}",
+        "loadLatest": "Charger la dernière",
+        "keepMine": "Enregistrer la mienne",
+        "reloaded": "{noun, select, document {Ce document a changé ailleurs : il a été rechargé dans sa dernière version.} workbook {Ce classeur a changé ailleurs : il a été rechargé dans sa dernière version.} other {Cette présentation a changé ailleurs : elle a été rechargée dans sa dernière version.}}"
+      },
       "statusBar": {
         "refresh": "{noun, select, document {Actualiser le document depuis l’espace de travail (⌘R)} workbook {Actualiser le classeur depuis l’espace de travail (⌘R)} other {Actualiser la présentation depuis l’espace de travail (⌘R)}}"
       },

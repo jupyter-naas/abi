@@ -144,4 +144,22 @@ describe('createOfficeSaveQueue', () => {
     expect(outcome.status).toBe('failed');
     expect(queue.isSaving()).toBe(false);
   });
+
+  it('tells when the saves under way have ended', async () => {
+    const { calls, write } = controlledWriter();
+    const queue = createOfficeSaveQueue(write);
+    await queue.settled();
+    queue.edit('v1');
+    void queue.save();
+    let settled = false;
+    const wait = queue.settled().then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    calls[0].done.reject(new Error('offline'));
+    await wait;
+    expect(settled).toBe(true);
+  });
 });
