@@ -24,6 +24,88 @@
 
 <!-- version list -->
 
+## v7.13.4 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: Close the gaps found in review ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`1ef3a08`](https://github.com/jupyter-naas/abi/commit/1ef3a0824b88af12ff074530d46332388edd682f))
+
+- **core**: Say why a model provider refused a call
+  ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`a73bbfe`](https://github.com/jupyter-naas/abi/commit/a73bbfe510bc77c8d7b30559209fb218ffec2389))
+
+- **onto2py**: Lint generated code with the ruff of the running environment
+  ([#2341](https://github.com/jupyter-naas/abi/pull/2341),
+  [`662194a`](https://github.com/jupyter-naas/abi/commit/662194aa2f6088523c100277a38d2fd6afbc8431))
+
+### Refactoring
+
+- **core**: One place for the model error sentences
+  ([#2340](https://github.com/jupyter-naas/abi/pull/2340),
+  [`4d3c677`](https://github.com/jupyter-naas/abi/commit/4d3c67768afe9a8be8436d00f1865ad65fbdfa7c))
+
+
+## v7.13.3 (2026-12-27)
+
+### Bug Fixes
+
+- **iam**: Grantable with Denies searches a pattern once, not per workspace
+  ([#2335](https://github.com/jupyter-naas/abi/pull/2335),
+  [`d09429a`](https://github.com/jupyter-naas/abi/commit/d09429aa810984f0e5a7b4ef59323625dab42339))
+
+### Refactoring
+
+- **iam**: Keep the new search helpers away from _breadth
+  ([#2335](https://github.com/jupyter-naas/abi/pull/2335),
+  [`138d698`](https://github.com/jupyter-naas/abi/commit/138d69812d774d38a313a009c24457469f00b091))
+
+- **iam**: Overlaps shortcuts spend no more states than the search
+  ([#2335](https://github.com/jupyter-naas/abi/pull/2335),
+  [`c4327c1`](https://github.com/jupyter-naas/abi/commit/c4327c11b5cd80381a005e76b64a5b01fb67c2b5))
+
+- **iam**: Share the search between containers instead of guessing before it
+  ([#2335](https://github.com/jupyter-naas/abi/pull/2335),
+  [`b242e94`](https://github.com/jupyter-naas/abi/commit/b242e942e45f1ec595016ae411b12bf08535571d))
+
+### Testing
+
+- **iam**: A wildcard after a variable is held as after an id
+  ([#2335](https://github.com/jupyter-naas/abi/pull/2335),
+  [`6231063`](https://github.com/jupyter-naas/abi/commit/6231063d9e4849695975e7d6aa43c0f899ba3e14))
+
+
+## v7.13.2 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: List every branch of a Forgejo repository
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`6407ac9`](https://github.com/jupyter-naas/abi/commit/6407ac94ad846d5e48d8c60cc0607d56fb74b008))
+
+- **nexus**: Refuse a stale save of a workbook or a document
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`b0f5b01`](https://github.com/jupyter-naas/abi/commit/b0f5b0162879cdc36e0ccfe80d71dc9ae32ac635))
+
+### Build System
+
+- **repo**: Lint with the ruff of uv.lock everywhere
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`da6ae32`](https://github.com/jupyter-naas/abi/commit/da6ae326f148f215726a07319fe6a41a33c0e2ca))
+
+### Documentation
+
+- **repo**: Shorter notes on the ruff that lints
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`ca2ee3d`](https://github.com/jupyter-naas/abi/commit/ca2ee3dd3ee16dfbaf4eaa6a18c7283485e8b971))
+
+### Refactoring
+
+- **nexus**: One place decides an office save conflict
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`e454b15`](https://github.com/jupyter-naas/abi/commit/e454b1579a758cef9bb6a77f8d4ad4516c527fec))
+
+
 ## v7.13.1 (2026-12-27)
 
 ### Performance Improvements

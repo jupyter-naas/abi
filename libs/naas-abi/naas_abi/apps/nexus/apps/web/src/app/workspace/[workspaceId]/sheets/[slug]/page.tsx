@@ -5,6 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { msg, useText, UserError, type Text } from '@/i18n/message';
 import { officeApiError, officeErrorText } from '@/components/office/office-page';
+import { OfficeConflictNotice } from '@/components/office/office-conflict';
+import { createOfficeRevision, OfficeConflictError, officeConflict } from '@/lib/office-revision';
 import { officeExportError } from '@/components/office/office-export';
 import { useNavText } from '@/components/shell/nav-registry';
 import { Loader2 } from 'lucide-react';
@@ -211,6 +213,8 @@ export default function SheetsEditorPage() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<Text | null>(null);
   const [status, setStatus] = useState<Text | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [revision] = useState(() => createOfficeRevision(setConflict));
   const [mode, setMode] = useState<SheetsEditorMode>('preview');
   const [mutating, setMutating] = useState(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -277,8 +281,8 @@ export default function SheetsEditorPage() {
   );
 
   const loadWorkbook = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
-      if (!workspaceId || !slug) return;
+    async (opts?: { quiet?: boolean; ensureRuntime?: boolean; keepEdits?: boolean }): Promise<boolean> => {
+      if (!workspaceId || !slug) return false;
       const quiet = Boolean(opts?.quiet);
       const wantsRuntime = opts?.ensureRuntime !== false;
       const ensureRuntime = wantsRuntime && !isMobileViewport();
@@ -302,7 +306,7 @@ export default function SheetsEditorPage() {
             { cache: 'no-store' },
           ),
         ]);
-        if (gen !== loadGenRef.current) return;
+        if (gen !== loadGenRef.current) return false;
         if (!projRes.ok || !workbookRes.ok) {
           const body = (await (projRes.ok ? workbookRes : projRes)
             .json()
@@ -313,8 +317,18 @@ export default function SheetsEditorPage() {
           title: string;
           branch?: string;
         };
-        const workbook = (await workbookRes.json()) as { html: string; source?: string };
-        if (gen !== loadGenRef.current) return;
+        const workbook = (await workbookRes.json()) as {
+          html: string;
+          commit_sha?: string;
+          source?: string;
+        };
+        if (gen !== loadGenRef.current) return false;
+        if (opts?.keepEdits && dirtyRef.current) {
+          // Edits made while this load ran: they stay, on the revision they started from.
+          setStatus(msg('documents.office.page.updatedOnServer', { noun: 'workbook' }));
+          return false;
+        }
+        revision.load(workbook.commit_sha ?? '');
         setTitle(proj.title);
         setHtml(workbook.html);
         setPreviewHtml(workbook.html);
@@ -347,11 +361,11 @@ export default function SheetsEditorPage() {
         setRefreshing(false);
         if (ensureRuntime) {
           const runtime = await ensureSheetsRuntime(workspaceId, slug, quiet ? 2 : 6);
-          if (gen !== loadGenRef.current) return;
-          applyRuntime(runtime);
+          if (gen === loadGenRef.current) applyRuntime(runtime);
         }
+        return true;
       } catch (e) {
-        if (gen !== loadGenRef.current) return;
+        if (gen !== loadGenRef.current) return false;
         const message = (e as Error).message;
         const shown = officeErrorText(e);
         // Workbook load Forgejo races are not a Coder outage; keep banners separate.
@@ -366,6 +380,7 @@ export default function SheetsEditorPage() {
           const friendly = friendlyRuntimeDetail(message);
           setRuntimeStatus('degraded', friendly ? text(friendly) : null);
         }
+        return false;
       } finally {
         if (gen === loadGenRef.current) {
           setLoading(false);
@@ -383,6 +398,7 @@ export default function SheetsEditorPage() {
       setWorkbookSource,
       setSelectedIndex,
       applyRuntime,
+      revision,
       text,
     ],
   );
@@ -420,7 +436,7 @@ export default function SheetsEditorPage() {
       setStatus(msg('documents.office.page.updatedOnServer', { noun: 'workbook' }));
       return;
     }
-    void loadWorkbook({ quiet: true, ensureRuntime: false });
+    void loadWorkbook({ quiet: true, ensureRuntime: false, keepEdits: true });
   }, [refreshToken, loadWorkbook]);
 
   useEffect(() => {
@@ -448,26 +464,29 @@ export default function SheetsEditorPage() {
   const save = useCallback(async () => {
     const workbook = htmlRef.current;
     if (!workspaceId || !slug || !workbook) return;
-    if (saveInFlight.current) return;
+    if (saveInFlight.current || revision.inConflict()) return;
     saveInFlight.current = true;
     setSaving(true);
     setError(null);
     setStatus(null);
+    const saved = revision.saving();
     try {
       const res = await authFetch(`/api/sheets/projects/${encodeURIComponent(slug)}/workbook`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspace_id: workspaceId,
+          base: revision.base(),
           html: workbook,
           message: `chore(workbook): update ${slug}`,
         }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        throw officeApiError(sheetsApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
+        throw officeConflict(res.status, body.detail) ?? officeApiError(sheetsApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
       }
       const body = (await res.json()) as { commit_sha?: string };
+      saved(body.commit_sha);
       // A save response must not clear edits made while that save was in flight.
       if (htmlRef.current === workbook) {
         dirtyRef.current = false;
@@ -475,7 +494,7 @@ export default function SheetsEditorPage() {
       }
       setStatus(msg('documents.office.page.saved', { sha: body.commit_sha ? body.commit_sha.slice(0, 7) : 'none', newer: 'no' }));
     } catch (e) {
-      setError(officeErrorText(e));
+      if (!revision.refused(e)) setError(officeErrorText(e));
     } finally {
       saveInFlight.current = false;
       setSaving(false);
@@ -484,7 +503,7 @@ export default function SheetsEditorPage() {
         saveTimer.current = setTimeout(() => void saveRef.current(), SHEETS_MANUAL_EDIT_IDLE_MS);
       }
     }
-  }, [workspaceId, slug]);
+  }, [workspaceId, slug, revision]);
 
   const saveToMyDrive = useCallback(async () => {
     if (!slug || !html) return;
@@ -563,7 +582,7 @@ export default function SheetsEditorPage() {
   }, [tabs.length, setTabCount]);
 
   const applyMutation = useCallback(
-    async (run: () => Promise<TabMutationResult>, action: MutationAction) => {
+    async (run: (base: string) => Promise<TabMutationResult>, action: MutationAction) => {
       if (!workspaceId || !slug) return;
       if (dirtyRef.current) {
         await saveRef.current();
@@ -573,7 +592,8 @@ export default function SheetsEditorPage() {
       setError(null);
       setStatus(null);
       try {
-        const result = await run();
+        const result = await run(revision.base());
+        if (result.commit_sha) revision.load(result.commit_sha);
         if (result.html) {
             setHtml(result.html);
           setPreviewHtml(result.html);
@@ -582,12 +602,19 @@ export default function SheetsEditorPage() {
         setDirty(false);
         setStatus(msg('sheets.page.mutation', { action, index: result.section_index + 1, count: result.section_count }));
       } catch (e) {
-        setError(officeErrorText(e));
+        if (!(e instanceof OfficeConflictError)) {
+          setError(officeErrorText(e));
+        } else if (dirtyRef.current) {
+          revision.refused(e);
+        } else if (await loadWorkbook({ quiet: true, ensureRuntime: false, keepEdits: true })) {
+          // Nothing unsaved to lose: the latest version, as Slides does.
+          setStatus(msg('documents.office.conflict.reloaded', { noun: 'workbook' }));
+        }
       } finally {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex],
+    [workspaceId, slug, setSelectedIndex, revision, loadWorkbook],
   );
 
   useEffect(() => {
@@ -607,7 +634,7 @@ export default function SheetsEditorPage() {
     setReorderOpenWorkbook((fromIndex, toIndex) => {
       if (fromIndex === toIndex) return;
       void applyMutation(
-        () => reorderWorkbookTabs(workspaceId, slug, fromIndex, toIndex),
+        (base) => reorderWorkbookTabs(workspaceId, slug, base, fromIndex, toIndex),
         'moved',
       );
     });
@@ -660,14 +687,14 @@ export default function SheetsEditorPage() {
   const insertSelectedTab = () => {
     const after = tabs.length ? currentIndex : -1;
     void applyMutation(
-      () => insertWorkbookTab(workspaceId, slug, after),
+      (base) => insertWorkbookTab(workspaceId, slug, base, after),
       'inserted',
     );
   };
 
   const duplicateSelectedTab = () => {
     void applyMutation(
-      () => duplicateWorkbookTab(workspaceId, slug, currentIndex),
+      (base) => duplicateWorkbookTab(workspaceId, slug, base, currentIndex),
       'duplicated',
     );
   };
@@ -676,7 +703,7 @@ export default function SheetsEditorPage() {
     if (tabs.length <= 1) return;
     if (!(await confirm({ title: tk('deleteConfirm') }))) return;
     void applyMutation(
-      () => deleteWorkbookTab(workspaceId, slug, currentIndex),
+      (base) => deleteWorkbookTab(workspaceId, slug, base, currentIndex),
       'deleted',
     );
   };
@@ -690,7 +717,7 @@ export default function SheetsEditorPage() {
         });
       }}
       onCommit={() => void save()}
-      commitDisabled={saving || !dirty || loading}
+      commitDisabled={saving || !dirty || loading || conflict}
       onSaveToMyDrive={() => void saveToMyDrive()}
       saveToMyDriveDisabled={savingToDrive || loading || !html}
       onExportXlsx={() => void exportXlsx()}
@@ -773,6 +800,18 @@ export default function SheetsEditorPage() {
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
           {text(error)}
         </div>
+      )}
+
+      {conflict && (
+        <OfficeConflictNotice
+          noun="workbook"
+          busy={saving || refreshing}
+          onLoadLatest={() => void loadWorkbook({ quiet: true, ensureRuntime: false })}
+          onKeepMine={() => {
+            revision.keepMine();
+            void save();
+          }}
+        />
       )}
 
       {agentWriting && (

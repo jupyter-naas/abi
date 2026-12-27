@@ -14,7 +14,9 @@ to pixel sizes. Preserve these when replacing workbook data.
 
 Read the open workbook before modifying it. Use `update_sheets_cells` for
 specific A1-address changes; it preserves unrelated cells and tabs. Use
-`write_sheets_workbook` for deliberate structural changes. Never infer success
+`write_sheets_workbook` for deliberate structural changes, with the `revision` that
+`read_sheets_workbook` returned. A `conflict` means someone else saved since: read
+the workbook again and redo the change on that version. Never infer success
 from a draft: report only successful tool results.
 
 Preserve identifiers (leading zeros), source precision, formulas, and missing

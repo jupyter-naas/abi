@@ -71,6 +71,19 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   throw new LayoutApiError(typeof detail === 'string' ? detail : translate(msg('maps.errors.requestFailed', { status: response.status })));
 }
 
+/** Same check as the API's is_nexus_api_path: the session must stay on the API's host. */
+function isNexusApiFeedPath(value: string | undefined): value is string {
+  return (
+    typeof value === 'string'
+    && value.startsWith('/api/')
+    && !value.includes('//')
+    && !value.includes('..')
+    && !value.includes('\\')
+    && !/\s/.test(value)
+    && value.length <= 500
+  );
+}
+
 const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
@@ -104,6 +117,16 @@ export const layoutsApi = {
     request<{ hidden: string[] }>(`${base()}/${encodeURIComponent(id)}/visibility?${ws(workspaceId)}`, json('PUT', { hidden })),
   preview: (workspaceId: string, draft: LayoutDraft) =>
     request<LayoutPreview>(`${base()}/preview`, json('POST', { ...draft, workspace_id: workspaceId })),
+  /**
+   * An API feed's own address (`feed_type: geojson_url`), on the Nexus API; null when the record
+   * names no path of it. The browser sends the session there, and nowhere else.
+   */
+  apiFeedUrl: (workspaceId: string, feedUrl: string | undefined): string | null => {
+    if (!isNexusApiFeedPath(feedUrl)) return null;
+    const url = new URL(`${getApiUrl()}${feedUrl}`);
+    url.searchParams.set('workspace_id', workspaceId);
+    return url.toString();
+  },
   feedUrl: (workspaceId: string, id: string) => `${base()}/${encodeURIComponent(id)}/feed?${ws(workspaceId)}`,
   /** A stored feed logo (`logo_path`); authenticated, load through an object URL. */
   logoUrl: (workspaceId: string, id: string) => `${base()}/${encodeURIComponent(id)}/logo?${ws(workspaceId)}`,

@@ -14,6 +14,7 @@ model_registry/
 ├── ModelRegistryService.py   # in-memory implementation
 ├── ModelRegistryFactory.py   # InMemory(...)
 ├── ModelRegistryService_test.py
+├── model_errors.py           # why a provider refused a call: codes, chat sentences
 ├── adapters/secondary/openai_compatible_audio.py  # the audio endpoints OpenAI and OpenRouter share
 └── README.md                 # architectural docs
 ```
@@ -153,6 +154,26 @@ The primary runs each call, and each stream, under the caller's `CallContext`
 Never expose that client as a primary or route registration through inference RPCs.
 Each provider call runs in a `model <operation> <canonical id>` span (identity,
 input counts and reported token usage only: never messages, texts or options).
+
+**Provider failures.** An exception of a provider can hold credentials or prompt
+contents, so its text is never in the response, the logs or the spans.
+`_provider_call` wraps every provider call (one-shot, stream, transfer): it logs
+one line (error type, HTTP status, canonical id, provider), puts the type and the
+status on the model span when the call has one (`abi.model.error_type`,
+`http.response.status_code`; `stream_open` has none) and raises `ModelCallError`. A
+call cancelled while the provider answers, by a deadline or by its caller, leaves a
+warning with the same identity. `model_errors.py` reads the status by attribute, without
+importing provider packages:
+
+- `MODEL_CREDITS_EXHAUSTED`: 402, or OpenAI's `insufficient_quota`.
+- `MODEL_ACCESS_REFUSED`: 401 or 403, the key is missing, refused or not allowed.
+- `MODEL_RATE_LIMITED`: 429.
+- `MODEL_ERROR`: anything else, with the HTTP status in the message when known.
+
+`_error_of` is the one mapping of exceptions to codes; the agents turn a code, or
+the status of an in-process failure, into the chat's sentence
+(`model_error_sentence`). The SDK's agents hold an identical copy of
+`model_errors.py` (`naas_abi_sdk/agents/_model_errors.py`).
 
 A chat's options reach the provider only when listed (`GENERATION_OPTIONS`:
 `temperature`, `top_p`, `max_tokens` up to `MAX_TOKENS_LIMIT`, `seed`,

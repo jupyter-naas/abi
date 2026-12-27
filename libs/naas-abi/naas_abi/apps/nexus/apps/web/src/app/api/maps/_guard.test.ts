@@ -4,7 +4,7 @@ import { signedIn, stubPassCheck, upstreamCalls } from '@/lib/testing/web-pass';
 
 import { keptAnswerBytes, mapsRoute, resetMapsGuard } from './_guard';
 
-// Every Maps proxy but `custom/`, which takes the caller's Bearer token.
+// Every Maps proxy.
 const ROUTES = [
   'ais',
   'country-centers',

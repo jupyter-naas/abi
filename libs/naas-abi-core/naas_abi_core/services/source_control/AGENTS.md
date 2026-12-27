@@ -152,7 +152,11 @@ Unsupported methods must explicitly raise `NotImplementedError`.
 base) on Forgejo and local git: one `DiffFile` per file with its status (`added`,
 `modified`, `removed`, `renamed`, `copied`), line counts, patch and, for a rename, the
 old path. So a deck's history diff works on `abi dev` (#2209). The in-memory adapter
-keeps no trees and reports no files.
+reports no files.
+
+`get_file(ref=<commit id>)` reads a file as it was at that commit, on every adapter
+(`ConditionalWriteContract`); Sheets and Documents compare a save's base with the head
+this way (#1301).
 
 ## Factory
 

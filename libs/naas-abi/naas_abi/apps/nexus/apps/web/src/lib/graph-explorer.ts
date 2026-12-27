@@ -285,7 +285,7 @@ export type KnowledgeGraphTarget =
   | { scope: 'platform' }
   | { scope: 'organization'; orgId: string };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'recount';
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'paths' | 'recount';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`), an organization its own

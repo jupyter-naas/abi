@@ -2406,26 +2406,25 @@ class {class_info.name}(_{class_info.name}):
         )
 
 
-def _find_ruff() -> str | None:
-    """Locate the ruff binary, preferring the one `make check` gates with.
+def _find_ruff() -> list[str] | None:
+    """Locate the ruff command, preferring the version the project chose.
 
-    `$RUFF`, which the Makefile sets to the gate's ruff, wins. Without it, the
-    latest release (`uvx ruff`) comes before the local binaries, which may be
-    older and miss default rules.
+    `$RUFF` wins, then the ruff installed next to the running Python. Without
+    either, `uvx ruff` (the latest release), then a ruff on PATH, which can be
+    any version.
     """
     candidates = [
-        os.environ.get("RUFF", "").strip(),
-        "uvx ruff",
-        "ruff",
-        str(Path(sys.executable).parent / "ruff"),
+        os.environ.get("RUFF", "").split(),
+        [str(Path(sys.executable).parent / "ruff")],
+        ["uvx", "ruff"],
+        ["ruff"],
     ]
     for candidate in candidates:
         if not candidate:
             continue
-        parts = candidate.split()
         try:
             result = subprocess.run(
-                [*parts, "--version"],
+                [*candidate, "--version"],
                 capture_output=True,
                 text=True,
                 # uvx may have to fetch ruff on first use
@@ -2461,14 +2460,13 @@ def _run_ruff(paths: list[str]) -> None:
             "Install ruff (or make it importable via uvx) to lint generated output."
         )
         return
-    ruff_parts = ruff.split()
     for args in (
         ["check", "--fix", "--extend-select", "I"],
         ["format"],
     ):
         try:
             result = subprocess.run(
-                [*ruff_parts, *args, *paths],
+                [*ruff, *args, *paths],
                 capture_output=True,
                 text=True,
                 timeout=30,
