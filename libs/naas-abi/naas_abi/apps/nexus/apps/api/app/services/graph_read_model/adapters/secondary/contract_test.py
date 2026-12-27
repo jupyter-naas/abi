@@ -36,6 +36,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     ReadModelQueryError,
     TermQuery,
 )
+from naas_abi_core.services.iam.action_types import permission_iri
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -223,6 +224,22 @@ async def test_the_names_that_are_dates_come_after_the_others(stores) -> None:
         "2025-01-01",
         "2026-12-23T21:21:29",
     ]
+
+
+async def test_iams_permissions_come_after_the_names_and_before_the_dates(stores) -> None:
+    """Hundreds of them in the graph of who may do what: the people come first (#2236)."""
+    _, _, terms = stores
+    graph, permission = G + "a", permission_iri("cache", "Get")
+    await terms.index(
+        graph,
+        [
+            GraphTerm(graph, permission, INDIVIDUAL, "cache:Get"),
+            GraphTerm(graph, f"{G}a/when", INDIVIDUAL, "2026-12-23T21:21:29"),
+            GraphTerm(graph, f"{G}a/zoe", INDIVIDUAL, "Zoe"),
+        ],
+    )
+    found = await terms.search(TermQuery("", frozenset({graph})))
+    assert [t.label for t in found] == ["Zoe", "cache:Get", "2026-12-23T21:21:29"]
 
 
 async def test_a_term_too_long_for_its_columns_is_cut_or_left_out(stores) -> None:

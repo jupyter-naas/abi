@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphPackData,
     GraphQuerySpecError,
 )
+from naas_abi_core.services.iam.action_types import permission_iri
 from rdflib import OWL, RDF, RDFS, BNode, Dataset, Literal, URIRef
 
 G1, G2, EMPTY, SCHEMA = "urn:g1", "urn:g2", "urn:empty", "urn:schema"
@@ -99,6 +100,29 @@ class ExplorerProjectionTest(unittest.TestCase):
         # An instant is named by its date: after the names.
         assert listed([G1], 2) == ["urn:1", "urn:instant"]
         assert listed([G1, G2]) == ["urn:3", "urn:2"]
+
+    def test_a_role_s_permissions_hide_no_one(self) -> None:
+        """Hundreds in the graph of who may do what (#2236): the people come first, and a
+        page draws the permissions it lists, no other."""
+        store = Dataset()
+        graph = store.graph(URIRef(G1))
+        role = URIRef("urn:a-role")
+        granted = [URIRef(permission_iri("cache", f"Get{i}")) for i in range(9)]
+        for uri, label in ((role, "Member"), (ALICE, "Zoe"), *((p, "cache:Get") for p in granted)):
+            graph.add((uri, RDF.type, PERSON))
+            graph.add((uri, RDFS.label, Literal(label)))
+        for permission in granted:
+            graph.add((role, URIRef("urn:grants"), permission))
+        graph.add((role, URIRef("urn:inheresIn"), ALICE))
+
+        page = network(store, [G1], [], "", 0, 50, SCHEMA)
+        assert [item["uri"] for item in page["items"]] == [str(role), str(ALICE)]
+        assert [link["target"] for link in page["relations"]] == [str(ALICE)]
+        assert page["neighbors"] == [] and not page["relations_truncated"]
+        # Asked for, they lead to the role.
+        listed = network(store, [G1], [], "cache", 0, 50, SCHEMA)
+        assert len(listed["relations"]) == 9
+        assert [item["uri"] for item in listed["neighbors"]] == [str(role)]
 
     def test_overview_lists_graph_tiles_when_no_graphs_selected(self) -> None:
         data = overview(self.store, self.packs, [], SCHEMA)

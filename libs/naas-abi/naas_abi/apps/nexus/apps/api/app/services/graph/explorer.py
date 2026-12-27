@@ -18,6 +18,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
+from naas_abi_core.services.iam.action_types import PERMISSION_NAMESPACE
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions as TripleStoreErrors
 
@@ -946,12 +947,16 @@ def _instance_search_filter(search: str) -> str:
                 FILTER(CONTAINS(LCASE(STR(?searchLabel)), {needle})) }})"""
 
 
-# A page of individuals is A-Z, as the term index's, those named by a date (instants) after
-# the others. The labels are joined outside the
-# selection: inside it, 100,000 individuals took over a minute instead of half a second.
+# A page of individuals is A-Z, as the term index's, IAM's permissions (hundreds in a graph of
+# who may do what) after the others, then those named by a date (instants). The labels are
+# joined outside the selection: inside it, 100,000 individuals took over a minute instead of
+# half a second.
 _NAME = "(MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name)"
 _LABEL = '?s rdfs:label ?label . FILTER(STR(?label) != "")'
-_DATED = 'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}")'
+_LAST = (
+    'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}") '
+    f'STRSTARTS(STR(?s), "{PERMISSION_NAMESPACE}")'
+)
 
 
 def _instance_pairs_one_graph(
@@ -986,7 +991,7 @@ def _instance_pairs_one_graph(
           }}
         }} }}
         OPTIONAL {{ GRAPH {sparql_iri(graph_uri)} {{ {_LABEL} }} }}
-      }} GROUP BY ?s ORDER BY {_DATED} ?name ?s LIMIT {limit} OFFSET {offset}
+      }} GROUP BY ?s ORDER BY {_LAST} ?name ?s LIMIT {limit} OFFSET {offset}
     """,
     )
     return [(graph_uri, str(row["s"])) for row in batch]
@@ -1038,7 +1043,7 @@ def _instance_page_pairs(
           }}
         }} }}
         OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
-      }} GROUP BY ?g ?s ORDER BY {_DATED} ?name ?s ?g LIMIT {need} OFFSET {offset}
+      }} GROUP BY ?g ?s ORDER BY {_LAST} ?name ?s ?g LIMIT {need} OFFSET {offset}
     """,
     )
     pairs = [(str(row["g"]), str(row["s"])) for row in batch]
@@ -1185,6 +1190,11 @@ def network(
         include_counts=False,
         instance_uris=instance_uris,
     )
+    if not (class_uris or search.strip() or instance_uris):
+        # Opened on the whole graph: who and where, not the first few permissions of hundreds.
+        page["items"] = [
+            item for item in page["items"] if not item["uri"].startswith(PERMISSION_NAMESPACE)
+        ]
     result = {**page, "neighbors": [], "relations": [], "relations_truncated": False}
     if not page["items"]:
         return result
@@ -1195,6 +1205,13 @@ def network(
         )
         + " }"
     )
+    # A permission the page does not list is left to whoever expands what it links to: a role
+    # has hundreds, which would hide who bears it.
+    shown = ", ".join(sorted({sparql_iri(item["uri"]) for item in page["items"]}))
+    drawn = " && ".join(
+        f'(?{end} IN ({shown}) || !STRSTARTS(STR(?{end}), "{PERMISSION_NAMESPACE}"))'
+        for end in ("s", "o")
+    )
     relations = rows(
         store,
         f"""
@@ -1204,6 +1221,7 @@ def network(
                 {{ ?seed ?p ?o . BIND(?seed AS ?s) }}
                 UNION {{ ?s ?p ?seed . BIND(?seed AS ?o) }}
                 FILTER(isIRI(?s) && isIRI(?o) && ?p != rdf:type)
+                FILTER({drawn})
                 # Between instances: a graph may define the classes its instances name.
                 FILTER NOT EXISTS {{ ?s a owl:Class }}
                 FILTER NOT EXISTS {{ ?o a owl:Class }}

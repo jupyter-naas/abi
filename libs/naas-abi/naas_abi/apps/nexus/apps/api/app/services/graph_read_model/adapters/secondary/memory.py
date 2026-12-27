@@ -28,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     TermQuery,
     storable_terms,
 )
+from naas_abi_core.services.iam.action_types import PERMISSION_NAMESPACE
 
 
 def _text(value: object) -> str:
@@ -151,9 +152,11 @@ class InMemoryGraphStats(IGraphStatsReadModel):
 
 
 def term_order(term: GraphTerm) -> tuple:
-    """Classes first, then A-Z, the names that are dates (instants) after the others."""
+    """Classes first, then A-Z, IAM's permissions after the others, then the names that are
+    dates (instants)."""
     dated = re.match(r"\d{4}-\d{2}-\d{2}", term.label) is not None
-    return (term.kind != CLASS, dated, term.label.casefold(), term.iri, term.graph)
+    permission = term.iri.startswith(PERMISSION_NAMESPACE)
+    return (term.kind != CLASS, dated, permission, term.label.casefold(), term.iri, term.graph)
 
 
 def term_matches(term: GraphTerm, query: TermQuery) -> bool:
