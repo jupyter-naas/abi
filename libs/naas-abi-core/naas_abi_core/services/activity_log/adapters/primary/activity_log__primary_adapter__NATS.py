@@ -250,6 +250,9 @@ class ActivityLogPrimaryAdapterNATS(ServiceWithTransfers):
             return
         except TimeoutError:
             # The store did not answer in time: the caller can ask for less.
+            logger.warning(
+                f"ActivityLogPrimaryAdapterNATS: {request.subject!r} ran out of time"
+            )
             await self._respond_error(
                 request,
                 response_cls,
