@@ -354,6 +354,8 @@ export interface ActivityEvent {
   user_email: string | null;
   workspace_id: string | null;
   workspace_name: string | null;
+  /** Its workspace's organization (platform scope only). */
+  organization_name?: string | null;
   page_path: string | null;
 }
 
