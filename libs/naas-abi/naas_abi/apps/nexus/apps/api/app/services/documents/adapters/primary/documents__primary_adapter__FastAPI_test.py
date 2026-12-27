@@ -1404,6 +1404,7 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "made a copy tweak",
         },
     )
@@ -1414,9 +1415,7 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
         "/documents/projects/diff-document/history", params={"workspace_id": "ws-test"}
     )
     # A free-text message with no Conventional Commits type is bucketed as
-    # `chore(sections): ...` rather than saved as raw free text. put_document also
-    # commits a metadata touch on top, so the branch tip is that commit, not
-    # the document commit itself.
+    # `chore(sections): ...` rather than saved as raw free text.
     commits2 = history2.json()
     messages = [c["message"] for c in commits2]
     assert "chore(sections): made a copy tweak" in messages
@@ -1474,6 +1473,7 @@ def test_document_version_bumps_from_conventional_commit_history(monkeypatch) ->
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "fix(document): correct typo",
         },
     )
@@ -1482,10 +1482,9 @@ def test_document_version_bumps_from_conventional_commit_history(monkeypatch) ->
     version2 = client.get(
         "/documents/projects/version-document/version", params={"workspace_id": "ws-test"}
     )
-    # `fix` bumps patch only; the metadata-touch `chore` commit alongside it
-    # does not bump anything.
+    # `fix` bumps patch only; the metadata goes in the same commit.
     assert version2.json()["version"] == "0.1.1"
-    assert version2.json()["commit_count"] == 3
+    assert version2.json()["commit_count"] == 2
 
     inserted = client.post(
         "/documents/projects/version-document/sections/insert",
@@ -1528,6 +1527,7 @@ def test_history_tracks_version_per_commit(monkeypatch) -> None:
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "fix(document): correct typo",
         },
     )
