@@ -3,8 +3,8 @@
 /**
  * Settings › Activity › Requests (#1873): who called the API, read from the activity log's
  * HTTP requests (what the Activity log page browsed actor by actor). One page in the pattern of
- * Activity: the tabs Overview · Requests · Actors in `?view=`, the page header with the number of
- * requests of the frame, then the tab. The frame (`window`, `offset`), the actor and search and
+ * Activity: the page header with the number of requests of the frame, the tabs Overview ·
+ * Requests · Actors in `?view=`, then the tab. The frame (`window`, `offset`), the actor and search and
  * the open request (`request`) are in the URL too, so any state of the page is a link.
  *
  * `scope` and `api` are props from the start (#1877): the platform's whole log today.
@@ -211,7 +211,6 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
   return (
     <div className="activity-root" data-requests-view={location.view} data-scope={scope}>
       <section className="activity-main">
-        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, request: null })} label={t('tabs.label')} />
         <PageHeader
           leading={
             <span className="activity-head-icon" aria-hidden="true">
@@ -247,6 +246,7 @@ function RequestsDashboardBody({ scope = 'platform', api: injected, tracesApi: i
             </div>
           }
         />
+        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, request: null })} label={t('tabs.label')} />
         {denied ? (
           <EmptyState
             framed

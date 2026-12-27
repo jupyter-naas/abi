@@ -12,6 +12,7 @@ import './jobs.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useText } from '@/i18n/message';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { AlertTriangle, Play } from 'lucide-react';
@@ -173,6 +174,7 @@ export function JobsTab({
   const text = useText();
   const format = useFormatter();
   const title = titleProp ?? tViews('orchestrations.title');
+  const isMobile = useIsMobile();
   const api = useMemo(() => injected ?? createJobsApi(), [injected]);
   const tracesApi = useMemo(() => injectedTraces ?? createTracesApi(), [injectedTraces]);
   const router = useRouter();
@@ -611,8 +613,8 @@ export function JobsTab({
     />
   ) : (
     <PageHeader
-      // The tab's own title, under the tabs (the page is named by the shell and the sidebar).
-      title={t(`views.${location.view}`)}
+      // The page and its selected tab, above the tabs. On a phone the top bar names the page.
+      title={isMobile ? t(`views.${location.view}`) : `${title} · ${t(`views.${location.view}`)}`}
       // One count: the orchestrations the pickers and the search keep, of all of them.
       badge={
         location.view === 'runs'
@@ -632,7 +634,8 @@ export function JobsTab({
           : t(`viewDescriptions.${location.view}`)
       }
       actions={
-        location.view === 'jobs' && overview ? (
+        // Export is for a computer: none on a phone.
+        location.view === 'jobs' && overview && !isMobile ? (
           <UsersExportMenu onExport={exportShown} disabled={table.shown.length === 0} />
         ) : undefined
       }
@@ -644,7 +647,8 @@ export function JobsTab({
     <Tooltip.Provider>
       <div className="data-explorer jobs-root orch-root">
         <section className="orch-main" aria-label={title}>
-          {/* The tabs on top, the tab's title under them; a job's page has its own header. */}
+          {header}
+          {/* The tabs under the title, as on Datasets and Vectors; a job's page has none. */}
           {!location.job && (
             <Tabs
               label={t('viewsLabel')}
@@ -653,7 +657,6 @@ export function JobsTab({
               items={VIEWS.map((id) => ({ id, label: t(`views.${id}`) }))}
             />
           )}
-          {header}
           {failures && failures.count > 0 && <FailuresNotice failures={failures} onShow={showFailures} />}
           {overviewFailure && <Notice tone="error">{overviewFailure.reason}</Notice>}
           {down.map(([source, status]) => (
