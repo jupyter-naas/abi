@@ -308,10 +308,12 @@ export function temporalNetwork(items: Map<string, TimelineItem>, answer: Networ
   const nodes = new Map<string, ReadIndividual & { standing: Standing }>();
   let out = 0;
   for (const item of [...answer.items, ...answer.neighbors]) {
-    if (nodes.has(item.uri) || !isShown(item, hidden, bucketOf)) continue;
-    const status = items.get(item.uri)?.status;
-    if (status === 'out') out += 1;
-    else nodes.set(item.uri, { ...item, standing: status ?? 'undated' });
+    const row = items.get(item.uri);
+    // Of several classes, the one its row was kept for: the network's read may name a hidden one.
+    const node = row ? { ...item, class_uri: row.class_uri, class_label: row.class_label } : item;
+    if (nodes.has(node.uri) || !isShown(node, hidden, bucketOf)) continue;
+    if (row?.status === 'out') out += 1;
+    else nodes.set(node.uri, { ...node, standing: row?.status ?? 'undated' });
   }
   return { nodes: [...nodes.values()], relations: answer.relations.filter((item) => nodes.has(item.source) && nodes.has(item.target)), out };
 }

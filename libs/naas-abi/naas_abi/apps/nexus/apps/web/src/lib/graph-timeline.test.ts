@@ -156,4 +156,10 @@ describe('the network at a date', () => {
     expect(found.relations.map((relation) => relation.target)).toEqual(['alice', 'doubt']);
     expect(found.out).toBe(1);
   });
+
+  it('keeps an individual of several classes under the one its row was kept for', () => {
+    const answer = { items: [{ uri: 'job', class_uri: 'urn:Hidden' }], neighbors: [], relations: [] };
+    const found = temporalNetwork(new Map([['job', item('job', {}, { status: 'in' })]]), answer, ['urn:Hidden'], bucketOf);
+    expect(found.nodes.map((node) => [node.uri, node.class_uri])).toEqual([['job', 'urn:Work']]);
+  });
 });

@@ -198,9 +198,14 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         key = f"{GRAPH}:{iri}"
         self.debouncer.cancel(key)
         self._changed_at.pop(key, None)
-        stats = await self._off_loop(self._graph_source().stats, iri)
-        await self.stats_store.write(stats)
+        stats = await self._write_graph_stats(iri)
         self.debouncer.schedule(f"{_TERMS}:{iri}", 0)
+        return stats
+
+    async def _write_graph_stats(self, iri: str) -> GraphStats:
+        stats = await self._off_loop(self._graph_source().stats, iri)
+        stats = replace(stats, data={**stats.data, "version": GRAPH_STATS_VERSION})
+        await self.stats_store.write(stats)
         return stats
 
     def ontology_written(self, path: str) -> None:
@@ -259,9 +264,7 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
     async def count_graph(self, iri: str) -> GraphStats:
         """Count ``iri`` and index its terms, from the store. Raises."""
         source = self._graph_source()
-        stats = await self._off_loop(source.stats, iri)
-        stats = replace(stats, data={**stats.data, "version": GRAPH_STATS_VERSION})
-        await self.stats_store.write(stats)
+        stats = await self._write_graph_stats(iri)
         terms: list[GraphTerm] = await self._off_loop(source.terms, iri)
         await self.terms.index(iri, terms)
         return stats

@@ -332,6 +332,12 @@ async def test_a_rebuild_counts_once_the_graphs_counted_by_an_older_version():
     await service.rebuild()
     assert graphs.counted == [G1]
 
+    # Counted by hand (the page's Recount): up to date too.
+    await service.recount_graph(G1)
+    graphs.counted.clear()
+    await service.rebuild()
+    assert graphs.counted == []
+
 
 @pytest.mark.asyncio
 async def test_a_rebuild_counts_an_ontology_again_once_its_file_changed_after_its_count():
