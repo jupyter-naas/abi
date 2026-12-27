@@ -7133,7 +7133,6 @@
           "supportedTypes": "Tipos de servidor compatibles"
         },
         "dockerServices": {
-          "dagster": "Orquestación y programación de pipelines de datos",
           "fuseki": "Administración del triple store y endpoint SPARQL",
           "qdrant": "Panel del almacén de vectores",
           "minio": "Consola del almacenamiento de objetos",

@@ -54,11 +54,6 @@
     "reason": "A web engine's brand name (WEB_ENGINES label), the same in every language."
   },
   {
-    "text": "Dagster",
-    "file": "src/lib/docker-services.ts",
-    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
-  },
-  {
     "text": "Fuseki",
     "file": "src/lib/docker-services.ts",
     "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."

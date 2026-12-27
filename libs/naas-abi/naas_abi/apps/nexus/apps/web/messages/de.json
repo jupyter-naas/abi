@@ -7133,7 +7133,6 @@
           "supportedTypes": "Unterstützte Servertypen"
         },
         "dockerServices": {
-          "dagster": "Orchestrierung und Zeitplanung von Datenpipelines",
           "fuseki": "Triple-Store-Verwaltung und SPARQL-Endpunkt",
           "qdrant": "Dashboard des Vektorspeichers",
           "minio": "Konsole des Objektspeichers",

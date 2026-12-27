@@ -7133,7 +7133,6 @@
           "supportedTypes": "支持的服务器类型"
         },
         "dockerServices": {
-          "dagster": "数据流水线编排和调度",
           "fuseki": "三元组存储管理和 SPARQL 端点",
           "qdrant": "向量存储仪表板",
           "minio": "对象存储控制台",

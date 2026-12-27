@@ -7133,7 +7133,6 @@
           "supportedTypes": "지원되는 서버 유형"
         },
         "dockerServices": {
-          "dagster": "데이터 파이프라인 오케스트레이션 및 예약",
           "fuseki": "트리플 스토어 관리 및 SPARQL 엔드포인트",
           "qdrant": "벡터 스토어 대시보드",
           "minio": "오브젝트 스토리지 콘솔",
