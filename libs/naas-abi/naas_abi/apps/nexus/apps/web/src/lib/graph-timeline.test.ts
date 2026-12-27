@@ -18,7 +18,7 @@ import {
 import { formatter } from '@/i18n/format';
 
 const bucket = (type: string) => BFO_BUCKET_DEFS.find((item) => item.type === type) as BfoBucketDef;
-const TYPES: Record<string, string> = { 'urn:Work': 'Process', 'urn:Region': 'Temporal Region' };
+const TYPES: Record<string, string> = { 'urn:Work': 'Process', 'urn:Region': 'Temporal Region', 'urn:Odd': 'Unknown' };
 const bucketOf = (uri: string) => bucket(TYPES[uri] ?? 'Material Entity');
 const at = (iso: string) => Date.parse(iso);
 
@@ -96,6 +96,8 @@ describe('rows', () => {
   it('groups by class, processes first', () => {
     const rows = [item('r', {}, { class_uri: 'urn:Letter', class_label: 'Letter' }), item('w', {})];
     expect(timelineGroups(rows, bucketOf).map((group) => group.label)).toEqual(['Work', 'Letter']);
+    // Named as the panel names it, by the catalog when it knows the class.
+    expect(timelineGroups(rows, bucketOf, new Map([['urn:Work', 'Act of working']]))[0].label).toBe('Act of working');
   });
 });
 
@@ -107,6 +109,7 @@ describe('what a graph carries', () => {
     properties: [
       entry('began', 'start', 'urn:Work'),
       entry('began', 'start', 'urn:Record', '2010-01-01'),
+      entry('opened', 'start', 'urn:Odd'),
       entry('written', 'event', 'urn:Record'),
       entry('created', 'recorded', 'urn:Work'),
       entry('created', 'recorded', 'urn:Region', '1999-01-01'),
@@ -117,6 +120,8 @@ describe('what a graph carries', () => {
     const found = inventoryFamilies(inventory, bucketOf);
     expect(found.process.map((item) => [item.property, item.first])).toEqual([['began', '2020-01-01']]);
     expect(found.validity.map((item) => [item.property, item.first])).toEqual([['began', '2010-01-01']]);
+    // Neither a process nor a validity: no ontology says what an Odd is.
+    expect(found.interval.map((item) => item.property)).toEqual(['opened']);
     expect(found.event.map((item) => item.property)).toEqual(['written']);
     // When a region was recorded says nothing of the graph's individuals.
     expect(found.recorded).toEqual([{ property: 'created', label: 'created', first: '2020-01-01', last: '2021-01-01', classes: [{ uri: 'urn:Work', count: 2 }] }]);

@@ -25,6 +25,7 @@ export function GraphTimelineNetwork({
   period,
   hidden,
   bucketOf,
+  labels,
   selected,
   onSelect,
 }: {
@@ -34,6 +35,7 @@ export function GraphTimelineNetwork({
   period: Record<string, string>;
   hidden: string[];
   bucketOf: (classUri: string) => BfoBucketDef;
+  labels: Map<string, string>;
   selected: string | null;
   onSelect: (item: TimelineItem | null) => void;
 }) {
@@ -74,10 +76,10 @@ export function GraphTimelineNetwork({
     () =>
       (network?.nodes ?? []).map((node) => {
         const bucket = bucketOf(node.class_uri ?? '');
-        const detail = [node.class_label, node.standing === 'in' ? '' : t(`standing.${node.standing}`)].filter(Boolean).join(' · ');
+        const detail = [labels.get(node.class_uri ?? '') || node.class_label, node.standing === 'in' ? '' : t(`standing.${node.standing}`)].filter(Boolean).join(' · ');
         return { id: node.uri, label: node.label || node.uri, detail, image: node.image, color: bucket.color, border: bucket.border, outline: node.standing === 'in' ? undefined : node.standing };
       }),
-    [network, bucketOf, t],
+    [network, bucketOf, labels, t],
   );
   const items = useMemo(() => new Map([...(found?.neighbours ?? []), ...seeds].map((item) => [item.uri, item])), [found, seeds]);
 

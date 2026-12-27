@@ -153,8 +153,9 @@ rule of its own.
   three scopes) reads pages through them. `date_kind` tells a start, an end, an event and a
   `recorded` date apart; `recorded` never places anything, and `place` says `in`, `maybe` or `out`,
   or nothing without a date: never read a missing date as active or inactive. Keep one flat `UNION`
-  branch per graph and way, with what narrows `?s` inside each branch: with `GRAPH ?g`, a nested
-  `UNION` or a join around it, Oxigraph's time is quadratic. Tests: `timeline_test.py`, and
+  branch per graph and way, its graph and properties written out: with `GRAPH ?g`, a nested `UNION`
+  or a join around it, Oxigraph's time is quadratic. Keep the queries short too: the scoped store
+  parses each one with RDFLib first (about 10 ms a branch, `MAX_WAYS` at most). Tests: `timeline_test.py`, and
   `graph_authorization_test.py` (no date from a graph the workspace does not read).
 
 ## Tests

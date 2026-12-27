@@ -17,6 +17,7 @@ export function GraphTimelineRows({
   undated,
   axis,
   bucketOf,
+  labels,
   selected,
   onSelect,
 }: {
@@ -25,6 +26,7 @@ export function GraphTimelineRows({
   /** `null` when no row carries a date. */
   axis: TimelineAxis | null;
   bucketOf: (classUri: string) => BfoBucketDef;
+  labels: Map<string, string>;
   selected: string | null;
   onSelect: (item: TimelineItem) => void;
 }) {
@@ -64,7 +66,7 @@ export function GraphTimelineRows({
             </span>
           </div>
         ) : null}
-        {timelineGroups(certain, bucketOf).map((group) => (
+        {timelineGroups(certain, bucketOf, labels).map((group) => (
           <TimelineGroup key={group.classUri} title={group.label || t('noClass')} color={group.bucket.color} count={group.items.length}>
             {group.items.map(row)}
           </TimelineGroup>

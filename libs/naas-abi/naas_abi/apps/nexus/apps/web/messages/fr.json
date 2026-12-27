@@ -4546,6 +4546,7 @@
       "families": {
         "process": "Début et fin de processus",
         "validity": "Validité",
+        "interval": "Début et fin",
         "event": "Événements",
         "recorded": "Enregistrement ou import"
       },

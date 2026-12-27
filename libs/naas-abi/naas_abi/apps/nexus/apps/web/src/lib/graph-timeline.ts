@@ -215,11 +215,11 @@ export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
 }
 
 /** Rows by class, the processes' first, in the order they were read. */
-export function timelineGroups(items: TimelineItem[], bucketOf: (classUri: string) => BfoBucketDef) {
+export function timelineGroups(items: TimelineItem[], bucketOf: (classUri: string) => BfoBucketDef, labels: Map<string, string> = new Map()) {
   const groups = new Map<string, { classUri: string; label: string; bucket: BfoBucketDef; items: TimelineItem[] }>();
   for (const item of items) {
     const classUri = item.class_uri ?? '';
-    const group = groups.get(classUri) ?? { classUri, label: item.class_label ?? '', bucket: bucketOf(classUri), items: [] };
+    const group = groups.get(classUri) ?? { classUri, label: labels.get(classUri) || item.class_label || '', bucket: bucketOf(classUri), items: [] };
     group.items.push(item);
     groups.set(classUri, group);
   }
@@ -247,9 +247,12 @@ export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInv
     .sort((a, b) => Number(isProcess(b.bucket)) - Number(isProcess(a.bucket)) || b.dated - a.dated || a.label.localeCompare(b.label));
 }
 
-/** The families of dates, never mixed: how long a process ran is not how long a role was valid. */
-export type DateFamily = 'process' | 'validity' | 'event' | 'recorded';
-export const DATE_FAMILIES: DateFamily[] = ['process', 'validity', 'event', 'recorded'];
+/**
+ * The families of dates, never mixed: how long a process ran is not how long a role was valid.
+ * `interval`: a class no ontology describes here, so neither can be said.
+ */
+export type DateFamily = 'process' | 'validity' | 'interval' | 'event' | 'recorded';
+export const DATE_FAMILIES: DateFamily[] = ['process', 'validity', 'interval', 'event', 'recorded'];
 export interface InventoryEntry {
   property: string;
   label: string;
@@ -259,12 +262,12 @@ export interface InventoryEntry {
 }
 
 export function inventoryFamilies(inventory: TemporalInventory, bucketOf: (classUri: string) => BfoBucketDef): Record<DateFamily, InventoryEntry[]> {
-  const found: Record<DateFamily, Map<string, InventoryEntry>> = { process: new Map(), validity: new Map(), event: new Map(), recorded: new Map() };
+  const found = Object.fromEntries(DATE_FAMILIES.map((family) => [family, new Map()])) as Record<DateFamily, Map<string, InventoryEntry>>;
   for (const item of inventory.properties) {
     const bucket = bucketOf(item.class);
     // When a region or an instant was recorded says nothing of the graph's individuals.
     if (isTime(bucket)) continue;
-    const family: DateFamily = item.kind === 'event' || item.kind === 'recorded' ? item.kind : isProcess(bucket) ? 'process' : 'validity';
+    const family: DateFamily = item.kind === 'event' || item.kind === 'recorded' ? item.kind : isProcess(bucket) ? 'process' : bucket.type === 'Unknown' ? 'interval' : 'validity';
     const entry = found[family].get(item.property);
     if (!entry) {
       found[family].set(item.property, { property: item.property, label: item.label, first: item.first, last: item.last, classes: [{ uri: item.class, count: item.count }] });
@@ -274,7 +277,7 @@ export function inventoryFamilies(inventory: TemporalInventory, bucketOf: (class
     if (item.last > entry.last) entry.last = item.last;
     entry.classes.push({ uri: item.class, count: item.count });
   }
-  return { process: [...found.process.values()], validity: [...found.validity.values()], event: [...found.event.values()], recorded: [...found.recorded.values()] };
+  return Object.fromEntries(DATE_FAMILIES.map((family) => [family, [...found[family].values()]])) as Record<DateFamily, InventoryEntry[]>;
 }
 
 // ── The network at a date ────────────────────────────────────────────────────

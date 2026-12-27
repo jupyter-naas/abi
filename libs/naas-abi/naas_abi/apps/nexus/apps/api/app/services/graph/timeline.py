@@ -28,7 +28,6 @@ from typing import Any, NamedTuple
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     _NOT_THERE,
     _SCHEMA_TYPE_URIS,
-    INSTANCE,
     NAMED,
     SCHEMA_TYPES,
     QueryStore,
@@ -57,6 +56,8 @@ INVENTORY_LIMIT = 500
 MAX_DATES = 20
 # (graph, individual) pairs one query lists.
 MAX_PAIRS = 2000
+# Ways to a date one query reads: Nexus parses each query first, in a time that follows its length.
+MAX_WAYS = 200
 
 _ABI = "http://ontology.naas.ai/abi/"
 _NEXUS = "http://ontology.naas.ai/nexus/"
@@ -236,6 +237,11 @@ class GraphDates:
     graph: str
     ways: tuple[tuple[Way, str], ...]
 
+    @property
+    def links(self) -> set[str]:
+        """The links to the regions and instants that date the graph."""
+        return {link for way, _ in self.ways for link in way[:2]} - {""}
+
 
 # ── The properties and the inventory ─────────────────────────────────────────
 
@@ -320,44 +326,88 @@ def known_dates(graph_uri: str, inventory: Mapping[str, Any]) -> GraphDates:
     )
 
 
-def _branch(dates: GraphDates, way: Way, kind: str, narrow: str = "") -> str:
-    """``?s`` to ``?raw`` (its date as written) by one way in one graph, narrowed by
-    ``narrow``, with its ``?kind``, its ``?p`` and its ``?g``.
+def _any(uris: Iterable[str]) -> str:
+    return "|".join(sparql_iri(uri) for uri in uris)
 
-    The graph and the properties are written out and all that narrows ``?s`` is inside:
-    with a ``GRAPH ?g``, or a join on ``?s`` around a ``UNION``, Oxigraph compares every
-    process with every instant (10 s instead of 0.05 s for 8,000 of them)."""
-    a_date = f"FILTER({_IS_DATE})"
+
+def _apart(links: Iterable[str]) -> str:
+    """A region or an instant dates the individual that occupies it, and is not one."""
+    path = _any(sorted({*links} - {""}))
+    return f"FILTER NOT EXISTS {{ ?whole ({path}) ?s }}" if path else ""
+
+
+# An instant's label dates it when nothing else does.
+_UNDATED_INSTANT = f"NOT EXISTS {{ ?i ({_any(_INSTANT_DATES)}) ?dated }}"
+# What a branch leaves to say of ``?s`` and ``?raw``: once for all of them, since each is
+# checked by a lookup, and a query is parsed before it runs.
+_KEPT = f"""FILTER(isIRI(?s) && {_IS_DATE})
+      FILTER NOT EXISTS {{ GRAPH ?g {{ {SCHEMA_TYPES} ?s a ?schemaType }} }}"""
+
+
+def _branch(dates: GraphDates, way: Way, kind: str, inside: str) -> str:
+    """``?s`` to ``?raw`` (its date as written, or a text: see ``_KEPT``) by one way in one
+    graph, with its ``?kind`` and its ``?g``.
+
+    The graph and the properties are written out: with a ``GRAPH ?g``, or a join on ``?s``
+    around the ``UNION``, Oxigraph compares every process with every instant (10 s instead
+    of 0.05 s for 8,000 of them)."""
     if not way.occupies:
-        # A region or an instant dates the individual that occupies it, and is not one.
-        links = {found.occupies for found, _ in dates.ways} | {
-            found.bound for found, _ in dates.ways
-        }
-        chain = f"?s {sparql_iri(way.date)} ?raw . {a_date} " + " ".join(
-            f"FILTER NOT EXISTS {{ ?whole {sparql_iri(link)} ?s }}" for link in sorted(links - {""})
-        )
+        chain = f"?s {sparql_iri(way.date)} ?raw . {_apart(dates.links)}"
     else:
         node = "?i" if way.of_instant else "?r"
         chain = f"?s {sparql_iri(way.occupies)} {'?r' if way.bound else node} . "
         if way.bound:
             chain += f"?r {sparql_iri(way.bound)} ?i . "
-        chain += f"{node} {sparql_iri(way.date)} ?raw . {a_date} "
+        chain += f"{node} {sparql_iri(way.date)} ?raw . "
         if way.date == _LABEL_PROPERTY:
-            # An instant's label dates it when nothing else does.
-            chain += " ".join(
-                f"FILTER NOT EXISTS {{ ?i {sparql_iri(date)} ?dated }}" for date in _INSTANT_DATES
+            chain += f"FILTER({_UNDATED_INSTANT})"
+    return f"""{{ GRAPH {sparql_iri(dates.graph)} {{ {chain} {inside} }}
+        BIND({sparql_iri(dates.graph)} AS ?g) BIND("{kind}" AS ?kind) }}"""
+
+
+def _every_date(
+    dated: Iterable[GraphDates], inside: str = "", only: tuple[Way, str] | None = None
+) -> str:
+    """Every dated ``?s`` of the graphs, once per date, or nothing. ``inside`` joins ``?s``
+    in its graph; ``only`` keeps one way."""
+    branches = [
+        _branch(dates, way, kind, inside)
+        for dates in dated
+        for way, kind in ([only] if only else dates.ways)
+    ]
+    if len(branches) > MAX_WAYS:
+        raise GraphQuerySpecError("Too many graphs or date properties at once: select fewer graphs")
+    return f"{{ {' UNION '.join(branches)} }} {_KEPT}" if branches else ""
+
+
+def _lookups(dates: GraphDates) -> list[str]:
+    """The dates of a ``?s`` already known: ``?raw``, by ``?p`` (``Way.property``). It reads
+    the triples of that individual alone, so the ways of one shape are one pattern."""
+    shapes: dict[tuple[bool, bool, bool], list[Way]] = {}
+    for way, _ in dates.ways:
+        shapes.setdefault((bool(way.occupies), bool(way.bound), way.of_instant), []).append(way)
+    found = []
+    for (occupies, bound, of_instant), ways in shapes.items():
+
+        def among(variable: str, uris: Iterable[str]) -> str:
+            return f"FILTER({variable} IN ({', '.join(map(sparql_iri, sorted({*uris})))}))"
+
+        if not occupies:
+            chain = f"?s ?p ?raw . {among('?p', (way.date for way in ways))} {_apart(dates.links)}"
+        elif not of_instant:
+            chain = f"""?s ?o ?r . {among("?o", (way.occupies for way in ways))}
+                ?r ?p ?raw . {among("?p", (way.date for way in ways))}"""
+        else:
+            chain = (
+                f"""?s ?o ?r . {among("?o", (way.occupies for way in ways))}
+                ?r ?p ?i . {among("?p", (way.bound for way in ways))}"""
+                if bound
+                else f"?s ?p ?i . {among('?p', (way.occupies for way in ways))}"
             )
-    return f"""{{ GRAPH {sparql_iri(dates.graph)} {{ {chain} FILTER(isIRI(?s))
-          FILTER NOT EXISTS {{ {SCHEMA_TYPES} ?s a ?schemaType }} {narrow} }}
-        BIND({sparql_iri(dates.graph)} AS ?g) BIND({sparql_iri(way.property)} AS ?p)
-        BIND("{kind}" AS ?kind) }}"""
-
-
-def _branches(dated: Iterable[GraphDates], narrow: str = "") -> str:
-    """Every dated ``?s`` of the graphs, once per date (``_branch``), or nothing."""
-    return " UNION ".join(
-        _branch(dates, way, kind, narrow) for dates in dated for way, kind in dates.ways
-    )
+            chain += f""" ?i ?d ?raw . {among("?d", (way.date for way in ways))}
+                FILTER(?d != rdfs:label || {_UNDATED_INSTANT})"""
+        found.append(f"{chain} FILTER({_IS_DATE})")
+    return found
 
 
 def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> dict[str, Any]:
@@ -392,11 +442,10 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
         return some
 
     ways = []
+    possible = [GraphDates(graph_uri, tuple(candidates[graph_uri]))]
     for way, kind in candidates[graph_uri]:
-        branch = _branch(
-            GraphDates(graph_uri, tuple(candidates[graph_uri])), way, kind, "?s a ?cls ."
-        )
-        query = f"{_XSD}SELECT ?cls {aggregate} WHERE {{ {branch} }} GROUP BY ?cls"
+        dated_so = _every_date(possible, "?s a ?cls .", (way, kind))
+        query = f"{_XSD}SELECT ?cls {aggregate} WHERE {{ {dated_so} }} GROUP BY ?cls"
         if add(way.property, kind, query):
             ways.append((way, kind))
     for prop in sorted(literals[graph_uri]):
@@ -408,7 +457,7 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
                     ?s {sparql_iri(prop)} ?raw . FILTER(isIRI(?s) && {_IS_DATE}) ?s a ?cls
                 }} }} GROUP BY ?cls""",
             )
-    placed = _branches([GraphDates(graph_uri, tuple(ways))], "?s a ?cls .")
+    placed = _every_date([GraphDates(graph_uri, tuple(ways))], "?s a ?cls .")
     dated = (
         rows(
             store,
@@ -572,8 +621,8 @@ def _dated_page(
     if search.class_uris:
         classes = ", ".join(map(sparql_iri, search.class_uris))
         narrow += f" FILTER EXISTS {{ ?s a ?instanceType . FILTER(?instanceType IN ({classes})) }}"
-    branches = _branches(dated, narrow)
-    if not branches:
+    placed = _every_date(dated, narrow)
+    if not placed:
         return {}
     happened, kept = _period(search) if search.since or search.until else ("false", "true")
     found = rows(
@@ -584,7 +633,7 @@ def _dated_page(
               (MAX(IF(?kind = "{END}", STR(?raw), "")) AS ?end)
               (SUM(IF(?kind = "{EVENT}" && {happened}, 1, 0)) AS ?happened)
               (GROUP_CONCAT(DISTINCT STR(?g); separator=" ") AS ?graphs)
-            WHERE {{ {branches} }} GROUP BY ?s }}
+            WHERE {{ {placed} }} GROUP BY ?s }}
           FILTER({kept})
         }} ORDER BY DESC(?latest) ?s LIMIT {search.limit + 1} OFFSET {search.offset}""",
     )
@@ -595,18 +644,17 @@ def _undated_page(
     store: QueryStore, graphs: list[str], dated: list[GraphDates], search: TimelineSearch
 ) -> list[str]:
     """The IRIs of a page of the individuals no graph read dates, A-Z, and one more if any."""
-    branches = _branches(dated)
-    placed = f"MINUS {{ SELECT DISTINCT ?s WHERE {{ {branches} }} }}" if branches else ""
-    links = {link for dates in dated for way, _ in dates.ways for link in way[:2]} - {""}
-    apart = " ".join(
-        f"FILTER NOT EXISTS {{ ?whole {sparql_iri(link)} ?s }}" for link in sorted(links)
-    )
+    apart = _apart(link for dates in dated for link in dates.links)
+    every_date = _every_date(dated)
+    placed = f"MINUS {{ SELECT DISTINCT ?s WHERE {{ {every_date} }} }}" if every_date else ""
+    classes = _instance_class_filter([*search.class_uris])
     found = rows(
         store,
         f"""{_XSD}SELECT ?s (MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name) WHERE {{
           {{ SELECT DISTINCT ?g ?s WHERE {{
             {values(graphs)} GRAPH ?g {{
-              {_instance_class_filter([*search.class_uris])} {INSTANCE}
+              {classes} ?s a ?instanceType . FILTER(isIRI(?s))
+              FILTER NOT EXISTS {{ {SCHEMA_TYPES} ?s a ?schemaType }}
               {_instance_search_filter(search.search)} {apart}
             }}
             {placed}
@@ -626,19 +674,23 @@ def _dates_of(
         for graph in graphs:
             picked.setdefault(graph, []).append(sparql_iri(uri))
     branches = " UNION ".join(
-        _branch(dates, way, kind, f"VALUES ?s {{ {' '.join(picked[dates.graph])} }}")
+        f"""{{ GRAPH {sparql_iri(dates.graph)} {{
+            VALUES ?s {{ {" ".join(picked[dates.graph])} }} {lookup} }}
+            BIND({sparql_iri(dates.graph)} AS ?g) }}"""
         for dates in dated
         if dates.graph in picked
-        for way, kind in dates.ways
+        for lookup in _lookups(dates)
     )
     if not branches:
         return {}
+    kinds = {(dates.graph, way.property): kind for dates in dated for way, kind in dates.ways}
     found: dict[str, set[PlacedDate]] = {}
     for row in rows(
-        store, f"{_XSD}SELECT DISTINCT ?g ?s ?p ?kind (STR(?raw) AS ?value) WHERE {{ {branches} }}"
+        store, f"{_XSD}SELECT DISTINCT ?g ?s ?p (STR(?raw) AS ?value) WHERE {{ {branches} }}"
     ):
+        graph, prop = str(row["g"]), str(row["p"])
         found.setdefault(str(row["s"]), set()).add(
-            PlacedDate(str(row["value"]), str(row["kind"]), str(row["p"]), str(row["g"]))
+            PlacedDate(str(row["value"]), kinds[graph, prop], prop, graph)
         )
     return {uri: sorted(dates) for uri, dates in found.items()}
 

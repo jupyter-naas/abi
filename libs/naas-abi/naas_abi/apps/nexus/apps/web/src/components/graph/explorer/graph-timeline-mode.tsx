@@ -106,7 +106,7 @@ export function GraphTimelineMode({
   else if (!period) content = <p className="ontology-dashboard-state graph-paths-empty">{t('badPeriod')}</p>;
   else if (!wanted) content = <p className="ontology-dashboard-state graph-paths-empty">{t('noClassPicked')}</p>;
   else if (isNetwork)
-    content = <GraphTimelineNetwork read={read} kept={dated} period={period} hidden={asked.hidden} bucketOf={bucketOf} selected={selected?.uri ?? null} onSelect={setSelected} />;
+    content = <GraphTimelineNetwork read={read} kept={dated} period={period} hidden={asked.hidden} bucketOf={bucketOf} labels={labels} selected={selected?.uri ?? null} onSelect={setSelected} />;
   else if (dated.error) content = <Notice tone="error">{text(dated.error)}</Notice>;
   else if (dated.loading && !dated.items.length) content = <Loading label={t('loading')} />;
   else
@@ -114,7 +114,7 @@ export function GraphTimelineMode({
       <>
         {dated.items.length ? null : <p className="ontology-dashboard-state graph-paths-empty">{asked.from || asked.to ? t('noneInPeriod') : t('none')}</p>}
         {undated.error ? <Notice tone="error">{text(undated.error)}</Notice> : null}
-        <GraphTimelineRows dated={dated} undated={undated} axis={dated.items.length ? axis : null} bucketOf={bucketOf} selected={selected?.uri ?? null} onSelect={(item) => setSelected((current) => (current?.uri === item.uri ? null : item))} />
+        <GraphTimelineRows dated={dated} undated={undated} axis={dated.items.length ? axis : null} bucketOf={bucketOf} labels={labels} selected={selected?.uri ?? null} onSelect={(item) => setSelected((current) => (current?.uri === item.uri ? null : item))} />
       </>
     );
 
@@ -217,7 +217,7 @@ export function GraphTimelineMode({
             />
             <p className="graph-workspace-meta">
               <span className="graph-check-swatch" style={{ background: bucketOf(selected.class_uri ?? '').color }} />
-              {[selected.class_label || te('noClass'), bfoBucketName(bucketOf(selected.class_uri ?? ''), text)].join(' · ')}
+              {[labels.get(selected.class_uri ?? '') || selected.class_label || te('noClass'), bfoBucketName(bucketOf(selected.class_uri ?? ''), text)].join(' · ')}
             </p>
             <section className="graph-workspace-section">
               <h4>{t('dates')}</h4>

@@ -481,3 +481,12 @@ def test_a_failed_inventory_leaves_the_figures(store: Store, monkeypatch) -> Non
     assert snap["composition_unavailable"] == ["temporal"]
     assert snap["unavailable"] == []
     assert snap["instances"]
+
+
+def test_a_read_over_too_many_ways_is_refused_before_it_is_parsed(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.process("job", "2020-01-01", "2021-01-01")
+    monkeypatch.setattr(timeline_module, "MAX_WAYS", 1)
+    with pytest.raises(GraphQuerySpecError, match="fewer graphs"):
+        read(store)
