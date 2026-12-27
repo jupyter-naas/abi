@@ -183,7 +183,7 @@ Footer labels must say **Business workspace** and **Code workspace**. Canonical 
 
 ### Platform status footer
 
-`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`; a deck has no Code workspace (#2209). Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`; decks, documents and workbooks have no Code workspace (#2209, #2351). Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
 
 Decision (#2095): a phone (the mobile shell: below 768 px, or a phone in landscape) has no footer. Its slots are Code and Slides editing context, desktop-only or read-only on a phone; Saved / Unsaved only shows there; and a phone that loses the API learns it from the page that failed. Nothing of it moved to the phone's top bar.
 
@@ -1248,13 +1248,12 @@ and `pnpm typecheck`. Backend: run pytest on `apps/nexus/sheets/`,
 `agents/SheetsAgent_test.py`, and the sheets primary adapter tests. The skill's
 validation script checks HTML workbooks without mutating formulas.
 
-Sheets mutations require writer membership. Git is authoritative; sidecars are mirrors.
+Sheets mutations require writer membership. Git is the only copy: Sheets and Documents start no Coder runtime (#2351).
 
 ## Sheets and Documents: conflicting saves (#1301)
 
 A save names the revision it was read at (`base`, the read's `commit_sha`) and lands only if the
-content did not change since, else 409 `{message, base, conflict}`: neither git nor the sidecar's copy
-changes. The editors keep the draft and offer both versions (`lib/office-revision.ts`,
+content did not change since, else 409 `{message, base, conflict}`: nothing is written. The editors keep the draft and offer both versions (`lib/office-revision.ts`,
 `components/office/office-conflict.tsx`); the agents' tools take the `revision` they read. Every write
 goes through `apps/api/app/services/git_projects/adapters/secondary/content_saves.py`. ADR:
 `docs/adr/20261227_nexus_office_save_conflicts.md`.

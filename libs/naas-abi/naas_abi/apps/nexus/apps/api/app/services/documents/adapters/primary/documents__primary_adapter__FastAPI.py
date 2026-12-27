@@ -4,31 +4,23 @@ Business-facing documents stored in Forgejo under a workspace namespace
 (branch ``documents/<workspace_id>/<slug>``, path
 ``documents/<workspace_id>/<slug>/document.html``). Legacy ``documents/<slug>`` documents
 remain available only when ``project.json.workspace_id`` matches (unscoped
-legacy documents require a verified workspace_id owner). A Coder ``abi-documents`` workspace is
-provisioned under the hood for agent sidecar access; the Nexus UI never embeds
-Coder.
+legacy documents require a verified workspace_id owner). Git is the only copy: the
+editor and the agent read and save there, and no workspace is started for a document.
 """
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import html as html_lib
 import json
 import logging
 import mimetypes
 import re
-import secrets
 import time
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
-from urllib.error import URLError
-from urllib.parse import quote
-from urllib.request import Request as UrlRequest
-from urllib.request import urlopen
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
@@ -39,9 +31,6 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
     ABI_DOCUMENTS_TEMPLATE_NAMESPACE,
     settings,
 )
-from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal, get_db
-from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
 )
@@ -67,17 +56,6 @@ from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder impor
     recorded,
     settings_summary,
 )
-from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
-    _sanitize_coder_username,
-)
-from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    CodingEnvironmentError,
-    WorkspaceNameConflictError,
-    WorkspaceStatus,
-)
-from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
-    CodingEnvironmentService,
-)
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
@@ -91,8 +69,6 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     # importlib.abc.Traversable is deprecated from 3.12 and the 3.11 home,
@@ -124,27 +100,6 @@ _ABI_ORIGIN = _ABI_PACKAGE
 _DEFAULT_TEMPLATE_ID = f"{_ABI_NAMESPACE}/{_DEFAULT_TEMPLATE}"
 # Room for a namespace and a separator on top of a kebab stem.
 _TEMPLATE_ID_MAX_LEN = 96
-_SIDECAR_PORT = 8378
-# Ordered by preference. "local-directory" is what LocalDirectoryAdapter
-# advertises in the no-Docker runtime; without it the probe finds no template
-# and the document view shows a permanent "Coder runtime unavailable" banner.
-_DOCUMENTS_TEMPLATE_NAMES = ("abi-documents", "abi-code-server", "local-directory")
-# Cold start: agent connect + startup_script before :8378 listens. Ensure must
-# wait; a single probe races "running" phase and falsely marks degraded.
-_SIDECAR_WAIT_ATTEMPTS = 2
-_SIDECAR_WAIT_INTERVAL_S = 0.5
-# One provision at a time per document: create starts this in the
-# background, and the editor POSTs /runtime as soon as HTML is up.
-_runtime_ensure_locks: dict[tuple[str, str], asyncio.Lock] = {}
-
-
-def _runtime_ensure_lock(workspace_id: str, slug: str) -> asyncio.Lock:
-    key = (workspace_id, slug)
-    lock = _runtime_ensure_locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _runtime_ensure_locks[key] = lock
-    return lock
 
 
 def _get_source_control(request: Request) -> SourceControlService:
@@ -162,20 +117,6 @@ def _get_source_control(request: Request) -> SourceControlService:
             status_code=503,
             detail="Forgejo is not configured. Documents needs git storage.",
         ) from exc
-
-
-def _get_coding_environment(request: Request) -> CodingEnvironmentService | None:
-    service = getattr(request.app.state, "coding_environment", None)
-    if service is not None:
-        return service
-    try:
-        from naas_abi import ABIModule
-
-        service = ABIModule.get_instance().engine.services.coding_environment
-        request.app.state.coding_environment = service
-        return service
-    except Exception:
-        return None
 
 
 def _repo_id() -> str:
@@ -1068,7 +1009,6 @@ class DocumentResponse(BaseModel):
     html: str
     # The revision read or saved: the ``base`` of the next save.
     commit_sha: str | None = None
-    # A save says "sidecar" when the runtime's copy was brought up to date too.
     source: str | None = None
 
 
@@ -1117,172 +1057,6 @@ class DocumentVersionResponse(BaseModel):
     commit_count: int
 
 
-class RuntimeResponse(BaseModel):
-    ensured: bool
-    phase: str | None = None
-    environment_id: str | None = None
-    template_name: str | None = None
-    detail: str | None = None
-    sidecar_ready: bool = False
-    label: str | None = None
-    coder_workspace: str | None = None
-    branch: str | None = None
-    # Coder dashboard URL (https://coder…/@owner/documents-<slug>) when bound.
-    coder_ui_url: str | None = None
-
-
-def _runtime_label(workspace_id: str, slug: str) -> str:
-    return f"documents/{_workspace_segment(workspace_id)}/{slug}"
-
-
-def _legacy_runtime_label(slug: str) -> str:
-    return f"documents/{slug}"
-
-
-def _runtime_labels(workspace_id: str, slug: str) -> list[str]:
-    return [_runtime_label(workspace_id, slug), _legacy_runtime_label(slug)]
-
-
-def _coder_workspace_name(workspace_id: str, slug: str) -> str:
-    digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:6]
-    return f"s-{digest}-{slug}"[:32].rstrip("-")
-
-
-def _legacy_coder_workspace_name(slug: str) -> str:
-    return f"sections-{slug}"[:32].rstrip("-")
-
-
-def _coder_workspace_names(workspace_id: str, slug: str) -> list[str]:
-    return [
-        _coder_workspace_name(workspace_id, slug),
-        _legacy_coder_workspace_name(slug),
-    ]
-
-
-def _coder_ui_url(
-    coding: CodingEnvironmentService | None,
-    *,
-    environment_id: str | None = None,
-    owner: str | None = None,
-    name: str | None = None,
-) -> str | None:
-    """Prefer live Coder owner/name; fall back to access_url + owner/name."""
-    if coding is None:
-        return None
-    if environment_id:
-        url = coding.get_workspace_ui_url(workspace_id=environment_id)
-        if url:
-            return url
-    if not name:
-        return None
-    adapter = getattr(coding, "_adapter", None)
-    access = getattr(adapter, "_access_url", None)
-    build = getattr(adapter, "build_workspace_ui_url", None)
-    if not access or not callable(build):
-        return None
-    try:
-        return build(access_url=access, owner=owner or "me", name=name)
-    except Exception:
-        return None
-
-
-def _probe_sidecar(base: str | None, secret: str | None, *, timeout_s: float = 2.0) -> bool:
-    """Return True when the Coder sidecar /health responds OK on the docker network."""
-    if not base or not secret:
-        return False
-    url = f"{base.rstrip('/')}/health"
-    try:
-        req = UrlRequest(url, method="GET")
-        req.add_header("Authorization", f"Bearer {secret}")
-        with urlopen(req, timeout=timeout_s) as resp:  # nosec B310 - internal docker DNS only
-            return 200 <= int(getattr(resp, "status", 0) or 0) < 300
-    except (URLError, TimeoutError, OSError, ValueError):
-        return False
-
-
-def _wait_for_sidecar(
-    base: str | None,
-    secret: str | None,
-    *,
-    attempts: int = _SIDECAR_WAIT_ATTEMPTS,
-    interval_s: float = _SIDECAR_WAIT_INTERVAL_S,
-) -> bool:
-    """Poll sidecar /health until ready or attempts exhausted.
-
-    Coder can report phase=running while the agent startup script (and sidecar)
-    are still coming up. Callers must not treat a single failed probe as final.
-    """
-    if not base or not secret:
-        return False
-    tries = max(1, int(attempts))
-    delay = max(0.0, float(interval_s))
-    for i in range(tries):
-        if _probe_sidecar(base, secret):
-            return True
-        if i < tries - 1 and delay:
-            time.sleep(delay)
-    return False
-
-
-def _sidecar_start_params(sidecar_secret: str | None) -> dict[str, str] | None:
-    """Params to reinject on Coder start (secret + docker network for DNS)."""
-    params: dict[str, str] = {}
-    if sidecar_secret:
-        params["sidecar_secret"] = sidecar_secret
-    if settings.coding_workspace_docker_network:
-        params["docker_network"] = settings.coding_workspace_docker_network
-    return params or None
-
-
-def _sidecar_tool_call(
-    base: str | None,
-    secret: str | None,
-    tool_name: str,
-    payload: dict,
-    *,
-    timeout_s: float = 15.0,
-) -> dict:
-    """Call a Coder workspace sidecar tool over the docker network."""
-    if not base or not secret:
-        return {"error": "sidecar not bound"}
-    if not base.startswith(("http://", "https://")):
-        return {"error": f"invalid sidecar base url: {base}"}
-    url = f"{base.rstrip('/')}/tools/{tool_name}"
-    try:
-        body = json.dumps(payload).encode("utf-8")
-        req = UrlRequest(
-            url,
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {secret}",
-            },
-        )
-        with urlopen(req, timeout=timeout_s) as resp:  # nosec B310 - internal docker DNS only
-            return json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        return {"error": f"sidecar {tool_name} failed: {exc}"}
-
-
-def _write_document_via_sidecar(
-    base: str | None, secret: str | None, *, document_path: str, html: str
-) -> bool:
-    """Best-effort write of document HTML into the Coder workspace via sidecar."""
-    if not base or not secret:
-        return False
-    if not _probe_sidecar(base, secret):
-        return False
-    result = _sidecar_tool_call(
-        base,
-        secret,
-        "write_file",
-        {"path": document_path, "content": html},
-        timeout_s=20.0,
-    )
-    return bool(result.get("ok")) and not result.get("error")
-
-
 def _is_git_write_race(exc: BaseException | str) -> bool:
     text = str(exc or "").lower()
     return any(
@@ -1311,60 +1085,6 @@ def _friendly_git_detail(exc: BaseException) -> str:
     if len(text) > 180 or text.startswith("{") or "forgejo api request failed" in text.lower():
         return "Git setup temporarily unavailable"
     return text or "Git setup temporarily unavailable"
-
-
-def _friendly_coding_detail(exc: BaseException) -> str:
-    """Human detail for UX; never dump raw Coder JSON as the primary message."""
-    if _is_git_write_race(exc):
-        return _friendly_git_detail(exc)
-    text = str(exc or "").strip()
-    lowered = text.lower()
-    if (
-        isinstance(exc, WorkspaceNameConflictError)
-        or "already exists" in lowered
-        or ("already in use" in lowered and "unique" in lowered)
-    ):
-        return "Reconnecting to existing runtime…"
-    if "coder api request failed" in lowered and "{" in text:
-        return "Coder runtime temporarily unavailable"
-    if len(text) > 180 or text.startswith("{") or '"validations"' in text:
-        return "Coder runtime temporarily unavailable"
-    return text or "Coder runtime temporarily unavailable"
-
-
-def _git_clone_url(sc: SourceControlService, repo_id: str, *, username: str, token: str) -> str:
-    """Clone URL the sections sidecar should use for this repo.
-
-    The default targets Forgejo over HTTP, which does not exist in the
-    no-Docker runtime. When source control keeps repos on disk it advertises a
-    ``file://`` clone URL; use that so provisioning does not try to reach
-    ``forgejo:3000`` and fail.
-    """
-    owner, _, name = repo_id.partition("/")
-    try:
-        repo = ensure_shared_repo(sc, owner=owner, name=name)
-        clone_url = str(getattr(repo, "clone_url", "") or "").strip()
-    except Exception:
-        clone_url = ""
-    if clone_url.startswith("file://"):
-        return clone_url
-    creds = f"{quote(username, safe='')}:{quote(token, safe='')}"
-    return (
-        f"{settings.coding_git_clone_scheme}://{creds}"
-        f"@{settings.coding_git_clone_host}/{repo_id}.git"
-    )
-
-
-def _adapter_get_parameters(coding: CodingEnvironmentService, workspace_id: str) -> dict[str, str]:
-    adapter = getattr(coding, "_adapter", None)
-    getter = getattr(adapter, "get_parameters", None)
-    if not callable(getter):
-        return {}
-    try:
-        result = getter(workspace_id=workspace_id)
-    except Exception:
-        return {}
-    return result if isinstance(result, dict) else {}
 
 
 class TreeEntryResponse(BaseModel):
@@ -1487,7 +1207,6 @@ async def list_projects(
 async def create_project(
     body: ProjectCreateRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user_required),
 ) -> ProjectResponse:
     await authz.require(
@@ -1601,15 +1320,6 @@ async def create_project(
     except SourceControlError as exc:
         raise _source_control_http_error(exc) from exc
 
-    # HTML is already on the branch. Do not hold the create response for
-    # Coder: the editor reads Forgejo immediately; sidecar warms behind it.
-    _schedule_created_runtime(
-        background_tasks,
-        request=request,
-        workspace_id=body.workspace_id,
-        slug=slug,
-        current_user=current_user,
-    )
     await record_activity(body.workspace_id, "created", _KIND, slug, body.title, label=body.title)
     return project
 
@@ -1801,7 +1511,7 @@ async def get_document(
 ) -> DocumentResponse:
     """Load document HTML for Preview/Code.
 
-    Git storage is authoritative; sidecars are best-effort mirrors.
+    Git storage is authoritative.
     """
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
@@ -1893,9 +1603,8 @@ async def put_document(
     body: DocumentUpdateRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> DocumentResponse:
-    """Save document: commit Forgejo snapshot and dual-write Coder sidecar when ready."""
+    """Save the document: one commit on ``base``."""
     await authz.require(
         "SaveProject",
         user=current_user,
@@ -1910,13 +1619,6 @@ async def put_document(
     author_name = current_user.name or username
     author_email = str(current_user.email)
 
-    sidecar_base, sidecar_secret = await lookup_documents_sidecar(
-        db,
-        workspace_id=body.workspace_id,
-        user_id=current_user.id,
-        slug=slug,
-    )
-
     def _put() -> DocumentResponse:
         paths = _resolve_project_paths(
             sc, repo_id=repo_id, workspace_id=body.workspace_id, slug=slug
@@ -1926,7 +1628,7 @@ async def put_document(
         from naas_abi.tools.documents_commands import normalize_document_flow
 
         html = normalize_document_flow(body.html)
-        commit_sha, source = _save_live_document_html(
+        commit_sha = _save_live_document_html(
             sc,
             repo_id=repo_id,
             paths=paths,
@@ -1939,8 +1641,6 @@ async def put_document(
             username=username,
             author_name=author_name,
             author_email=author_email,
-            sidecar_base=sidecar_base,
-            sidecar_secret=sidecar_secret,
             template_id=body.template_id,
         )
         return DocumentResponse(
@@ -1948,7 +1648,7 @@ async def put_document(
             path=paths["document_path"],
             html=html,
             commit_sha=commit_sha,
-            source=source,
+            source="forgejo",
         )
 
     try:
@@ -1977,13 +1677,11 @@ def _save_live_document_html(
     username: str,
     author_name: str,
     author_email: str,
-    sidecar_base: str | None,
-    sidecar_secret: str | None,
     template_id: str | None = None,
     title: str | None = None,
-) -> tuple[str | None, str]:
-    """Commit the document and its settings on ``base``, then bring the sidecar's copy up
-    to date. ``ProjectConflictError`` when the document changed since: nothing is written."""
+) -> str | None:
+    """Commit the document and its settings on ``base``; the commit's sha.
+    ``ProjectConflictError`` when the document changed since: nothing is written."""
     from datetime import UTC, datetime
 
     def touch(meta: dict | None) -> dict | None:
@@ -2012,13 +1710,7 @@ def _save_live_document_html(
         message=message,
         author={"author_name": author_name, "author_email": author_email},
     )
-    sidecar_ok = _write_document_via_sidecar(
-        sidecar_base,
-        sidecar_secret,
-        document_path=paths["document_path"],
-        html=html,
-    )
-    return commit.sha or None, "sidecar" if sidecar_ok else "forgejo"
+    return commit.sha or None
 
 
 @router.post(
@@ -2031,7 +1723,6 @@ async def apply_template(
     body: ApplyTemplateRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> DocumentResponse:
     """Rewrite the open document from a seed template (HTML source of truth)."""
     await authz.require(
@@ -2053,13 +1744,6 @@ async def apply_template(
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
     author_email = str(current_user.email)
-
-    sidecar_base, sidecar_secret = await lookup_documents_sidecar(
-        db,
-        workspace_id=body.workspace_id,
-        user_id=current_user.id,
-        slug=slug,
-    )
 
     def _apply() -> DocumentResponse:
         paths = _resolve_project_paths(
@@ -2097,18 +1781,12 @@ async def apply_template(
             message=f"feat(sections): apply template {body.template_id}",
             author={"author_name": author_name, "author_email": author_email},
         )
-        sidecar_ok = _write_document_via_sidecar(
-            sidecar_base,
-            sidecar_secret,
-            document_path=paths["document_path"],
-            html=seed,
-        )
         return DocumentResponse(
             slug=slug,
             path=paths["document_path"],
             html=seed,
             commit_sha=commit.sha or None,
-            source="sidecar" if sidecar_ok else "forgejo",
+            source="forgejo",
         )
 
     try:
@@ -2270,566 +1948,6 @@ async def get_document_version(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
         raise _source_control_http_error(exc) from exc
-
-
-def _build_sidecar_base(*, coder_username: str | None, name: str) -> str | None:
-    if not coder_username:
-        return None
-    return f"http://coder-{coder_username}-{name.lower()}:{_SIDECAR_PORT}"
-
-
-def _adapter_runtime_binding(
-    coding: CodingEnvironmentService, environment_id: str
-) -> tuple[str, str] | None:
-    """Where the adapter actually started the sidecar, if it says.
-
-    Coder resolves the sidecar by container DNS, so ``_build_sidecar_base``
-    can name it before it exists. LocalDirectoryAdapter instead picks a
-    loopback port and a secret at provision time and reports them here. This
-    is the same call the Code path makes in
-    ``/coding-environments/sandbox/runtime``; without it Documents probes a
-    Coder hostname that does not resolve outside Docker.
-    """
-    getter = getattr(coding, "get_runtime_binding", None)
-    if not callable(getter):
-        return None
-    try:
-        binding = getter(workspace_id=environment_id)
-    except Exception:
-        return None
-    if not binding:
-        return None
-    base, secret = binding
-    if not base or not secret:
-        return None
-    return str(base), str(secret)
-
-
-async def lookup_documents_sidecar(
-    db: AsyncSession,
-    *,
-    workspace_id: str,
-    user_id: str,
-    slug: str,
-) -> tuple[str | None, str | None]:
-    """Return (sidecar_base, sidecar_secret) for an open Documents document, if bound."""
-    if db is None or not workspace_id or not user_id or not slug or not _SLUG_RE.match(slug):
-        return None, None
-    labels = _runtime_labels(workspace_id, slug)
-    result = await db.execute(
-        select(CodingEnvironmentModel).where(
-            CodingEnvironmentModel.workspace_id == workspace_id,
-            CodingEnvironmentModel.user_id == user_id,
-            CodingEnvironmentModel.label.in_(labels),
-        )
-    )
-    rows = list(result.scalars().all())
-    # Prefer namespaced label over legacy.
-    preferred = _runtime_label(workspace_id, slug)
-    rows.sort(key=lambda row: 0 if row.label == preferred else 1)
-    for row in rows:
-        if row.sidecar_base and row.sidecar_secret:
-            return str(row.sidecar_base), str(row.sidecar_secret)
-    return None, None
-
-
-async def _ensure_runtime_impl(
-    *,
-    request: Request,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-    db: AsyncSession | None,
-) -> RuntimeResponse:
-    # Ownership gate before provisioning compute.
-    sc_gate, repo_gate = _sections_sc(request)
-
-    def _owned() -> dict[str, str] | None:
-        return _resolve_project_paths(
-            sc_gate, repo_id=repo_gate, workspace_id=workspace_id, slug=slug
-        )
-
-    try:
-        owned_paths = await run_in_threadpool(_owned)
-    except SourceControlError as exc:
-        # Ownership lookup is read-only; if Forgejo blips, do not masquerade
-        # as a Coder outage with a raw PushRejected dump.
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_git_detail(exc),
-            label=_runtime_label(workspace_id, slug),
-            coder_workspace=_coder_workspace_name(workspace_id, slug),
-            branch=_branch_for(workspace_id, slug),
-        )
-    if owned_paths is None:
-        return RuntimeResponse(
-            ensured=False,
-            detail=f"sections project {slug} not found in this workspace",
-            label=_runtime_label(workspace_id, slug),
-            coder_workspace=_coder_workspace_name(workspace_id, slug),
-            branch=_branch_for(workspace_id, slug),
-        )
-
-    label = _runtime_label(workspace_id, slug)
-    branch = owned_paths["branch"]
-    name = _coder_workspace_name(workspace_id, slug)
-    coder_names = _coder_workspace_names(workspace_id, slug)
-    coding = _get_coding_environment(request)
-    if coding is None:
-        return RuntimeResponse(
-            ensured=False,
-            detail="Coding environment service unavailable (Coder down?)",
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    sc = sc_gate
-    repo_id = repo_gate
-
-    def _pick_template() -> tuple[str, str] | None:
-        templates = coding.list_templates()
-        by_name = {t.name: t for t in templates}
-        for wanted in _DOCUMENTS_TEMPLATE_NAMES:
-            if wanted in by_name:
-                return by_name[wanted].id, wanted
-        return None
-
-    picked = await run_in_threadpool(_pick_template)
-    if not picked:
-        return RuntimeResponse(
-            ensured=False,
-            detail="No Coder template available (push abi-documents)",
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    template_id, template_name = picked
-
-    author_email = str(current_user.email)
-    coder_username = _sanitize_coder_username(current_user.name or "") or _sanitize_coder_username(
-        author_email.split("@", 1)[0]
-    )
-    expected_base = _build_sidecar_base(coder_username=coder_username, name=name)
-
-    # Reuse the dedicated env for this documents/<slug> when already bound.
-    if db is not None:
-        labels = _runtime_labels(workspace_id, slug)
-        result = await db.execute(
-            select(CodingEnvironmentModel).where(
-                CodingEnvironmentModel.workspace_id == workspace_id,
-                CodingEnvironmentModel.user_id == current_user.id,
-                CodingEnvironmentModel.label.in_(labels),
-            )
-        )
-        rows = list(result.scalars().all())
-        rows.sort(key=lambda row: 0 if row.label == label else 1)
-        existing = rows[0] if rows else None
-        if existing is not None:
-            # Without the original sidecar secret we cannot talk to the running
-            # sidecar; fall through to reprovision so Abi gets a fresh binding.
-            if not existing.sidecar_secret:
-                try:
-                    await db.delete(existing)
-                    await db.commit()
-                except Exception:
-                    await db.rollback()
-                existing = None
-        if existing is not None:
-            try:
-                status: WorkspaceStatus = await run_in_threadpool(
-                    coding.get_status, workspace_id=existing.id
-                )
-                start_params = _sidecar_start_params(existing.sidecar_secret)
-                if status.phase in ("stopped", "stopping"):
-                    status = await run_in_threadpool(
-                        coding.start,
-                        workspace_id=existing.id,
-                        params=start_params,
-                    )
-                # The adapter is authoritative: a local runtime moves ports
-                # across restarts, so a stored base can be stale (or a Coder
-                # hostname written before the runtime was known).
-                bound = await run_in_threadpool(_adapter_runtime_binding, coding, existing.id)
-                if bound is not None:
-                    existing.sidecar_base, existing.sidecar_secret = bound
-                elif expected_base and not existing.sidecar_base:
-                    existing.sidecar_base = expected_base
-                if db.dirty:
-                    try:
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-                has_creds = bool(existing.sidecar_base and existing.sidecar_secret)
-                sidecar_ready = False
-                detail: str | None = "Sidecar credentials incomplete"
-                if has_creds:
-                    sidecar_ready = await run_in_threadpool(
-                        _wait_for_sidecar,
-                        existing.sidecar_base,
-                        existing.sidecar_secret,
-                    )
-                    # Running but still dark: bounce once with secret reinject
-                    # (adopt without ABI_SIDECAR_* or crashed sidecar process).
-                    if not sidecar_ready and status.phase == "running":
-                        logger.warning(
-                            "sections sidecar unhealthy for %s; restarting workspace %s",
-                            slug,
-                            existing.id,
-                        )
-                        try:
-                            await run_in_threadpool(coding.stop, workspace_id=existing.id)
-                        except CodingEnvironmentError:
-                            pass
-                        status = await run_in_threadpool(
-                            coding.start,
-                            workspace_id=existing.id,
-                            params=start_params,
-                        )
-                        sidecar_ready = await run_in_threadpool(
-                            _wait_for_sidecar,
-                            existing.sidecar_base,
-                            existing.sidecar_secret,
-                        )
-                    detail = (
-                        None
-                        if sidecar_ready
-                        else "Coder sidecar not reachable; Abi falls back to Forgejo"
-                    )
-                return RuntimeResponse(
-                    ensured=True,
-                    phase=status.phase,
-                    environment_id=status.id,
-                    template_name=template_name,
-                    detail=detail,
-                    sidecar_ready=sidecar_ready,
-                    label=label,
-                    coder_workspace=name,
-                    branch=branch,
-                    coder_ui_url=_coder_ui_url(
-                        coding,
-                        environment_id=status.id,
-                        owner=coder_username,
-                        name=name,
-                    ),
-                )
-            except CodingEnvironmentError as exc:
-                logger.warning(
-                    "sections runtime reuse failed for %s (%s); reprovisioning",
-                    slug,
-                    exc,
-                )
-
-    username = _forge_username(current_user.name or "", author_email)
-
-    def _prepare() -> tuple[str, str | None, dict[str, str]]:
-        sc.ensure_user(
-            external_id=current_user.id,
-            email=author_email,
-            username=username,
-        )
-        token = sc.mint_git_token(user_id=username)
-        repo_url = _git_clone_url(sc, repo_id, username=username, token=token)
-        ws_secret = secrets.token_hex(16)
-        ws_base = expected_base
-        # The agent in the workspace holds a key of the user's made for this
-        # environment (``coding_environment.agent_credentials``), never a
-        # session token: bound to the sidecar, narrowed to this workspace.
-        agent_token = agent_credentials.mint_agent_key(
-            user_id=current_user.id,
-            workspace_id=workspace_id,
-            sidecar_base=ws_base,
-            label=label,
-        )
-        params: dict[str, str] = {
-            "repo_url": repo_url,
-            "branch": branch,
-            "git_author_name": current_user.name or "",
-            "git_author_email": author_email,
-            "sidecar_secret": ws_secret,
-            "abi_token": agent_token,
-            "abi_api_base": settings.coding_agent_api_base,
-            "abi_agents": settings.coding_default_agent or "AbiAgent",
-        }
-        if settings.coding_workspace_docker_network:
-            params["docker_network"] = settings.coding_workspace_docker_network
-        return ws_secret, ws_base, params
-
-    adopted = False
-    try:
-        ws_secret, ws_base, params = await run_in_threadpool(_prepare)
-        user_id = await run_in_threadpool(
-            coding.ensure_user,
-            external_id=current_user.id,
-            email=author_email,
-            username=current_user.name,
-        )
-        # Prefer looking up an existing Coder workspace before create, so a
-        # missing Nexus binding does not race into a name-conflict error.
-        existing_envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
-        prior_ws = next(
-            (env for env in existing_envs if env.name in coder_names),
-            None,
-        )
-        if prior_ws is not None:
-            name = prior_ws.name
-        if prior_ws is not None:
-            adopted = True
-            if prior_ws.phase in ("stopped", "stopping"):
-                status = await run_in_threadpool(
-                    coding.start, workspace_id=prior_ws.id, params=params
-                )
-            else:
-                status = await run_in_threadpool(coding.get_status, workspace_id=prior_ws.id)
-                # Prefer the secret already baked into the running sidecar.
-                on_ws = await run_in_threadpool(_adapter_get_parameters, coding, prior_ws.id)
-                baked = (on_ws or {}).get("sidecar_secret") or ""
-                if baked:
-                    ws_secret = baked
-                else:
-                    # No sidecar secret on the build: stop+start once to inject.
-                    try:
-                        await run_in_threadpool(coding.stop, workspace_id=prior_ws.id)
-                    except CodingEnvironmentError:
-                        pass
-                    status = await run_in_threadpool(
-                        coding.start, workspace_id=prior_ws.id, params=params
-                    )
-        else:
-            status = await run_in_threadpool(
-                coding.provision,
-                user_id=user_id,
-                template_id=template_id,
-                name=name,
-                params=params,
-            )
-            # Service-level adopt (race / 400 unique): sync sidecar secret.
-            on_ws = await run_in_threadpool(_adapter_get_parameters, coding, status.id)
-            baked = (on_ws or {}).get("sidecar_secret") or ""
-            if baked and baked != ws_secret:
-                adopted = True
-                ws_secret = baked
-        bound = await run_in_threadpool(_adapter_runtime_binding, coding, status.id)
-        if bound is not None:
-            ws_base, ws_secret = bound
-    except WorkspaceNameConflictError as exc:
-        # Belt-and-suspenders if list missed the workspace.
-        try:
-            user_id = await run_in_threadpool(
-                coding.ensure_user,
-                external_id=current_user.id,
-                email=author_email,
-                username=current_user.name,
-            )
-            envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
-            match = next((env for env in envs if env.name == name), None)
-            if match is None:
-                return RuntimeResponse(
-                    ensured=False,
-                    detail=_friendly_coding_detail(exc),
-                    template_name=template_name,
-                    label=label,
-                    coder_workspace=name,
-                    branch=branch,
-                )
-            adopted = True
-            if match.phase in ("stopped", "stopping"):
-                status = await run_in_threadpool(coding.start, workspace_id=match.id, params=params)
-            else:
-                status = await run_in_threadpool(coding.get_status, workspace_id=match.id)
-                on_ws = await run_in_threadpool(_adapter_get_parameters, coding, match.id)
-                baked = (on_ws or {}).get("sidecar_secret") or ""
-                if baked:
-                    ws_secret = baked
-            bound = await run_in_threadpool(_adapter_runtime_binding, coding, status.id)
-            if bound is not None:
-                ws_base, ws_secret = bound
-        except CodingEnvironmentError as adopt_exc:
-            return RuntimeResponse(
-                ensured=False,
-                detail=_friendly_coding_detail(adopt_exc),
-                template_name=template_name,
-                label=label,
-                coder_workspace=name,
-                branch=branch,
-            )
-    except CodingEnvironmentError as exc:
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_coding_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-    except SourceControlError as exc:
-        # Mint/token prep failure or a recoverable Contents race must not
-        # surface as "Coder runtime unavailable" with a Forgejo dump.
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_git_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
-
-    has_creds = bool(ws_base and ws_secret)
-    sidecar_ready = False
-    if has_creds:
-        sidecar_ready = await run_in_threadpool(_wait_for_sidecar, ws_base, ws_secret)
-    if db is not None:
-        try:
-            # Replace any stale row for this label, then upsert on the id.
-            # Re-adopting the same environment keeps status.id, so inserting a
-            # fresh row would collide on the primary key and roll the whole
-            # binding back; merge updates it in place instead.
-            prior = await db.execute(
-                select(CodingEnvironmentModel).where(
-                    CodingEnvironmentModel.workspace_id == workspace_id,
-                    CodingEnvironmentModel.user_id == current_user.id,
-                    CodingEnvironmentModel.label == label,
-                )
-            )
-            for old in prior.scalars().all():
-                if old.id != status.id:
-                    await db.delete(old)
-            await db.merge(
-                CodingEnvironmentModel(
-                    id=status.id,
-                    workspace_id=workspace_id,
-                    user_id=current_user.id,
-                    repo_id=repo_id,
-                    label=label,
-                    sidecar_base=ws_base,
-                    sidecar_secret=ws_secret,
-                )
-            )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            logger.exception("Failed to persist sections runtime binding for %s", slug)
-
-    detail: str | None
-    if not has_creds:
-        detail = "Sidecar base URL could not be derived"
-    elif not sidecar_ready:
-        detail = "Coder sidecar not reachable; Abi falls back to Forgejo"
-    elif adopted:
-        detail = "Reconnecting to existing runtime…"
-    else:
-        detail = None
-
-    return RuntimeResponse(
-        ensured=True,
-        phase=status.phase,
-        environment_id=status.id,
-        template_name=template_name,
-        sidecar_ready=sidecar_ready,
-        label=label,
-        detail=detail,
-        coder_workspace=name,
-        branch=branch,
-        coder_ui_url=_coder_ui_url(
-            coding,
-            environment_id=status.id,
-            owner=coder_username,
-            name=name,
-        ),
-    )
-
-
-async def _ensure_runtime_serialized(
-    *,
-    request: Request,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-    db: AsyncSession | None,
-) -> RuntimeResponse:
-    async with _runtime_ensure_lock(workspace_id, slug):
-        return await _ensure_runtime_impl(
-            request=request,
-            workspace_id=workspace_id,
-            slug=slug,
-            current_user=current_user,
-            db=db,
-        )
-
-
-async def _ensure_created_runtime(
-    request: Request,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-) -> None:
-    """Warm the Coder sidecar after create. Must not delay the create response."""
-    started = time.perf_counter()
-    try:
-        async with AsyncSessionLocal() as db:
-            runtime = await _ensure_runtime_serialized(
-                request=request,
-                workspace_id=workspace_id,
-                slug=slug,
-                current_user=current_user,
-                db=db,
-            )
-            elapsed = time.perf_counter() - started
-            if not runtime.ensured:
-                logger.warning(
-                    "sections runtime not ensured for %s after %.3fs: %s",
-                    slug,
-                    elapsed,
-                    runtime.detail,
-                )
-            else:
-                logger.info(
-                    "sections runtime ready in %.3fs slug=%s sidecar_ready=%s",
-                    elapsed,
-                    slug,
-                    runtime.sidecar_ready,
-                )
-    except Exception:
-        logger.exception("sections runtime ensure failed for %s", slug)
-
-
-def _schedule_created_runtime(
-    background_tasks: BackgroundTasks,
-    *,
-    request: Request,
-    workspace_id: str,
-    slug: str,
-    current_user: User,
-) -> None:
-    background_tasks.add_task(
-        _ensure_created_runtime,
-        request,
-        workspace_id,
-        slug,
-        current_user,
-    )
-
-
-@router.post(
-    "/projects/{slug}/runtime",
-    response_model=RuntimeResponse,
-    dependencies=[project_guard("EnsureProjectRuntime", _KIND)],
-)
-async def ensure_runtime(
-    slug: str,
-    workspace_id: str,
-    request: Request,
-    current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
-) -> RuntimeResponse:
-    if not _SLUG_RE.match(slug):
-        raise HTTPException(status_code=422, detail="Invalid slug")
-    return await _ensure_runtime_serialized(
-        request=request,
-        workspace_id=workspace_id,
-        slug=slug,
-        current_user=current_user,
-        db=db,
-    )
 
 
 @router.get(
@@ -3103,7 +2221,6 @@ async def _run_section_html_mutation(
     workspace_id: str,
     request: Request,
     current_user: User,
-    db: AsyncSession,
     base: str | None,
     mutate,
     message: str,
@@ -3119,12 +2236,6 @@ async def _run_section_html_mutation(
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
     author_email = str(current_user.email)
-    sidecar_base, sidecar_secret = await lookup_documents_sidecar(
-        db,
-        workspace_id=workspace_id,
-        user_id=current_user.id,
-        slug=slug,
-    )
 
     def _run() -> SectionMutationResponse:
         paths = _resolve_project_paths(sc, repo_id=repo_id, workspace_id=workspace_id, slug=slug)
@@ -3154,7 +2265,8 @@ async def _run_section_html_mutation(
                     author_email=author_email,
                 )
         else:
-            commit_sha, source = _save_live_document_html(
+            source = "forgejo"
+            commit_sha = _save_live_document_html(
                 sc,
                 repo_id=repo_id,
                 paths=paths,
@@ -3167,8 +2279,6 @@ async def _run_section_html_mutation(
                 username=username,
                 author_name=author_name,
                 author_email=author_email,
-                sidecar_base=sidecar_base,
-                sidecar_secret=sidecar_secret,
                 title=title,
             )
         sections = [
@@ -3262,7 +2372,6 @@ async def insert_section(
     body: SectionInsertRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> SectionMutationResponse:
     """Insert a section after ``after_index`` (-1 appends). Same mutation as the agent tool."""
     from naas_abi.tools.documents_tools import _insert_section_html
@@ -3279,7 +2388,6 @@ async def insert_section(
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
-        db=db,
         base=body.base,
         mutate=lambda html: _insert_section_html(
             html,
@@ -3301,7 +2409,6 @@ async def delete_section(
     body: SectionIndexRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> SectionMutationResponse:
     """Delete the section at index. Refuses the last section."""
     from naas_abi.tools.documents_tools import _delete_section_html
@@ -3318,7 +2425,6 @@ async def delete_section(
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
-        db=db,
         base=body.base,
         mutate=lambda html: _delete_section_html(html, body.index),
         message=f"refactor(sections): delete section in {slug}",
@@ -3335,7 +2441,6 @@ async def duplicate_section(
     body: SectionIndexRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> SectionMutationResponse:
     """Duplicate the section at index and insert the copy after it."""
     from naas_abi.tools.documents_tools import _duplicate_section_html
@@ -3352,7 +2457,6 @@ async def duplicate_section(
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
-        db=db,
         base=body.base,
         mutate=lambda html: _duplicate_section_html(html, body.index),
         message=f"feat(sections): duplicate section in {slug}",
@@ -3369,7 +2473,6 @@ async def reorder_sections(
     body: SectionReorderRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> SectionMutationResponse:
     """Move one section (from_index/to_index) or apply a full ``order`` permutation."""
     from naas_abi.tools.documents_tools import _reorder_sections_html
@@ -3386,7 +2489,6 @@ async def reorder_sections(
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
-        db=db,
         base=body.base,
         mutate=lambda html: _reorder_sections_html(
             html,
@@ -3455,7 +2557,6 @@ async def apply_document_commands_route(
     body: DocumentCommandsRequest,
     request: Request,
     current_user: User = Depends(get_current_user_required),
-    db: AsyncSession = Depends(get_db),
 ) -> DocumentCommandsResponse:
     """Google Docs batchUpdate analog on the HTML store. See COMMANDS.md."""
     from naas_abi.tools.documents_commands import (
@@ -3492,7 +2593,6 @@ async def apply_document_commands_route(
         workspace_id=body.workspace_id,
         request=request,
         current_user=current_user,
-        db=db,
         base=body.base,
         mutate=_mutate,
         message=f"feat(document): apply commands in {slug}",

@@ -1,1 +1,1 @@
-"""Nexus Slides service (Forgejo-backed decks + invisible Coder runtime)."""
+"""Nexus Sheets service (workbooks in git)."""

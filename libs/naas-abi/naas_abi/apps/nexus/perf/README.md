@@ -15,9 +15,8 @@ makes, where the list's ids are, its detail page and calls, and its search.
 loader refuses anything else. Signing in is the one write: it creates a session per
 user, once (the sessions are cached). **Page loads are not**: the browser opens the pages
 as a user would, with the writes the app makes on its own (analytics events, the web
-pass, `POST /api/agents/sync` on Chat, the week's task iteration, and on a Slides,
-Documents or Sheets project page the `POST .../runtime` that starts its sidecar). Narrow
-them with `NEXUS_PERF_PAGES` if that matters.
+pass, `POST /api/agents/sync` on Chat, the week's task iteration). Narrow them with
+`NEXUS_PERF_PAGES` if that matters.
 
 **A load test saturates the stack.** Run it only when nobody else uses the stack. Above
 2 virtual users the tool refuses unless `NEXUS_PERF_ALLOW_LOAD=1` is set.
