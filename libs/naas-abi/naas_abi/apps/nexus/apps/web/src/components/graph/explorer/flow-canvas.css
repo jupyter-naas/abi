@@ -1,0 +1,17 @@
+/*
+ * React Flow 13 ships its styles in a cascade layer, and Tailwind's preflight is unlayered: it
+ * wins over them whatever the order, and strips the zoom buttons of their padding, background
+ * and separators. Said again here, outside any layer, with React Flow's own variables.
+ */
+.react-flow__controls .react-flow__controls-button {
+  padding: 4px;
+  border-bottom: 1px solid var(--xy-controls-button-border-color, var(--xy-controls-button-border-color-default));
+  background: var(--xy-controls-button-background-color, var(--xy-controls-button-background-color-default));
+}
+.react-flow__controls .react-flow__controls-button:hover {
+  background: var(--xy-controls-button-background-color-hover, var(--xy-controls-button-background-color-hover-default));
+}
+.react-flow__controls .react-flow__controls-button:last-child { border-bottom: 0; }
+
+/* The page shows through, as it does in the light theme; React Flow paints #141414 in the dark one. */
+.react-flow { --xy-background-color: transparent; }
