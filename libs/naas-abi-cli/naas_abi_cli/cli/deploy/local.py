@@ -33,6 +33,11 @@ LOCAL_ENV_MARKER = "# Added by abi deploy local command execution"
 HEADSCALE_SERVICE_MARKER = "  headscale:"
 BACKUP_DIRECTORY = os.path.join(".abi-backups", "deploy-local")
 MIGRATE_TO_NATS_DOC = "https://docs.naas.ai/user-guide/upgrade/migrate-to-3"
+# Without NATS, nothing took over from the Dagster these stacks ran.
+NO_SCHEDULER_NOTICE = (
+    "The stack no longer runs Dagster: nothing schedules module orchestrations "
+    "or dataset maintenance until the project is on NATS, where module jobs do."
+)
 # The configs a project's mode is read from, the one docker-compose runs first.
 _PROJECT_CONFIGS = ("config.local.yaml", "config.yaml")
 _NATS_BLOCK = re.compile(r"^nats\s*:", re.MULTILINE)
@@ -225,9 +230,7 @@ def _print_classic_stack_notice() -> None:
         "This project runs without NATS (its config has no `nats:` block), so "
         "the stack keeps RabbitMQ, and the `nats` service stays behind the "
         "`nats` profile. RabbitMQ is legacy and will be removed in the next "
-        "major. The stack no longer runs Dagster: nothing schedules module "
-        "orchestrations or dataset maintenance until the project is on NATS, "
-        "where module jobs do.\n"
+        f"major. {NO_SCHEDULER_NOTICE}\n"
         f"To move it to NATS, follow {MIGRATE_TO_NATS_DOC}\n"
     )
 

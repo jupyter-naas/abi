@@ -26,7 +26,11 @@ from naas_abi_cli.cli.deploy.dokploy import (
     _templates,
     setup_dokploy_deploy,
 )
-from naas_abi_cli.cli.deploy.local import setup_local_deploy
+from naas_abi_cli.cli.deploy.local import (
+    MIGRATE_TO_NATS_DOC,
+    NO_SCHEDULER_NOTICE,
+    setup_local_deploy,
+)
 
 # The secret block `abi new project` writes into config.local.yaml.
 _CONFIG = """\
@@ -193,6 +197,19 @@ def test_the_stack_has_no_edge_of_its_own_and_publishes_no_port(
     assert ("rabbitmq" in services) is not nats
     for name in ("coder", "forgejo", "act-runner", "coding-init"):
         assert (name in services) is coding
+
+
+@pytest.mark.parametrize("nats", [True, False])
+def test_a_project_without_nats_is_told_that_nothing_schedules_work(
+    tmp_path: Path, capsys, nats: bool
+) -> None:
+    """Its stack ran Dagster before: redeploying it must not drop the
+    schedules silently."""
+    _deploy(_project(tmp_path, nats=nats))
+
+    out = capsys.readouterr().out
+    assert (NO_SCHEDULER_NOTICE in out) is not nats
+    assert (MIGRATE_TO_NATS_DOC in out) is not nats
 
 
 @pytest.mark.parametrize("nats, coding", MODES)
