@@ -21,7 +21,7 @@ docker/
 
 ### **compose/**
 Contains Docker Compose configurations for orchestrating multi-container applications:
-- **`docker-compose.yml`** - Main service orchestration (Oxigraph, PostgreSQL, Dagster, etc.)
+- **`docker-compose.yml`** - Main service orchestration (Oxigraph, PostgreSQL, etc.)
 
 ### **images/**
 - **`Dockerfile.linux.x86_64`** - The API image `make build` and the `Build ABI Container` workflow build and publish (`ghcr.io/jupyter-naas/abi/abi`); it runs as the user `abi` and carries the headless Chromium of the Nexus Slides render check, and LibreOffice for the Files office previews and the Slides PPTX parity gate (`docs/adr/20261223_nexus_slides_exports.md`). Run it with `--security-opt seccomp=libs/naas-abi-cli/naas_abi_cli/cli/deploy/templates/local/docker/chromium-seccomp.json` (Compose: `security_opt`) so that browser runs in its sandbox (`docs/adr/20261223_nexus_slides_render_check.md`, D9)

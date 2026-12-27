@@ -2,7 +2,7 @@
  * The data browsers of the kernel services, one Platform Settings page each, in the
  * group of the question it answers: is it running (System), what happened (Activity),
  * what is connected (Resources), what is stored (Data). No React here:
- * src/middleware.ts imports it through the redirects.
+ * src/proxy.ts imports it through the redirects.
  */
 import type { CatalogMessages } from '@/i18n/messages';
 import { safeDecode } from './page-helpers';

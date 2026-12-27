@@ -723,11 +723,11 @@ def test_grantable_gives_each_action_a_budget_of_its_own(monkeypatch):
     costly = next(iter(listed["triple_store"]))
     held_at = Holdings._held_at
 
-    def spending(self, action, scope, parents=()):
+    def spending(self, action, *asked):
         # Each action costs more than half the budget; ``costly`` more than all of it.
         for _ in range(150 if action == costly else 60):
             grants._spend()
-        return held_at(self, action, scope, parents)
+        return held_at(self, action, *asked)
 
     monkeypatch.setattr(Holdings, "_held_at", spending)
     monkeypatch.setattr(grants, "CALL_BUDGET", 100)
@@ -778,6 +778,40 @@ def test_grantable_matches_actions_independently_of_workspace_count(monkeypatch)
     assert Holdings([_side(*statements)], registry).grantable("abi:") == expected
     # Two distinct Allow action tuples and one Deny tuple.
     assert count <= 3 * sum(len(c.actions) for c in registry.all())
+
+
+@pytest.mark.parametrize("scope", ["abi:", O])
+def test_grantable_compares_a_workspace_s_patterns_with_its_own_only(
+    monkeypatch, scope
+):
+    """Issue #2330: an admin of each workspace directly holds every workspace's patterns
+    at the platform and the organization. The comparisons grow with the patterns
+    answered, not with their square."""
+    statements = []
+    for n in range(40):
+        w = container_name("nexus", "workspace", f"w{n}", parent=O)
+        graphs = [f"{w}/triple_store:graph/g{g}" for g in range(20)]
+        statements.append(_allow(["triple_store:*"], [*graphs, f"{graphs[0]}/*"]))
+        statements.append(_deny(["triple_store:Query"], [graphs[1]]))
+    compared = 0
+
+    def counted(compare):
+        def counting(*asked):
+            nonlocal compared
+            compared += 1
+            return compare(*asked)
+
+        return counting
+
+    for cached in (grants._restrict, grants._covered, grants._overlaps):
+        cached.cache_clear()
+    for compare in ("_embeds", "overlaps"):
+        monkeypatch.setattr(grants, compare, counted(getattr(grants, compare)))
+    found = Holdings([_side(*statements)], _registry()).grantable(scope)
+
+    answered = [len(a.resources) for c in found for a in c.actions]
+    assert answered and min(answered) >= 40 * 20
+    assert compared <= 2 * sum(answered)
 
 
 def test_with_no_user_a_user_variable_is_held_by_no_one():
@@ -1202,3 +1236,33 @@ def test_meet_compares_only_compatible_prefixes_with_the_same_result():
         ours = patterns[start : start + 4]
         theirs = patterns[start * 5 :]
         assert grants._meet(ours, theirs) == meet_by_pairs(ours, theirs)
+
+
+def test_outermost_keeps_what_comparing_every_pair_keeps():
+    """Issue #2330: a candidate is compared with the kept patterns whose literal prefix
+    opens its own only, with the same result, and the same patterns proven in the same
+    order (a proof spends the budget of the action)."""
+
+    def by_pairs(candidates: list[str], keeps) -> list[str]:
+        proven: list[str] = []
+        for c in sorted(candidates, key=grants._breadth):
+            if not any(_embeds_by_search(c, k) for k in proven) and keeps(c):
+                proven.append(c)
+        return [c for c in candidates if c in proven]
+
+    def run(outermost, candidates: list[str], refused: int):
+        asked: list[str] = []
+
+        def keeps(pattern: str) -> bool:
+            asked.append(pattern)
+            return not refused or len(pattern) % refused != 0
+
+        return outermost(candidates, keeps), asked
+
+    patterns = _patterns(400, seed=23)
+    for start in range(10):
+        for refused in (0, 2, 3):
+            candidates = patterns[start::10]
+            assert run(grants._outermost, candidates, refused) == run(
+                by_pairs, candidates, refused
+            )

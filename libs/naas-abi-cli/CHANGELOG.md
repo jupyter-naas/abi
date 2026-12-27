@@ -2,6 +2,97 @@
 
 <!-- version list -->
 
+## v7.0.1 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Keep the config overlay when r restarts abi dev up
+  ([`12cd724`](https://github.com/jupyter-naas/abi/commit/12cd724a6a0f618c23d618b47f2d417b4401608e))
+
+- **cli**: Leave nothing running when abi dev up quits during a restart
+  ([`4121ba9`](https://github.com/jupyter-naas/abi/commit/4121ba9ad275d64180214b2385dce4006fbd7eb2))
+
+- **cli**: Restart abi dev up the way it started
+  ([`b86f96b`](https://github.com/jupyter-naas/abi/commit/b86f96b8101c0883ce74f596e6a3099f21aa4e42))
+
+
+## v7.0.0 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Say on a Dokploy deploy without NATS that nothing schedules work
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`08774ff`](https://github.com/jupyter-naas/abi/commit/08774ffdd754ccbfb9d85fd192c504f2164fef6e))
+
+### Documentation
+
+- **core**: The CLI and its stacks no longer start the Dagster app
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`6006b77`](https://github.com/jupyter-naas/abi/commit/6006b770400e90ff65d307e65efdf4794a27e141))
+
+### Features
+
+- **cli**: Remove Dagster from the dev CLI, the deploy stacks and the scaffolds
+  ([`0e41f60`](https://github.com/jupyter-naas/abi/commit/0e41f60f54b13ded7c44d40cb076d96f37ec89b8))
+
+### Refactoring
+
+- **cli**: Drop the leftovers of the Dagster service
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`f58c02a`](https://github.com/jupyter-naas/abi/commit/f58c02ae89a1d27a58833eac9ce0d90f7f1bff16))
+
+### Breaking Changes
+
+- **cli**: A project without a `nats:` block no longer has anything that runs its Dagster
+  orchestrations or dataset maintenance. Move it to NATS, or run `dagster dev -m
+  naas_abi_core.apps.dagster.dagster` yourself.
+
+
+## v6.6.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+
+## v6.6.0 (2026-12-26)
+
+### Features
+
+- **nexus**: A deployment chooses the features a new workspace starts with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`8e04e80`](https://github.com/jupyter-naas/abi/commit/8e04e8095362c975de4864c28028a53e11ed8711))
+
+- **nexus**: An organization chooses the features its new workspaces start with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`12a37ff`](https://github.com/jupyter-naas/abi/commit/12a37ffe60b5c3ba0e792f0bfda0d738d8163721))
+
+
+## v6.5.0 (2026-12-25)
+
+### Features
+
+- **nexus**: A manifest says how its app opens, and /login.html is for portals alone
+  ([#2297](https://github.com/jupyter-naas/abi/pull/2297),
+  [`493ab49`](https://github.com/jupyter-naas/abi/commit/493ab49b333559232fa84eb593d295bbabbb86fb))
+
+
+## v6.4.0 (2026-12-25)
+
+### Bug Fixes
+
+- **nexus**: Allow chroot in the seccomp profile when the container drops CAP_SYS_CHROOT
+  ([#2281](https://github.com/jupyter-naas/abi/pull/2281),
+  [`b1585b2`](https://github.com/jupyter-naas/abi/commit/b1585b2ef8f26eeedcbb7a0505703fecfb7ca249))
+
+### Refactoring
+
+- **nexus**: Ship the seccomp profile with the CLI's deploy templates
+  ([#2281](https://github.com/jupyter-naas/abi/pull/2281),
+  [`0a123d9`](https://github.com/jupyter-naas/abi/commit/0a123d9cc321e86206d6189d0c957bd4f663025f))
+
+
 ## v6.3.0 (2026-12-23)
 
 ### Bug Fixes

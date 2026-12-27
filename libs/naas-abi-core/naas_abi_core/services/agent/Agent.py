@@ -1438,7 +1438,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 - If the input is already well-formatted, make minimal changes."""
                 )
             ),
-            HumanMessage(content=(f"Initial content:\n{response.content}")),
+            HumanMessage(
+                content=(f"Initial content:\n{self._content_to_text(response.content)}")
+            ),
         ]
 
         try:
@@ -1450,12 +1452,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 f"Markdown pretty display response: {formatted_response.content}"
             )
 
-            formatted = formatted_response.content
-            if (
-                not isinstance(formatted, str)
-                or not formatted.strip()
-                or getattr(formatted_response, "tool_calls", None)
-            ):
+            # A list of blocks from the Responses API and Bedrock Converse.
+            formatted = self._content_to_text(formatted_response.content)
+            if not formatted.strip() or getattr(formatted_response, "tool_calls", None):
                 return response
 
             response.content = formatted.strip()

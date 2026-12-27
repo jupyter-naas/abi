@@ -3,7 +3,7 @@ from __future__ import annotations
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
     IdentityGraphStoreSecondaryAdapterTripleStore,
 )
-from rdflib import RDF, Graph, URIRef
+from rdflib import RDF, Dataset, Graph, Literal, URIRef
 
 GRAPH = URIRef("http://ontology.naas.ai/graph/nexus-identity")
 
@@ -77,3 +77,52 @@ def test_a_snapshot_within_one_batch_is_one_insert() -> None:
     )
 
     assert [len(batch) for batch in store.inserted] == [10]
+
+
+PLATFORM = "http://ontology.naas.ai/graph/platform"
+
+
+class _DatasetStore:
+    """The store's reads and writes the adapter makes, on named graphs in memory."""
+
+    def __init__(self) -> None:
+        self.dataset = Dataset()
+
+    def list_graphs(self) -> list[URIRef]:
+        return [URIRef(str(g.identifier)) for g in self.dataset.graphs() if len(g)]
+
+    def query(self, sparql: str):
+        if sparql.startswith("DROP SILENT GRAPH <"):
+            self.dataset.remove_graph(URIRef(sparql.split("<")[1].rstrip(">")))
+            return None
+        return self.dataset.query(sparql)
+
+    def insert(self, triples: Graph, graph_name: URIRef) -> None:
+        target = self.dataset.graph(graph_name)
+        for triple in triples:
+            target.add(triple)
+
+
+def test_the_signature_is_written_last_and_read_back() -> None:
+    recording = _RecordingTripleStore()
+    uri = URIRef(PLATFORM)
+    IdentityGraphStoreSecondaryAdapterTripleStore(lambda: recording, batch_size=2).replace_graph(
+        uri, _graph_of(3), "abc"
+    )
+    assert [len(batch) for batch in recording.inserted] == [2, 1, 1]
+    assert set(recording.inserted[-1]) == {
+        (uri, URIRef("http://ontology.naas.ai/nexus/signature"), Literal("abc"))
+    }
+
+    memory = _DatasetStore()
+    store = IdentityGraphStoreSecondaryAdapterTripleStore(lambda: memory)
+    below, cut_short = URIRef(f"{PLATFORM}/organization/a"), URIRef(f"{PLATFORM}/organization/b")
+    assert store.signatures(PLATFORM) == {}
+    store.replace_graph(uri, _graph(), "abc")
+    store.replace_graph(below, _graph(), "def")
+    store.replace_graph(cut_short, _graph())
+    store.replace_graph(URIRef(f"{PLATFORM}-of-someone"), _graph(), "ghi")
+
+    assert store.signatures(PLATFORM) == {uri: "abc", below: "def", cut_short: None}
+    store.drop_graph(below)
+    assert store.signatures(PLATFORM) == {uri: "abc", cut_short: None}

@@ -4012,23 +4012,11 @@
       },
       "overview": "Overzicht",
       "breakdown": "Uitsplitsing",
-      "acrossGraphs": "De instanties in de geselecteerde grafen",
       "instances": {
         "classInstances": "Instanties van de klasse",
-        "allInstances": "Alle instanties",
         "selectedGraph": "Geselecteerde graaf",
         "allGraphs": "Alle grafen",
-        "loading": "Instanties laden…",
-        "noMatchTitle": "Geen instanties voor deze zoekopdracht.",
-        "noMatchDescription": "Niets in {graph} komt overeen met “{search}”.",
-        "none": "Geen instanties in deze selectie.",
-        "rowNote": "één rij per instantie per graaf",
-        "inSelectedGraphs": "{count, plural, one {# instantie} other {# instanties}} in de geselecteerde grafen",
-        "selectToInspect": "selecteer een instantie om deze te inspecteren",
-        "readOnly": "alleen-lezen",
-        "openInOntology": "Openen in Ontologie",
-        "search": "Instanties zoeken",
-        "searchPlaceholder": "Instanties zoeken, druk op Enter…"
+        "openInOntology": "Openen in Ontologie"
       }
     },
     "networkBar": {
@@ -4235,23 +4223,6 @@
       "universe": "Kennisuniversum",
       "composition": "Samenstelling van de kennis",
       "loading": "Kennis van deze grafen laden…"
-    },
-    "instancesTable": {
-      "columns": {
-        "label": "Label",
-        "class": "Klasse",
-        "graph": "Graaf",
-        "uri": "URI",
-        "bucket": "Categorie",
-        "outgoing": "Uitgaand",
-        "incoming": "Inkomend",
-        "properties": "Eigenschappen"
-      },
-      "onPage": "{count, plural, one {# instantie op deze pagina} other {# instanties op deze pagina}}",
-      "pagingTitle": "De server verdeelt de instanties over pagina’s; een kolomkop sorteert en filtert de getoonde pagina.",
-      "paging": "kolomkoppen sorteren en filteren deze pagina",
-      "label": "Instanties",
-      "noun": "instanties"
     },
     "createIndividual": {
       "classOption": "{label} ({count})",
@@ -7133,7 +7104,6 @@
           "supportedTypes": "Ondersteunde servertypen"
         },
         "dockerServices": {
-          "dagster": "Orkestratie en planning van datapipelines",
           "fuseki": "Beheer van de triplestore en SPARQL-endpoint",
           "qdrant": "Dashboard van de vectordatabase",
           "minio": "Console voor objectopslag",
@@ -12472,7 +12442,6 @@
       "noRequest": "Geen verzoeken in dit tijdvak.",
       "actorRequests": "{count, plural, one {# verzoek} other {# verzoeken}}",
       "actorFailed": "{count, number} mislukt",
-      "failed": "Kan het verzoekenlogboek niet lezen: {reason}",
       "truncated": "Dit tijdvak bevat meer verzoeken dan één overzicht kan lezen: de cijfers gelden voor de eerste {count, number}. Kies een korter tijdvak.",
       "emptyTitle": "Geen verzoeken {period}",
       "emptyDescription": "Kies een ander tijdvak.",
@@ -12485,7 +12454,6 @@
       "searchPlaceholder": "Zoek op methode, pad, status, actor…",
       "searchLabel": "Verzoeken zoeken",
       "everyActor": "Alle actoren (nu {actor})",
-      "failed": "Kan het verzoekenlogboek niet lezen: {reason}",
       "reading": "Verzoekenlogboek lezen…",
       "noMatch": "Geen overeenkomende verzoeken",
       "emptyTitle": "Geen verzoeken in dit tijdvak",

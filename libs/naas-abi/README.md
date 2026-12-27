@@ -21,7 +21,7 @@ pip install naas-abi
 
 `naas-abi` requires `naas-abi-core[nats]` (the SDK and protobuf contracts are
 installed in every mode). It no longer pulls Dagster: a project without NATS
-adds the legacy `naas-abi-core[dagster,rabbitmq]` extras itself. Upgrade
+adds the legacy `naas-abi-core[rabbitmq]` extra itself. Upgrade
 `naas-abi`, `naas-abi-core` and `naas-abi-cli` to 3.0 together; see
 [Migrate from 2.x to 3.0](https://docs.naas.ai/user-guide/upgrade/migrate-to-3).
 

@@ -23,9 +23,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.graph_policy_config import (
     NEXUS_GRAPH,
+    PLATFORM_GRAPH,
     SCHEMA_GRAPH,
     WorkspaceGraphPolicyConfig,
+    organization_graph,
     without_system_graphs,
+    workspace_graph,
 )
 from naas_abi.ontologies.modules.NexusPlatformOntology import KnowledgeGraph
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,11 +55,9 @@ def config_for_workspace(
     )
 
 
-def catalog_graphs(store: Any) -> set[str]:
-    """Include stored graphs and registered empty graphs; exclude Nexus's own graphs
-    (the application catalog, the identity graph: ``is_nexus_system_graph``).
-
-    Read as Nexus: it is the whole catalog, whoever asks for it."""
+def _every_graph(store: Any) -> set[str]:
+    """Stored graphs and registered empty graphs, Nexus's own included. Read as Nexus:
+    it is the whole catalog, whoever asks for it."""
     catalog = NexusCatalogStore(store)
     graphs = {str(uri) for uri in catalog.list_graphs()}
     for row in catalog.query(
@@ -64,7 +65,13 @@ def catalog_graphs(store: Any) -> set[str]:
         f"?g a <{KnowledgeGraph._class_uri}> . FILTER(isIRI(?g)) }} }}"
     ):
         graphs.add(str(row.g))
-    return without_system_graphs(graphs)
+    return graphs
+
+
+def catalog_graphs(store: Any) -> set[str]:
+    """The graphs a workspace may be given: every graph but Nexus's own (the application
+    catalog, the identity graph, the platform's graphs: ``is_nexus_system_graph``)."""
+    return without_system_graphs(_every_graph(store))
 
 
 # The scope Platform Settings reads the graphs in: no workspace's, the whole catalog's.
@@ -72,10 +79,26 @@ PLATFORM_SCOPE = "platform"
 
 
 def platform_scope(store: Any) -> GraphAccessScope:
-    """Every graph of the catalog, read only. For platform administrators alone: the
-    caller authorizes them first (``require_superadmin``); the kernel still decides
-    every call as them."""
-    return GraphAccessScope(PLATFORM_SCOPE, frozenset(catalog_graphs(store)), frozenset())
+    """Every graph of the catalog and the platform graph (#2235), read only. For platform
+    administrators alone: the caller authorizes them first (``require_superadmin``); the
+    kernel still decides every call as them.
+
+    Not the organizations' graphs nor the workspaces': the platform graph holds what each of them says, and
+    listing them would count every person and workspace again."""
+    graphs = _every_graph(store)
+    readable = without_system_graphs(graphs) | (graphs & {PLATFORM_GRAPH})
+    return GraphAccessScope(PLATFORM_SCOPE, frozenset(readable), frozenset())
+
+
+def organization_scope(organization_id: str, *, user: Any) -> GraphAccessScope:
+    """The organization's graph (#2235) alone, read only, when IAM lets ``user`` read it:
+    what Organization Settings › Knowledge graph shows."""
+    graph = organization_graph(organization_id)
+    return GraphAccessScope(
+        f"organization:{organization_id}",
+        frozenset(graph_iam.allowed("Query", [graph], user=user)),
+        frozenset(),
+    )
 
 
 def build_scope(
@@ -86,15 +109,18 @@ def build_scope(
     owned: set[str],
     catalog: set[str],
     container: str | None,
+    administers: bool = False,
 ) -> GraphAccessScope:
     """The workspace's view for ``user``: what it offers, narrowed to what IAM
-    lets the user read, and to write."""
+    lets the user read, and to write. With ``administers``, the graph about the workspace
+    too (#2235), which it does not offer: IAM lets only its admins read it."""
     owned = owned if config.include_owned else set()
     offered = (catalog if config.read_all else set()) | set(config.read) | set(config.write) | owned
     # What its organization shares with all its workspaces: read, never written here.
     offered |= set(config.organization)
     offered = without_system_graphs(offered)
-    readable = graph_iam.allowed("Query", offered, user=user)
+    about = {workspace_graph(workspace_id)} if administers else set()
+    readable = graph_iam.allowed("Query", offered | about, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
     every = catalog if config.read_all and config.write_all else set()
     writing = without_system_graphs((every | set(config.write) | owned) - {SCHEMA_GRAPH}) & readable
@@ -128,12 +154,21 @@ async def load_workspace_scope(
 ) -> GraphAccessScope:
     container = await AUTHZ.container_of(workspace_id)
     config = await graph_config(db, workspace_id, container)
+    # The right now: IAM's grant on the graph follows the admins at the next sync
+    # (``PlatformGraphAccessPort``), and one removed a second ago is to lose it at once.
+    administers = await AUTHZ.allowed("UpdateWorkspace", user=user, workspace=workspace_id)
 
     def resolve() -> GraphAccessScope:
         owned = graph_iam.owned_by(workspace_id)
         catalog = catalog_graphs(store) if config.read_all else set()
         return build_scope(
-            workspace_id, config, user=user, owned=owned, catalog=catalog, container=container
+            workspace_id,
+            config,
+            user=user,
+            owned=owned,
+            catalog=catalog,
+            container=container,
+            administers=administers,
         )
 
     return await asyncio.to_thread(resolve)

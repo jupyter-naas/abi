@@ -73,7 +73,7 @@ export function GraphExplorerSidebar({ workspaceId }: { workspaceId: string }) {
   const scopedKpis = useGraphKpis(workspaceId, scope.graphs);
   // A-Z previews the individuals themselves (Hierarchy and BFO 7B keep the classes).
   const az = !scope.hierarchy && !scope.bfo;
-  const listing = useIndividualsListing(workspaceId, scope.graphs, scope.classes, az && !searching);
+  const listing = useIndividualsListing({ scope: 'workspace', workspaceId }, scope.graphs, scope.classes, az && !searching);
   // An instance in several graphs is one row, its graphs counted.
   const listingRows = useMemo(() => mergeInstanceHits(listing.items), [listing.items]);
   const workspaceGraphs = useMemo(() => {

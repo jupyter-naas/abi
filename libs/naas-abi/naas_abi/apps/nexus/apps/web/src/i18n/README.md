@@ -98,7 +98,7 @@ Any page, component, store or `lib` file that shows text to a person, in the sam
   (every case of the rule), `request-scope.test.ts`, `request.test.ts`, `scope-language.test.ts`,
   `format.test.ts`, `pseudo.test.ts`, `message.test.ts`, `locale-sync.test.ts` (and `reload`),
   `app/account/appearance/language-card.test.ts`, the Language fields of Workspace and Organization
-  settings › General, `middleware.test.ts`. All run in `pnpm test`.
+  settings › General, `proxy.test.ts`. All run in `pnpm test`.
 
 | File | What it holds |
 |---|---|

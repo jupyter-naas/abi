@@ -58,6 +58,8 @@ class OrganizationRecord:
     # workspace sets none (migration 0086): always one; an organization stored without one
     # (created before #2186) reads as English.
     default_language: str = DEFAULT_LANGUAGE
+    # The features its new workspaces start with (migration 0092); None: the configuration's.
+    new_workspace_features: list[str] | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -154,6 +156,7 @@ class OrganizationUpdateInput:
     country: str | None = None
     timezone: str | None = None
     default_language: str | None = None
+    new_workspace_features: list[str] | None = None
     updated_at: datetime | None = None
     set_fields: set[str] | None = None
 

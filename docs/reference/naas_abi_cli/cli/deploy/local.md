@@ -11,7 +11,7 @@ Utilities to scaffold and maintain a local deployment layout for an ABI project:
 - Optionally:
   - Adds Headscale templates and injects a `headscale` service into `docker-compose.yml`.
   - Adds “coding” templates and writes additional `CODER_*` / `FORGEJO_*` env vars.
-- Supports NATS vs “classic” stack selection (RabbitMQ/Dagster legacy).
+- Supports NATS vs “classic” stack selection (RabbitMQ, legacy).
 
 ## Public API
 
@@ -31,11 +31,11 @@ Utilities to scaffold and maintain a local deployment layout for an ABI project:
   - Returns `True` if **either** `config.local.yaml` or `config.yaml` contains a top-level `nats:` block.
 
 - `legacy_extras_requirement(project_path: str) -> str | None`
-  - Reads `pyproject.toml` and determines whether `naas-abi-core` dependency lacks legacy extras `dagster` and `rabbitmq`.
+  - Reads `pyproject.toml` and determines whether `naas-abi-core` dependency lacks the legacy extra `rabbitmq`.
   - Returns an updated requirement string adding missing extras, or `None` if not applicable.
 
 - `ensure_legacy_extras(project_path: str) -> None`
-  - Runs `uv add <requirement>` (if `uv` is available) to add `dagster` and `rabbitmq` extras when needed.
+  - Runs `uv add <requirement>` (if `uv` is available) to add the `rabbitmq` extra when needed.
 
 ## Configuration/Dependencies
 

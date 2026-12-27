@@ -200,7 +200,7 @@ describe('who sees what in Settings', () => {
 
     const organization = await seenBy(root, seen.opens.Organization);
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups'],
+      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });
@@ -238,7 +238,7 @@ describe('who sees what in Settings', () => {
     const organization = await seenBy(olivia, seen.opens.Organization);
     expect(organization.level).toBe('Organization');
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users'],
+      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });

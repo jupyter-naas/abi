@@ -25,7 +25,10 @@ from naas_abi_proto.document.values import (
     encode_value,
 )
 
+# The first class an error is an instance of names its code: a
+# ``DocumentTimeoutError`` is a ``DocumentStorageError`` too.
 ERRORS = {
+    "DEADLINE_EXCEEDED": TimeoutError,
     "DOCUMENT_NOT_FOUND": DocumentNotFound,
     "COLLECTION_NOT_FOUND": CollectionNotFound,
     "VERSION_CONFLICT": VersionConflict,
@@ -93,6 +96,10 @@ def decode_where(where) -> tuple[Predicate, ...]:
     return tuple(
         (p.field, cast(Operator, p.operator), decode_value(p.value)) for p in where
     )
+
+
+def encode_order(order_by: OrderBy) -> pb.OrderBy | None:
+    return pb.OrderBy(field=order_by[0], direction=order_by[1]) if order_by else None
 
 
 def decode_order(request) -> OrderBy:

@@ -24,10 +24,12 @@ from typing import Any, NamedTuple
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     NEIGHBOR_DIRECTIONS,
     QueryStore,
+    _classes_of,
+    _with_class_labels,
     describe_resources,
     local_name,
-    predicate_labels,
     rows,
+    term_labels,
     values,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
@@ -422,17 +424,19 @@ def find_paths(
         finder.limits.add("paths")
     hubs = finder.hubs()
     hops = [[sorted(finder.steps[pair]) for pair in itertools.pairwise(path)] for path in paths]
-    names = predicate_labels(
+    # A hub was reached by a link, a path's individual lies on one: each has its graph.
+    on_paths = sorted({node for path in paths for node in path})
+    resources = describe_resources(
+        store, [(finder.graph_of[node], node) for node in (*on_paths, *hubs[:HUBS_NAMED])]
+    )
+    names = term_labels(
         store,
-        {triple.predicate for path in hops for hop in path for triple in hop},
+        {triple.predicate for path in hops for hop in path for triple in hop}
+        | _classes_of(resources),
         graphs,
         schema_uri,
     )
-
-    # A hub was reached by a link, a path's individual lies on one: each has its graph.
-    on_paths = sorted({node for path in paths for node in path})
-    met = [(finder.graph_of[node], node) for node in (*on_paths, *hubs[:HUBS_NAMED])]
-    described = list(describe_resources(store, met).values())
+    described = _with_class_labels(resources, names)
     result["paths"] = [
         {
             "nodes": list(path),

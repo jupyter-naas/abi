@@ -2,6 +2,36 @@
 
 <!-- version list -->
 
+## v6.3.3 (2026-12-27)
+
+### Bug Fixes
+
+- **chatgpt**: Make OpenAIIntegration's chat completion work by default
+  ([`5bbfdc9`](https://github.com/jupyter-naas/abi/commit/5bbfdc9d3a238b7a780d429e7de88f80cb7620c4))
+
+- **chatgpt**: Remove the GPT-5 models OpenAI shut down
+  ([`9a76eb4`](https://github.com/jupyter-naas/abi/commit/9a76eb48886be3291b3436dbd04b6bbf25dea929))
+
+- **chatgpt**: Remove the o3 and o4 models OpenAI shut down
+  ([`012c958`](https://github.com/jupyter-naas/abi/commit/012c95884a0b961837250b203125094ebc1da01c))
+
+### Documentation
+
+- **chatgpt**: Name the replacement of the retired o3 and o4 models
+  ([`d8b0765`](https://github.com/jupyter-naas/abi/commit/d8b0765450974fd4bc3d87d1077675e7559beb37))
+
+
+## v6.3.2 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+- **sdk**: Read content blocks in the agents' entity check and Markdown pass
+  ([`b241c5d`](https://github.com/jupyter-naas/abi/commit/b241c5d6e2db2fb420835b6647998ddc741e1b60))
+
+
 ## v6.3.1 (2026-12-23)
 
 ### Bug Fixes

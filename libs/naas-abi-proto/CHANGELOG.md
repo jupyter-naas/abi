@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-27)
+
+### Features
+
+- **core**: Figures computed in the store for documents and the activity log
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`0fdf7e1`](https://github.com/jupyter-naas/abi/commit/0fdf7e1b17ed502fbb8bb2caf953b67aaf9c7744))
+
+### Refactoring
+
+- **core**: One definition of the index an aggregate names
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`012ff2c`](https://github.com/jupyter-naas/abi/commit/012ff2cb27a48c5819c3c97dee55efa2e0d0557d))
+
+
 ## v0.15.0 (2026-12-23)
 
 ### Bug Fixes

@@ -70,7 +70,9 @@ CATALOG = ActionCatalog(
             events=event_types(EVENTS, "CollectionDropped", "DocumentStoreError"),
         ),
         service_action("Get", "read", (DOCUMENT,), _subject("get")),
-        service_action("Find", "read", (COLLECTION,), _subject("find")),
+        service_action(
+            "Find", "read", (COLLECTION,), _subject("find"), _subject("aggregate")
+        ),
         service_action("Count", "read", (COLLECTION,), _subject("count")),
         service_action(
             "Put",

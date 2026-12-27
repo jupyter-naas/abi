@@ -24,6 +24,101 @@
 
 <!-- version list -->
 
+## v7.13.1 (2026-12-27)
+
+### Performance Improvements
+
+- **iam**: Grantable compares a pattern with the Denies that may meet it only
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`56be502`](https://github.com/jupyter-naas/abi/commit/56be5024dd3104194e32336cd7945c86b4569ae6))
+
+- **iam**: Grantable no longer compares every pattern of every workspace
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`3f88f9a`](https://github.com/jupyter-naas/abi/commit/3f88f9a6357ea507e3ff26bbccb7cf0e42af2e3e))
+
+
+## v7.13.0 (2026-12-27)
+
+### Code Style
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`57ca17c`](https://github.com/jupyter-naas/abi/commit/57ca17c8fbe9b9780ad316ddec998c9fa6cae121))
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`84f7e58`](https://github.com/jupyter-naas/abi/commit/84f7e583a3cf80f9c040dfc55da4b886c60b28ab))
+
+### Documentation
+
+- **core**: What SQLite binds in one aggregate
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`b0699a3`](https://github.com/jupyter-naas/abi/commit/b0699a3308a83eb95840c041acf86ea7422525d1))
+
+### Features
+
+- **core**: Figures for up to 10,000 named actors in the store
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`12605f6`](https://github.com/jupyter-naas/abi/commit/12605f603a879e5ae9735b7829c1616853ffe230))
+
+- **core**: The SQL stores group the figures themselves
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`872f91a`](https://github.com/jupyter-naas/abi/commit/872f91a7d38f8aa37bc8a131bed2fbf27d7051d0))
+
+### Refactoring
+
+- **core**: An aggregate reads each value once
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`e2a884e`](https://github.com/jupyter-naas/abi/commit/e2a884e5c07ef8f998ae506c8f22a09162875954))
+
+
+## v7.12.0 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: A statement PostgreSQL cancels is a timeout for the caller
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`9343a7a`](https://github.com/jupyter-naas/abi/commit/9343a7aaee317d1196a0bd398639075fccdc8784))
+
+- **core**: The activity log says when a read ran out of time
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`c7c2e4e`](https://github.com/jupyter-naas/abi/commit/c7c2e4e39ddf7c512c8bee01e20e106fcd1491d3))
+
+
+## v7.11.0 (2026-12-27)
+
+### Features
+
+- **iam**: The platform's own graphs are sealed for their writes
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`934c10f`](https://github.com/jupyter-naas/abi/commit/934c10f48c58eab335fdf8289183aac13cac0600))
+
+### Performance Improvements
+
+- **core**: Do not parse a read of a caller who reads every graph
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`e4cc1db`](https://github.com/jupyter-naas/abi/commit/e4cc1db74580e87f7f3e4259f8e4d0280b0ae1d4))
+
+
+## v7.10.2 (2026-12-27)
+
+### Bug Fixes
+
+- **agent**: Read the coordinator's routing from response.tool_calls
+  ([`d4d3d0e`](https://github.com/jupyter-naas/abi/commit/d4d3d0e3e4ebcfbc44a99680741bf963bd68c104))
+
+
+## v7.10.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+### Testing
+
+- **core**: Type the content blocks of the Markdown pass test
+  ([`ce9bc57`](https://github.com/jupyter-naas/abi/commit/ce9bc571535558e714a65c7262c72f6eeed6ae99))
+
+
 ## v7.10.0 (2026-12-23)
 
 

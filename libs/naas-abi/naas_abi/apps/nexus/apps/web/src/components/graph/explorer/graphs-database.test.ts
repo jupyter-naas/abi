@@ -90,6 +90,11 @@ describe('the graphs database', () => {
     expect(leads.owner).toBe('Demo');
   });
 
+  it("shows neither access nor owner workspace in an organization's settings", () => {
+    expect(graphRecords(METRICS, { scope: 'organization', orgId: 'org-1' })[0].access).toBeNull();
+    expect(graphViews('organization', english).createView('table', 'Table').visible).toEqual(['role', 'triples', 'instances', 'classes', 'updated']);
+  });
+
   it('opens on a gallery of triples, individuals and classes, then a table', () => {
     const [gallery, table] = WORKSPACE.defaultViews();
     expect(WORKSPACE.defaultViews()).toHaveLength(2);

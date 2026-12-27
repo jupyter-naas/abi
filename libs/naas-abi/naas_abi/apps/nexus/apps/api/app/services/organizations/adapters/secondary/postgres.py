@@ -15,6 +15,9 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import SqlDefaultsStore
+from naas_abi.apps.nexus.apps.api.app.services.iam.new_workspace_features import (
+    parse as parse_new_workspace_features,
+)
 from naas_abi.apps.nexus.apps.api.app.services.organizations.port import (
     OrganizationCreateInput,
     OrganizationDomainCreateInput,
@@ -134,6 +137,7 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
             country=row.country,
             timezone=row.timezone or "UTC",
             default_language=row.default_language or DEFAULT_LANGUAGE,
+            new_workspace_features=parse_new_workspace_features(row.new_workspace_features),
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
@@ -222,8 +226,9 @@ class OrganizationSecondaryAdapterPostgres(OrganizationPermissionPort):
 
         update_data = updates.__dict__.copy()
         set_fields = update_data.pop("set_fields", None)
-        if update_data.get("palette_accents") is not None:
-            update_data["palette_accents"] = json.dumps(update_data["palette_accents"])
+        for field in ("palette_accents", "new_workspace_features"):
+            if update_data.get(field) is not None:
+                update_data[field] = json.dumps(update_data[field])
         if set_fields:
             for field in set_fields:
                 setattr(row, field, update_data[field])

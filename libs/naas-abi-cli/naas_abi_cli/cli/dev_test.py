@@ -11,6 +11,8 @@ import importlib
 import os
 import secrets
 import shutil
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,7 +35,7 @@ if TYPE_CHECKING:
 # The retired shared deployment key, spelled in two parts so that
 # `git grep -i` for its name finds only the decision text (libs/naas-abi-cli/AGENTS.md).
 RETIRED_KEY = "ABI_API" + "_KEY"
-PORTS = {"oxigraph": 7878, "api": 9879, "dagster": 11000, "nexus-web": 12000}
+PORTS = {"oxigraph": 7878, "api": 9879, "nexus-web": 12000}
 
 # Generated: the broker's system password in these tests.
 SYSTEM_PASSWORD = f"nats-{secrets.token_urlsafe(16)}"
@@ -204,11 +206,9 @@ def test_dev_sparql_server_keeps_one_token_per_run(monkeypatch, tmp_path) -> Non
     dev._launch_oxigraph(_spec("oxigraph", PORTS["oxigraph"]))
     first = spawned["oxigraph"][dev.OXIGRAPH_TOKEN_ENV]
     dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-    dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
 
     assert len(first) >= 32
     assert spawned["api"][dev.OXIGRAPH_TOKEN_ENV] == first
-    assert spawned["dagster"][dev.OXIGRAPH_TOKEN_ENV] == first
     token_file = dev._oxigraph_token_path()
     assert token_file.stat().st_mode & 0o777 == 0o600
     dev._launch_oxigraph(_spec("oxigraph", PORTS["oxigraph"]))
@@ -248,53 +248,12 @@ def test_oxigraph_url_is_not_browser_facing() -> None:
     assert dev._oxigraph_url(PORTS) == f"http://127.0.0.1:{PORTS['oxigraph']}"
 
 
-def test_dagster_binds_the_ipv4_literal(monkeypatch) -> None:
-    captured: dict = {}
-    monkeypatch.setattr(
-        dev,
-        "_spawn",
-        lambda spec, cmd, cwd, env: captured.update(cmd=cmd) or 1234,
-    )
-
-    dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
-
-    cmd = captured["cmd"]
-    assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
-
-
-def test_every_service_that_loads_the_engine_config_gets_the_idp_issuer(
-    monkeypatch,
-) -> None:
+def test_the_api_gets_the_idp_issuer(monkeypatch) -> None:
     """A config naming `{{ secret.ABI_IDP_ISSUER }}` hard-fails to render in a
-    process that lacks it and has no TTY: dagster loads the same config."""
-    captured: dict = {}
-    monkeypatch.setattr(
-        dev, "_spawn", lambda spec, cmd, cwd, env: captured.update(env=env) or 1234
-    )
+    process that lacks it and has no TTY."""
     issuer = f"http://localhost:{PORTS['api']}/idp"
 
-    dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
-    assert captured["env"]["ABI_IDP_ISSUER"] == issuer
-    captured.clear()
-    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-    assert captured["env"]["ABI_IDP_ISSUER"] == issuer
-
-
-def test_dagster_renders_the_same_public_hosts_as_the_api(monkeypatch) -> None:
-    # Project configs template {{ secret.PUBLIC_WEB_HOST }}; without it the
-    # code server fails to load its definitions (no TTY to prompt).
-    envs: dict = {}
-    monkeypatch.setattr(
-        dev,
-        "_spawn",
-        lambda spec, cmd, cwd, env: envs.update({spec.name: env}) or 1234,
-    )
-
-    dev._launch_api(_spec("api", PORTS["api"]), PORTS)
-    dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
-
-    for key in ("PUBLIC_WEB_HOST", "PUBLIC_API_HOST", "FRONTEND_URL", "NEXUS_API_URL"):
-        assert envs["dagster"][key] == envs["api"][key]
+    assert _captured_env(monkeypatch)["ABI_IDP_ISSUER"] == issuer
 
 
 # =============================================================================
@@ -306,120 +265,47 @@ def test_dagster_renders_the_same_public_hosts_as_the_api(monkeypatch) -> None:
 # =============================================================================
 
 
-def _captured_env(monkeypatch, launch, **kwargs) -> dict:
+def _captured_env(monkeypatch, **kwargs) -> dict:
     captured: dict = {}
     monkeypatch.setattr(
         dev,
         "_spawn",
         lambda spec, cmd, cwd, env: captured.update(env=env) or 1234,
     )
-    name = "api" if launch is dev._launch_api else "dagster"
-    launch(_spec(name, PORTS[name]), PORTS, **kwargs)
+    dev._launch_api(_spec("api", PORTS["api"]), PORTS, **kwargs)
     return captured["env"]
 
 
-def test_api_and_dagster_default_to_debug(monkeypatch) -> None:
+def test_the_api_defaults_to_debug(monkeypatch) -> None:
     monkeypatch.delenv("LOG_LEVEL", raising=False)
 
-    for launch in (dev._launch_api, dev._launch_dagster):
-        assert _captured_env(monkeypatch, launch)["LOG_LEVEL"] == "DEBUG"
+    assert _captured_env(monkeypatch)["LOG_LEVEL"] == "DEBUG"
 
 
 def test_the_dev_api_reloads_on_edits(monkeypatch) -> None:
     monkeypatch.delenv("ABI_API_RELOAD", raising=False)
 
-    assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "true"
+    assert _captured_env(monkeypatch)["ABI_API_RELOAD"] == "true"
 
 
 def test_an_exported_abi_api_reload_wins(monkeypatch) -> None:
     monkeypatch.setenv("ABI_API_RELOAD", "false")
 
-    assert _captured_env(monkeypatch, dev._launch_api)["ABI_API_RELOAD"] == "false"
+    assert _captured_env(monkeypatch)["ABI_API_RELOAD"] == "false"
 
 
 def test_explicit_log_level_wins(monkeypatch) -> None:
     monkeypatch.setenv("LOG_LEVEL", "ERROR")
 
-    for launch in (dev._launch_api, dev._launch_dagster):
-        env = _captured_env(monkeypatch, launch, log_level="info")
-        assert env["LOG_LEVEL"] == "INFO"
+    env = _captured_env(monkeypatch, log_level="info")
+    assert env["LOG_LEVEL"] == "INFO"
 
 
 def test_inherited_log_level_is_honoured(monkeypatch) -> None:
     """The new flag adds a knob; it must not take the existing one away."""
     monkeypatch.setenv("LOG_LEVEL", "warning")
 
-    for launch in (dev._launch_api, dev._launch_dagster):
-        assert _captured_env(monkeypatch, launch)["LOG_LEVEL"] == "WARNING"
-
-
-def test_dagster_own_log_level_is_left_alone(monkeypatch) -> None:
-    """Our loguru sink is LOG_LEVEL; dagster's daemon flag would only add noise."""
-    captured: dict = {}
-    monkeypatch.setattr(
-        dev,
-        "_spawn",
-        lambda spec, cmd, cwd, env: captured.update(cmd=cmd) or 1234,
-    )
-
-    dev._launch_dagster(_spec("dagster", PORTS["dagster"]), PORTS)
-
-    assert "--log-level" not in captured["cmd"]
-
-
-# =============================================================================
-# Ontology bootstrap ownership
-#
-# api and dagster share this stack's single oxigraph. The bootstrap is tens of
-# thousands of triples, so having both apply it doubles the work and makes the
-# two processes contend for the same writes.
-# =============================================================================
-
-
-def test_dagster_defers_the_ontology_bootstrap_to_the_api(monkeypatch) -> None:
-    env = _captured_env(monkeypatch, dev._launch_dagster)
-
-    assert env["ABI_SKIP_ONTOLOGY_LOADING"] == "true"
-
-
-def test_dagster_bootstraps_when_the_api_is_not_running(monkeypatch) -> None:
-    """Nothing else would load the schema, so the store would stay empty."""
-    env = _captured_env(monkeypatch, dev._launch_dagster, skip_ontology_loading=False)
-
-    assert "ABI_SKIP_ONTOLOGY_LOADING" not in env
-
-
-def test_api_always_owns_the_bootstrap(monkeypatch) -> None:
-    assert "ABI_SKIP_ONTOLOGY_LOADING" not in _captured_env(
-        monkeypatch, dev._launch_api
-    )
-
-
-def test_start_service_gives_dagster_the_bootstrap_without_an_api(
-    monkeypatch, tmp_path
-) -> None:
-    """`abi dev up --service dagster` must not leave the schema unloaded."""
-    captured: dict = {}
-    monkeypatch.setattr(dev, "_read_pid", lambda spec: None)
-    monkeypatch.setattr(dev, "_find_free_port", lambda service, preferred: preferred)
-    monkeypatch.setattr(
-        dev,
-        "_launch_dagster",
-        lambda spec, ports, log_level=None, skip_ontology_loading=True: (
-            captured.update(skip=skip_ontology_loading) or 1234
-        ),
-    )
-    monkeypatch.setattr(dev, "_pid_path", lambda spec: tmp_path / f"{spec.name}.pid")
-
-    dev._start_service("dagster", dict(PORTS), None, ["dagster"])
-    assert captured["skip"] is False
-
-    dev._start_service("dagster", dict(PORTS), None, ["api", "dagster"])
-    assert captured["skip"] is True
-
-    # No explicit selection == the default `abi dev up`, which starts the api.
-    dev._start_service("dagster", dict(PORTS), None, None)
-    assert captured["skip"] is True
+    assert _captured_env(monkeypatch)["LOG_LEVEL"] == "WARNING"
 
 
 def test_health_probe_targets_the_literal(monkeypatch) -> None:
@@ -732,7 +618,7 @@ def test_nats_raises_a_helpful_error_when_the_binary_is_missing(monkeypatch) -> 
 # =============================================================================
 
 
-def test_with_nats_starts_nats_and_leaves_dagster_out() -> None:
+def test_with_nats_starts_nats_before_the_api() -> None:
     assert dev._services_for((), with_nats=True) == [
         "oxigraph",
         "nats",
@@ -744,11 +630,6 @@ def test_with_nats_starts_nats_and_leaves_dagster_out() -> None:
 
 def test_with_nats_adds_nats_to_an_explicit_selection() -> None:
     assert dev._services_for(("api",), with_nats=True) == ["nats", "api"]
-    assert dev._services_for(("api", "dagster"), with_nats=True) == [
-        "nats",
-        "api",
-        "dagster",
-    ]
 
 
 def test_a_selection_without_an_engine_needs_no_broker() -> None:
@@ -802,8 +683,8 @@ def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> N
     monkeypatch.delenv("ABI_CONFIG_OVERLAY", raising=False)
     overlay = tmp_path / "nats.overlay.yaml"
 
-    with_overlay = _captured_env(monkeypatch, dev._launch_api, config_overlay=overlay)
-    without = _captured_env(monkeypatch, dev._launch_api)
+    with_overlay = _captured_env(monkeypatch, config_overlay=overlay)
+    without = _captured_env(monkeypatch)
 
     assert with_overlay["ABI_CONFIG_OVERLAY"] == str(overlay)
     assert "ABI_CONFIG_OVERLAY" not in without
@@ -812,7 +693,6 @@ def test_the_api_reads_the_overlay_only_in_nats_mode(monkeypatch, tmp_path) -> N
 def test_dev_down_stops_nats_too_by_default() -> None:
     assert dev._services_to_stop(()) == [
         "nexus-web",
-        "dagster",
         "api",
         "jaeger",
         "nats",
@@ -933,7 +813,6 @@ def test_tracing_starts_jaeger_before_the_api() -> None:
         "oxigraph",
         "jaeger",
         "api",
-        "dagster",
         "nexus-web",
     ]
     assert "jaeger" not in dev._services_for((), with_nats=True)
@@ -1279,7 +1158,7 @@ def stack(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(dev, "_project_nats", lambda: None)
 
-    def start_service(name, ports, log_level=None, selected=None, config_overlay=None):
+    def start_service(name, ports, log_level=None, config_overlay=None):
         calls.append(("start", name))
         return dev._service_spec(name, ports[name])
 
@@ -1372,34 +1251,13 @@ def test_up_stays_in_process_by_default_without_a_nats_block(stack, tmp_path) ->
     assert not (tmp_path / dev.DEV_OVERLAY_FILENAME).exists()
 
 
-def _venv(root: Path, *, dagster: bool) -> None:
-    (root / ".venv" / "bin").mkdir(parents=True)
-    if dagster:
-        (root / ".venv" / "bin" / "dagster").write_text("")
-
-
-def test_in_process_leaves_dagster_out_when_the_project_lacks_it(
-    stack, tmp_path
-) -> None:
-    """Dagster is a legacy extra: a project without it starts the rest."""
-    _venv(tmp_path, dagster=False)
-
-    result = _abi("up", "-d")
-
-    assert result.exit_code == 0, result.output
-    assert [name for _, name in stack] == [
-        name for name in dev.ALL_SERVICES if name != "dagster"
-    ]
-    assert "uv add 'naas-abi-core[dagster]'" in result.output
-
-
-def test_in_process_starts_dagster_when_the_project_has_it(stack, tmp_path) -> None:
-    _venv(tmp_path, dagster=True)
-
-    result = _abi("up", "-d")
-
-    assert result.exit_code == 0, result.output
-    assert [name for _, name in stack] == list(dev.ALL_SERVICES)
+def test_in_process_says_that_nothing_schedules_work(stack) -> None:
+    """Dagster was the scheduler of a project without NATS: its removal must
+    not be silent. No notice where no engine starts, or on NATS."""
+    assert dev.IN_PROCESS_NOTICE in _abi("up", "--without-nats", "-d").output
+    assert dev.IN_PROCESS_NOTICE not in _abi("up", "--with-nats", "-d").output
+    web = _abi("up", "--without-nats", "--service", "nexus-web", "-d")
+    assert dev.IN_PROCESS_NOTICE not in web.output
 
 
 def test_up_makes_sure_the_api_has_a_chromium_before_anything_starts(
@@ -1432,13 +1290,11 @@ def test_up_makes_sure_the_api_has_a_chromium_before_anything_starts(
     assert stack == []
 
 
-def test_dagster_asked_for_without_it_installed_is_refused(stack, tmp_path) -> None:
-    _venv(tmp_path, dagster=False)
-
+def test_dagster_is_no_longer_a_service(stack) -> None:
     result = _abi("up", "--service", "dagster", "-d")
 
     assert result.exit_code != 0
-    assert "naas-abi-core[dagster]" in result.output
+    assert "dagster" not in dev.KNOWN_SERVICES
     assert stack == []
 
 
@@ -1468,6 +1324,171 @@ def test_without_nats_turns_off_the_project_nats_block(
     assert overlay == {"nats": None}
     assert deep_merge({"nats": {"nats_url": "x"}}, overlay)["nats"] is None
     assert "--without-nats" in result.output
+
+
+@pytest.fixture
+def restart_hotkey(stack, monkeypatch):
+    """`abi dev up` in the foreground presses `r` once, and leaves after the restart.
+
+    Gives the keyboard (`press`) and the event the view sets when it quits (`quit`).
+    """
+    view: dict = {}
+
+    class Keyboard:
+        def __init__(self, on_key) -> None:
+            view["press"] = on_key
+
+        def start(self) -> None: ...
+
+        def stop(self) -> None: ...
+
+    def press_r_then_report_all_dead(started, ports, health, lock, stop) -> None:
+        """In the health probe's place: the view leaves once every service is dead."""
+        view["quit"] = stop
+        view["press"]("r")
+        for thread in threading.enumerate():
+            if thread.name == "restart":
+                thread.join(timeout=10)
+        with lock:
+            for name in health:
+                health[name] = {"pid": 1, "alive": False, "ready": False}
+
+    monkeypatch.setattr(dev, "_KeyboardReader", Keyboard)
+    monkeypatch.setattr(dev, "_health_probe_loop", press_r_then_report_all_dead)
+    return view
+
+
+@pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])
+def test_the_restart_hotkey_keeps_the_config_overlay(
+    stack, restart_hotkey, monkeypatch, tmp_path, mode
+) -> None:
+    """`r` in the live view starts the api with what `abi dev up` gave it: the
+    overlay it wrote, or none when the run has none (#2324)."""
+    overlays: list[Path | None] = []
+    start_service = dev._start_service
+
+    def start(name, ports, log_level=None, config_overlay=None):
+        if name == "api":
+            overlays.append(config_overlay)
+        return start_service(name, ports, log_level, config_overlay)
+
+    monkeypatch.setattr(dev, "_start_service", start)
+
+    result = _abi("up", mode)
+
+    assert result.exit_code == 0, result.output
+    overlay = tmp_path / dev.DEV_OVERLAY_FILENAME if mode == "--with-nats" else None
+    assert overlays == [overlay, overlay]
+
+
+def test_the_restart_hotkey_starts_the_stack_as_dev_up_did(
+    stack, restart_hotkey, monkeypatch
+) -> None:
+    """Same order, same readiness waits: the api not before the broker, the
+    modules not before the api."""
+
+    def ready(port, **_) -> bool:
+        stack.append(("wait", port))
+        return True
+
+    monkeypatch.setattr(dev, "_wait_until_ready", ready)
+
+    result = _abi("up", "--with-nats", "--with-tracing")
+
+    assert result.exit_code == 0, result.output
+    calls = [call for call in stack if call[0] != "stop"]
+    first, again = calls[: len(calls) // 2], calls[len(calls) // 2 :]
+    assert first == again
+    nats = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
+    jaeger = dev.SERVICE_PORT_BASES["jaeger"]
+    api = dev.SERVICE_PORT_BASES["api"]
+    assert first.index(("wait", nats)) < first.index(("start", "api"))
+    assert first.index(("wait", jaeger)) < first.index(("start", "api"))
+    assert first.index(("wait", api)) < first.index(("start", "researcher"))
+
+
+def test_the_restart_hotkey_writes_the_port_the_broker_moved_to(
+    stack, restart_hotkey, monkeypatch, tmp_path
+) -> None:
+    urls: list[str] = []
+    start_service = dev._start_service
+
+    def start(name, ports, log_level=None, config_overlay=None):
+        if name == "nats" and urls:  # the restart finds its port taken
+            ports["nats"] += 1
+        if name == "api":
+            urls.append(dev.read_overlay(config_overlay)["nats"]["nats_url"])
+        return start_service(name, ports, log_level, config_overlay)
+
+    monkeypatch.setattr(dev, "_start_service", start)
+
+    result = _abi("up", "--with-nats")
+
+    assert result.exit_code == 0, result.output
+    base = dev.SERVICE_PORT_BASES["nats"]
+    assert [url.rsplit(":", 1)[1] for url in urls] == [str(base), str(base + 1)]
+
+
+@pytest.mark.parametrize("key", ["q", "Q"])
+@pytest.mark.parametrize(
+    ("moment", "nth"),
+    [(("stop", "api"), 1), (("wait", "nats"), 2), (("start", "api"), 2)],
+)
+def test_quitting_during_a_restart_leaves_nothing_running(
+    stack, restart_hotkey, monkeypatch, moment, nth, key
+) -> None:
+    """Whatever the restart is doing when the view quits (stopping a service,
+    waiting for one, launching one), it starts nothing after, and what it
+    started is stopped before `abi dev up` returns."""
+    monitor = dev._nats_monitor_port(dev.SERVICE_PORT_BASES["nats"])
+    start_service, stop_service = dev._start_service, dev._stop_service
+    at_quit: list[int] = []
+
+    def quit_at(call) -> None:
+        if call == moment and stack.count(call) == nth and not at_quit:
+            at_quit.append(len(stack))
+            restart_hotkey["press"](key)
+            assert restart_hotkey["quit"].wait(timeout=10)
+            time.sleep(0.2)  # the quit path gets ahead, if it does not wait
+
+    def start(name, *args):
+        spec = start_service(name, *args)
+        quit_at(("start", name))
+        return spec
+
+    def stop(name, port, force=False) -> None:
+        stop_service(name, port, force)
+        quit_at(("stop", name))
+
+    def ready(port, **_) -> bool:
+        if port == monitor:
+            stack.append(("wait", "nats"))
+            quit_at(("wait", "nats"))
+        return True
+
+    monkeypatch.setattr(dev, "_start_service", start)
+    monkeypatch.setattr(dev, "_stop_service", stop)
+    monkeypatch.setattr(dev, "_wait_until_ready", ready)
+
+    result = _abi("up", "--with-nats")
+
+    assert result.exit_code == 0, result.output
+    assert at_quit
+    assert not [t for t in threading.enumerate() if t.name == "restart"]
+    assert "start" not in [action for action, _ in stack[at_quit[0] :]]
+    last = {name: action for action, name in stack if action != "wait"}
+    assert set(last.values()) == {"stop"}
+    assert "restart complete" not in result.output
+    assert "restart failed" not in result.output
+
+
+def test_a_readiness_wait_ends_when_dev_up_quits(monkeypatch) -> None:
+    monkeypatch.setattr(dev, "_http_ready", lambda port, path: False)
+    quitting = threading.Event()
+    quitting.set()
+
+    with pytest.raises(dev._Quitting):
+        dev._wait_until_ready(9879, max_wait=60, quitting=quitting)
 
 
 @pytest.mark.parametrize("mode", ["--with-nats", "--without-nats"])
@@ -1647,7 +1668,6 @@ def test_down_stops_the_modules_before_the_stack(stack) -> None:
         "orchestrator",
         "researcher",
         "nexus-web",
-        "dagster",
         "api",
         "jaeger",
         "nats",

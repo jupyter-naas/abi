@@ -104,10 +104,6 @@ button.jobs-strip-cell:hover {
   padding: var(--space-4) var(--space-6) var(--space-6);
 }
 
-.orch-main > :first-child {
-  margin-bottom: var(--space-2);
-}
-
 .orch-toolbar {
   display: flex;
   flex-wrap: wrap;

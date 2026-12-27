@@ -13,14 +13,13 @@
  * The graphs' list ends with the store's snapshots (`knowledge-graph-snapshots`) and the
  * read model the pages read (`knowledge-graph-read-model`, #1737).
  */
-import { useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FolderOpen } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { KnowledgeGraphPage } from '@/components/graph/explorer/knowledge-graph-page';
-import { useGraphRequest } from '@/hooks/use-graph-request';
-import { explorerRequest, explorerScope, type ExplorerCatalog, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import { useExplorerCatalog } from '@/hooks/use-explorer-catalog';
+import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { SystemFrame, SystemRefresh } from '../../system-frame';
 import { KnowledgeGraphReadModel } from './knowledge-graph-read-model';
 import { KnowledgeGraphSnapshots } from './knowledge-graph-snapshots';
@@ -34,10 +33,7 @@ export function PlatformKnowledgeGraph() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const scope = explorerScope(params.toString());
-  const read = explorerRequest(PLATFORM, 'catalog', { graph_uris: scope.graphs });
-  const request = useGraphRequest<ExplorerCatalog>(read.endpoint, read.body);
-  const catalog = useMemo(() => ({ data: request.data, revision: 0 }), [request.data]);
+  const catalog = useExplorerCatalog(PLATFORM);
   return (
     <SystemFrame title={tc('knowledgeGraph')} subtitle={t('graphSubtitle')} bare>
       <div className="p-6">

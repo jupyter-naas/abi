@@ -33,7 +33,7 @@ global_config:
 #    jobs and discovery. Remote modules (`abi new module`) run in their own
 #    containers and register here. `abi stack start` generates their secrets into
 #    .env. `abi stack start --legacy` turns this block off and runs the legacy
-#    stack instead (RabbitMQ bus, Dagster).
+#    stack instead (RabbitMQ bus).
 nats:
   # The Compose service, logged in as the broker user `engine` (nats.conf); the
   # engine answers the broker's auth callout as `auth`, admitting each module with
@@ -44,8 +44,7 @@ nats:
     system_url: "nats://sys:{{ secret.NATS_SYSTEM_PASSWORD }}@nats:4222"
     issuer_seed: "{{ secret.NATS_AUTH_CALLOUT_SEED }}"
   # One engine per project hosts the module registry: the `abi` service. The
-  # default stack runs no second engine (Dagster is behind the `legacy` profile,
-  # and joins as a client when started).
+  # stack runs no second engine.
   discovery:
     project: "abi"
     # Outlives an engine restart: remote modules renew instead of dropping
@@ -104,6 +103,15 @@ modules:
             - ontology
             - graph
             - settings
+          # Q: Which of them does a new workspace start with?
+          # A: Unset, all of them, and every map of the platform. List some to start it
+          #    with these alone and no map, until the organization's admins choose them
+          #    in Organization settings > Workspaces. An organization below may have
+          #    its own list (`new_workspace_features`). Workspaces already made do
+          #    not change.
+          # new_workspace_features:
+          #   - chat
+          #   - files
 
         # Q: How do users sign in?
         # A: At the engine's identity provider (`identity.providers`): the built-in one

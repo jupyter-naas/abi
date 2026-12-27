@@ -188,6 +188,7 @@ export default function SkillsSettingsPage() {
       )}
       <StatusLine marker="skills-notice">{text(notice)}</StatusLine>
 
+      <div className="space-y-4">
       <SettingsTableToolbar
         search={table.search}
         onSearchChange={table.setSearch}
@@ -291,6 +292,7 @@ export default function SkillsSettingsPage() {
         </table>
       </div>
       <TablePager total={table.shown.length} paged={table.paged} />
+      </div>
       {confirmDialog}
     </div>
   );

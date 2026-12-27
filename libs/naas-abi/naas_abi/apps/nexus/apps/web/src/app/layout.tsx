@@ -167,6 +167,9 @@ export default async function RootLayout({
     <html
       lang={locale}
       dir={localeDirection(locale)}
+      // globals.css scrolls smoothly; without this, Next 16 would animate the jump to the top of
+      // each new page too.
+      data-scroll-behavior="smooth"
       className={`${inter.variable} ${plexArabic.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >

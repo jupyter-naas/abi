@@ -33,7 +33,7 @@ loading the whole graph, and with nothing simulated when the data is not there.
    3D universe, loaded with its own chunk when the Overview shows it, with a 2D view without WebGL.
    Positions come from deterministic force layouts and are labelled as such.
 7. **Paths are searched on the server, within bounds** (#2027). `POST /explorer/paths` (and its
-   platform twin) grows from both ends, one hop at a time, always on the side that costs less to
+   platform and organization twins) grows from both ends, one hop at a time, always on the side that costs less to
    read, in the graphs the caller may read. The caller sets the depth (3, at most 5), the number
    of paths (10, at most 50), the direction, the predicates, the links above which an individual
    is a hub and is not crossed (200, 0 crosses them all), the links followed from one individual

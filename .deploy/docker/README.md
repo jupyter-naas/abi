@@ -24,11 +24,11 @@ docker/
 
 ### **compose/**
 Contains Docker Compose configurations for orchestrating multi-container applications:
-- **`docker-compose.yml`** - Main service orchestration (Apache Jena Fuseki, PostgreSQL, NATS, etc.; Dagster and RabbitMQ, legacy, behind the `legacy` profile)
+- **`docker-compose.yml`** - Main service orchestration (Apache Jena Fuseki, PostgreSQL, NATS, etc.; RabbitMQ, legacy, behind the `legacy` profile)
 
 ### **images/**
 Contains all Dockerfile variants for different deployment scenarios:
-- **`Dockerfile`** - The image the root `docker-compose.yml` builds for `abi stack start` (the API, the MCP server, Dagster): the API runs as root; it carries LibreOffice and the headless Chromium of the Nexus Slides render check, run as the user `chromium`
+- **`Dockerfile`** - The image the root `docker-compose.yml` builds for `abi stack start` (the API, the MCP server): the API runs as root; it carries LibreOffice and the headless Chromium of the Nexus Slides render check, run as the user `chromium`
 - **`Dockerfile.linux.x86_64`** - Optimized for Linux x86_64 architecture (not built: the published image is `docker/images/Dockerfile.linux.x86_64`)
 
 ### **scripts/**

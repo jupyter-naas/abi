@@ -33,12 +33,18 @@ LOCAL_ENV_MARKER = "# Added by abi deploy local command execution"
 HEADSCALE_SERVICE_MARKER = "  headscale:"
 BACKUP_DIRECTORY = os.path.join(".abi-backups", "deploy-local")
 MIGRATE_TO_NATS_DOC = "https://docs.naas.ai/user-guide/upgrade/migrate-to-3"
+# Without NATS, nothing took over from the Dagster these stacks ran.
+NO_SCHEDULER_NOTICE = (
+    "The stack no longer runs Dagster: nothing schedules module orchestrations "
+    "or dataset maintenance until the project is on NATS, where module jobs do.\n"
+    f"To move it to NATS, follow {MIGRATE_TO_NATS_DOC}"
+)
 # The configs a project's mode is read from, the one docker-compose runs first.
 _PROJECT_CONFIGS = ("config.local.yaml", "config.yaml")
 _NATS_BLOCK = re.compile(r"^nats\s*:", re.MULTILINE)
-# The naas-abi-core extras a project without NATS installs: Dagster schedules
-# its orchestrations, RabbitMQ is its bus. Legacy, not in naas-abi-core[all].
-LEGACY_EXTRAS = ("dagster", "rabbitmq")
+# The naas-abi-core extras a project without NATS installs: RabbitMQ is its bus.
+# Legacy, not in naas-abi-core[all].
+LEGACY_EXTRAS = ("rabbitmq",)
 _CORE_REQUIREMENT = re.compile(
     r"^\s*naas[-_.]abi[-_.]core(?![\w.-])\s*(?:\[([^\]]*)\])?(.*)$", re.IGNORECASE
 )
@@ -223,10 +229,9 @@ def any_config_uses_nats(project_path: str) -> bool:
 def _print_classic_stack_notice() -> None:
     print(
         "This project runs without NATS (its config has no `nats:` block), so "
-        "the stack keeps RabbitMQ and Dagster, and the `nats` service stays "
-        "behind the `nats` profile. Dagster and RabbitMQ are legacy and will be "
-        "removed in the next major.\n"
-        f"To move it to NATS, follow {MIGRATE_TO_NATS_DOC}\n"
+        "the stack keeps RabbitMQ, and the `nats` service stays behind the "
+        "`nats` profile. RabbitMQ is legacy and will be removed in the next "
+        f"major. {NO_SCHEDULER_NOTICE}\n"
     )
 
 
@@ -255,18 +260,18 @@ def legacy_extras_requirement(project_path: str) -> str | None:
 
 
 def ensure_legacy_extras(project_path: str) -> None:
-    """Add Dagster and RabbitMQ to a project without NATS that lacks them.
+    """Add RabbitMQ to a project without NATS that lacks it.
 
-    Before 3.0 naas-abi-core installed them by default; the stack's `dagster`
-    service and a `rabbitmq` bus still need them.
+    Before 3.0 naas-abi-core installed it by default; a `rabbitmq` bus still
+    needs it.
     """
     requirement = legacy_extras_requirement(project_path)
     if requirement is None:
         return
     command = ["uv", "add", requirement]
     print(
-        "Adding the legacy Dagster and RabbitMQ extras, which this project's "
-        f"stack runs on: {shlex.join(command)}"
+        "Adding the legacy RabbitMQ extra, which this project's stack runs "
+        f"on: {shlex.join(command)}"
     )
     if shutil.which("uv") is None:
         print(f"uv is not on PATH: run `{shlex.join(command)}` in {project_path}.")
@@ -735,7 +740,7 @@ def setup_local_deploy(
     for it); by default, the superadmin of the project's config.local.yaml.
 
     ``nats`` picks the stack: True runs the engine on the `nats` service (no
-    RabbitMQ, no Dagster), False keeps the classic stack. None (``abi deploy
+    RabbitMQ), False keeps the classic stack. None (``abi deploy
     local``) follows the project's config, so regenerating an older project
     never switches it to NATS; a directory without a config gets NATS.
     """
