@@ -121,6 +121,23 @@
 
 <!-- version list -->
 
+## v8.36.1 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: Activity and Requests put their title above the tabs too
+  ([#2322](https://github.com/jupyter-naas/abi/pull/2322),
+  [`c612e03`](https://github.com/jupyter-naas/abi/commit/c612e03c94b8395135ccd8c38ea33bd628b8223b))
+
+- **nexus**: No Export on the Orchestrations page of a phone
+  ([#2322](https://github.com/jupyter-naas/abi/pull/2322),
+  [`ef77a29`](https://github.com/jupyter-naas/abi/commit/ef77a2958c4f8cb7cf87e1ee8f05607c8677c329))
+
+- **nexus**: Orchestrations puts its title above the tabs, naming the page and the tab
+  ([#2322](https://github.com/jupyter-naas/abi/pull/2322),
+  [`ec976a3`](https://github.com/jupyter-naas/abi/commit/ec976a309cd8a6e76e042838cb5cee949e24c436))
+
+
 ## v8.36.0 (2026-12-27)
 
 ### Bug Fixes
