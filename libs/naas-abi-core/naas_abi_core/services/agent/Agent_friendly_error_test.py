@@ -60,8 +60,7 @@ def test_friendly_model_invoke_error_reads_the_registry_code(code, sentence) -> 
 
 
 @pytest.mark.parametrize(
-    ("status", "sentence"),
-    [(401, ACCESS), (402, CREDITS), (403, ACCESS), (429, RATE), (503, FAILED)],
+    ("status", "sentence"), [(401, ACCESS), (402, CREDITS), (403, ACCESS), (429, RATE)]
 )
 def test_friendly_model_invoke_error_reads_an_in_process_status(
     status, sentence
@@ -69,6 +68,13 @@ def test_friendly_model_invoke_error_reads_an_in_process_status(
     exc = Exception("sk-private")
     exc.status_code = status  # type: ignore[attr-defined]
     assert _friendly_model_invoke_error(exc) == sentence
+
+
+def test_friendly_model_invoke_error_keeps_a_local_models_advice() -> None:
+    """Ollama's 404 says what to do; no code of ours says it better."""
+    exc = Exception('model "qwen-2.5-3b" not found, try pulling it first')
+    exc.status_code = 404  # type: ignore[attr-defined]
+    assert "try pulling it first" in _friendly_model_invoke_error(exc)
 
 
 def test_friendly_model_invoke_error_keeps_the_other_codes() -> None:

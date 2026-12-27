@@ -46,8 +46,7 @@ from naas_abi_sdk.agents._messages import (
 )
 from naas_abi_sdk.agents._model_errors import (
     describe_model_error,
-    model_error_sentence,
-    provider_status,
+    is_provider_failure,
 )
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -456,7 +455,9 @@ class Agent(ToolCallRepair):
             return response
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                "Markdown pretty display failed for agent '%s': %s", self._name, e
+                "Markdown pretty display failed for agent '%s': %s",
+                self._name,
+                describe_model_error(e),
             )
             return response
 
@@ -751,7 +752,7 @@ class Agent(ToolCallRepair):
             try:
                 final_state: Any = await self.invoke(prompt)
             except Exception as e:  # noqa: BLE001
-                if provider_status(e) or model_error_sentence(e):
+                if is_provider_failure(e):
                     # A provider's failure: its text and traceback stay out.
                     logger.error(
                         "Agent invoke error for '%s': %s",

@@ -228,6 +228,68 @@ def test_a_provider_failure_says_its_kind_and_never_its_text(
         assert "sk-private" not in text and "secret prompt" not in text
 
 
+def test_an_embedding_failure_is_reported_like_a_chats(logged, spans):
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+
+    class Refused(DeterministicFakeEmbedding):
+        def embed_documents(self, texts):
+            raise ProviderError(402)
+
+    request = pb.EmbedRequest(
+        ref=pb.ModelRef(canonical_id="embed-x", kind="embedding"), texts=["alpha"]
+    )
+    with pytest.raises(ModelCallError) as failure:
+        _frames(_registry_primary(embeddings=Refused(size=4)), "embed", request)
+
+    assert failure.value.code == "MODEL_CREDITS_EXHAUSTED"
+    (line,) = [line for line in logged if "Model provider call failed" in line]
+    assert "status=402 model=embed-x provider=openai" in line
+    (span,) = spans.get_finished_spans()
+    assert span.attributes["abi.model.error_type"] == "ProviderError"
+    assert span.attributes["http.response.status_code"] == 402
+    assert "sk-private" not in span.to_json()
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(None, "MODEL_ERROR"), (401, "MODEL_ACCESS_REFUSED")]
+)
+def test_a_failure_before_the_provider_call_is_logged_too(logged, status, code):
+    """Building an off-catalog model fails: no provider call has logged it."""
+    primary = _registry_primary()
+    primary.verifier = TEST_TOKENS.verifier
+
+    def broken(ref, action="Resolve"):
+        raise ProviderError(status)
+
+    primary._resolve = broken
+
+    assert _one_shot_error(primary).code == code
+    (line,) = [line for line in logged if "Model request failed" in line]
+    assert code in line and "sk-private" not in line
+
+
+def test_a_call_cut_between_two_tries_does_not_carry_the_providers_error(logged):
+    class Retrying(UsageModel):
+        async def _agenerate(self, *args, **kwargs):
+            try:
+                raise ProviderError(503)
+            except ProviderError:
+                await asyncio.Event().wait()
+
+    async def scenario():
+        primary = _registry_primary(model=Retrying())
+        call = asyncio.create_task(primary._execute("chat", _chat_request(), "caller"))
+        await asyncio.wait_for(call, 0.05)
+
+    with pytest.raises(TimeoutError) as failure:
+        asyncio.run(scenario())
+
+    import traceback
+
+    assert "sk-private" not in "".join(traceback.format_exception(failure.value))
+    assert not any("sk-private" in line for line in logged)
+
+
 def test_a_provider_value_error_or_key_error_is_not_the_callers_text(logged, spans):
     """Python errors a provider client raises itself: same codes as before for a bad
     value, never "stream expired" for a KeyError, and no text either."""
@@ -301,7 +363,6 @@ def spans(monkeypatch):
 class UsageModel(BaseChatModel):
     """Reports token usage like real providers; can fail like one."""
 
-    fail: bool = False
     error: Any = None
 
     @property
@@ -309,8 +370,6 @@ class UsageModel(BaseChatModel):
         return "usage-test"
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if self.fail:
-            raise RuntimeError("provider rejected key sk-private")
         if self.error is not None:
             raise self.error
         usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
@@ -331,7 +390,10 @@ class UsageModel(BaseChatModel):
             )
 
 
-def _registry_primary(fail=False, error=None, model=None):
+REJECTED = RuntimeError("provider rejected key sk-private")
+
+
+def _registry_primary(error=None, model=None, embeddings=None):
     from langchain_core.embeddings import DeterministicFakeEmbedding
     from naas_abi_core.models.Model import ChatModel, EmbeddingModel
 
@@ -339,12 +401,12 @@ def _registry_primary(fail=False, error=None, model=None):
         "gpt-x": ChatModel(
             model_id="gpt-x-2026",
             provider="openai",
-            model=model or UsageModel(fail=fail, error=error),
+            model=model or UsageModel(error=error),
         ),
         "embed-x": EmbeddingModel(
             model_id="embed-x-v2",
             provider="openai",
-            model=DeterministicFakeEmbedding(size=4),
+            model=embeddings or DeterministicFakeEmbedding(size=4),
         ),
     }
     primary = ModelRegistryNATS(Mock(), "test")
@@ -422,7 +484,7 @@ def test_a_failing_model_call_fails_its_span_without_the_providers_text(spans):
     from opentelemetry.trace import StatusCode
 
     with pytest.raises(ModelCallError, match="Remote model inference failed"):
-        _frames(_registry_primary(fail=True), "chat", _chat_request())
+        _frames(_registry_primary(error=REJECTED), "chat", _chat_request())
 
     (span,) = spans.get_finished_spans()
     assert span.name == "model chat gpt-x"
@@ -490,7 +552,7 @@ def test_a_failed_one_shot_call_marks_its_server_span(spans):
     from opentelemetry.trace import SpanKind, StatusCode
 
     secret = TEST_TOKENS.verifier
-    primary = _registry_primary(fail=True)
+    primary = _registry_primary(error=REJECTED)
     primary.verifier = secret
 
     assert _one_shot(primary, secret, _caller_headers()).error.code == "MODEL_ERROR"

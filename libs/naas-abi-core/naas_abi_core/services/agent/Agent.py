@@ -92,8 +92,8 @@ from naas_abi_core.services.model_registry.model_errors import (
     MODEL_ERROR_SENTENCES,
     MODEL_RATE_LIMITED,
     describe_model_error,
+    is_provider_failure,
     model_error_sentence,
-    provider_status,
 )
 from sse_starlette.sse import EventSourceResponse
 
@@ -229,8 +229,7 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
             )
         return "The model timed out. Try a smaller request."
     if (
-        provider_status(exc) is not None
-        or "error code:" in lowered
+        "error code:" in lowered
         or "provider returned error" in lowered
         or (len(text) > 160 and ("{" in text or "'error'" in text or '"error"' in text))
     ):
@@ -1473,7 +1472,8 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             return response
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                f"Markdown pretty display failed for agent '{self._name}': {e}"
+                f"Markdown pretty display failed for agent '{self._name}': "
+                f"{describe_model_error(e)}"
             )
             return response
 
@@ -3300,7 +3300,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 # raise `KeyError` from inside the logging call and mask the real
                 # failure. `logger.opt(exception=True)` attaches the traceback
                 # without touching the message.
-                if provider_status(e) or model_error_sentence(e):
+                if is_provider_failure(e):
                     # A provider's failure: its text and traceback stay out.
                     logger.error(
                         f"Agent invoke thread error for '{self._name}': "

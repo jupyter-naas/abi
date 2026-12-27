@@ -108,6 +108,12 @@ def model_error_sentence(exc: BaseException) -> str | None:
     return MODEL_ERROR_SENTENCES[code]
 
 
+def is_provider_failure(exc: BaseException) -> bool:
+    """Whether ``exc`` is known to come from a provider: its text and traceback must
+    not be logged."""
+    return provider_status(exc) is not None or model_error_sentence(exc) is not None
+
+
 def describe_model_error(exc: BaseException) -> str:
     """``exc`` for a log line: its type, code and HTTP status, never its text."""
     own = getattr(exc, "code", None)

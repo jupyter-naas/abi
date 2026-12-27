@@ -147,8 +147,9 @@ input counts and reported token usage only: never messages, texts or options).
 contents, so its text is never in the response, the logs or the spans.
 `_provider_call` wraps every provider call (one-shot, stream, transfer): it logs
 one line (error type, HTTP status, canonical id, provider), puts the type and the
-status on the model span (`abi.model.error_type`, `http.response.status_code`) and
-raises `ModelCallError`. A call cancelled by a deadline or by its caller leaves a
+status on the model span when the call has one (`abi.model.error_type`,
+`http.response.status_code`; `stream_open` has none) and raises `ModelCallError`. A
+call cancelled while the provider answers, by a deadline or by its caller, leaves a
 warning with the same identity. `model_errors.py` reads the status by attribute, without
 importing provider packages:
 

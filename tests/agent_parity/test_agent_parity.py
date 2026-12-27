@@ -289,25 +289,49 @@ def test_model_failure_becomes_a_friendly_answer(runner):
     ]
 
 
-def test_a_provider_refusal_is_named_and_its_text_is_not_logged(runner, caplog):
-    from naas_abi_core.utils.Logger import logger
-
+def _refusal(status: int = 402) -> RuntimeError:
     refusal = RuntimeError("sk-private")
-    refusal.status_code = 402
-    model = ScriptedChatModel(script=[refusal])
-    sink = logger.add(caplog.handler, level="INFO", format="{message}")
-    try:
-        events = runner.events(runner.make(model), "hi")
-    finally:
-        logger.remove(sink)
+    refusal.status_code = status  # type: ignore[attr-defined]
+    return refusal
 
-    assert events[-2] == {
-        "event": "message",
-        "data": "The model provider's account has no credits left, or not enough for "
-        "this request. An administrator must top it up.",
-    }
-    assert "MODEL_CREDITS_EXHAUSTED" in caplog.text
-    assert "sk-private" not in caplog.text
+
+NO_CREDITS = (
+    "The model provider's account has no credits left, or not enough for "
+    "this request. An administrator must top it up."
+)
+
+
+def test_a_provider_refusal_is_named_and_its_text_is_not_logged(runner, logged):
+    model = ScriptedChatModel(script=[_refusal()])
+
+    events = runner.events(runner.make(model), "hi")
+
+    assert events[-2] == {"event": "message", "data": NO_CREDITS}
+    assert "MODEL_CREDITS_EXHAUSTED" in logged.text
+    assert "sk-private" not in logged.text
+
+
+def test_a_refusal_outside_the_model_node_is_not_logged_either(runner, logged):
+    """A model called while routing fails the whole turn, not the model node."""
+
+    def refuse(_prompt):
+        raise _refusal()
+
+    agent = runner.make(ScriptedChatModel(script=[AIMessage("unused")]))
+    agent.invoke = refuse
+
+    assert runner.events(agent, "hi")[-2] == {"event": "message", "data": NO_CREDITS}
+    assert "MODEL_CREDITS_EXHAUSTED" in logged.text
+    assert "sk-private" not in logged.text
+
+
+def test_a_refusal_of_the_markdown_pass_keeps_the_answer(runner, logged):
+    model = ScriptedChatModel(script=[AIMessage("the answer"), _refusal(429)])
+    agent = runner.make(model, markdown_pretty_display=True)
+
+    assert runner.events(agent, "hi")[-2] == {"event": "message", "data": "the answer"}
+    assert "MODEL_RATE_LIMITED" in logged.text
+    assert "sk-private" not in logged.text
 
 
 def test_both_runtimes_read_a_model_error_the_same_way():

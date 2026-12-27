@@ -27,7 +27,6 @@ from naas_abi_sdk.agents._model_errors import (
     MODEL_ERROR_SENTENCES,
     MODEL_RATE_LIMITED,
     model_error_sentence,
-    provider_status,
 )
 
 logger = logging.getLogger("naas_abi_sdk.agents")
@@ -73,8 +72,7 @@ def friendly_model_invoke_error(exc: BaseException) -> str:
     if "timed out" in lowered or "timeouterror" in lowered.replace(" ", ""):
         return "The model timed out. Try a smaller request."
     if (
-        provider_status(exc) is not None
-        or "error code:" in lowered
+        "error code:" in lowered
         or "provider returned error" in lowered
         or (len(text) > 160 and ("{" in text or "'error'" in text or '"error"' in text))
     ):

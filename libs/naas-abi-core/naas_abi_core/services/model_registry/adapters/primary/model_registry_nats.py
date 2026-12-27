@@ -37,6 +37,7 @@ from naas_abi_core.services.model_registry.model_errors import (
     MODEL_ACCESS_REFUSED,
     MODEL_CREDITS_EXHAUSTED,
     MODEL_ERROR,
+    MODEL_ERROR_SENTENCES,
     MODEL_RATE_LIMITED,
     describe_model_error,
     model_error_code,
@@ -203,7 +204,7 @@ def _error_of(exc: Exception) -> tuple[str, str]:
 def _request_error(exc: Exception) -> tuple[str, str]:
     """``_error_of``, logging a failure that no provider call has logged."""
     code, message = _error_of(exc)
-    if code == MODEL_ERROR and not isinstance(exc, ModelCallError):
+    if code in MODEL_ERROR_SENTENCES and not isinstance(exc, ModelCallError):
         logger.error("Model request failed: {}", describe_model_error(exc))
     return code, message
 
@@ -216,7 +217,7 @@ def _provider_call(canonical: str, wrapper: Any, span: Any = None) -> Iterator[N
         yield
     except (PermissionDeniedError, ModelNotFoundError):
         raise  # the registry's own refusal (its chat gate), not the provider's
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as exc:
         # The only trace of a provider that hangs: a deadline cancels the call.
         logger.warning(
             "Model provider call stopped before its end (deadline, or closed by the "
@@ -224,6 +225,9 @@ def _provider_call(canonical: str, wrapper: Any, span: Any = None) -> Iterator[N
             canonical,
             wrapper.provider,
         )
+        # Cancelled between two tries, it carries the provider's error, which the
+        # deadline's TimeoutError would take to the span.
+        exc.__context__ = None
         raise
     except Exception as exc:  # noqa: BLE001 - sanitize provider failures
         code, message = _error_of(exc)
