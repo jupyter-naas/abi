@@ -121,6 +121,43 @@
 
 <!-- version list -->
 
+## v8.38.0 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: A map feed that hangs fails alone
+  ([#2337](https://github.com/jupyter-naas/abi/pull/2337),
+  [`c1db938`](https://github.com/jupyter-naas/abi/commit/c1db9387781de53f676f9a40242477a26199ab93))
+
+- **nexus**: Map layers fed by an API path load with the session
+  ([#2337](https://github.com/jupyter-naas/abi/pull/2337),
+  [`0dc490c`](https://github.com/jupyter-naas/abi/commit/0dc490cd9fbda8ff8f34a103a0a446dd2d68f7cb))
+
+- **nexus**: No path goes through a class of the graph
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`02e20ef`](https://github.com/jupyter-naas/abi/commit/02e20ef855f7d53f1e8ddfb098812d1ed176b1a3))
+
+- **nexus**: Short label where several relations join two instances
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`a076abd`](https://github.com/jupyter-naas/abi/commit/a076abd49dc94352806d3a558a4b83bbaf00990f))
+
+### Features
+
+- **nexus**: Bounded search of the paths between two instances of a graph
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`7813d9b`](https://github.com/jupyter-naas/abi/commit/7813d9b40b934d6a9392b5cf0e8bc96bfcfeafac))
+
+- **nexus**: Paths tab, how two instances of a graph are connected
+  ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`55f5dc4`](https://github.com/jupyter-naas/abi/commit/55f5dc457833354ef486361975843a5bebc6184d))
+
+### Refactoring
+
+- **nexus**: Share the Explorer read and the instance panel head, describe paths and hubs in one
+  query ([#2027](https://github.com/jupyter-naas/abi/pull/2027),
+  [`0bb3773`](https://github.com/jupyter-naas/abi/commit/0bb377307b9c98994ba14bdc1c92bdb06b9080b3))
+
+
 ## v8.37.1 (2026-12-27)
 
 ### Bug Fixes
