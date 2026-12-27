@@ -2,11 +2,16 @@
 
 from collections.abc import Sequence
 
+from naas_abi_core.engine.nats_aggregation import (
+    decode_aggregation,
+    encode_groupings,
+)
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.services.document.adapters.document_nats_codec import (
     ERRORS,
     decode_document,
     decode_spec,
+    encode_order,
     encode_spec,
     encode_where,
 )
@@ -23,6 +28,7 @@ from naas_abi_core.services.document.DocumentPort import (
     validate_writes,
 )
 from naas_abi_core.services.iam.enforcement import raise_authorization_error
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 from naas_abi_proto.document.v1 import document_pb2 as pb
 from naas_abi_proto.document.values import encode_data
 
@@ -170,9 +176,7 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
                 namespace=namespace,
                 collection=collection,
                 where=encode_where(where),
-                order_by=pb.OrderBy(field=order_by[0], direction=order_by[1])
-                if order_by
-                else None,
+                order_by=encode_order(order_by),
                 limit=limit,
                 cursor=cursor,
                 max_bytes=max_bytes,
@@ -192,3 +196,27 @@ class DocumentSecondaryAdapterNATSClient(NatsRPCClient):
             ),
             pb.CountResponse,
         ).count
+
+    def aggregate(
+        self,
+        namespace: str,
+        collection: str,
+        where: Sequence[Predicate],
+        groupings: Sequence[Grouping],
+        order_by: OrderBy,
+        limit: int | None,
+    ) -> Aggregation:
+        return decode_aggregation(
+            self._request(
+                "aggregate",
+                pb.AggregateRequest(
+                    namespace=namespace,
+                    collection=collection,
+                    where=encode_where(where),
+                    groupings=encode_groupings(groupings),
+                    order_by=encode_order(order_by),
+                    limit=limit,
+                ),
+                pb.AggregateResponse,
+            ).aggregation
+        )

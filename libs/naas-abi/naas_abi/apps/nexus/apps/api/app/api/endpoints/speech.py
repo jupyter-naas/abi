@@ -405,10 +405,11 @@ async def synthesize_speech(body: SpeechRequest) -> Response:
         detail = response.text if response.text else ""
         return JSONResponse(
             {
-                "error": f"Speech synthesis failed ({response.status_code})",
+                "error": f"Speech synthesis failed: the provider answered {response.status_code}",
                 "detail": detail,
             },
-            status_code=response.status_code,
+            # The provider's 401 is about the platform's key, never the caller's session.
+            status_code=502,
         )
 
     content_type = response.headers.get("content-type") or "audio/mpeg"

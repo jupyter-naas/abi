@@ -22,8 +22,10 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import './flow-canvas.css';
 import { getApiUrl } from '@/lib/config';
 import { useFlowCorners } from './flow-corners';
+import { FLOW_PADDING } from './flow-framing';
 import type { Point } from '@/lib/graph-exploration';
 
 export type CanvasNode = {
@@ -122,7 +124,10 @@ export function GraphFlowCanvas({
   onOpen,
   ariaLabel,
   ctrlWheelZoom = false,
+  minimap = true,
 }: {
+  /** The small map in a corner: left out where the graph always fits (Paths). */
+  minimap?: boolean;
   /** The wheel scrolls the page; Ctrl + wheel (or a pinch) zooms the canvas. */
   ctrlWheelZoom?: boolean;
   nodes: CanvasNode[];
@@ -198,7 +203,7 @@ export function GraphFlowCanvas({
   );
 
   useEffect(() => {
-    const id = window.setTimeout(() => void flow.current?.fitView({ padding: 0.12, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
+    const id = window.setTimeout(() => void flow.current?.fitView({ padding: FLOW_PADDING.graph, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
     return () => window.clearTimeout(id);
   }, [fitKey]);
   // Framed again when its neighbours arrive (an expansion adds them after the click).
@@ -206,7 +211,7 @@ export function GraphFlowCanvas({
   useEffect(() => {
     if (!frameSelection || !linkedKey) return;
     const id = window.setTimeout(
-      () => void flow.current?.fitView({ nodes: linkedKey.split('|').map((node) => ({ id: node })), padding: 0.3, duration: 300, maxZoom: FIT_MAX_ZOOM }),
+      () => void flow.current?.fitView({ nodes: linkedKey.split('|').map((node) => ({ id: node })), padding: FLOW_PADDING.selection, duration: 300, maxZoom: FIT_MAX_ZOOM }),
       60,
     );
     return () => window.clearTimeout(id);
@@ -220,7 +225,7 @@ export function GraphFlowCanvas({
         nodeTypes={nodeTypes}
         onInit={(instance) => {
           flow.current = instance;
-          void instance.fitView({ padding: 0.12, maxZoom: FIT_MAX_ZOOM });
+          void instance.fitView({ padding: FLOW_PADDING.graph, maxZoom: FIT_MAX_ZOOM });
         }}
         onNodeClick={(_, node) => onSelect(node.id === selectedId ? null : node.id)}
         onNodeDoubleClick={onOpen ? (_, node) => onOpen(node.id) : undefined}
@@ -236,7 +241,7 @@ export function GraphFlowCanvas({
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
         <Controls showInteractive={false} position={corners.controls} />
-        <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        {minimap ? <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} /> : null}
       </ReactFlow>
     </div>
   );

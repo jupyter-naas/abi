@@ -19,7 +19,7 @@ _MAPS = f"{_WEB}/app/workspace/[workspaceId]/maps"
 MAPS_CODE_MAP = f"""Web only (Maps has no FastAPI domain):
 - {_MAPS}/page.tsx and {_MAPS}/lib/maps-route.ts: the map; the active layers are `layer` query params (/maps?layer=earthquakes&layer=temperature).
 - {_MAPS}/lib/datasets.ts: the layer catalog (MAPS_BUILTIN_DATASETS, categories Public / Private / Custom).
-- {_API}/services/maps/AGENTS.md: the server catalog (feeds and their layers, basemaps, module manifests and seeds, per-workspace access); {_WEB}/app/api/maps/custom/[datasetId]/route.ts proxies a `geojson_url` feed.
+- {_API}/services/maps/AGENTS.md: the server catalog (feeds and their layers, basemaps, module manifests and seeds, per-workspace access); {_MAPS}/lib/layout-sources.ts reads a `geojson_url` feed from the API.
 - {_MAPS}/lib/leaflet-map.ts, leaflet-tiles.ts, maps-feed.ts, maps-route.ts, firms.ts: Leaflet setup, tiles, feed polling, routes, FIRMS wildfire WMS.
 - {_MAPS}/components/maps-*.tsx: one component per layer (earthquakes, wildfires, flights, ais, iss, news, presence, ...), maps-library.tsx, maps-section.tsx.
 - {_WEB}/app/api/maps/<feed>/route.ts and {_WEB}/app/api/maps/_lib.ts: Next.js route handlers that proxy public feeds (CORS, User-Agent, caching).
@@ -71,7 +71,7 @@ class MapsAgent(IntentAgent):
         ),
         tasks="""1. "What can I do here?": answer from <capabilities>, with the real catalog (list_map_layers).
 2. "How is it built?" or "where does layer X get data?": read the layer component and its /api/maps route first, then explain with paths.
-3. Adding a layer: explain NEXT_PUBLIC_MAPS_CUSTOM_DATASETS (read maps-custom-datasets.ts) or a new built-in (datasets.ts + component + route).""",
+3. Adding a layer: explain a workspace feed (Settings > Maps), a module manifest (services/maps/AGENTS.md) or a new built-in (datasets.ts + component + route).""",
         capabilities=MAPS_CAPABILITIES,
         code_map=MAPS_CODE_MAP,
     )

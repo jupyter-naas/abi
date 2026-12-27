@@ -5,6 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { msg, useText, type Text } from '@/i18n/message';
 import { officeApiError, officeErrorText } from '@/components/office/office-page';
+import { OfficeConflictNotice } from '@/components/office/office-conflict';
+import { createOfficeRevision, OfficeConflictError, officeConflict } from '@/lib/office-revision';
 import { officeExportError } from '@/components/office/office-export';
 import { useNavText } from '@/components/shell/nav-registry';
 import { Loader2 } from 'lucide-react';
@@ -235,6 +237,8 @@ export default function SectionsEditorPage() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<Text | null>(null);
   const [status, setStatus] = useState<Text | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [revision] = useState(() => createOfficeRevision(setConflict));
   const [mode, setMode] = useState<DocumentsEditorMode>('preview');
   const [manualEdit, setManualEdit] = useState(false);
   const [holdPreview, setHoldPreview] = useState(false);
@@ -310,8 +314,8 @@ export default function SectionsEditorPage() {
   );
 
   const loadDocument = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean }) => {
-      if (!workspaceId || !slug) return;
+    async (opts?: { quiet?: boolean; ensureRuntime?: boolean; keepEdits?: boolean }): Promise<boolean> => {
+      if (!workspaceId || !slug) return false;
       const quiet = Boolean(opts?.quiet);
       const wantsRuntime = opts?.ensureRuntime !== false;
       const ensureRuntime = wantsRuntime && !isMobileViewport();
@@ -335,7 +339,7 @@ export default function SectionsEditorPage() {
             { cache: 'no-store' },
           ),
         ]);
-        if (gen !== loadGenRef.current) return;
+        if (gen !== loadGenRef.current) return false;
         if (!projRes.ok || !documentRes.ok) {
           const body = (await (projRes.ok ? documentRes : projRes)
             .json()
@@ -346,8 +350,18 @@ export default function SectionsEditorPage() {
           title: string;
           branch?: string;
         };
-        const document = (await documentRes.json()) as { html: string; source?: string };
-        if (gen !== loadGenRef.current) return;
+        const document = (await documentRes.json()) as {
+          html: string;
+          commit_sha?: string;
+          source?: string;
+        };
+        if (gen !== loadGenRef.current) return false;
+        if (opts?.keepEdits && dirtyRef.current) {
+          // Edits made while this load ran: they stay, on the revision they started from.
+          setStatus(msg('documents.office.page.updatedOnServer', { noun: 'document' }));
+          return false;
+        }
+        revision.load(document.commit_sha ?? '');
         setTitle(proj.title);
         setHoldPreview(false);
         setHtml(document.html);
@@ -394,8 +408,9 @@ export default function SectionsEditorPage() {
               applyRuntime({ ensured: false, detail: null });
             });
         }
+        return true;
       } catch (e) {
-        if (gen !== loadGenRef.current) return;
+        if (gen !== loadGenRef.current) return false;
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
         const message = (e as Error).message;
@@ -412,6 +427,7 @@ export default function SectionsEditorPage() {
           const friendly = friendlyRuntimeDetail(message);
           setRuntimeStatus('degraded', friendly ? text(friendly) : null);
         }
+        return false;
       } finally {
         if (gen === loadGenRef.current) {
           setLoading(false);
@@ -429,6 +445,7 @@ export default function SectionsEditorPage() {
       setDocumentSource,
       setSelectedIndex,
       applyRuntime,
+      revision,
       text,
     ],
   );
@@ -466,7 +483,7 @@ export default function SectionsEditorPage() {
       setStatus(msg('documents.office.page.updatedOnServer', { noun: 'document' }));
       return;
     }
-    void loadDocument({ quiet: true, ensureRuntime: false });
+    void loadDocument({ quiet: true, ensureRuntime: false, keepEdits: true });
   }, [refreshToken, loadDocument]);
 
   useEffect(() => {
@@ -496,20 +513,24 @@ export default function SectionsEditorPage() {
   useEffect(() => {
     if (!workspaceId || !slug) return;
     const queue = createOfficeSaveQueue(async (html: string) => {
+      const saved = revision.saving();
       const res = await authFetch(`/api/documents/projects/${encodeURIComponent(slug)}/document`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspace_id: workspaceId,
+          base: revision.base(),
           html,
           message: `chore(document): update ${slug}`,
         }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        throw officeApiError(documentsApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
+        throw officeConflict(res.status, body.detail) ?? officeApiError(documentsApiErrorMessage(body.detail, ''), msg('documents.office.page.saveFailed', { status: res.status }));
       }
-      return (await res.json()) as { commit_sha?: string };
+      const body = (await res.json()) as { commit_sha?: string };
+      saved(body.commit_sha);
+      return body;
     });
     saveQueueRef.current = queue;
     setSaving(false);
@@ -517,11 +538,11 @@ export default function SectionsEditorPage() {
       queue.dispose();
       if (saveQueueRef.current === queue) saveQueueRef.current = null;
     };
-  }, [workspaceId, slug]);
+  }, [workspaceId, slug, revision]);
 
   const save = useCallback(async () => {
     const queue = saveQueueRef.current;
-    if (!queue) return;
+    if (!queue || revision.inConflict()) return;
     setSaving(true);
     setError(null);
     setStatus(null);
@@ -537,10 +558,10 @@ export default function SectionsEditorPage() {
           newer: outcome.dirty ? 'yes' : 'no',
         }),
       );
-    } else if (outcome.status === 'failed') {
+    } else if (outcome.status === 'failed' && !revision.refused(outcome.error)) {
       setError(officeErrorText(outcome.error));
     }
-  }, []);
+  }, [revision]);
 
   const saveToMyDrive = useCallback(async () => {
     if (!slug || !html) return;
@@ -659,7 +680,7 @@ export default function SectionsEditorPage() {
   }, [sections.length, setSectionCount]);
 
   const applyMutation = useCallback(
-    async (run: () => Promise<SectionMutationResult>, action: MutationAction) => {
+    async (run: (base: string) => Promise<SectionMutationResult>, action: MutationAction) => {
       if (!workspaceId || !slug) return;
       if (dirtyRef.current) {
         const ok = await confirm({
@@ -673,7 +694,10 @@ export default function SectionsEditorPage() {
       setError(null);
       setStatus(null);
       try {
-        const result = await run();
+        // A save under way moves the revision this change starts from.
+        await saveQueueRef.current?.settled();
+        const result = await run(revision.base());
+        if (result.commit_sha) revision.load(result.commit_sha);
         if (result.html) {
           setHoldPreview(false);
           setHtml(result.html);
@@ -684,12 +708,19 @@ export default function SectionsEditorPage() {
         setDirty(false);
         setStatus(msg('documents.page.mutation', { action, index: result.section_index + 1, count: result.section_count }));
       } catch (e) {
-        setError(officeErrorText(e));
+        if (!(e instanceof OfficeConflictError)) {
+          setError(officeErrorText(e));
+        } else if (dirtyRef.current) {
+          revision.refused(e);
+        } else if (await loadDocument({ quiet: true, ensureRuntime: false, keepEdits: true })) {
+          // Nothing unsaved to lose: the latest version, as Slides does.
+          setStatus(msg('documents.office.conflict.reloaded', { noun: 'document' }));
+        }
       } finally {
         setMutating(false);
       }
     },
-    [workspaceId, slug, setSelectedIndex, confirm, t, tc],
+    [workspaceId, slug, setSelectedIndex, confirm, revision, loadDocument, t, tc],
   );
 
   useEffect(() => {
@@ -716,7 +747,7 @@ export default function SectionsEditorPage() {
         return;
       }
       void applyMutation(
-        () => reorderSections(workspaceId, slug, fromIndex, toIndex),
+        (base) => reorderSections(workspaceId, slug, base, fromIndex, toIndex),
         'moved',
       );
     });
@@ -791,8 +822,8 @@ export default function SectionsEditorPage() {
 
   const applyParagraphStyle = (style: DocumentParagraphStyleId) => {
     void applyMutation(
-      () =>
-        applyDocumentCommands(workspaceId, slug, [
+      (base) =>
+        applyDocumentCommands(workspaceId, slug, base, [
           {
             type: 'update_paragraph_style',
             heading_index: currentIndex,
@@ -812,7 +843,7 @@ export default function SectionsEditorPage() {
           ? { type: 'insert_heading' as const, after_heading: after, title: tk('newHeading'), level: 2 }
           : { type: 'insert_paragraph' as const, after_heading: after, text: '' };
     const action: MutationAction = kind === 'page-break' ? 'pageBreak' : kind;
-    void applyMutation(() => applyDocumentCommands(workspaceId, slug, [request]), action);
+    void applyMutation((base) => applyDocumentCommands(workspaceId, slug, base, [request]), action);
   };
 
   const duplicateSelectedSection = () => {
@@ -821,7 +852,7 @@ export default function SectionsEditorPage() {
       parseDocumentsSectionOutline(htmlRef.current).length,
     );
     void applyMutation(
-      () => duplicateSection(workspaceId, slug, sectionIndex),
+      (base) => duplicateSection(workspaceId, slug, base, sectionIndex),
       'duplicated',
     );
   };
@@ -832,7 +863,7 @@ export default function SectionsEditorPage() {
     if (!(await confirm({ title: tk('deleteConfirm') }))) return;
     const sectionIndex = clampSectionIndex(currentIndex, sectionCount);
     void applyMutation(
-      () => deleteSection(workspaceId, slug, sectionIndex),
+      (base) => deleteSection(workspaceId, slug, base, sectionIndex),
       'deleted',
     );
   };
@@ -845,7 +876,7 @@ export default function SectionsEditorPage() {
       }}
       newDisabled={creating}
       onCommit={() => void save()}
-      commitDisabled={saving || !dirty || loading}
+      commitDisabled={saving || !dirty || loading || conflict}
       onSaveToMyDrive={() => void saveToMyDrive()}
       saveToMyDriveDisabled={savingToDrive || loading || !html}
       onExportPdf={() => void exportPdf()}
@@ -946,6 +977,18 @@ export default function SectionsEditorPage() {
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
           {text(error)}
         </div>
+      )}
+
+      {conflict && (
+        <OfficeConflictNotice
+          noun="document"
+          busy={saving || refreshing}
+          onLoadLatest={() => void loadDocument({ quiet: true, ensureRuntime: false })}
+          onKeepMine={() => {
+            revision.keepMine();
+            void save();
+          }}
+        />
       )}
 
       {agentWriting && (

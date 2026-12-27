@@ -93,6 +93,7 @@ import { ContextUsageMeter } from './context-usage-meter';
 import { isPdfUrl } from './citation-frames';
 import { BreakableUrl, isUrlText } from './url-wrap';
 import { ChatTable, ChatTableCell } from './chat-table';
+import { requestSpeech, requestTranscription } from './voice-requests';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { ComposerDisclaimer, ComposerDisclaimerInfo } from './composer-disclaimer';
 import { getApiUrl, getOllamaUrl } from '@/lib/config';
@@ -1609,10 +1610,7 @@ export function ChatInterface({
         formData.append('conversation_id', currentConversationId);
       }
 
-      const response = await fetch(`${getApiBase()}/api/transcribe`, {
-        method: 'POST',
-        body: formData,
-      });
+      const response = await requestTranscription(formData);
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
@@ -4413,11 +4411,7 @@ function ReadAloudButton({ messageId, content }: { messageId: string; content: s
 
     setState('loading');
     try {
-      const response = await fetch(`${getApiBase()}/api/speech`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
+      const response = await requestSpeech(text);
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));

@@ -293,6 +293,8 @@ class ActivityEvent(BaseModel):
     user_email: str | None = None
     workspace_id: str | None = None
     workspace_name: str | None = None
+    # Its workspace's organization (platform scope only).
+    organization_name: str | None = None
     page_path: str | None = None
 
 

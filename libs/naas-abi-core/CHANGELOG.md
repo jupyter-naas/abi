@@ -24,6 +24,96 @@
 
 <!-- version list -->
 
+## v7.13.2 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: List every branch of a Forgejo repository
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`6407ac9`](https://github.com/jupyter-naas/abi/commit/6407ac94ad846d5e48d8c60cc0607d56fb74b008))
+
+- **nexus**: Refuse a stale save of a workbook or a document
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`b0f5b01`](https://github.com/jupyter-naas/abi/commit/b0f5b0162879cdc36e0ccfe80d71dc9ae32ac635))
+
+### Build System
+
+- **repo**: Lint with the ruff of uv.lock everywhere
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`da6ae32`](https://github.com/jupyter-naas/abi/commit/da6ae326f148f215726a07319fe6a41a33c0e2ca))
+
+### Documentation
+
+- **repo**: Shorter notes on the ruff that lints
+  ([#1305](https://github.com/jupyter-naas/abi/pull/1305),
+  [`ca2ee3d`](https://github.com/jupyter-naas/abi/commit/ca2ee3dd3ee16dfbaf4eaa6a18c7283485e8b971))
+
+### Refactoring
+
+- **nexus**: One place decides an office save conflict
+  ([#1301](https://github.com/jupyter-naas/abi/pull/1301),
+  [`e454b15`](https://github.com/jupyter-naas/abi/commit/e454b1579a758cef9bb6a77f8d4ad4516c527fec))
+
+
+## v7.13.1 (2026-12-27)
+
+### Performance Improvements
+
+- **iam**: Grantable compares a pattern with the Denies that may meet it only
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`56be502`](https://github.com/jupyter-naas/abi/commit/56be5024dd3104194e32336cd7945c86b4569ae6))
+
+- **iam**: Grantable no longer compares every pattern of every workspace
+  ([#2330](https://github.com/jupyter-naas/abi/pull/2330),
+  [`3f88f9a`](https://github.com/jupyter-naas/abi/commit/3f88f9a6357ea507e3ff26bbccb7cf0e42af2e3e))
+
+
+## v7.13.0 (2026-12-27)
+
+### Code Style
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`57ca17c`](https://github.com/jupyter-naas/abi/commit/57ca17c8fbe9b9780ad316ddec998c9fa6cae121))
+
+- **core**: Leave a test file as it was ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`84f7e58`](https://github.com/jupyter-naas/abi/commit/84f7e583a3cf80f9c040dfc55da4b886c60b28ab))
+
+### Documentation
+
+- **core**: What SQLite binds in one aggregate
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`b0699a3`](https://github.com/jupyter-naas/abi/commit/b0699a3308a83eb95840c041acf86ea7422525d1))
+
+### Features
+
+- **core**: Figures for up to 10,000 named actors in the store
+  ([#2326](https://github.com/jupyter-naas/abi/pull/2326),
+  [`12605f6`](https://github.com/jupyter-naas/abi/commit/12605f603a879e5ae9735b7829c1616853ffe230))
+
+- **core**: The SQL stores group the figures themselves
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`872f91a`](https://github.com/jupyter-naas/abi/commit/872f91a7d38f8aa37bc8a131bed2fbf27d7051d0))
+
+### Refactoring
+
+- **core**: An aggregate reads each value once
+  ([#2325](https://github.com/jupyter-naas/abi/pull/2325),
+  [`e2a884e`](https://github.com/jupyter-naas/abi/commit/e2a884e5c07ef8f998ae506c8f22a09162875954))
+
+
+## v7.12.0 (2026-12-27)
+
+### Bug Fixes
+
+- **core**: A statement PostgreSQL cancels is a timeout for the caller
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`9343a7a`](https://github.com/jupyter-naas/abi/commit/9343a7aaee317d1196a0bd398639075fccdc8784))
+
+- **core**: The activity log says when a read ran out of time
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`c7c2e4e`](https://github.com/jupyter-naas/abi/commit/c7c2e4e39ddf7c512c8bee01e20e106fcd1491d3))
+
+
 ## v7.11.0 (2026-12-27)
 
 ### Features

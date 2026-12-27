@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth no está disponible",
-        "layerLookupFailed": "Error al buscar la capa",
-        "feedFailed": "Error en la fuente {title}",
         "firmsFailed": "Error en el servicio de origen de FIRMS",
         "flightsFailed": "No se pudieron obtener los vuelos",
         "gdacsFailed": "No se pudieron obtener los datos de GDACS",
@@ -12442,7 +12440,6 @@
       "noRequest": "No hay solicitudes en este período.",
       "actorRequests": "{count, plural, one {# solicitud} other {# solicitudes}}",
       "actorFailed": "{count, number} con error",
-      "failed": "No se puede leer el registro de solicitudes: {reason}",
       "truncated": "Este período contiene más solicitudes de las que lee un resumen: las cifras corresponden a las primeras {count, number}. Elija un período más corto.",
       "emptyTitle": "Ninguna solicitud {period}",
       "emptyDescription": "Elija otro período.",
@@ -12455,7 +12452,6 @@
       "searchPlaceholder": "Buscar método, ruta, estado, actor…",
       "searchLabel": "Buscar solicitudes",
       "everyActor": "Todos los actores (ahora {actor})",
-      "failed": "No se puede leer el registro de solicitudes: {reason}",
       "reading": "Leyendo el registro de solicitudes…",
       "noMatch": "Ninguna solicitud coincide",
       "emptyTitle": "No hay solicitudes en este período",

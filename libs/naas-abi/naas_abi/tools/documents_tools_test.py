@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from naas_abi_core.services.agent.context import (
     agent_container,
     agent_user_id,
@@ -44,6 +45,7 @@ from naas_abi.tools.documents_tools import (
     _friendly_sc_error,
     _insert_section_html,
     _join_sections,
+    _load_document_text,
     _parse_section_writes,
     _persist_document,
     _redact_data_urls,
@@ -423,6 +425,7 @@ def test_ensure_coding_repo_seeds_empty_in_memory_on_write(monkeypatch):
             "<html><body><main><section class='section'>"
             "<h1>Iran now</h1></section></main></body></html>",
             "Write via Abi",
+            base=None,
         )
         assert result.get("error") != "abi/monorepo"
         assert "error" not in result, result
@@ -459,6 +462,7 @@ def test_persist_document_uses_tool_default_type_for_unprefixed_message(monkeypa
             "<h1>Updated date</h1></section></main></body></html>",
             "Update the conference date on the cover section",
             default_type="fix",
+            base=None,
         )
         assert "error" not in result, result
         assert result["message"].startswith("fix(sections): ")
@@ -579,6 +583,7 @@ def test_missing_repo_error_is_wipe_message(monkeypatch):
             "untitled-local",
             "<html><body><main><section><h1>X</h1></section></main></body></html>",
             "Write via Abi",
+            base=None,
         )
         assert result.get("error") == _WIPED_DECK_ERROR
         assert result.get("error") != "abi/monorepo"
@@ -783,6 +788,7 @@ def test_write_names_a_still_untitled_document_after_the_brief(monkeypatch):
             "<html><body><main><section class='section'>"
             "<h1>Matériaux</h1></section></main></body></html>",
             "Write via Abi",
+            base=_load_document_text("untitled-local")[1],
         )
         assert "error" not in result, result
         # Widget payload.
@@ -806,6 +812,7 @@ def test_write_keeps_a_document_title_the_user_already_has(monkeypatch):
             "<html><body><main><section class='section'>"
             "<h1>Q3</h1></section></main></body></html>",
             "Write via Abi",
+            base=_load_document_text("untitled-local")[1],
         )
         assert "error" not in result, result
         assert result["title"] == "Q3 Revenue Review"
@@ -827,6 +834,7 @@ def test_write_does_not_rename_a_document_from_an_edit_instruction(monkeypatch):
             "<html><body><main><section class='section'>"
             "<h1>REFRESH PROBE ALPHA</h1></section></main></body></html>",
             "Write via Abi",
+            base=_load_document_text("untitled-local")[1],
         )
         assert "error" not in result, result
         assert _stored_title(sc) == "Untitled document"
@@ -988,8 +996,10 @@ def test_write_document_sections_persists_once(monkeypatch):
         write = next(
             t for t in documents_tools() if t.name == "write_document_sections"
         )
+        listed = _document_tool("list_document_sections").invoke({})
         result = write.invoke(
             {
+                "revision": listed["revision"],
                 "sections": json.dumps(
                     [
                         {
@@ -1007,7 +1017,7 @@ def test_write_document_sections_persists_once(monkeypatch):
                             ),
                         },
                     ]
-                )
+                ),
             }
         )
         assert "error" not in result, result
@@ -1519,3 +1529,150 @@ def test_main_chat_creation_uses_configured_template_and_metadata(monkeypatch):
         assert json.loads(stored.text)["template_id"] == "acme/base-v1"
     finally:
         _reset_tokens(tokens)
+
+
+_DOCUMENT_FILE = {
+    "repo_id": "abi/monorepo",
+    "path": "documents/ws-test/untitled-local/document.html",
+}
+_DOCUMENT_BRANCH = "documents/ws-test/untitled-local"
+
+
+@pytest.fixture
+def shared_document(monkeypatch):
+    """The open document in git, and what the tools copied to the sidecar."""
+    from naas_abi.tools import documents_tools as module
+
+    sc = _seed_in_memory_document(_bind_in_memory_git(monkeypatch), _SAMPLE)
+    mirrored: list[str] = []
+    monkeypatch.setattr(module, "_sidecar_available", lambda: True)
+    monkeypatch.setattr(
+        module,
+        "_write_document_via_sidecar",
+        lambda _slug, html: mirrored.append(html) or {"ok": True},
+    )
+    tokens = _sections_context()
+    yield sc, mirrored
+    _reset_tokens(tokens)
+
+
+def _document_tool(name: str):
+    return next(t for t in documents_tools() if t.name == name)
+
+
+def _stored(sc) -> str:
+    return sc.get_file(**_DOCUMENT_FILE, ref=_DOCUMENT_BRANCH).text
+
+
+def _someone_saves(sc, old: str, new: str) -> None:
+    html = _stored(sc)
+    assert old in html
+    sc.upsert_file(
+        **_DOCUMENT_FILE,
+        content=html.replace(old, new),
+        message="Their save",
+        branch=_DOCUMENT_BRANCH,
+    )
+
+
+def _section(ident: str, title: str) -> str:
+    return f'<section id="{ident}" class="section"><h1>{title}</h1></section>'
+
+
+def test_write_document_from_a_stale_read_is_refused(shared_document):
+    sc, mirrored = shared_document
+    read = _document_tool("read_document").invoke({})
+    _someone_saves(sc, "</body>", "<!-- theirs --></body>")
+
+    result = _document_tool("write_document").invoke(
+        {"html": _SAMPLE, "revision": read["revision"]}
+    )
+
+    assert result["conflict"] is True
+    assert "<!-- theirs -->" in _stored(sc)
+    assert mirrored == []
+    # The conflict says to read again: this turn's read limit lets it.
+    again = _document_tool("read_document").invoke({})
+    assert "error" not in again, again
+    assert again["revision"] != read["revision"]
+
+
+def test_write_document_refuses_a_revision_that_is_not_a_commit(shared_document):
+    sc, _mirrored = shared_document
+    before = _stored(sc)
+    for revision in ("", _DOCUMENT_BRANCH, "main", "latest"):
+        result = _document_tool("write_document").invoke(
+            {"html": _SAMPLE, "revision": revision}
+        )
+        assert result.get("conflict") is True, (revision, result)
+    assert _stored(sc) == before
+
+
+def test_a_save_between_a_tools_read_and_its_write_is_kept(
+    shared_document, monkeypatch
+):
+    from naas_abi.tools import documents_tools as module
+
+    sc, mirrored = shared_document
+    read = _document_tool("read_document_section").invoke({"index": 1})
+    load = module._load_document_text
+
+    def load_then_race(slug):
+        loaded = load(slug)
+        _someone_saves(sc, "</body>", "<!-- theirs --></body>")
+        return loaded
+
+    monkeypatch.setattr(module, "_load_document_text", load_then_race)
+    result = _document_tool("write_document_section").invoke(
+        {
+            "index": 1,
+            "html": _section("section-agenda", "Mine"),
+            "revision": read["revision"],
+        }
+    )
+
+    assert result["conflict"] is True
+    assert "<!-- theirs -->" in _stored(sc) and "Mine" not in _stored(sc)
+    assert mirrored == []
+
+
+def test_a_section_changed_since_it_was_read_is_not_replaced(shared_document):
+    sc, _mirrored = shared_document
+    read = _document_tool("read_document_section").invoke({"index": 1})
+    _someone_saves(sc, 'id="section-agenda"', 'id="section-agenda" data-theirs="1"')
+
+    one = _document_tool("write_document_section").invoke(
+        {
+            "index": 1,
+            "html": _section("section-agenda", "Mine"),
+            "revision": read["revision"],
+        }
+    )
+    batch = _document_tool("write_document_sections").invoke(
+        {
+            "sections": json.dumps(
+                [{"index": 1, "html": _section("section-agenda", "Mine")}]
+            ),
+            "revision": read["revision"],
+        }
+    )
+
+    assert one["conflict"] is True and batch["conflict"] is True
+    assert "data-theirs" in _stored(sc) and "Mine" not in _stored(sc)
+
+
+def test_a_change_to_another_section_does_not_block_a_section_write(shared_document):
+    sc, _mirrored = shared_document
+    read = _document_tool("read_document_section").invoke({"index": 1})
+    _someone_saves(sc, 'id="section-cover"', 'id="section-cover" data-theirs="1"')
+
+    result = _document_tool("write_document_section").invoke(
+        {
+            "index": 1,
+            "html": _section("section-agenda", "Mine"),
+            "revision": read["revision"],
+        }
+    )
+
+    assert "error" not in result, result
+    assert "data-theirs" in _stored(sc) and "Mine" in _stored(sc)

@@ -16,6 +16,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import '@/components/graph/explorer/flow-canvas.css';
 import { useTranslations } from 'next-intl';
 import { BFO_BUCKET_BY_TYPE, bfoBucketTag } from '@/lib/bfo-buckets';
 import { useText, type Text } from '@/i18n/message';
@@ -24,6 +25,7 @@ import { bfoZoneLayout, zoneParents, type Zone, type ZoneLayout } from '@/compon
 import { bucketKey, edgeSides } from '@/components/graph/bfo-edge-rules';
 import { routeEdges } from '@/components/graph/orthogonal-grid-route';
 import { useFlowCorners } from '@/components/graph/explorer/flow-corners';
+import { FLOW_PADDING } from '@/components/graph/explorer/flow-framing';
 import { routeLabel, type Box, type Point } from '@/components/graph/orthogonal-route';
 
 const NODE_W = 168;
@@ -299,7 +301,7 @@ export function OntologyFileNetworkFlow({
     const ids = relatedNodeIds(selectedNodeId, edgesRef.current);
     void flow.fitView({
       nodes: ids.map((id) => ({ id })),
-      padding: 0.28,
+      padding: FLOW_PADDING.selection,
       duration: 280,
       maxZoom: 1.2,
     });
@@ -315,7 +317,7 @@ export function OntologyFileNetworkFlow({
       const flow = instance.current;
       const bounds = flow?.getNode('layout-bounds');
       if (!flow) return;
-      void flow.fitView(bounds ? { padding: 0.08, nodes: [bounds], duration: 280 } : { padding: 0.12, duration: 280 });
+      void flow.fitView(bounds ? { padding: FLOW_PADDING.buckets, nodes: [bounds], duration: 280 } : { padding: FLOW_PADDING.graph, duration: 280 });
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -336,7 +338,7 @@ export function OntologyFileNetworkFlow({
         onInit={(flow) => {
           instance.current = flow;
           setReady(true);
-          if (!selectedNodeId) void flow.fitView({ padding: 0.08, nodes: [{ id: 'layout-bounds' }] });
+          if (!selectedNodeId) void flow.fitView({ padding: FLOW_PADDING.buckets, nodes: [{ id: 'layout-bounds' }] });
         }}
         panOnScroll={false}
         zoomOnScroll={false}

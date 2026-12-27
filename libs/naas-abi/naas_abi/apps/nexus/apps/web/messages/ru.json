@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth недоступен",
-        "layerLookupFailed": "Не удалось найти слой",
-        "feedFailed": "Ошибка источника «{title}»",
         "firmsFailed": "Ошибка источника FIRMS",
         "flightsFailed": "Не удалось получить авиарейсы",
         "gdacsFailed": "Не удалось получить данные GDACS",
@@ -12442,7 +12440,6 @@
       "noRequest": "За этот период запросов нет.",
       "actorRequests": "{count, plural, one {# запрос} few {# запроса} many {# запросов} other {# запроса}}",
       "actorFailed": "с ошибкой: {count, number}",
-      "failed": "Не удалось прочитать журнал запросов: {reason}",
       "truncated": "За этот период больше запросов, чем охватывает одна сводка: показатели рассчитаны по первым {count, number}. Выберите более короткий период.",
       "emptyTitle": "Нет запросов {period}",
       "emptyDescription": "Выберите другой период.",
@@ -12455,7 +12452,6 @@
       "searchPlaceholder": "Поиск: метод, путь, статус, инициатор…",
       "searchLabel": "Поиск запросов",
       "everyActor": "Все инициаторы (сейчас {actor})",
-      "failed": "Не удалось прочитать журнал запросов: {reason}",
       "reading": "Чтение журнала запросов…",
       "noMatch": "Подходящих запросов нет",
       "emptyTitle": "За этот период запросов нет",

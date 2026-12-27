@@ -6,6 +6,7 @@ from typing import Any
 
 from naas_abi_core import logger
 from naas_abi_core.services.document.DocumentPort import (
+    MAX_AGGREGATE_IN_VALUES,
     CollectionNotFound,
     CollectionSpec,
     Document,
@@ -42,6 +43,12 @@ from naas_abi_core.services.document.ontologies.modules.DocumentEventOntology im
 from naas_abi_core.services.iam.enforcement import ResourceGuard
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.ServiceBase import ServiceBase
+from naas_abi_core.utils.aggregation import (
+    Aggregation,
+    Grouping,
+    validate_groupings,
+    validate_limit,
+)
 
 
 def _max_bytes(find: Callable[..., Any], max_bytes: int | None) -> dict[str, int]:
@@ -419,6 +426,26 @@ class DocumentService(ServiceBase):
         where = validate_query(where)
         self.__collection("Count", validate_name(collection))
         return self.__adapter.count(self.namespace, validate_name(collection), where)
+
+    def aggregate(
+        self,
+        collection: str,
+        groupings: Iterable[Grouping],
+        *,
+        where: Iterable[Predicate] = (),
+        order_by: OrderBy = None,
+        limit: int | None = None,
+    ) -> Aggregation:
+        """Counts, newest dates and quantiles of the matching documents, per
+        group, computed in the store (``IDocumentAdapter.aggregate``): only the
+        figures are returned. It reads values, so it is authorized as ``Find``."""
+        where = validate_query(where, order_by, max_in_values=MAX_AGGREGATE_IN_VALUES)
+        groupings = validate_groupings(groupings)
+        validate_limit(limit)
+        self.__collection("Find", validate_name(collection))
+        return self.__adapter.aggregate(
+            self.namespace, collection, where, groupings, order_by, limit
+        )
 
     def put_many(
         self, collection: str, items: Mapping[str, dict[str, Value]]

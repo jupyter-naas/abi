@@ -31,6 +31,7 @@ ALLOWED = {
     "/api/graph/explorer/instances",
     "/api/graph/explorer/network",
     "/api/graph/explorer/neighbors",
+    "/api/graph/explorer/paths",
     "/api/graph/nodes/definitions",
     "/api/graph/nodes/triples",
     "/api/graph/discovery/relation-targets",

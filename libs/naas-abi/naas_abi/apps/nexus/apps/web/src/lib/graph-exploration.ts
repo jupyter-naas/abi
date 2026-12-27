@@ -1,6 +1,7 @@
 import { msg, type Message } from '@/i18n/message';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
 import type { ExplorerClass } from './graph-explorer';
+import type { PathsQuery } from './graph-paths';
 
 /**
  * The Network tab as an exploration workspace (#2023): four modes over one shared
@@ -18,10 +19,10 @@ export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
 export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: Message; description: Message; planned?: string }> = [
   { id: 'explore', label: msg('graph.exploration.modes.explore.label'), description: msg('graph.exploration.modes.explore.description') },
   { id: 'clusters', label: msg('graph.exploration.modes.clusters.label'), description: msg('graph.exploration.modes.clusters.description') },
-  { id: 'paths', label: msg('graph.exploration.modes.paths.label'), description: msg('graph.exploration.modes.paths.description'), planned: 'Jan 2027' },
+  { id: 'paths', label: msg('graph.exploration.modes.paths.label'), description: msg('graph.exploration.modes.paths.description') },
   { id: 'timeline', label: msg('graph.exploration.modes.timeline.label'), description: msg('graph.exploration.modes.timeline.description'), planned: 'Jan 2027' },
 ];
-/** The modes a graph offers today: the planned ones (Paths, Timeline) stay hidden until they land. */
+/** The modes a graph offers today: a planned one (Timeline) stays hidden until it lands. */
 export const SHOWN_EXPLORATION_MODES = EXPLORATION_MODES.filter((mode) => !mode.planned);
 export type ExploreLayout = 'zones' | 'force' | 'radial';
 /** The layouts of Explore; their names and hovers are the catalog's (`graph.exploration.layouts`). */
@@ -79,6 +80,8 @@ export interface ExplorationState {
   zones: boolean;
   /** The seed the canvas was started from: kept so Reset starts again from it. */
   seed: string;
+  /** What Paths searches (#2027): its ends and options, and the search last asked for. */
+  paths?: PathsQuery;
   /** What the last step could not load (budget reached, page cut). */
   notice: Message | null;
 }
@@ -460,6 +463,9 @@ export function forceLayout(
  */
 /** A radial ring's height to its width. */
 const RING_FLATTEN = 0.5;
+
+/** A card of the canvas (180 × 48) with a margin: what two cards must keep between their centres. */
+export const CARD_BOX = { width: 200, height: 66 };
 
 /** Moves apart, a little at a time, the cards (`box`, their size plus a margin) that overlap. */
 export function separateBoxes(positions: Record<string, Point>, box: { width: number; height: number }, rounds = 60): Record<string, Point> {

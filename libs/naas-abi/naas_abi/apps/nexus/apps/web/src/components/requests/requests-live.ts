@@ -6,7 +6,7 @@
  * holds (the rows, and the frame's figures).
  */
 import { query } from '@/app/settings/system/data/data-api';
-import { readFrames } from '@/components/activity/activity-live';
+import { readFrames, slideFrame } from '@/components/activity/activity-live';
 import type { Stream, StreamFrame } from '@/components/activity/activity-live-ui';
 import { REQUESTS_API } from './requests-api';
 import { STATUS_ORDER, statusClass } from './requests-model';
@@ -57,23 +57,17 @@ export function mergeLiveRequests(rows: RequestRow[], incoming: RequestRow[], ma
 
 /**
  * The frame's figures with the requests that arrived counted in. The frame moves forward to
- * the last one: whole buckets drop off its start, empty ones join its end. The figures the
- * buckets hold (requests, errors, the status classes) are summed again from them; the actors
- * gain the newcomers; p95 keeps what the server measured (Refresh measures it again).
+ * the last one (`slideFrame`). The figures the buckets hold (requests, errors, the status
+ * classes) are summed again from them; the actors gain the newcomers; p95 keeps what the server
+ * measured (Refresh measures it again).
  */
 export function addRequestsToSummary(summary: RequestsSummary, rows: RequestRow[]): RequestsSummary {
   if (rows.length === 0) return summary;
-  const step = summary.bucket_seconds * 1000;
-  const since = Date.parse(summary.since);
-  const until = Date.parse(summary.until);
-  if (!step || !Number.isFinite(since) || !Number.isFinite(until)) return summary;
-  const last = Math.max(...rows.map(timeOf));
-  const shift = last > until ? Math.ceil((last - until) / step) : 0;
-  const start = since + shift * step;
-  const timeline = summary.timeline.map((bucket, i) => ({
-    at: shift ? new Date(start + i * step).toISOString() : bucket.at,
-    counts: { ...(summary.timeline[i + shift]?.counts ?? {}) },
-  }));
+  const moved = slideFrame(summary, Math.max(...rows.map(timeOf)));
+  const step = moved.bucket_seconds * 1000;
+  const start = Date.parse(moved.since);
+  if (!step || !Number.isFinite(start)) return summary;
+  const timeline = moved.timeline.map((bucket) => ({ ...bucket, counts: { ...bucket.counts } }));
   const actors = new Map<string, RequestActor>(summary.top_actors.map((actor) => [actor.actor, { ...actor }]));
   let newcomers = 0;
   for (const row of rows) {
@@ -108,9 +102,7 @@ export function addRequestsToSummary(summary: RequestsSummary, rows: RequestRow[
   const total = [...classes.values()].reduce((n, c) => n + c, 0);
   const errors = classes.get('5xx') ?? 0;
   return {
-    ...summary,
-    since: shift ? new Date(start).toISOString() : summary.since,
-    until: shift ? new Date(until + shift * step).toISOString() : summary.until,
+    ...moved,
     timeline,
     total,
     errors,

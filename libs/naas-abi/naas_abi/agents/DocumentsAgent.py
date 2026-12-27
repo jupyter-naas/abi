@@ -35,6 +35,7 @@ DOCUMENTS_GUIDELINES = """- When no document is open, call create_documents_proj
 - Preserve document.html styles, logos, headers and footers. Do not append after the footer. The server applies content to the template. Do not write scripts or assets.
 - For a later copy edit, use apply_document_commands with an exact visible passage. An ambiguous selection requires a more precise passage. A failed edit may be corrected; a successful write completes the editing batch for this turn.
 - For a template change use apply_documents_template, read its template_fields, then fill it. This replaces the existing content with a seed, so preserve content that the user wants to retain in the new fields.
+- When a tool returns a revision, pass it to the write that follows. If a write answers conflict, someone else saved the document: read it again and redo the change on that version, never resend the old content.
 - After writing, distinguish saved from complete: content_complete=false, missing_slots or leftover_placeholders mean the document still needs work. Report those omissions accurately. Do not claim the result is ready merely because ok=true.
 - Do not reread repeatedly or retry an identical failing request. Once the editing batch succeeds, report the changes and any missing information. Do not write the memo only in chat.
 - Styles: Title is the cover H1, Heading 1/2/3 are H2/H3/H4. selected_section_index identifies the heading currently selected in the editor.

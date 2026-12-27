@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth niet beschikbaar",
-        "layerLookupFailed": "Opzoeken van de laag mislukt",
-        "feedFailed": "Feed {title} mislukt",
         "firmsFailed": "FIRMS-bron mislukt",
         "flightsFailed": "Ophalen van vluchten mislukt",
         "gdacsFailed": "Ophalen van GDACS mislukt",
@@ -12442,7 +12440,6 @@
       "noRequest": "Geen verzoeken in dit tijdvak.",
       "actorRequests": "{count, plural, one {# verzoek} other {# verzoeken}}",
       "actorFailed": "{count, number} mislukt",
-      "failed": "Kan het verzoekenlogboek niet lezen: {reason}",
       "truncated": "Dit tijdvak bevat meer verzoeken dan één overzicht kan lezen: de cijfers gelden voor de eerste {count, number}. Kies een korter tijdvak.",
       "emptyTitle": "Geen verzoeken {period}",
       "emptyDescription": "Kies een ander tijdvak.",
@@ -12455,7 +12452,6 @@
       "searchPlaceholder": "Zoek op methode, pad, status, actor…",
       "searchLabel": "Verzoeken zoeken",
       "everyActor": "Alle actoren (nu {actor})",
-      "failed": "Kan het verzoekenlogboek niet lezen: {reason}",
       "reading": "Verzoekenlogboek lezen…",
       "noMatch": "Geen overeenkomende verzoeken",
       "emptyTitle": "Geen verzoeken in dit tijdvak",

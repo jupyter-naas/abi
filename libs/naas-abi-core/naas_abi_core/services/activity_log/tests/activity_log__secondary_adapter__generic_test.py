@@ -6,7 +6,9 @@ import pytest
 from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
+    aggregated_events,
 )
+from naas_abi_core.utils.aggregation import Grouping, Key
 
 
 class GenericActivityLogSecondaryAdapterTest(ABC):
@@ -399,6 +401,53 @@ class GenericActivityLogSecondaryAdapterTest(ABC):
                 adapter.query_across(ActivityLogQuery(**cursor)),
             ):
                 pass
+
+    # -- aggregate: the figures of what query_across streams ------------------------
+
+    def test_aggregate_sums_what_query_across_streams(self, adapter):
+        base, a, b = self._two_actors(adapter)
+        minute = ("attributes", "minute")
+        groupings = (
+            Grouping(quantile_of=minute, quantile=0.5),
+            Grouping(by=(Key(("actor_id",)),), latest=("timestamp",)),
+            Grouping(
+                by=(Key(("timestamp",), since=base, step_seconds=180), Key(minute))
+            ),
+        )
+        for query in (
+            None,
+            ActivityLogQuery(event_type="http.request"),
+            ActivityLogQuery(since=base + timedelta(minutes=2), limit=3),
+            ActivityLogQuery(newest_first=True, limit=2),
+            ActivityLogQuery(limit=0),
+        ):
+            for actors in ([a, b], [a], []):
+                figures = adapter.aggregate(groupings, query, actors)
+                read = aggregated_events(adapter.query_across, groupings, query, actors)
+                assert figures.truncated == read.truncated
+                assert [set(groups) for groups in figures.groupings] == [
+                    set(groups) for groups in read.groupings
+                ]
+        everything, people, _ = adapter.aggregate(groupings, None, [a, b]).groupings
+        assert [(g.count, g.quantile) for g in everything] == [(6, 3)]
+        assert {g.keys: (g.count, g.latest) for g in people} == {
+            (a,): (3, base + timedelta(minutes=5)),
+            (b,): (3, base + timedelta(minutes=6)),
+        }
+
+    def test_aggregate_sums_more_actors_than_one_filter_names(self, adapter):
+        _, a, b = self._two_actors(adapter)
+        many = [a, b, *(f"user:absent-{n}" for n in range(600))]
+        figures = adapter.aggregate((Grouping(),), None, many)
+        assert [group.count for group in figures.groupings[0]] == [6]
+
+    def test_aggregate_refuses_a_seq_cursor_and_a_field_events_do_not_have(
+        self, adapter
+    ):
+        with pytest.raises(ValueError):
+            adapter.aggregate((Grouping(),), ActivityLogQuery(before_seq=3))
+        with pytest.raises(ValueError):
+            adapter.aggregate((Grouping(latest=("at",)),))
 
     def test_shutdown_is_idempotent(self, adapter):
         adapter.shutdown()

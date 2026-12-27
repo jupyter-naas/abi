@@ -301,14 +301,21 @@ async def test_every_read_of_the_explorer_answers_over_the_organizations_graph(w
     found = await read("instances", class_uris=[ORGANIZATION])
     assert [row["label"] for row in found["items"]] == ["Acme"]
     await read("network")
-    await read("neighbors", instance_uri=found["items"][0]["uri"])
+    acme = found["items"][0]["uri"]
+    linked = (await read("neighbors", instance_uri=acme))["items"][0]["uri"]
+    paths = await read("paths", source_uri=acme, target_uri=linked)
+    assert paths["paths"][0]["nodes"] == [acme, linked]
+    ends = {end["uri"]: end["class_label"] for end in paths["individuals"]}
+    assert ends[acme] == "Nexus Organization"
     await read("recount", graph_uri=ACME)
     # Another organization's graph, or the platform's, through one's own organization.
+    ends = {"source_uri": acme, "target_uri": linked}
     for other in (GLOBEX, PLATFORM_GRAPH):
-        response = await world.post(
-            "alice", "/organizations/acme/explorer/instances", {"graph_uris": [other]}
-        )
-        assert response.status_code == 403
+        for name, body in (("instances", {}), ("paths", ends)):
+            response = await world.post(
+                "alice", f"/organizations/acme/explorer/{name}", {"graph_uris": [other], **body}
+            )
+            assert response.status_code == 403, name
 
 
 @pytest.mark.asyncio

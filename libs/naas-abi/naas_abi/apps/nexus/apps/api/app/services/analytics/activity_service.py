@@ -26,7 +26,11 @@ from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
     ActivityRecord,
     ActivitySubject,
     ActivityTypeFacet,
+    AnalyticsScope,
     PeriodWindow,
+)
+from naas_abi.apps.nexus.apps.api.app.services.analytics.scoped_service import (
+    organization_name_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.event_log.normalize import (
     CATEGORIES,
@@ -144,7 +148,7 @@ class ActivityReader:
         self.queries = queries
 
     async def _events(
-        self, records: list[ActivityRecord], *, with_people: bool
+        self, subject: ActivitySubject, records: list[ActivityRecord], *, with_people: bool
     ) -> list[ActivityEvent]:
         names = await self.queries.workspace_names(
             sorted({r.workspace_id for r in records if r.workspace_id})
@@ -169,6 +173,9 @@ class ActivityReader:
                 workspace_id=r.workspace_id or None,
                 workspace_name=(names.get(r.workspace_id) or r.workspace_id or None)
                 if r.workspace_id
+                else None,
+                organization_name=organization_name_of(subject, r.workspace_id)
+                if isinstance(subject, AnalyticsScope)
                 else None,
                 page_path=r.page_path or None,
             )
@@ -202,7 +209,7 @@ class ActivityReader:
                 total=total,
                 offset=offset,
                 limit=limit,
-                events=await self._events(records, with_people=with_people),
+                events=await self._events(subject, records, with_people=with_people),
             ),
             history_since=iso(since) if since else None,
         )

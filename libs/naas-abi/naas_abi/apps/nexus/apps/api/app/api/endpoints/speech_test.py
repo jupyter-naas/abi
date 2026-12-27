@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -118,3 +119,21 @@ def test_speech_needs_the_chat_feature(monkeypatch: pytest.MonkeyPatch) -> None:
         response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("provider", [401, 403, 429, 500])
+def test_a_failure_of_the_provider_is_a_bad_gateway(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch, provider: int
+) -> None:
+    monkeypatch.setattr(
+        speech, "resolve_speech_backend", lambda: ("https://tts.test", "key", "model", "voice")
+    )
+    monkeypatch.setattr(speech, "_secret", lambda name: None)
+    transport = httpx.MockTransport(lambda _: httpx.Response(provider, text="refused"))
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=transport, **kw))
+
+    response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
+
+    assert response.status_code == 502
+    assert f"the provider answered {provider}" in response.json()["error"]

@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth 不可用",
-        "layerLookupFailed": "查找图层失败",
-        "feedFailed": "{title} 数据源出错",
         "firmsFailed": "FIRMS 上游出错",
         "flightsFailed": "无法获取航班",
         "gdacsFailed": "无法获取 GDACS 数据",
@@ -12442,7 +12440,6 @@
       "noRequest": "此时段内没有请求。",
       "actorRequests": "{count, plural, other {# 个请求}}",
       "actorFailed": "{count, number} 个失败",
-      "failed": "无法读取请求日志：{reason}",
       "truncated": "此时段的请求数超过了单次汇总的读取上限：数据仅基于前 {count, number} 个请求。请选择更短的时段。",
       "emptyTitle": "{period}没有请求",
       "emptyDescription": "请选择其他时段。",
@@ -12455,7 +12452,6 @@
       "searchPlaceholder": "搜索方法、路径、状态、操作者…",
       "searchLabel": "搜索请求",
       "everyActor": "所有操作者（当前为 {actor}）",
-      "failed": "无法读取请求日志：{reason}",
       "reading": "正在读取请求日志…",
       "noMatch": "没有匹配的请求",
       "emptyTitle": "此时段内没有请求",

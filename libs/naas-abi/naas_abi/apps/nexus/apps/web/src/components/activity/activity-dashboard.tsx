@@ -2,8 +2,8 @@
 
 /**
  * Settings › Activity: what happened on the platform, read from the event log (EventService).
- * One page in the pattern of Orchestrations, Datasets and Vectors: the tabs Overview · Events ·
- * Types in `?view=`, the page header with the number of event types, then the tab (the Graph is
+ * One page in the pattern of Orchestrations, Datasets and Vectors: the page header with the number
+ * of event types, the tabs Overview · Events · Types in `?view=`, then the tab (the Graph is
  * a view of Events, #1920; an old `?view=graph` link opens Events on it). The filters (`type`,
  * `service`, `actor`, `workspace` and their `not_`, and `q`), the frame (`window`, `offset`)
  * and the open event (`event`) are in the URL too, so any state of the page is a link.
@@ -213,7 +213,6 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
   return (
     <div className="activity-root" data-activity-view={location.view} data-scope={scope}>
       <section className="activity-main">
-        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, event: null })} label={t('tabs.label')} />
         <PageHeader
           leading={
             <span className="activity-head-icon" aria-hidden="true">
@@ -252,6 +251,7 @@ function ActivityDashboardBody({ api: injected, tracesApi: injectedTraces, nonce
             </div>
           }
         />
+        <Tabs items={tabs} value={location.view} onChange={(view) => go({ view, event: null })} label={t('tabs.label')} />
         {denied ? (
           <EmptyState
             framed

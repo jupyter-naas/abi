@@ -5353,8 +5353,6 @@
     "api": {
       "errors": {
         "naturalEarthUnavailable": "Natural Earth nicht verfügbar",
-        "layerLookupFailed": "Die Ebene konnte nicht gefunden werden",
-        "feedFailed": "Der Feed {title} ist fehlgeschlagen",
         "firmsFailed": "Die FIRMS-Quelle ist fehlgeschlagen",
         "flightsFailed": "Die Flüge konnten nicht abgerufen werden",
         "gdacsFailed": "Die GDACS-Daten konnten nicht abgerufen werden",
@@ -12442,7 +12440,6 @@
       "noRequest": "Keine Anfrage in diesem Zeitraum.",
       "actorRequests": "{count, plural, one {# Anfrage} other {# Anfragen}}",
       "actorFailed": "{count, number} fehlgeschlagen",
-      "failed": "Das Anfrageprotokoll kann nicht gelesen werden: {reason}",
       "truncated": "Dieser Zeitraum enthält mehr Anfragen, als eine Zusammenfassung liest: Die Zahlen beziehen sich auf die ersten {count, number}. Wählen Sie einen kürzeren Zeitraum.",
       "emptyTitle": "Keine Anfrage {period}",
       "emptyDescription": "Wählen Sie einen anderen Zeitraum.",
@@ -12455,7 +12452,6 @@
       "searchPlaceholder": "Methode, Pfad, Status, Akteur suchen…",
       "searchLabel": "Anfragen suchen",
       "everyActor": "Alle Akteure (derzeit {actor})",
-      "failed": "Das Anfrageprotokoll kann nicht gelesen werden: {reason}",
       "reading": "Anfrageprotokoll wird gelesen…",
       "noMatch": "Keine passende Anfrage",
       "emptyTitle": "Keine Anfrage in diesem Zeitraum",

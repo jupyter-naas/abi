@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import IntEnum
+from functools import lru_cache
 from typing import Any, cast
 
 from naas_abi_core.services.document.DocumentPort import Value
@@ -100,10 +101,15 @@ def dumps(value: Any) -> str:
     )
 
 
-def sqlite_field(raw: str, key: str) -> str | None:
-    """Look up a literal key, including quotes/backslashes on older SQLite."""
-    data = json.loads(raw)
-    return dumps(data[key]) if key in data else None
+@lru_cache(maxsize=8)
+def sqlite_field(raw: str | None, key: str) -> str | None:
+    """Look up a literal key, including quotes/backslashes on older SQLite.
+
+    One statement asks for the same field of a row several times (rank, value,
+    order): the last few answers are kept, so the row is parsed once per field.
+    Only an object has fields: None for the field of anything else."""
+    data = None if raw is None else json.loads(raw)
+    return dumps(data[key]) if isinstance(data, dict) and key in data else None
 
 
 def equality_key(value: Any) -> Any:
@@ -115,6 +121,10 @@ def equality_key(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: equality_key(item) for key, item in value.items()}
     return value
+
+
+# What ``sqlite_json_key`` starts with for every date.
+DATE_KEY = dumps({"$t": "datetime", "$v": ""}).removesuffix('"}')
 
 
 def sqlite_json_key(raw: str | None) -> str | None:
