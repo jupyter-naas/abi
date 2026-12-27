@@ -40,12 +40,6 @@ export interface DockerService {
 
 export const DOCKER_SERVICES: DockerService[] = [
   {
-    id: 'dagster',
-    label: 'Dagster',
-    description: msg('settings.workspace.shared.dockerServices.dagster'),
-    port: 3001,
-  },
-  {
     id: 'fuseki',
     label: 'Fuseki',
     description: msg('settings.workspace.shared.dockerServices.fuseki'),

@@ -121,6 +121,171 @@
 
 <!-- version list -->
 
+## v8.36.0 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: A neighbour's class named by its label in Explore
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`262e446`](https://github.com/jupyter-naas/abi/commit/262e446dc1154d971e6c3fc1a0fe193ad2ee6273))
+
+- **nexus**: A platform graph says an offer as its organization allows it
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`ac26085`](https://github.com/jupyter-naas/abi/commit/ac26085e692301a7369b354877956c4934e41e2c))
+
+- **nexus**: Explore draws the instances, not the classes they name
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`3d9145e`](https://github.com/jupyter-naas/abi/commit/3d9145ec0228e77d567eb54ecb94a17c97663f9e))
+
+- **nexus**: Instants after the names, a clear page for a graph one may not read
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`5f3beb3`](https://github.com/jupyter-naas/abi/commit/5f3beb34339c570e338b0d75a43215b948ce695b))
+
+- **nexus**: Read the classes' hierarchy one graph at a time, and keep no failed read
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`2c61bf4`](https://github.com/jupyter-naas/abi/commit/2c61bf4861312545af9fabbc348689ac821c70a7))
+
+- **nexus**: The instances A-Z by name, with Retry, and read again after a change
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`6536b58`](https://github.com/jupyter-naas/abi/commit/6536b587cf01f5723c60bb0489ca2f5ec123278d))
+
+- **nexus-web**: No Graph column when there is one graph
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`08c8419`](https://github.com/jupyter-naas/abi/commit/08c8419da62e36a58d28487d74e77e3969dab7b1))
+
+- **nexus-web**: The Instances tab lists the graphs shown when no filter is set
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`8339bdc`](https://github.com/jupyter-naas/abi/commit/8339bdc5579a3fe598ce7493c85e88f24336e821))
+
+- **ontology**: An organization's Member is no builtin.member
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`54ec2fc`](https://github.com/jupyter-naas/abi/commit/54ec2fc923a80ba070a5282b59e6cfb949f86673))
+
+### Documentation
+
+- **nexus**: The platform's graphs, their decisions and their pages
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`d14c0e5`](https://github.com/jupyter-naas/abi/commit/d14c0e591bf2e6051b4e9ad2eefafd7a02f8e2dd))
+
+### Features
+
+- **nexus**: A graph of each workspace, for its admins
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`1744880`](https://github.com/jupyter-naas/abi/commit/1744880005a0d7bd8d70c39a158e0cf450660526))
+
+- **nexus**: A platform graph defines its own terms
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`5457271`](https://github.com/jupyter-naas/abi/commit/5457271cb1a33f4a86138b6bb478cddb2d0536c9))
+
+- **nexus**: Admins open the platform's graphs, no one writes them
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`c325b70`](https://github.com/jupyter-naas/abi/commit/c325b70acde27d713772e1a8604e3e01897227a8))
+
+- **nexus**: The identity graph sync builds the platform's graphs
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`2e76c5b`](https://github.com/jupyter-naas/abi/commit/2e76c5b30d8ee7d74f8aa1ac0fc11395bead856e))
+
+- **nexus-web**: An organization's Knowledge graph page for its admins
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`f2a8080`](https://github.com/jupyter-naas/abi/commit/f2a8080bce5f1f605e318ba02f110fe58fb557c8))
+
+- **nexus-web**: One table for the instances, in a workspace, an organization and the platform
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`980c654`](https://github.com/jupyter-naas/abi/commit/980c65440eb5316cff804d7a3f5a368473653f7f))
+
+- **nexus-web**: The usual bar above the instances, its search over all of them
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`7b2c71d`](https://github.com/jupyter-naas/abi/commit/7b2c71d87df8c9c64e598bd97466e98d63f4a53c))
+
+### Refactoring
+
+- **nexus**: A platform graph whose inputs are the same is not built again
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`362375a`](https://github.com/jupyter-naas/abi/commit/362375a922306b2245ac6d6f7a9cd187e2f81999))
+
+- **nexus-web**: One hook reads what the two knowledge graph pages show
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`49598be`](https://github.com/jupyter-naas/abi/commit/49598bef5390c86130120fa03a7f1d714cf893a1))
+
+
+## v8.35.1 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: Remove the Dagster entry of the Services settings
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`414e027`](https://github.com/jupyter-naas/abi/commit/414e0277a870e7033b78e155907c78c9ce918a97))
+
+### Build System
+
+- **deps**: Bump the npm-minor-and-patch group across 1 directory with 13 updates
+  ([`5b6c645`](https://github.com/jupyter-naas/abi/commit/5b6c645469b7f54fc1cb8b0124211ae172eafcba))
+
+- **deps-dev**: Bump eslint in /libs/naas-abi/naas_abi/apps/nexus
+  ([`7764c27`](https://github.com/jupyter-naas/abi/commit/7764c276f00cd53ede59abe72a3603af0c4f2a61))
+
+### Chores
+
+- **deps**: Bump node
+  ([`2ffc5ae`](https://github.com/jupyter-naas/abi/commit/2ffc5ae393c2dc6beb81dfb83026959af1035ede))
+
+- **deps**: Bump the python-minor-and-patch group across 2 directories with 12 updates
+  ([`742bcfb`](https://github.com/jupyter-naas/abi/commit/742bcfb08760ecaa3beb4e877ba602342a9f90b8))
+
+### Documentation
+
+- **abi**: A project without NATS adds the RabbitMQ extra only
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`113bdff`](https://github.com/jupyter-naas/abi/commit/113bdff7b49957fe04fd3c3618038d6c1d85cea6))
+
+
+## v8.35.0 (2026-12-26)
+
+### Bug Fixes
+
+- **nexus**: The default features button leaves room to the page's title
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`ac511ef`](https://github.com/jupyter-naas/abi/commit/ac511efb555c28e51e5754c9155e7fa76ddc227b))
+
+- **nexus**: The workspaces list keeps Settings and what the organization allows
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`ce4a73c`](https://github.com/jupyter-naas/abi/commit/ce4a73cd887c206612ddbb85f3f09b58038adeb1))
+
+### Features
+
+- **nexus**: A deployment chooses the features a new workspace starts with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`8e04e80`](https://github.com/jupyter-naas/abi/commit/8e04e8095362c975de4864c28028a53e11ed8711))
+
+- **nexus**: An organization chooses the features its new workspaces start with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`12a37ff`](https://github.com/jupyter-naas/abi/commit/12a37ffe60b5c3ba0e792f0bfda0d738d8163721))
+
+### Refactoring
+
+- **nexus**: The starting offer reads its setting directly
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`9cfdb1e`](https://github.com/jupyter-naas/abi/commit/9cfdb1ef5ef50859586eb278590d4b157a8776da))
+
+### Testing
+
+- **nexus-web**: Wait for the read instead of one turn of the event loop
+  ([#2311](https://github.com/jupyter-naas/abi/pull/2311),
+  [`c81d746`](https://github.com/jupyter-naas/abi/commit/c81d7468ba0e640de62bf7a43638ebdbd173a962))
+
+- **nexus-web**: Wait on the answer itself in the loading test
+  ([#2311](https://github.com/jupyter-naas/abi/pull/2311),
+  [`05a9a8b`](https://github.com/jupyter-naas/abi/commit/05a9a8b2dcd1e8ee998786ea237b6603504cd453))
+
+
+## v8.34.2 (2026-12-26)
+
+### Bug Fixes
+
+- **nexus-web**: One spacing on every settings page
+  ([`1f5a3dc`](https://github.com/jupyter-naas/abi/commit/1f5a3dca1f3f4c8acac969ab575b8ce75629bf13))
+
+
 ## v8.34.1 (2026-12-26)
 
 ### Bug Fixes

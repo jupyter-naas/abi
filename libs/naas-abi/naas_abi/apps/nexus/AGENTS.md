@@ -529,7 +529,8 @@ src/app/organizations/
     ├── branding/
     ├── users/                            # people access (Admin is a role, not the section)
     ├── domains/
-    └── billing/
+    ├── billing/
+    └── knowledge-graph/                  # admins only: the organization's graph, read only (below)
 ```
 
 Do **not** merge this surface with `/org/[orgSlug]` (tenant login / workspace portal). Different product paths.
@@ -546,6 +547,10 @@ Navigation config lives in `lib/nav.ts` and is imported by `layout.tsx`. Path he
 Organization settings open for the caller (their tab, `/organizations`) exactly when IAM would open a section for them in one of their organizations (`hooks/use-organization-settings-access.ts`, `opensOrganization` for one, `opensOrganizationSettings` for the list): their role there is owner or admin, or `GET /api/iam/admin/access?scope=<org container>` opens a page of its Access (`opensAccess(access, 'organization')`). `GET /api/organizations` carries `current_user_role` for each organization (IAM's roles, read once), so the roles come in one answer; the access is read only for the organizations where the role is no admin's, `ACCESS_BATCH` (8) at a time, every organization counted, stopping at the first batch that opens one. One request per user is shared, a failure keeps the last answer, and nothing is shown while checking. Never from a workspace role: a workspace owner who is only a member of the organization does not see it (UJ-O1).
 
 **By URL, the same rule.** The settings layout decides with `orgSettingsAccess` (`lib/nav.ts`): `admin` (its owners and admins: every section), `iam` (the pages of Access IAM opens to them, and a member's page from a policy's holders, nothing else: any other section sends them to the first they hold, `orgSectionRedirect`), `none` (no section at all: every page, the phone index included, says "You have no access to these settings", `components/settings/settings-no-access.tsx`), `unknown` until the organization (its role) and, for a non-admin, the access were read (nothing is shown). A member of the organization (Eve) no longer sees General or Workspaces there. `/organizations` lists, and goes straight into when there is one, only the organizations that open for the caller (`openableOrganizations`).
+
+### Knowledge graph (#2235)
+
+`knowledge-graph/` shows `graph/platform/organization/<id>`: the organization, its workspaces, their people and roles, what each offers and what its roles allow. It renders the platform page's `KnowledgeGraphPage` with the target `{ scope: 'organization', orgId }` (`lib/graph-explorer.ts`), read only, for the organization's admins. The platform administrators' own, `graph/platform`, is in Settings › Knowledge graph; a workspace's, `graph/platform/workspace/<id>`, is among the graphs of its Graph pages, for its admins and its organization's only (`workspace_policy.load_workspace_scope`). Nexus rebuilds them after a change of people, role or offer (`api/app/services/identity_graph/platform_graphs.py`). ADR: [docs/adr/20261223_platform_graphs.md](../../../../../docs/adr/20261223_platform_graphs.md).
 
 ### Responsive layout
 

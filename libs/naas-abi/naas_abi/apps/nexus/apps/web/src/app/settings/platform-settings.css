@@ -178,7 +178,6 @@
 /* Table pages: schema toggle under the title, schema panel and search box. */
 .platform-table-schema-toggle-row {
   display: flex;
-  margin-top: calc(-1 * var(--space-4));
 }
 
 .platform-table-schema-panel {

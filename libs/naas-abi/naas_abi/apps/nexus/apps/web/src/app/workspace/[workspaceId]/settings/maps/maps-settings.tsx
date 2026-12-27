@@ -460,7 +460,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         description={t('feeds.description')}
       >
         <SettingsTableToolbar
-          className="mb-3"
+          className="mb-4"
           search={feedTable.search}
           onSearchChange={feedTable.setSearch}
           searchPlaceholder={t('feeds.searchPlaceholder')}
@@ -468,7 +468,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
           meta={<SettingsTableClear table={feedTable} />}
         />
         {canEdit && (
-          <div className="mb-3">
+          <div className="mb-4">
             <BulkBar
               selection={feedSelection}
               noun={t('bulk.feed')}
@@ -765,14 +765,14 @@ function FeedPage({
           ) : undefined}
         >
           <SettingsTableToolbar
-            className="mb-3"
+            className="mb-4"
             search={layerTable.search}
             onSearchChange={layerTable.setSearch}
             searchPlaceholder={t('layers.searchPlaceholder')}
             meta={<SettingsTableClear table={layerTable} />}
           />
           {canEdit && (
-            <div className="mb-3">
+            <div className="mb-4">
               <BulkBar
                 selection={layerSelection}
                 noun={t('bulk.layer')}

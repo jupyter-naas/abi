@@ -9,9 +9,9 @@ from naas_abi_marketplace.ai.chatgpt import ABIModule
 from pydantic import SecretStr
 
 
-class O3DeepResearchModel(ModelDefinition):
-    CANONICAL_ID = CanonicalModelId.O3_DEEP_RESEARCH
-    MODEL_ID = "o3-deep-research"
+class Gpt62SolModel(ModelDefinition):
+    CANONICAL_ID = CanonicalModelId.GPT_6_2_SOL
+    MODEL_ID = "gpt-6.2-sol"
     PROVIDER = ModelProvider.OPENAI
 
     model: ChatModel = ChatModel(
@@ -19,10 +19,15 @@ class O3DeepResearchModel(ModelDefinition):
         provider=PROVIDER,
         model=ChatOpenAI(
             model=MODEL_ID,
-            temperature=0,
+            # Agents bind tools, and this model calls tools through the Responses
+            # API; it also rejects `temperature` while it reasons.
+            use_responses_api=True,
             api_key=SecretStr(ABIModule.get_instance().configuration.openai_api_key),
         ),
+        context_window=1050000,
+        name="GPT-6.2 Sol",
+        owner="openai",
     )
 
 
-model: ChatModel = O3DeepResearchModel.model
+model: ChatModel = Gpt62SolModel.model

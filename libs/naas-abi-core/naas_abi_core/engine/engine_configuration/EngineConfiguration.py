@@ -699,8 +699,7 @@ class GlobalConfig(BaseModel):
     def apply_skip_ontology_loading_override(self) -> Self:
         """Let a launcher opt one process out of the ontology bootstrap.
 
-        Several processes can share a single triple store — `abi dev up` runs
-        the api and dagster against the same oxigraph — but the bootstrap is
+        Several processes can share a single triple store, but the bootstrap is
         the same tens of thousands of triples every time, so having each one
         apply it is pure duplicated work plus cross-process write contention.
         `config.yaml` cannot express that: it is per-project, and these are

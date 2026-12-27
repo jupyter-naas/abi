@@ -2362,7 +2362,7 @@ class GraphService:
         digest = hashlib.sha1(
             repr((sorted(graphs_for_catalog), sorted(class_counts.items()))).encode()
         ).hexdigest()
-        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v2_{digest}"
+        key = f"{_scope_cache_prefix(self._get_triple_store())}explorer_catalog_v3_{digest}"
 
         def read() -> dict[str, Any]:
             # Only the classes are kept: the graphs (labels, can_write) are the caller's.
@@ -2376,7 +2376,8 @@ class GraphService:
                 class_counts=class_counts,
                 classes=classes,
             )
-            if classes is None and graphs_for_catalog:
+            # A hierarchy that failed to read is read again by the next call.
+            if found.pop("complete") and classes is None and graphs_for_catalog:
                 try:
                     _cache.set_json(key, found["classes"])
                 except Exception:  # a cache that cannot write only costs the next read

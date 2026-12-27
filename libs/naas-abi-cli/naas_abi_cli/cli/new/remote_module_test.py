@@ -510,20 +510,6 @@ def test_new_agent_in_an_in_engine_module_is_a_core_agent(tmp_path: Path) -> Non
     assert _CORE_IMPORT.search((agents / "CriticAgent.py").read_text())
 
 
-def test_orchestration_is_refused_in_a_remote_module(tmp_path: Path) -> None:
-    from naas_abi_cli.cli.new.orchestration import _new_orchestration
-
-    root = _project(tmp_path)
-    _invoke(_new_module, root, "research")
-    package = root / "src" / "research"
-
-    result = _invoke(_new_orchestration, package, "Thing")
-
-    assert result.exit_code != 0
-    assert "--in-engine" in result.output and "@job" in result.output
-    assert not list(package.glob("Thing*.py"))
-
-
 _SCAFFOLDS = [
     ("workflow", "_new_workflow", "workflows", "ThingWorkflow", "thing_workflow"),
     ("pipeline", "_new_pipeline", "pipelines", "ThingPipeline", "thing_pipeline"),

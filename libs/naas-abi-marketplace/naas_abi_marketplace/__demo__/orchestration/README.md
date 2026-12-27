@@ -85,56 +85,21 @@ ls storage/datastore/core/modules/__demo__/rss_feed/20250115T*_Palantir_*
 
 ## Usage
 
-### Prerequisites
-
-Before starting orchestration, ensure Docker is running and local services are up:
-
-```bash
-# Start all local services (Oxigraph, PostgreSQL, Dagster)
-make local-up
-
-# This will automatically:
-# - Start Oxigraph (Knowledge Graph) on http://localhost:7878
-# - Start YasGUI (SPARQL Editor) on http://localhost:3000
-# - Start PostgreSQL (Agent Memory) on localhost:5432
-# - Start Dagster (Orchestration) on http://localhost:3001
-```
-
-### Starting Orchestration
+Dagster is legacy: ABI schedules work with module jobs and workflows on NATS, and
+its CLI and Docker stack no longer run Dagster. This demo runs with Dagster's own
+CLI, from the repository root (elsewhere, install the `naas-abi-core[dagster]`
+extra first):
 
 ```bash
-# Start orchestration in background
-make dagster-up
+# Check the definitions
+uv run dagster definitions validate -m naas_abi_marketplace.__demo__.orchestration.definitions
 
-# Check status
-make dagster-status
+# Start the web interface and the sensors, on http://localhost:3001 (Ctrl+C stops them)
+uv run dagster dev -p 3001 -m naas_abi_marketplace.__demo__.orchestration.definitions
 
-# View web interface
-make dagster-ui
-# Or open directly: http://localhost:3001
-```
-
-### Monitoring
-
-```bash
-# View logs
-make dagster-logs
-
-# Stop orchestration
-make dagster-down
-
-# Stop all local services (including Dagster and Oxigraph)
-make local-down
-```
-
-### Manual Asset Execution
-
-```bash
-# Materialize all assets
-make dagster-materialize
-
-# Or run in development mode (foreground)
-make dagster-dev
+# List the assets, or materialize them all
+uv run dagster asset list -m naas_abi_marketplace.__demo__.orchestration.definitions
+uv run dagster asset materialize --select "*" -m naas_abi_marketplace.__demo__.orchestration.definitions
 ```
 
 ## Configuration
@@ -185,18 +150,14 @@ Planned enhancements for deeper ABI integration:
 ### Testing
 
 ```bash
-# Test orchestration components
-uv run python -c "from src.core.modules.__demo__.orchestration import definitions; print('✅ Import successful')"
-
-# Check Dagster container status
-make oxigraph-status
+uv run dagster definitions validate -m naas_abi_marketplace.__demo__.orchestration.definitions
 ```
 
 ### Debugging
 
 1. **Web Interface**: Use http://localhost:3001 for visual debugging
-2. **Logs**: Check `dagster.log` for detailed execution logs
-3. **Asset Status**: Use `make dagster-status` for current state
+2. **Logs**: Read the output of `dagster dev`
+3. **Assets**: List them with `dagster asset list` (see Usage)
 
 ### Extending
 
@@ -205,7 +166,7 @@ To add new orchestration capabilities:
 1. Create new assets in `definitions.py`
 2. Add corresponding sensors for triggering
 3. Update configuration as needed
-4. Test with `make dagster-status`
+4. Check them with `dagster definitions validate` (see Usage)
 
 ## Performance Considerations
 
@@ -229,27 +190,3 @@ To add new orchestration capabilities:
 2. **Port Conflicts**: Check if port 3001 is available for web interface
 3. **Storage Permissions**: Verify write access to `storage/datastore/core/modules/__demo__/`
 4. **Network Issues**: Check connectivity to RSS sources
-5. **Docker Issues**: If services fail to start:
-   ```bash
-   # Check if Docker is running
-   make check-docker
-   
-   # Clean up Docker conflicts
-   make docker-cleanup
-   
-   # Restart services
-   make local-up
-   ```
-
-### Diagnostics
-
-```bash
-# Check orchestration health
-make dagster-status
-
-# View recent logs
-make dagster-logs
-
-# Test basic functionality
-make dagster-materialize
-```

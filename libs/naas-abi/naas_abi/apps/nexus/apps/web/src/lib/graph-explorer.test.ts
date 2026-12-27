@@ -112,7 +112,7 @@ test('a graph\'s page keeps the graph and class selection; old Network and Detai
   assert.equal(explorerScope('view=unrecognized').dashboard, true);
 });
 
-test('a workspace reads its own Explorer routes, the platform the admin ones', () => {
+test('a workspace and an organization read their own Explorer routes, the platform the admin ones', () => {
   assert.deepEqual(explorerRequest({ scope: 'workspace', workspaceId: 'ws-1' }, 'overview', { graph_uris: ['urn:g'] }), {
     endpoint: 'explorer/overview',
     body: { workspace_id: 'ws-1', graph_uris: ['urn:g'] },
@@ -120,6 +120,10 @@ test('a workspace reads its own Explorer routes, the platform the admin ones', (
   assert.deepEqual(explorerRequest({ scope: 'platform' }, 'instances', { graph_uris: [], limit: 50 }), {
     endpoint: 'admin/explorer/instances',
     body: { graph_uris: [], limit: 50 },
+  });
+  assert.deepEqual(explorerRequest({ scope: 'organization', orgId: 'org 1' }, 'catalog', { graph_uris: [] }), {
+    endpoint: 'organizations/org%201/explorer/catalog',
+    body: { graph_uris: [] },
   });
 });
 

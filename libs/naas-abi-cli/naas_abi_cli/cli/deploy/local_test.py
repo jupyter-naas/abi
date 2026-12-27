@@ -45,15 +45,6 @@ def test_a_generated_stack_runs_on_nats_by_default(tmp_path: Path) -> None:
     assert "rabbitmq" not in services["abi"]["depends_on"]
     # Nothing uses RabbitMQ in NATS mode; it stays available on request.
     assert services["rabbitmq"]["profiles"] == ["rabbitmq"]
-    # One engine per project: Dagster would be a second one (and a second
-    # discovery owner); module jobs replace its schedules.
-    assert "dagster" not in services
-    assert (
-        "dagster_home"
-        not in (
-            yaml.safe_load((tmp_path / "docker-compose.yml").read_text())["volumes"]
-        )
-    )
     for name, service in services.items():
         if name != "nats" and not service.get("profiles"):
             assert service.get("image") or service.get("build"), name
@@ -177,7 +168,7 @@ def test_a_classic_stack_keeps_nats_opt_in(tmp_path: Path) -> None:
     services = _services(tmp_path / "docker-compose.yml")
 
     _assert_nats_is_opt_in(services)
-    assert "dagster" in services
+    assert "dagster" not in services
     assert "profiles" not in services["rabbitmq"]
     assert services["abi"]["depends_on"]["rabbitmq"] == {"condition": "service_healthy"}
     assert "NATS_JWT_SECRET" not in _env_values(tmp_path / ".env")
@@ -202,7 +193,10 @@ def test_regenerating_an_older_project_does_not_switch_it_to_nats(
     setup_local_deploy(str(tmp_path), base_domain="localhost", regenerate=True)
 
     _assert_nats_is_opt_in(_services(tmp_path / "docker-compose.yml"))
-    assert MIGRATE_TO_NATS_DOC in capsys.readouterr().out
+    notice = capsys.readouterr().out
+    assert MIGRATE_TO_NATS_DOC in notice
+    # What Dagster scheduled no longer runs there: said, not silent.
+    assert "no longer runs Dagster" in notice
 
 
 def test_regenerating_a_nats_project_keeps_it_on_nats(tmp_path: Path, capsys) -> None:
@@ -224,16 +218,18 @@ def _pyproject(project: Path, *dependencies: str) -> None:
 @pytest.mark.parametrize(
     ("dependencies", "requirement"),
     [
-        # A project made before 3.0: [all] used to pull Dagster and pika.
-        (["naas-abi-core[all]>=2.0"], "naas-abi-core[all,dagster,rabbitmq]>=2.0"),
-        (["naas_abi_core [qdrant] >= 2"], "naas-abi-core[dagster,qdrant,rabbitmq]>= 2"),
-        (["naas-abi-core"], "naas-abi-core[dagster,rabbitmq]"),
-        (["naas-abi-core[all,rabbitmq]"], "naas-abi-core[all,dagster,rabbitmq]"),
-        (["naas-abi", "naas-abi-cli"], "naas-abi-core[dagster,rabbitmq]"),
+        # A project made before 3.0: [all] used to pull pika.
+        (["naas-abi-core[all]>=2.0"], "naas-abi-core[all,rabbitmq]>=2.0"),
+        (["naas_abi_core [qdrant] >= 2"], "naas-abi-core[qdrant,rabbitmq]>= 2"),
+        (["naas-abi-core"], "naas-abi-core[rabbitmq]"),
+        (["naas-abi-core[all,rabbitmq]"], None),
+        (["naas-abi", "naas-abi-cli"], "naas-abi-core[rabbitmq]"),
+        # Dagster, which an older CLI added, is left as it is.
         (["naas-abi-core[all,dagster,rabbitmq]"], None),
-        (["naas-abi-core[all]", "naas-abi-core[dagster,rabbitmq]"], None),
+        (["naas-abi-core[all,dagster]"], "naas-abi-core[all,dagster,rabbitmq]"),
+        (["naas-abi-core[all]", "naas-abi-core[rabbitmq]"], None),
         # naas-abi-core-extras is another package.
-        (["naas-abi-core-extras[dagster,rabbitmq]"], "naas-abi-core[dagster,rabbitmq]"),
+        (["naas-abi-core-extras[rabbitmq]"], "naas-abi-core[rabbitmq]"),
     ],
 )
 def test_legacy_extras_requirement(tmp_path: Path, dependencies, requirement) -> None:
@@ -260,14 +256,14 @@ def test_ensure_legacy_extras_adds_them_with_uv(tmp_path: Path, monkeypatch) -> 
     ensure_legacy_extras(str(tmp_path))
 
     assert commands == [
-        (["uv", "add", "naas-abi-core[all,dagster,rabbitmq]>=2.0"], str(tmp_path))
+        (["uv", "add", "naas-abi-core[all,rabbitmq]>=2.0"], str(tmp_path))
     ]
 
 
 def test_ensure_legacy_extras_leaves_a_project_that_has_them(
     tmp_path: Path, monkeypatch
 ) -> None:
-    _pyproject(tmp_path, "naas-abi-core[all,dagster,rabbitmq]")
+    _pyproject(tmp_path, "naas-abi-core[all,rabbitmq]")
     monkeypatch.setattr(
         local.subprocess, "run", lambda *a, **k: pytest.fail("nothing to add")
     )
@@ -283,9 +279,7 @@ def test_ensure_legacy_extras_without_uv_prints_the_command(
 
     ensure_legacy_extras(str(tmp_path))
 
-    assert (
-        "run `uv add 'naas-abi-core[all,dagster,rabbitmq]'`" in capsys.readouterr().out
-    )
+    assert "run `uv add 'naas-abi-core[all,rabbitmq]'`" in capsys.readouterr().out
 
 
 def test_project_mode_is_read_from_the_compose_config_first(tmp_path: Path) -> None:

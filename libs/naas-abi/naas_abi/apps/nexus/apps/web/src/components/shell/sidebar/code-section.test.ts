@@ -30,10 +30,21 @@ let answers: Record<string, () => Response | Promise<Response>>;
 let api: { calls: string[] };
 let mounted: Mounted | null = null;
 
-const open = async (locale?: 'fr') => {
+const render = async (locale?: 'fr') => {
   mounted = await mount(CodeSection, { collapsed: false, detailOnly: true }, locale ? { locale } : {});
-  await mounted.flush();
-  return mounted;
+};
+/** The section once its list is read, or refused. */
+const open = async (locale?: 'fr') => {
+  await render(locale);
+  await mounted!.waitFor(() => {
+    const { repos, error } = useCodeReposStore.getState();
+    expect(repos ?? error).not.toBeNull();
+  });
+};
+/** The section while its read is held back: the API was asked, nothing came yet. */
+const openHeld = async () => {
+  await render();
+  await mounted!.waitFor(() => expect(api.calls).toHaveLength(1));
 };
 const query = (selector: string) => mounted!.host.querySelector<HTMLElement>(selector);
 const rows = () => [...mounted!.host.querySelectorAll('[data-repo-row]')].map((r) => r.getAttribute('data-repo-row'));
@@ -120,11 +131,10 @@ describe('Code in the sidebar', () => {
   it('says it is loading, then that there is none, without a search', async () => {
     let answer: (response: Response) => void = () => undefined;
     answers['ws-1'] = () => new Promise<Response>((resolve) => (answer = resolve));
-    await open();
+    await openHeld();
     expect(mounted!.host.textContent).toContain('Loading repositories…');
-    await act(async () => answer(Response.json([])));
-    await mounted!.flush();
-    expect(mounted!.host.textContent).toContain('No repositories yet');
+    answer(Response.json([]));
+    await mounted!.waitFor(() => expect(mounted!.host.textContent).toContain('No repositories yet'));
     expect(query('input')).toBeNull();
   });
 
@@ -171,22 +181,20 @@ describe('the repositories shared by the sidebar and the page', () => {
     let first: (response: Response) => void = () => undefined;
     const list = answers['ws-1'];
     answers['ws-1'] = () => new Promise<Response>((resolve) => (first = resolve));
-    await open();
+    await openHeld();
     answers['ws-1'] = list;
     await act(async () => {
       clearResources();
       first(Response.json([]));
     });
-    await mounted!.flush();
-    expect(rows()).toHaveLength(3);
+    await mounted!.waitFor(() => expect(rows()).toHaveLength(3));
   });
 
   it('shows the list of whoever signs in from another tab', async () => {
     await open();
     answers['ws-1'] = () => Response.json([codeRepo('abi/theirs')]);
     await act(async () => signIn('two'));
-    await mounted!.flush();
-    expect(rows()).toEqual(['abi/theirs']);
+    await mounted!.waitFor(() => expect(rows()).toEqual(['abi/theirs']));
   });
 
   it('asks the API once while the list is fresh', async () => {

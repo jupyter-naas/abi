@@ -65,7 +65,7 @@ const input = (id: string) => mounted!.host.querySelector<HTMLInputElement>(`#or
 
 async function open() {
   mounted = await mount(OrganizationGeneralPage, {});
-  for (let i = 0; i < 20 && !mounted.host.querySelector('#org-name'); i += 1) await mounted.flush();
+  await mounted.waitFor(() => expect(input('name')).not.toBeNull());
 }
 
 describe('Organization › General keeps unsaved edits', () => {

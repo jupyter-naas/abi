@@ -279,9 +279,9 @@ def local_deploy(
     """Write the project's docker-compose stack.
 
     A project whose config has a `nats:` block runs on the `nats` service. One
-    without it keeps the classic stack, with Dagster and RabbitMQ (legacy, to be
-    removed in the next major), and gets the naas-abi-core[dagster,rabbitmq]
-    extras they need added to its pyproject.toml.
+    without it keeps the classic stack, with RabbitMQ (legacy, to be removed in
+    the next major), and gets the naas-abi-core[rabbitmq] extra it needs added
+    to its pyproject.toml.
     """
     project_path = os.getcwd()
     refuse_placeholder_admins(project_path)

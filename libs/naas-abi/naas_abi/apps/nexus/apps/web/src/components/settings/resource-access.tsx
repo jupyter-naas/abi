@@ -282,7 +282,7 @@ export function ResourceAccessEditor({
   };
 
   return (
-    <section className="space-y-4" aria-busy={loading || saving}>
+    <section className="space-y-6" aria-busy={loading || saving}>
       <SettingsPageHeader
         title={title}
         badge={snapshot ? total : undefined}
@@ -311,7 +311,7 @@ export function ResourceAccessEditor({
         <Loading label={t(`kinds.${kind}.loading`)} />
       ) : (
         snapshot && (
-          <>
+          <div className="space-y-4">
             {kind === 'ontologies' && (
               <Card title={t('options')}>
                 <fieldset className="flex flex-col gap-2.5" disabled={saving}>
@@ -495,7 +495,7 @@ export function ResourceAccessEditor({
             <p className="text-xs leading-relaxed text-muted-foreground">
               {t('footer', { saved: String(!!snapshot.updated_by), graphs: String(kind === 'graphs') })}
             </p>
-          </>
+          </div>
         )
       )}
     </section>

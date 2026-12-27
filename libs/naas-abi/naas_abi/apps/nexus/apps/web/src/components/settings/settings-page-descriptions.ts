@@ -41,6 +41,7 @@ export const ORGANIZATION_PAGE_DESCRIPTIONS: Record<string, Message> = {
   users: dm('organization.users'),
   groups: dm('organization.groups'),
   analytics: dm('organization.analytics'),
+  'knowledge-graph': dm('organization.knowledge-graph'),
   policies: dm('organization.policies'),
   features: dm('organization.features'),
   'core-services': dm('organization.core-services'),

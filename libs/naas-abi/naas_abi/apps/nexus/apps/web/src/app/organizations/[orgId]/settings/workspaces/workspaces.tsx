@@ -15,6 +15,7 @@ import {
   FolderKanban,
   Pencil,
   Plus,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
@@ -36,6 +37,7 @@ import { isOrgAdminRole, orgSettingsSectionPath } from '../lib/nav';
 import { featureLabel } from '@/lib/feature-labels';
 import { useText } from '@/i18n/message';
 import { BulkEditModal } from './bulk-edit-modal';
+import { DefaultFeaturesDialog } from './default-features-dialog';
 import '../components/org-settings-components.css';
 import '../users/users.css';
 import './workspaces.css';
@@ -55,7 +57,7 @@ interface OrgWorkspace {
   workspace_group?: string | null;
   organization_logo_url?: string | null;
   organization_logo_rectangle_url?: string | null;
-  /** The deployment's enabled features, as the API lists them (there is no workspace set). */
+  /** The features the workspace offers its people. */
   features?: string[];
 }
 
@@ -123,7 +125,7 @@ function countFacets(values: string[]): FacetBucket[] {
  * Organization Settings > Workspaces: every workspace of the organization in a
  * table (search, sort, filters, export), like Organization Settings > Users.
  * Click a row to open the workspace's settings. Admins can select rows to
- * bulk edit their group. Who uses which module or feature in a workspace is
+ * bulk edit their group, and choose the features a new workspace starts with. Who uses which module or feature in a workspace is
  * decided by policies, on Roles & permissions.
  */
 export default function OrganizationWorkspacesPage() {
@@ -167,6 +169,7 @@ export default function OrganizationWorkspacesPage() {
   );
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
   // Try again after a failed read: the effect below reads again.
   const [retry, setRetry] = useState(0);
   const canManage = isOrgAdminRole(viewerRole);
@@ -408,6 +411,18 @@ export default function OrganizationWorkspacesPage() {
                 >
                   <Pencil size={16} />
                   {t('edit', { count: selectedVisible.length })}
+                </button>
+              )}
+              {/* Gives its place to the bulk edit; its icon alone where the header is short of room. */}
+              {canManage && selectedVisible.length === 0 && (
+                <button
+                  type="button"
+                  className="org-settings-users-secondary-button"
+                  onClick={() => setDefaultsOpen(true)}
+                  title={t('defaultFeatures.title')}
+                >
+                  <SlidersHorizontal size={16} />
+                  <span className="max-xl:sr-only">{t('defaultFeatures.title')}</span>
                 </button>
               )}
               <DropdownMenu.Root>
@@ -698,6 +713,7 @@ export default function OrganizationWorkspacesPage() {
           onClose={() => setBulkOpen(false)}
           onApply={applyBulkEdit}
         />
+        {defaultsOpen && <DefaultFeaturesDialog orgId={orgId} onClose={() => setDefaultsOpen(false)} />}
       </div>
     </div>
   );

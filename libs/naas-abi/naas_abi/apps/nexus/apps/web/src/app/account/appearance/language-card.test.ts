@@ -53,6 +53,9 @@ const settle = async () => {
   for (let i = 0; i < 6; i += 1) await mounted!.flush();
 };
 
+/** A saved choice ends with the page's reload. */
+const reloaded = () => mounted!.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+
 describe('Account › Appearance › Language (D5, #2186)', () => {
   it('offers Not set, then every language in one select, by its own name, Not set being the default', async () => {
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
@@ -74,10 +77,9 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
     mounted = await mount(LanguagesProvider, { languages, children: card });
     expect(options()).toEqual([['', 'Not set'], ['en', 'English'], ['it', 'Italiano']]);
     await choose('it');
-    await settle();
+    await reloaded();
     expect(patches).toEqual([{ language: 'it' }]);
     expect(document.cookie).toContain('nexus-language=it');
-    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('is named in English beside its translation, so a language one does not read can be left', async () => {
@@ -108,26 +110,27 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
   it('saves a choice to the account and the cookie, then reloads the page', async () => {
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
     await choose('fr');
-    await settle();
+    await reloaded();
 
     expect(patches).toEqual([{ language: 'fr' }]);
     expect(document.cookie).toContain('nexus-language=fr');
     expect(useAuthStore.getState().user?.language).toBe('fr');
     // The person's language is a cookie, never cached: no save stamp for the server's cache.
     expect(document.cookie).not.toContain('nexus-language-saved');
-    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('does not reload until the API answered OK, and says so when it did not', async () => {
     accepted = false;
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
     await choose('fr');
-    await settle();
+    await mounted.waitFor(() => {
+      expect(patches).toHaveLength(1);
+      expect(field().disabled).toBe(false);
+    });
 
     expect(reload).not.toHaveBeenCalled();
     expect(document.cookie).not.toContain('nexus-language=fr');
     expect(useAuthStore.getState().user?.language).toBeUndefined();
-    expect(field().disabled).toBe(false);
   });
 
   it('goes back to Not set: the account is cleared (an empty string), the cookie too, then reload', async () => {
@@ -135,12 +138,11 @@ describe('Account › Appearance › Language (D5, #2186)', () => {
     document.cookie = 'nexus-language=fr; Path=/';
     mounted = await mount(LanguageCard, { pseudoEnabled: false });
     await choose('');
-    await settle();
+    await reloaded();
 
     expect(patches).toEqual([{ language: '' }]);
     expect(document.cookie).not.toContain('nexus-language=fr');
     expect(useAuthStore.getState().user?.language).toBeNull();
-    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing for the choice already in use', async () => {

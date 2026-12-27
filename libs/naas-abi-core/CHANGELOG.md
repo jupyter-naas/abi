@@ -24,6 +24,42 @@
 
 <!-- version list -->
 
+## v7.11.0 (2026-12-27)
+
+### Features
+
+- **iam**: The platform's own graphs are sealed for their writes
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`934c10f`](https://github.com/jupyter-naas/abi/commit/934c10f48c58eab335fdf8289183aac13cac0600))
+
+### Performance Improvements
+
+- **core**: Do not parse a read of a caller who reads every graph
+  ([#2235](https://github.com/jupyter-naas/abi/pull/2235),
+  [`e4cc1db`](https://github.com/jupyter-naas/abi/commit/e4cc1db74580e87f7f3e4259f8e4d0280b0ae1d4))
+
+
+## v7.10.2 (2026-12-27)
+
+### Bug Fixes
+
+- **agent**: Read the coordinator's routing from response.tool_calls
+  ([`d4d3d0e`](https://github.com/jupyter-naas/abi/commit/d4d3d0e3e4ebcfbc44a99680741bf963bd68c104))
+
+
+## v7.10.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+### Testing
+
+- **core**: Type the content blocks of the Markdown pass test
+  ([`ce9bc57`](https://github.com/jupyter-naas/abi/commit/ce9bc571535558e714a65c7262c72f6eeed6ae99))
+
+
 ## v7.10.0 (2026-12-23)
 
 

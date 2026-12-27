@@ -115,3 +115,14 @@ def test_the_nexus_access_roles_are_built_in_roles(graph):
         RDFS.subClassOf,
         URIRef(role_iri(roles.PLATFORM_ADMIN)),
     ) in graph
+
+
+def test_an_organizations_member_is_no_built_in_member(graph):
+    """ "<O> people" holds "Organization view" there, two actions, never builtin.member."""
+    member = URIRef(f"{NEXUS}OrganizationMemberRole")
+    assert set(graph.objects(member, RDFS.subClassOf)) == set()
+    assert (
+        URIRef(f"{NEXUS}OrganizationAdminRole"),
+        RDFS.subClassOf,
+        URIRef(role_iri(roles.ADMIN)),
+    ) in graph

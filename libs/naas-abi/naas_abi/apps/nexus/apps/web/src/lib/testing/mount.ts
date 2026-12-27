@@ -1,6 +1,7 @@
 /** Mount helpers for component tests (jsdom). */
 import { act, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { vi } from 'vitest';
 import { IntlTestProvider, type IntlTestOptions } from '@/i18n/testing';
 
 export interface Mounted {
@@ -10,8 +11,13 @@ export interface Mounted {
   type: (element: Element | null, value: string) => Promise<void>;
   /** Pick an option of a select the way a user would (React sees the change). */
   select: (element: Element | null, value: string) => Promise<void>;
-  /** Let pending promises and the renders they cause settle. */
+  /** Let pending promises and the renders they cause settle: one turn of the event loop. */
   flush: () => Promise<void>;
+  /**
+   * Flush until `assertion` passes, for what an API read or write brings: the first `authFetch`
+   * of a test file loads a module, which takes more turns than any fixed number of `flush()`.
+   */
+  waitFor: (assertion: () => void) => Promise<void>;
   unmount: () => Promise<void>;
 }
 
@@ -29,6 +35,11 @@ export async function mount<P extends object>(
   document.body.append(host);
   const root: Root = createRoot(host);
   await act(async () => root.render(createElement(IntlTestProvider, intl, createElement(component, props))));
+  const flush = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
   return {
     host,
     click: async (element) => {
@@ -53,11 +64,16 @@ export async function mount<P extends object>(
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
     },
-    flush: async () => {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    },
+    flush,
+    waitFor: (assertion) =>
+      vi.waitFor(
+        async () => {
+          await flush();
+          assertion();
+        },
+        // Gives up before the test does (5 s), so the failure says which assertion never passed.
+        { timeout: 4000, interval: 10 },
+      ),
     unmount: async () => {
       await act(async () => root.unmount());
       host.remove();
