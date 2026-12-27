@@ -121,6 +121,15 @@
 
 <!-- version list -->
 
+## v8.37.0 (2026-12-27)
+
+### Features
+
+- **nexus**: The platform's Events tab names each workspace's organization
+  ([#2215](https://github.com/jupyter-naas/abi/pull/2215),
+  [`014e5dc`](https://github.com/jupyter-naas/abi/commit/014e5dca9f5c1a27321d5a466054e56651243aa8))
+
+
 ## v8.36.2 (2026-12-27)
 
 ### Build System
