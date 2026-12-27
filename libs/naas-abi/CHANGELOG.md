@@ -121,6 +121,37 @@
 
 <!-- version list -->
 
+## v8.35.1 (2026-12-27)
+
+### Bug Fixes
+
+- **nexus**: Remove the Dagster entry of the Services settings
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`414e027`](https://github.com/jupyter-naas/abi/commit/414e0277a870e7033b78e155907c78c9ce918a97))
+
+### Build System
+
+- **deps**: Bump the npm-minor-and-patch group across 1 directory with 13 updates
+  ([`5b6c645`](https://github.com/jupyter-naas/abi/commit/5b6c645469b7f54fc1cb8b0124211ae172eafcba))
+
+- **deps-dev**: Bump eslint in /libs/naas-abi/naas_abi/apps/nexus
+  ([`7764c27`](https://github.com/jupyter-naas/abi/commit/7764c276f00cd53ede59abe72a3603af0c4f2a61))
+
+### Chores
+
+- **deps**: Bump node
+  ([`2ffc5ae`](https://github.com/jupyter-naas/abi/commit/2ffc5ae393c2dc6beb81dfb83026959af1035ede))
+
+- **deps**: Bump the python-minor-and-patch group across 2 directories with 12 updates
+  ([`742bcfb`](https://github.com/jupyter-naas/abi/commit/742bcfb08760ecaa3beb4e877ba602342a9f90b8))
+
+### Documentation
+
+- **abi**: A project without NATS adds the RabbitMQ extra only
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`113bdff`](https://github.com/jupyter-naas/abi/commit/113bdff7b49957fe04fd3c3618038d6c1d85cea6))
+
+
 ## v8.35.0 (2026-12-26)
 
 ### Bug Fixes
