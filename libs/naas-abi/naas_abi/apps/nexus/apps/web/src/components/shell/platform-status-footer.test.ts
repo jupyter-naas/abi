@@ -30,8 +30,13 @@ describe('PlatformStatusFooter', () => {
     expect(text).not.toContain('abi/monorepo');
   });
 
+  it('shows no Code workspace on documents and workbooks (#2351)', async () => {
+    expect(await footer('/workspace/ws-1/documents/notes')).not.toContain('Code workspace');
+    expect(await footer('/workspace/ws-1/sheets/budget')).not.toContain('Code workspace');
+  });
+
   it('keeps the Code workspace segment on the other surfaces', async () => {
-    expect(await footer('/workspace/ws-1/documents/notes')).toContain('Code workspace');
+    expect(await footer('/workspace/ws-1/chat')).toContain('Code workspace');
     expect(await footer('/workspace/ws-1/code/r/abi/team')).toContain('Code workspace');
   });
 });

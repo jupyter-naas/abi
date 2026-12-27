@@ -9,7 +9,7 @@ export function sheetsWorkbookConversationPath(slug: string): string {
   return `sheets/${slug}/workbook.html`;
 }
 
-/** Namespaced Forgejo/sidecar path. Legacy unscoped path is only a fallback. */
+/** Namespaced git path. Legacy unscoped path is only a fallback. */
 export function sheetsOpenWorkbookPath(workspaceId: string, slug: string): string {
   const ws = workspaceId.trim();
   const clean = slug.trim();

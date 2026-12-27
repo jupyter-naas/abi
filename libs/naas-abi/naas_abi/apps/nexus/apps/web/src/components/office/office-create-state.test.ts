@@ -142,8 +142,8 @@ describe('office create overlay hold', () => {
     // A quiet refresh of the page New was clicked on must not end that create.
     expect(docPage.match(/if \(!quiet\) clearOfficeCreate\(\);/g)?.length).toBe(2);
     expect(docPage).not.toMatch(/^\s*clearOfficeCreate\(\);/m);
-    expect(docPage).toContain('void ensureDocumentsRuntime');
-    expect(docPage).not.toContain('await ensureDocumentsRuntime');
+    // The overlay waits only on the document's HTML: it has no runtime to wait for (#2351).
+    expect(docPage).not.toContain('ensureDocumentsRuntime');
   });
 
   it('clears the Slides overlay after the deck HTML loads', () => {

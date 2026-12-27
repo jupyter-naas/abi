@@ -37,7 +37,7 @@ describe('sheetsWorkbookConversationPath', () => {
 });
 
 describe('sheetsOpenWorkbookPath', () => {
-  it('namespaces the sidecar path with the workspace id', () => {
+  it('namespaces the git path with the workspace id', () => {
     expect(sheetsOpenWorkbookPath('ws-894202a3986f', 'untitled-mtsg9zse')).toBe(
       'sheets/ws-894202a3986f/untitled-mtsg9zse/workbook.html',
     );

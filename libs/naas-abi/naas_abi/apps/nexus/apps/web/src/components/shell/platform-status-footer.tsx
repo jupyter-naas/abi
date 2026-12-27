@@ -121,7 +121,7 @@ export function PlatformStatusFooter() {
   const deckDirty = useSlidesStore((s) => s.deckDirty);
   const requestDeckRefresh = useSlidesStore((s) => s.requestDeckRefresh);
 
-  const isSlides = officeSurfaceFromPath(pathname).onSlides;
+  const { onSlides: isSlides, onDocuments, onSheets } = officeSurfaceFromPath(pathname);
   const isCode = pathname.includes('/code');
   const pathRepo = parseCodeRepoFromPath(pathname);
 
@@ -225,8 +225,8 @@ export function PlatformStatusFooter() {
             branch ? <GitBranch size={11} className="shrink-0 opacity-70" /> : undefined
           }
         />
-        {/* A deck has no Coder workspace (#2209): its repository is the one copy. */}
-        {!isSlides ? (
+        {/* Office items have no Coder workspace (#2209, #2351): git is the one copy. */}
+        {!(isSlides || onDocuments || onSheets) ? (
           <>
             <span className="text-border/80" aria-hidden>
               /
