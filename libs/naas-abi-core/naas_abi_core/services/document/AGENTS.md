@@ -598,7 +598,10 @@ index. The first `ensure_collection` of an adapter (a process boot) refreshes
 every index of the documents table; a later one analyzes the collection's
 indexes that have no statistics and refreshes the primary key and partition
 indexes; after 1,000 committed writes, at most once every 10 minutes, every index
-is refreshed again. The statistics are exact: sampled ones (`analysis_limit`)
+is refreshed again. A store that grows fast is refreshed sooner, after 1,000
+changed rows and then each time their number is four times larger: with the
+statistics of a near-empty table, the planner reads the whole collection through
+the primary key. The statistics are exact: sampled ones (`analysis_limit`)
 underestimate the rows of one collection and make the planner prefer the
 primary key again. `ANALYZE` changes the schema cookie, so the other connections
 read the new statistics at their next statement.

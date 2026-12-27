@@ -534,6 +534,32 @@ def test_an_eq_find_uses_the_field_equality_index_after_ensure_collection(tmp_pa
         adapter.close()
 
 
+def test_a_collection_that_grows_fast_gets_new_statistics_at_once(tmp_path):
+    """Statistics of a near-empty table make the planner read the whole collection:
+    a few large batches, far from 1,000 writes and 10 minutes, refresh them."""
+    adapter = DocumentSecondaryAdapterSQLite(str(tmp_path / "documents.sqlite"))
+    try:
+        adapter.ensure_collection("module", BOARD)
+        assert adapter.wait_for_analyze(30)
+        for batch in range(3):
+            adapter.put_batch(
+                "module",
+                [
+                    DocumentWrite("tasks", f"t{batch}-{n}", {"stage": f"s{n % 20}"})
+                    for n in range(500)
+                ],
+            )
+        assert adapter.wait_for_analyze(30)
+        with adapter.transaction() as connection:
+            stat = connection.execute(
+                "SELECT stat FROM sqlite_stat1 WHERE idx = ?",
+                (_equality_index(adapter),),
+            ).fetchone()
+        assert stat is not None and int(stat[0].split()[0]) >= 1000
+    finally:
+        adapter.close()
+
+
 def test_writes_refresh_the_statistics_in_the_background(tmp_path, monkeypatch):
     from naas_abi_core.services.document.adapters.secondary import (
         DocumentSecondaryAdapterSQLite as module,
