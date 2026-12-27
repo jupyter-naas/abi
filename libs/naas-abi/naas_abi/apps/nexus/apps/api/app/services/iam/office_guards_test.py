@@ -99,7 +99,8 @@ def _kind(
     writes = [
         ("POST", "/projects", {"title": "Blocked", "slug": "blocked"}),
         ("PATCH", PROJECT, {"title": "Renamed"}),
-        ("PUT", f"{PROJECT}/{content}", {"html": html}),
+        # On an older revision: refused by a role before it is a conflict (#1301).
+        ("PUT", f"{PROJECT}/{content}", {"html": html, "base": "0" * 40}),
         (
             "POST",
             f"{PROJECT}/apply-template",
@@ -270,7 +271,9 @@ def test_a_member_and_an_admin_write(client: Client, kind: Kind) -> None:
         body = {"document": read["document"], "base": read["commit_sha"]}
         saved = client.call("admin", kind, "PUT", f"{PROJECT}/document", body)
     else:
-        saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", {"html": kind.html})
+        read = client.call("admin", kind, "GET", f"{PROJECT}/{kind.content}").json()
+        body = {"html": kind.html, "base": read["commit_sha"]}
+        saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", body)
     assert saved.status_code == 200, saved.text
 
 
