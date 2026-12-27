@@ -27,8 +27,22 @@ loading the whole graph, and with nothing simulated when the data is not there.
    (`mode`, `seedClass`, `focus`, `within`).
 4. **Clusters are real groups**: BFO categories, then classes, sized by their individuals and linked
    by the summed class links. No community detection runs.
-5. **Timeline says what it waits for** (#2028: an inventory of temporal properties) instead of
-   drawing anything.
+5. **Timeline shows the dates the graph carries, and nothing else** (#2028).
+   - *Inventory.* The graph's snapshot also records its temporal properties (`temporal`): for each
+     class, the properties that carry dates, their count, first and last, and the ways a date is
+     reached (a literal on the individual, or on the temporal region it occupies). No page counts them.
+   - *Kinds kept apart.* A date is a `start`, an `end`, an `event`, or `recorded` (when the data was
+     asserted, created or imported). A recorded date is listed in the inventory and never places
+     anything on the timeline. The kind comes from the property's IRI (known ones, then its words).
+   - *Placed by the server.* `POST /explorer/timeline` (and its platform and organization twins)
+     returns pages of individuals of the graphs the caller may read, latest first, with their dates
+     and their place against a period: `in`, `maybe` or `out`. A date is every moment it may mean
+     ("2020" is a year), a side that is not stated leaves the answer at `maybe`, and an individual
+     without a date has no place: it is neither active nor inactive, and is listed in its own group.
+   - *Temporal network.* The network of the individuals whose dates allow the day or period asked
+     for. A neighbour whose dates rule it out is left out and counted; one that may stand, or has no
+     date, is drawn with its own outline. A relation is a plain triple and carries no date: its
+     validity is that of the individuals it links, and the graph's temporal processes state it.
 6. **No new dependency.** React Flow draws the 2D canvases; three.js (already a dependency) draws the
    3D universe, loaded with its own chunk when the Overview shows it, with a 2D view without WebGL.
    Positions come from deterministic force layouts and are labelled as such.
@@ -48,5 +62,6 @@ loading the whole graph, and with nothing simulated when the data is not there.
 - Class links and relation types appear for a graph at its next count refresh; until then the
   Overview and Clusters say so.
 - The aggregates cost one extra grouped query per graph refresh; the class pairs are capped.
-- A timeline and other scopes (connected knowledge, workspace) need server work
-  before their modes can open.
+- The temporal inventory appears at the next count refresh too; until then Timeline still places the
+  individuals and says that the dates were not counted.
+- Other scopes (connected knowledge, workspace) need server work before they can open.

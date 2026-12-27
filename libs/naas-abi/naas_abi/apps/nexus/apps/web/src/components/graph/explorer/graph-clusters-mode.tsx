@@ -531,39 +531,3 @@ export function GraphClustersMode({
     </>
   );
 }
-
-/** A mode whose data the graph cannot give yet: what it will show and what it waits for. */
-export function GraphModePending({ bar, title, issue, planned, needs, shows }: { bar?: ReactNode; title: string; issue: number; planned: string | Date; needs: string[]; shows: string[] }) {
-  const t = useTranslations('graph.clustersMode.pending');
-  const format = useFormatter();
-  // A date is written as its month in the page's language: "January 2027", "janvier 2027".
-  const when = planned instanceof Date ? format.dateTime(planned, { month: 'long', year: 'numeric' }) : planned;
-  return (
-    <>
-    {bar}
-    <div className="graph-mode-pending">
-      <Notice tone="info">
-        {t.rich('planned', { title, planned: when, issue: String(issue), strong: (chunks) => <strong>{chunks}</strong> })}
-      </Notice>
-      <div className="graph-mode-pending-grid">
-        <section>
-          <h4>{t('shows')}</h4>
-          <ul>
-            {shows.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-        <section>
-          <h4>{t('needs')}</h4>
-          <ul>
-            {needs.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-      </div>
-    </div>
-    </>
-  );
-}

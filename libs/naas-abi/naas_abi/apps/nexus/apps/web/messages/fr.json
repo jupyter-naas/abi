@@ -4007,12 +4007,7 @@
       "mostLinked": "Le plus lié à",
       "composition": "Composition",
       "explore": "Explorer",
-      "moreClasses": "Et {count, plural, one {# autre classe} other {# autres classes}}.",
-      "pending": {
-        "planned": "<strong>{title} est prévu pour {planned}</strong> (#{issue}) ; rien n’est simulé ici.",
-        "shows": "Ce qu’il affichera",
-        "needs": "Ce qu’il attend"
-      }
+      "moreClasses": "Et {count, plural, one {# autre classe} other {# autres classes}}."
     },
     "individualPage": {
       "saveFailed": "La modification n’a pas pu être enregistrée. Veuillez réessayer.",
@@ -4166,22 +4161,7 @@
       "unavailableDescription": "Il n’existe pas, ou vous n’y avez pas accès."
     },
     "networkBar": {
-      "modes": "Modes du réseau",
-      "plannedFor": "Prévu pour {when}"
-    },
-    "networkWorkspace": {
-      "timeline": {
-        "title": "Chronologie",
-        "shows": {
-          "process": "Une chronologie des processus : rôles, mandats, projets, processus et événements en lignes et en intervalles",
-          "network": "Un réseau temporel : les relations actives à une date ou sur une période",
-          "undated": "Les relations sans date connue dans un groupe à part, jamais lues comme actives ou inactives"
-        },
-        "needs": {
-          "inventory": "Un inventaire des propriétés temporelles que portent les ontologies et ce graphe (dates d’événements, début et fin de processus, validité des relations)",
-          "dates": "Distinguer les dates d’événements des dates d’import et d’assertion, que le graphe n’enregistre pas encore"
-        }
-      }
+      "modes": "Modes du réseau"
     },
     "pathsMode": {
       "options": "Options de recherche",
@@ -4522,6 +4502,62 @@
       "loadingRelations": "Chargement des relations disponibles…",
       "noObjectProperties": "Aucune propriété d’objet trouvée pour cette classe.",
       "assignClassForRelations": "Attribuez une classe à cette instance pour ajouter des relations."
+    },
+    "timelineMode": {
+      "options": "Options de la chronologie",
+      "classes": "Classes",
+      "view": "Vue",
+      "when": "Quand",
+      "graph": "Chronologie",
+      "views": {
+        "process": "Chronologie des processus",
+        "network": "Réseau temporel"
+      },
+      "atDate": "À une date",
+      "overPeriod": "Sur une période",
+      "date": "Date",
+      "from": "Du",
+      "to": "Au",
+      "clear": "Effacer la période",
+      "count": "{count, plural, =1 {# instance datée} other {# instances datées}}",
+      "countMore": "Plus de {count, number} instances datées",
+      "loading": "Lecture des dates…",
+      "failed": "Impossible de lire la chronologie.",
+      "badPeriod": "Choisissez une période qui commence avant de finir.",
+      "noClassPicked": "Sélectionnez une classe pour situer ses instances dans le temps.",
+      "none": "Aucune instance de ce graphe ne porte de date qui la situe dans le temps.",
+      "noneInPeriod": "Aucune instance n’a de date dans cette période.",
+      "noClass": "Sans classe",
+      "more": "Afficher plus",
+      "now": "Maintenant",
+      "uncertain": "Incertaines sur cette période",
+      "uncertainHint": "Leurs dates laissent un doute : une fin ou un début non précisé, une date réduite à son année, ou une fin avant le début.",
+      "undated": "Sans date connue",
+      "undatedHint": "Rien ne dit quand elles ont eu lieu, donc rien ne dit si elles sont dans une période.",
+      "noDate": "Aucune date",
+      "interval": "{start} – {end}",
+      "startUnknown": "début non précisé",
+      "endUnknown": "fin non précisée",
+      "contradictory": "Finit avant de commencer",
+      "dates": "Dates",
+      "moreDates": "{count, plural, =1 {# autre date} other {# autres dates}}",
+      "close": "Revenir à la chronologie",
+      "notCounted": "Les dates de ce graphe n’ont pas encore été comptées : Recompter liste les propriétés qui les portent.",
+      "families": {
+        "process": "Début et fin de processus",
+        "validity": "Validité",
+        "event": "Événements",
+        "recorded": "Enregistrement ou import"
+      },
+      "recordedHint": "Quand la donnée a été écrite, pas quand les choses ont eu lieu : jamais placé sur la chronologie.",
+      "standing": {
+        "in": "Dans la période",
+        "maybe": "Incertaine",
+        "undated": "Sans date connue"
+      },
+      "networkCut": "Réseau {count, plural, =1 {de la dernière instance} other {des # dernières instances}} seulement : réduisez les classes ou la période pour voir les autres.",
+      "relationsCut": "{count, plural, =1 {La première relation} other {Les # premières relations}} seulement.",
+      "leftOut": "{count, plural, =1 {# instance liée est écartée : ses dates sont hors de la période.} other {# instances liées sont écartées : leurs dates sont hors de la période.}}"
     }
   },
   "ontology": {
