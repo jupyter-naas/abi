@@ -273,18 +273,16 @@ def _ensure_project_json(
     *,
     template_id: str | None = None,
 ) -> str:
-    stored = title = ""
-    renamed = False
+    stored = ""
 
     def name(meta: dict[str, Any] | None) -> dict[str, Any] | None:
-        nonlocal stored, title, renamed
+        nonlocal stored
         meta = meta or {}
         stored = str(meta.get("title") or "").strip()
         title = _display_title(slug, stored)
         existing_tid = str(meta.get("template_id") or "").strip()
         resolved_tid = (template_id or "").strip() or existing_tid or "grid-light-v1"
-        renamed = not (meta and stored == title and existing_tid == resolved_tid)
-        if not renamed:
+        if meta and stored == title and existing_tid == resolved_tid:
             return None
         return {
             **meta,
@@ -303,8 +301,9 @@ def _ensure_project_json(
             author=agent_author(),
         )
     except (SourceControlError, ProjectConflictError):
-        return stored or title or _display_title(slug, "")
-    if renamed:
+        return stored or _display_title(slug, "")
+    title = _display_title(slug, stored)
+    if title != stored:
         sheets_active_title.set(title)
     return title
 

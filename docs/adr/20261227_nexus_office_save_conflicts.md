@@ -31,8 +31,8 @@ same version both saved, and the second erased the first without a word. A renam
   They now read git, as Sheets did. A save that git refuses is an error, no longer a success
   written to the sidecar alone.
 - **D5: agents carry the revision.** `read_sheets_workbook` and `read_document` return
-  `revision`, required by `write_sheets_workbook` and `write_document`. A section write that is
-  given the revision of the section's read checks that section only. Bounded edits (cells,
+  `revision`, required by `write_sheets_workbook` and `write_document`. A section write
+  requires it too, and checks the sections it replaces only. Bounded edits (cells,
   commands, a replaced passage) read and save inside one call. A refusal says to read again.
 - **D6: the editor keeps the draft.** Slides reloads the deck on a conflict. Here the draft
   stays on screen, saving stops, and a notice offers the two versions: load the latest, or save

@@ -996,8 +996,10 @@ def test_write_document_sections_persists_once(monkeypatch):
         write = next(
             t for t in documents_tools() if t.name == "write_document_sections"
         )
+        listed = _document_tool("list_document_sections").invoke({})
         result = write.invoke(
             {
+                "revision": listed["revision"],
                 "sections": json.dumps(
                     [
                         {
@@ -1015,7 +1017,7 @@ def test_write_document_sections_persists_once(monkeypatch):
                             ),
                         },
                     ]
-                )
+                ),
             }
         )
         assert "error" not in result, result
@@ -1612,6 +1614,7 @@ def test_a_save_between_a_tools_read_and_its_write_is_kept(
     from naas_abi.tools import documents_tools as module
 
     sc, mirrored = shared_document
+    read = _document_tool("read_document_section").invoke({"index": 1})
     load = module._load_document_text
 
     def load_then_race(slug):
@@ -1621,7 +1624,11 @@ def test_a_save_between_a_tools_read_and_its_write_is_kept(
 
     monkeypatch.setattr(module, "_load_document_text", load_then_race)
     result = _document_tool("write_document_section").invoke(
-        {"index": 1, "html": _section("section-agenda", "Mine")}
+        {
+            "index": 1,
+            "html": _section("section-agenda", "Mine"),
+            "revision": read["revision"],
+        }
     )
 
     assert result["conflict"] is True

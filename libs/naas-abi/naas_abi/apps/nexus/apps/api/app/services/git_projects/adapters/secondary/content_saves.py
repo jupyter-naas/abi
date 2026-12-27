@@ -68,12 +68,20 @@ def branch_head(source_control: Any, file: ContentFile) -> str:
     raise BranchNotFoundError(f"{file.repo_id}@{file.branch}")
 
 
-def read_content(source_control: Any, file: ContentFile) -> SavedContent:
-    """The content on the branch and the revision to save it on."""
+def read_content(
+    source_control: Any, file: ContentFile, *, base: str | None = None
+) -> SavedContent:
+    """The content on the branch and the revision to save it on.
+
+    With ``base``, the revision the caller acts on, ``ProjectConflictError`` when the
+    content changed since.
+    """
     revision = branch_head(source_control, file)
     found = source_control.get_file(repo_id=file.repo_id, path=file.path, ref=revision)
     if found.is_binary or found.text is None:
         raise ValidationError(f"{file.path} is not UTF-8 text")
+    if base and base != revision and read_content_at(source_control, file, base) != found.text:
+        raise ProjectConflictError(base, revision)
     return SavedContent(found.text, revision)
 
 
@@ -125,14 +133,16 @@ def save_content(
     head (None: there are none) and returns those to write with the content, or
     None to leave them. ``extra`` files (a template's assets) go in the same commit.
     """
-    head = branch_head(source_control, file)
     if base is not None and not commit_ok(base):
         # A branch name would read as the head, whatever the writer started from.
-        raise ProjectConflictError(base, head)
-    known = None if base is None else read_content_at(source_control, file, base)
+        raise ProjectConflictError(base, branch_head(source_control, file))
+    # Mostly nothing landed since: try on the base, the forge refuses it otherwise.
+    head = base or branch_head(source_control, file)
     for _ in range(_ATTEMPTS):
-        if head != base and read_content_at(source_control, file, head) != known:
-            break
+        if head != base:
+            known = read_content_at(source_control, file, base) if base else None
+            if read_content_at(source_control, file, head) != known:
+                break
         files = [FileWrite(path=file.path, content=content), *extra]
         settings = meta(_meta_at(source_control, file, head)) if meta else None
         if settings is not None:

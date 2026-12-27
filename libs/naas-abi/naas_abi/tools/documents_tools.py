@@ -24,6 +24,7 @@ import json
 import re
 import unicodedata
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.tools import BaseTool, tool
@@ -286,16 +287,14 @@ def _ensure_project_json(sc: Any, paths: dict[str, str], slug: str) -> str:
     Preview GET resolves the project via project.json, and the sidebar tree
     reads its title, so writes must keep it current.
     """
-    stored = title = ""
-    renamed = False
+    stored = ""
 
     def name(meta: dict[str, Any] | None) -> dict[str, Any] | None:
-        nonlocal stored, title, renamed
+        nonlocal stored
         meta = meta or {}
         stored = str(meta.get("title") or "").strip()
         title = _display_title(slug, stored)
-        renamed = not (meta and stored == title)
-        if not renamed:
+        if meta and stored == title:
             return None
         return {
             **meta,
@@ -314,8 +313,9 @@ def _ensure_project_json(sc: Any, paths: dict[str, str], slug: str) -> str:
             author=_agent_author(),
         )
     except (SourceControlError, ProjectConflictError):
-        return stored or title or _display_title(slug, "")
-    if renamed:
+        return stored or _display_title(slug, "")
+    title = _display_title(slug, stored)
+    if title != stored:
         # Later tools in this turn (and the open_document note) report the new name.
         documents_active_title.set(title)
     return title
@@ -628,6 +628,7 @@ def _commit_document_forgejo(
     *,
     base: str | None,
     default_type: str = "chore",
+    meta: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     paths = _ensure_sections_write_paths(slug)
     if paths.get("error"):
@@ -641,6 +642,7 @@ def _commit_document_forgejo(
             base=base,
             message=_conventional_message(message, default_type=default_type),
             author=_agent_author(),
+            meta=meta,
         )
     except ProjectConflictError:
         return _conflict()
@@ -666,6 +668,7 @@ def _persist_document(
     *,
     base: str | None,
     default_type: str = "chore",
+    meta: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Save on ``base``, the revision ``_load_document_text`` gave, then bring the
     sidecar's copy up to date. A document that changed since is left as it is
@@ -686,7 +689,7 @@ def _persist_document(
     html = normalize_document_flow(html)
     try:
         result = _commit_document_forgejo(
-            slug, html, message, base=base, default_type=default_type
+            slug, html, message, base=base, default_type=default_type, meta=meta
         )
         if result.get("error"):
             return result
@@ -1799,25 +1802,16 @@ def _rename_or_update_document(
         return _tool_error(exc)
 
 
-def _write_project_template_id(slug: str, template_id: str) -> None:
-    paths = _resolve_paths(slug)
-    if paths.get("error"):
-        return
+def _with_template(
+    slug: str, template_id: str
+) -> Callable[[dict[str, Any] | None], dict[str, Any]]:
+    """Settings that name the template, to commit with the content made from it."""
 
-    def set_template(meta: dict[str, Any] | None) -> dict[str, Any]:
+    def change(meta: dict[str, Any] | None) -> dict[str, Any]:
         meta = meta or {}
         return {**meta, "template_id": template_id, "slug": meta.get("slug") or slug}
 
-    try:
-        update_meta(
-            _get_source_control(),
-            _content_file(paths),
-            set_template,
-            message=f"chore(sections): apply template {template_id}",
-            author=_agent_author(),
-        )
-    except (SourceControlError, ProjectConflictError):
-        return
+    return change
 
 
 def _view_for_llm(html: str) -> dict[str, Any]:
@@ -1945,11 +1939,10 @@ def documents_tools() -> list[BaseTool]:
                 _seed_document_with_title(seed, clean_title),
                 f"feat(sections): create {slug}",
                 base=None,
+                meta=_with_template(slug, template_id),
             )
             if created.get("error"):
                 return {"error": created["error"]}
-
-            _write_project_template_id(slug, template_id)
 
             # Become the active document for the rest of this conversation.
             documents_active_slug.set(slug)
@@ -2072,7 +2065,7 @@ def documents_tools() -> list[BaseTool]:
         if isinstance(resolved, dict):
             return resolved
         try:
-            html, _base = _load_document_text(resolved)
+            html, revision = _load_document_text(resolved)
             if isinstance(html, dict):
                 return html
             _prefix, sections, _suffix = _split_sections(html)
@@ -2082,6 +2075,7 @@ def documents_tools() -> list[BaseTool]:
                 "slug": resolved,
                 "path": _document_path(resolved),
                 "source": "forgejo",
+                "revision": revision or "",
                 "section_count": len(sections),
                 "chars": len(html),
                 "sections": [_section_meta(i, sec) for i, sec in enumerate(sections)],
@@ -2140,10 +2134,10 @@ def documents_tools() -> list[BaseTool]:
     @tool
     def write_document_section(
         html: str,
+        revision: str,
         slug: str = "",
         index: int | None = None,
         section_id: str | None = None,
-        revision: str = "",
         message: str = "refactor(sections): rewrite section via Abi",
     ) -> dict[str, Any]:
         """Replace one section. For a full-document rewrite, use write_document_sections.
@@ -2152,8 +2146,9 @@ def documents_tools() -> list[BaseTool]:
         for that section. If html still contains ``[REDACTED_DATA_URL]`` placeholders
         from a prior read, original embedded assets are restored automatically.
 
-        ``revision`` is the one read_document_section returned: pass it whenever you
-        read the section. If the section changed since, nothing is written.
+        ``revision`` is the one the read or write you start from returned
+        (list_document_sections, read_document_section, a previous write). If the
+        section changed since, nothing is written.
 
         For news, current events, or factual briefs: call web_search once this
         turn first. Later writes in the same turn do not need another search.
@@ -2175,7 +2170,9 @@ def documents_tools() -> list[BaseTool]:
             if isinstance(original, dict):
                 return original
             writes = [{"html": html, "index": index, "section_id": section_id}]
-            if revision and _sections_changed(resolved, revision, original, writes):
+            if revision != (base or "") and _sections_changed(
+                resolved, revision, original, writes
+            ):
                 return _conflict()
             applied = _apply_section_writes(original, writes)
             if isinstance(applied, dict):
@@ -2199,8 +2196,8 @@ def documents_tools() -> list[BaseTool]:
     @tool
     def write_document_sections(
         sections: str,
+        revision: str,
         slug: str = "",
-        revision: str = "",
         message: str = "refactor(sections): rewrite sections via Abi",
     ) -> dict[str, Any]:
         """Replace several sections in one persist. Use this for a full-document rewrite.
@@ -2209,8 +2206,9 @@ def documents_tools() -> list[BaseTool]:
         ``[{"index": 0, "html": "<section>...</section>"}, ...]``
         ``section_id`` may replace ``index``. One persist for the whole batch.
         Do not list or re-read after this call. ``revision`` is the one
-        read_document_section returned: pass it whenever you read the sections. If
-        one of them changed since, nothing is written.
+        the read or write you start from returned (list_document_sections,
+        read_document_section, a previous write). If one of the sections changed
+        since, nothing is written.
 
         For news or factual briefs: call web_search once this turn first.
         Later writes in the same turn do not need another search.
@@ -2230,7 +2228,9 @@ def documents_tools() -> list[BaseTool]:
             original, base = _load_document_text(resolved)
             if isinstance(original, dict):
                 return original
-            if revision and _sections_changed(resolved, revision, original, parsed):
+            if revision != (base or "") and _sections_changed(
+                resolved, revision, original, parsed
+            ):
                 return _conflict()
             applied = _apply_section_writes(original, parsed)
             if isinstance(applied, dict):
@@ -2883,17 +2883,19 @@ def documents_tools() -> list[BaseTool]:
             paths = _ensure_sections_write_paths(target)
             if paths.get("error"):
                 return {"error": paths["error"]}
-            _current, base = _load_document_text(target)
+            current, base = _load_document_text(target)
+            if isinstance(current, dict):
+                return current
             result = _persist_document(
                 target,
                 seed,
                 f"feat(sections): apply template {resolved}",
                 base=base,
                 default_type="feat",
+                meta=_with_template(target, resolved),
             )
             if result.get("error"):
                 return result
-            _write_project_template_id(target, resolved)
             note_documents_write(f"template {resolved}")
             return {
                 **_open_document_note(target),

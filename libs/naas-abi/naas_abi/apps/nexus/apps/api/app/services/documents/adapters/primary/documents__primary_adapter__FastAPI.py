@@ -45,10 +45,13 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_c
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
 )
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.primary.conflicts import (
+    Revision,
+    conflict_http_error,
+)
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.content_saves import (  # noqa: E501
     ContentFile,
     read_content,
-    read_content_at,
     save_content,
     update_meta,
 )
@@ -228,24 +231,6 @@ def _source_control_http_error(exc: BaseException) -> HTTPException:
     if _is_forgejo_unreachable(exc):
         return HTTPException(status_code=503, detail=_FORGEJO_UNREACHABLE)
     return HTTPException(status_code=502, detail=_friendly_git_detail(exc))
-
-
-def _conflict_error(exc: ProjectConflictError) -> HTTPException:
-    """409 as Slides answers it: ``base`` is the revision to read again, or to save on."""
-    return HTTPException(
-        status_code=409,
-        detail={
-            "message": "This document changed since you opened it. Nothing was saved.",
-            "base": exc.current,
-            "conflict": True,
-        },
-    )
-
-
-def _checked_base(base: str | None) -> str | None:
-    if base is not None and not commit_ok(base):
-        raise HTTPException(status_code=422, detail="base is a commit id")
-    return base
 
 
 _CONVENTIONAL_COMMIT_RE = re.compile(
@@ -1091,7 +1076,7 @@ class DocumentUpdateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the editor read (``commit_sha``): a save from an older one is
     # refused with 409, never merged.
-    base: str = Field(..., min_length=7, max_length=64)
+    base: Revision
     html: str = Field(..., min_length=1)
     message: str = Field(default="chore(document): update sections document", max_length=200)
     template_id: str | None = Field(default=None, max_length=_TEMPLATE_ID_MAX_LEN)
@@ -1100,7 +1085,7 @@ class DocumentUpdateRequest(BaseModel):
 class ApplyTemplateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the document as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     template_id: str = Field(..., min_length=1, max_length=_TEMPLATE_ID_MAX_LEN)
 
 
@@ -1684,8 +1669,8 @@ def _write_project_display_title(
     username: str,
     author_name: str,
     author_email: str,
-) -> None:
-    """Set project.json title. Slug and git folder stay put."""
+) -> str:
+    """Set project.json title; the revision after. Slug and git folder stay put."""
     from datetime import UTC, datetime
 
     def rename(meta: dict | None) -> dict:
@@ -1704,13 +1689,14 @@ def _write_project_display_title(
         email=author_email,
         username=username,
     )
-    update_meta(
+    _meta, revision = update_meta(
         sc,
         _content_file(repo_id, paths),
         rename,
         message=f"chore(document): rename project {slug}",
         author={"author_name": author_name, "author_email": author_email},
     )
+    return revision
 
 
 @router.patch(
@@ -1796,7 +1782,7 @@ async def update_project(
             label=body.title or "",
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("document", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -1919,7 +1905,6 @@ async def put_document(
     )
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(body.base)
     sc, repo_id = _sections_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -1971,7 +1956,7 @@ async def put_document(
             await run_in_threadpool(_put), body.workspace_id, "updated", _KIND, slug, "Edited"
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("document", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -1995,6 +1980,7 @@ def _save_live_document_html(
     sidecar_base: str | None,
     sidecar_secret: str | None,
     template_id: str | None = None,
+    title: str | None = None,
 ) -> tuple[str | None, str]:
     """Commit the document and its settings on ``base``, then bring the sidecar's copy up
     to date. ``ProjectConflictError`` when the document changed since: nothing is written."""
@@ -2008,6 +1994,8 @@ def _save_live_document_html(
         meta["updated_at"] = datetime.now(UTC).isoformat()
         if template_id:
             meta["template_id"] = template_id
+        if title:
+            meta["title"] = title.strip()
         return meta
 
     sc.ensure_user(
@@ -2061,7 +2049,6 @@ async def apply_template(
     seed, catalog_assets = _load_seed_bundle(body.template_id)
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(body.base)
     sc, repo_id = _sections_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -2134,7 +2121,7 @@ async def apply_template(
             f"Applied the {body.template_id} template",
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("document", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -2950,7 +2937,7 @@ class SectionOutlineItem(BaseModel):
 class SectionInsertRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the document as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     after_index: int = -1
     layout: str = Field(default="content", max_length=32)
     title: str = Field(default="", max_length=200)
@@ -2959,14 +2946,14 @@ class SectionInsertRequest(BaseModel):
 class SectionIndexRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the document as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     index: int
 
 
 class SectionReorderRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the document as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     from_index: int | None = None
     to_index: int | None = None
     order: list[int] | None = None
@@ -3019,7 +3006,7 @@ class DocumentCommandItem(BaseModel):
 class DocumentCommandsRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the document as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     requests: list[DocumentCommandItem] = Field(..., min_length=1)
 
 
@@ -3120,12 +3107,14 @@ async def _run_section_html_mutation(
     base: str | None,
     mutate,
     message: str,
+    title: str | None = None,
 ) -> SectionMutationResponse:
+    """Apply ``mutate`` to the document as it was at ``base``. ``title`` renames the
+    project in the same commit."""
     from naas_abi.tools.documents_commands import normalize_document_flow
 
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(base)
     sc, repo_id = _sections_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -3142,17 +3131,28 @@ async def _run_section_html_mutation(
         if paths is None:
             raise RepoNotFoundError(f"sections project {slug}")
         file = _content_file(repo_id, paths)
-        opened = read_content(sc, file)
+        # The indexes the caller sends are those of the document it read.
+        opened = read_content(sc, file, base=base)
         html = opened.text
-        if base and base != opened.revision and read_content_at(sc, file, base) != html:
-            # The indexes the caller sends are those of the document it read.
-            raise ProjectConflictError(base, opened.revision)
         mutated = mutate(html)
         if mutated.get("error"):
             raise _mutation_http_error(mutated)
         new_html = str(mutated["html"])
         if new_html == html:
             commit_sha, source = opened.revision, "unchanged"
+            if title:
+                commit_sha = _write_project_display_title(
+                    sc,
+                    repo_id=repo_id,
+                    paths=paths,
+                    slug=slug,
+                    workspace_id=workspace_id,
+                    title=title,
+                    current_user=current_user,
+                    username=username,
+                    author_name=author_name,
+                    author_email=author_email,
+                )
         else:
             commit_sha, source = _save_live_document_html(
                 sc,
@@ -3169,6 +3169,7 @@ async def _run_section_html_mutation(
                 author_email=author_email,
                 sidecar_base=sidecar_base,
                 sidecar_secret=sidecar_secret,
+                title=title,
             )
         sections = [
             SectionOutlineItem(
@@ -3203,7 +3204,7 @@ async def _run_section_html_mutation(
     except HTTPException:
         raise
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("document", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:
@@ -3457,7 +3458,11 @@ async def apply_document_commands_route(
     db: AsyncSession = Depends(get_db),
 ) -> DocumentCommandsResponse:
     """Google Docs batchUpdate analog on the HTML store. See COMMANDS.md."""
-    from naas_abi.tools.documents_commands import apply_document_commands
+    from naas_abi.tools.documents_commands import (
+        apply_document_commands,
+        heading_outline,
+        last_rename_document_title,
+    )
 
     await authz.require(
         "EditProject",
@@ -3474,6 +3479,7 @@ async def apply_document_commands_route(
         if item.get("heading_index") is None:
             item.pop("heading_index", None)
 
+    rename_title = last_rename_document_title(payloads)
     command_result: dict = {}
 
     def _mutate(html: str) -> dict:
@@ -3490,50 +3496,8 @@ async def apply_document_commands_route(
         base=body.base,
         mutate=_mutate,
         message=f"feat(document): apply commands in {slug}",
+        title=rename_title,
     )
-    from naas_abi.tools.documents_commands import (
-        heading_outline,
-        last_rename_document_title,
-    )
-
-    payloads_for_title = [item.model_dump(exclude_unset=True) for item in body.requests]
-    rename_title = last_rename_document_title(payloads_for_title)
-    project_renamed = False
-    if rename_title:
-        sc, repo_id = _sections_sc(request)
-        username = _forge_username(current_user.name or "", str(current_user.email))
-        author_name = current_user.name or username
-        author_email = str(current_user.email)
-
-        def _rename() -> None:
-            paths = _resolve_project_paths(
-                sc, repo_id=repo_id, workspace_id=body.workspace_id, slug=slug
-            )
-            if paths is None:
-                raise RepoNotFoundError(f"sections project {slug}")
-            _write_project_display_title(
-                sc,
-                repo_id=repo_id,
-                paths=paths,
-                slug=slug,
-                workspace_id=body.workspace_id,
-                title=rename_title,
-                current_user=current_user,
-                username=username,
-                author_name=author_name,
-                author_email=author_email,
-            )
-
-        try:
-            await run_in_threadpool(_rename)
-            project_renamed = True
-        except ProjectConflictError as exc:
-            raise _conflict_error(exc) from exc
-        except RepoNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except SourceControlError as exc:
-            raise _source_control_http_error(exc) from exc
-
     items = heading_outline(mutated.html or "")
     return DocumentCommandsResponse(
         ok=True,
@@ -3558,6 +3522,6 @@ async def apply_document_commands_route(
         commit_sha=mutated.commit_sha,
         source=mutated.source,
         title=rename_title or None,
-        project_renamed=project_renamed,
+        project_renamed=bool(rename_title),
         slug_changed=False,
     )

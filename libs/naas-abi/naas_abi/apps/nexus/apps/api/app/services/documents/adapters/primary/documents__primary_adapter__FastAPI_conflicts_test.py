@@ -221,6 +221,27 @@ def test_a_save_is_one_commit_with_its_settings(client, source_control) -> None:
     assert json.loads(settings.text)["updated_at"]
 
 
+def test_a_rename_command_is_one_commit_with_its_heading(client) -> None:
+    opened = _read(client)
+    before = len(client.get(f"{ITEM}/history", params=WS).json())
+
+    renamed = client.post(
+        f"{ITEM}/commands",
+        json={
+            **WS,
+            "base": opened["commit_sha"],
+            "requests": [{"type": "rename_document", "title": "Annual report"}],
+        },
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["project_renamed"] is True
+    (listed,) = client.get("/documents/projects", params=WS).json()
+    assert listed["title"] == "Annual report"
+    assert renamed.json()["commit_sha"] == _read(client)["commit_sha"]
+    assert len(client.get(f"{ITEM}/history", params=WS).json()) == before + 1
+
+
 def test_a_viewer_still_cannot_save(client, monkeypatch, source_control) -> None:
     opened = _read(client)
     viewer = _client(monkeypatch, source_control, "viewer")

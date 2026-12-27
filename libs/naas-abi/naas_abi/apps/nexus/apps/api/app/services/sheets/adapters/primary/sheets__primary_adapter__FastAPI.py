@@ -45,10 +45,13 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_c
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_shared_repo,
 )
+from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.primary.conflicts import (
+    Revision,
+    conflict_http_error,
+)
 from naas_abi.apps.nexus.apps.api.app.services.git_projects.adapters.secondary.content_saves import (  # noqa: E501
     ContentFile,
     read_content,
-    read_content_at,
     save_content,
     update_meta,
 )
@@ -217,24 +220,6 @@ def _source_control_http_error(exc: BaseException) -> HTTPException:
     if _is_forgejo_unreachable(exc):
         return HTTPException(status_code=503, detail=_FORGEJO_UNREACHABLE)
     return HTTPException(status_code=502, detail=_friendly_git_detail(exc))
-
-
-def _conflict_error(exc: ProjectConflictError) -> HTTPException:
-    """409 as Slides answers it: ``base`` is the revision to read again, or to save on."""
-    return HTTPException(
-        status_code=409,
-        detail={
-            "message": "This workbook changed since you opened it. Nothing was saved.",
-            "base": exc.current,
-            "conflict": True,
-        },
-    )
-
-
-def _checked_base(base: str | None) -> str | None:
-    if base is not None and not commit_ok(base):
-        raise HTTPException(status_code=422, detail="base is a commit id")
-    return base
 
 
 _CONVENTIONAL_COMMIT_RE = re.compile(
@@ -1015,7 +1000,7 @@ class WorkbookUpdateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the editor read (``commit_sha``): a save from an older one is
     # refused with 409, never merged.
-    base: str = Field(..., min_length=7, max_length=64)
+    base: Revision
     html: str = Field(..., min_length=1, max_length=2_000_000)
     message: str = Field(default="chore(workbook): update sheets workbook", max_length=200)
     template_id: str | None = Field(default=None, max_length=_TEMPLATE_ID_MAX_LEN)
@@ -1024,7 +1009,7 @@ class WorkbookUpdateRequest(BaseModel):
 class ApplyTemplateRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the workbook as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     template_id: str = Field(..., min_length=1, max_length=_TEMPLATE_ID_MAX_LEN)
 
 
@@ -1683,7 +1668,7 @@ async def update_project(
             label=body.title or "",
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -1909,7 +1894,6 @@ async def put_deck(
     )
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(body.base)
     sc, repo_id = _sheets_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -1958,7 +1942,7 @@ async def put_deck(
             await run_in_threadpool(_put), body.workspace_id, "updated", _KIND, slug, "Edited"
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -2048,7 +2032,6 @@ async def apply_template(
     seed, catalog_assets = _load_seed_bundle(body.template_id)
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(body.base)
     sc, repo_id = _sheets_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -2121,7 +2104,7 @@ async def apply_template(
             f"Applied the {body.template_id} template",
         )
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SourceControlError as exc:
@@ -2866,7 +2849,7 @@ class SlideOutlineItem(BaseModel):
 class SlideInsertRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the workbook as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     after_index: int = -1
     layout: str = Field(default="content", max_length=32)
     title: str = Field(default="", max_length=200)
@@ -2875,14 +2858,14 @@ class SlideInsertRequest(BaseModel):
 class SlideIndexRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the workbook as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     index: int
 
 
 class SlideReorderRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     # The revision the caller acts on; without it, the workbook as it is now.
-    base: str | None = Field(default=None, min_length=7, max_length=64)
+    base: Revision | None = None
     from_index: int | None = None
     to_index: int | None = None
     order: list[int] | None = None
@@ -2987,7 +2970,6 @@ async def _run_workbook_tab_mutation(
 ) -> SlideMutationResponse:
     if not _SLUG_RE.match(slug):
         raise HTTPException(status_code=422, detail="Invalid slug")
-    _checked_base(base)
     sc, repo_id = _sheets_sc(request)
     username = _forge_username(current_user.name or "", str(current_user.email))
     author_name = current_user.name or username
@@ -3004,11 +2986,9 @@ async def _run_workbook_tab_mutation(
         if paths is None:
             raise RepoNotFoundError(f"sheets project {slug}")
         file = _content_file(repo_id, paths)
-        opened = read_content(sc, file)
+        # The indexes the caller sends are those of the workbook it read.
+        opened = read_content(sc, file, base=base)
         html = opened.text
-        if base and base != opened.revision and read_content_at(sc, file, base) != html:
-            # The indexes the caller sends are those of the workbook it read.
-            raise ProjectConflictError(base, opened.revision)
         mutated = mutate(html)
         if mutated.get("error"):
             raise _mutation_http_error(mutated)
@@ -3058,7 +3038,7 @@ async def _run_workbook_tab_mutation(
     except HTTPException:
         raise
     except ProjectConflictError as exc:
-        raise _conflict_error(exc) from exc
+        raise conflict_http_error("workbook", exc) from exc
     except RepoNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:

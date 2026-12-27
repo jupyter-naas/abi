@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import re
 import threading
 from collections.abc import Sequence
 
+from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
@@ -43,9 +43,6 @@ _REVIEW_EVENTS = {
     "REQUEST_CHANGE": REVIEW_CHANGES_REQUESTED,
     "COMMENT": REVIEW_COMMENT,
 }
-
-# A full commit id, as ``_next_sha`` shapes them.
-_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 
 class InMemoryAdapter(ISourceControlAdapter):
@@ -172,7 +169,7 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> FileContent:
         repo = self._repo(repo_id)
         files = repo.get("files", {})
-        if ref and ref not in repo["branches"] and _COMMIT_RE.fullmatch(ref):
+        if ref and ref not in repo["branches"] and commit_ok(ref):
             trees = repo.get("trees", {})
             if ref not in trees:
                 raise RepoNotFoundError(f"{repo_id}@{ref}")
@@ -394,9 +391,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         return self._to_proposal(repo_id, record)
 
     def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
-        approvals = sum(
-            1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED
-        )
+        approvals = sum(1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED)
         return Proposal(
             id=record["id"],
             number=record["number"],
