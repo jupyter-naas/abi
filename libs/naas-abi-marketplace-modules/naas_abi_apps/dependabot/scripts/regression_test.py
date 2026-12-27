@@ -58,8 +58,11 @@ def repository(tmp_path: Path) -> Path:
     return clone
 
 
-def run(repository: Path) -> int:
+def run(repository: Path, *setup: str) -> int:
     plan = repository.parent / "plan.yaml"
+    if setup:
+        group = {**PLAN["groups"][0], "setup": list(setup)}
+        plan.write_text(yaml.safe_dump({"groups": [group]}))
     return regression.main(
         ["--pull", "7", "--repository", str(repository), "--plan", str(plan)]
     )
@@ -79,6 +82,22 @@ def test_a_conflict_with_the_base_branch_of_today(repository) -> None:
     commit(repository.parent / "origin", "lock", "3\n")
 
     assert run(repository) == 2
+    assert len(git(repository, "worktree", "list").splitlines()) == 1
+
+
+def test_a_bump_that_cannot_be_installed_is_a_regression(repository, capsys) -> None:
+    assert run(repository, "grep -q 1 lock") == 1
+
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("- ")]
+    assert [line.split(" (")[0] for line in lines] == ["- REGRESSION: lib: setup"]
+
+
+def test_a_base_that_cannot_be_installed_is_not_a_regression(
+    repository, capsys
+) -> None:
+    assert run(repository, "false") == 3
+
+    assert "main cannot be set up (lib: setup)" in capsys.readouterr().out
     assert len(git(repository, "worktree", "list").splitlines()) == 1
 
 

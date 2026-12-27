@@ -5,7 +5,8 @@
 The pull request's own CI ran on the ``main`` of the day it was opened. This merges
 it into today's, in a throwaway worktree, runs the checks its files call for
 (``scripts/regression.yaml``) there and on the base, and reports what fails only
-with the bump. Exit status: 0 no regression, 1 regression, 2 conflict.
+with the bump. Exit status: 0 no regression, 1 regression, 2 conflict, 3 the base
+itself cannot be set up, so nothing was compared.
 
 It installs and runs the bumped packages: use it on Dependabot's pull requests, not
 on a stranger's.
@@ -62,6 +63,10 @@ class Outcome:
         if self.candidate:
             return "ok"
         return "REGRESSION" if self.base else "already failing"
+
+
+class SetupError(Exception):
+    """The base branch cannot be set up: nothing to compare with."""
 
 
 def parse_plan(data: dict[str, Any]) -> tuple[Group, ...]:
@@ -126,18 +131,6 @@ def compare(
         return logs / f"{tree}-{name.replace(': ', '-').replace('/', '-')}.log"
 
     with ThreadPoolExecutor(jobs) as pool:
-        setups = [
-            pool.submit(
-                run_commands,
-                group.setup,
-                trees[tree] / group.directory,
-                log(tree, f"{group.name}: setup"),
-            )
-            for group in groups
-            for tree in TREES
-        ]
-        if not all(setup.result() for setup in setups):
-            raise SystemExit(f"setup failed: see {logs}")
 
         def run(tree: str, check: PlannedCheck) -> tuple[bool, float]:
             started = time.monotonic()
@@ -146,21 +139,30 @@ def compare(
             )
             return passed, time.monotonic() - started
 
-        checks = [check for group in groups for check in group.checks]
-        runs = {
-            (tree, check.name): pool.submit(run, tree, check)
-            for check in checks
-            for tree in TREES
-        }
-        return [
-            Outcome(
-                check=check.name,
-                base=runs["base", check.name].result()[0],
-                candidate=runs["candidate", check.name].result()[0],
-                seconds=runs["candidate", check.name].result()[1],
-            )
-            for check in checks
-        ]
+        def run_all(checks: Sequence[PlannedCheck]) -> list[Outcome]:
+            runs = {
+                (tree, check.name): pool.submit(run, tree, check)
+                for check in checks
+                for tree in TREES
+            }
+            return [
+                Outcome(
+                    check.name,
+                    runs["base", check.name].result()[0],
+                    *runs["candidate", check.name].result(),
+                )
+                for check in checks
+            ]
+
+        setups = run_all(
+            [PlannedCheck(f"{g.name}: setup", g.directory, g.setup) for g in groups]
+        )
+        if failed := [setup.check for setup in setups if not setup.base]:
+            raise SetupError(", ".join(failed))
+        # A bump that cannot be installed is a regression, with nothing to check.
+        ready = [g for g, setup in zip(groups, setups, strict=True) if setup.candidate]
+        checks = [check for group in ready for check in group.checks]
+        return [s for s in setups if not s.candidate] + run_all(checks)
 
 
 def report(pull: int, outcomes: Sequence[Outcome], logs: Path) -> str:
@@ -209,7 +211,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
         except subprocess.CalledProcessError:
             print(f"Pull request #{options.pull} conflicts with {options.base}")
             return 2
-        outcomes = compare(groups, trees, logs, options.jobs)
+        try:
+            outcomes = compare(groups, trees, logs, options.jobs)
+        except SetupError as exc:
+            print(f"{options.base} cannot be set up ({exc}): see {logs}")
+            return 3
     finally:
         for tree in trees.values():
             subprocess.run(
