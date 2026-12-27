@@ -26,9 +26,9 @@ from dataclasses import replace
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import local_name
+from naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology import NEXUS_ROLES
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
-    POLICY_OF,
     describe_policy,
     platform_vocabulary,
 )
@@ -57,6 +57,7 @@ from naas_abi.ontologies.modules.NexusPlatformOntology import (
     Ontology,
     OntologyModule,
 )
+from naas_abi_core.services.iam.roles import PLATFORM_ADMIN
 from rdflib import RDF, Graph, URIRef
 
 logger = logging.getLogger(__name__)
@@ -130,17 +131,26 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
         super().build()
         for offer in self.snapshot.offers:
             self.offer(offer)
-        self.graph += self.vocabulary()
+        self.vocabulary()
         return self.graph
 
-    def vocabulary(self) -> Graph:
-        """What the graph says of the platform itself, which its roles lead to by the policy
-        that grants each: written once, however many bear it."""
-        for cls, policy in POLICY_OF.items():
-            for role in list(self.graph.subjects(RDF.type, cls)):
-                granting = describe_policy(self.graph, policy)
+    def vocabulary(self) -> None:
+        """What the graph says of the platform itself, which each role borne leads to by the
+        built-in policy that grants it."""
+        said = platform_vocabulary()
+        for policy, nexus_roles in NEXUS_ROLES.items():
+            classes = [iris.NEXUS[name] for name in nexus_roles]
+            borne = [role for cls in classes for role in self.graph.subjects(RDF.type, cls)]
+            if not borne:
+                continue
+            granting = describe_policy(self.graph, policy)
+            for role in borne:
                 self.graph.add((role, iris.ABI.isGrantedBy, granting))
-        return platform_vocabulary()
+            if policy == PLATFORM_ADMIN:
+                # It allows everything: the services say it, not each permission.
+                for service in said.subjects(RDF.type, iris.ABI.Service):
+                    self.graph.add((granting, iris.ABI.opensService, service))
+        self.graph += said
 
     def platform_configuration(self, platform: PlatformSnapshot) -> None:
         """Where the setup processes occur; not its settings nor its branding."""

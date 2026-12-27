@@ -28,7 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs im
     without_settings,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
-    access_vocabulary,
+    describe_access,
     grant,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
@@ -38,7 +38,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PlatformGraph,
 )
 from naas_abi_core.services.triple_store.iam_catalog import user_graph
-from rdflib import Graph, URIRef
+from rdflib import URIRef
 
 
 class PeopleSnapshots:
@@ -97,7 +97,7 @@ class PersonGraphBuilder(PlatformGraphBuilder):
         super().__init__(snapshot)
         self.person = person
 
-    def vocabulary(self) -> Graph:
+    def vocabulary(self) -> None:
         user = self.person.user_id
         allowed: list[tuple[URIRef, Sequence[str]]] = [
             (iris.superadmin_role_iri(user), self.person.platform),
@@ -112,7 +112,8 @@ class PersonGraphBuilder(PlatformGraphBuilder):
         ]
         for role, actions in allowed:
             grant(self.graph, role, actions)
-        return access_vocabulary(
+        describe_access(
+            self.graph,
             (action for _role, actions in allowed for action in actions),
             (key for keys in self.person.features.values() for key in keys),
         )

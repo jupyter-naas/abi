@@ -99,7 +99,7 @@ abi:Permission a owl:Class ;
     rdfs:label "Permission"@en ;
     skos:definition "A generically dependent continuant: the entry of a service's IAM action catalog for one action, which a policy allows or denies by name. Who is granted it may run that action."@en ;
     skos:example "nexus:ListFiles; triple_store:Query"@en ;
-    skos:scopeNote "An individual, part of its service (nexus:hasPart), <http://ontology.naas.ai/abi/permission/<service>/<Action>>, labelled by the action's qualified name; abi:actionLevel says its access level. Written in the platform's graphs, from the IAM catalogs."@en ;
+    skos:scopeNote "An individual, part of its service (nexus:hasPart), <http://ontology.naas.ai/abi/permission/<service>/<Action>>, labelled by the action's qualified name; abi:actionLevel says its access level. Written in the platform's graphs, from the IAM catalogs. Not the Common Core Ontologies' Action Permission (ont00000751), which permits by itself: this one permits nobody until a policy grants it."@en ;
     rdfs:subClassOf abi:GenericallyDependentContinuant .
 
 abi:IAMPolicy a owl:Class ;

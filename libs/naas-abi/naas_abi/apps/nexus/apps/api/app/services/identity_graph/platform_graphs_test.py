@@ -4,10 +4,12 @@ what a workspace's roles may do in it."""
 from __future__ import annotations
 
 import datetime
+from collections.abc import Iterable
 from dataclasses import replace
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
+from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import network
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.person_graphs import (
@@ -47,9 +49,9 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PlatformGraphCatalogPort,
     PlatformSnapshot,
 )
+from naas_abi_core.services.iam.action_types import is_permission
 from naas_abi_core.utils.validate_bfo_ontology import BUCKET_ROOTS, _all_superclasses
-from rdflib import OWL, RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
-from rdflib.term import Node
+from rdflib import OWL, RDF, RDFS, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
 ABI = Namespace("http://ontology.naas.ai/abi/")
 NEXUS = Namespace("http://ontology.naas.ai/nexus/")
@@ -437,7 +439,7 @@ def test_a_large_install_stays_small() -> None:
     assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 6_000
 
 
-def test_the_vocabulary_is_types_only() -> None:
+def test_the_vocabulary_names_no_person_and_no_event() -> None:
     vocabulary = platform_vocabulary()
 
     assert len(vocabulary) < 5_000
@@ -449,7 +451,7 @@ def test_the_vocabulary_is_types_only() -> None:
         ABI.IAMPolicy,
         NEXUS.Feature,
     }
-    assert Literal("builtin.member") in set(vocabulary.objects(None, ABI.iamPolicy))
+    assert "builtin.member" in _labels(vocabulary, ABI.IAMPolicy)
 
 
 # --- the sync -------------------------------------------------------------------------
@@ -691,42 +693,82 @@ def test_a_persons_graph_describes_only_what_it_names(snapshot, person) -> None:
 # --- no node stands alone (#2236) ---------------------------------------------------------
 
 
-def _pieces(graph: Graph, without: URIRef | None = None) -> list[set[str]]:
-    """The individuals of ``graph`` as its pages draw them: linked to each other, not
-    through the classes they name. One set per piece that nothing links to the others."""
-    named = set(graph.subjects(RDF.type, OWL.NamedIndividual))
-    if without is not None:
-        named -= set(graph.subjects(RDF.type, without))
-    beside: dict[Node, set[Node]] = {s: set() for s in named}
-    for s, p, o in graph:
-        if p != RDF.type and s in named and o in named:
-            beside[s].add(o)
-            beside[o].add(s)
-    pieces = []
+def _apart(nodes: Iterable[str], links: Iterable[tuple[str, str]]) -> set[str]:
+    """The nodes that no chain of links joins to the most of them."""
+    beside: dict[str, set[str]] = {node: set() for node in nodes}
+    for source, target in links:
+        beside[source].add(target)
+        beside[target].add(source)
+    pieces: list[set[str]] = []
     while beside:
         piece, todo = set(), {next(iter(beside))}
         while todo:
             node = todo.pop()
-            piece.add(str(node))
+            piece.add(node)
             todo |= beside.pop(node) & beside.keys()
         pieces.append(piece)
-    return sorted(pieces, key=len)
+    return set().union(*sorted(pieces, key=len)[:-1])
+
+
+def _alone(snapshot: IdentitySnapshot) -> IdentitySnapshot:
+    """A first start: the platform's administrator, and no organization yet."""
+    return replace(
+        snapshot,
+        users=[u for u in snapshot.users if u.is_superadmin],
+        organizations=[],
+        workspaces=[],
+        organization_memberships=[],
+        memberships=[],
+        offers=[],
+    )
 
 
 @pytest.mark.parametrize(
     "build",
-    [_platform, _acme, _sales, lambda s: _of(s, _bob()), lambda s: _of(s, _alice())],
-    ids=["platform", "organization", "workspace", "member", "admin"],
+    [
+        _platform,
+        lambda s: _platform(_alone(s)),
+        _acme,
+        _sales,
+        lambda s: _of(s, _bob()),
+        lambda s: _of(s, _alice()),
+    ],
+    ids=["platform", "administrator-alone", "organization", "workspace", "member", "admin"],
 )
 def test_every_individual_is_linked_to_the_others(snapshot, build) -> None:
-    """A page of a graph shows one network: a service, a feature, a policy or a permission
-    that nothing leads to says nothing to who reads it."""
+    """A page draws individuals and what links them, never classes: a service, a feature, a
+    policy or a permission that nothing leads to says nothing to who reads it."""
     graph = build(snapshot)
-    [everything] = _pieces(graph)
-    assert any(node.startswith(f"{NEXUS}person/") for node in everything)
-    assert any(node.startswith(f"{ABI}service/") for node in everything)
-    # As Explore opens: the permissions are left to who expands a role or a service.
-    [_opened] = _pieces(graph, without=ABI.Permission)
+    individuals = set(graph.subjects(RDF.type, OWL.NamedIndividual))
+
+    links = {(s, o) for s, _p, o in graph if s in individuals and o in individuals}
+    assert _apart(individuals, links) == set()
+    assert set(graph.subjects(RDF.type, ABI.Service)) <= individuals
+
+
+@pytest.mark.parametrize("people", [3, 60])
+def test_explore_opens_on_one_network_however_many_people(people) -> None:
+    """The page itself: its fifty first individuals, the links it has room for, and the
+    permissions left to who expands a policy or a service."""
+    ids = [f"u{i:02}" for i in range(people)]
+    snapshot = IdentitySnapshot(
+        users=[_user(i) for i in ids],
+        organizations=[_org("acme")],
+        workspaces=[_ws("sales", "acme")],
+        memberships=[_in_ws("sales", i, "member" if i != "u00" else "owner") for i in ids],
+        offers=[ACME_OFFER],
+        platform=PlatformSnapshot(host="h", applied_at=T0, enabled_features=["chat", "files"]),
+    )
+    store = Dataset()
+    opened = store.graph(SALES)
+    opened += _sales(snapshot)
+
+    page = network(store, [str(SALES)], [], "", 0, 50, "urn:schema")
+    drawn = [item["uri"] for item in (*page["items"], *page["neighbors"])]
+    links = [(link["source"], link["target"]) for link in page["relations"]]
+    assert _apart(drawn, links) == set()
+    assert not any(is_permission(uri) for uri in drawn)
+    assert page["relations_truncated"] == (people == 60)
 
 
 def test_what_nobody_offers_and_nothing_needs_is_not_said(snapshot) -> None:
