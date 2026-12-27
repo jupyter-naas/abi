@@ -160,6 +160,14 @@
 
 <!-- version list -->
 
+## v8.36.2 (2026-12-27)
+
+### Build System
+
+- **nexus**: Move React Flow to 13, with its margins and zoom buttons
+  ([`47fdfff`](https://github.com/jupyter-naas/abi/commit/47fdfff8dd113f887d0e7a0e5b151439ec5c5b2a))
+
+
 ## v8.36.1 (2026-12-27)
 
 ### Bug Fixes

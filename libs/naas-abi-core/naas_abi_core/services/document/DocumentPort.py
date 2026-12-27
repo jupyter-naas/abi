@@ -13,6 +13,7 @@ from dataclasses import field as dataclass_field
 from datetime import datetime
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
 
+from naas_abi_core.utils.aggregation import Aggregation, Grouping
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 Value: TypeAlias = (
@@ -90,6 +91,11 @@ class DocumentStorageError(RuntimeError):
 
     The outcome of a failed write can be unknown; do not replay blindly.
     """
+
+
+class DocumentTimeoutError(DocumentStorageError, TimeoutError):
+    """The backend gave up on an operation that took too long: the caller can
+    ask for less. A ``TimeoutError`` for the callers that know no document."""
 
 
 class DocumentAdapterError(RuntimeError):
@@ -628,6 +634,19 @@ class IDocumentAdapter(Protocol):
     def count(
         self, namespace: str, collection: str, where: Sequence[Predicate]
     ) -> int: ...
+    def aggregate(
+        self,
+        namespace: str,
+        collection: str,
+        where: Sequence[Predicate],
+        groupings: Sequence[Grouping],
+        order_by: OrderBy,
+        limit: int | None,
+    ) -> Aggregation:
+        """The figures of the matching documents (``utils/aggregation``),
+        computed in the store: a path starts with a document's field. With
+        ``limit``, of the first ``limit`` of them in ``order_by``."""
+        ...
 
     def batch(
         self,

@@ -60,6 +60,7 @@ import {
   previewOrder,
   type EdgeGeometry,
 } from '@/lib/work/workflow-layout';
+import '@/components/graph/explorer/flow-canvas.css';
 import './workflow-editor.css';
 
 export interface WorkflowCanvasProps {

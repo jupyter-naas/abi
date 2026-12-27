@@ -43,6 +43,7 @@ from naas_abi_core.services.iam.tests.data_service_contract import (
     DataServiceContract,
     ok,
 )
+from naas_abi_core.utils.aggregation import Grouping
 
 NAMESPACES = ("shared", "private", "frozen")
 
@@ -152,6 +153,21 @@ class TestDocumentAuthorization(DataServiceContract):
                 nobody=HIDDEN,
                 granted=HIDDEN,
                 denied=HIDDEN,
+            ),
+            Case(
+                "aggregate a denied collection",
+                lambda d: _ns(d, "private").aggregate("c", (Grouping(),)),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=HIDDEN,
+            ),
+            Case(
+                "aggregate a read-only collection",
+                lambda d: _ns(d, "frozen").aggregate("c", (Grouping(),)),
+                nobody=HIDDEN,
+                granted=HIDDEN,
+                denied=ok(1),
+                view=lambda figures: figures.groupings[0][0].count,
             ),
             Case(
                 "count a read-only collection",

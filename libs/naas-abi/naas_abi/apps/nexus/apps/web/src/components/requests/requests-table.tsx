@@ -12,7 +12,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Notice } from '@/components/ui/notice';
 import { useFormatter, useTranslations } from 'next-intl';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
@@ -26,6 +25,7 @@ import { frameBounds, type FrameWindow } from '@/components/activity/activity-mo
 import { useLiveStream, type LiveState } from '@/components/activity/activity-live-ui';
 import { REQUESTS_PAGE, type RequestsApi } from './requests-api';
 import { mergeLiveRequests, newestAt, type LiveRequestsStream } from './requests-live';
+import { RequestsFailure } from './requests-failure';
 import { actorLabel, formatDuration } from './requests-model';
 import type { RequestRow } from './requests-types';
 
@@ -160,7 +160,7 @@ export function RequestsTable({
           onOffset={(next_) => onFrame({ offset: next_ })}
         />
       </div>
-      {failure ? <Notice tone="error">{t('failed', { reason: failure.reason })}</Notice> : null}
+      {failure ? <RequestsFailure failure={failure} window={frameWindow} onFrame={onFrame} /> : null}
       {rows === null ? (
         <Loading label={t('reading')} />
       ) : rows.length === 0 ? (

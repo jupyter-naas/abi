@@ -5,9 +5,11 @@
 Portable mutable application state in namespace-bound collections. A document is
 the unit of atomicity, and so is a batch of documents inside one partition: no
 joins, foreign keys, transactions across partitions, raw SQL, projection, or
-analytical snapshots. Change events leave through an outbox, written with the
-batch and sent on the bus by a relay. `put_batch` is the other group write: a
-list of puts in one namespace applied together or not at all, across partitions
+analytical snapshots. `aggregate` answers counts, newest dates and quantiles per
+group, not rows (ADR `docs/adr/20261226_store_aggregation.md`). Change events leave
+through an outbox, written with the batch and sent on the bus by a relay.
+`put_batch` is the other group write: a list of puts in one namespace applied
+together or not at all, across partitions
 (ADR `docs/adr/20261207_document_put_batch.md`). Dataset and key-value services retain
 their existing responsibilities.
 
@@ -31,7 +33,7 @@ their existing responsibilities.
 
 `IDocumentAdapter` is a runtime-checkable protocol with `ensure_collection`,
 `drop_collection`, `collections`, `namespaces`, `put`, `put_batch`, `get`, `delete`,
-`find`, `count`, `batch`, and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
+`find`, `count`, `aggregate`, `batch`, and `close`. Every storage operation takes an explicit namespace; `namespaces()` lists
 the namespaces holding at least one collection (sorted, platform administration);
 `close` releases resources. Custom adapters without `namespaces` fail the boot check.
 Every adapter must implement every
@@ -39,7 +41,9 @@ method. Domain exceptions are `CollectionNotFound`, `DocumentNotFound`,
 `VersionConflict`, `UniqueViolation`, and `PartitionMismatch`; all are
 `DocumentError`s, whose `index` names the failed operation of a batch (None
 otherwise). Driver, locking, and pool failures
-surface as `DocumentStorageError`, with the original exception as its cause.
+surface as `DocumentStorageError`, with the original exception as its cause. A
+statement PostgreSQL cancels (`statement_timeout`) is a `DocumentTimeoutError`, a
+`DocumentStorageError` and a `TimeoutError`: `DEADLINE_EXCEEDED` over NATS.
 A failed write may have an unknown outcome; this exception does not authorize
 automatic replay. A backend rejecting adapter-generated SQL as malformed
 (syntax/undefined-object errors) instead surfaces as `DocumentAdapterError`:
@@ -536,6 +540,14 @@ documents.ensure_collection(
   changing sort values during iteration can repeat or omit documents.
 - `batch(partition, operations, *, events=())`: all or none inside one
   partition (see "Partitions, batches and change events").
+- `aggregate(collection, groupings, where=(), order_by=None, limit=None)` answers
+  figures computed in the store (`naas_abi_core/utils/aggregation.py`): each
+  `Grouping` counts the matching documents that share its `by` keys (a field, a
+  path inside objects, or a date's step), with the newest date and the
+  nearest-rank quantile of a field when asked. A list, an object, bytes and an
+  absent field group as None; booleans are not numbers. With `limit`, the first
+  documents in `order_by` are summed and `truncated` says there were more. Both
+  SQL backends read only those fields and share one fold, so their figures agree.
 - `put_many` and `delete_many` commit per document and stop on an error, leaving
   an already committed prefix (`put_batch` is the atomic one). `delete_many` checks each observed version so it
   cannot silently delete a concurrently changed document. `iterate(batch=500)`
@@ -557,7 +569,15 @@ can share the file. `:memory:` retains one serialized connection for tests.
 Literal field lookup uses a deterministic function, avoiding version-dependent
 JSON-path escaping. `indexed=True` creates typed range/sort and exact equality
 expression indexes. Equality and `in` can use the equality index; SQLite chooses
-plans using its statistics. Numeric range/sort keys retain JSON decimal text and
+plans using its statistics. A range of strings, datetimes or bytes on the ordered
+field reads its index in order, each page from its cursor (#2312): the range fixes
+the rank and the numeric part, which the `ORDER BY` then leaves out (SQLite would
+sort the whole range otherwise), and the cursor's bound on the text replaces the
+range's own on that side (`resumed` in `DocumentSQL.predicates`). `aggregate` reads a
+range of dates from the field's equality index instead (`native_predicates`): it
+holds plain text in the dates' order, where the sort index calls a Python
+collation at each row, which waits for the interpreter whenever another thread
+runs. Numeric range/sort keys retain JSON decimal text and
 use a Decimal-based SQLite collation, avoiding lossy REAL conversion near large
 integers. Versioned equality functions force existing indexes to rebuild on
 `ensure_collection`; the legacy function remains available until that migration
@@ -723,7 +743,7 @@ containers) and `document/<ns>/<c>/<id>`.
 | `EnsureCollection` | admin | `collection/<ns>/<c>` (creates) | `ensure_collection` |
 | `DropCollection` | admin | `collection/<ns>/<c>` | `drop_collection` |
 | `Get` | read | `document/<ns>/<c>/<id>` | `get` |
-| `Find` | read | `collection/<ns>/<c>`, checked once | `find` |
+| `Find` | read | `collection/<ns>/<c>`, checked once | `find`, `aggregate` |
 | `Count` | read | `collection/<ns>/<c>` | `count` |
 | `Put` | write | `document/<ns>/<c>/<id>`; for a batch, each write's | `put`, `batch`, `put_batch` |
 | `Delete` | write | `document/<ns>/<c>/<id>` | `delete`, `batch` |
@@ -756,8 +776,8 @@ holds only puts.
   workspace, or on the platform; an existing namespace nothing placed is the
   platform's.
 * `namespaces()` and `collections()` list only what the caller may list;
-  `collections()` of a namespace it cannot see is empty. `find`, `iterate`
-  and `count` are checked once, on the collection (`Find`, `Count`); results
+  `collections()` of a namespace it cannot see is empty. `find`, `iterate`,
+  `aggregate` and `count` are checked once, on the collection (`Find`, `Count`); results
   are not filtered per item. A Deny on `document/ns/c/secret-*` still
   lets a query return those documents while `get` refuses them: Deny the
   collection to hide it from queries.
