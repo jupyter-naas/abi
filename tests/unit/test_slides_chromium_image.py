@@ -120,9 +120,11 @@ def test_the_root_image_runs_chromium_as_its_own_user_through_slides_chromium() 
 
 
 def test_the_repository_builds_the_api_from_these_two_images() -> None:
-    """docker/images/Dockerfile, which nothing built, is gone: the compose file and
-    `make build` name the two images above."""
+    """docker/images/Dockerfile and .deploy/docker/images/Dockerfile.linux.x86_64, which
+    nothing built, are gone: the compose file and `make build` name the two images
+    above."""
     assert not (REPO / "docker/images/Dockerfile").exists()
+    assert not (REPO / ".deploy/docker/images/Dockerfile.linux.x86_64").exists()
     compose = (REPO / "docker-compose.yml").read_text(encoding="utf-8")
     assert "dockerfile: ./.deploy/docker/images/Dockerfile\n" in compose
     makefile = (REPO / "Makefile").read_text(encoding="utf-8")
