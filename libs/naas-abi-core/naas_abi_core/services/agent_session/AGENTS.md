@@ -1839,6 +1839,12 @@ work service (`additionalProperties: false`).
   allow every tool of the server `abi` and still ask for every other tool.
   Another program allows them with its own `_meta` (in `tools_meta`) or its
   configuration; the profiles of the work's agents name a program that does.
+  The agent of a run is not a work agent in this sense: its profile may have
+  `ask_agent`, which still asks. Its session gets the program's
+  `task_tools_meta` in place of `tools_meta` (`Profile.task_meta`): the 13 Work
+  tools of its own task, one by one (`mcp__abi__task_show`...), never
+  `mcp__abi`. With no `task_tools_meta`, each of its Work tool calls asks the
+  person. An engine configuration that writes its own `programs` sets both.
 - **Which profile.** `services.work.coordinator_profile` and
   `master_profile` name the profile of every coordinator's and Master's
   session (else the agent provider's). When the engine configuration holds
