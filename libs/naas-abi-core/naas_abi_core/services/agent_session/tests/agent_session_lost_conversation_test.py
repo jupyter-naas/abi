@@ -8,11 +8,14 @@ case, and every other failure of a resume keeps its code.
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from acp import RequestError
 
 from naas_abi_core.services.agent_session.adapters.secondary.AgentTransportInMemoryAdapter import (
     AgentTransportInMemoryAdapter,
@@ -29,6 +32,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionState,
     TakeoverUnsupportedError,
+)
+from naas_abi_core.services.agent_session.AgentSessionRunner import (
+    _conversation_gone,
 )
 from naas_abi_core.services.agent_session.tests.support import (
     FAKE,
@@ -55,7 +61,14 @@ def world(tmp_path: Path):
         clock=clock,
         sandboxes=sandboxes,
         transport=transport,
-        profiles=(FAKE, FAKE_TUI),
+        profiles=(
+            FAKE,
+            FAKE_TUI,
+            *(
+                replace(FAKE, id=name, env={**FAKE.env, "FAKE_ACP_LOAD_ERROR": name})
+                for name in ("codex", "opencode", "opencode-broken")
+            ),
+        ),
     )
     service.start_runner("engine-1")
     yield SimpleNamespace(
@@ -140,6 +153,53 @@ def test_a_sandbox_not_known_to_be_another_is_kept(world, case):
 
     assert (error["code"], error["sandbox"]) == ("conversation_lost", "kept")
     assert world.sandboxes.deleted == []
+
+
+@pytest.mark.parametrize("agent", ["codex", "opencode"])
+def test_the_answers_of_the_other_agents_are_a_loss_too(world, agent):
+    """Neither gives ACP's code: Codex names the missing thread, and OpenCode's
+    own list of its sessions shows that it is not there."""
+    session = stopped(world, agent)
+    forget(world, session)
+
+    error = failed_resume(world, session)
+
+    assert (error["code"], error["sandbox"]) == ("conversation_lost", "kept")
+
+
+def test_a_session_store_the_agent_cannot_read_is_no_loss(world):
+    """OpenCode gives the same answer for it as for a missing session, and its
+    list fails too: nothing says that the conversation is gone."""
+    session = stopped(world, "opencode-broken")
+
+    assert failed_resume(world, session)["code"] == "resume_failed"
+
+
+@pytest.mark.parametrize(
+    ("listed", "more", "gone"),
+    [
+        (["other"], None, True),
+        ([], None, True),
+        (["other", "mine"], None, False),  # it has it: the load failed otherwise
+        (["other"], "2", False),  # another page can hold it
+    ],
+)
+def test_only_a_whole_list_without_the_session_says_it_is_gone(listed, more, gone):
+    class Client:
+        async def list_sessions(self, cwd: str) -> Any:
+            sessions = [SimpleNamespace(session_id=i) for i in listed]
+            return SimpleNamespace(sessions=sessions, next_cursor=more)
+
+    def says(client: Any, *error: Any) -> bool:
+        return asyncio.run(
+            _conversation_gone(client, RequestError(*error), "mine", "/w")
+        )
+
+    failed = (-32603, "OpenCode service failure", {"service": "session"})
+    assert says(Client(), *failed) is gone
+    # Any other error asks nothing, and is no loss.
+    assert says(None, -32603, "Internal error", {"details": "it broke"}) is False
+    assert says(None, -32000, "Authentication required") is False
 
 
 def test_every_other_failure_of_a_resume_keeps_its_code(world):

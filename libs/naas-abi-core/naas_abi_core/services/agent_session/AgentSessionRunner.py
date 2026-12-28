@@ -245,6 +245,10 @@ class RunnerSettings:
 # The code of ACP's "Resource not found": an agent's answer to a
 # ``session/load`` of a conversation that it does not have.
 CONVERSATION_NOT_FOUND = RequestError.resource_not_found().code
+INTERNAL_ERROR = RequestError.internal_error().code
+# Codex's words for it (``codex-acp`` 2.12.1), in an internal error's details.
+CODEX_NOT_FOUND = "no rollout found for thread id"
+LIST_SECONDS = 15.0  # the wait for the answer to ``session/list``
 
 
 class _ConversationLost(Exception):
@@ -1928,7 +1932,9 @@ class AcpRunner:
                         **_prompt_meta(profile),
                     )
                 except RequestError as exc:
-                    if exc.code != CONVERSATION_NOT_FOUND:
+                    if not await _conversation_gone(
+                        client, exc, session.acp_session_id, connection.cwd
+                    ):
                         raise
                     raise _ConversationLost(
                         _message(exc), _sandbox_after_loss(live)
@@ -4697,6 +4703,36 @@ def _message(exc: BaseException) -> str:
     if isinstance(data, dict) and data.get("details"):
         text = f"{text}: {data['details']}"
     return text[:2000]
+
+
+async def _conversation_gone(
+    client: Any, exc: RequestError, acp_session_id: str, cwd: str
+) -> bool:
+    """Whether a ``session/load`` failed because the agent does not have the
+    conversation. ACP's code says so (Claude Code); Codex says it in the
+    details of an internal error. OpenCode (1.19.6) answers every failure of
+    its session store with one internal error, so its own ``session/list``
+    decides: only a whole list with no such session says that it is gone. A
+    list that fails, or that has more pages, says nothing: not gone."""
+    if exc.code == CONVERSATION_NOT_FOUND:
+        return True
+    data = exc.data if isinstance(exc.data, dict) else {}
+    if exc.code != INTERNAL_ERROR:
+        return False
+    if str(data.get("details") or "").startswith(CODEX_NOT_FOUND):
+        return True
+    if data.get("service") != "session":
+        return False
+    try:
+        listed = await asyncio.wait_for(client.list_sessions(cwd=cwd), LIST_SECONDS)
+    except Exception as failed:  # noqa: BLE001 - no proof of a loss
+        logger.warning(
+            f"agent_session: session/list after a failed load: {_message(failed)}"
+        )
+        return False
+    return not listed.next_cursor and all(
+        s.session_id != acp_session_id for s in listed.sessions
+    )
 
 
 def _sandbox_after_loss(live: _Live) -> str:

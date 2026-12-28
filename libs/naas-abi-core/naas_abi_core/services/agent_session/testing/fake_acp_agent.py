@@ -66,6 +66,10 @@ says ``<tool>: <answer>``; the words above do nothing in it.
 It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
 Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
 ``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
+``FAKE_ACP_LOAD_ERROR`` chooses how it answers the load of a session that it
+does not have: ACP's "Resource not found" (default), ``codex`` or ``opencode``
+as these agents do; ``opencode-broken``: every load and ``session/list`` fail,
+as with a session store that OpenCode cannot read.
 ``FAKE_ACP_WORDS`` (comma-separated) limits the words it acts on to those: a
 work agent's brief, full of words, is then echoed.
 
@@ -117,12 +121,14 @@ from acp.schema import (
     FileEditToolCallContent,
     Implementation,
     InitializeResponse,
+    ListSessionsResponse,
     LoadSessionResponse,
     McpCapabilities,
     NewSessionResponse,
     PermissionOption,
     PlanEntry,
     PromptResponse,
+    SessionInfo,
     SessionMode,
     SessionModeState,
     SessionNotification,
@@ -179,6 +185,7 @@ class FakeAcpAgent:
         given = os.environ if env is None else env
         self._can_load = given.get("FAKE_ACP_NO_LOAD") != "1"
         self._http_mcp = given.get("FAKE_ACP_NO_HTTP_MCP") != "1"
+        self._load_error = given.get("FAKE_ACP_LOAD_ERROR") or ""
         words = given.get("FAKE_ACP_WORDS")
         self._words = (
             None
@@ -260,13 +267,38 @@ class FakeAcpAgent:
             session_id=session_id, modes=self._mode_state(session_id)
         )
 
+    def _not_loaded(self, session_id: str) -> RequestError:
+        """As the real agents answer for a conversation they do not have."""
+        if self._load_error == "codex":
+            return RequestError.internal_error(
+                {"details": f"no rollout found for thread id {session_id}"}
+            )
+        if self._load_error.startswith("opencode"):
+            return RequestError(
+                -32603,
+                "Internal error: OpenCode service failure",
+                {"service": "session"},
+            )
+        return RequestError.resource_not_found(session_id)
+
+    async def list_sessions(
+        self, cwd: str | None = None, cursor: str | None = None, **kwargs: Any
+    ) -> ListSessionsResponse:
+        if self._load_error == "opencode-broken":
+            raise self._not_loaded("")
+        return ListSessionsResponse(
+            sessions=[
+                SessionInfo(cwd=cwd or "/", session_id=history.stem)
+                for history in sorted((self.state / "sessions").glob("*.jsonl"))
+            ]
+        )
+
     async def load_session(
         self, cwd: str, session_id: str, **kwargs: Any
     ) -> LoadSessionResponse:
         history = self._history(session_id)
-        if not history.exists():
-            # As the real agents answer for a conversation they do not have.
-            raise RequestError.resource_not_found(session_id)
+        if not history.exists() or self._load_error == "opencode-broken":
+            raise self._not_loaded(session_id)
         self._system[session_id] = kwargs.get("systemPrompt")
         self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))

@@ -307,7 +307,8 @@ effort; the store is the truth.
   same configuration has no runner (its calls give `UNAVAILABLE`): a second
   runner would take the first one's sessions for a crash's leftovers.
 - **ACP methods.** To the agent, stable methods only: `initialize`,
-  `session/new`, `session/load`, `session/set_mode`, `session/prompt`,
+  `session/new`, `session/load`, `session/list` (after a failed load only,
+  see [Sandboxes](#sandboxes)), `session/set_mode`, `session/prompt`,
   `session/cancel`. From the agent: `session/update`,
   `session/request_permission`, and `elicitation/create` (unstable in schema
   v1.35.0) when the agent sends it. The client declares no `fs` and no
@@ -491,9 +492,14 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   is `failed`). A failed resume leaves the session `stopped` and keeps it. A
   delete that fails is a warning, never a failed close.
 - **A lost conversation is named.** When the sandbox is up and the agent
-  answers `session/load` with "resource not found" (JSON-RPC -32002), it no
-  longer has the conversation, and no later resume can bring it back: the
-  `error` event has the code `conversation_lost`. Every other failure of a
+  answers `session/load` with "resource not found" (JSON-RPC -32002, Claude
+  Code), it no longer has the conversation, and no later resume can bring it
+  back: the `error` event has the code `conversation_lost`. Codex and OpenCode
+  answer with an internal error (-32603). Codex's details say it ("no rollout
+  found for thread id"). OpenCode's say only that its session store failed, so
+  the runner asks its `session/list`: a whole list without the session is a
+  loss, a list that fails or has more pages is not (`_conversation_gone`).
+  Checked with the agents of the agent-sandbox image. Every other failure of a
   resume (the gateway down, a sandbox not ready, a credential refused) keeps
   its own code, and a later resume can work. The event says what the service
   knows of the `sandbox`: `replaced` only when the creation time recorded at
