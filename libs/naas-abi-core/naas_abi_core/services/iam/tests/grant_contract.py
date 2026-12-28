@@ -691,6 +691,12 @@ def run_effective_actions_say_where_they_come_from(
         "one-graph",
         statement("Allow", [INSERT], ["${scope}/triple_store:graph/open"]),
     )
+    # The same rights through another policy: never answered with the first one's.
+    twin = custom(
+        iam,
+        "twin",
+        statement("Allow", [INSERT], ["${scope}/triple_store:graph/open"]),
+    )
     barred = custom(
         iam,
         "barred",
@@ -742,6 +748,8 @@ def run_effective_actions_say_where_they_come_from(
     # The container itself is all there is of it.
     assert member["nexus:GetWorkspace"].everywhere
     assert of(one_graph)[INSERT].everywhere is False
+    assert of(one_graph)[INSERT].resources == of(twin)[INSERT].resources
+    assert of(one_graph)[INSERT].origins != of(twin)[INSERT].origins
     assert of(barred)[INSERT].everywhere is False
     assert of(barred)[QUERY].everywhere
     assert of(t.root)[QUERY].everywhere
