@@ -321,6 +321,7 @@ def declare_process_workflows(
                 timeout=settings.timeout,
                 max_attempts=settings.max_attempts,
                 skip_if_running=settings.skip_if_running,
+                auto_pause=settings.auto_pause,
             )
             declared.append(workflow_name)
     return declared

@@ -10,12 +10,31 @@ another user.
 
 from __future__ import annotations
 
-from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.catalog import (
+    ActionCatalog,
+    ActionSpec,
+    ResourceType,
+    event_types,
+)
 
 SERVICE = "notification"
 SUBJECT_PREFIX = "abi.svc.notification.v1"
 INBOX = "inbox"
 SERVICE_TYPE = "service"
+EVENTS = "http://ontology.naas.ai/abi/notification/"
+
+# The audit event each write action's operation records
+# (``NotificationEventOntology``): ids, categories, keys and counts only.
+EVENTS_OF: dict[str, tuple[str, ...]] = {
+    "MarkRead": ("NotificationsRead",),
+    "CloseWait": ("NotificationWaitClosed",),
+    "SetPreferences": ("NotificationPreferencesSet",),
+    "AddDevice": ("PushDeviceAdded",),
+    "RemoveDevice": ("PushDeviceRemoved",),
+    "SendTest": ("NotificationTestSent",),
+    "Notify": ("NotificationSent",),
+    "Close": ("NotificationsClosed",),
+}
 
 
 def _action(
@@ -31,6 +50,7 @@ def _action(
         resource_types=types,
         subjects=tuple(f"{SUBJECT_PREFIX}.{s}" for s in subjects),
         description=description,
+        events=event_types(EVENTS, *EVENTS_OF.get(name, ())),
     )
 
 
@@ -50,7 +70,7 @@ SELF_ACTIONS = (
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    version=2,
     resource_types=(
         ResourceType(
             INBOX,

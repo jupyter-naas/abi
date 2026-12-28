@@ -15,6 +15,7 @@ import naas_abi
 from naas_abi.apps.nexus.apps.api.app.services.datasets.namespace_deny_test import (
     SALARY,
     populate,
+    share,
     shared_world,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.service import DatasetsService
@@ -26,6 +27,7 @@ from naas_abi.tools import datasets_tools, sheets_tools
 
 @pytest.fixture
 def turn(tmp_path, monkeypatch):
+    share(monkeypatch)
     nexus, datasets = shared_world(tmp_path)
     with nexus.installed():
         populate(nexus, datasets)

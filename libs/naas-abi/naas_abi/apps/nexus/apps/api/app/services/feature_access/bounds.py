@@ -5,7 +5,7 @@ the workspace within "<W> access" too.
 IAM refuses a sub-policy naming what its chain does not allow; these say it before: what is
 closed above shows closed, with the name of the nearest policy that closes it. Each policy above
 is read as IAM reads it: a model, a source or a file it does not name is closed below it (``*``
-names every model; ``EVERY_FILE``, every ontology file). A document of an older version (no
+names every model; ``EVERY_FILE`` or ``EVERY_ONTOLOGY``, every ontology file). A document of an older version (no
 allow-list yet: the access migration converts it) bounds nothing here. Pure: no IAM.
 """
 
@@ -18,6 +18,7 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.iam import ontologies_offer
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import EVERY_MODEL
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
+    EVERY_ONTOLOGY,
     in_offer_form,
     offer_of,
 )
@@ -51,7 +52,7 @@ def bound_of(name: str, document: Any) -> Bound | None:
         name=name,
         models=models,
         search_sources=offer.search_sources,
-        ontologies=None if every_file else offer.ontologies,
+        ontologies=None if every_file or EVERY_ONTOLOGY in offer.ontologies else offer.ontologies,
     )
 
 
@@ -87,6 +88,12 @@ def models_ceiling(bounds: Sequence[Bound]) -> list[str] | None:
 def source_closed_by(bounds: Sequence[Bound], source: str) -> str | None:
     """The nearest policy above that does not offer the search source ``source``."""
     return _closer(bounds, lambda b: source not in b.search_sources)
+
+
+def every_ontology_closed_by(bounds: Sequence[Bound]) -> str | None:
+    """The nearest policy above that names some ontology files only: no policy below
+    offers every one (``EVERY_ONTOLOGY``, #2016)."""
+    return _closer(bounds, lambda b: b.ontologies is not None)
 
 
 def ontology_closed_by(

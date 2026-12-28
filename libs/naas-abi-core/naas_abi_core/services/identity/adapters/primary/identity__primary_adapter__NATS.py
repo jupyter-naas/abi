@@ -116,7 +116,9 @@ class IdentityPrimaryAdapterNATS(ServicePrimary):
     # -- tokens -----------------------------------------------------------------
 
     def _call_verify_token(self, req: pb.VerifyTokenRequest) -> pb.VerifyTokenResponse:
-        token = self._identity.verify_token(req.token, nonce=_opt(req, "nonce"))
+        token = self._identity.verify_token(
+            req.token, nonce=_opt(req, "nonce"), client_id=_opt(req, "client_id")
+        )
         return pb.VerifyTokenResponse(token=codec.token_to_pb(token))
 
     def _call_authenticate(

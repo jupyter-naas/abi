@@ -52,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.people.port import (
     MAX_SEARCH,
     MEMBERSHIP,
     MIN_QUERY,
+    NOT_ADMIN_LEVELS,
     PROFILE_FIELDS,
     AccessGateway,
     Actor,
@@ -636,7 +637,7 @@ class PeopleService:
             raise ValueError("A grant names an organization or a workspace")
         if grant.org_admin and not grant.organization_id:
             raise ValueError("An organization admin needs an organization")
-        if grant.level == "viewer" and any(w.admin for w in grant.workspaces):
+        if grant.level in NOT_ADMIN_LEVELS and any(w.admin for w in grant.workspaces):
             raise ValueError("A workspace admin is a Member: a Viewer administers nothing")
         org = (
             await self.access.container("organization", grant.organization_id)

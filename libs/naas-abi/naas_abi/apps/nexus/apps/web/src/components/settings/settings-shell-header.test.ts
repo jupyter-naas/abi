@@ -75,7 +75,10 @@ describe('escapeLeavesSettings', () => {
 });
 
 describe('SettingsShellHeader', () => {
-  async function header(onBack: () => void, props: { detailTitle?: string; tabs?: SettingsTab[] } = {}) {
+  async function header(
+    onBack: () => void,
+    props: { detailTitle?: string; tabs?: SettingsTab[]; tabsPending?: boolean } = {},
+  ) {
     mounted = await mount(SettingsShellHeader, {
       ...props,
       onBack,
@@ -150,6 +153,19 @@ describe('SettingsShellHeader', () => {
     await mounted?.unmount();
     await header(() => undefined, { detailTitle: 'Members' });
     expect(mounted?.host.querySelector('nav')).toBeNull();
+  });
+
+  it('holds the tab bar while the levels are read, so the header does not grow under the pointer (#2067)', async () => {
+    await header(() => undefined, { tabs: [], tabsPending: true });
+    const nav = mounted?.host.querySelector('nav[aria-label="Settings levels"]');
+    expect(nav).not.toBeNull();
+    expect(nav?.getAttribute('aria-busy')).toBe('true');
+    expect(nav?.querySelectorAll('a')).toHaveLength(0);
+    await mounted?.unmount();
+    // Read: the tabs take the same bar.
+    await header(() => undefined, { tabs: TABS, tabsPending: false });
+    expect(mounted?.host.querySelector('nav')?.getAttribute('aria-busy')).toBeNull();
+    expect(mounted?.host.querySelectorAll('nav a')).toHaveLength(4);
   });
 
   it('goes back on Esc', async () => {

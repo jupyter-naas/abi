@@ -222,7 +222,7 @@ export const ONTOLOGY_VIEWS: DatabaseViewsOptions<OntologyKey, OntologyViewType>
 export function ontologiesKpis(records: OntologyRecord[], terms: DictionaryTerm[] = []) {
   const seen = {
     entity: new Set<string>(), relationship: new Set<string>(), attribute: new Set<string>(),
-    annotation: new Set<string>(), individual: new Set<string>(),
+    annotation: new Set<string>(),
   };
   for (const record of records) {
     for (const term of record.tile.terms) {
@@ -239,7 +239,6 @@ export function ontologiesKpis(records: OntologyRecord[], terms: DictionaryTerm[
     properties: seen.relationship.size + seen.attribute.size + seen.annotation.size,
     // Restrictions made in the listed ontologies, on the workspace's terms (their subjects may be declared elsewhere).
     restrictions: dashboardRestrictions(terms, records.map((record) => record.path)).length,
-    individuals: seen.individual.size,
   };
 }
 

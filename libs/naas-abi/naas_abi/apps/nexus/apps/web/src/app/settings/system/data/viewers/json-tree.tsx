@@ -3,7 +3,7 @@
 /** A collapsible, typed JSON tree. Understands the document service's tagged values. */
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
-import { CopyButton } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 
 const ARRAY_PAGE = 100;
 const STRING_CLIP = 400;

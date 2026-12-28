@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
-import { authFetch } from '@/stores/auth';
+import { authFetch, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 
 async function failure(res: Response, fallback: string): Promise<Error> {
   const payload = await res.json().catch(() => ({}));
@@ -54,7 +54,8 @@ export function CreatedOntologyActions({ path, name }: { path: string; name: str
   const download = async () => {
     setBusy('download');
     try {
-      const res = await authFetch(`${getApiUrl()}/api/ontology/export${ontologyApiQuery({ ontology_path: path })}`);
+      // An export: a long read, under its own bound (#2065).
+      const res = await authFetch(`${getApiUrl()}/api/ontology/export${ontologyApiQuery({ ontology_path: path })}`, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
       if (!res.ok) throw await failure(res, 'Could not download the ontology');
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement('a');

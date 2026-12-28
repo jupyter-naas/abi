@@ -477,6 +477,7 @@ class EngineJobLoader:
             ),
             **{
                 "retention": self.configuration.jobs.retention.to_retention(),
+                "auto_pause": self.configuration.jobs.auto_pause.to_auto_pause(),
                 **self.host_options,
             },
         )

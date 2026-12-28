@@ -119,7 +119,7 @@ export function PlatformStatusFooter() {
   const requestDeckRefresh = useSlidesStore((s) => s.requestDeckRefresh);
 
   const isSlides = officeSurfaceFromPath(pathname).onSlides;
-  const isCode = pathname.includes('/code') || pathname.includes('/ide');
+  const isCode = pathname.includes('/code');
   const pathRepo = parseCodeRepoFromPath(pathname);
 
   const slidesBranch =

@@ -52,31 +52,33 @@ class MicrosoftOutlookAdapter(IEmailAdapter):
         self._client_secret = client_secret
         self._user = user
         self._client = client
-        self._token: str | None = None
+        # One msal app for the life of the adapter: acquire_token_for_client() serves the
+        # token from msal's cache and fetches a new one when it is about to expire.
+        self._msal_app: Any | None = None
 
     # ── Auth ──────────────────────────────────────────────────────────────────
 
     def _get_token(self) -> str:
+        """A valid Graph token. Never cached here: app-only tokens last about an hour,
+        and msal renews them on demand."""
         if self._client is not None:
             return self._client.get_token()
-        if self._token:
-            return self._token
 
-        import msal  # lazy — optional extra
+        if self._msal_app is None:
+            import msal  # lazy — optional extra
 
-        app = msal.ConfidentialClientApplication(
-            client_id=self._client_id,
-            authority=f"https://login.microsoftonline.com/{self._tenant_id}",
-            client_credential=self._client_secret,
-        )
-        result = app.acquire_token_for_client(scopes=_SCOPE)
+            self._msal_app = msal.ConfidentialClientApplication(
+                client_id=self._client_id,
+                authority=f"https://login.microsoftonline.com/{self._tenant_id}",
+                client_credential=self._client_secret,
+            )
+        result = self._msal_app.acquire_token_for_client(scopes=_SCOPE)
         if "access_token" not in result:
             raise EmailDeliveryError(
                 f"Microsoft Graph token error: {result.get('error')} — "
                 f"{result.get('error_description')}"
             )
-        self._token = result["access_token"]
-        return self._token
+        return result["access_token"]
 
     # ── HTTP transport ────────────────────────────────────────────────────────
 
@@ -87,15 +89,22 @@ class MicrosoftOutlookAdapter(IEmailAdapter):
 
         import requests  # lazy
 
-        response = requests.post(
-            url,
-            headers={
-                "Authorization": f"Bearer {self._get_token()}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=30,
-        )
+        def post_once() -> Any:
+            return requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {self._get_token()}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=30,
+            )
+
+        response = post_once()
+        if response.status_code == 401:
+            # Token rejected (expired or revoked early): drop msal's cache and retry once.
+            self._msal_app = None
+            response = post_once()
         if response.status_code >= 400:
             detail = response.text.strip() or response.reason
             raise EmailDeliveryError(

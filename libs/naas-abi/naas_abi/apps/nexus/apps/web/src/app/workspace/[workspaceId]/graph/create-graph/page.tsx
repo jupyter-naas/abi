@@ -336,7 +336,7 @@ export default function CreateGraphPage() {
   };
 
   const handleCancel = () => {
-    router.push(`/workspace/${workspaceId}/graph/network`);
+    router.push(`/workspace/${workspaceId}/graph/explorer`);
   };
 
   const handleSubmit = async () => {
@@ -402,7 +402,7 @@ export default function CreateGraphPage() {
 
   const openGraph = () => {
     if (!created) return;
-    router.push(`/workspace/${workspaceId}/graph/explore`);
+    router.push(`/workspace/${workspaceId}/graph/explorer?graph=${encodeURIComponent(created.uri)}&view=instances`);
   };
 
   const resetForm = () => {

@@ -792,7 +792,9 @@ describe('PoliciesView: a policy owned at another level', () => {
     for (let i = 0; i < 4; i++) await mounted.flush();
     const header = document.querySelector('[aria-label="Policy Graph reader"] [data-instance-header]');
     expect(header?.querySelector('[data-instance-name]')?.textContent).toBe('Graph reader');
-    expect(header?.querySelector('[data-instance-ids]')?.textContent).toBe('pol_1');
+    // Its id is behind Copy id, not printed.
+    expect(header?.querySelector('[data-instance-ids]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     // Its sections: Info (no title), Configuration, then Held by with its "+ Attach".
     const page = document.querySelector('[aria-label="Policy Graph reader"]');
     expect([...(page?.querySelectorAll('h3') ?? [])].map((h) => h.textContent)).toEqual(['Configuration', 'Held by']);

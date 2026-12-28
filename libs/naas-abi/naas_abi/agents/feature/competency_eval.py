@@ -77,7 +77,7 @@ def _watch_tools(agent: Any, sink: list[str]) -> None:
 
 def _feature_context(spec: FeatureAgentSpec, workspace_id: str) -> dict[str, Any]:
     key = spec.feature_keys[0]
-    route = {"graph": "graph/network", "agents": "settings/agents"}.get(
+    route = {"graph": "graph/explorer", "agents": "settings/agents"}.get(
         key, key.split(".")[0]
     )
     return {"key": key, "path": f"/workspace/{workspace_id}/{route}"}

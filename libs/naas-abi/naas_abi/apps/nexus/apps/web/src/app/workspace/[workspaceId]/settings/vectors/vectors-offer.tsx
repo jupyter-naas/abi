@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
@@ -27,6 +28,7 @@ import {
   VECTOR_OFFER_EXPORT_HEADERS,
   bulkChanges,
   rowNote,
+  rowSwitchable,
   vectorOfferCellValues,
   vectorOfferExportRow,
   vectorOfferSearchTexts,
@@ -123,7 +125,10 @@ export function VectorsOffer({
   };
 
   const toggle = (row: VectorOfferRow, on: boolean) =>
-    void save({ [row.collection]: on }, `${row.collection}: ${on ? 'offered' : 'not offered'}.`);
+    void save(
+      { [row.collection]: on },
+      `${row.collection}: ${on ? (state?.gives && !row.given ? 'given' : 'offered') : state?.gives ? 'taken back' : 'not offered'}.`
+    );
 
   const applyBulk = async (id: string) => {
     const on = id === 'on';
@@ -131,7 +136,7 @@ export function VectorsOffer({
     const count = Object.keys(changes).length;
     await save(changes, `${count} collection${count === 1 ? '' : 's'} ${on ? 'offered' : 'taken back'}.`);
   };
-  const skipped = () => rows.filter((row) => selection.selected.has(row.collection) && !row.editable).length;
+  const skipped = () => rows.filter((row) => selection.selected.has(row.collection) && !rowSwitchable(row)).length;
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
@@ -177,11 +182,7 @@ export function VectorsOffer({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-vectors-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="vectors-notice">{notice}</StatusLine>
       {state?.error && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
           {state.error}
@@ -217,7 +218,7 @@ export function VectorsOffer({
                 leading={
                   <SelectAllCell
                     selection={selection}
-                    keys={shown.filter((row) => row.editable).map((row) => row.collection)}
+                    keys={shown.filter(rowSwitchable).map((row) => row.collection)}
                     noun="collection"
                     disabled={saving}
                   />
@@ -233,7 +234,7 @@ export function VectorsOffer({
                         selection={selection}
                         rowKey={row.collection}
                         label={row.collection}
-                        disabled={saving || !row.editable}
+                        disabled={saving || !rowSwitchable(row)}
                       />
                       <td>
                         <span className="font-medium text-foreground">{row.collection}</span>
@@ -241,7 +242,7 @@ export function VectorsOffer({
                       <td>
                         <Checkbox
                           checked={row.offered}
-                          disabled={!row.editable || saving}
+                          disabled={!rowSwitchable(row) || saving}
                           aria-label={`Offer ${row.collection}`}
                           data-offered={row.collection}
                           onCheckedChange={(checked) => toggle(row, checked)}

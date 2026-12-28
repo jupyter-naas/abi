@@ -9,7 +9,15 @@
 import { authFetch } from '@/stores/auth';
 import { createDataApi, type DataApi, type Fetch, type Result } from '@/app/settings/system/data/data-api';
 import type { ResourceDetail, ResourceEntry, ResourcePage } from '@/app/settings/system/data/data-types';
-import type { DatasetInfo, DatasetPartition, DatasetQueryResult, DatasetSnapshot, DatasetsScope } from './datasets-types';
+import type {
+  DatasetInfo,
+  DatasetNamespaceAbout,
+  DatasetPartition,
+  DatasetQueryResult,
+  DatasetSnapshot,
+  DatasetsScope,
+} from './datasets-types';
+import { withNamespaceAbout } from './datasets-model';
 
 export interface PreviewOptions {
   limit?: number;
@@ -95,7 +103,10 @@ export function createWorkspaceDatasetsApi(workspaceId: string, fetcher: Fetch =
   };
   return {
     scope: 'workspace',
-    list: async (signal) => (await get<{ datasets?: DatasetInfo[] }>('/', {}, signal)).datasets ?? [],
+    list: async (signal) => {
+      const answer = await get<{ datasets?: DatasetInfo[]; namespaces?: DatasetNamespaceAbout[] }>('/', {}, signal);
+      return withNamespaceAbout(answer.datasets ?? [], answer.namespaces ?? []);
+    },
     rows: async (namespace, signal) =>
       (await get<{ rows?: Record<string, number> }>('/rows', { namespace }, signal)).rows ?? {},
     describe: (namespace, name, signal) => get<DatasetInfo>(`/${seg(namespace)}/${seg(name)}`, {}, signal),

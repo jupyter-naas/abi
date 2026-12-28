@@ -17,7 +17,7 @@ import {
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiQuery } from '@/lib/ontology-query';
-import { authFetch } from '@/stores/auth';
+import { authFetch, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 import { useOntologyStore } from '@/stores/ontology';
 import { KpiCard } from '@/components/ui/kpi-card';
 
@@ -152,8 +152,11 @@ export default function OntologyExportPage() {
     setExporting(true);
     setExportError(null);
     try {
+      // An export: a long read, under its own bound (#2065).
       const res = await authFetch(
         `${getApiUrl()}/api/ontology/export${ontologyApiQuery({ ontology_path: activePath })}`,
+        {},
+        { timeoutMs: LONG_READ_TIMEOUT_MS },
       );
       if (!res.ok) throw new Error(`Failed to export ontology (${res.status})`);
 

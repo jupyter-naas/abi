@@ -17,7 +17,5 @@ export default async function GraphPage({
   if (view === 'create-individual') {
     redirect(`${base}/create-individual`);
   }
-
-  if (view === 'entities') redirect(`${base}/network`);
   redirect(`${base}/explorer`);
 }

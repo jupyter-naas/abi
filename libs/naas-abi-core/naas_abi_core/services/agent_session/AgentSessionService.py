@@ -110,8 +110,12 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionFileRead,
     AgentSessionOfferRefused,
     AgentSessionPrompted,
+    AgentSessionQuestionAsked,
+    AgentSessionQuestionWithdrawn,
+    AgentSessionResumed,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+    AllSessionsListed,
 )
 from naas_abi_core.services.agent_session.paste_files import (
     NO_FILES_ON_MACHINES,
@@ -530,6 +534,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             guard=self._guard,
             clock=self.clock,
             record=self._record_activity,
+            emit=self._emit,
             grants=lambda sandbox: self.access_ops.grants(sandbox),
             max_write_attempts=sandbox_policy_write_attempts,
             write_workers=sandbox_policy_write_workers,
@@ -558,6 +563,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 session_id, kind, data, timeout=ACCESS_NOTE_SECONDS
             ),
             record=self._record_activity,
+            emit=self._emit,
         )
         self.access_watchers = AccessRequestWatchers(
             ops=self.access_ops,
@@ -725,6 +731,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             record=self._record_activity,
             clock=self.clock,
             new_id=lambda: self.ids.new("login"),
+            emit=self._emit,
         )
 
     def logins_offered(self, container: str | None) -> bool:
@@ -1561,6 +1568,15 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)
         state = self.runner.resume(session, credential)
+        self._emit(
+            AgentSessionResumed(
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                profile_id=session.profile_id,
+            )
+        )
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         return state
@@ -1655,12 +1671,20 @@ class AgentSessionService(ServiceBase, AgentSessions):
         page = self.store.list_sessions(
             workspace_id=workspace_id, state=state, cursor=cursor, limit=limit
         )
-        return SessionPage(
-            items=self._guard.filter(
-                "ListAllSessions", "session", page.items, lambda s: [s.owner, s.id]
-            ),
-            cursor=page.cursor,
+        items = self._guard.filter(
+            "ListAllSessions", "session", page.items, lambda s: [s.owner, s.id]
         )
+        if items:
+            # An administrator read every person's sessions: how many, not which.
+            self._emit(
+                AllSessionsListed(
+                    user=call_subject(),
+                    workspace_id=workspace_id,
+                    state=state.value if state is not None else None,
+                    count=len(items),
+                )
+            )
+        return SessionPage(items=items, cursor=page.cursor)
 
     def get(self, session_id: str) -> Session:
         """The session. One whose agent this engine brings up again (a resume, or a
@@ -1738,7 +1762,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         ``answer`` (``accept`` with ``{"answer": ...}``, ``decline``,
         ``cancel``); a cancel or the end of the turn answers it ``cancel``.
         Only the owner, during a turn (``NO_TURN``)."""
-        session, _principal = self._act("AskUser", session_id)
+        session, principal = self._act("AskUser", session_id)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
         message = (message or "").strip()
@@ -1758,17 +1782,38 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 f"At most {MAX_CHOICES} different choices of 1 to "
                 f"{CHOICE_CHARS} characters"
             )
-        return self.runner.open_question(
+        request_id = self.runner.open_question(
             session.id, {"message": message, "schema": question_schema(choices)}
         )
+        # The request and how many choices: never the question's text.
+        self._emit(
+            AgentSessionQuestionAsked(
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session.id,
+                request_id=request_id,
+                choice_count=len(choices or ()),
+            )
+        )
+        return request_id
 
     def withdraw_question(self, session_id: str, request_id: str) -> bool:
         """The asker's call ended before the answer (the MCP tool ``ask``):
         the question ``request_id`` answers ``cancel``, by the service. The
         same right as ``ask`` (``AskUser``); only a question that ``ask``
         opened. False when it is not open any more."""
-        session, _principal = self._act("AskUser", session_id)
-        return self.runner.withdraw_question(session.id, request_id)
+        session, principal = self._act("AskUser", session_id)
+        withdrawn = self.runner.withdraw_question(session.id, request_id)
+        if withdrawn:
+            self._emit(
+                AgentSessionQuestionWithdrawn(
+                    user=principal,
+                    actor=self._acting_account(),
+                    session_id=session.id,
+                    request_id=request_id,
+                )
+            )
+        return withdrawn
 
     # -- profiles -------------------------------------------------------------------
 

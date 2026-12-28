@@ -17,6 +17,7 @@ from naas_abi_core.engine.nats_auth import (
     APP_AUDIENCE,
     CODING_AUDIENCE,
     PREVIEW_AUDIENCE,
+    RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
     InvalidServiceTokenError,
 )
@@ -1430,3 +1431,114 @@ def test_a_host_token_for_a_job_keeps_the_scope_of_the_call_that_stored_it(
 
     unscoped = iam.issue_host_token(api, recipient, user(bob.id))
     assert hosts.verify(unscoped.token).scope is None
+
+
+# -- a relying app's token (#2046) ----------------------------------------------------------
+
+PORTAL_SCOPE = [{"effect": "Allow", "actions": [QUERY], "resources": [graph("*")]}]
+
+
+def _relying(iam, user_id, **fields):
+    fields.setdefault("resource", "portal")
+    fields.setdefault("scope", PORTAL_SCOPE)
+    return _vouched(iam, user_id, RELYING_APP_AUDIENCE, **fields)
+
+
+def test_a_vouched_user_gets_a_relying_app_token_bound_to_the_app_and_narrowed(
+    h, iam, bob
+):
+    issued = _relying(iam, bob.id, ttl_seconds=120)
+    claims = _verify(iam, issued.token, RELYING_APP_AUDIENCE)
+    assert claims.subject == bob.id and claims.kind == "user"
+    assert claims.audience == RELYING_APP_AUDIENCE
+    assert claims.resource == "portal"
+    assert [dict(s) for s in claims.scope] == PORTAL_SCOPE
+    assert claims.actor is None and claims.groups == ()
+    assert 0 < claims.lifetime <= 120
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"resource": None},
+        {"resource": ""},
+        {"resource": " portal"},
+        {"scope": None},
+        {"scope": []},
+        {"groups": ["grp_x"]},
+    ],
+)
+def test_a_relying_app_token_is_never_unbound_unnarrowed_or_grouped(
+    h, iam, bob, fields
+):
+    with pytest.raises(ValueError):
+        _relying(iam, bob.id, **fields)
+
+
+def test_a_suspended_user_gets_no_relying_app_token(h, iam, bob):
+    h.admin("suspend_principal", bob.id)
+    with pytest.raises(KeyRefusedError):
+        _relying(iam, bob.id)
+
+
+def test_only_a_first_party_makes_a_relying_app_token(h, iam, bob):
+    module = h.service_account("module/acme/rogue")
+    h.grant(module.id, statement("Allow", ["iam:ExchangeToken"], ["*"]))
+    with h.as_(module), pytest.raises(PermissionDeniedError):
+        iam.exchange_token(
+            TokenExchange(
+                subject_token=bob.id,
+                subject_token_type=TOKEN_TYPE_SESSION,
+                audience=RELYING_APP_AUDIENCE,
+                resource="portal",
+                scope=PORTAL_SCOPE,
+            )
+        )
+
+
+def test_no_other_token_becomes_a_relying_app_token(h, iam, bob):
+    session = _session_token(h, iam, bob)
+    with pytest.raises(PermissionDeniedError):
+        _exchange(
+            iam,
+            subject_token=session,
+            subject_token_type=TOKEN_TYPE_JWT,
+            audience=RELYING_APP_AUDIENCE,
+            resource="portal",
+            scope=PORTAL_SCOPE,
+        )
+    iam.identity_authenticator = _Idp(bob.id)
+    with pytest.raises(PermissionDeniedError):
+        _exchange(
+            iam,
+            subject_token="good",
+            subject_token_type=TOKEN_TYPE_ID_TOKEN,
+            audience=RELYING_APP_AUDIENCE,
+            resource="portal",
+            scope=PORTAL_SCOPE,
+        )
+    key = _key(h, bob).value
+    with pytest.raises((KeyRefusedError, PermissionDeniedError, ValueError)):
+        _by_key(iam, key, RELYING_APP_AUDIENCE)
+
+
+def test_a_relying_app_token_is_exchanged_into_nothing_and_read_nowhere_by_default(
+    h, iam, bob
+):
+    token = _relying(iam, bob.id).token
+    assert RELYING_APP_AUDIENCE not in nats_auth.DELEGATED_AUDIENCES
+    for audience in (SESSION_AUDIENCE, *ALL_DELEGATED, RELYING_APP_AUDIENCE):
+        with pytest.raises((InvalidServiceTokenError, PermissionDeniedError)):
+            _exchange(
+                iam,
+                subject_token=token,
+                subject_token_type=TOKEN_TYPE_JWT,
+                audience=audience,
+                resource="portal",
+                scope=PORTAL_SCOPE,
+            )
+    # The kernel's verifiers (its own audience, the agent's) refuse it.
+    with pytest.raises(InvalidServiceTokenError):
+        _verify(iam, token)
+    with pytest.raises(InvalidServiceTokenError):
+        _verify(iam, token, *nats_auth.KERNEL_AUDIENCES)

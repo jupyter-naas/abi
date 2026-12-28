@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from naas_abi_core.services.work.coordinators.domain.models import CreatedTask
 from naas_abi_core.services.work.host import organisation_adapters
 from naas_abi_core.services.work.host.organisation_adapters import HostWaitFacts
 from naas_abi_core.services.work.waits.domain.models import Facts, ProjectFact
@@ -98,6 +99,9 @@ class TaskScope:
     async def of_task(self, task_id: int):
         return self.work if task_id == 44 else None
 
+    async def of_project(self, project_id: int):
+        return self.work if project_id == 7 else None
+
     async def of_session(self, session_id: str):
         return (self.work, 44) if session_id == "s-44" else None
 
@@ -131,6 +135,22 @@ class Recording:
     async def reopen_pull(self, task_id):
         self.ran.append("reopen_pull")
         return 3
+
+    async def note(self, task_id, author, body):
+        self.ran.append("note")
+
+    async def move(self, task_id, column, expect, who):
+        self.ran.append("move")
+
+    async def unlink(self, task_id, other_id, who):
+        self.ran.append("unlink")
+        return True
+
+    async def new_task(
+        self, project_id, title, description, column, who, key=None, owner=None
+    ):
+        self.ran.append("new_task")
+        return CreatedTask(46, title, "Ready")
 
 
 class Rights:
@@ -224,3 +244,56 @@ async def test_a_coordinator_links_only_to_a_task_its_person_reads(monkeypatch):
         await agents.link(44, 44, True, "usr_mia")
     assert inner.ran == []
     assert denied.asked == [("LinkTasks", 7, 44), ("GetTask", 7, 44)]
+
+
+async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeypatch):
+    """Each write done records `coordinator_<write>` with its ids, never its title, body or note text; a refused one
+    records nothing."""
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    audited: list[tuple[str, dict]] = []
+
+    def audit(operation, ids):
+        audited.append((operation, ids))
+
+    denied = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights("AddNote"),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    with pytest.raises(organisation_adapters.ActionRefused):
+        await denied.note(44, "usr_mia", "A secret note")
+    assert audited == []
+
+    agents = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights(),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    await agents.restart(44, "builder")
+    await agents.resume("s-44")
+    await agents.remind("s-44")
+    await agents.note(44, "usr_mia", "A secret note")
+    await agents.subtask(44, "A secret title", "", (), "usr_mia")
+    await agents.move(44, "review", "in_progress", "usr_mia")
+    await agents.retry_landing(44)
+    await agents.reopen_pull(44)
+    await agents.new_task(7, "A secret title", "A secret body", None, "usr_mia")
+    await agents.link(44, 44, True, "usr_mia")
+    await agents.unlink(44, 44, "usr_mia")
+    assert audited == [
+        ("coordinator_restart", {"task": 44}),
+        ("coordinator_resume", {"session": "s-44"}),
+        ("coordinator_remind", {"session": "s-44"}),
+        ("coordinator_note", {"task": 44}),
+        ("coordinator_subtask", {"task": 45, "other": 44}),
+        ("coordinator_move", {"task": 44, "source": "in_progress", "target": "review"}),
+        ("coordinator_retry_landing", {"task": 44}),
+        ("coordinator_reopen_pull", {"task": 44}),
+        ("coordinator_new_task", {"project": 7, "task": 46}),
+        ("coordinator_link", {"task": 44, "other": 44}),
+        ("coordinator_unlink", {"task": 44, "other": 44}),
+    ]
+    assert "secret" not in repr(audited)

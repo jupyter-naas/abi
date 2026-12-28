@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { accountSettingsNavFor, accountSettingsNavVisible } from './nav';
+import { accountSettingsNav, accountSettingsNavFor, accountSettingsNavVisible } from './nav';
 
 const labels = (items: { label: string }[]) => items.map((item) => item.label);
 
 describe('Account menu', () => {
-  it('lists the profile, the appearance and the API keys, and hides the unfinished sections', () => {
-    expect(accountSettingsNavVisible.map((item) => item.href)).toEqual([
+  it('lists every account page there is', () => {
+    expect(accountSettingsNav.map((item) => item.href)).toEqual([
       '/account/profile',
       '/account/appearance',
       '/account/api-keys',
+      '/account/notifications',
+      '/account/machines',
+      '/account/logins',
     ]);
   });
 });

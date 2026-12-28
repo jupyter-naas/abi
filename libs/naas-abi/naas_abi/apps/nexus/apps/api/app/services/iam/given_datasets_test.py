@@ -37,7 +37,7 @@ def test_the_namespaces_a_workspace_closes_are_a_deny_of_its_offer_and_back():
 
 def test_closing_past_the_pattern_limit_writes_parts():
     closed = [f"ns{i:03}" for i in range(MAX_PATTERNS + 3)]
-    statements = given_datasets.statements(closed)
+    statements = given_datasets.statements(closed=closed)
     assert [s["sid"] for s in statements] == ["OfferDatasetsDeny", "OfferDatasetsDeny2"]
     assert offer_of({"statements": statements}).datasets_closed == frozenset(closed)
 

@@ -2,14 +2,12 @@
 
 /**
  * What the data explorer adds to the kit (`components/ui`): a status pill, a keyboard key,
- * a tooltip, a copy button, relative times, an avatar, a history row and a property row. Badges, notices,
+ * a tooltip, relative times, an avatar, a history row and a property row. Badges, notices,
  * empty states, dialogs and toasts come from the kit.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { Check, Copy } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { absoluteTime, initials, relativeTime } from './data-model';
 
 /** The kit's badge variants (``ui/badge``), used for every status tone of the explorer. */
@@ -50,30 +48,6 @@ export function Hint({
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
-  );
-}
-
-export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const timer = window.setTimeout(() => setDone(false), 1400);
-    return () => window.clearTimeout(timer);
-  }, [done]);
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="data-copy-button h-7 w-7"
-      aria-label={done ? 'Copied' : label}
-      title={done ? 'Copied' : label}
-      onClick={(event) => {
-        event.stopPropagation();
-        void navigator.clipboard?.writeText(value).then(() => setDone(true));
-      }}
-    >
-      {done ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-    </Button>
   );
 }
 

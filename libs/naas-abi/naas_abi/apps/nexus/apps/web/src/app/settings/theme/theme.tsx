@@ -6,6 +6,7 @@ import { Badge, CountBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, type DialogSide, type DialogSize } from '@/components/ui/dialog';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -14,9 +15,10 @@ import { useHoverTip } from '@/components/ui/hover-tip';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
-import { Notice } from '@/components/ui/notice';
+import { LoadError, Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { SearchBox } from '@/components/ui/search-box';
+import { StatusLine } from '@/components/ui/status-line';
 import { Progress } from '@/components/ui/progress';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
@@ -154,6 +156,9 @@ export default function ThemePage() {
           <Button size="icon" variant="secondary" aria-label="More"><MoreHorizontal size={14} /></Button>
           <Button size="icon" variant="destructive-ghost" aria-label="Delete"><Trash2 size={14} /></Button>
         </Row>
+        <Row label="copy">
+          <CopyButton value="usr_8f2c" label="Copy id" />
+        </Row>
       </Specimen>
 
       <Specimen id="badges" entries={sections.badges}>
@@ -216,8 +221,12 @@ export default function ThemePage() {
       <Specimen id="notices" entries={sections.notices}>
         <Notice tone="success">Changes saved.</Notice>
         <Notice tone="error">The workspace could not be loaded. Try again in a moment.</Notice>
+        <LoadError onRetry={() => toast({ tone: 'info', title: 'Read again' })}>Could not load the agents.</LoadError>
         <Notice tone="warning">This key expires in 3 days.</Notice>
         <Notice tone="info">Members see this page read-only.</Notice>
+        <Row label="status line">
+          <StatusLine>Read all graphs: on.</StatusLine>
+        </Row>
       </Specimen>
 
       <Specimen id="empty" entries={sections.empty}>

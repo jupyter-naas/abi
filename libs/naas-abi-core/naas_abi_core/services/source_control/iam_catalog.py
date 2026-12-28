@@ -47,7 +47,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=2,
+    version=3,
     resource_types=(
         ResourceType(
             "repo",
@@ -176,6 +176,7 @@ CATALOG = ActionCatalog(
             ("proposal",),
             "update_proposal",
             description="Close, reopen or retarget a proposal, or change its text.",
+            events=event_types(EVENTS, "ProposalUpdated"),
         ),
         _action(
             "MintRepoToken",
@@ -198,6 +199,12 @@ CATALOG = ActionCatalog(
             "mint_revocable_git_token",
             events=event_types(EVENTS, "GitTokenMinted"),
         ),
-        _action("RevokeGitToken", "write", ("forge_user",), "revoke_git_token"),
+        _action(
+            "RevokeGitToken",
+            "write",
+            ("forge_user",),
+            "revoke_git_token",
+            events=event_types(EVENTS, "GitTokenRevoked"),
+        ),
     ),
 )

@@ -87,6 +87,12 @@
   overflow: auto;
 }
 
+/* A floating bar (unsaved changes, batch) is shown: the end of the page scrolls clear of it
+   (#2067). Only the scroll extent grows; nothing above moves. */
+.org-settings-layout-main:has(.org-settings-general-draft) {
+  padding-bottom: calc(var(--space-6) * 2 + var(--space-12) * 2);
+}
+
 /* The centered 896px column is retired: every settings page fills the shell's
    width, like the System pages (their own panes keep their padding). */
 
@@ -158,7 +164,6 @@
   .org-settings-layout-body-mobile-list {
     flex-direction: column;
     overflow: auto;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   .org-settings-layout-body-mobile-list .settings-layout-nav {
@@ -191,7 +196,6 @@
     flex: 1;
     min-width: 0;
     padding: var(--space-4);
-    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom, 0px));
     overflow: auto;
   }
 

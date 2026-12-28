@@ -68,7 +68,7 @@ CATALOG = ActionCatalog(
     # 12: the accounts of the work service's agents (``agent_account``,
     # ``agent_accounts.py``): CreateAgentAccount, UpdateAgentAccount,
     # DeleteAgentAccount, in process only, sealed to ``work``.
-    version=13,
+    version=14,
     resource_types=(
         ResourceType("principal", id="opaque", placement="platform"),
         ResourceType(
@@ -350,9 +350,25 @@ CATALOG = ActionCatalog(
         _action("RewriteNames", "admin", ("container",)),
         _action("RegisterCatalog", "admin", ("catalog",), "register_catalog"),
         # In process only: the work service makes and changes its agents' accounts.
-        _action("CreateAgentAccount", "admin", ("agent_account",), creates=True),
-        _action("UpdateAgentAccount", "admin", ("agent_account",)),
-        _action("DeleteAgentAccount", "admin", ("agent_account",)),
+        _action(
+            "CreateAgentAccount",
+            "admin",
+            ("agent_account",),
+            creates=True,
+            events=("ServiceAccountChange",),
+        ),
+        _action(
+            "UpdateAgentAccount",
+            "admin",
+            ("agent_account",),
+            events=("ServiceAccountChange",),
+        ),
+        _action(
+            "DeleteAgentAccount",
+            "admin",
+            ("agent_account",),
+            events=("ServiceAccountChange",),
+        ),
     ),
 )
 

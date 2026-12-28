@@ -87,15 +87,32 @@
 /* Unsaved edits kept across navigation (and a conflict with a newer saved organization).
    In the context's primary color (--primary: the workspace's or the organization's, as
    their Save button), never Nexus's own green (--color-primary). */
+/* Out of the page's flow (#2067): it floats at the bottom of the window, over the content,
+   so appearing it moves nothing under the pointer. The batch bar of the settings tables
+   (bulk-access) shares it. */
 .org-settings-general-draft {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  width: max-content;
+  max-width: calc(100vw - var(--space-8));
   padding: var(--space-3) var(--space-4);
   border: 1px solid hsl(var(--primary) / 0.35);
   border-radius: var(--org-border-radius, 0px);
-  background-color: hsl(var(--primary) / 0.06);
+  background-color: var(--card-hex);
+  box-shadow: 0 8px 24px hsl(var(--foreground) / 0.12);
+}
+
+/* Two bars at once (Settings › Features: levels changed, then rows selected): the batch bar
+   sits above the unsaved one, so Discard stays in reach (#2067). */
+body:has(.org-settings-general-draft:not([data-bulk-bar])) .org-settings-general-draft[data-bulk-bar] {
+  bottom: calc(var(--space-6) + var(--space-12) + var(--space-2) + env(safe-area-inset-bottom, 0px));
 }
 
 .org-settings-general-draft-text {

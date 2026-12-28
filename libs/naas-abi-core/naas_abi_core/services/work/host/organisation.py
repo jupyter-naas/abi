@@ -270,6 +270,9 @@ class OrganisationBinding:
     action_rights: Callable[[OrganisationContext], ActionRights | None] = lambda ctx: (
         None
     )
+    # The audit event of a coordinator's checked write for its person (operation, its ids), in the call's context:
+    # `WorkService._audit`. Never raises.
+    audit: Callable[[str, dict[str, Any]], None] = lambda operation, attributes: None
     # Why the caller may not merge into a repository a task lands in (repository, pull request number), None when they
     # may: asked in a request approver's call before a step that lands the task. None: never asked.
     merge_rights: Callable[[str | None, int | None], str | None] | None = None
@@ -823,7 +826,9 @@ def compose_organisation(
     ops_tasks = (
         task_agents
         if action_rights is None
-        else CheckedTaskAgents(scope, binding.task_sessions, action_rights)
+        else CheckedTaskAgents(
+            scope, binding.task_sessions, action_rights, audit=binding.audit
+        )
     )
 
     # Routing is built after the coordinators, whose open items read what it holds: read through this cell.

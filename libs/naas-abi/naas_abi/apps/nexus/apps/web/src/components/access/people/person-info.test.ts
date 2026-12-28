@@ -28,7 +28,9 @@ describe('A person’s page, shown alone', () => {
     expect(document.querySelector('h3')).toBeNull(); // Info has no title: the page's own is above it
     const header = document.querySelector('[data-instance-header]');
     expect(header?.querySelector('[data-instance-name]')?.textContent).toBe('Ann Analyst');
-    expect(header?.querySelector('[data-instance-ids]')?.textContent).toBe('usr_ann');
+    // Its id is behind Copy id, not printed.
+    expect(header?.querySelector('[data-instance-ids]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(header?.querySelector('[data-instance-meta]')?.textContent).toContain('ann@example.com');
     expect(header?.querySelector('[data-action="view-as"]')).not.toBeNull();
     expect(header?.querySelector('img')).toBeNull(); // no picture: none shown

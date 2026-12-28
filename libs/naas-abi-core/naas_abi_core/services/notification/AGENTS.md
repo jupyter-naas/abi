@@ -19,6 +19,7 @@ notification/
 ├── NotificationJobs.py        # notification_email (each minute), notification_cleanup (daily)
 ├── webpush.py                 # RFC 8291 (aes128gcm) encryption, RFC 8292 VAPID, HttpxPushSender
 ├── iam_catalog.py             # the notification:* actions
+├── ontologies/modules/NotificationEventOntology.{ttl,py}   # audit events
 ├── adapters/notification_nats_contract.py   # subjects, error codes, protobuf conversions
 ├── adapters/primary/notification__primary_adapter__NATS.py
 ├── adapters/secondary/
@@ -297,6 +298,27 @@ verified caller. Errors over NATS: `PERMISSION_DENIED`, `NOT_FOUND`,
 `DEVICE_NOT_FOUND`, `PUSH_NOT_CONFIGURED`, `NOTIFICATIONS_DISABLED`,
 `CONFLICT` (retryable).
 
+## Audit events
+
+Each write action names its event in `ActionSpec.events` (catalog version 2),
+and each event type names its action back (`abi:realizesAction`). The events
+go through `EventService.emit` (never raised; none when no event service is
+wired):
+
+| Operation | Event | Fields |
+|---|---|---|
+| `notify` (each item made or changed) | `NotificationSent` | recipient, id, category, key, producer, container |
+| `close` (one or more closed) | `NotificationsClosed` | key, producer, count |
+| `mark_read` (one or more read) | `NotificationsRead` | count |
+| `close_wait` | `NotificationWaitClosed` | id, category, key, producer |
+| `set_preferences` | `NotificationPreferencesSet` | the categories it names |
+| `add_device`, `remove_device` | `PushDeviceAdded`, `PushDeviceRemoved` | the device id |
+| `send_test` | `NotificationTestSent` | id |
+
+No event holds a title, a body, a link, a push endpoint (a capability URL),
+a push key or a device label. A notify of the same item with the same text,
+or a refused call, records nothing.
+
 ## Tests
 
 ```bash
@@ -306,6 +328,7 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/webpush_tes
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_store__generic_test.py
 # In process and over NATS (needs nats-server on PATH):
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_authorization_test.py --import-mode=importlib
+uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_events_test.py
 uv run pytest libs/naas-abi-sdk/tests/test_notification.py
 ```
 

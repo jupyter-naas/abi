@@ -12,6 +12,7 @@
  * or per feed from the Feed Layers table (built-in and graph layers are
  * one-layer feeds there).
  */
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -42,6 +43,7 @@ import {
 import { mapsIconMap } from '@/app/workspace/[workspaceId]/maps/lib/maps-icons';
 import { facilityClassIcon } from '@/app/workspace/[workspaceId]/maps/lib/maps-facility-class-symbology';
 import { MapsAccessCell, useMapsPermissions } from '@/app/workspace/[workspaceId]/maps/components/maps-settings-access';
+import { MapsAccessModePanel } from '@/app/workspace/[workspaceId]/maps/components/maps-access-mode';
 import { MapsLayerEditorForm } from '@/app/workspace/[workspaceId]/maps/components/maps-layer-editor-form';
 import {
   MapsFeedLayerForm, slugifyLayerId, useFeedTypes,
@@ -294,7 +296,7 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
         {confirmDialog}
         {backBar}
         {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
-        {notice && <p className="text-xs text-muted-foreground" role="status" data-maps-notice="">{notice}</p>}
+        <StatusLine marker="maps-notice">{notice}</StatusLine>
         {loading && !creating && !feed ? (
           <Loading />
         ) : !creating && !feed ? (
@@ -432,8 +434,11 @@ function MapsSettings({ selectedFeed, selectedLayer }: { selectedFeed: string | 
       {error && <Notice tone="error"><span role="alert">{error}</span></Notice>}
       {permissions.error && <Notice tone="error"><span role="alert">{permissions.error}</span></Notice>}
       {tableError && <Notice tone="error"><span role="alert" className="whitespace-pre-line">{tableError}</span></Notice>}
-      {notice && <p className="text-xs text-muted-foreground" role="status" data-maps-notice="">{notice}</p>}
+      <StatusLine marker="maps-notice">{notice}</StatusLine>
       {!canEdit && !loading && <Notice>Only workspace owners and admins can change feeds and layers.</Notice>}
+
+      {/* Every deployment feed and basemap, or those named (#1935). */}
+      <MapsAccessModePanel workspaceId={workspaceId} canEdit={canEdit} />
 
       <Card
         title="Feed Layers"

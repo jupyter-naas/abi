@@ -9,10 +9,11 @@ import { Card as KitCard } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { RelativeTime } from '../data/data-ui';
 import { JsonTree } from '../data/viewers/json-tree';
-import { FAILED, formatMs, health, isWorkflow, statusLabel } from './jobs-model';
+import { FAILED, autoPauseReason, formatMs, health, isWorkflow, statusLabel } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
 import { Countdown, RunStrip } from './jobs-ui';
 import { RunsTable } from './runs-table';
+import { useTimeZone } from './time-zone';
 
 const KIND_ICONS: Record<string, LucideIcon> = { cron: Clock, every: Clock, event: Radio };
 
@@ -45,6 +46,7 @@ export function JobDetail({
   onOpenRun: (run: RunSummary) => void;
 }) {
   const h = health(job.recent);
+  const tz = useTimeZone();
   return (
     <div className="job-detail">
       {job.last_run && FAILED.includes(job.last_run.status) && (
@@ -59,6 +61,13 @@ export function JobDetail({
             </button>
           </div>
         </Notice>
+      )}
+
+      {job.paused && job.pause?.automatic && (
+        <p className="job-last-skipped" data-auto-paused="">
+          Paused automatically after {autoPauseReason(job.pause, tz)}. A test run every few hours resumes it once it
+          succeeds.
+        </p>
       )}
 
       {job.last_skipped && (

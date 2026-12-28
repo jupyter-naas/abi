@@ -598,6 +598,11 @@ class NexusConfig(BaseModel):
     # IdP (/idp): a login page's forms may redirect there, and /idp/authorize
     # refuses any redirect_uri on another origin. Nexus's own are implied.
     idp_client_origins: list[str] = Field(default_factory=list)
+    # Third-party web apps that sign a person in at an identity provider and call
+    # the OpenAI gateway as them (#2046): id, provider, client_id, redirect_uris,
+    # service_account, scope, admits. Checked when Nexus's settings load
+    # (services/relying_apps/registry.py).
+    relying_apps: list[dict[str, Any]] = Field(default_factory=list)
 
     enable_security_headers: bool = True
     content_security_policy: str | None = None
@@ -641,6 +646,12 @@ class NexusConfig(BaseModel):
     # Files: the limits of a folder archive (``files.archive``: max_files,
     # max_bytes, max_concurrent, max_per_user).
     files: FilesConfig = Field(default_factory=FilesConfig)
+    # Datasets (#1935): the namespaces every workspace reads, what the deployment declares
+    # of its modules' namespaces (whose, label, description), and the tables modules record
+    # theirs in. Checked by Nexus's ``Settings`` (``services/datasets/namespaces.py``).
+    shared_dataset_namespaces: list[str] = Field(default_factory=list)
+    dataset_namespaces: list[str | dict[str, Any]] = Field(default_factory=list)
+    dataset_namespace_registries: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _resolve_the_ontology_namespace(self) -> "NexusConfig":
@@ -667,6 +678,10 @@ class NexusConfig(BaseModel):
 # has no ``files:``.
 _ENV_OVERRIDABLE_NEXUS_FIELDS = (
     "files",
+    # The datasets' declarations: ``SHARED_DATASET_NAMESPACES`` and the others (JSON).
+    "shared_dataset_namespaces",
+    "dataset_namespaces",
+    "dataset_namespace_registries",
     "secret_key",
     "secrets_encryption_key",
     "environment",

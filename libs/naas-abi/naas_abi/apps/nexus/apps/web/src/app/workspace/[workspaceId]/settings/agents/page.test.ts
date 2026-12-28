@@ -38,14 +38,25 @@ vi.mock('@/stores/models', () => ({
   useModelsStore: () => ({ models: [], fetchModels: () => undefined }),
   modelDisplayName: () => null,
 }));
+// The roster as the store holds it: read for ws-1 unless a test says otherwise.
+const ROSTER = vi.hoisted(() => ({
+  agents: [] as unknown[],
+  agentsWorkspaceId: 'ws-1' as string | null,
+  lastFetchedAt: { 'ws-1': 1 } as Record<string, number>,
+  fetchAgents: async (_workspaceId: string) => undefined as void,
+}));
+// One function, as the store's: the page's read effect depends on it.
+const FETCH_AGENTS = vi.hoisted(() => (workspaceId: string) => ROSTER.fetchAgents(workspaceId));
 vi.mock('@/stores/agents', () => ({
   SETTINGS_RECONCILE_MS: 0,
   ensureAgentsSynced: async () => undefined,
   useAgentsStore: () => ({
-    agents: AGENTS,
+    agents: ROSTER.agents,
+    agentsWorkspaceId: ROSTER.agentsWorkspaceId,
+    lastFetchedAt: ROSTER.lastFetchedAt,
     addAgent: async () => undefined,
     deleteAgent: () => undefined,
-    fetchAgents: async () => undefined,
+    fetchAgents: FETCH_AGENTS,
   }),
 }));
 
@@ -70,6 +81,10 @@ import { usePolicyViewStore } from '@/components/settings/settings-policy-picker
 
 let mounted: Mounted | null = null;
 beforeEach(() => {
+  ROSTER.agents = AGENTS;
+  ROSTER.agentsWorkspaceId = 'ws-1';
+  ROSTER.lastFetchedAt = { 'ws-1': 1 };
+  ROSTER.fetchAgents = async () => undefined;
   URL_SEARCH.current = '';
   PUSHED.length = 0;
   // acme.people brings Coach (agent-01), offered by name.
@@ -280,5 +295,73 @@ describe('Workspace settings › Agents', () => {
     // The module agent's row may be selected.
     const coach = m.host.querySelector('[data-agent="agent-01"] input[data-select-row]') as HTMLInputElement | null;
     expect(coach?.disabled).toBe(false);
+  });
+
+  describe('loading, empty and failed reads (#2064)', () => {
+    // The count beside the page's title.
+    const badge = (m: Mounted) => m.host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
+
+    it('shows loading, no empty state and no count while the first read is in flight', async () => {
+      // Nothing held for ws-1 yet; the read answers when the test says so.
+      ROSTER.agents = [];
+      ROSTER.agentsWorkspaceId = null;
+      ROSTER.lastFetchedAt = {};
+      let answer!: () => void;
+      ROSTER.fetchAgents = () =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            ROSTER.agents = AGENTS;
+            ROSTER.agentsWorkspaceId = 'ws-1';
+            ROSTER.lastFetchedAt = { 'ws-1': 2 };
+            resolve();
+          };
+        });
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.textContent).toContain('Loading agents…');
+      expect(m.host.textContent).not.toContain('No agents configured');
+      expect(badge(m)).toBeNull();
+
+      answer();
+      await m.flush();
+      expect(m.host.textContent).not.toContain('Loading agents…');
+      expect(badge(m)).toBe('45 agents');
+    });
+
+    it('says a failed read failed, with Try again, instead of showing empty', async () => {
+      ROSTER.agents = [];
+      ROSTER.agentsWorkspaceId = null;
+      ROSTER.lastFetchedAt = {};
+      let reads = 0;
+      // The store swallows the failure: nothing is held for ws-1 after the read.
+      ROSTER.fetchAgents = async () => {
+        reads += 1;
+        if (reads > 1) {
+          ROSTER.agents = AGENTS;
+          ROSTER.agentsWorkspaceId = 'ws-1';
+          ROSTER.lastFetchedAt = { 'ws-1': 3 };
+        }
+      };
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Could not load the agents.');
+      expect(m.host.textContent).not.toContain('No agents configured');
+      expect(badge(m)).toBeNull();
+
+      await m.click(m.host.querySelector('[data-action="retry"]'));
+      await m.flush();
+      expect(reads).toBe(2);
+      expect(m.host.querySelector('[role="alert"]')).toBeNull();
+      expect(badge(m)).toBe('45 agents');
+    });
+
+    it('shows the empty state once the read answered with no agent', async () => {
+      ROSTER.agents = [];
+      moduleItemsFake.set({ modules: {}, offered: { agents: [] } });
+      const m = (mounted = await mount(AgentsPage, {}));
+      await m.flush();
+      expect(m.host.textContent).toContain('No agents configured');
+      expect(badge(m)).toBe('0 agents');
+    });
   });
 });

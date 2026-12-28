@@ -53,7 +53,7 @@ export default function OrgWorkspacePage() {
         // For now, redirect to first workspace since org-workspace linking
         // may not be fully set up yet
         if (workspaces.length > 0) {
-          router.replace(`/org/${orgSlug}/workspace/${workspaces[0].id}/chat`);
+          router.replace(`/org/${orgSlug}/workspace/${workspaces[0].id}/home`);
         } else {
           router.replace('/no-workspace');
         }

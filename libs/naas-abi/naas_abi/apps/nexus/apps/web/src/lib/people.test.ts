@@ -180,8 +180,8 @@ describe('the request bodies', () => {
 
 describe('the level', () => {
   it('is Member or Viewer, and a note says it applies everywhere', () => {
-    expect(LEVELS).toEqual(['member', 'viewer']);
-    expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer' });
+    expect(LEVELS).toEqual(['member', 'viewer', 'external_viewer']);
+    expect(LEVEL_LABELS).toEqual({ member: 'Member', viewer: 'Viewer', external_viewer: 'External viewer' });
     expect(LEVEL_EVERYWHERE_NOTE).toMatch(/all of this person.s workspaces/);
   });
 

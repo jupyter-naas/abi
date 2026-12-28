@@ -31,7 +31,7 @@ describe('parseAccountRoute', () => {
   });
 
   it('stops at a query string or fragment', () => {
-    expect(parseAccountRoute('/account/security?tab=2fa').section).toBe('security');
+    expect(parseAccountRoute('/account/profile?tab=2').section).toBe('profile');
     expect(parseAccountRoute('/account/api-keys#revoke').sectionLabel).toBe('API Keys');
   });
 

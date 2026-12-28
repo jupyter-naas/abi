@@ -171,6 +171,6 @@ describe('the middleware during a view', () => {
     const response = middleware(
       requestFor('/', { 'nexus-auth-flag': 'true', 'nexus-last-workspace': 'viewers-own', [VIEW_FLAG_COOKIE]: flag }),
     );
-    expect(response.headers.get('location')).toContain('/workspace/ws-view/chat');
+    expect(response.headers.get('location')).toContain('/workspace/ws-view/home');
   });
 });

@@ -37,7 +37,9 @@ from naas_abi_core.services.secret.masking import masking_strings
 from naas_abi_core.services.secret.ontologies.modules.SecretEventOntology import (
     SecretError,
     SecretRemoved,
+    SecretScanned,
     SecretSet,
+    SecretUsed,
 )
 from naas_abi_core.services.secret.SecretPorts import (
     SECRET_KEY_PATTERN,
@@ -169,6 +171,8 @@ class Secret(ServiceBase, ISecretService):
         for adapter in self.__adapters:
             value = adapter.get(key, None)
             if value is not None:
+                # The key, never the value.
+                self.__publish_event(SecretUsed(key=key))
                 return value
         return None
 
@@ -256,6 +260,10 @@ class Secret(ServiceBase, ISecretService):
                 for mask in masking_strings(value)
             ):
                 found.append(key)
+        # Keys only: no value and no text.
+        self.__publish_event(
+            SecretScanned(keys=",".join(wanted), found=",".join(found))
+        )
         return tuple(found)
 
     def __value(self, key: str) -> str | None:

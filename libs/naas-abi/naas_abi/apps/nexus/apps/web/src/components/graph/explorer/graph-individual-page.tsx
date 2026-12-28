@@ -1125,6 +1125,7 @@ export function GraphIndividualPage({
             <InstanceHeader
               name={<span title={shortenInstanceTitle(title) === title ? undefined : title}>{shortenInstanceTitle(title)}</span>}
               id={uri}
+              showId
               badge={
                 <>
                   <span className="platform-users-badge access-policy-badge">Instance</span>

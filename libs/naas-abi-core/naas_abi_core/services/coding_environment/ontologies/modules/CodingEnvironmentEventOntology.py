@@ -137,6 +137,79 @@ class WorkspaceProvisionFailed(_CodingEnvironmentEvent):
     message: Annotated[str, Field(description="String representation of the error.")] | None = None
 
 
+class SandboxProcessOpened(_CodingEnvironmentEvent):
+    """A process was started in a sandbox, with its input and output streamed
+    to the caller. The record names the program and counts its arguments,
+    never the arguments or the environment."""
+
+    _class_uri: ClassVar[str] = f"{_NS}SandboxProcessOpened"
+    _name: ClassVar[str] = "SandboxProcessOpened"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "workspace_id": f"{_NS}workspaceId",
+            "program": f"{_NS}program",
+            "argument_count": f"{_NS}argumentCount",
+            "tty": f"{_NS}tty",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
+    program: Annotated[str, Field(description="The program run: the base name of the first argument.")] | None = None
+    argument_count: Annotated[int, Field(description="How many arguments followed the program.")] | None = None
+    tty: Annotated[bool, Field(description="Whether the process got a terminal.")] | None = None
+
+
+class _CredentialEvent(_CodingEnvironmentEvent):
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "workspace_id": f"{_NS}workspaceId",
+            "provider": f"{_NS}provider",
+        }
+    )
+    _object_properties: ClassVar[set[str]] = set()
+
+    workspace_id: Annotated[str, Field(description="Workspace id.")] | None = None
+    provider: Annotated[str, Field(description="The sandbox's credential provider.")] | None = None
+
+
+class CredentialGranted(_CredentialEvent):
+    """A credential was given to one sandbox: a secret of the secret service, a
+    credential of the caller's own, or a person's own login. Its processes see
+    a placeholder. The record names where the value comes from, never the
+    value."""
+
+    _class_uri: ClassVar[str] = f"{_NS}CredentialGranted"
+    _name: ClassVar[str] = "CredentialGranted"
+    _property_uris: ClassVar[dict] = _common_uris(
+        {
+            "workspace_id": f"{_NS}workspaceId",
+            "provider": f"{_NS}provider",
+            "profile": f"{_NS}profile",
+            "kind": f"{_NS}credentialKind",
+            "source": f"{_NS}source",
+        }
+    )
+
+    profile: Annotated[str, Field(description="The provider profile of the credential.")] | None = None
+    kind: Annotated[str, Field(description="secret, credential or login.")] | None = None
+    source: Annotated[str, Field(description="Where the value comes from: the secret's key, or the caller's label; never the value.")] | None = None
+
+
+class CredentialRotated(_CredentialEvent):
+    """A credential a sandbox holds got a new value (never the value)."""
+
+    _class_uri: ClassVar[str] = f"{_NS}CredentialRotated"
+    _name: ClassVar[str] = "CredentialRotated"
+
+
+class CredentialRevoked(_CredentialEvent):
+    """A credential was detached from a sandbox and deleted."""
+
+    _class_uri: ClassVar[str] = f"{_NS}CredentialRevoked"
+    _name: ClassVar[str] = "CredentialRevoked"
+
+
 # Rebuild models to resolve forward references
 WorkspaceProvisioned.model_rebuild()
 WorkspaceStarted.model_rebuild()
@@ -144,3 +217,7 @@ WorkspaceStopped.model_rebuild()
 WorkspaceDeleted.model_rebuild()
 WorkspaceAccessGranted.model_rebuild()
 WorkspaceProvisionFailed.model_rebuild()
+SandboxProcessOpened.model_rebuild()
+CredentialGranted.model_rebuild()
+CredentialRotated.model_rebuild()
+CredentialRevoked.model_rebuild()

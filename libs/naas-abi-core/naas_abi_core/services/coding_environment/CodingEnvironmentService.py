@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from naas_abi_core import logger
@@ -51,6 +52,10 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
 )
 from naas_abi_core.services.coding_environment.iam_catalog import CATALOG
 from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironmentEventOntology import (
+    CredentialGranted,
+    CredentialRevoked,
+    CredentialRotated,
+    SandboxProcessOpened,
     WorkspaceAccessGranted,
     WorkspaceDeleted,
     WorkspaceProvisioned,
@@ -951,7 +956,7 @@ class CodingEnvironmentService(ServiceBase):
         adapter = self._sandbox_adapter()
         # The check may read the backend: off the event loop, in this context.
         await asyncio.to_thread(self._check, "Exec", workspace_id)
-        return await adapter.open_process(
+        process = await adapter.open_process(
             workspace_id=workspace_id,
             argv=argv,
             env=env,
@@ -960,6 +965,16 @@ class CodingEnvironmentService(ServiceBase):
             cols=cols,
             rows=rows,
         )
+        # The program and how many arguments: never the arguments or the env.
+        self.__publish_event(
+            SandboxProcessOpened(
+                workspace_id=workspace_id,
+                program=PurePosixPath(argv[0]).name if argv else None,
+                argument_count=max(len(argv) - 1, 0),
+                tty=tty,
+            )
+        )
+        return process
 
     def grant_secret(
         self,
@@ -982,7 +997,7 @@ class CodingEnvironmentService(ServiceBase):
         if value is None:
             raise AccessDeniedError(f"Secret {key} is not available to grant")
         try:
-            return adapter.grant_credential(
+            grant = adapter.grant_credential(
                 workspace_id=workspace_id,
                 profile=profile,
                 value=value,
@@ -991,6 +1006,8 @@ class CodingEnvironmentService(ServiceBase):
             )
         finally:
             del value
+        self._granted(grant, "secret", key)
+        return grant
 
     def grant_credential(
         self,
@@ -1010,7 +1027,7 @@ class CodingEnvironmentService(ServiceBase):
         adapter = self._sandbox_adapter()
         self._check("GrantSecret", workspace_id)
         try:
-            return adapter.grant_credential(
+            grant = adapter.grant_credential(
                 workspace_id=workspace_id,
                 profile=profile,
                 value=value,
@@ -1019,6 +1036,21 @@ class CodingEnvironmentService(ServiceBase):
             )
         finally:
             del value
+        self._granted(grant, "credential", label)
+        return grant
+
+    def _granted(self, grant: CredentialGrant, kind: str, source: str) -> None:
+        """The record of a credential given to a sandbox: where it comes from,
+        never the value."""
+        self.__publish_event(
+            CredentialGranted(
+                workspace_id=grant.workspace_id,
+                provider=grant.provider,
+                profile=grant.profile,
+                kind=kind,
+                source=source,
+            )
+        )
 
     def grant_login(
         self,
@@ -1051,7 +1083,7 @@ class CodingEnvironmentService(ServiceBase):
             )
         value = token.reveal()
         try:
-            return adapter.grant_credential(
+            grant = adapter.grant_credential(
                 workspace_id=workspace_id,
                 profile=profile,
                 value=value,
@@ -1067,6 +1099,8 @@ class CodingEnvironmentService(ServiceBase):
             ) from None
         finally:
             del value
+        self._granted(grant, "login", label)
+        return grant
 
     def rotate_credential(
         self, *, workspace_id: str, provider: str, value: str
@@ -1083,6 +1117,9 @@ class CodingEnvironmentService(ServiceBase):
             )
         finally:
             del value
+        self.__publish_event(
+            CredentialRotated(workspace_id=workspace_id, provider=provider)
+        )
 
     def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
         """Detach and delete a credential of the sandbox. Checks
@@ -1090,6 +1127,9 @@ class CodingEnvironmentService(ServiceBase):
         adapter = self._sandbox_adapter()
         self._check("GrantSecret", workspace_id)
         adapter.revoke_credential(workspace_id=workspace_id, provider=provider)
+        self.__publish_event(
+            CredentialRevoked(workspace_id=workspace_id, provider=provider)
+        )
 
     def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:
         """The credentials granted to the sandbox (``grant_secret``,

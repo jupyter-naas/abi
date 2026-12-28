@@ -9,14 +9,18 @@ In workspace W (ADR ``20261202_vector_collections_in_workspaces``):
   the text of the files of the conversation. Without a conversation, no one else sees it;
 * any other collection placed in W (one created from W) is W's: always shown, whatever
   W's offer says;
+* both are decided in W on ``vector_collection/-`` (the workspace's own: its feature, the
+  caller's membership and level);
 * a collection placed in another workspace is that workspace's: never shown in W, even
   to whom is a member of both;
-* any other (the platform's, an organization's) is shown unless W's offer "<W> access",
-  or its organization's "<O> access", closes it (``OfferVectorsDeny``,
-  ``iam/given_vectors.py``).
+* any other (the platform's, an organization's) is shown when W's offer "<W> access"
+  gives it (``GivenVectors``, #1935) and neither W's offer nor its organization's "<O>
+  access" closes it (``OfferVectorsDeny``, ``iam/given_vectors.py``); IAM then decides it
+  on its platform name (the given statement, held by W's people while they belong to W).
 
-IAM decides collections on their platform names, so Nexus applies the closure here,
-before IAM is asked; the kernel then decides every call as the caller.
+IAM decides collections on their platform names whatever the workspace a request names, so
+Nexus keeps W to its own part here, before IAM is asked; the kernel then decides every
+call as the caller.
 
 A change from a workspace (``CreateVectorCollection``, ``DeleteCollectionVectors``) is
 the workspace's owners' and admins' (``vector_collection_write``, admin); deleting a collection
@@ -34,8 +38,9 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.chat.chat_file_embeddings import (
     build_chat_collection_name,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
+from naas_abi.apps.nexus.apps.api.app.services.iam import given_vectors, runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, AuthzDenied
+from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.vectors import OWN
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     nexus_resource,
     org_container,
@@ -143,13 +148,21 @@ async def _offers_of(workspace_id: str) -> list[Any]:
     return [await AUTHZ.offer_of(where) for where in wheres]
 
 
+def _closed_in(offers: list[Any]) -> frozenset[str]:
+    return frozenset(c for offer in offers if offer is not None for c in offer.vectors_closed)
+
+
 async def closed_collections(workspace_id: str) -> frozenset[str]:
     """The collections the workspace does not use: closed in its offer or its organization's."""
-    closed: set[str] = set()
-    for offer in await _offers_of(workspace_id):
-        if offer is not None:
-            closed.update(offer.vectors_closed)
-    return frozenset(closed)
+    return _closed_in(await _offers_of(workspace_id))
+
+
+def _given_in(offers: list[Any]) -> frozenset[str]:
+    """What the workspace's own offer (the first) gives (``GivenVectors``). An
+    organization's offer gives nothing to a workspace: its given statements are its own
+    people's."""
+    own = offers[0] if offers else None
+    return frozenset(own.vectors) if own is not None else frozenset()
 
 
 def _placements(names: Iterable[str]) -> dict[str, str | None]:
@@ -175,16 +188,20 @@ async def placements_of(names: Iterable[str]) -> dict[str, str | None]:
 class Scope:
     """What workspace ``workspace_id`` shows the user: its own collections (of the
     conversation indexes, only those the user may see), and those placed in no workspace
-    that it does not close."""
+    that its offer gives and does not close."""
 
     workspace_id: str
     closed: frozenset[str]
     placements: dict[str, str | None]
+    given: frozenset[str] = frozenset()
     # The conversation indexes the user may see (``_readers_of_indexes``).
     own_indexes: frozenset[str] = frozenset()
 
     def placed_in(self, name: str) -> str | None:
         return self.placements.get(name)
+
+    def own(self, name: str) -> bool:
+        return self.placements.get(name) == self.workspace_id
 
     def hides(self, name: str) -> bool:
         if conversation_of(name) is not None and name not in self.own_indexes:
@@ -194,7 +211,7 @@ class Scope:
             return False
         if placed is not None:
             return True
-        return name in self.closed
+        return name not in self.given or name in self.closed
 
 
 def _user_id(user: Any) -> str:
@@ -203,10 +220,12 @@ def _user_id(user: Any) -> str:
 
 async def scope_of(workspace_id: str, names: Iterable[str], *, user: Any) -> Scope:
     wanted = list(dict.fromkeys(names))
+    offers = await _offers_of(workspace_id)
     return Scope(
         workspace_id=workspace_id,
-        closed=await closed_collections(workspace_id),
+        closed=_closed_in(offers),
         placements=await placements_of(wanted),
+        given=_given_in(offers),
         own_indexes=await _readers_of_indexes(wanted, _user_id(user)),
     )
 
@@ -215,24 +234,43 @@ async def visible(
     names: Iterable[str], *, user: Any, workspace_id: str
 ) -> list[tuple[str, str | None]]:
     """The collections (and the workspace each is placed in) the user may list in the
-    workspace: shown there (``Scope.hides``) and allowed ``ListVectorCollections``."""
+    workspace: shown there (``Scope.hides``) and allowed ``ListVectorCollections``, on the
+    workspace's own (``vector_collection/-``) for its own, on its name for a given one."""
     scope = await scope_of(workspace_id, names, user=user)
     shown = [name for name in scope.placements if not scope.hides(name)]
-    kept = await AUTHZ.filter(
-        "ListVectorCollections",
-        shown,
-        user=user,
-        resource_of=lambda name: nexus_resource("vector_collection", id=name),
+    own = [name for name in shown if scope.own(name)]
+    if own and not await AUTHZ.allowed(
+        "ListVectorCollections", user=user, workspace=workspace_id, id=OWN
+    ):
+        own = []
+    kept = set(own) | set(
+        await AUTHZ.filter(
+            "ListVectorCollections",
+            [name for name in shown if not scope.own(name)],
+            user=user,
+            resource_of=lambda name: nexus_resource("vector_collection", id=name),
+        )
     )
-    return [(name, scope.placed_in(name)) for name in kept]
+    return [(name, scope.placed_in(name)) for name in shown if name in kept]
 
 
-async def require_shown(name: str, *, workspace_id: str, user: Any) -> str | None:
-    """``AuthzDenied`` (403) unless the workspace shows the collection to the user; the
-    workspace it is placed in otherwise."""
+async def require_shown(
+    name: str, *, workspace_id: str, user: Any, action: str | None = None
+) -> str | None:
+    """``AuthzDenied`` (403) unless the workspace shows the collection to the user, and,
+    with ``action``, unless the user may do it there (on ``vector_collection/-`` for the
+    workspace's own, on its name for a given one); the workspace it is placed in
+    otherwise."""
+    if not given_vectors.valid_name(name):
+        # What the kernel says of it, before any decision on it.
+        raise AuthzDenied(400, detail=f"{name!r} is not a collection name")
     scope = await scope_of(workspace_id, [name], user=user)
     if scope.hides(name):
         raise AuthzDenied(403, detail=NOT_OFFERED)
+    if action is not None:
+        await AUTHZ.require(
+            action, user=user, workspace=workspace_id, id=OWN if scope.own(name) else name
+        )
     return scope.placed_in(name)
 
 

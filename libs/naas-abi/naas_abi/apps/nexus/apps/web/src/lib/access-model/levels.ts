@@ -10,12 +10,19 @@
  */
 
 /** A level a person holds everywhere they work (Workspace Admin is a Member with "<W> admins"). */
-export type Level = 'viewer' | 'member' | 'admin';
+export type Level = 'external_viewer' | 'viewer' | 'member' | 'admin';
 
 /** The generic level policies: one each, written once and owned by the platform (S2). Viewer and
  *  Member access are held by "Viewers" and "Members" at `${my workspaces}`; Workspace admin access
  *  by each "<W> admins" there. */
 export const LEVEL_POLICIES: { level: Level; name: string; group: string; summary: string }[] = [
+  {
+    level: 'external_viewer',
+    name: 'External viewer access',
+    group: 'External viewers',
+    summary:
+      'A client on a portal (#2047): no built-in role. Features: chat, files and apps; the agent and app of their portal group, the workspace’s files, their own chats. The member model set.',
+  },
   {
     level: 'viewer',
     name: 'Viewer access',
@@ -50,7 +57,7 @@ export function levelSummary(level: Level): string {
 }
 
 /** The level groups, platform-owned and marked `level_group` (S2). */
-export const LEVEL_GROUP_NAMES: readonly string[] = ['Viewers', 'Members'];
+export const LEVEL_GROUP_NAMES: readonly string[] = ['External viewers', 'Viewers', 'Members'];
 /** The platform's "Workspace admins": whoever is in a "<W> admins" or "<O> admins", holding
  *  every model (its members follow those groups). */
 export const ALL_WORKSPACE_ADMINS = 'Workspace admins';

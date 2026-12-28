@@ -76,6 +76,16 @@ from naas_abi_core.services.notification.NotificationPorts import (
     device_id,
     item_id,
 )
+from naas_abi_core.services.notification.ontologies.modules.NotificationEventOntology import (
+    NotificationPreferencesSet,
+    NotificationsClosed,
+    NotificationSent,
+    NotificationsRead,
+    NotificationTestSent,
+    NotificationWaitClosed,
+    PushDeviceAdded,
+    PushDeviceRemoved,
+)
 from naas_abi_core.services.notification.webpush import (
     DEFAULT_PUSH_HOSTS,
     MAX_PLAINTEXT,
@@ -318,9 +328,16 @@ class NotificationService(ServiceBase, INotificationDomain):
         self._guard.require("Close", SERVICE_TYPE)
         closed = 0
         # A producer closes its own keys only.
-        for item in self._store.open_with_key(key, self._source()):
+        source = self._source()
+        for item in self._store.open_with_key(key, source):
             if self._close_item(item) is not None:
                 closed += 1
+        if closed:
+            self._emit(
+                NotificationsClosed(
+                    user=call_subject(), key=key, producer=source, count=closed
+                )
+            )
         return closed
 
     # -- the caller's own inbox ----------------------------------------------------------------
@@ -364,6 +381,7 @@ class NotificationService(ServiceBase, INotificationDomain):
                 changed += sum(1 for i in items if self._read_item(i, publish=False))
             if changed:
                 self._publish(me, "read", None)
+                self._emit(NotificationsRead(user=me, count=changed))
             return changed
         wanted = list(dict.fromkeys(ids or []))
         if len(wanted) > MAX_MARK_IDS:
@@ -377,6 +395,7 @@ class NotificationService(ServiceBase, INotificationDomain):
                 changed_ids.append(item.id)
         if changed_ids:
             self._publish(me, "read", changed_ids[0] if len(changed_ids) == 1 else None)
+            self._emit(NotificationsRead(user=me, count=len(changed_ids)))
         return len(changed_ids)
 
     def close_wait(self, notification_id: str) -> Notification:
@@ -385,6 +404,8 @@ class NotificationService(ServiceBase, INotificationDomain):
         if not (item.is_wait and item.closable_by_recipient and item.is_open):
             raise NotClosable("Only its producer can close this item, or it is closed")
         closed = self._close_item(item)
+        if closed is not None:
+            self._emit(_item_event(NotificationWaitClosed, me, closed))
         return closed if closed is not None else self._mine(me, notification_id)
 
     def get_preferences(self) -> Preferences:
@@ -398,6 +419,11 @@ class NotificationService(ServiceBase, INotificationDomain):
         stored = self._store.get_preferences(me) or Preferences()
         merged = Preferences({**stored.categories, **preferences.categories}).complete()
         self._store.put_preferences(me, merged)
+        self._emit(
+            NotificationPreferencesSet(
+                user=me, categories=",".join(sorted(preferences.categories))
+            )
+        )
         return merged
 
     def list_devices(self) -> list[PushDevice]:
@@ -441,12 +467,15 @@ class NotificationService(ServiceBase, INotificationDomain):
                 application_server_key=vapid.public_key,
             )
         )
+        # The device's id: never its endpoint (a capability URL) or its keys.
+        self._emit(PushDeviceAdded(user=me, device_id=device.id))
         return _without_keys(device)
 
     def remove_device(self, device_id: str) -> None:
         me = self._me("RemoveDevice")
         if not device_id or not self._store.remove_device(me, device_id):
             raise DeviceNotFound(f"No device {device_id}")
+        self._emit(PushDeviceRemoved(user=me, device_id=device_id))
 
     def vapid_public_key(self) -> str:
         self._me("GetPreferences")
@@ -466,6 +495,7 @@ class NotificationService(ServiceBase, INotificationDomain):
             None,
             closable_by_recipient=True,
             source="notification",
+            sent=NotificationTestSent,
         )
         assert item is not None  # a new key: never closed
         return item
@@ -508,6 +538,12 @@ class NotificationService(ServiceBase, INotificationDomain):
         return removed
 
     # -- internals ---------------------------------------------------------------------------
+
+    def _emit(self, event: object) -> None:
+        """An audit event; emit never raises, and a service with no event
+        service records none."""
+        if self.services_wired and self.services.events_available():
+            self.services.events.emit(event)
 
     def _me(self, action: str) -> str:
         me = call_subject()
@@ -556,7 +592,10 @@ class NotificationService(ServiceBase, INotificationDomain):
         *,
         closable_by_recipient: bool,
         source: str,
+        sent: type[NotificationSent | NotificationTestSent] = NotificationSent,
     ) -> Notification | None:
+        """The item made or changed (its ``sent`` event: ids, never its title
+        or body); the same item when nothing changed; None when it is closed."""
         identifier = item_id(recipient, source, key)
         for _ in range(MAX_ATTEMPTS):
             existing = self._store.get(identifier)
@@ -583,6 +622,7 @@ class NotificationService(ServiceBase, INotificationDomain):
                 except StoreConflict:
                     continue  # made at the same time: update it instead
                 self._publish(recipient, "created", kept.id)
+                self._emit(_item_event(sent, recipient, kept))
                 if switches.push:
                     self._schedule_push(kept)
                 return kept
@@ -608,6 +648,7 @@ class NotificationService(ServiceBase, INotificationDomain):
             except StoreConflict:
                 continue
             self._publish(recipient, "updated", kept.id)
+            self._emit(_item_event(sent, recipient, kept))
             return kept
         raise StoreConflict(identifier)
 
@@ -896,3 +937,19 @@ def _with(device: PushDevice, **values: object) -> PushDevice:
 def _without_keys(device: PushDevice) -> PushDevice:
     """A device as callers see it: the browser's keys stay in the store."""
     return _with(device, p256dh="", auth="")
+
+
+def _item_event(
+    event: type[NotificationSent | NotificationTestSent | NotificationWaitClosed],
+    user: str,
+    item: Notification,
+) -> NotificationSent | NotificationTestSent | NotificationWaitClosed:
+    """An item's audit event: its ids, never its title, body or link."""
+    return event(
+        user=user,
+        notification_id=item.id,
+        category=item.category,
+        key=item.key,
+        producer=item.source,
+        container=item.container,
+    )

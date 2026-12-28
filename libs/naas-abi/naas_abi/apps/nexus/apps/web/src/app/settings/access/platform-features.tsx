@@ -8,6 +8,7 @@
  * together, asked first. New organizations picked (`new-organizations`): the same table on "Default
  * organization access", the features a new organization starts offering (a copy, made once).
  */
+import { StatusLine } from '@/components/ui/status-line';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { AlertCircle } from 'lucide-react';
@@ -159,11 +160,7 @@ export function PlatformFeatures({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-platform-features-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="platform-features-notice">{notice}</StatusLine>
       {!state ? (
         !error && <Loading label="Loading features…" />
       ) : rows.length === 0 ? (

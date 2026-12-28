@@ -77,7 +77,8 @@ async def request_credential(request: Request, token: str | None) -> Credential 
         return None
     if token:
         found = await bearer_credential(token)
-        if found is not None and found.kind in accepted_kinds(routed_path(request)):
+        method = request.scope.get("method") if request.scope.get("type") == "http" else None
+        if found is not None and found.kind in accepted_kinds(routed_path(request), method):
             return found
         if found is not None:
             state.nexus_credential_refused = found.kind

@@ -520,6 +520,8 @@ def _embeds(grant: str, held: str) -> bool:
     ``?`` within a ``?`` or a ``*``, each character within the same one or a
     wildcard (a variable's mark within the same mark or a ``*``). Sufficient,
     not necessary: what it does not show, the search decides."""
+    if held.endswith("*") and grant.startswith(held[:-1]):
+        return True
     g, h = _glob(grant), _glob(held)
     # within[j]: whether grant[i:] embeds in held[j:], for i from the end.
     within = [all(kind == _RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
@@ -776,6 +778,9 @@ class Uncovered:
     reason: str
 
 
+StatementsByAction = dict[tuple[str, ...], list[HeldStatement]]
+
+
 @dataclass
 class Holdings:
     sides: Sequence[Side]
@@ -784,6 +789,26 @@ class Holdings:
     _denies: dict[tuple[int, str], tuple[tuple[str, str | None], ...]] = field(
         default_factory=dict
     )
+
+    _allow_groups: list[StatementsByAction] = field(init=False, default_factory=list)
+    _deny_groups: list[StatementsByAction] = field(init=False, default_factory=list)
+
+    _unrestricted_allow: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        for side in self.sides:
+            allows: StatementsByAction = {}
+            denies: StatementsByAction = {}
+            for statement in side.statements:
+                groups = allows if statement.effect == "Allow" else denies
+                groups.setdefault(statement.actions, []).append(statement)
+            self._allow_groups.append(allows)
+            self._deny_groups.append(denies)
+        self._unrestricted_allow = (
+            len(self.sides) == 1
+            and self.sides[0].active
+            and any("*" in s.resources for s in self._allow_groups[0].get(("*",), ()))
+        )
 
     # -- what one side holds for one action ------------------------------------
 
@@ -803,9 +828,9 @@ class Holdings:
                     sorted(
                         {
                             r
-                            for s in side.statements
-                            if s.effect == "Allow"
-                            and any(matches(p, action) for p in s.actions)
+                            for actions, group in self._allow_groups[index].items()
+                            if any(matches(p, action) for p in actions)
+                            for s in group
                             for r in (
                                 *s.resources,
                                 *(s.containers_only if on_containers else ()),
@@ -845,9 +870,9 @@ class Holdings:
                 sorted(
                     {
                         (r, s.policy_id)
-                        for s in self.sides[index].statements
-                        if s.effect == "Deny"
-                        and any(matches(p, action) for p in s.actions)
+                        for actions, group in self._deny_groups[index].items()
+                        if any(matches(p, action) for p in actions)
+                        for s in group
                         for r in s.resources
                     },
                     key=lambda d: (d[0], d[1] or ""),
@@ -1100,12 +1125,20 @@ class Holdings:
                 denies and all(covered(restricted, denies, u) for u in universes)
             )
 
+        # For a typed, non-container action the subtree from "*" always passes
+        # keeps under a sole, unrestricted Allow with no applicable Deny. It
+        # embeds every narrower candidate. The scope itself is still checked.
+        if (
+            self._unrestricted_allow
+            and not denies
+            and not on_containers
+            and all(u.final for u in universes)
+        ):
+            patterns: tuple[str, ...] = ("*",)
+        else:
+            patterns = self._allowed(0, action, on_containers=containers_only)
         candidates = list(
-            dict.fromkeys(
-                r
-                for pattern in self._allowed(0, action, on_containers=containers_only)
-                for r in _restrict(pattern, scope)
-            )
+            dict.fromkeys(r for pattern in patterns for r in _restrict(pattern, scope))
         )
         # The broadest first: what a pattern already kept embeds adds nothing and
         # costs no search (an admin of many containers who also holds ``*``, #1995).
@@ -1273,20 +1306,21 @@ def _written_at(pattern: str, scope: str) -> str:
     return shown("${scope}/" + pattern.removeprefix(_under(scope)))
 
 
-def _restrict(pattern: str, scope: str) -> list[str]:
+@lru_cache(maxsize=16384)
+def _restrict(pattern: str, scope: str) -> tuple[str, ...]:
     """Patterns, in held form, of the names under ``scope`` (and the container
     itself) that ``pattern`` matches. They may say less than ``pattern`` reaches
     there, never more. Shown without a search: what ``pattern`` is left with
     after ``<scope>/`` (``_after``) embeds each one, so a list costs no budget."""
     prefix = _under(scope)
     if pattern.startswith(prefix) or pattern == scope:
-        return [pattern]
+        return (pattern,)
     found: list[str] = []
     if scope != PLATFORM and matches(pattern, scope):
         found.append(scope)
     rests = _after(pattern, prefix)
     if any(_embeds("*", rest) for rest in rests):
-        return [*found, f"{prefix}*"]
+        return (*found, f"{prefix}*")
     # A pattern written for every container (``abi:*/R``), the platform
     # (``abi:R``) or below a container above the scope (``<C>/*/R``) holds
     # ``<scope>/R`` when it covers it: each tail R of it, the shortest first,
@@ -1298,7 +1332,7 @@ def _restrict(pattern: str, scope: str) -> list[str]:
             _embeds(candidate, k) for k in kept
         ):
             kept.append(candidate)
-    return [*found, *kept]
+    return (*found, *kept)
 
 
 @lru_cache(maxsize=16384)

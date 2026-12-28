@@ -284,12 +284,36 @@ class JobControl(Protocol):
         ...
 
 
+# ``by`` of a pause a job's host wrote because its schedule kept failing (the SDK's
+# ``AUTO_PAUSED_BY``); any other ``by`` is the user who paused it.
+AUTO_PAUSED_BY = "auto"
+
+
+@dataclass(frozen=True)
+class JobPause:
+    """A paused schedule, as its pause document says. ``by`` is the user who paused
+    it, or ``AUTO_PAUSED_BY``: its host paused it after ``failures`` failed scheduled
+    runs since ``since`` (``reason``, the last error's first line), and resumes it
+    when a probe run succeeds."""
+
+    by: str = ""
+    at: str | None = None
+    reason: str = ""
+    failures: int = 0
+    since: str | None = None
+    probe_at: str | None = None
+
+    @property
+    def automatic(self) -> bool:
+        return self.by == AUTO_PAUSED_BY
+
+
 class JobPauses(Protocol):
     """Which jobs' schedules are paused (the SDK's ``job_pauses_collection``): a
     paused schedule's tick is recorded SKIPPED, never run; a manual trigger runs."""
 
-    async def paused(self, module_id: str) -> set[str]:
-        """The jobs of ``module_id`` whose schedules are paused."""
+    async def paused(self, module_id: str) -> dict[str, JobPause]:
+        """The jobs of ``module_id`` whose schedules are paused, with their pauses."""
         ...
 
     async def set_paused(self, module_id: str, job: str, paused: bool, *, by: str) -> None: ...
@@ -332,6 +356,8 @@ class JobView:
     last_skipped: JobRun | None = None
     # Its schedule is paused: its ticks are recorded SKIPPED, not run.
     paused: bool = False
+    # Who paused it and why (an automatic pause says), when it is paused.
+    pause: JobPause | None = None
 
 
 @dataclass(frozen=True)

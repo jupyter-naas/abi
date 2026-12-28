@@ -97,8 +97,24 @@ export interface JobView {
   can_read_runs?: boolean;
   /** Its schedules are paused: their ticks are recorded skipped, not run. */
   paused?: boolean;
+  /** Why, when it is paused: by a platform admin, or automatically. */
+  pause?: JobPause | null;
   /** In a workspace: whether the person may pause it (a platform admin, a scheduled job). */
   can_pause?: boolean;
+}
+
+/** A paused schedule: by a platform admin, or (automatic) by its host after its scheduled
+ *  runs kept failing. A test run every few hours resumes an automatic pause once it succeeds. */
+export interface JobPause {
+  automatic: boolean;
+  at: string | null;
+  /** The last error's first line ("" for a person's pause, or who may not read the runs). */
+  reason: string;
+  /** The failed scheduled runs that paused it, the first one since. */
+  failures: number;
+  since: string | null;
+  /** When it was last tried. */
+  probe_at: string | null;
 }
 
 export interface SourceStatus {

@@ -316,7 +316,12 @@ class JobDescriptor:
     stopped, is taken over. The run still takes a slot to start and skip, so
     give the job ``max_concurrency`` of at least two per input that can
     overlap. It is the hosting process's behaviour, not part of the descriptor
-    discovery publishes."""
+    discovery publishes.
+
+    ``auto_pause`` (on by default): a schedule whose ticks keep failing pauses
+    itself, and a probe tick every few hours resumes it once it succeeds
+    (``JobAutoPause``). ``False`` for a job that must always retry (a backup).
+    Host-side too: discovery does not publish it."""
 
     name: str
     description: str = ""
@@ -329,6 +334,7 @@ class JobDescriptor:
     input_schema: str = ""
     output_schema: str = ""
     skip_if_running: bool = False
+    auto_pause: bool = True
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.name):
@@ -438,6 +444,7 @@ class JobSettings:
     max_attempts: int = 1
     max_concurrency: int = 1
     skip_if_running: bool = False
+    auto_pause: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "triggers", tuple(self.triggers))
@@ -453,6 +460,7 @@ class JobSettings:
             timeout=self.timeout,
             max_attempts=self.max_attempts,
             skip_if_running=self.skip_if_running,
+            auto_pause=self.auto_pause,
         )
 
 
@@ -479,6 +487,38 @@ class JobRetention:
                 raise ValueError("Retention durations must be positive")
 
 
+@dataclass(frozen=True)
+class JobAutoPause:
+    """When a job host pauses a schedule that keeps failing, and probes it.
+
+    After a scheduled run ends FAILED or TIMED_OUT, the host walks the job's
+    finished runs back to its last success: when at least ``failures`` of them
+    are scheduled runs that failed (SKIPPED and CANCELLED runs, and failed manual
+    or event runs, are passed over) and they span ``min_span`` or more, it writes
+    the job's pause document, ``by`` ``AUTO_PAUSED_BY`` (``job_pauses_collection``).
+    A run of any trigger that succeeded ends the streak. A one-minute job pauses
+    after about ``min_span``; a daily one after ``failures`` days.
+
+    While paused that way, a tick runs as a probe at most every ``probe_every``
+    (since the pause or the last probe): a probe that succeeds deletes the pause
+    document, and the schedule runs again. A pause a person set is never probed.
+    ``enabled=False`` turns it off for every job the host runs; a job opts out
+    with ``auto_pause=False`` on its descriptor."""
+
+    enabled: bool = True
+    failures: int = 5
+    min_span: timedelta = timedelta(hours=1)
+    probe_every: timedelta = timedelta(hours=6)
+
+    def __post_init__(self) -> None:
+        if self.failures < 1:
+            raise ValueError("failures must be at least 1")
+        if self.min_span.total_seconds() < 0:
+            raise ValueError("min_span must not be negative")
+        if self.probe_every.total_seconds() <= 0:
+            raise ValueError("probe_every must be positive")
+
+
 def job(
     name: str | None = None,
     description: str = "",
@@ -488,11 +528,12 @@ def job(
     timeout: timedelta | None = None,
     max_attempts: int = 1,
     skip_if_running: bool = False,
+    auto_pause: bool = True,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Declare and bind a job on a module method (``async def m(self, ctx)``).
 
     ``skip_if_running`` skips a run while an earlier one with the same input is
-    active (``JobDescriptor``).
+    active; ``auto_pause=False`` keeps a failing schedule ticking (``JobDescriptor``).
 
     SDK modules require async methods; core engine modules also accept sync ones
     (run in a worker thread). The module class checks this when it is defined.
@@ -508,6 +549,7 @@ def job(
             timeout=timeout,
             max_attempts=max_attempts,
             skip_if_running=skip_if_running,
+            auto_pause=auto_pause,
         )
         return method
 
@@ -641,6 +683,7 @@ class JobsMixin:
         timeout: timedelta | None = None,
         max_attempts: int = 1,
         skip_if_running: bool = False,
+        auto_pause: bool = True,
     ) -> JobDescriptor:
         """``declare_job`` for a workflow: ``async handler(ctx, inp)``, with the
         schemas of ``input_type``/``output_type`` (pydantic v2 models, duck-typed)
@@ -661,6 +704,7 @@ class JobsMixin:
             timeout=timeout,
             max_attempts=max_attempts,
             skip_if_running=skip_if_running,
+            auto_pause=auto_pause,
         )
 
     def _seal_jobs(self) -> None:
@@ -934,11 +978,20 @@ def job_pauses_collection(project: str) -> str:
     """The jobs whose schedules are paused: one document per job (its name), in its
     module's namespace, ``{"paused": true, "by": ..., "at": ...}``. A tick of a paused
     schedule is recorded SKIPPED ("Paused"), never run; a manual trigger still runs.
-    Nexus writes them (Orchestrations, platform admins)."""
+    Nexus writes them (Orchestrations, platform admins: ``by`` is the user), and so
+    does the job's host when its schedule keeps failing (``JobAutoPause``): ``by`` is
+    ``AUTO_PAUSED_BY``, with ``reason`` (the last error's first line, secrets
+    scrubbed), ``failures`` and ``since`` (the failed runs counted, and when the
+    oldest of them started), ``run_id`` (the run that paused it), and once probed
+    ``probe_at`` and ``probe_run``. Resuming deletes the document."""
     return f"job_pauses_{_hash(project)[:16]}"
 
 
 PAUSED_REASON = "Paused: its schedule is suspended"
+# ``by`` of a pause its job's host wrote (``JobAutoPause``); any other is a person's.
+AUTO_PAUSED_BY = "auto"
+# ``trigger["probe"]`` of a paused tick run to see whether the job works again.
+PROBE_TRIGGER = "probe"
 
 
 def running_inputs_collection(project: str) -> str:

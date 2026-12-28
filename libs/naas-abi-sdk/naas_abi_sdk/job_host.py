@@ -13,6 +13,11 @@ upkeep fails it (``reap_lost_runs``).
 Workflows (``kind="workflow"``) run here as jobs, with a ``FlowContext``; the
 host also clears their journals with their run records, and publishes a
 core-NATS completion notice when a run is saved terminal (``JobSubjects.done``).
+
+A schedule that keeps failing pauses itself (``JobAutoPause``): the host writes
+the job's pause document, the one Nexus writes when a platform admin pauses it,
+and runs a paused tick now and then as a probe, which resumes the job when it
+succeeds. Each change is told once (``on_pause_change``).
 """
 
 from __future__ import annotations
@@ -23,16 +28,19 @@ import hashlib
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from naas_abi_sdk.backoff import backoff_delay
 from naas_abi_sdk.call_context import current_call_context, use_call_context
 from naas_abi_sdk.jobs import (
+    AUTO_PAUSED_BY,
     INPUT_HASH_HEADER,
     MAX_TRIGGER_INPUT_BYTES,
     MAX_TRIGGERS,
     PAUSED_REASON,
+    PROBE_TRIGGER,
     SEAL_HEADER,
     TERMINAL_STATUSES,
     TRIGGER_HEADER,
@@ -40,6 +48,7 @@ from naas_abi_sdk.jobs import (
     TRIGGER_TTLS,
     Cron,
     Every,
+    JobAutoPause,
     JobContext,
     JobDescriptor,
     JobProxy,
@@ -58,6 +67,7 @@ from naas_abi_sdk.jobs import (
     stream_name,
     trigger_reserve,
 )
+from naas_abi_sdk.redaction import scrub_secrets
 from naas_abi_sdk.services.errors import (
     CollectionNotFound,
     DocumentNotFound,
@@ -397,6 +407,83 @@ async def remove_schedules(js: Any, subjects: Any, keep: int) -> None:
 
 # How long a host trusts what it read of a job's pause: a pause or resume is seen then.
 PAUSE_TTL_SECONDS = 5.0
+DEFAULT_AUTO_PAUSE = JobAutoPause()
+# How many of a job's latest finished runs a failure looks back over, at most (as many
+# as retention keeps by default). A streak that fills them pauses whatever its span:
+# a job that fails this often never keeps an hour of runs.
+AUTO_PAUSE_SCAN = 1000
+AUTO_PAUSE_PAGE = 100
+FAILED_STATUSES = ("FAILED", "TIMED_OUT")
+MAX_PAUSE_REASON = 300
+# Where platform admins see and resume a paused job (Nexus Platform Settings).
+ORCHESTRATIONS_PATH = "/settings/system/orchestrations"
+
+
+@dataclass(frozen=True)
+class PauseChange:
+    """A schedule its host paused because it kept failing (``paused``), or resumed
+    after a probe succeeded: what ``JobHost.on_pause_change`` is told, once per
+    change, by the replica whose write made it."""
+
+    module_id: str
+    job: str
+    paused: bool
+    # The last error's first line, secrets scrubbed ("" on a resume).
+    reason: str
+    # The failed scheduled runs that paused it.
+    failures: int
+    # When the first of them started.
+    since: str | None
+    # The run that paused it, or the probe that resumed it.
+    run_id: str
+    link: str = ORCHESTRATIONS_PATH
+
+
+PauseNotifier = Callable[[PauseChange], Awaitable[None]]
+
+
+async def log_pause_change(change: PauseChange) -> None:
+    """The default ``on_pause_change``: a log line platform admins' alerting reads."""
+    if change.paused:
+        logger.warning(
+            "Job %s/%s paused automatically after %d failed scheduled runs since %s "
+            "(run %s): %s. A probe run resumes it once it succeeds; resume it by hand "
+            "in %s",
+            change.module_id,
+            change.job,
+            change.failures,
+            change.since,
+            change.run_id,
+            change.reason,
+            change.link,
+        )
+    else:
+        logger.warning(
+            "Job %s/%s resumed: its probe run %s succeeded",
+            change.module_id,
+            change.job,
+            change.run_id,
+        )
+
+
+def pause_reason(error: str) -> str:
+    """What a pause says of the error that caused it: its first line, credentials
+    scrubbed, at most ``MAX_PAUSE_REASON`` characters."""
+    lines = [line.strip() for line in str(error or "").splitlines() if line.strip()]
+    first = scrub_secrets(lines[0]) if lines else "Failed"
+    return (
+        first if len(first) <= MAX_PAUSE_REASON else first[: MAX_PAUSE_REASON - 1] + "…"
+    )
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
 
 
 class InputClaimContended(RuntimeError):
@@ -433,6 +520,8 @@ class JobHost:
         control: Any = None,
         module_documents: Any = None,
         workflow_poll_seconds: float = NOTICE_FALLBACK_POLL_SECONDS,
+        auto_pause: JobAutoPause | None = DEFAULT_AUTO_PAUSE,
+        on_pause_change: PauseNotifier | None = None,
     ):
         """``authorize``: asks whether the caller named by a manual trigger or a
         cancel may trigger the job or cancel the run (discovery:TriggerJob,
@@ -442,7 +531,12 @@ class JobHost:
         ``control``: a ``BrokerControl`` creating the jobs stream and the
         consumers, writing the schedules and checking seals (a module behind the
         broker's auth callout may do none of it); None does it over
-        ``transport``."""
+        ``transport``.
+
+        ``auto_pause``: when a schedule that keeps failing pauses itself, and
+        how often a paused one is probed (``JobAutoPause``; None turns both off).
+        ``on_pause_change``: told once each time this host pauses or resumes a
+        job that way (``PauseChange``); by default a log line."""
         self.authorize = authorize
         self.transport, self.documents = transport, documents
         self.module_id, self.project = module_id, project
@@ -466,8 +560,11 @@ class JobHost:
         self.collection = runs_collection(project)
         self.inputs_collection = running_inputs_collection(project)
         self.pauses_collection = job_pauses_collection(project)
-        # Whether each job's schedule is paused, read at most every PAUSE_TTL_SECONDS.
-        self._pauses: dict[str, tuple[float, bool]] = {}
+        # Each job's pause document (None: not paused), read at most every
+        # PAUSE_TTL_SECONDS.
+        self._pauses: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self.auto_pause = auto_pause
+        self.on_pause_change = on_pause_change or log_pause_change
         # What workflow runs need: their journal's store, and how to read the runs
         # of other modules (``module_documents(module_id)``; None: over the transport).
         self.workflow_poll_seconds = workflow_poll_seconds
@@ -1293,25 +1390,282 @@ class JobHost:
         await self._notify(descriptor, run_id, "FAILED")
         return "FAILED"
 
-    async def _paused(self, job: str) -> bool:
-        """Whether ``job``'s schedule is paused (``job_pauses_collection``), read at most
-        every ``PAUSE_TTL_SECONDS``. Unreadable: not paused (a schedule runs as before)."""
+    async def _pause(self, job: str) -> dict[str, Any] | None:
+        """``job``'s pause document (``job_pauses_collection``), None when its schedule
+        is not paused; read at most every ``PAUSE_TTL_SECONDS``. Unreadable: not
+        paused (a schedule runs as before)."""
         loop = asyncio.get_running_loop()
         cached = self._pauses.get(job)
         if cached is not None and loop.time() - cached[0] < PAUSE_TTL_SECONDS:
             return cached[1]
+        pause: dict[str, Any] | None
         try:
             found = await self.documents.get(self.pauses_collection, job)
-            paused = bool((found.data or {}).get("paused"))
+            data = dict(found.data or {})
+            pause = data if data.get("paused") else None
         except (DocumentNotFound, CollectionNotFound):
-            paused = False
+            pause = None
         except Exception:
             logger.warning(
                 "Job %s: could not read whether it is paused", job, exc_info=True
             )
-            paused = False
-        self._pauses[job] = (loop.time(), paused)
-        return paused
+            pause = None
+        self._pauses[job] = (loop.time(), pause)
+        return pause
+
+    async def _paused(self, job: str) -> bool:
+        """Whether ``job``'s schedule is paused (``_pause``)."""
+        return await self._pause(job) is not None
+
+    # --- automatic pauses (JobAutoPause) ---------------------------------------------------
+
+    def _auto_pauses(self, descriptor: JobDescriptor) -> bool:
+        """Whether a failing schedule of this job pauses itself."""
+        return bool(
+            self.auto_pause is not None
+            and self.auto_pause.enabled
+            and descriptor.auto_pause
+        )
+
+    async def _claim_probe(self, descriptor: JobDescriptor, run_id: str) -> bool:
+        """Whether this tick of a paused schedule runs, as the probe of a pause its
+        host wrote: the probe is due (``probe_every`` since the pause or the last
+        probe) and this replica claimed it (the pause document names the run), or
+        the run is that probe's retry. A pause a person wrote is never probed. A
+        job that opted out since keeps its probes: an automatic pause always has
+        its way out. Any error: no probe (the tick is skipped, as before)."""
+        if self.auto_pause is None:
+            return False
+        name = descriptor.name
+        try:
+            found = await self.documents.get(self.pauses_collection, name)
+            pause = dict(found.data or {})
+            if not pause.get("paused") or pause.get("by") != AUTO_PAUSED_BY:
+                return False
+            if pause.get("probe_run") == run_id:
+                return True
+            now = datetime.now(timezone.utc)
+            last = _parse_time(pause.get("probe_at")) or _parse_time(pause.get("at"))
+            if last is not None and now - last < self.auto_pause.probe_every:
+                return False
+            await self.documents.put(
+                self.pauses_collection,
+                name,
+                {**pause, "probe_at": now.isoformat(), "probe_run": run_id},
+                if_version=found.version,
+            )
+        except (DocumentNotFound, CollectionNotFound, VersionConflict):
+            return False  # resumed, or another replica probes it
+        except Exception:
+            logger.warning("Job %s: could not claim its probe", name, exc_info=True)
+            return False
+        self._pauses.pop(name, None)
+        return True
+
+    async def _after_scheduled_run(
+        self,
+        descriptor: JobDescriptor,
+        run_id: str,
+        status: str,
+        error: str,
+        *,
+        probe: bool,
+    ) -> None:
+        """What a finished scheduled run changes to its job's pause: a probe that
+        succeeded resumes the job, one that failed keeps it paused; any other run
+        that failed may pause it. Never fails the run: it is saved already."""
+        try:
+            if probe:
+                if status == "SUCCEEDED":
+                    await self._resume_after_probe(descriptor, run_id)
+                elif status in FAILED_STATUSES:
+                    await self._probe_failed(descriptor, run_id, error)
+            elif status in FAILED_STATUSES and self._auto_pauses(descriptor):
+                await self._maybe_pause(descriptor, run_id, error)
+        except Exception:
+            logger.warning(
+                "Job %s: could not update its automatic pause after run %s",
+                descriptor.name,
+                run_id,
+                exc_info=True,
+            )
+
+    async def _failure_streak(self, job: str) -> tuple[int, str | None, bool]:
+        """The scheduled runs of ``job`` that failed since its last success, newest
+        first: how many were read, when the oldest of them started, and whether
+        they make a pause (``failures`` of them spanning ``min_span``, or a streak
+        filling the scan). Read a page at a time, and no further than that answer
+        needs. Skipped and cancelled runs, and failed manual or event runs, are
+        passed over; a success of any trigger ends the streak."""
+        assert self.auto_pause is not None
+        statuses = ["SUCCEEDED", *FAILED_STATUSES]
+        failed: list[dict[str, Any]] = []
+        read, before = 0, None
+        newest: datetime | None = None
+        while read < AUTO_PAUSE_SCAN:
+            where: list[Any] = [("job", "eq", job), ("status", "in", statuses)]
+            if before is not None:
+                where.append(("finished_at", "lt", before))
+            limit = min(AUTO_PAUSE_PAGE, AUTO_PAUSE_SCAN - read)
+            page = await self.documents.find(
+                self.collection,
+                where=where,
+                order_by=("finished_at", "desc"),
+                limit=limit,
+            )
+            for doc in page.items:
+                read += 1
+                run = doc.data or {}
+                if run.get("status") == "SUCCEEDED":
+                    return self._streak(failed, newest, full=False)
+                if (run.get("trigger") or {}).get("kind") != "schedule":
+                    continue
+                failed.append(run)
+                if newest is None:
+                    newest = _parse_time(run.get("finished_at"))
+                count, since, spans = self._streak(failed, newest, full=False)
+                if spans:
+                    return count, since, spans
+            if len(page.items) < limit:
+                return self._streak(failed, newest, full=False)
+            before = (page.items[-1].data or {}).get("finished_at")
+            if not before:
+                break
+        return self._streak(failed, newest, full=read >= AUTO_PAUSE_SCAN)
+
+    def _streak(
+        self, failed: list[dict[str, Any]], newest: datetime | None, *, full: bool
+    ) -> tuple[int, str | None, bool]:
+        assert self.auto_pause is not None
+        if not failed:
+            return 0, None, False
+        oldest = failed[-1]
+        since = (
+            oldest.get("started_at")
+            or oldest.get("fired_at")
+            or oldest.get("finished_at")
+        )
+        first = _parse_time(since)
+        long_enough = (
+            newest is not None
+            and first is not None
+            and newest - first >= self.auto_pause.min_span
+        )
+        spans = len(failed) >= self.auto_pause.failures and (long_enough or full)
+        return len(failed), since, spans
+
+    async def _write_pause(
+        self, job: str, data: dict[str, Any], *, if_version: int
+    ) -> None:
+        await self.documents.ensure_collection(
+            CollectionSpec(name=self.pauses_collection)
+        )
+        await self.documents.put(
+            self.pauses_collection, job, data, if_version=if_version
+        )
+
+    async def _maybe_pause(
+        self, descriptor: JobDescriptor, run_id: str, error: str
+    ) -> None:
+        """Pause the job's schedule when its failure streak is long enough
+        (``JobAutoPause``). Written only where no pause is (a person's stays as it
+        is), so one replica pauses it and tells it once."""
+        assert self.auto_pause is not None
+        name = descriptor.name
+        if await self._pause(name) is not None:
+            return
+        failures, since, pauses = await self._failure_streak(name)
+        if not pauses:
+            return
+        reason = pause_reason(error)
+        try:
+            await self._write_pause(
+                name,
+                {
+                    "paused": True,
+                    "by": AUTO_PAUSED_BY,
+                    "at": _now(),
+                    "reason": reason,
+                    "failures": failures,
+                    "since": since,
+                    "run_id": run_id,
+                },
+                if_version=0,
+            )
+        except VersionConflict:
+            return  # paused meanwhile: by a person, or by another replica
+        self._pauses.pop(name, None)
+        await self._tell(
+            PauseChange(self.module_id, name, True, reason, failures, since, run_id)
+        )
+
+    async def _probe_failed(
+        self, descriptor: JobDescriptor, run_id: str, error: str
+    ) -> None:
+        """A probe failed: the job stays paused, its pause naming the new error."""
+        name = descriptor.name
+        try:
+            found = await self.documents.get(self.pauses_collection, name)
+        except (DocumentNotFound, CollectionNotFound):
+            return
+        pause = dict(found.data or {})
+        if pause.get("by") != AUTO_PAUSED_BY or pause.get("probe_run") != run_id:
+            return
+        try:
+            await self.documents.put(
+                self.pauses_collection,
+                name,
+                {
+                    **pause,
+                    "reason": pause_reason(error),
+                    "failures": int(pause.get("failures") or 0) + 1,
+                },
+                if_version=found.version,
+            )
+        except (VersionConflict, DocumentNotFound):
+            return
+        self._pauses.pop(name, None)
+
+    async def _resume_after_probe(self, descriptor: JobDescriptor, run_id: str) -> None:
+        """A probe succeeded: delete the pause it probed, unless a person paused the
+        job meanwhile (their pause stays), and tell it once."""
+        name = descriptor.name
+        try:
+            found = await self.documents.get(self.pauses_collection, name)
+        except (DocumentNotFound, CollectionNotFound):
+            return  # resumed by hand meanwhile
+        pause = dict(found.data or {})
+        if pause.get("by") != AUTO_PAUSED_BY or pause.get("probe_run") != run_id:
+            return
+        try:
+            await self.documents.delete(
+                self.pauses_collection, name, if_version=found.version
+            )
+        except (DocumentNotFound, VersionConflict):
+            return
+        self._pauses.pop(name, None)
+        await self._tell(
+            PauseChange(
+                self.module_id,
+                name,
+                False,
+                "",
+                int(pause.get("failures") or 0),
+                pause.get("since"),
+                run_id,
+            )
+        )
+
+    async def _tell(self, change: PauseChange) -> None:
+        try:
+            await self.on_pause_change(change)
+        except Exception:
+            logger.warning(
+                "Job %s: could not tell that it was %s",
+                change.job,
+                "paused" if change.paused else "resumed",
+                exc_info=True,
+            )
 
     async def _holder_active(self, holder: str, claimed_at: str) -> bool:
         """Whether the run holding an input claim still runs: RUNNING with live
@@ -1471,6 +1825,14 @@ class JobHost:
                 return await self._refuse(
                     msg, run_id, descriptor, trigger, exc, retried=attempt > 1
                 )
+        # A tick of a paused schedule is skipped, unless it runs as the probe of a
+        # pause its host wrote (a retry of that probe runs as it too).
+        paused = probe = False
+        if trigger["kind"] == "schedule" and await self._paused(descriptor.name):
+            probe = await self._claim_probe(descriptor, run_id)
+            paused = not probe
+            if probe:
+                trigger[PROBE_TRIGGER] = "true"
         fired_at = _fired_at(msg)
         running_with_input: str | None = None
         try:
@@ -1529,7 +1891,7 @@ class JobHost:
             async def handler(context: JobContext, reason: str = reason) -> None:
                 context.skip(reason)
 
-        elif trigger["kind"] == "schedule" and await self._paused(descriptor.name):
+        elif paused:
             # A paused schedule's tick: recorded, never run (a manual trigger still runs).
 
             async def handler(context: JobContext, reason: str = PAUSED_REASON) -> None:
@@ -1627,6 +1989,10 @@ class JobHost:
                 await msg.nak(delay=retry_delay)
             else:
                 await self._retire(msg, status)
+            if trigger["kind"] == "schedule" and status in TERMINAL_STATUSES:
+                await self._after_scheduled_run(
+                    descriptor, run_id, status, error, probe=probe
+                )
             return status
         finally:
             context.cancelled.set()

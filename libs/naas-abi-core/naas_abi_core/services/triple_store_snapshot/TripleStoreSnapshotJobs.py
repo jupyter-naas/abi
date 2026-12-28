@@ -74,6 +74,8 @@ class TripleStoreSnapshotJobs(JobsMixin):
                 description="Snapshot every named graph to object storage, then apply retention",
                 triggers=triggers,
                 timeout=JOB_TIMEOUT,
+                # A backup keeps trying: a failing one must stay loud, not paused.
+                auto_pause=False,
             ),
             self.snapshot,
         )

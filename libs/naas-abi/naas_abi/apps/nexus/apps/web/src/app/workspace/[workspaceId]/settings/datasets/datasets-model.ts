@@ -1,17 +1,28 @@
 /**
  * Settings › Datasets (`GET` / `PUT /api/workspaces/{id}/offer/datasets`, or an organization's):
- * the deployment's dataset namespaces and whether the workspace uses each. Every namespace the
- * deployment shares is used until "<W> access" closes it (`OfferDatasetsDeny`), or "<O> access"
- * above it does for every workspace of the organization. Closing narrows the workspace; reopening
- * lifts a Deny of its bound, which only the platform admin does (IAM says so on save). Pure: the
- * view is `datasets.tsx`.
+ * the deployment's dataset namespaces and whether the workspace uses each (#1935). A workspace uses
+ * its own namespaces (placed in it), those the deployment shares and those "<W> access" gives
+ * (`GivenDatasets`), less what it or "<O> access" above it closes (`OfferDatasetsDeny`). On a
+ * workspace's own page (`gives`), checking a namespace gives it: only who holds it does (the
+ * platform admin; `givable`); unchecking takes a given one back, or closes a shared one. Elsewhere
+ * (an organization, another policy) checking reopens and unchecking closes. Reopening lifts a Deny
+ * of the bound, which only the platform admin does (IAM says so on save). Pure: the view is
+ * `datasets.tsx`.
  */
 
 export type PolicyRef = { id: string; name: string; owner_scope: string };
 
+/** Why a workspace may use a namespace: its own, shared by the deployment, given by its offer; a
+ *  person's own or another workspace's own; null: nothing opens it. */
+export type DatasetSource = 'own' | 'shared' | 'given' | 'person' | 'workspace' | null;
+
 /** One dataset of a namespace: offered with its namespace, or closed alone (`<namespace>/<name>`). */
 export type DatasetEntry = {
   name: string;
+  /** Given by the workspace's offer (alone, or with its namespace). */
+  given?: boolean;
+  /** The caller may give it (they hold it). */
+  givable?: boolean;
   offered: boolean;
   closed_above: boolean;
   /** Changeable here: its namespace offered, and not closed above. */
@@ -26,6 +37,15 @@ export type DatasetRow = {
   /** Its datasets, A to Z, each offered or not: unfolded under the namespace, as a module's items. */
   datasets?: DatasetEntry[];
   available: boolean;
+  /** What the deployment says of it (`dataset_namespaces`). */
+  label?: string | null;
+  description?: string | null;
+  /** Why the workspace may use it (a workspace's own page only). */
+  source?: DatasetSource;
+  /** Given whole by the workspace's offer. */
+  given?: boolean;
+  /** The caller may give it (they hold it: the platform admin). */
+  givable?: boolean;
   /** Used here: closed neither by this policy nor by the one above. */
   offered: boolean;
   /** Closed by the organization ("<O> access"): no workspace reopens it. */
@@ -42,9 +62,41 @@ export type DatasetsState = {
   policy?: PolicyRef | null;
   ceiling: PolicyRef | null;
   editable: boolean;
+  /** A workspace's own page: checking gives, unchecking takes back (or closes a shared one). */
+  gives?: boolean;
   rows: DatasetRow[];
   error: string | null;
 };
+
+/** Whether a namespace opens by checking it: a shared one reopens; any other is given, which
+ *  only who holds it does. Elsewhere than a workspace's own page, every editable row reopens. */
+function opens(source: DatasetSource | undefined, givable: boolean | undefined): boolean {
+  return source === undefined || source === 'shared' || givable === true;
+}
+
+/** Whether the row's switch may change now: unchecking an editable row, checking one the caller
+ *  may open (a shared one, or one they may give). */
+export function rowSwitchable(row: DatasetRow): boolean {
+  return row.editable && (row.offered || opens(row.source, row.givable));
+}
+
+/** The same for one dataset of a namespace. */
+export function datasetSwitchable(row: DatasetRow, dataset: DatasetEntry): boolean {
+  return dataset.editable && (dataset.offered || opens(row.source, dataset.givable) || row.given === true);
+}
+
+const SOURCE_LABELS: Record<Exclude<DatasetSource, null>, string> = {
+  own: 'Its own',
+  shared: 'Shared',
+  given: 'Given',
+  person: "A person's own",
+  workspace: "Another workspace's",
+};
+
+/** What the Source column says. */
+export function sourceLabel(row: DatasetRow): string {
+  return row.source ? SOURCE_LABELS[row.source] : row.source === null ? 'Not given' : '';
+}
 
 /** What a save sends: each namespace whose draft is not what it holds (`{namespace: offered}`). */
 export function changesFrom(rows: DatasetRow[], drafts: Record<string, boolean>): Record<string, boolean> {
@@ -60,7 +112,9 @@ export function changesFrom(rows: DatasetRow[], drafts: Record<string, boolean>)
 export function bulkChanges(rows: DatasetRow[], keys: Iterable<string>, on: boolean): Record<string, boolean> {
   const picked = new Set(keys);
   return Object.fromEntries(
-    rows.filter((row) => picked.has(row.namespace) && row.editable && row.offered !== on).map((row) => [row.namespace, on])
+    rows
+      .filter((row) => picked.has(row.namespace) && rowSwitchable(row) && row.offered !== on)
+      .map((row) => [row.namespace, on])
   );
 }
 
@@ -71,7 +125,10 @@ export function bulkDatasetChanges(rows: DatasetRow[], keys: Iterable<string>, o
   return Object.fromEntries(
     rows.flatMap((row) =>
       (row.datasets ?? [])
-        .filter((dataset) => picked.has(datasetKey(row.namespace, dataset.name)) && dataset.editable && dataset.offered !== on)
+        .filter(
+          (dataset) =>
+            picked.has(datasetKey(row.namespace, dataset.name)) && datasetSwitchable(row, dataset) && dataset.offered !== on
+        )
         .map((dataset) => [datasetKey(row.namespace, dataset.name), on] as const)
     )
   );
@@ -80,7 +137,8 @@ export function bulkDatasetChanges(rows: DatasetRow[], keys: Iterable<string>, o
 /** What a row says under its switch: why it cannot change, or that the deployment lost it. */
 export function rowNote(row: DatasetRow): string | null {
   if (row.reason) return row.reason;
-  if (!row.available) return 'No longer in the deployment: closed here only.';
+  if (!row.available) return row.given ? 'No longer in the deployment: given here only.' : 'No longer in the deployment: closed here only.';
+  if (row.editable && !row.offered && !opens(row.source, row.givable)) return 'Only who holds it gives it (the platform admin).';
   return null;
 }
 
@@ -91,6 +149,7 @@ export function datasetKey(namespace: string, name: string): string {
 
 /** What the namespace's row says beside its switch: whole, how many of its datasets, or none. */
 export function namespaceSummary(row: DatasetRow): string {
+  if (row.source === 'own') return 'Its own';
   if (!row.offered) return 'Not offered';
   const datasets = row.datasets ?? [];
   const offered = datasets.filter((dataset) => dataset.offered).length;
@@ -99,10 +158,11 @@ export function namespaceSummary(row: DatasetRow): string {
 }
 
 /** The columns of the table: each sorts and filters, as Settings › Users. */
-export type DatasetColumnId = 'namespace' | 'tables' | 'offered';
+export type DatasetColumnId = 'namespace' | 'tables' | 'source' | 'offered';
 export const DATASET_COLUMNS: { id: DatasetColumnId; label: string }[] = [
   { id: 'namespace', label: 'Namespace' },
   { id: 'tables', label: 'Datasets' },
+  { id: 'source', label: 'Source' },
   { id: 'offered', label: 'Offered' },
 ];
 
@@ -110,6 +170,7 @@ export const DATASET_COLUMNS: { id: DatasetColumnId; label: string }[] = [
 export function datasetCellValues(row: DatasetRow, column: DatasetColumnId): string[] {
   if (column === 'namespace') return [row.namespace];
   if (column === 'tables') return [String(row.tables)];
+  if (column === 'source') return [sourceLabel(row)];
   return [row.offered ? 'Offered' : 'Not offered'];
 }
 
@@ -122,15 +183,18 @@ export function datasetSortValue(row: DatasetRow, column: DatasetColumnId): stri
 export function datasetSearchTexts(row: DatasetRow): string[] {
   return [
     row.namespace,
+    row.label ?? '',
+    row.description ?? '',
     ...(row.datasets ?? []).map((dataset) => dataset.name),
     row.offered ? 'offered' : 'not offered',
+    sourceLabel(row).toLowerCase(),
     row.closed_above ? 'closed by the organization' : '',
     row.available ? '' : 'gone',
   ];
 }
 
-export const DATASET_EXPORT_HEADERS = ['Namespace', 'Datasets', 'Offered', 'Closed by the organization'];
+export const DATASET_EXPORT_HEADERS = ['Namespace', 'Datasets', 'Source', 'Offered', 'Closed by the organization'];
 
 export function datasetExportRow(row: DatasetRow): string[] {
-  return [row.namespace, String(row.tables), row.offered ? 'Yes' : 'No', row.closed_above ? 'Yes' : 'No'];
+  return [row.namespace, String(row.tables), sourceLabel(row), row.offered ? 'Yes' : 'No', row.closed_above ? 'Yes' : 'No'];
 }

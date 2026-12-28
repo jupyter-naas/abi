@@ -12,7 +12,8 @@ Every name is built here, through core's ``names``: never by string formatting.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import TYPES_BY_NAME
 
@@ -28,6 +29,7 @@ from naas_abi_core.services.iam.names import (
     parse_container,
     resource_name,
 )
+from naas_abi_core.services.iam.policy import MAX_PATTERNS
 
 SERVICE = "nexus"
 ORGANIZATION = "organization"
@@ -138,6 +140,23 @@ def scoped_resource(type_name: str, id: str | Sequence[str]) -> str:
     return "${scope}/" + within
 
 
+def statement_parts(
+    sid: str, effect: str, actions: Iterable[str], resources: Sequence[str]
+) -> list[dict[str, Any]]:
+    """One offer section's statements: ``sid`` then ``<sid>2``, ``<sid>3``... each with at
+    most ``policy.MAX_PATTERNS`` of ``resources`` (``workspace_offer.offer_section`` reads
+    the parts back as one section)."""
+    return [
+        {
+            "sid": f"{sid}{start // MAX_PATTERNS + 1}" if start else sid,
+            "effect": effect,
+            "actions": list(actions),
+            "resources": list(resources[start : start + MAX_PATTERNS]),
+        }
+        for start in range(0, len(resources), MAX_PATTERNS)
+    ]
+
+
 __all__ = [
     "ORGANIZATION",
     "PLATFORM",
@@ -151,6 +170,7 @@ __all__ = [
     "org_container",
     "org_of",
     "scoped_resource",
+    "statement_parts",
     "workspace_container",
     "workspace_of",
 ]

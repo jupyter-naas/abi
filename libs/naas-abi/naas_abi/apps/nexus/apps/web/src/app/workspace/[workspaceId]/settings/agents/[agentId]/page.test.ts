@@ -60,7 +60,9 @@ describe('Workspace settings › Agents › an agent', () => {
     const save = () => m.host.querySelector('[data-action="save"]') as HTMLButtonElement;
     const name = () => m.host.querySelector('input[aria-label="Name"]') as HTMLInputElement;
     expect(m.host.querySelector('[data-instance-name]')?.textContent).toBe('Coach');
-    expect(m.host.querySelector('[data-instance-ids]')?.textContent).toBe('agent-1');
+    // Its id is behind Copy id, not printed.
+    expect(m.host.querySelector('[data-instance-ids]')).toBeNull();
+    expect(m.host.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(m.host.querySelector('[data-instance-meta] a[data-module-link]')?.textContent).toBe('acme.people');
     expect(save().disabled).toBe(true);
     expect(m.host.querySelector('[data-unsaved-bar]')).toBeNull();

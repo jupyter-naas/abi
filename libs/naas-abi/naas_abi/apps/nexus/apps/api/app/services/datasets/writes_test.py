@@ -42,10 +42,13 @@ ROLES = ("owner", "admin", "member", "viewer")
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    from naas_abi.apps.nexus.apps.api.app.core.config import settings
+
     async def offers_of(workspace_id: str):
         return [Offer.of(features=["datasets"], datasets_closed=[CLOSED])]
 
     monkeypatch.setattr(access, "_offers_of", offers_of)
+    monkeypatch.setattr(settings, "shared_dataset_namespaces", [SHARED])
     nexus = NexusIam()
     with nexus.installed():
         scope = nexus.workspace("org-A", WS)
@@ -198,11 +201,9 @@ def test_a_bad_csv_is_a_400_with_the_reason(world, content, message) -> None:
     answer = _create(_http(world, "owner"), "sales", "bad", content)
     assert answer.status_code == 400, answer.text
     assert message in answer.json()["detail"]
-    # No half-made table.
-    assert (
-        _http(world, "owner").get("/datasets/sales/bad", params={"workspace_id": WS}).status_code
-        == 404
-    )
+    # No half-made table (nor namespace: a namespace that does not exist is no one's).
+    with as_service_account("engine"):
+        assert world.datasets.list(namespace="sales") == []
 
 
 def test_an_upload_converts_to_the_column_types_or_says_which_line(world) -> None:
@@ -238,6 +239,7 @@ def test_a_create_over_an_existing_table_is_a_conflict(world) -> None:
 
 def test_an_unknown_table_is_a_404(world) -> None:
     http = _http(world, "owner")
+    assert _create(http, "sales", "orders").status_code == 201  # the workspace's own
     assert http.delete("/datasets/sales/nope", params={"workspace_id": WS}).status_code == 404
     assert _upload(http, "sales", "nope", CSV, "replace").status_code == 404
 

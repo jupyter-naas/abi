@@ -51,6 +51,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StoreConflict,
 )
 from naas_abi_core.services.agent_session.iam_catalog import SANDBOX_POLICY, SERVICE
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    SandboxPolicyUpdated,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyComposer import (
     compose,
 )
@@ -145,8 +148,10 @@ class SandboxPolicyService:
         max_write_attempts: int = 3,
         write_workers: int = 8,
         apply_seconds: float = 5.0,
+        emit: Callable[[object], None] = lambda event: None,
     ) -> None:
         self.store = store
+        self._emit = emit
         self.writer = writer
         self._guard = guard
         self._clock = clock
@@ -310,6 +315,17 @@ class SandboxPolicyService:
                 "sandboxes_pending": counts.pending,
                 **extra,
             },
+        )
+        self._emit(
+            SandboxPolicyUpdated(
+                user=call_subject(),
+                container=where,
+                version=stored.version,
+                previous_version=before.version if before is not None else 0,
+                sandboxes_updated=counts.updated,
+                sandboxes_failed=counts.failed,
+                sandboxes_pending=counts.pending,
+            )
         )
         return SandboxPolicyUpdate(
             document=stored,

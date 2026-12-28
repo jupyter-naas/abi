@@ -141,6 +141,7 @@ def test_overview_shape(client):
         "recent",
         "last_skipped",
         "paused",
+        "pause",
     }
     assert nightly["triggers"] == [
         {
@@ -273,3 +274,45 @@ def test_pause_and_resume_a_schedule(control, audit):
     assert client.post(BASE + "/acme.other/report/pause", json={"paused": True}).status_code == 409
     client.post(BASE + "/acme.jobs/nightly/pause", json={"paused": False})
     assert pauses.paused_jobs == {"acme.jobs": set()}
+
+
+def test_an_automatic_pause_says_why_and_a_persons_says_nothing_more(control, audit):
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.in_memory_jobs import (  # noqa: E501
+        InMemoryJobPauses,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import JobPause
+
+    pauses = InMemoryJobPauses(
+        pauses={
+            ("acme.jobs", "nightly"): JobPause(
+                by="auto",
+                at="2026-12-11T10:00:00+00:00",
+                reason="RuntimeError: 402 Payment Required",
+                failures=5,
+                since="2026-12-11T09:00:00+00:00",
+                probe_at="2026-12-11T16:00:00+00:00",
+            )
+        }
+    )
+    client = _client(_admin(control, audit, pauses=pauses, overview_ttl=0))
+    jobs = {j["key"]: j for j in client.get(BASE).json()["jobs"]}
+    assert jobs["acme.jobs/nightly"]["pause"] == {
+        "automatic": True,
+        "at": "2026-12-11T10:00:00+00:00",
+        "reason": "RuntimeError: 402 Payment Required",
+        "failures": 5,
+        "since": "2026-12-11T09:00:00+00:00",
+        "probe_at": "2026-12-11T16:00:00+00:00",
+    }
+    assert jobs["acme.jobs/sync"]["pause"] is None
+
+    # A person pausing it over the automatic pause makes it theirs.
+    client.post(BASE + "/acme.jobs/nightly/pause", json={"paused": True})
+    jobs = {j["key"]: j for j in client.get(BASE).json()["jobs"]}
+    assert jobs["acme.jobs/nightly"]["pause"]["automatic"] is False
+    assert jobs["acme.jobs/nightly"]["pause"]["reason"] == ""
+    # Resume deletes the pause, as for any pause.
+    client.post(BASE + "/acme.jobs/nightly/pause", json={"paused": False})
+    jobs = {j["key"]: j for j in client.get(BASE).json()["jobs"]}
+    assert jobs["acme.jobs/nightly"]["paused"] is False
+    assert jobs["acme.jobs/nightly"]["pause"] is None

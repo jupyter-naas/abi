@@ -24,7 +24,8 @@ import { absoluteTime, compactIri, dayLabel, formatBytes, formatCount, parseJson
 import type { ResourceDetail } from '../data-types';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
-import { CopyButton, RelativeTime } from '../data-ui';
+import { RelativeTime } from '../data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import { JsonTree } from '../viewers/json-tree';
 import type { ServiceView } from './types';
 

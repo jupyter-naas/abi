@@ -11,7 +11,12 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
 )
 
 GROUPS = RoleGroups(
-    own="grp_w", admins="grp_wa", members="grp_m", viewers="grp_v", elsewhere=frozenset({"grp_oa"})
+    own="grp_w",
+    admins="grp_wa",
+    members="grp_m",
+    viewers="grp_v",
+    elsewhere=frozenset({"grp_oa"}),
+    external_viewers="grp_x_v",
 )
 
 
@@ -71,3 +76,14 @@ def test_someone_left_with_nothing_to_use_is_refused():
     # A policy, the admins group, or another role (an organization's admin) is enough.
     assert plan({"grp_w", "grp_m"}, {"grp_w"}, wanted_policies={"pol_a"}).level is None
     assert plan({"grp_w", "grp_m"}, {"grp_w"}, otherwise=True).level is None
+
+
+def test_the_external_viewer_level_is_one_of_the_levels():
+    """#2047: to and from External viewer, never beside another level nor an admin."""
+    assert plan({"grp_w", "grp_m"}, {"grp_w", "grp_x_v"}).level == "external_viewer"
+    assert plan({"grp_w", "grp_x_v"}, {"grp_w", "grp_v"}).level == "viewer"
+    assert plan({"grp_w", "grp_x_v"}, {"grp_w", "grp_m"}).level == "member"
+    with pytest.raises(RoleChangeRefused, match="one level"):
+        plan({"grp_w", "grp_m"}, {"grp_w", "grp_v", "grp_x_v"})
+    with pytest.raises(RoleChangeRefused, match="Member"):
+        plan({"grp_w", "grp_x_v"}, {"grp_w", "grp_x_v", "grp_wa"})

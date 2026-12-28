@@ -383,3 +383,79 @@ async def test_the_offer_read_says_the_maps_part_for_the_configuration(world):
     await _put(world, "root", "ws-2", "layout", "platform-b", workspace_ids=["ws-1", "ws-old"])
     state = await world.offers.read_offer("admin2", "ws-2")
     assert state["maps"]["feeds"] == {"every": True, "named": 0, "closed": 1, "shared": 0}
+
+
+# -- every deployment item, or those named (#1935) -------------------------------------------
+
+
+async def _mode(world, user: str, workspace: str, **body):
+    async with client(world.app, user) as http:
+        if not body:
+            return await http.get(f"/api/maps/permissions/mode?workspace_id={workspace}")
+        return await http.put(f"/api/maps/permissions/mode?workspace_id={workspace}", json=body)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_admin_names_the_feeds_it_uses_and_a_new_one_is_not_given(world):
+    read = await _mode(world, "admin2", "ws-2")
+    assert read.status_code == 200, read.text
+    assert read.json()["layout"] == {"every": True, "used": list(SEEDS), "seeds": list(SEEDS)}
+    # One closed first (the platform admin's), then the workspace's admin names the rest.
+    assert (
+        await _put(
+            world, "root", "ws-2", "layout", "platform-b", workspace_ids=["ws-1", "ws-3", "ws-old"]
+        )
+    ).status_code == 200
+
+    named = await _mode(world, "admin2", "ws-2", kind="layout", every=False)
+    assert named.status_code == 200, named.text
+    assert named.json()["layout"]["every"] is False
+    assert named.json()["layout"]["used"] == ["platform-a"]
+    offer = _offer(world, "ws-2")
+    assert given_maps.every_name(KIND_LAYOUT) not in offer.maps
+    assert given_maps.platform_name(KIND_LAYOUT, "platform-a") in offer.maps
+    # Basemaps keep every one; what the workspace lists is unchanged.
+    assert given_maps.every_name("basemap") in offer.maps
+    for user in ("viewer2", "member2", "admin2"):
+        assert await _listed(world, user, "ws-2") == ["platform-a"], user
+
+    # A feed the deployment adds later is not given to it; it is to a workspace given every one.
+    register_maps_seeds(world.app, layouts=[_feed("platform-c")])
+    assert await _listed(world, "admin2", "ws-2") == ["platform-a"]
+    assert "platform-c" in await _listed(world, "admin1", "ws-1")
+
+
+@pytest.mark.asyncio
+async def test_back_to_every_one_is_the_platform_admins_and_changes_nothing_used(world):
+    assert (await _mode(world, "admin2", "ws-2", kind="layout", every=False)).status_code == 200
+    refused = await _mode(world, "admin2", "ws-2", kind="layout", every=True)
+    assert refused.status_code == 403, refused.text
+    assert (await _mode(world, "member2", "ws-2", kind="layout", every=True)).status_code == 403
+    assert given_maps.every_name(KIND_LAYOUT) not in _offer(world, "ws-2").maps
+
+    back = await _mode(world, "root", "ws-2", kind="layout", every=True)
+    assert back.status_code == 200, back.text
+    assert back.json()["layout"] == {"every": True, "used": list(SEEDS), "seeds": list(SEEDS)}
+    assert await _listed(world, "viewer2", "ws-2") == list(SEEDS)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_with_no_allow_list_yet_has_no_mode(world):
+    assert (await _mode(world, "root", "ws-old")).status_code == 409
+    assert (await _mode(world, "root", "ws-old", kind="layout", every=False)).status_code == 409
+
+
+def test_the_mode_names_what_is_used_and_closes_what_is_not():
+    every = Offer.of(
+        maps=[given_maps.every_name(KIND_LAYOUT)], maps_closed=["${scope}/nexus:layout/b"]
+    )
+    named = given_maps.with_mode(every, KIND_LAYOUT, every=False, seeds=["a", "b"])
+    assert named["maps"] == {given_maps.platform_name(KIND_LAYOUT, "a")}
+    # The closure stays: lifting it is the platform admin's, and it says nothing more.
+    assert named["maps_closed"] == {"${scope}/nexus:layout/b"}
+    back = given_maps.with_mode(
+        replace(every, **named), KIND_LAYOUT, every=True, seeds=["a", "b", "c"]
+    )
+    assert back["maps"] == {given_maps.every_name(KIND_LAYOUT)}
+    assert back["maps_closed"] == {"${scope}/nexus:layout/b", "${scope}/nexus:layout/c"}
+    assert given_maps.mode_of(replace(every, **back), KIND_LAYOUT, ["a", "b", "c"])["used"] == ["a"]

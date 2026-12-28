@@ -60,6 +60,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionState,
 )
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    AccessRequestAnswered,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     SOURCE_GRANT,
     AllowedHost,
@@ -70,6 +73,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
     UPDATED_EVENT,
 )
+from naas_abi_core.services.agent_session.tests.machine_support import RecordedEvents
 from naas_abi_core.services.agent_session.tests.nats_support import Served
 from naas_abi_core.services.agent_session.tests.support import build, of_kind, wait_for
 from naas_abi_core.services.iam.IAMPorts import (
@@ -117,6 +121,7 @@ class World:
         self.inbox = AccessRequestInboxRecordingAdapter()
         self.log = ActivityLogService(ActivityLogSqliteAdapter(str(tmp_path / "log")))
         wire(self.log, self.iam)
+        self.audit = RecordedEvents()
         self.service = wire(
             build(
                 tmp_path,
@@ -130,6 +135,7 @@ class World:
             ),
             self.iam,
             activity_log=self.log,
+            events=self.audit,
         )
         self.service.access_watchers.backoff = (0.02, 0.1)
         self.service.start_runner("engine-1")
@@ -1466,3 +1472,25 @@ def test_answers_and_lists_over_nats(world):
                 assert listed.items[0].placement == WS_1
         finally:
             served.stop()
+
+
+def test_each_answer_is_recorded_by_its_request_and_host(world):
+    session = world.session("w1.a")
+    first = world.ask(session, "a.example.com")
+    second = world.ask(session, "b.example.com")
+    with world.call(world.admin):
+        world.service.answer_access(session.id, first.id, approve=True)
+    with world.call(world.owner):
+        with pytest.raises(PermissionDeniedError):
+            world.service.answer_access(session.id, second.id, approve=True)
+        world.service.answer_access(session.id, second.id, approve=False)
+    approved, rejected = world.audit.of(AccessRequestAnswered)
+    assert (approved.user, approved.session_id, approved.request_id) == (
+        world.admin.id,
+        session.id,
+        first.id,
+    )
+    assert (approved.outcome, approved.scope) == (APPROVED, "sandbox")
+    assert (approved.host, approved.port) == ("a.example.com", 443)
+    assert (rejected.user, rejected.request_id) == (world.owner.id, second.id)
+    assert (rejected.outcome, rejected.scope) == (REJECTED, None)

@@ -60,7 +60,8 @@ describe('Workspace settings › Skills › a skill', () => {
     const m = mounted;
     const save = () => m.host.querySelector('[data-action="save"]') as HTMLButtonElement;
     expect(m.host.querySelector('[data-instance-name]')?.textContent).toBe('Weekly report');
-    expect(m.host.querySelector('[data-instance-ids]')?.textContent).toBe('/weekly-report · skill-1');
+    expect(m.host.querySelector('[data-instance-ids]')?.textContent).toBe('/weekly-report');
+    expect(m.host.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(save().disabled).toBe(true);
     await m.type(m.host.querySelector('textarea[aria-label="Prompt"]'), 'Write it well');
     expect(save().disabled).toBe(false);

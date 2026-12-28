@@ -41,6 +41,7 @@ from naas_abi_core.services.iam.catalog import (
     ActionCatalog,
     ActionSpec,
     ResourceType,
+    event_types,
     stream_subjects,
 )
 
@@ -65,6 +66,37 @@ SCHEDULE = "schedule"
 COORDINATOR = "coordinator"
 MASTER = "master"
 COORDINATOR_SETTINGS = "coordinator_settings"
+# The audit events (``ontologies/modules/WorkEventOntology``): each write and admin action names the one its
+# operations record, and that event type names the action back (``abi:realizesAction``).
+EVENTS_NAMESPACE = "http://ontology.naas.ai/abi/work/"
+EVENTS_OF: dict[str, tuple[str, ...]] = {
+    "CreateProject": ("WorkProjectCreated",),
+    "UpdateProject": ("WorkProjectUpdated",),
+    "DeleteProject": ("WorkProjectDeleted",),
+    "ImportProject": ("WorkProjectImported",),
+    "CreateTask": ("WorkTaskCreated",),
+    "UpdateTask": ("WorkTaskUpdated",),
+    "MoveTask": ("WorkTaskMoved",),
+    "ApproveStage": ("WorkStageApproved",),
+    "ArchiveTask": ("WorkTaskArchived",),
+    "DeleteTask": ("WorkTaskDeleted",),
+    "AddNote": ("WorkNoteAdded",),
+    "AddFile": ("WorkTaskFileChanged",),
+    "LinkTasks": ("WorkTasksLinked",),
+    "LandTask": ("WorkLandingChanged",),
+    "StartRun": ("WorkRunStarted",),
+    "StopRun": ("WorkRunStopped",),
+    "CreateWorkflow": ("WorkWorkflowCreated",),
+    "UpdateWorkflow": ("WorkWorkflowUpdated",),
+    "DeleteWorkflow": ("WorkWorkflowDeleted",),
+    "CreateSchedule": ("WorkScheduleCreated",),
+    "UpdateSchedule": ("WorkScheduleUpdated",),
+    "DeleteSchedule": ("WorkScheduleDeleted",),
+    "ConfigureCoordinator": ("WorkCoordinatorConfigured",),
+    "TalkToCoordinator": ("WorkCoordinatorTalk",),
+    "ApproveRequest": ("WorkRequestAnswered",),
+    "UpdateCoordinatorSettings": ("WorkCoordinatorSettingsUpdated",),
+}
 
 
 def _action(
@@ -90,6 +122,7 @@ def _action(
             *streams,
         ),
         description=description,
+        events=event_types(EVENTS_NAMESPACE, *EVENTS_OF.get(name, ())),
     )
 
 
@@ -98,7 +131,8 @@ CATALOG = ActionCatalog(
     # 2: a coordinator is personal (``coordinator/<person>/<key>``), a person's Master (``master``), Settings >
     # Coordinators (``coordinator_settings``, UpdateCoordinatorSettings); ConfigureCoordinator is a person's write.
     # 3: the subjects of each coordinator's and Master's operation.
-    version=3,
+    # 4: each write and admin action names its audit event (``ActionSpec.events``).
+    version=4,
     resource_types=(
         ResourceType(
             PROJECT,

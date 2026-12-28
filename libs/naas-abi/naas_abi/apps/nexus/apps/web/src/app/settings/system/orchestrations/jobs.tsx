@@ -474,7 +474,7 @@ export function JobsTab({
       return;
     }
     setOverview((current) =>
-      current && { ...current, jobs: current.jobs.map((x) => (x.key === j.key ? { ...x, paused: result.data.paused } : x)) },
+      current && { ...current, jobs: current.jobs.map((x) => (x.key === j.key ? { ...x, paused: result.data.paused, pause: null } : x)) },
     );
     toast({
       tone: 'success',

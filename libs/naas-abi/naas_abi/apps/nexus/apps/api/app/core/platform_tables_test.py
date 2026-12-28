@@ -79,6 +79,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("People & access", "organization_members"),
         ("People & access", "organization_domains"),
         ("People & access", "workspaces"),
+        ("People & access", "workspace_home_widgets"),
         ("People & access", "workspace_members"),
         ("People & access", "workspace_resource_policies"),
         ("People & access", "invitations"),

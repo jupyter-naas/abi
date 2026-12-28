@@ -124,14 +124,16 @@ class GetProviderResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., provider: _Optional[_Union[Provider, _Mapping]] = ...) -> None: ...
 
 class VerifyTokenRequest(_message.Message):
-    __slots__ = ("context", "token", "nonce")
+    __slots__ = ("context", "token", "nonce", "client_id")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     TOKEN_FIELD_NUMBER: _ClassVar[int]
     NONCE_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     token: str
     nonce: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., token: _Optional[str] = ..., nonce: _Optional[str] = ...) -> None: ...
+    client_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., token: _Optional[str] = ..., nonce: _Optional[str] = ..., client_id: _Optional[str] = ...) -> None: ...
 
 class VerifyTokenResponse(_message.Message):
     __slots__ = ("error", "token")

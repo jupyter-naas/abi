@@ -42,9 +42,20 @@ class DatasetHistoryResponse(BaseModel):
     snapshots: list[DatasetSnapshot]
 
 
+class DatasetNamespaceAbout(BaseModel):
+    """What the deployment says of a namespace (``dataset_namespaces``): its label and
+    description, shown on the Datasets pages."""
+
+    namespace: str
+    label: str | None = None
+    description: str | None = None
+
+
 class DatasetListResponse(BaseModel):
     datasets: list[DatasetInfo]
     total: int
+    # The namespaces of the listing the deployment says something of (#1935).
+    namespaces: list[DatasetNamespaceAbout] = Field(default_factory=list)
 
 
 class DatasetRowsResponse(BaseModel):

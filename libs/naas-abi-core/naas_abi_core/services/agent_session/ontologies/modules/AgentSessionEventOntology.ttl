@@ -17,6 +17,7 @@ as:AgentSessionEventOntology a owl:Ontology ;
 as:AgentSessionStarted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StartSession> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UseProfile> ;
     rdfs:label "Agent Session Started"@en ;
     rdfs:comment "A person started an agent session."@en .
 
@@ -46,6 +47,9 @@ as:AgentSessionClosed a owl:Class ;
 
 as:AgentSessionStartedDirectly a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StartSession> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UseProfile> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Resume> ;
     rdfs:label "Agent Session Started Directly"@en ;
     rdfs:comment "A person started an agent session that runs directly as them on their enrolled machine, with no sandbox: the organisation, the machine's node and the start call allowed it."@en .
 
@@ -81,16 +85,24 @@ as:AgentSessionProfileDeleted a owl:Class ;
 
 as:AgentSessionOfferRefused a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StartSession> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UseProfile> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Resume> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Prompt> ;
     rdfs:label "Agent Session Offer Refused"@en ;
     rdfs:comment "A start, a prompt or a resume of an agent session was refused: the workspace does not offer agent sessions, or the profile's model."@en .
 
 as:AgentSessionMcpKeyMinted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StartSession> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Resume> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Prompt> ;
     rdfs:label "Agent Session MCP Key Minted"@en ;
     rdfs:comment "The runner minted a session key for the ABI tools of an agent (MCP): its id, never its value."@en .
 
 as:AgentSessionMcpKeyRevoked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/CloseSession> ;
     rdfs:label "Agent Session MCP Key Revoked"@en ;
     rdfs:comment "The runner revoked the session key of an agent's ABI tools: the agent stopped, or the key was renewed."@en .
 
@@ -124,6 +136,67 @@ as:AgentSessionFileRead a owl:Class ;
     rdfs:label "Agent Session File Read"@en ;
     rdfs:comment "ABI read a file of the sandbox of an agent session, at a path its agent gave: its name and size, never its content."@en .
 
+as:AgentSessionResumed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Resume> ;
+    rdfs:label "Agent Session Resumed"@en ;
+    rdfs:comment "A person resumed a stopped session: its agent starts and loads it again."@en .
+
+as:AgentSessionQuestionAsked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/AskUser> ;
+    rdfs:label "Agent Session Question Asked"@en ;
+    rdfs:comment "A session's agent asked its owner a question: its request and how many choices, never the question's text."@en .
+
+as:AgentSessionQuestionWithdrawn a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/AskUser> ;
+    rdfs:label "Agent Session Question Withdrawn"@en ;
+    rdfs:comment "The asker withdrew its open question before an answer came."@en .
+
+as:AccessRequestAnswered a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/ApproveAccess> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Answer> ;
+    rdfs:label "Access Request Answered"@en ;
+    rdfs:comment "An access request of a session's sandbox was approved or rejected: by an approver, or rejected by the session's owner."@en .
+
+as:LoginCreated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/CreateLogin> ;
+    rdfs:label "Login Created"@en ;
+    rdfs:comment "A person added their own login for an agent kind, stored sealed. Never the token."@en .
+
+as:LoginUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UpdateLogin> ;
+    rdfs:label "Login Updated"@en ;
+    rdfs:comment "A person changed their own login: a new token, a new name, or the order of their logins of a kind. Never the token."@en .
+
+as:LoginDeleted a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/DeleteLogin> ;
+    rdfs:label "Login Deleted"@en ;
+    rdfs:comment "A person removed their own login and its sealed token."@en .
+
+as:SandboxPolicyUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/UpdateSandboxPolicy> ;
+    rdfs:label "Sandbox Policy Updated"@en ;
+    rdfs:comment "The sandbox policy of a container was saved, and its sandboxes' policies written."@en .
+
+as:AllSessionsListed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/ListAllSessions> ;
+    rdfs:label "All Sessions Listed"@en ;
+    rdfs:comment "A platform administrator listed every user's agent sessions."@en .
+
+as:AllMachinesListed a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/ListAllMachines> ;
+    rdfs:label "All Machines Listed"@en ;
+    rdfs:comment "A platform administrator listed every user's enrolled machines."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -151,3 +224,19 @@ as:writer a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "writer"@e
 as:previousWriter a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "previous writer"@en .
 as:fileName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "file name"@en .
 as:size a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "size"@en .
+as:choiceCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "choice count"@en .
+as:outcome a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "outcome"@en .
+as:scope a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "scope"@en .
+as:host a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "host"@en .
+as:port a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "port"@en .
+as:loginId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "login id"@en .
+as:loginKind a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "login kind"@en .
+as:change a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "change"@en .
+as:container a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "container"@en .
+as:previousVersion a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "previous version"@en .
+as:sandboxesUpdated a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "sandboxes updated"@en .
+as:sandboxesFailed a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "sandboxes failed"@en .
+as:sandboxesPending a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "sandboxes pending"@en .
+as:count a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "count"@en .
+as:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en .
+as:includeRemoved a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "include removed"@en .

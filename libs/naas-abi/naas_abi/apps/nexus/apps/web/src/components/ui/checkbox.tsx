@@ -37,7 +37,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         disabled={disabled}
         onChange={(e) => onCheckedChange?.(e.target.checked)}
         className={cn(
-          'peer h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-none border border-input bg-background transition-colors checked:border-primary checked:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50',
+          'touch-target peer h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-none border border-input bg-background transition-colors checked:border-primary checked:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50',
           partial && 'border-primary bg-primary'
         )}
         {...props}
@@ -69,4 +69,4 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
 
 /** Square radio button, matching Checkbox. Apply to a native `<input type="radio">`. */
 export const radioClass =
-  'h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-none border border-input bg-background transition-colors checked:border-primary checked:bg-primary checked:shadow-[inset_0_0_0_3px_hsl(var(--background))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50';
+  'touch-target h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-none border border-input bg-background transition-colors checked:border-primary checked:bg-primary checked:shadow-[inset_0_0_0_3px_hsl(var(--background))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50';

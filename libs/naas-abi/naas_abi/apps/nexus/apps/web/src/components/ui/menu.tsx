@@ -13,13 +13,13 @@ import { cn } from '@/lib/utils';
  */
 export const menuClasses = {
   /** A menu item, radio item, checkbox item or sub-trigger. */
-  row: 'flex cursor-default select-none items-center gap-2 px-3 py-1.5 text-xs outline-none transition-colors ![border-radius:0] data-[highlighted]:bg-muted data-[state=open]:bg-muted data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
+  row: 'flex cursor-default select-none items-center gap-2 px-3 py-1.5 text-xs coarse:min-h-10 outline-none transition-colors ![border-radius:0] data-[highlighted]:bg-muted data-[state=open]:bg-muted data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
   /** The dropdown / sub-menu panel. */
   surface:
     'z-[300] max-h-[70vh] min-w-[190px] overflow-y-auto border border-border bg-card p-1 text-foreground shadow-lg outline-none ![border-radius:0]',
   /** The File / Edit / View button on a menu bar. */
   trigger:
-    'flex items-center gap-1 rounded border-0 bg-transparent px-2 py-1 text-xs font-medium text-foreground/90 shadow-none outline-none ring-0 transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:bg-muted data-[state=open]:bg-muted data-[state=open]:text-foreground disabled:cursor-not-allowed disabled:text-muted-foreground/50 disabled:hover:bg-transparent',
+    'touch-target flex items-center gap-1 rounded border-0 bg-transparent px-2 py-1 text-xs font-medium text-foreground/90 shadow-none outline-none ring-0 transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:bg-muted data-[state=open]:bg-muted data-[state=open]:text-foreground disabled:cursor-not-allowed disabled:text-muted-foreground/50 disabled:hover:bg-transparent',
   separator: 'my-1 h-px bg-border',
   heading: 'px-3 py-1 text-micro font-semibold uppercase tracking-wide text-muted-foreground',
   /** A line of explanation inside a panel (why the rows above are greyed). */

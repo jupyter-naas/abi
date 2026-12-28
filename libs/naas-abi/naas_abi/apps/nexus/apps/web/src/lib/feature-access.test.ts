@@ -237,6 +237,21 @@ describe('getFirstAllowedWorkspacePath', () => {
   });
 });
 
+describe('a workspace without chat', () => {
+  // A reload, a sign-in or "/" used to land on /chat, then on "Feature not available".
+  const noChat = { chat: false, maps: false, files: false, datasets: false, vectors: false, skills: false, slides: false, documents: false, sheets: false };
+
+  it('falls back to its Home when no feature is offered', () => {
+    expect(getFirstAllowedWorkspacePath({ workspaceId: 'ws-1', role: 'member', workspaceFlags: noChat })).toBe(
+      '/workspace/ws-1/home',
+    );
+  });
+
+  it('can always open its Home', () => {
+    expect(isWorkspacePathAllowed({ pathname: '/workspace/ws-1/home', role: 'member', workspaceFlags: noChat })).toBe(true);
+  });
+});
+
 describe('getWorkspaceHomePath', () => {
   it('lands on the workspace home, which no feature flag hides', () => {
     expect(getWorkspaceHomePath('ws-other')).toBe('/workspace/ws-other/home');
@@ -337,7 +352,7 @@ describe('pathNeedsAgentCatalog', () => {
 
 describe('pathNeedsGraphExport', () => {
   it('is true only on graph routes', () => {
-    expect(pathNeedsGraphExport('/workspace/ws1/graph/network')).toBe(true);
+    expect(pathNeedsGraphExport('/workspace/ws1/graph/explorer')).toBe(true);
     expect(pathNeedsGraphExport('/workspace/ws1/apps')).toBe(false);
   });
 });

@@ -188,6 +188,7 @@ export function OntologyDictionaryEntry({
           <InstanceHeader
             name={term.name}
             id={term.id}
+            showId
             badge={(
               <>
                 <span className="platform-users-badge access-policy-badge">{kindLabel}</span>

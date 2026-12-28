@@ -181,7 +181,7 @@ describe('the ontologies database', () => {
   it('breaks the properties of the ontologies listed down by kind and counts their restrictions', () => {
     const records = ontologyRecords(tiles(), TERMS, ONTOLOGIES).filter((record) => record.path === people.path);
     expect(ontologiesKpis(records, TERMS)).toMatchObject({
-      ontologies: 1, classes: 1, objectProperties: 1, dataProperties: 1, annotationProperties: 0, properties: 2, restrictions: 1, individuals: 1,
+      ontologies: 1, classes: 1, objectProperties: 1, dataProperties: 1, annotationProperties: 0, properties: 2, restrictions: 1,
     });
     // Without the workspace's terms, no restriction is known.
     expect(ontologiesKpis(records).restrictions).toBe(0);

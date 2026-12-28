@@ -64,6 +64,24 @@ describe('GroupsView', () => {
     expect(api.getGroup).not.toHaveBeenCalled();
   });
 
+  it("names a group's owner, not its id, and still finds the group by the owner's id", async () => {
+    const api = setup();
+    const org = 'abi:nexus:organization/org-91f0';
+    (api as unknown as Record<string, unknown>).listGroups = vi.fn(() =>
+      Promise.resolve({ items: [group({ owner_scope: org, member_count: 0 })], next_after: null }),
+    );
+    (api as unknown as Record<string, unknown>).resources = vi.fn(() =>
+      Promise.resolve({ items: [{ name: org, label: 'Dev' }] }),
+    );
+    mounted = await mount(GroupsView, { api, can: allowAll, ...platform, loadProviders: () => Promise.resolve(providers) });
+    for (let i = 0; i < 3; i++) await mounted.flush();
+    const row = document.querySelector('[data-group="grp_1"]');
+    expect(row?.textContent).toContain('Organization Dev');
+    expect(row?.textContent).not.toContain('org-91f0');
+    await mounted.type(document.querySelector('input[type="search"], input[placeholder^="Search"]'), 'org-91f0');
+    expect(document.querySelector('[data-group="grp_1"]')).not.toBeNull();
+  });
+
   it('shows no count for a group the caller may list but not read', async () => {
     const api = setup();
     (api as unknown as Record<string, unknown>).listGroups = vi.fn(() =>
@@ -269,10 +287,12 @@ describe('GroupsView at a workspace', () => {
     expect(input('Owned by')).toBeNull();
     expect(input('Kind')).toBeNull();
     expect(input('ID')).toBeNull();
-    // Above Info: its name, its id, what it is.
+    // Above Info: its name, Copy id, what it is.
     const header = document.querySelector('[data-group-detail] [data-instance-header]');
     expect(header?.querySelector('[data-instance-name]')?.textContent).toBe(owned.name);
-    expect(header?.querySelector('[data-instance-ids]')?.textContent).toBe(owned.id);
+    // Its id is behind Copy id, not printed.
+    expect(header?.querySelector('[data-instance-ids]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Copy id"]')).not.toBeNull();
     expect(header?.querySelector('[data-instance-meta]')?.textContent).toContain('Owned by');
     expect(header?.querySelector('[data-action="save"]')).not.toBeNull();
   });

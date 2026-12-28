@@ -76,6 +76,8 @@ class World:
     history: InMemoryHistory
     people: dict[str, Any]
     workspace: str
+    # The work service's audit events (`EventService.emit`).
+    audit: list[Any] = dataclasses.field(default_factory=list)
 
     @property
     def host(self) -> WorkHost:
@@ -93,6 +95,14 @@ class World:
 
     def recorded(self, action: str) -> list[dict[str, Any]]:
         return [attrs for _, done, attrs in self.history.records if done == action]
+
+
+class _Audit:
+    def __init__(self, emitted: list[Any]) -> None:
+        self.emitted = emitted
+
+    def emit(self, event: Any) -> None:
+        self.emitted.append(event)
 
 
 @pytest.fixture
@@ -132,12 +142,15 @@ def world(work_store, object_storage) -> Iterator[World]:
     history = InMemoryHistory()
     work = WorkService(host, history)
     holder.append(work)
-    work.set_services(IEngine.Services(iam=iam))
+    audit: list[Any] = []
+    work.set_services(
+        IEngine.Services(iam=iam, events=_Audit(audit))  # type: ignore[arg-type]
+    )
     host.bind_organisations(work.organisation_binding())
     host.start()
     wait_for(lambda: host.serving)
     try:
-        yield World(h, work, history, people, workspace)
+        yield World(h, work, history, people, workspace, audit)
     finally:
         host.stop()
 
@@ -225,6 +238,24 @@ def test_a_member_with_no_organisation_role_has_their_organisation_coordinator_a
         assert world.work.talk_to_coordinator(f"organisation:{ORG}", "Hello").text
         world.work.get_master(WS)
         assert world.work.list_master_requests(WS) == []
+    # Each switch and the message are audited by their ids: never the message's text.
+    events = [
+        (type(e).__name__, e.operation, e.coordinator, e.enabled)
+        for e in world.audit
+        if e.user == world.id("wes")
+    ]
+    assert events == [
+        ("WorkCoordinatorConfigured", "configure_coordinator", mine, True),
+        ("WorkCoordinatorConfigured", "configure_coordinator", f"workspace:{WS}", True),
+        (
+            "WorkCoordinatorConfigured",
+            "configure_coordinator",
+            f"organisation:{ORG}",
+            True,
+        ),
+        ("WorkCoordinatorTalk", "talk_to_coordinator", f"organisation:{ORG}", None),
+    ]
+    assert "Hello" not in repr(world.audit)
 
 
 def test_a_person_outside_the_organisation_has_no_coordinator_or_master_there(

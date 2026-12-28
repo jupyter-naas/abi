@@ -26,6 +26,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.jobs import (
     InvalidInput,
     JobDefinition,
     JobNotFound,
+    JobPause,
     JobRun,
     JobView,
     NotScheduled,
@@ -193,6 +194,19 @@ def job_view(view: JobView) -> dict[str, Any]:
         "recent": [run_summary(r) for r in view.recent],
         "last_skipped": run_summary(view.last_skipped) if view.last_skipped else None,
         "paused": view.paused,
+        "pause": pause_view(view.pause) if view.paused and view.pause else None,
+    }
+
+
+def pause_view(pause: JobPause) -> dict[str, Any]:
+    """Why a schedule is paused: by a person, or automatically after its failures."""
+    return {
+        "automatic": pause.automatic,
+        "at": pause.at,
+        "reason": pause.reason if pause.automatic else "",
+        "failures": pause.failures if pause.automatic else 0,
+        "since": pause.since if pause.automatic else None,
+        "probe_at": pause.probe_at if pause.automatic else None,
     }
 
 

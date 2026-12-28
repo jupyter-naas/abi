@@ -23,14 +23,18 @@ export type OrganizationRole = 'admin' | 'member' | 'viewer';
 
 /** A person's level: one choice, in all their workspaces. */
 export type Level = Exclude<AccessLevel, 'admin'>;
-export const LEVELS: Level[] = ['member', 'viewer'];
-export const LEVEL_LABELS: Record<Level, string> = { member: 'Member', viewer: 'Viewer' };
+export const LEVELS: Level[] = ['member', 'viewer', 'external_viewer'];
+export const LEVEL_LABELS: Record<Level, string> = {
+  member: 'Member',
+  viewer: 'Viewer',
+  external_viewer: 'External viewer',
+};
 /** Said beside every level field: a level is the person's, not the workspace's. */
 export const LEVEL_EVERYWHERE_NOTE = "A level applies in all of this person's workspaces.";
 
 /** A level from an answer; anything else is none. */
 export function readLevel(raw: unknown): Level | null {
-  return raw === 'member' || raw === 'viewer' ? raw : null;
+  return raw === 'member' || raw === 'viewer' || raw === 'external_viewer' ? raw : null;
 }
 
 /** Why a level cannot go with the admin toggles picked, or null: a workspace admin is a Member. */

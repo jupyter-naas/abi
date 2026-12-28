@@ -14,7 +14,7 @@ import { useDatabaseViews, type DatabaseViewsOptions } from '@/components/databa
 import { ViewBar, type ViewTypeDef } from '@/components/database-view/view-bar';
 import { DatabaseBody } from '@/components/database-view/views';
 import { TableChips } from './dataset-cards';
-import { formatMo, formatRows, namespaceSubtitle, sumKnown, tableChips } from './datasets-model';
+import { formatMo, formatRows, namespaceAbout, namespaceDescription, sumKnown, tableChips } from './datasets-model';
 import type { DatasetInfo } from './datasets-types';
 import './datasets.css';
 
@@ -75,7 +75,7 @@ const PROPERTIES: PropertyDef<NamespaceRecord, NamespaceKey>[] = [
   { key: 'name', label: 'Namespace', type: 'title', values: (r) => [r.name] },
   { key: 'freshness', label: 'Freshness', type: 'select', values: (r) => one(r.freshness) },
   { key: 'module', label: 'Module', type: 'select', values: (r) => one(r.module) },
-  { key: 'summary', label: 'Description', type: 'text', values: (r) => [namespaceSubtitle(r.tables)] },
+  { key: 'summary', label: 'Description', type: 'text', values: (r) => [namespaceDescription(r.tables)] },
   { key: 'tables', label: 'Tables', type: 'multi', values: (r) => r.tables.map((t) => t.name) },
   {
     key: 'count',
@@ -189,7 +189,7 @@ function NamespaceDatabaseCard({
     .map((key) =>
       key === 'summary' ? (
         <p key={key} className="datasets-card-subtitle">
-          {namespaceSubtitle(record.tables)}
+          {namespaceDescription(record.tables)}
         </p>
       ) : (
         <TableChips key={key} names={chips.names} more={chips.more} />
@@ -197,7 +197,7 @@ function NamespaceDatabaseCard({
     );
   return (
     <DataCard
-      title={record.name}
+      title={namespaceAbout(record.tables).label ?? record.name}
       titleHint={record.name}
       badges={badges.length > 0 ? badges : undefined}
       facts={facts}

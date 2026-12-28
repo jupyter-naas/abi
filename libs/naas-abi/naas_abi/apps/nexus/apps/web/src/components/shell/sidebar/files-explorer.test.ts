@@ -27,6 +27,7 @@ import {
   RECENTS_MAX,
   RECENTS_STEP,
   nextRecentsCount,
+  recentsControls,
   recentFilesQuery,
   recentsFailure,
 } from './files-explorer';
@@ -318,6 +319,14 @@ describe('Recents', () => {
     expect(nextRecentsCount(18, 40)).toBe(20);
     expect(nextRecentsCount(3, 6)).toBe(6);
     expect(nextRecentsCount(3, 2)).toBe(3);
+  });
+
+  it('offers "See less" once more than three show, and nothing while searching', () => {
+    expect(recentsControls(3, 20, false)).toEqual({ more: true, less: false });
+    expect(recentsControls(8, 20, false)).toEqual({ more: true, less: true });
+    expect(recentsControls(20, 20, false)).toEqual({ more: false, less: true });
+    expect(recentsControls(3, 2, false)).toEqual({ more: false, less: false });
+    expect(recentsControls(8, 20, true)).toEqual({ more: false, less: false });
   });
 
   it('hides the group without the right to list, shows an error otherwise', () => {

@@ -7,7 +7,7 @@ by the platform, on ``abi:model_registry:model/<canonical id>``:
 
 | Policy | Grants | Held by (S2) |
 |---|---|---|
-| "Models · member" | ``ListModels``, ``Resolve``, ``Chat``, ``ChatStream`` on each id of ``nexus_config.models.member_set`` | the level group "Members" |
+| "Models · member" | ``ListModels``, ``Resolve``, ``Chat``, ``ChatStream`` on each id of ``nexus_config.models.member_set`` | the level groups "Members" and "External viewers" |
 | "Models · all" | the same on ``model/*`` | workspace and org admins; the capability group "Models · all" |
 | "Models · embeddings" | ``Embed`` on ``model/*``, ``Resolve`` on each embedding model | every Member and Viewer (search) |
 
@@ -47,7 +47,7 @@ DESCRIPTIONS = {
         "registered models at each start."
     ),
 }
-Level = Literal["viewer", "member", "admin"]
+Level = Literal["viewer", "member", "external_viewer", "admin"]
 
 
 def set_name(name: str) -> str:
@@ -227,15 +227,16 @@ def model_policies(iam: Any) -> ModelPolicies:
 def level_model_policy_ids(iam: Any, level: Level) -> list[str]:
     """The model-set policies a level's group holds (S2 attaches them, without a
     scope: their names are the platform's): a Viewer embeds only, a Member has
-    the member set too, an admin every model."""
+    the member set too (an External viewer chats with a portal's agent: as a Member),
+    an admin every model."""
     policies = model_policies(iam)
     if level == "viewer":
         return [policies.embeddings]
-    if level == "member":
+    if level in ("member", "external_viewer"):
         return [policies.member, policies.embeddings]
     if level == "admin":
         return [policies.all, policies.embeddings]
-    raise ValueError(f"{level!r} is not viewer, member or admin")
+    raise ValueError(f"{level!r} is not viewer, member, external_viewer or admin")
 
 
 def forget() -> None:

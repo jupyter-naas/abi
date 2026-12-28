@@ -28,6 +28,15 @@ MEMBERS = (
     "The Member level: in each workspace they belong to, its people use what the "
     "workspace offers, but its settings."
 )
+EXTERNAL_VIEWERS = (
+    "The External viewer level: a client's people on a portal. In each workspace they "
+    "belong to, they see nothing of its own but what a portal group of it gives them: its "
+    "agent, its app, the workspace's files and their own chats."
+)
+PORTAL = (
+    "The people of one of the workspace's portals: they chat with its agent, open its app, "
+    "read the workspace's files and keep their own chats there."
+)
 PLATFORM_ADMINS = "The platform's administrators: they may do everything, everywhere."
 ALL_WORKSPACE_ADMINS = (
     "Everyone in an organization's or a workspace's admins group, kept in step by Nexus: "
@@ -37,7 +46,7 @@ MODELS_ALL = "Who may use every model of the platform, beyond a workspace's own.
 WORKFLOW_RUNNERS = "Who may run the organization's workflows, within what it offers."
 WORKSPACE = (
     "Everyone who belongs to the workspace: they use what it offers, at their level "
-    "(Viewer or Member)."
+    "(External viewer, Viewer or Member)."
 )
 WORKSPACE_ADMINS = "The workspace's administrators: they manage its people, groups and settings."
 ORG_ADMINS = (
@@ -67,6 +76,8 @@ def described(
             return VIEWERS
         if name == levels.MEMBERS and level:
             return MEMBERS
+        if name == levels.EXTERNAL_VIEWERS and level:
+            return EXTERNAL_VIEWERS
         if name == levels.PLATFORM_ADMINS:
             return PLATFORM_ADMINS
         if name == levels.WORKSPACE_ADMINS:

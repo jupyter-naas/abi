@@ -359,3 +359,39 @@ describe('Modules of an access policy in an older form, no allow-list yet (#1910
     expect(m.host.textContent).toContain('This organization has no access policy yet.');
   });
 });
+
+describe('Settings › Access › Modules while it reads (#2064)', () => {
+  const badge = (m: Mounted) => m.host.querySelector('h2')?.nextElementSibling?.textContent ?? null;
+
+  it('shows loading and no count until what the modules publish is read, then the final count', async () => {
+    const parts = setup();
+    let answer!: (value: typeof PUBLISHERS) => void;
+    parts.api.publishers = vi.fn(() => new Promise<typeof PUBLISHERS>((resolve) => (answer = resolve)));
+    const m = await render(parts);
+    // The offer is read (one module offered), the publishers are not: no partial "1 module".
+    expect(m.host.textContent).toContain('Loading modules…');
+    expect(badge(m)).toBeNull();
+    expect(rowKeys(m)).toEqual([]);
+
+    answer(PUBLISHERS);
+    await m.flush();
+    expect(badge(m)).toBe('2 modules');
+    expect(rowKeys(m)).toEqual(['acme.people', 'acme.sales']);
+  });
+
+  it('says a failed read failed, with Try again, which reads again', async () => {
+    const parts = setup();
+    parts.offerApi.read = vi.fn().mockRejectedValueOnce(new Error('Timed out')).mockResolvedValue(OFFER);
+    const m = await render(parts);
+    expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Timed out');
+    expect(m.host.querySelector('[data-action="retry"]')).not.toBeNull();
+    expect(m.host.textContent).not.toContain('No module you may offer here.');
+    expect(badge(m)).toBeNull();
+
+    await m.click(m.host.querySelector('[data-action="retry"]'));
+    await m.flush();
+    expect(parts.offerApi.read).toHaveBeenCalledTimes(2);
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(badge(m)).toBe('2 modules');
+  });
+});

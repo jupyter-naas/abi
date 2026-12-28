@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,instanceGraphsHint,mergeInstanceHits,toggleValue,graphModule} from './graph-explorer';
+import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,instanceGraphsHint,mergeInstanceHits,openGraphResource,toggleValue,graphModule} from './graph-explorer';
 test('an instance in several graphs is one row, its graphs counted', () => {
   const rows = mergeInstanceHits([
     {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g1'},
@@ -43,7 +43,12 @@ test('class filters and canvas selection stay distinct, dashboard clears both ex
 test('Composer and legacy URLs use the same saved-view sidebar', () => {
   for (const view of ['composer','explore-next','explore']) assert.equal(graphMode(`/workspace/ws/graph/${view}`),'composer');
   assert.equal(graphMode('/workspace/ws/graph/explorer'),'explorer');
-  assert.equal(graphMode('/workspace/ws/graph/network'),'explorer');
+});
+test('the graph the page has open rides into the Knowledge Graph agent pane', () => {
+  assert.deepEqual(openGraphResource('graph=urn%3Ag1&view=instances'), {feature:'graph',kind:'graph',id:'urn:g1'});
+  assert.equal(openGraphResource(''), null);
+  assert.equal(openGraphResource('graph=urn%3Ag1&graph=urn%3Ag2'), null);
+  assert.deepEqual(openGraphResource('graph=urn%3Ag1&graph=urn%3Ag2&view=individual&selected=urn%3Ax&selectedGraph=urn%3Ag2'), {feature:'graph',kind:'graph',id:'urn:g2'});
 });
 test('saved views retain paths, IDs and sort order without mutating their source', () => {
   const source=[{id:'2',path:'Team/Finance',name:null,label:'Z'},{id:'1',path:'Team/Finance',name:'A',label:'fallback'},{id:'0',path:'',label:'Root'}];

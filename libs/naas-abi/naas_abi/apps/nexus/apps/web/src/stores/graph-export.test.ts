@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const authFetch = vi.fn();
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
-vi.mock('@/stores/auth', () => ({ authFetch: (...args: unknown[]) => authFetch(...args) }));
+vi.mock('@/stores/auth', () => ({
+  LONG_READ_TIMEOUT_MS: 600_000,
+  authFetch: (...args: unknown[]) => authFetch(...args),
+}));
 vi.mock('@/lib/graph-export-records', async () => ({
   ...(await vi.importActual<object>('@/lib/graph-export-records')),
   loadExportRecords: () => [],
@@ -54,6 +57,8 @@ describe('graph export jobs', () => {
     expect(exported.pulls()).toBeLessThan(3); // never read to the end
     expect(authFetch).toHaveBeenCalledOnce();
     expect(String(authFetch.mock.calls[0][0])).toContain('format=nt');
+    // An export: a long read, under its own bound (#2065).
+    expect(authFetch.mock.calls[0][2]).toEqual({ timeoutMs: 600_000 });
   });
 
   it('marks the record failed when the export is refused', async () => {

@@ -61,8 +61,15 @@ class IdentitySecondaryAdapterNATSClient(NatsRPCClient, IIdentityService):
 
     # -- tokens -----------------------------------------------------------------
 
-    def verify_token(self, token: str, *, nonce: str | None = None) -> VerifiedToken:
-        response = self._request("verify_token", token=token, nonce=nonce)
+    def verify_token(
+        self, token: str, *, nonce: str | None = None, client_id: str | None = None
+    ) -> VerifiedToken:
+        fields: dict[str, Any] = {"token": token, "nonce": nonce}
+        if client_id is not None:
+            # Only when named: an engine whose protos predate it refuses nothing
+            # it does not know of, and a token for another client fails there.
+            fields["client_id"] = client_id
+        response = self._request("verify_token", **fields)
         return codec.token_from_pb(response.token)
 
     def authenticate(

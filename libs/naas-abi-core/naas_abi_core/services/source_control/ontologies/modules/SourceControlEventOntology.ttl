@@ -95,6 +95,18 @@ sc:GitTokenMinted a owl:Class ;
     rdfs:label "Git Token Minted"@en ;
     rdfs:comment "A git token was minted for the forge user of the call's principal. The record names the forge user, never the token."@en .
 
+sc:GitTokenRevoked a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> ;
+    rdfs:label "Git Token Revoked"@en ;
+    rdfs:comment "A git token of the forge user of the call's principal was revoked by its name. The record names the forge user and the token's name, never the token."@en .
+
+sc:ProposalUpdated a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/UpdateProposal> ;
+    rdfs:label "Proposal Updated"@en ;
+    rdfs:comment "A change proposal was closed, reopened, moved to another target branch, or had its title or body changed. The record names what changed, never the body's text."@en .
+
 #################################################################
 #    Data properties
 #################################################################
@@ -112,7 +124,7 @@ sc:targetBranch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "tar
 sc:author a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "author"@en ;
     skos:definition "Identifier of the user who authored the proposal, or who submitted the review for a review submitted event."@en .
 sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en ;
-    skos:definition "Normalized state of a submitted review."@en .
+    skos:definition "Normalized state of a submitted review, or the new state (open or closed) of an updated proposal."@en .
 sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en ;
     skos:definition "Commit sha resulting from a merged proposal or from a commit of files, when known."@en .
 sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en ;
@@ -134,4 +146,8 @@ sc:fileCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "file 
 sc:commentId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "comment id"@en ;
     skos:definition "Identifier of a comment added to a proposal."@en .
 sc:username a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "username"@en ;
-    skos:definition "Forge username of the user a git token was minted for."@en .
+    skos:definition "Forge username of the user a git token was minted for or revoked from."@en .
+sc:tokenName a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "token name"@en ;
+    skos:definition "Name of a revocable git token, as given when it was minted; never the token."@en .
+sc:changed a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "changed"@en ;
+    skos:definition "Which fields of a change proposal an update changed, comma-separated: state, target_branch, title, body."@en .

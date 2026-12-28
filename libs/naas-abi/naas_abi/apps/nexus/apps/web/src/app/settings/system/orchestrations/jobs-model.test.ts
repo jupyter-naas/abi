@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  autoPauseReason,
   decodeJobsLocation,
   encodeJobsLocation,
   filterJobs,
@@ -9,6 +10,7 @@ import {
   jobKind,
   jobModules,
   moduleLabel,
+  pauseLabel,
   runDuration,
   sortJobs,
   splitKey,
@@ -23,6 +25,23 @@ import { STATUS_FILTERS } from './runs-list';
 import { job, run, step, workflowJob } from './jobs-fixtures';
 
 describe('jobs model', () => {
+  it("tells an automatic pause from a person's, and says why in one line", () => {
+    const pause = {
+      automatic: true,
+      at: '2026-12-11T10:00:00Z',
+      reason: 'RuntimeError: 402 Payment Required',
+      failures: 5,
+      since: '2026-12-11T09:00:00Z',
+      probe_at: null,
+    };
+    expect(pauseLabel(job())).toBeNull();
+    expect(pauseLabel(job({ paused: true }))).toBe('Paused');
+    expect(pauseLabel(job({ paused: true, pause: { ...pause, automatic: false } }))).toBe('Paused');
+    expect(pauseLabel(job({ paused: true, pause }))).toBe('Paused automatically');
+    expect(autoPauseReason(pause, 'UTC')).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
+    expect(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' })).toBe('1 failed run');
+  });
+
   it('formats durations and delays', () => {
     expect(formatMs(820)).toBe('820 ms');
     expect(formatMs(4200)).toBe('4.2 s');

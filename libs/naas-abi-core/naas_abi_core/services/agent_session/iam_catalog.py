@@ -71,11 +71,32 @@ EVENTS = "http://ontology.naas.ai/abi/agent_session/"
 # is emitted by the operation that action authorizes, and its event type names
 # the action back (``abi:realizesAction``).
 EVENTS_OF: dict[str, tuple[str, ...]] = {
-    "StartSession": ("AgentSessionStarted",),
-    "Prompt": ("AgentSessionPrompted",),
-    "Answer": ("AgentSessionAnswered",),
+    "StartSession": (
+        "AgentSessionStarted",
+        "AgentSessionStartedDirectly",
+        "AgentSessionOfferRefused",
+        "AgentSessionMcpKeyMinted",
+    ),
+    "UseProfile": (
+        "AgentSessionStarted",
+        "AgentSessionStartedDirectly",
+        "AgentSessionOfferRefused",
+    ),
+    "Resume": (
+        "AgentSessionResumed",
+        "AgentSessionStartedDirectly",
+        "AgentSessionOfferRefused",
+        "AgentSessionMcpKeyMinted",
+    ),
+    "Prompt": (
+        "AgentSessionPrompted",
+        "AgentSessionOfferRefused",
+        "AgentSessionMcpKeyMinted",
+    ),
+    "Answer": ("AgentSessionAnswered", "AccessRequestAnswered"),
     "Cancel": ("AgentSessionCancelled",),
-    "CloseSession": ("AgentSessionClosed",),
+    "CloseSession": ("AgentSessionClosed", "AgentSessionMcpKeyRevoked"),
+    "AskUser": ("AgentSessionQuestionAsked", "AgentSessionQuestionWithdrawn"),
     "AddFile": ("AgentSessionFileAdded",),
     "ReadFile": ("AgentSessionFileRead",),
     "TakeOver": (
@@ -88,6 +109,13 @@ EVENTS_OF: dict[str, tuple[str, ...]] = {
     "DeleteProfile": ("AgentSessionProfileDeleted",),
     "EnrolMachine": ("MachineEnrolled",),
     "RemoveMachine": ("MachineRemoved",),
+    "ListAllMachines": ("AllMachinesListed",),
+    "ListAllSessions": ("AllSessionsListed",),
+    "ApproveAccess": ("AccessRequestAnswered",),
+    "UpdateSandboxPolicy": ("SandboxPolicyUpdated",),
+    "CreateLogin": ("LoginCreated",),
+    "UpdateLogin": ("LoginUpdated",),
+    "DeleteLogin": ("LoginDeleted",),
 }
 
 MACHINE = "machine"
@@ -140,7 +168,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=11,
+    version=12,
     resource_types=(
         ResourceType(
             "session",

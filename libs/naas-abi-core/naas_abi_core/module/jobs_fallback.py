@@ -52,6 +52,8 @@ class JobDescriptor:
     kind: str = "job"
     input_schema: str = ""
     output_schema: str = ""
+    skip_if_running: bool = False
+    auto_pause: bool = True
 
 
 @dataclass
@@ -83,6 +85,7 @@ def job(
     timeout: timedelta | None = None,
     max_attempts: int = 1,
     skip_if_running: bool = False,  # nothing runs without NATS
+    auto_pause: bool = True,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     def decorate(method: Callable[..., Any]) -> Callable[..., Any]:
         method.__abi_job__ = JobDescriptor(  # type: ignore[attr-defined]

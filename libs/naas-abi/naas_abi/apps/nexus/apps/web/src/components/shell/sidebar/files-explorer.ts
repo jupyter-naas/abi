@@ -342,6 +342,15 @@ export function recentsFailure(status: number | null): 'closed' | 'error' {
   return status === 401 || status === 403 || status === 404 ? 'closed' : 'error';
 }
 
+/**
+ * The Recents' controls: "See more" while some are hidden, "See less" (back to the first
+ * three) once more show; none while a search looks through all of them.
+ */
+export function recentsControls(shown: number, total: number, filtering: boolean): { more: boolean; less: boolean } {
+  if (filtering) return { more: false, less: false };
+  return { more: shown < total, less: shown > RECENTS_FIRST && total > RECENTS_FIRST };
+}
+
 /** How many Recents a "See more" shows: five more, never past what there is (20 at most). */
 export function nextRecentsCount(shown: number, total: number): number {
   return Math.min(shown + RECENTS_STEP, Math.max(Math.min(total, RECENTS_MAX), shown));

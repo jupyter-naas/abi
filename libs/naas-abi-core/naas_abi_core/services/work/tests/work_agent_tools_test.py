@@ -162,6 +162,17 @@ def test_a_coordinator_gets_its_tools_and_calls_them_as_its_account(world):
     ].startswith("sa_")
     assert recorded["session_id"] == session
     assert _called(world, "coordinator_status") == []
+    # Its audit event: the tool's name and the session, never its text; none for a read.
+    calls = [e for e in world.audit if getattr(e, "operation", None) == "call_tool"]
+    assert [(e.user, e.tool, e.session_id) for e in calls] == [
+        (world.people["mia"].id, "coordinator_note", session)
+    ]
+    # The note itself, as the coordinator's write for its person.
+    [note] = [
+        e for e in world.audit if getattr(e, "operation", None) == "coordinator_note"
+    ]
+    assert (note.user, note.task_id) == (world.people["mia"].id, str(task.id))
+    assert "Checked the logs" not in repr(world.audit)
 
 
 def test_a_coordinator_escalates_the_wait_it_holds(world):

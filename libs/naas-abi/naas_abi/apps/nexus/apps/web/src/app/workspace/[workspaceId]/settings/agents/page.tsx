@@ -15,7 +15,9 @@ import { ModuleLink } from '@/components/settings/module-link';
 import { usePageState } from '@/hooks/use-page-state';
 import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/settings-ui';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadError } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
+import { countBadge, listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -69,7 +71,7 @@ export default function AgentsPage() {
   const reloadGeneration = useSettingsReloadGeneration();
 
   const { providers } = useIntegrationsStore();
-  const { agents, deleteAgent, fetchAgents } = useAgentsStore();
+  const { agents, agentsWorkspaceId, lastFetchedAt, deleteAgent, fetchAgents } = useAgentsStore();
   const { models, fetchModels } = useModelsStore();
   const { confirm: confirmDelete, dialog: confirmDialog } = useConfirm();
   // Every agent the workspace's modules bring, enabled or not by the policy picked in the Settings
@@ -84,8 +86,13 @@ export default function AgentsPage() {
   });
 
   // The roster, reconciled with the code's agents when the last reconciliation is older
-  // than SETTINGS_RECONCILE_MS (or Reload was pressed), else as held.
+  // than SETTINGS_RECONCILE_MS (or Reload was pressed), else as held. `rosterRead` says whether
+  // this page's read is done; Try again (`retry`) reads again.
+  const [rosterRead, setRosterRead] = useState<'reading' | 'done'>('reading');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
+    let live = true;
+    setRosterRead('reading');
     const loadAgents = async () => {
       try {
         if (!workspaceId) return;
@@ -93,11 +100,19 @@ export default function AgentsPage() {
         await fetchAgents(workspaceId);
       } catch (error) {
         console.error('Failed to fetch agents:', error);
+      } finally {
+        if (live) setRosterRead('done');
       }
     };
 
     void loadAgents();
-  }, [fetchAgents, workspaceId, reloadGeneration]);
+    return () => {
+      live = false;
+    };
+  }, [fetchAgents, workspaceId, reloadGeneration, retry]);
+  // The store answered this workspace's roster (now, or held from an earlier read). It swallows a
+  // failed read: a read done with nothing held for the workspace failed.
+  const rosterHeld = agentsWorkspaceId === workspaceId && Boolean(lastFetchedAt?.[workspaceId]);
 
   useEffect(() => {
     setMounted(true);
@@ -149,6 +164,13 @@ export default function AgentsPage() {
   );
   const selection = useRowSelection(selectable);
   const locked = !catalog.editable || catalog.saving;
+  // Loading until the roster is read, and, with no row yet, until the modules' agents are too
+  // (#2064): never "No agents configured" while a read is in flight, never a partial count.
+  const status = listStatus({
+    loading: (!rosterHeld && rosterRead === 'reading') || (rows.length === 0 && !catalog.ready),
+    error: !rosterHeld && rosterRead === 'done' ? 'Could not load the agents.' : null,
+    count: rows.length,
+  });
 
   // A return to the page finds the search and the filters again: restored once a workspace, then
   // kept.
@@ -183,7 +205,7 @@ export default function AgentsPage() {
     <div className="space-y-6">
       <SettingsPageHeader
         title="Agents"
-        badge={`${rows.length} ${rows.length === 1 ? 'agent' : 'agents'}`}
+        badge={catalog.ready ? countBadge(status, rows.length, 'agent') : undefined}
         description={WORKSPACE_PAGE_DESCRIPTIONS['/settings/agents']}
         actions={
           <>
@@ -201,7 +223,11 @@ export default function AgentsPage() {
 
       <ModuleItemsStatus state={catalog} />
 
-      {rows.length === 0 ? (
+      {status === 'loading' ? (
+        <Loading label="Loading agents…" />
+      ) : status === 'error' ? (
+        <LoadError onRetry={() => setRetry((n) => n + 1)}>Could not load the agents.</LoadError>
+      ) : status === 'empty' ? (
         <EmptyState framed
           icon={<Bot size={40} className="opacity-40" />}
           title="No agents configured"

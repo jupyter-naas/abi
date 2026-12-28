@@ -1,13 +1,17 @@
 'use client';
 
-import { isFeatureEnabled, type FeatureKey } from '@/lib/feature-access';
+import { useMemo } from 'react';
+import { mergeFeatureFlags, type FeatureKey } from '@/lib/feature-access';
 import { useWorkspaceStore } from '@/stores/workspace';
 
-export function useFeature(feature: FeatureKey): boolean {
+/** Every feature, on or off, in the current workspace (the role's, then the workspace's flags). */
+export function useFeatures(): Record<FeatureKey, boolean> {
   const currentWorkspace = useWorkspaceStore((state) => state.getCurrentWorkspace());
-  return isFeatureEnabled({
-    feature,
-    role: currentWorkspace?.currentUserRole,
-    workspaceFlags: currentWorkspace?.featureFlags,
-  });
+  const role = currentWorkspace?.currentUserRole;
+  const flags = currentWorkspace?.featureFlags;
+  return useMemo(() => mergeFeatureFlags(role, flags), [role, flags]);
+}
+
+export function useFeature(feature: FeatureKey): boolean {
+  return useFeatures()[feature] === true;
 }

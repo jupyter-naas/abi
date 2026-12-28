@@ -46,6 +46,8 @@ def test_the_snapshot_job_runs_daily_by_default_and_restore_only_on_demand():
     (cron,) = jobs[SNAPSHOT_JOB].triggers
     assert cron.expression == "0 0 1 * * *"
     assert jobs[RESTORE_JOB].triggers == ()
+    # A backup keeps trying: a failing snapshot is never paused automatically.
+    assert jobs[SNAPSHOT_JOB].auto_pause is False
 
 
 def test_the_schedule_comes_from_config_and_can_be_off():

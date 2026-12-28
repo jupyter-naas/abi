@@ -188,6 +188,7 @@ export default function OrganizationSettingsLayout({
       <SettingsShellHeader
         detailTitle={showMobileDetail ? sectionLabel : null}
         tabs={showMobileDetail ? undefined : tabs}
+        tabsPending={!showMobileDetail && !pagesReady}
         onBack={handleBack}
         backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
       />

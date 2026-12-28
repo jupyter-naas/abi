@@ -386,6 +386,10 @@ export default function ProfilePage() {
           />
         </div>
       </AccountSectionCard>
+      {/* No API deletes one's own account: say who does. */}
+      <p className="account-profile-deletion-note" data-account-deletion-note="">
+        A platform administrator deletes accounts, from Settings › Users. Ask yours to delete this one.
+      </p>
     </div>
   );
 }

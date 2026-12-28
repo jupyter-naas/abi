@@ -11,7 +11,7 @@ import {
   type ExportKpiSnapshot,
   type ExportRecord,
 } from '@/lib/graph-export-records';
-import { authFetch } from '@/stores/auth';
+import { authFetch, LONG_READ_TIMEOUT_MS } from '@/stores/auth';
 import { toast } from '@/components/ui/toast';
 
 interface GraphExportState {
@@ -46,7 +46,8 @@ async function fetchExport(
   format: ExportFormat,
 ): Promise<{ tripleCount?: number; namedIndividualCount?: number }> {
   const url = `${getApiUrl()}/api/graph/export?workspace_id=${encodeURIComponent(workspaceId)}&graph_uri=${encodeURIComponent(graphUri)}&format=${format}`;
-  const response = await authFetch(url);
+  // An export: a long read, under its own bound (#2065).
+  const response = await authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
   if (!response.ok) throw new Error(`Export failed (${response.status})`);
   const tripleCount = parseCountHeader(response.headers.get('X-Triple-Count'));
   const namedIndividualCount = parseCountHeader(response.headers.get('X-Named-Individual-Count'));
@@ -62,7 +63,8 @@ async function triggerBrowserDownload(
   format: ExportFormat,
 ): Promise<void> {
   const url = `${getApiUrl()}/api/graph/export?workspace_id=${encodeURIComponent(workspaceId)}&graph_uri=${encodeURIComponent(graph.uri)}&format=${format}`;
-  const response = await authFetch(url);
+  // An export: a long read, under its own bound (#2065).
+  const response = await authFetch(url, {}, { timeoutMs: LONG_READ_TIMEOUT_MS });
   if (!response.ok) throw new Error(`Export failed (${response.status})`);
   const blob = await response.blob();
   const filename = `${graph.label || 'graph'}.${format}`;

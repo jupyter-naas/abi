@@ -95,6 +95,7 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary.pos
 )
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.people_port import (
     LAST_ORG_ADMIN,
+    LEVEL_PATTERN,
     Grant,
     PeopleServicePort,
     UserStatus,
@@ -444,7 +445,7 @@ class OrganizationMemberInvite(BaseModel):
     # Member), whether they administer the organization, the workspaces they join
     # (each with ``admin``) and capability groups (#1589). With no workspace and no
     # org admin they join "<O> people" (Viewer access at the organization's level).
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     org_admin: bool = False
     workspaces: list[WorkspaceGrantInput] = Field(default_factory=list, max_length=100)
     capabilities: list[str] = Field(default_factory=list, max_length=20)
@@ -504,7 +505,7 @@ class OrganizationMemberUpdate(BaseModel):
     # Whether they administer the organization, their level (everywhere) and the
     # capability groups wanted (the full set, of the listed ones; #1589).
     org_admin: bool | None = None
-    level: str | None = Field(default=None, pattern=r"^(viewer|member)$")
+    level: str | None = Field(default=None, pattern=LEVEL_PATTERN)
     capabilities: list[str] | None = Field(default=None, max_length=50)
     # The body of before: ``admin`` is ``org_admin``, ``member`` is not.
     role: str | None = Field(default=None, pattern=r"^(owner|admin|member)$")

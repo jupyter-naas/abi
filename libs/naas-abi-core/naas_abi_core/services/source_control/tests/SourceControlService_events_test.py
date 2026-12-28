@@ -10,9 +10,11 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     CommentAdded,
     FilesCommitted,
     GitTokenMinted,
+    GitTokenRevoked,
     ProposalMergeBlocked,
     ProposalMerged,
     ProposalOpened,
+    ProposalUpdated,
     RepoChange,
     RepoTokenMinted,
     RepoTokenRevoked,
@@ -611,3 +613,47 @@ def test_a_second_merge_is_blocked_and_moves_nothing() -> None:
     after = {b.name: b.commit_sha for b in adapter.list_branches(repo_id=repo_id)}
     assert after == main
     assert any(isinstance(e, ProposalMergeBlocked) for e in events.published)
+
+
+def test_an_update_of_a_proposal_says_what_changed_never_the_body() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
+    adapter.create_branch(repo_id=repo_id, name="next", from_ref="main")
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    _open_proposal(svc, repo_id)
+    secret_like_body = "a long body the record must not hold"
+
+    svc.update_proposal(
+        repo_id=repo_id,
+        number=1,
+        target_branch="next",
+        title="Better title",
+        body=secret_like_body,
+    )
+    svc.update_proposal(repo_id=repo_id, number=1, state="closed")
+
+    first, second = [e for e in events.published if isinstance(e, ProposalUpdated)]
+    assert (first.repo_id, first.number) == (repo_id, 1)
+    assert (first.target_branch, first.title, first.state) == (
+        "next",
+        "Better title",
+        None,
+    )
+    assert first.changed == "target_branch,title,body"
+    assert secret_like_body not in first.model_dump_json()
+    assert (second.state, second.changed) == ("closed", "state")
+
+
+def test_a_revoked_git_token_is_recorded_by_its_name() -> None:
+    adapter = InMemoryAdapter()
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    minted = adapter.mint_revocable_git_token(user_id="alice")
+
+    svc.revoke_git_token(name=minted.name, user_id="alice")
+
+    (revoked,) = [e for e in events.published if isinstance(e, GitTokenRevoked)]
+    assert (revoked.username, revoked.token_name) == ("alice", minted.name)
+    assert minted.token not in revoked.model_dump_json()

@@ -31,7 +31,7 @@ def _subject(name: str) -> str:
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=1,
+    version=2,
     resource_types=(ResourceType(SECRET, id="opaque", description="A secret key."),),
     actions=(
         service_action("List", "list", (SECRET,), _subject("list")),
@@ -44,6 +44,7 @@ CATALOG = ActionCatalog(
             "write",
             (SECRET,),
             description="Give the secret to a sandbox as a credential, unread.",
+            events=event_types(EVENTS, "SecretUsed"),
         ),
         # Is the value, or one of its masking strings, in these texts (a diff
         # before it lands)? Keys only come back. In process only: a remote
@@ -53,6 +54,7 @@ CATALOG = ActionCatalog(
             "write",
             (SECRET,),
             description="Find the secret's value in texts; gives keys only.",
+            events=event_types(EVENTS, "SecretScanned"),
         ),
         service_action(
             "Set",

@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -281,16 +282,30 @@ export function ResourceAccessEditor({
           <span role="alert">{error}</span>
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-resource-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="resource-notice">{notice}</StatusLine>
       {loading ? (
         <Loading label={`Loading ${title.toLowerCase()}…`} />
       ) : (
         snapshot && (
           <>
+            {kind === 'ontologies' && (
+              <Card title="Options">
+                <fieldset className="flex flex-col gap-2.5" disabled={saving}>
+                  <Checkbox
+                    checked={!!policy.every}
+                    onCheckedChange={(checked) =>
+                      changeOption(
+                        { every: checked },
+                        checked
+                          ? 'Every ontology is enabled, including future ontologies.'
+                          : 'Every ontology is off: enable the ones this workspace uses.',
+                      )
+                    }
+                    label="Every ontology, including future ontologies"
+                  />
+                </fieldset>
+              </Card>
+            )}
             {kind === 'graphs' && (
               <Card title="Options">
                 <fieldset className="flex flex-col gap-2.5" disabled={saving}>

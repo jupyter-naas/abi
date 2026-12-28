@@ -1,5 +1,6 @@
 'use client';
 
+import { shellBrandColors } from './shell-brand';
 import { useEffect, useState } from 'react';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -12,6 +13,7 @@ import { PlatformStatusFooter } from './platform-status-footer';
 import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
+import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -35,6 +37,7 @@ import { loadOrgBranding, resolveWorkspaceOrgId } from '@/lib/org-branding';
 import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 // Says when a folder archive prepared in the background is ready, wherever the person is (#1786).
 import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
+import { ChatLauncher } from './chat-launcher';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -217,9 +220,10 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   // Find current workspace from state
   const currentWorkspace = workspaces.find((w) => w.id === currentWorkspaceId);
   
-  // Get theme colors with fallbacks
-  const primaryColor = currentWorkspace?.theme?.primaryColor || '#22c55e';
-  const accentColor = currentWorkspace?.theme?.accentColor || primaryColor;
+  // The workspace's colors; none while it is not known, so the platform's stay (#2063).
+  const brand = shellBrandColors(currentWorkspace);
+  const primaryColor = brand?.primary ?? null;
+  const accentColor = brand?.accent ?? null;
   
   // Apply theme to document root for Tailwind CSS variables
   useEffect(() => {
@@ -352,7 +356,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     return (
       <div
         className="flex h-[calc(100dvh-var(--view-banner-height,0px))] w-screen flex-col overflow-hidden bg-background"
-        style={themeStyles}
+        // The bars clear the top and the home indicator; the sides, a landscape notch.
+        style={{ ...themeStyles, ...PHONE_SIDE_INSETS }}
         data-org-branded="true"
         data-mobile-shell="true"
       >
@@ -398,7 +403,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                       : undefined
           }
         />
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* A detail view has no bottom bar: the shell clears the home indicator for it. */}
+        <main
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          style={showMobileDetail ? PHONE_BOTTOM_INSET : undefined}
+        >
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
           <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -439,7 +448,6 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
                 <OfficeCreateOverlay />
               </div>
             )}
-            <PlatformStatusFooter />
           </div>
         </main>
 
@@ -490,6 +498,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}
               <OfficeCreateOverlay />
+              <ChatLauncher />
             </div>
           </main>
 
@@ -498,7 +507,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           {contextPanelOpen && <AIPane />}
         </div>
 
-        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock. */}
+        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.
+            Desktop only: a phone has none of it (#2094). */}
         <PlatformStatusFooter />
       </div>
     </div>

@@ -33,6 +33,20 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-19)
+
+### Documentation
+
+- **core, sdk, marketplace**: Remove the engine invocation routes from the text
+  ([`b022054`](https://github.com/jupyter-naas/abi/commit/b0220540ee2af3d9e50f1ed54e8d54f5b1d2eb57))
+
+### Features
+
+- **jobs**: A schedule that keeps failing pauses itself, and a probe resumes it
+  ([#2110](https://github.com/jupyter-naas/abi/pull/2110),
+  [`4b8f973`](https://github.com/jupyter-naas/abi/commit/4b8f973f582f86fb5fa1e5d09dfbc103b6df289a))
+
+
 ## v0.15.1 (2026-12-15)
 
 ### Bug Fixes

@@ -13,13 +13,14 @@ import {
   matchesExplorerQuery,
   nextRecentsCount,
   recentFilesQuery,
+  recentsControls,
   recentsFailure,
 } from './files-explorer';
 
 /**
  * Recents, under Starred: the workspace's most recently changed files (Workspace
  * Files, any folder, from the object storage's log of writes), 20 at most, fetched
- * once: three shown first, five more per "See more". Hidden when the caller may not
+ * once: three shown first, five more per "See more", "See less" back to three. Hidden when the caller may not
  * list Workspace Files. `refreshKey` changes reload it (File → Refresh).
  * The parent keys it by workspace: another workspace starts afresh (three, nothing
  * of the previous one shown).
@@ -84,7 +85,7 @@ export function FilesRecents({
   const visible = filtering
     ? files.filter((file) => matchesExplorerQuery(file.name, query))
     : files.slice(0, shown);
-  const more = !filtering && shown < files.length;
+  const { more, less } = recentsControls(shown, files.length, filtering);
 
   return (
     <div className="mb-2 space-y-0.5 border-b border-border/50 pb-2" data-testid="files-explorer-recents">
@@ -147,15 +148,29 @@ export function FilesRecents({
               </div>
             ))
           )}
-          {more && (
-            <button
-              type="button"
-              data-testid="files-explorer-recents-more"
-              onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
-              className="w-full rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
-            >
-              See more
-            </button>
+          {(more || less) && (
+            <div className="flex items-center gap-0.5">
+              {more && (
+                <button
+                  type="button"
+                  data-testid="files-explorer-recents-more"
+                  onClick={() => setShown((value) => nextRecentsCount(value, files.length))}
+                  className="rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                >
+                  See more
+                </button>
+              )}
+              {less && (
+                <button
+                  type="button"
+                  data-testid="files-explorer-recents-less"
+                  onClick={() => setShown(RECENTS_FIRST)}
+                  className="rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-workspace-accent-10 hover:text-foreground"
+                >
+                  See less
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

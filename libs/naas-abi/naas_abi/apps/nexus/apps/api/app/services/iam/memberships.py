@@ -4,8 +4,10 @@ In an organization or a workspace whose defaults are groups (``container_default
 ``grouped``), a person holds nothing directly:
 
 - **where**: "<W> workspace" (a membership group of W), "<O> people" (of O);
-- **what**: their level, one choice applying everywhere: "Members" or "Viewers"
-  (``levels``); and "<W> admins" / "<O> admins" for who administers W or O.
+- **what**: their level, one choice applying everywhere: "Members", "Viewers" or
+  "External viewers" (``levels``); and "<W> admins" / "<O> admins" for who
+  administers W or O. An External viewer's role at a container reads "viewer" (the
+  lowest role), their level "external_viewer".
 
 The role-based API (``grant``, ``revoke``, ``roles_of``…) is kept for its callers
 (the people service's ``AccessGateway``, the routes) and is mapped onto the groups
@@ -47,7 +49,14 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     DefaultsRecord,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam.levels import LEVELS, MEMBER, VIEWER, Levels
+from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
+    EXTERNAL_VIEWER,
+    LEVELS,
+    LEVELS_ORDER,
+    MEMBER,
+    VIEWER,
+    Levels,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     ORGANIZATION,
     PLATFORM,
@@ -162,6 +171,7 @@ class RoleGroups:
     members: str | None = None
     viewers: str | None = None
     elsewhere: frozenset[str] = frozenset()
+    external_viewers: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +210,13 @@ def role_of_policy(policy_id: str) -> str | None:
 
 def best(role_names: list[str]) -> str | None:
     return max(role_names, key=_RANK.__getitem__, default=None)
+
+
+def role_of_level(level: str | None) -> str:
+    """The role a level is at a container its membership group gives: a Member's
+    "member", anyone else's "viewer" (an External viewer's too: the lowest role; their
+    level says what they hold)."""
+    return MEMBER if level == MEMBER else VIEWER
 
 
 RolesListener = Callable[[str, bool], Awaitable[None]]
@@ -563,6 +580,12 @@ class _Reading:
                 for container in self.containers(principal_id):
                     if within_owner(group.owner_scope, container):
                         held.setdefault(container, []).append(role)
+        levels = self.levels()
+        if levels is not None and any(str(g.id) == levels.external_viewers for g in groups):
+            # An External viewer holds no built-in role: their role is the lowest, in
+            # each container they belong to (``role_of_level``).
+            for container in self.containers(principal_id):
+                held.setdefault(container, []).append(role_of_level(EXTERNAL_VIEWER))
         return held
 
     def levels_of(self, principals: Any) -> dict[str, str]:
@@ -571,8 +594,8 @@ class _Reading:
         if levels is None:
             return {}
         found: dict[str, str] = {}
-        for level, group_id in ((VIEWER, levels.viewers), (MEMBER, levels.members)):
-            for member in self.members(group_id):
+        for level in reversed(LEVELS_ORDER):
+            for member in self.members(levels.group_of(level)):
                 found[member] = level
         wanted = set(principals)
         return {p: level for p, level in found.items() if p in wanted}
@@ -792,6 +815,7 @@ class Memberships:
                     admins=levels.platform_admins if levels else None,
                     members=levels.members if levels else None,
                     viewers=levels.viewers if levels else None,
+                    external_viewers=levels.external_viewers if levels else None,
                     elsewhere=frozenset({levels.workspace_admins} if levels else set()),
                 )
             elsewhere = {
@@ -809,6 +833,7 @@ class Memberships:
                 admins=str(here.admins_group_id) if here and here.admins_group_id else None,
                 members=levels.members if levels else None,
                 viewers=levels.viewers if levels else None,
+                external_viewers=levels.external_viewers if levels else None,
                 elsewhere=frozenset(str(g) for g in elsewhere),
             )
 
@@ -982,7 +1007,7 @@ class Memberships:
 
         def work(iam: Any) -> dict[str, list[RoleRef]]:
             levels = LEVELS.peek(iam)
-            level_groups = {levels.members, levels.viewers} if levels else set()
+            level_groups = set(levels.level_groups) if levels else set()
             # At the platform, its admins group is what gives a platform admin their place.
             place = here_admins or (
                 levels.platform_admins if scope == PLATFORM and levels else None
@@ -1206,7 +1231,7 @@ class Memberships:
                 add(
                     container,
                     principal,
-                    "admin" if principal in admins else known.get(principal, VIEWER),
+                    "admin" if principal in admins else role_of_level(known.get(principal)),
                     joined.get(principal),
                 )
                 if wide is not None and principal in admins:
@@ -1273,7 +1298,7 @@ class Memberships:
             wanted += [str(g) for g in (record.members_group_id, record.admins_group_id) if g]
         levels = reading.levels()
         if levels is not None:
-            wanted += [levels.viewers, levels.members]
+            wanted += list(levels.level_groups)
         reading.prefetch_members(wanted)
         if spread:
             reading.prefetch_containers(m for g in spread for m in reading.members(g))
@@ -1500,13 +1525,18 @@ class Memberships:
             # A workspace admin is a Member with "<W> admins"; an org admin keeps
             # their level (none, or the one they have).
             target = MEMBER if role in ("admin", "member") else VIEWER
+        if target == VIEWER and levels.external_viewers in mine:
+            # An External viewer's role reads "viewer": giving it again keeps them one.
+            target = EXTERNAL_VIEWER
         level_join = level_leave = None
         if target is not None:
             if levels.group_of(target) not in mine:
                 level_join = levels.group_of(target)
-            other = levels.group_of(VIEWER if target == MEMBER else MEMBER)
-            if other in mine:
-                level_leave = other
+            # One level: the person leaves the one they had (at most one).
+            level_leave = next(
+                (g for g in levels.level_groups if g != levels.group_of(target) and g in mine),
+                None,
+            )
         detach = [(_POLICY_OF[r], scope) for r in self._held(iam, principal_id, scope)]
         wide = wide_scope(scope)
         mirrored = (
@@ -1546,6 +1576,17 @@ class Memberships:
                     or iam.authorize(action, group_resource(group, scope)).allowed
                 ):
                     raise PermissionDeniedError(action, group_resource(group, scope))
+            levels = LEVELS.get(iam)
+            if plan.level_leave == levels.external_viewers:
+                with as_service_account("api"):
+                    containers = [m.container for m in iam.list_memberships(plan.principal_id)]
+                self._require_lifting_external(
+                    iam,
+                    plan.principal_id,
+                    levels,
+                    {levels.external_viewers},
+                    list(dict.fromkeys([scope, *containers])),
+                )
         except (PermissionDeniedError, ResourceNotFoundError) as exc:
             raise MembershipDenied(str(exc)) from exc
 
@@ -1632,16 +1673,70 @@ class Memberships:
             iam.remove_group_member(levels.workspace_admins, principal_id)
 
     async def level_of(self, user_id: str) -> str | None:
-        """The person's level ("member", "viewer"), or None."""
+        """The person's level ("member", "viewer", "external_viewer"), or None. Read from
+        the person's own groups (IAM keeps them cached), never from every member of the
+        level groups: each chat turn asks it (#2047)."""
         vouched = await self._vouched(user_id)
 
         def work(iam: Any) -> str | None:
             principal_id = self._find_principal(iam, user_id, vouched=vouched)
-            if principal_id is None:
+            levels = LEVELS.peek(iam)
+            if principal_id is None or levels is None:
                 return None
-            return _Reading(iam).levels_of([principal_id]).get(principal_id)
+            mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+            # The higher first, as ``levels_of`` decides between two.
+            return next((levels.level_of_group(g) for g in levels.level_groups if g in mine), None)
 
         return await self._run(work)
+
+    async def holds_admin(self, user_id: str) -> bool:
+        """Whether the person administers something: the platform, an organization or a
+        workspace (their admins groups, kept in "Workspace admins"; or a role of before)."""
+        vouched = await self._vouched(user_id)
+
+        def work(iam: Any) -> bool:
+            principal_id = self._find_principal(iam, user_id, vouched=vouched)
+            levels = LEVELS.peek(iam)
+            if principal_id is None:
+                return False
+            mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+            if levels is not None and mine & {levels.platform_admins, levels.workspace_admins}:
+                return True
+            admin_policies = {roles.PLATFORM_ADMIN, _POLICY_OF["admin"], _POLICY_OF["owner"]}
+            return any(
+                a.policy_id in admin_policies
+                for a in iam.list_attachments(principal_id=principal_id)
+            )
+
+        return await self._run(work)
+
+    async def check_level_group_change(
+        self, group_id: str, principal_id: str, *, joining: bool, by: Any
+    ) -> None:
+        """``MembershipDenied`` when ``by`` may not make this direct change of a level
+        group (the IAM admin routes, Users › Role's "no level"): joining another level
+        group, or leaving "External viewers", takes an External viewer out of their level,
+        which ``_require_lifting_external`` guards as ``set_level`` does. IAM's own rule
+        (an admin of any one of the person's containers) decides the rest."""
+
+        def work(iam: Any) -> None:
+            levels = LEVELS.peek(iam)
+            if levels is None or group_id not in levels.level_groups:
+                return
+            if joining == (group_id == levels.external_viewers):
+                return  # joining External viewers, or leaving a level they do not hold
+            with as_service_account("api"):
+                try:
+                    mine = {str(g.id) for g in iam.list_principal_groups(principal_id)}
+                    containers = [m.container for m in iam.list_memberships(principal_id)]
+                except (IAMNotFoundError, ResourceNotFoundError):
+                    return  # no such person: IAM answers the change itself
+            try:
+                self._require_lifting_external(iam, principal_id, levels, mine, containers)
+            except PermissionDeniedError as exc:
+                raise MembershipDenied(str(exc)) from exc
+
+        await self._run(work, as_api=by is None, user=by)
 
     # -- the people flows (#1589): seats in groups ---------------------------------------
 
@@ -1668,6 +1763,12 @@ class Memberships:
             return "admin"
         if is_org_container(seat.container):
             return "member"  # an organization knows no viewer role
+        if level == EXTERNAL_VIEWER:
+            # A role of before is a built-in role, which an External viewer never holds.
+            raise ValueError(
+                f"{seat.container} keeps roles of before: an External viewer needs a "
+                "workspace whose people are groups"
+            )
         return level or MEMBER
 
     @staticmethod
@@ -1675,7 +1776,7 @@ class Memberships:
         levels = LEVELS.peek(iam)
         if levels is None:
             return set()
-        return {levels.viewers, levels.members, levels.platform_admins, levels.workspace_admins}
+        return {*levels.level_groups, levels.platform_admins, levels.workspace_admins}
 
     @staticmethod
     def _is_capability(iam: Any, group: Any, model_groups: set[str]) -> bool:
@@ -1768,9 +1869,9 @@ class Memberships:
         if not where and not containers:
             return
         target = levels.group_of(level)
-        other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
+        others = [g for g in levels.level_groups if g != target]
         named = list(dict.fromkeys([*where, *containers]))
-        for action, group in ((ADD_MEMBER, target), (REMOVE_MEMBER, other)):
+        for action, group in ((ADD_MEMBER, target), *((REMOVE_MEMBER, g) for g in others)):
             if (group == target) == (group in mine):
                 continue  # joined already, or not in it to leave
             if not (
@@ -1778,6 +1879,43 @@ class Memberships:
                 or any(iam.authorize(action, group_resource(group, c)).allowed for c in named)
             ):
                 raise PermissionDeniedError(action, group_resource(group))
+        if target != levels.external_viewers:
+            self._require_lifting_external(iam, principal_id, levels, mine, named)
+
+    @staticmethod
+    def _require_lifting_external(
+        iam: Any,
+        principal_id: str | None,
+        levels: Levels,
+        mine: set[str],
+        named: Sequence[str],
+    ) -> None:
+        """In the caller's context: they may take the person out of External viewer
+        (#2047). A level applies in every workspace one belongs to, so a Viewer or a
+        Member opens each of the person's portals' workspaces whole: IAM's level-group
+        rule (an admin of any one of their containers) is not enough. Allowed on the
+        level group's own name (the platform admin), or as named in each workspace of
+        ``named`` (theirs, and those they are being put in): an admin of every one,
+        an organization admin of theirs. ``PermissionDeniedError``."""
+        group = levels.external_viewers
+        if not principal_id or group not in mine:
+            return
+        if iam.authorize(REMOVE_MEMBER, group_resource(group)).allowed:
+            return
+        workspaces = [c for c in named if is_workspace_container(c)] or list(named)
+        if workspaces and all(
+            iam.authorize(REMOVE_MEMBER, group_resource(group, c)).allowed for c in workspaces
+        ):
+            return
+        raise PermissionDeniedError(
+            REMOVE_MEMBER,
+            group_resource(group),
+            message=(
+                "Only an admin of every workspace an External viewer belongs to, or an "
+                "admin of their organization, changes their level: a level applies in "
+                "each of those workspaces"
+            ),
+        )
 
     async def check_seats(
         self,
@@ -2006,7 +2144,7 @@ class Memberships:
         ``where``, those they are being put in); made as ``api``; audited with who
         asked. ``None`` for ``by``: the system (seeding, a take-back). Returns the
         level they had."""
-        if level not in (MEMBER, VIEWER):
+        if level not in LEVELS_ORDER:
             raise ValueError(f"Unknown level {level!r}")
         if not await self._vouched(user_id):
             raise UnknownUserError(user_id)
@@ -2046,7 +2184,7 @@ class Memberships:
         return before
 
     async def clear_level(self, user_id: str) -> None:
-        """Leave both level groups, as Nexus (the take-back of a person who had
+        """Leave every level group, as Nexus (the take-back of a person who had
         none)."""
         vouched = await self._vouched(user_id)
         changes: list[GroupChange] = []

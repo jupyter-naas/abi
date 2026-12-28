@@ -84,6 +84,7 @@ def workflow(
     input_schema: dict[str, Any] | str | None = None,
     output_schema: dict[str, Any] | str | None = None,
     skip_if_running: bool = False,
+    auto_pause: bool = True,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     def decorate(method: Callable[..., Any]) -> Callable[..., Any]:
         doc = inspect.getdoc(method) or ""

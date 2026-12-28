@@ -17,6 +17,7 @@ import { resolveMobileTopBarTitle } from './mobile-top-bar-title';
 import { AccountMenu } from '../account-menu';
 import { NotificationBell } from '@/components/notifications/notification-bell';
 import { toggleWorkspacesPanel } from '../toggle-workspaces-panel';
+import { PHONE_SHEET_INSETS, PHONE_TOP_INSET } from './safe-area';
 
 type MobileTopBarProps = {
   /** Top-level tab chrome, or an immersive detail view (chat thread, file browser). */
@@ -97,7 +98,7 @@ export function MobileTopBar({
           height would swallow the row on notched devices in standalone mode. */}
       <header
         className="flex min-h-12 flex-shrink-0 items-center gap-2 border-b border-border/60 px-2"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        style={PHONE_TOP_INSET}
       >
         {variant === 'detail' ? (
           <button
@@ -165,7 +166,7 @@ export function MobileTopBar({
               'absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col border border-border/60 bg-background shadow-xl',
               'animate-in slide-in-from-bottom duration-200',
             )}
-            style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+            style={PHONE_SHEET_INSETS}
           >
             <div className="flex items-center justify-between px-4 pt-3 pb-2">
               <span className="text-sm font-semibold">Workspaces</span>

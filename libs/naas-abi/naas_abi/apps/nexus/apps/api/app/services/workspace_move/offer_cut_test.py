@@ -131,6 +131,20 @@ def test_a_chain_offering_every_model_or_everything_trims_nothing():
     assert trimmed == () and offer_of(bounded) == offer_of(document)
 
 
+def test_every_ontology_file_below_an_organization_naming_some_keeps_those():
+    """A workspace offering every ontology file (#2016) moved below an organization naming
+    some: it offers those."""
+    document = offer_document(_offer(ontologies=["*"]))
+    o2 = offer_document(
+        Offer.of(
+            modules=["acme", "shared"], features=["chat", "files"], ontologies=["core:bfo.ttl"]
+        )
+    )
+    bounded, trimmed = bounded_by(document, [o2])
+    assert offer_of(bounded).ontologies == {"core:bfo.ttl"}
+    assert OfferItem("ontologies", "*") in trimmed
+
+
 def test_a_chain_not_written_as_an_allow_list_bounds_nothing():
     document = offer_document(_offer())
     older = {

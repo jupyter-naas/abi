@@ -5,8 +5,12 @@ Nexus, synchronously (``IAMChangeEventOntology``, S4). IAM records the changes
 it makes for others itself, once they are made: a user created on first
 sign-in, its profile refreshed, or linked to one more identity
 (``iam:PrincipalChange``, operations ``create_user``, ``update_user``,
-``link_user``), a principal's tokens revoked (``iam:TokenRevocation``), and a
-module's manifest submitted (``iam:ManifestSubmitted``).
+``link_user``), a principal's tokens revoked (``iam:TokenRevocation``), a
+module's manifest submitted (``iam:ManifestSubmitted``), and a work agent's
+account made, changed or deleted for the work service
+(``iam:ServiceAccountChange``, operations ``create_agent_account``,
+``set_agent_account_reach``, ``suspend_agent_account``,
+``delete_agent_account``).
 
 Best effort, as every kernel service's events: IAM is the source of truth, and
 the event log may be down or not loaded yet (IAM loads first). The events go to
@@ -65,6 +69,25 @@ def principal_change(
         phase=SUCCEEDED,
         target_service=TARGET_SERVICE,
         resource_id=principal_id,
+        detail=detail,
+    )
+
+
+def service_account_change(
+    operation: str, account_id: str, *, detail: str | None = None
+) -> Any:
+    """A work agent's account made, changed or deleted, as IAM made it: its id
+    and name, never a key or a policy."""
+    from naas_abi_core.services.iam.ontologies.modules.IAMChangeEventOntology import (
+        ServiceAccountChange,
+    )
+
+    return ServiceAccountChange(
+        label=f"{operation} {SUCCEEDED}",
+        operation=operation,
+        phase=SUCCEEDED,
+        target_service=TARGET_SERVICE,
+        resource_id=account_id,
         detail=detail,
     )
 

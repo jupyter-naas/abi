@@ -98,7 +98,7 @@ export type UserAccess = {
   name?: string | null;
   email?: string | null;
   avatar?: string | null;
-  level: 'member' | 'viewer' | null;
+  level: 'member' | 'viewer' | 'external_viewer' | null;
   platform_admin: boolean;
   organizations: { id: string; name: string; org_admin: boolean }[];
   workspaces: { id: string; name: string; organization_id: string | null; admin: boolean }[];

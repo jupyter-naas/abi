@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusLine } from '@/components/ui/status-line';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
@@ -205,11 +206,7 @@ export function CoreServices({
           {error}
         </Notice>
       )}
-      {notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-services-notice="">
-          {notice}
-        </p>
-      )}
+      <StatusLine marker="services-notice">{notice}</StatusLine>
       {state && !allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : (

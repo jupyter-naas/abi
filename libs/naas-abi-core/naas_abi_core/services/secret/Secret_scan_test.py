@@ -278,3 +278,30 @@ def test_usable_names_the_keys_a_first_party_service_may_hand_on_for_its_user():
         assert secrets.usable([TOKEN]) == ()
     with as_service_account("engine"):  # for no user
         assert secrets.usable([TOKEN]) == ()
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.published: list = []
+
+    def emit(self, event) -> None:
+        self.published.append(event)
+
+
+def test_a_scan_is_recorded_by_its_keys_never_a_value_or_a_text():
+    adapter = MemorySecrets()
+    adapter.values.update({TOKEN: TOKEN_VALUE, OTHER: OTHER_VALUE})
+    iam, events = contract_iam(), _Events()
+    secrets = wire(Secret([adapter]), iam, events=events)
+    h = IAMHarness(iam)
+    alice = h.user("alice")
+    _may(h, alice.id, (TOKEN, OTHER), "Scan")
+    text = f"+ token = '{TOKEN_VALUE}' in a line of a diff"
+    with h.as_(alice):
+        assert secrets.scan([TOKEN, OTHER], [text]) == (TOKEN,)
+
+    (scanned,) = events.published
+    assert type(scanned).__name__ == "SecretScanned"
+    assert (scanned.keys, scanned.found) == (f"{TOKEN},{OTHER}", TOKEN)
+    _no_value_in(scanned.model_dump_json())
+    assert text not in scanned.model_dump_json()

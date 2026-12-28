@@ -365,10 +365,22 @@ class CheckedTaskAgents(OrganisationTaskAgents):
     that is not found is left to the op, which says so."""
 
     def __init__(
-        self, scope: Scope, sessions: AgentSessionsBinding, rights: ActionRights
+        self,
+        scope: Scope,
+        sessions: AgentSessionsBinding,
+        rights: ActionRights,
+        *,
+        audit: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
+        """`audit(operation, ids)`: the audit event of each write once done (`coordinator_<write>`)."""
         super().__init__(scope, sessions)
         self._rights = rights
+        self._audit_event = audit
+
+    async def _audit(self, write: str, **ids: Any) -> None:
+        """The audit event of a write done: its ids, never its text. In a worker thread, with the call's context."""
+        if self._audit_event is not None:
+            await asyncio.to_thread(self._audit_event, f"coordinator_{write}", ids)
 
     async def _check(
         self,
@@ -402,18 +414,22 @@ class CheckedTaskAgents(OrganisationTaskAgents):
     async def remind(self, session_id: str) -> None:
         await self._check_session("StartRun", "start its task's agent", session_id)
         await super().remind(session_id)
+        await self._audit("remind", session=session_id)
 
     async def restart(self, task_id: int, agent: str) -> None:
         await self._check("StartRun", f"start an agent on #{task_id}", task_id=task_id)
         await super().restart(task_id, agent)
+        await self._audit("restart", task=task_id)
 
     async def resume(self, session_id: str) -> None:
         await self._check_session("StartRun", "start its task's agent", session_id)
         await super().resume(session_id)
+        await self._audit("resume", session=session_id)
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         await self._check("AddNote", f"add a note to #{task_id}", task_id=task_id)
         await super().note(task_id, author, body)
+        await self._audit("note", task=task_id)
 
     async def subtask(
         self,
@@ -426,19 +442,25 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         await self._check(
             "CreateTask", f"make a subtask of #{parent_id}", task_id=parent_id, new=True
         )
-        return await super().subtask(parent_id, title, description, after, who)
+        made = await super().subtask(parent_id, title, description, after, who)
+        await self._audit("subtask", task=made, other=parent_id)
+        return made
 
     async def move(self, task_id: int, column: str, expect: str, who: str) -> None:
         await self._check("MoveTask", f"move #{task_id}", task_id=task_id)
         await super().move(task_id, column, expect, who)
+        await self._audit("move", task=task_id, source=expect, target=column)
 
     async def retry_landing(self, task_id: int) -> None:
         await self._check_land(f"land #{task_id}", task_id)
         await super().retry_landing(task_id)
+        await self._audit("retry_landing", task=task_id)
 
     async def reopen_pull(self, task_id: int) -> int:
         await self._check_land(f"open a pull request again for #{task_id}", task_id)
-        return await super().reopen_pull(task_id)
+        number = await super().reopen_pull(task_id)
+        await self._audit("reopen_pull", task=task_id)
+        return number
 
     async def _check_land(self, what: str, task_id: int) -> None:
         """`LandTask`, as its person's own Retry or reopen: the coordinator's account never holds it, so with IAM this
@@ -461,19 +483,25 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         await self._check(
             "CreateTask", "make a task in the project", project_id=project_id
         )
-        return await super().new_task(
+        created = await super().new_task(
             project_id, title, description, column, who, idempotency_key, owner
         )
+        await self._audit("new_task", project=project_id, task=created.task_id)
+        return created
 
     async def link(self, task_id: int, other_id: int, lands: bool, who: str) -> bool:
         await self._check("LinkTasks", f"link #{task_id}", task_id=task_id)
         # As the person's own link (`WorkService.link_tasks`): they read the other task too.
         await self._check("GetTask", f"read #{other_id}", task_id=other_id)
-        return await super().link(task_id, other_id, lands, who)
+        linked = await super().link(task_id, other_id, lands, who)
+        await self._audit("link", task=task_id, other=other_id)
+        return linked
 
     async def unlink(self, task_id: int, other_id: int, who: str) -> bool:
         await self._check("LinkTasks", f"unlink #{task_id}", task_id=task_id)
-        return await super().unlink(task_id, other_id, who)
+        unlinked = await super().unlink(task_id, other_id, who)
+        await self._audit("unlink", task=task_id, other=other_id)
+        return unlinked
 
 
 class OrganisationRequestTasks:

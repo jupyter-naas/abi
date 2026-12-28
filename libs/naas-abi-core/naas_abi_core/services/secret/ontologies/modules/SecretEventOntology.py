@@ -383,7 +383,56 @@ class SecretError(LogProcess, RDFEntity):
     creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
 
 
+class SecretUsed(LogProcess, RDFEntity):
+    """A secret's value was given, unread, to the service that hands it to a
+    sandbox as a credential (``use``). The record names the key, never the
+    value."""
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/secret/SecretUsed"
+    _name: ClassVar[str] = "SecretUsed"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "created_at": "http://ontology.naas.ai/abi/createdAt",
+        "creator": "http://purl.org/dc/terms/creator",
+        "key": "http://ontology.naas.ai/abi/secret/key",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    key: Annotated[str, Field(description="Secret key the operation targeted.")] | None = None
+    created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[datetime.datetime, Field(description="Date of creation of the resource.")] | None = None
+    creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
+
+
+class SecretScanned(LogProcess, RDFEntity):
+    """Texts were scanned for the values of secrets (``scan``). The record names
+    the keys scanned and the keys found, never a value or a text."""
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/secret/SecretScanned"
+    _name: ClassVar[str] = "SecretScanned"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "created_at": "http://ontology.naas.ai/abi/createdAt",
+        "creator": "http://purl.org/dc/terms/creator",
+        "keys": "http://ontology.naas.ai/abi/secret/keys",
+        "found": "http://ontology.naas.ai/abi/secret/found",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    keys: Annotated[str, Field(description="The keys scanned, comma-separated.")] | None = None
+    found: Annotated[str, Field(description="The keys whose value was found, comma-separated.")] | None = None
+    created_at: Annotated[datetime.datetime, Field(description="ISO 8601 timestamp at which the event occurred. Populated by EventService.publish() if not set by the caller.")] | None = None
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[datetime.datetime, Field(description="Date of creation of the resource.")] | None = None
+    creator: Annotated[Any, Field(description="An entity responsible for making the resource.")] | None = None
+
+
 # Rebuild models to resolve forward references
 SecretSet.model_rebuild()
 SecretRemoved.model_rebuild()
 SecretError.model_rebuild()
+SecretUsed.model_rebuild()
+SecretScanned.model_rebuild()

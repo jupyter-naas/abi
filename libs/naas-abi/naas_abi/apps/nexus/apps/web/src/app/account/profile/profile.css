@@ -306,3 +306,11 @@
   color: var(--color-primary);
   cursor: pointer;
 }
+
+/* Who deletes an account: a quiet line under the form, no action. */
+.account-profile-deletion-note {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+  color: var(--muted-foreground-hex);
+}

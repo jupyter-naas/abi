@@ -278,10 +278,21 @@ class EngineMigrationGateway(MigrationGateway):
         return {str(g.id): (str(g.policy_id), g.scope) for g in found if str(g.id) in wanted}
 
     async def give(self, user_id: str, policy_id: str, scope: str | None) -> None:
+        from naas_abi.apps.nexus.apps.api.app.services.iam.levels import EXTERNAL_VIEWER
         from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+        from naas_abi_core import logger
 
         role = policy_id.removeprefix(BUILTIN_PREFIX) if policy_id in ROLE_POLICIES else None
         if role is not None and scope is not None:
+            if role != "viewer" and await MEMBERSHIPS.level_of(user_id) == EXTERNAL_VIEWER:
+                # A level applies in every workspace: an invitation made before the person
+                # joined a portal gives them the place, at their level (#2047). Lifting
+                # an External viewer takes an admin of all their workspaces.
+                logger.warning(
+                    f"Invitation of {user_id} at {scope} as {role}: kept External viewer, "
+                    "given the place as a viewer"
+                )
+                role = "viewer"
             held = await MEMBERSHIPS.role_at(user_id, scope)
             if held is None or _RANKS.index(held) > _RANKS.index(role):
                 # As the system: the invitation was authorized when it was made.

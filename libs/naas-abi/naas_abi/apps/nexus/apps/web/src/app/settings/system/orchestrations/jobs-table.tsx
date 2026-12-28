@@ -18,16 +18,18 @@ import {
 } from '@/components/settings/users-table/settings-table';
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { absoluteTime } from '../data/data-model';
-import { Hint } from '../data/data-ui';
+import { Hint, StatusPill } from '../data/data-ui';
 import {
   FAILED,
   isActive,
   KIND_LABELS,
   TYPE_LABELS,
   attentionValue,
+  autoPauseReason,
   isWorkflow,
   jobKind,
   moduleLabel,
+  pauseLabel,
   statusLabel,
   triggerClass,
 } from './jobs-model';
@@ -171,12 +173,22 @@ function TriggersCell({ job }: { job: JobView }) {
   );
 }
 
-/** An automation's schedule: on (it ticks) or paused, for the whole platform. */
+/** An automation's schedule: on (it ticks) or paused, for the whole platform. Paused because its
+ *  runs kept failing, it says so and why; a test run resumes it once it succeeds. */
 function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: boolean; onChange: () => void }) {
+  const tz = useTimeZone();
   const on = !job.paused;
+  const automatic = !on && !!job.pause?.automatic;
   const label = on ? `Pause ${job.name}'s schedule` : `Resume ${job.name}'s schedule`;
+  const hint = disabled ? (on ? 'Active: a platform admin pauses it' : 'Paused: a platform admin resumes it') : label;
   return (
-    <Hint label={disabled ? (on ? 'Active: a platform admin pauses it' : 'Paused: a platform admin resumes it') : label}>
+    <Hint
+      label={
+        automatic && job.pause
+          ? `${autoPauseReason(job.pause, tz)}. A test run every few hours resumes it once it succeeds. ${hint}`
+          : hint
+      }
+    >
       <span className="jobs-switch-cell">
         <button
           type="button"
@@ -191,7 +203,13 @@ function ScheduleSwitch({ job, disabled, onChange }: { job: JobView; disabled: b
         >
           <span className="jobs-switch-knob" />
         </button>
-        <span className={on ? 'jobs-switch-label' : 'jobs-switch-label data-muted'}>{on ? 'Active' : 'Paused'}</span>
+        {automatic ? (
+          <span className="jobs-switch-label" data-auto-paused="">
+            <StatusPill tone="warning" label={pauseLabel(job) ?? 'Paused'} />
+          </span>
+        ) : (
+          <span className={on ? 'jobs-switch-label' : 'jobs-switch-label data-muted'}>{on ? 'Active' : 'Paused'}</span>
+        )}
       </span>
     </Hint>
   );

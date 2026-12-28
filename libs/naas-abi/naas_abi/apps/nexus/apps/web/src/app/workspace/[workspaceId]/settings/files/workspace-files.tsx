@@ -287,24 +287,6 @@ export function WorkspaceFiles({
       </div>
     ) : null}
     {error && <Notice tone="error">{error}</Notice>}
-    {dirty ? (
-      <div className="org-settings-general-draft" role="status">
-        <p className="org-settings-general-draft-text">
-          {draft.conflicts.length > 0 ? 'Changed elsewhere since you began editing: saving keeps your choices.' : 'Unsaved changes.'}
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            draft.discard();
-            setError('');
-          }}
-          disabled={saving}
-          className="org-settings-general-draft-discard"
-        >
-          Discard changes
-        </button>
-      </div>
-    ) : null}
     {!offer ? (
       !error && <Loading label="Loading files…" />
     ) : (
@@ -360,6 +342,25 @@ export function WorkspaceFiles({
         <TablePager total={table.shown.length} paged={table.paged} />
       </div>
     )}
+    {/* Floats at the bottom of the window (general.css), after the rows: it moves nothing (#2067). */}
+    {dirty ? (
+      <div className="org-settings-general-draft" role="status">
+        <p className="org-settings-general-draft-text">
+          {draft.conflicts.length > 0 ? 'Changed elsewhere since you began editing: saving keeps your choices.' : 'Unsaved changes.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            draft.discard();
+            setError('');
+          }}
+          disabled={saving}
+          className="org-settings-general-draft-discard"
+        >
+          Discard changes
+        </button>
+      </div>
+    ) : null}
     </>
   );
 }

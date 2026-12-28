@@ -327,7 +327,7 @@ export function FeatureAccess({
       {unsavedCount > 0 || Object.keys(rowErrors).length > 0 ? (
         <div className="org-settings-general-draft" role="status">
           <p className="org-settings-general-draft-text">
-            {unsavedCount > 0 ? 'Unsaved changes.' : 'Some changes were refused: see the rows below.'}
+            {unsavedCount > 0 ? 'Unsaved changes.' : 'Some changes were refused: see the rows marked.'}
           </p>
           <button
             type="button"

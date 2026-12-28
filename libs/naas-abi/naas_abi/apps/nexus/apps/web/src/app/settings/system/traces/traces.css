@@ -743,13 +743,13 @@
   gap: 2px;
 }
 
-.span-value .data-copy-button {
+.span-value .copy-button {
   width: 20px;
   height: 20px;
   opacity: 0;
 }
 
-.span-kv tr:hover .span-value .data-copy-button {
+.span-kv tr:hover .span-value .copy-button {
   opacity: 1;
 }
 

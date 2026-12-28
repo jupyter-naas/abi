@@ -169,6 +169,8 @@ class World:
     state_root: Path
     offers: SlowOffers
     clock: FakeClock
+    # The work service's audit events (`EventService.emit`).
+    audit: list[Any] = dataclasses.field(default_factory=list)
 
     def as_(self, name: str):
         return self.h.as_(self.people[name])
@@ -235,6 +237,14 @@ def _holding(work: WorkService, workspace: str) -> None:
         work.update_workflow(workspace, standard.id, definition, standard.version)
 
 
+class _Audit:
+    def __init__(self, emitted: list[Any]) -> None:
+        self.emitted = emitted
+
+    def emit(self, event: Any) -> None:
+        self.emitted.append(event)
+
+
 @pytest.fixture
 def world(work_store, object_storage, tmp_path) -> Iterator[World]:
     iam = IAMService(IAMStoreMemory())
@@ -273,12 +283,15 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
     host = WorkHost(work_store, object_storage, sessions=runs, lease_seconds=10.0)
     work = WorkService(host, InMemoryHistory())
     holder.append(work)
-    work.set_services(IEngine.Services(iam=iam))
+    audit: list[Any] = []
+    work.set_services(
+        IEngine.Services(iam=iam, events=_Audit(audit))  # type: ignore[arg-type]
+    )
     AgentSessionRunEvents(bus).follow(host.session_reported)
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(h, work, agent, runs, bus, people, state_root, offers, clock)
+        yield World(h, work, agent, runs, bus, people, state_root, offers, clock, audit)
     finally:
         host.stop()
         agent.stop_runner()
@@ -475,6 +488,13 @@ def test_stop_run_cancels_the_session_as_the_work_account(world: World, project)
     with world.as_("max"):
         stopped = world.work.stop_run(task_id, build.id)
     assert stopped.status == "stopped"
+    # Its audit event: the run, by its stopper.
+    (event,) = [e for e in world.audit if type(e).__name__ == "WorkRunStopped"]
+    assert (event.user, event.task_id, event.run_id) == (
+        world.people["max"].id,
+        str(task_id),
+        build.id,
+    )
     wait_for(
         lambda: world.turn_ends(session_id) == ["cancelled"], what="the cancelled turn"
     )

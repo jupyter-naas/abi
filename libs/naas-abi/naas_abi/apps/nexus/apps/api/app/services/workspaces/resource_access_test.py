@@ -455,6 +455,60 @@ class ResourceAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await offered("admin"), ["BFO core", "Agent"])
             self.assertEqual((await save("admin", ["core:bfo.ttl"])).status_code, 200)
 
+            # Every file, the ones added later too (#2016): for whoever may assign each.
+            async def save_every(user: str, every: bool, enabled: list[str]) -> Any:
+                async with client_of(app, user) as http_client:
+                    current = (await http_client.get(uri)).json()
+                    return await http_client.put(
+                        uri,
+                        json={
+                            "revision": current["revision"],
+                            "policy": {"enabled": enabled, "every": every},
+                        },
+                    )
+
+            refused = await save_every("admin", True, ["core:bfo.ttl"])
+            self.assertEqual(refused.status_code, 403, refused.text)
+            self.assertIn("every ontology file", refused.json()["detail"])
+            every = await save_every("orgadmin", True, ["core:bfo.ttl"])
+            self.assertEqual(every.status_code, 200, every.text)
+            self.assertTrue(every.json()["data"]["every"])
+            self.assertEqual(
+                sorted(every.json()["data"]["enabled"]), ["core:agent.ttl", "core:bfo.ttl"]
+            )
+            named = await save_every("orgadmin", False, ["core:bfo.ttl"])
+            self.assertEqual(named.status_code, 200, named.text)
+            self.assertEqual(named.json()["data"], {"enabled": ["core:bfo.ttl"], "every": False})
+            # Every file off, nothing taken back: no file named (naming each may not fit).
+            await save_every("orgadmin", True, ["core:bfo.ttl"])
+            off = await save_every("orgadmin", False, ["core:agent.ttl", "core:bfo.ttl"])
+            self.assertEqual(off.status_code, 200, off.text)
+            self.assertEqual(off.json()["data"], {"enabled": [], "every": False})
+
+            # An ontology created in a workspace (#1718) is written by its IRI, beside every
+            # file too, not by the id the editor lists it under.
+            deals = "http://ontology.naas.ai/Deals"
+            files.append(
+                SimpleNamespace(
+                    path=deals, name="Deals", module_name="Workspace", source="workspace"
+                )
+            )
+            given = await save_every("orgadmin", False, ["core:bfo.ttl", "workspace:deals"])
+            self.assertEqual(given.status_code, 200, given.text)
+            self.assertIn("workspace:deals", given.json()["data"]["enabled"])
+
+            async def refs() -> list[str]:
+                current = await http._offered("ws-1", "ontologies")
+                if current is None:
+                    async with self.sessions() as db:
+                        current = await repo.load_resource_policy(db, "ws-1", "ontologies")
+                return sorted(current.data["enabled"])
+
+            self.assertEqual(await refs(), ["core:bfo.ttl", deals])
+            every_on = await save_every("orgadmin", True, ["core:bfo.ttl", "workspace:deals"])
+            self.assertEqual(every_on.status_code, 200, every_on.text)
+            self.assertEqual(await refs(), ["*", deals])
+
     async def test_the_offer_editor_lists_every_file_and_those_the_caller_may_assign(self):
         """The policy page's Configuration reads the same catalog as Settings ›
         Ontologies: every file of the deployment by its portable id, and the ones the

@@ -339,6 +339,39 @@ async def test_an_org_admin_shares_with_every_workspace_and_the_ones_made_later(
     assert world.offer("ws-3").ontologies_org == {made.iri}
 
 
+@pytest.mark.asyncio
+async def test_every_ontology_file_keeps_the_created_and_the_shared_ontologies(world, monkeypatch):
+    """Every ontology file (#2016) is every file of the catalog: the workspace keeps its
+    created ontology and the one its organization shares (#1718), on and off."""
+    from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+    from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.primary.resource_access import (  # noqa: E501
+        ontology_entries,
+    )
+
+    own = await world.create("member", "ws-1", "Sales")
+    shared = await world.create("oadmin", "ws-2", "OrgWide", AccessTarget("organization", "org-1"))
+    monkeypatch.setattr(
+        ServiceRegistry, "instance", lambda: SimpleNamespace(ontology=world.service)
+    )
+
+    async def catalog(user, workspace_id):
+        entries = await ontology_entries(world.service)
+        return entries, {entry["id"] for entry in entries}
+
+    world.offers._ontology_catalog = catalog
+
+    async def paths() -> set[str]:
+        refs = await world.refs("member", "ws-1")
+        return {item.path for item in await world.service.list_ontology_files(catalog_refs=refs)}
+
+    await world.offers.save_ontologies(_user("oadmin"), "ws-1", {"*": True})
+    assert world.offer("ws-1").ontologies == {"*", own.iri}
+    assert {own.iri, shared.iri, world.module} <= await paths()
+    await world.offers.save_ontologies(_user("oadmin"), "ws-1", {"*": False})
+    assert world.offer("ws-1").ontologies == {own.iri}
+    assert await paths() == {own.iri, shared.iri}
+
+
 class _Store:
     """``container_defaults``' table, as the records IAM's test world remembers."""
 

@@ -115,6 +115,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     StoreConflict,
     StoredSessionNotFound,
 )
+from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+    AccessRequestAnswered,
+)
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     MAX_NOTE,
     ORGANIZATION,
@@ -201,8 +204,10 @@ class AccessRequestService:
         guard: ServiceGuard,
         note: NoteEvent,
         record: Record,
+        emit: Callable[[object], None] = lambda event: None,
     ) -> None:
         self.store = store
+        self._emit = emit
         self.policy = policy
         self.sessions = sessions
         self.inbox = inbox
@@ -694,6 +699,17 @@ class AccessRequestService:
             },
         )
         self.inbox.close(request)
+        self._emit(
+            AccessRequestAnswered(
+                user=request.decided_by or None,
+                session_id=request.session_id,
+                request_id=request.id,
+                outcome=request.state,
+                scope=request.scope or None,
+                host=request.host,
+                port=request.port,
+            )
+        )
         attributes = self._attributes(request)
         if request.state == APPROVED:
             self._record(APPROVED_EVENT, {**attributes, "scope": request.scope})

@@ -9,8 +9,8 @@ export const MAX_RETRY_MS = 10_000;
 
 /**
  * Reads the workspaces until the API answers them once (`workspacesReady`), retrying while it
- * starts or does not answer: a page that waits on it shows a loader, never an app without its
- * client workspaces and colors. `retrying` once a read failed. Nothing is read while `enabled`
+ * starts or does not answer: the workspace shell shows meanwhile, its content saying so, in the
+ * platform's colors (#2063). `retrying` once a read failed. Nothing is read while `enabled`
  * is false (no session yet).
  */
 export function useWorkspacesReady(enabled = true): { ready: boolean; retrying: boolean } {

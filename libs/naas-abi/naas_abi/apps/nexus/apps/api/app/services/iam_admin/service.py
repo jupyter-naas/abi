@@ -1031,7 +1031,33 @@ class IamAdminService:
     async def delete_group(self, user: Any, group_id: str) -> None:
         await self._change(user, "delete_group", group_id, lambda s: s.delete_group(group_id))
 
+    @staticmethod
+    async def _level_change_checked(
+        user: Any, group_id: str, member_id: str, *, joining: bool
+    ) -> None:
+        """A level group's member change that would take an External viewer out of their
+        level is decided as Nexus decides a level change (#2047): by an admin of every
+        workspace they belong to, of their organization, or the platform's. IAM's rule
+        alone lets an admin of any one of them, which would open the others."""
+        from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
+            MEMBERSHIPS,
+            MembershipDenied,
+        )
+        from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
+
+        try:
+            await MEMBERSHIPS.check_level_group_change(
+                group_id, member_id, joining=joining, by=user
+            )
+        except IAMUnavailableError:
+            return  # no IAM of Nexus's: the change itself is IAM's to refuse
+        except MembershipDenied as exc:
+            action = "iam:AddGroupMember" if joining else "iam:RemoveGroupMember"
+            raise PermissionDeniedError(action, group_resource(group_id), message=str(exc)) from exc
+
     async def add_member(self, user: Any, group_id: str, member_id: str) -> dict[str, Any]:
+        await self._level_change_checked(user, group_id, member_id, joining=True)
+
         def add(session: IIAMService) -> dict[str, Any]:
             session.add_group_member(group_id, member_id)
             return self._group_view(session, group_id)
@@ -1041,6 +1067,8 @@ class IamAdminService:
         return await self._named(view)
 
     async def remove_member(self, user: Any, group_id: str, member_id: str) -> dict[str, Any]:
+        await self._level_change_checked(user, group_id, member_id, joining=False)
+
         def remove(session: IIAMService) -> dict[str, Any]:
             if not session.remove_group_member(group_id, member_id):
                 raise IAMNotFoundError("That principal is not a member")

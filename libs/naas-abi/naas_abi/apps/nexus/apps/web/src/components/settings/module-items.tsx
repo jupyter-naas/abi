@@ -6,6 +6,7 @@
  * into the policy picked atop the page, the rows selected enabled or disabled together,
  * asked first. The items come from `useModuleItems`.
  */
+import { StatusLine } from '@/components/ui/status-line';
 import type { MouseEvent } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -34,11 +35,7 @@ export function ModuleItemsStatus({ state }: { state: ModuleItems }) {
           {state.error}
         </Notice>
       )}
-      {state.notice && (
-        <p className="text-xs text-muted-foreground" role="status" data-module-items-notice="">
-          {state.notice}
-        </p>
-      )}
+      <StatusLine marker="module-items-notice">{state.notice}</StatusLine>
       {state.offer && !state.allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : state.offer && !state.editable ? (

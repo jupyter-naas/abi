@@ -474,6 +474,11 @@ class HttpActivityLogMiddleware:
             "has_auth_header": headers.get("authorization") is not None,
             "content_type": content_type or None,
         }
+        # The person acts (the event's actor); the app they act through is named
+        # too: a relying app's token is bound to it (#2046).
+        credential = (scope.get("state") or {}).get("nexus_credential")
+        if getattr(credential, "kind", None) == "relying-app" and credential.resource:
+            attrs["relying_app"] = credential.resource
         if query_params is not None:
             attrs["query_params"] = query_params
 

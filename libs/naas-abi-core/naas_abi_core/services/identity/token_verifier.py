@@ -5,8 +5,9 @@ A token is accepted only when:
 * its ``iss`` is exactly a configured provider's issuer;
 * its signature checks against a key of that provider's JWKS, with an
   asymmetric algorithm (never ``none``, never HMAC) the key allows;
-* its ``aud`` holds the provider's ``client_id``, and its ``azp``, when present
-  or when there are several audiences, is that ``client_id`` (OIDC Core §3.1.3.7);
+* its ``aud`` holds the provider's ``client_id`` (or the client the caller names:
+  another relying party of the same provider), and its ``azp``, when present or
+  when there are several audiences, is that ``client_id`` (OIDC Core §3.1.3.7);
 * ``exp`` is in the future and ``nbf`` and ``iat`` are not, within the clock skew;
 * its ``nonce`` is the expected one, when the caller expects one.
 """
@@ -55,10 +56,13 @@ class TokenVerifier:
         *,
         nonce: str | None = None,
         provider: str | None = None,
+        client_id: str | None = None,
     ) -> VerifiedToken:
         """The verified claims, else ``TokenRejectedError`` naming the failed check.
 
-        With ``provider``, the token must come from that provider.
+        With ``provider``, the token must come from that provider. With
+        ``client_id``, it must have been issued to that client of the provider (a
+        third-party relying party, #2046) instead of the provider's own client.
         """
         if not isinstance(token, str) or token.count(".") != 2:
             raise TokenRejectedError("malformed", "Not a signed JWT")
@@ -116,16 +120,17 @@ class TokenVerifier:
         if not isinstance(subject, str) or not subject:
             raise TokenRejectedError("missing_claim", "The token has no sub")
         audience = _audience(claims.get("aud"))
-        if configured.client_id not in audience:
+        expected = client_id or configured.client_id
+        if expected not in audience:
             raise TokenRejectedError(
                 "wrong_audience",
-                f"The token is not for client {configured.client_id!r}",
+                f"The token is not for client {expected!r}",
             )
         azp = claims.get("azp")
-        if (azp is not None or len(audience) > 1) and azp != configured.client_id:
+        if (azp is not None or len(audience) > 1) and azp != expected:
             raise TokenRejectedError(
                 "wrong_audience",
-                f"The token was issued to {azp!r}, not {configured.client_id!r}",
+                f"The token was issued to {azp!r}, not {expected!r}",
             )
 
         now = self._clock()

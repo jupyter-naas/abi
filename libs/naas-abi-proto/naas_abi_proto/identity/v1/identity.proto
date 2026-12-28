@@ -104,6 +104,9 @@ message VerifyTokenRequest {
   abi.common.v1.CallContext context = 1;
   string token = 2;
   optional string nonce = 3;
+  // The client of the provider the token must be for, when it is not the
+  // provider's own: a third-party app that signs people in there.
+  optional string client_id = 4;
 }
 message VerifyTokenResponse {
   abi.common.v1.CallError error = 1;

@@ -93,6 +93,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     MIGRATION_NAME as DEFAULTS_MIGRATION,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import (
+    EXTERNAL_VIEWER,
     LEVELS,
     MEMBER,
     VIEWER,
@@ -157,7 +158,15 @@ AFTER = (DEFAULTS_MIGRATION,)
 ROLE_POLICIES = {f"builtin.{r}": r for r in ("owner", "admin", "member", "viewer")}
 ADMIN_ROLES = frozenset({"owner", "admin"})
 LEVEL_OF_ROLE = {"owner": MEMBER, "admin": MEMBER, "member": MEMBER, "viewer": VIEWER}
-_LEVEL_RANK = {VIEWER: 1, MEMBER: 2}
+_LEVEL_RANK = {EXTERNAL_VIEWER: 0, VIEWER: 1, MEMBER: 2}
+
+
+def _role_of_level(level: str | None) -> str:
+    """The role a level reads as at a container: a Member's "member", anyone else's
+    "viewer" (an External viewer's too, the lowest)."""
+    return MEMBER if level == MEMBER else "viewer"
+
+
 USE_FEATURE = "nexus:UseFeature"
 FEATURE = "feature"
 RUN_ACTIONS = frozenset(
@@ -777,10 +786,10 @@ def plan_people(
                 org_roles[org_of(scope) or ""] = best
             else:
                 ws_roles[scope] = best
-        if levels.members in mine:
-            plan.level_before = MEMBER
-        elif levels.viewers in mine:
-            plan.level_before = VIEWER
+        # Their level, the higher first (an External viewer's too, #2047).
+        plan.level_before = next(
+            (levels.level_of_group(g) for g in levels.level_groups if g in mine), None
+        )
         # Already in the groups (a container grouped since #1585, or a move that
         # stopped half way): what they hold through them.
         for group in mine:
@@ -797,7 +806,7 @@ def plan_people(
                     )
                 else:
                     plan.org_people_of.add(org)
-                    plan.roles.setdefault(container, plan.level_before or "viewer")
+                    plan.roles.setdefault(container, _role_of_level(plan.level_before))
             elif kind == "admins":
                 ws_roles[container] = "admin"
                 plan.roles[container] = (
@@ -805,7 +814,7 @@ def plan_people(
                 )
             else:
                 plan.workspaces.add(container)
-                plan.roles.setdefault(container, plan.level_before or "viewer")
+                plan.roles.setdefault(container, _role_of_level(plan.level_before))
         plan.workflow_runner = any(g in mine for g in runners.values())
         if plan.platform_admin:
             # Compared at the workspaces of the organizations they administered too.
@@ -941,9 +950,9 @@ def _plan_member(
         wanted.append(str(records[container].admins_group_id))
     if level is not None:
         wanted.append(levels.group_of(level))
-        other = levels.group_of(VIEWER if level == MEMBER else MEMBER)
-        if other in mine:
-            plan.leaves.append(other)
+        for other in levels.level_groups:
+            if other != levels.group_of(level) and other in mine:
+                plan.leaves.append(other)
     else:
         for group in levels.level_groups:
             if group in mine:
@@ -1288,8 +1297,9 @@ def _default_admin(iam: Any, inputs: Inputs, outcome: Outcome, levels: Levels) -
         and not plan.platform_admin
         and (not plan.org_admin_of or _works_outside(plan))
     ):
-        if levels.viewers in mine:
-            iam.remove_group_member(levels.viewers, principal_id)
+        for other in levels.level_groups:  # one level (an External viewer's too, #2047)
+            if other != levels.members and other in mine:
+                iam.remove_group_member(other, principal_id)
         _join(iam, levels.members, principal_id)
         plan.level = MEMBER
     _join(iam, levels.workspace_admins, principal_id)

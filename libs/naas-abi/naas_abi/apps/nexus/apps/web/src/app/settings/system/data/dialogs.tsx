@@ -14,7 +14,8 @@ import { cn } from '@/lib/utils';
 import type { Failure, Result, WriteOptions } from './data-api';
 import { TTL_UNITS, childId, confirmed, formatBytes, ttlSeconds, type TtlUnit } from './data-model';
 import type { ResourceEntry } from './data-types';
-import { CopyButton, Kbd } from './data-ui';
+import { Kbd } from './data-ui';
+import { CopyButton } from '@/components/ui/copy-button';
 import type { ServiceView } from './services/types';
 import { CodeView } from './viewers/code-view';
 

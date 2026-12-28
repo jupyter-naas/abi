@@ -1,4 +1,5 @@
 import type { DictionaryTerm } from './ontology-dictionary-tree';
+import type { FeatureResource } from './feature-office-agents';
 
 export interface ExplorerGraph {
   id: string;
@@ -108,6 +109,13 @@ export function explorerScope(query: string) {
     bfo: p.get('list') === 'bfo',
     dashboard: !INSTANCE_VIEWS.includes(p.get('view') || '') && !p.get('class') && !p.has('classFilter'),
   };
+}
+/** The graph the page has open, for the Knowledge Graph agent's pane (its tools default to it):
+ *  the URL's one graph, else the graph of the individual whose page is open; none over several. */
+export function openGraphResource(query: string): FeatureResource | null {
+  const graphs = explorerScope(query).graphs;
+  const id = graphs.length === 1 ? graphs[0] : new URLSearchParams(query).get('selectedGraph');
+  return id ? { feature: 'graph', kind: 'graph', id } : null;
 }
 export function explorerQuery(query: string, changes: Record<string, string | string[] | null>) {
   const p = new URLSearchParams(query);

@@ -383,8 +383,15 @@ class IIdentityService(ABC):
         """The provider a login with no routed domain goes to."""
 
     @abstractmethod
-    def verify_token(self, token: str, *, nonce: str | None = None) -> VerifiedToken:
-        """Verify an ID token from a configured provider. No IAM side effect."""
+    def verify_token(
+        self, token: str, *, nonce: str | None = None, client_id: str | None = None
+    ) -> VerifiedToken:
+        """Verify an ID token from a configured provider. No IAM side effect.
+
+        ``client_id``: the client of that provider the token must be for (its
+        ``aud`` and ``azp``), when it is not the provider's own client: a third-party
+        app that signs people in at the same provider (#2046). It only verifies:
+        resolving the person is the caller's business."""
 
     @abstractmethod
     def authenticate(
