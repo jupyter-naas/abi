@@ -668,6 +668,8 @@ def test_the_first_request_of_an_agent_that_comes_back_is_its_coordinator_s(
 ):
     """The build stopped at the idle limit and its person answers it: it asks a permission before the host heard that
     it runs again (here the bus loses every report). Its run goes on then, and the wait is the coordinator's."""
+    from naas_abi_core.services.work.host import host as host_module
+
     project = _project(world)
     _asking(world.work)
     key = project_key(project.id, world.people["mia"].id)
@@ -696,10 +698,17 @@ def test_the_first_request_of_an_agent_that_comes_back_is_its_coordinator_s(
     async def swept() -> None:  # the host then follows the ended session no longer
         await world.host._follow_up(WS, await world.host.workspace(WS))
 
-    with as_service_account("engine"):
-        world.on_loop(swept)
-    assert run not in world.host._following
+    def forgotten() -> bool:
+        with as_service_account("engine"):
+            world.on_loop(swept)
+        return run not in world.host._following
+
+    # Again when the host's own sweep ran at the same time, with a read from before the end.
+    wait_for(forgotten, what="the host to follow it no longer")
     _loses_run_reports(world, monkeypatch)
+    # The rule, not the speed of a loaded test machine: past these limits its person gets the wait.
+    monkeypatch.setattr(host_module, "FOLLOW_SECONDS", 20.0)
+    monkeypatch.setattr(agent_session_ports, "TAKE_SECONDS", 30.0)
 
     with world.as_("mia"):
         world.agent.prompt(run, "permission")
