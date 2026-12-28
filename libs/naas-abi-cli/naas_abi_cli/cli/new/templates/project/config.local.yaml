@@ -206,11 +206,12 @@ default_agent: "{{ project_name_snake }} {{ project_name_pascal }}Agent"
 
 {% raw %}
 services:
-  # Default models for the in-memory model registry, both served by the
+  # Default models for the in-memory model registry, all served by the
   # naas_abi_marketplace.ai.openrouter module: Gemma 4 26B-A4B for chat and
   # text-embedding-3-small for embeddings — a cheap pairing that still supports
   # tool calling and a 262k context. The values are the models' canonical ids,
-  # so agents with no explicit model fall back to these.
+  # so agents with no explicit model fall back to these. The last two are for
+  # voice in Nexus: dictation (speech to text) and read aloud (text to speech).
   #
   # These are validated after modules load — if a default can't be resolved the
   # engine fails fast, so keep them in step with the enabled modules above.
@@ -219,9 +220,19 @@ services:
   #   default_chat_model: "claude-opus-4.8"  # ai.openrouter, frontier, pricier
   #   default_chat_model: "qwen-2.5-3b"      # ai.ollama, local
   #   default_embedding_model: "nomic-embed-text"  # ai.ollama, local
+  #   default_speech_model: "tts-1"          # ai.chatgpt, OpenAI
+  # Backups, tried in order when a provider does not answer (no credits, key refused,
+  # down): a list of {model, provider} instead of one id. `provider_order`: who is asked
+  # first for any other model that several providers serve.
+  #   default_chat_model:
+  #     - { model: "gpt-6.2-sol", provider: "openrouter" }
+  #     - { model: "gpt-6.2-sol", provider: "openai" }      # needs ai.chatgpt
+  #   provider_order: ["openrouter", "openai"]
   model_registry:
     default_chat_model: "gemma-4-26b-a4b-it"
     default_embedding_model: "text-embedding-3-small"
+    default_transcription_model: "gpt-4o-transcribe"
+    default_speech_model: "kokoro-82m"
   secret:
     secret_adapters:
       - adapter: "dotenv"

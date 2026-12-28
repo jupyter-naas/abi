@@ -41,6 +41,18 @@ describe('setMessageModelId', () => {
     expect(msg?.modelId).toBe('anthropic/claude-sonnet-5');
   });
 
+  it('keeps the model asked when a backup answered instead', () => {
+    const { conversationId, messageId } = seedConversation();
+
+    useWorkspaceStore
+      .getState()
+      .setMessageModelId(conversationId, messageId, 'claude-sonnet-5', 'gpt-6.2-sol');
+
+    const conv = useWorkspaceStore.getState().conversations.find((c) => c.id === conversationId);
+    const msg = conv!.messages.find((m) => m.id === messageId);
+    expect(msg).toMatchObject({ modelId: 'claude-sonnet-5', fallbackFrom: 'gpt-6.2-sol' });
+  });
+
   it('leaves other messages alone', () => {
     const { conversationId, messageId } = seedConversation();
     useWorkspaceStore.getState().addMessage(conversationId, {

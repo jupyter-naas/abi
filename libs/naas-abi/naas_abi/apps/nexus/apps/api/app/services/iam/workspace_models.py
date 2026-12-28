@@ -24,6 +24,7 @@ Embeddings are not chat models: search and a chat's files keep theirs.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -148,6 +149,18 @@ async def models_in_workspace(workspace_id: str | None) -> WorkspaceModels:
     return await models_in_container(container)
 
 
+async def turn_container(workspace_id: str) -> str | None:
+    """The container of a turn's workspace; None when IAM cannot say (it is not
+    there): the turn then fails closed in IAM, never mid-stream here."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+    from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
+
+    try:
+        return await AUTHZ.container_of(workspace_id)
+    except IAMUnavailableError:
+        return None
+
+
 # The models of the turn running: set where the chat knows the conversation's workspace.
 _TURN: ContextVar[WorkspaceModels | None] = ContextVar("nexus_turn_models", default=None)
 
@@ -236,7 +249,8 @@ def blocking_reader(
     read: Callable[[str], Awaitable[WorkspaceModels]], loop: asyncio.AbstractEventLoop
 ) -> Callable[[str], WorkspaceModels]:
     """``read`` run on ``loop`` (Nexus's, where its database sessions live) from the
-    engine's worker thread, which waits. Called on that loop's own thread it cannot
+    engine's worker thread, which waits. An offer still in memory is read as it is: the
+    loop may be waiting for the engine. Called on that loop's own thread it cannot
     wait: the cached offer, else every model (logged)."""
 
     def blocking(container: str) -> WorkspaceModels:
@@ -244,10 +258,12 @@ def blocking_reader(
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
-        if running is loop:
-            from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+        from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
-            cached = AUTHZ._offers.get(container)
+        cached = AUTHZ._offers.get(container)
+        if cached is not None and cached[1] > time.monotonic():
+            return models_of(cached[0])
+        if running is loop:
             if cached is None:
                 logger.warning(f"Models of {container}: not read on the loop's own thread")
                 return UNRESTRICTED
@@ -272,6 +288,7 @@ __all__ = [
     "for_turn",
     "install_substitute",
     "set_for_turn",
+    "turn_container",
     "turn_llm_model",
     "models_for_turn",
     "models_in_container",

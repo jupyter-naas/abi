@@ -543,7 +543,7 @@ _API_FOR_USERS = (
     ("Event", "event", "identity and activity events"),
     ("ActivityLog", "activity_log", "the activity log of each request"),
     ("Email", "email", "sign-in and invitation mail"),
-    ("ModelRegistry", "model_registry", "chat models and embeddings"),
+    ("ModelRegistry", "model_registry", "chat, embedding and voice models"),
     ("Discovery", "discovery", "agents, apps, models and jobs of modules"),
     (
         "SourceControl",

@@ -23,6 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.chat.adapters.primary.chat__prima
     ChatRequest,
 )
 from naas_abi.apps.nexus.apps.api.app.services.chat.service import ProviderNotConfiguredError
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import turn_container
 from naas_abi.apps.nexus.apps.api.app.services.ollama import DEFAULT_CHAT_MODEL_TAG
 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
     ProviderConfig,
@@ -218,18 +219,6 @@ def _merge_source_urls(*groups: list[str]) -> list[str]:
                 seen.add(url)
                 merged.append(url)
     return merged
-
-
-async def turn_container(workspace_id: str) -> str | None:
-    """The container of a turn's workspace; None when IAM cannot say (it is not
-    there): the turn then fails closed in IAM, never mid-stream here."""
-    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
-    from naas_abi.apps.nexus.apps.api.app.services.iam.runtime import IAMUnavailableError
-
-    try:
-        return await AUTHZ.container_of(workspace_id)
-    except IAMUnavailableError:
-        return None
 
 
 async def stream_chat_response(
@@ -753,6 +742,8 @@ async def stream_chat_response(
         # if the frontend never PATCHes its final metadata payload.
         steps: list[dict[str, Any]] = []
         web_source_urls: list[str] = []
+        # The models of an answer a backup gave (``model_fallback``), else nothing.
+        answered_by: dict[str, str] = {}
 
         async def maybe_flush_incremental() -> None:
             nonlocal last_flush, buffered_chars
@@ -786,6 +777,10 @@ async def stream_chat_response(
                 elif isinstance(chunk, dict):
                     payload = chunk
                     _ingest_stream_event_into_steps(chunk, steps)
+                    if chunk.get("event") == "model_fallback":
+                        answered_by.update(
+                            llm_model=chunk["llm_model"], fallback_from=chunk["fallback_from"]
+                        )
                     # A tool may opt out of sources (`metadata={"chat_source":
                     # False}`): its URLs are internal identifiers, not references.
                     if (
@@ -820,6 +815,7 @@ async def stream_chat_response(
                 # request here made the footer report a mini model while the
                 # deck was written by the slides model.
                 "llm_model": provider_config.llm_model or request.llm_model,
+                **answered_by,
             }
             try:
                 await persist_stream_metadata(

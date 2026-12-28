@@ -161,8 +161,7 @@ class Engine(IEngine):
         # enabled module. The in-memory ModelRegistry only sees models from
         # modules whose ``on_load`` actually ran, so a narrow load that
         # excludes the AI provider modules leaves the configured defaults
-        # (``services.model_registry.default_chat_model`` /
-        # ``default_embedding_model``) unregistered — and ``validate_defaults``
+        # (``services.model_registry.default_*_model``) unregistered — and ``validate_defaults``
         # below would then hard-fail boot. Expand the load set with every
         # enabled module that ships ``ModelDefinition`` subclasses so the
         # registry's configured defaults are always present, regardless of

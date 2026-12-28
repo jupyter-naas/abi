@@ -957,6 +957,16 @@ class ABIModule(BaseModule):
 
         _initialize_nexus_service_registry()
 
+        # The voice models run where their module is loaded: OpenRouter is told there
+        # which application calls it.
+        from naas_abi_marketplace.ai.openrouter.audio import attribute_calls
+
+        from naas_abi.apps.nexus.apps.api.app.services.openrouter_attribution import (
+            openrouter_attribution_headers,
+        )
+
+        attribute_calls(openrouter_attribution_headers)
+
         # Ontology -> Python codegen is deliberately not run at boot.
         #
         # `on_initialized` fires on every `Engine.load()`: every API start, every

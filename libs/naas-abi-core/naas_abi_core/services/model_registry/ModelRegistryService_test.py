@@ -9,11 +9,17 @@ import pytest
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_ModelRegistryService import (
+    ModelRegistryServiceConfiguration,
+)
+from naas_abi_core.models.Audio import SpeechSynthesizer, SpokenAudio, Transcriber
 from naas_abi_core.models.Model import (
     CanonicalModelId,
     ChatModel,
     EmbeddingModel,
     ModelProvider,
+    SpeechModel,
+    TranscriptionModel,
 )
 from naas_abi_core.services.model_registry.ModelRegistryPort import (
     DefaultModelNotResolvedError,
@@ -312,6 +318,137 @@ def test_validate_defaults_error_message_handles_empty_registry() -> None:
         reg.validate_defaults()
     msg = str(exc_info.value)
     assert "currently registered chat model ids: (none)" in msg
+
+
+# ---------------------------------------------------------------------------
+# Audio: speech to text, text to speech
+# ---------------------------------------------------------------------------
+
+
+class _FakeTranscriber(Transcriber):
+    async def atranscribe(self, audio, *, filename="", media_type=""):
+        return "hello"
+
+
+class _FakeSpeech(SpeechSynthesizer):
+    async def aspeak(self, text, *, voice=None, narration=False):
+        return SpokenAudio(b"mp3", "audio/mpeg")
+
+
+def _transcription_model(provider: str, model_id: str) -> TranscriptionModel:
+    return TranscriptionModel(model_id, provider, _FakeTranscriber())
+
+
+def _speech_model(provider: str, model_id: str) -> SpeechModel:
+    return SpeechModel(model_id, provider, _FakeSpeech(), voices={"fr": "ff_siwis"})
+
+
+def test_audio_defaults_come_from_the_configuration() -> None:
+    reg = ModelRegistryServiceConfiguration(
+        default_transcription_model="gpt-4o-transcribe",
+        default_speech_model="kokoro-82m",
+    ).load()
+    listens = _transcription_model("openai", "gpt-4o-transcribe")
+    speaks = _speech_model("openrouter", "hexgrad/kokoro-82m")
+    reg.register("gpt-4o-transcribe", listens)
+    reg.register("kokoro-82m", speaks)
+
+    reg.validate_defaults()
+    assert reg.default_transcription_model_id == "gpt-4o-transcribe"
+    assert reg.default_speech_model_id == "kokoro-82m"
+    assert reg.get_default_transcription_model() is listens
+    assert reg.get_default_speech_model() is speaks
+
+
+def test_without_audio_defaults_nothing_is_required() -> None:
+    reg = ModelRegistryServiceConfiguration().load()
+    reg.validate_defaults()
+    assert reg.default_transcription_model_id is None
+    assert reg.default_speech_model_id is None
+    with pytest.raises(
+        DefaultModelNotResolvedError,
+        match="services.model_registry.default_transcription_model",
+    ):
+        reg.get_default_transcription_model()
+    with pytest.raises(
+        DefaultModelNotResolvedError,
+        match="services.model_registry.default_speech_model",
+    ):
+        reg.get_default_speech_model()
+
+
+@pytest.mark.parametrize("kind", ["transcription", "speech"])
+def test_an_unregistered_audio_default_stops_the_start(kind: str) -> None:
+    reg = ModelRegistryService(**{f"default_{kind}_model": "missing"})
+    reg.register("listens", _transcription_model("openai", "listens"))
+    reg.register("speaks", _speech_model("openai", "speaks"))
+
+    with pytest.raises(DefaultModelNotResolvedError) as exc_info:
+        reg.validate_defaults()
+
+    msg = str(exc_info.value)
+    assert f"default_{kind}_model='missing' is not registered as a {kind} model." in msg
+    only = {"transcription": "listens", "speech": "speaks"}[kind]
+    assert msg.endswith(f"currently registered {kind} model ids: {only!r}")
+
+
+def test_an_audio_default_of_another_kind_stops_the_start() -> None:
+    reg = ModelRegistryService(default_speech_model="gpt-4o-transcribe")
+    reg.register("gpt-4o-transcribe", _transcription_model("openai", "x"))
+    with pytest.raises(DefaultModelNotResolvedError, match="as a speech model"):
+        reg.validate_defaults()
+
+
+def test_a_model_is_only_handed_out_as_its_own_kind() -> None:
+    reg = ModelRegistryService()
+    reg.register("speaks", _speech_model("openai", "speaks"))
+    reg.register("listens", _transcription_model("openai", "listens"))
+
+    assert reg.get("speaks") is reg.get_speech_model("speaks")
+    with pytest.raises(ModelNotFoundError, match="not a TranscriptionModel"):
+        reg.get_transcription_model("speaks")
+    with pytest.raises(ModelNotFoundError, match="not a SpeechModel"):
+        reg.get_speech_model("listens")
+    with pytest.raises(ModelNotFoundError, match="not a ChatModel"):
+        reg.get_chat_model("speaks")
+
+
+def test_an_audio_model_off_the_catalog_needs_its_provider() -> None:
+    reg = ModelRegistryService()
+    reg.register_transcription_provider(
+        "openai", lambda mid: _transcription_model("openai", mid)
+    )
+    reg.register_speech_provider("openai", lambda mid: _speech_model("openai", mid))
+
+    assert reg.get_transcription_model("new", provider="openai").model_id == "new"
+    # The factory's whole model: its voices with it.
+    assert reg.get_speech_model("new", provider="openai").voices == {"fr": "ff_siwis"}
+    with pytest.raises(ModelNotFoundError):
+        reg.get_speech_model("new")
+    with pytest.raises(ModelNotFoundError, match="no registered speech factory"):
+        reg.get_speech_model("new", provider="openrouter")
+
+
+def test_get_builds_a_chat_model_off_the_catalog() -> None:
+    reg = ModelRegistryService()
+    reg.register_chat_provider("openai", lambda mid: _fake_chat())
+    got = reg.get("new", provider="openai")
+    assert isinstance(got, ChatModel)
+    assert (got.model_id, got.provider) == ("new", "openai")
+
+
+def test_a_reference_names_an_audio_kind() -> None:
+    reg = ModelRegistryService()
+    speaks = _speech_model("openai", "tts-1")
+    reg.register("tts-1", speaks)
+
+    assert reg.resolve_ref("tts-1", kind="speech", action="Speak")[0] is speaks
+    pinned = {"provider": "openai", "model_id": "tts-1"}
+    assert reg.resolve_ref("tts-1", kind="speech", **pinned)[0] is speaks
+    with pytest.raises(ModelNotFoundError):
+        reg.resolve_ref("tts-1", kind="transcription", **pinned)
+    with pytest.raises(ValueError, match="kind"):
+        reg.resolve_ref("tts-1", kind="video")
 
 
 # ---------------------------------------------------------------------------

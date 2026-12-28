@@ -27,6 +27,8 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     paginate,
     text_preview,
 )
+from naas_abi_core.models.Model import ModelType
+from naas_abi_core.services.model_registry.routing import ModelRouting
 
 SERVICE = "model_registry"
 ACTIONS: tuple[Action, ...] = ("read", "download")
@@ -65,6 +67,40 @@ def _sentence(text: str, limit: int = 140) -> str:
     return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
 
 
+def _roles(canonical_id: str, routing: ModelRouting) -> tuple[list[str], list[str]]:
+    """The kinds the model is the default of, and those it is only a backup of."""
+    defaults = [k.value for k in ModelType if routing.default_id(k) == canonical_id]
+    backups = [
+        kind.value
+        for kind in ModelType
+        if kind.value not in defaults
+        and any(choice.model == canonical_id for choice in routing.choices(kind))
+    ]
+    return defaults, backups
+
+
+def _answers(
+    canonical_id: str, model: Any, catalog: dict[str, list[Any]], routing: ModelRouting
+) -> list[dict[str, str | None]]:
+    kind = getattr(model, "model_type", None)
+    if not isinstance(kind, ModelType):
+        return []
+    # The same embedding model set to another vector size never answers for it.
+    size = getattr(model, "dimensions", None)
+    serving = {
+        cid: [
+            str(m.provider)
+            for m in models
+            if m.model_type is kind and getattr(m, "dimensions", None) in (None, size)
+        ]
+        for cid, models in catalog.items()
+    }
+    return [
+        {"model": choice.model, "provider": choice.provider}
+        for choice in routing.answers(kind, canonical_id, serving)
+    ]
+
+
 class ModelRegistryResources:
     service = SERVICE
     # The registry is in memory: search filters it directly.
@@ -81,22 +117,18 @@ class ModelRegistryResources:
             catalog.setdefault(str(canonical_id), []).append(model)
         return dict(sorted(catalog.items()))
 
-    def _defaults(self, canonical_id: str) -> list[str]:
-        defaults = []
-        if self._registry.default_chat_model_id == canonical_id:
-            defaults.append("chat")
-        if self._registry.default_embedding_model_id == canonical_id:
-            defaults.append("embedding")
-        return defaults
-
-    def _entry(self, canonical_id: str, models: list[Any]) -> ResourceEntry:
+    def _entry(self, canonical_id: str, models: list[Any], routing: ModelRouting) -> ResourceEntry:
+        # Who serves the model, the provider asked first at the head.
+        providers = routing.by_preference(canonical_id, sorted({str(m.provider) for m in models}))
         attributes = {
             "kind": ", ".join(sorted({_kind(m) for m in models})),
-            "providers": ", ".join(sorted({str(m.provider) for m in models})),
+            "providers": ", ".join(providers),
         }
-        defaults = self._defaults(canonical_id)
+        defaults, backups = _roles(canonical_id, routing)
         if defaults:
             attributes["default"] = ", ".join(defaults)
+        if backups:
+            attributes["backup"] = ", ".join(backups)
         name = _first(models, "name")
         if name:
             attributes["display_name"] = str(name)
@@ -122,9 +154,10 @@ class ModelRegistryResources:
             quote(canonical_id, safe=""), canonical_id, "item", ACTIONS, attributes=attributes
         )
 
-    def _models(self, resource_id: str) -> tuple[str, list[Any]]:
+    @staticmethod
+    def _models(catalog: dict[str, list[Any]], resource_id: str) -> tuple[str, list[Any]]:
         canonical_id = unquote(resource_id)
-        models = self._catalog().get(canonical_id)
+        models = catalog.get(canonical_id)
         if not models:
             raise ResourceNotFound(SERVICE, resource_id)
         return canonical_id, models
@@ -137,8 +170,10 @@ class ModelRegistryResources:
                 raise InvalidResource(SERVICE, f"{parent!r} is a model, not a folder")
             raise ResourceNotFound(SERVICE, parent)
         needle = (query or "").lower()
+        # Read once per request: over NATS it is a call.
+        routing = self._registry.routing()
         entries = [
-            self._entry(cid, models)
+            self._entry(cid, models, routing)
             for cid, models in self._catalog().items()
             if not needle
             or needle in cid.lower()
@@ -147,13 +182,21 @@ class ModelRegistryResources:
         return paginate("", entries, cursor, limit)
 
     def _stat(self, resource_id: str) -> ResourceEntry:
-        return self._entry(*self._models(resource_id))
+        canonical_id, models = self._models(self._catalog(), resource_id)
+        return self._entry(canonical_id, models, self._registry.routing())
 
     def _sheet(self, resource_id: str) -> tuple[ResourceEntry, dict[str, Any]]:
-        canonical_id, models = self._models(resource_id)
+        catalog = self._catalog()
+        canonical_id, models = self._models(catalog, resource_id)
+        routing = self._registry.routing()
+        defaults, _ = _roles(canonical_id, routing)
+        order = routing.by_preference(canonical_id, [str(m.provider) for m in models])
+        models = sorted(models, key=lambda m: order.index(str(m.provider)))
         body = {
             "canonical_id": canonical_id,
-            "default_for": self._defaults(canonical_id),
+            "default_for": defaults,
+            # Who is asked for this model, first to last.
+            "answers": _answers(canonical_id, models[0], catalog, routing),
             "models": [
                 {
                     "provider": str(m.provider),
@@ -172,7 +215,7 @@ class ModelRegistryResources:
                 for m in models
             ],
         }
-        return self._entry(canonical_id, models), body
+        return self._entry(canonical_id, models, routing), body
 
     def _document(self, resource_id: str) -> tuple[ResourceEntry, bytes]:
         entry, body = self._sheet(resource_id)

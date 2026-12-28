@@ -15,8 +15,13 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     InvalidResource,
     ResourceNotFound,
 )
+from naas_abi.apps.nexus.apps.api.app.services.voice.testing import (
+    speech_model,
+    transcription_model,
+)
 from naas_abi_core.models.Model import ChatModel, EmbeddingModel
 from naas_abi_core.services.model_registry.ModelRegistryService import ModelRegistryService
+from naas_abi_core.services.model_registry.routing import ModelChoice
 
 
 class _Embeddings(Embeddings):
@@ -134,3 +139,40 @@ def test_search_matches_ids_and_names(registry):
 
     assert resources.capabilities.search is True
     assert [e.name for e in asyncio.run(resources.list(query="LLAMA")).entries] == ["meta/llama-4"]
+
+
+def test_the_models_that_listen_and_read_aloud_are_shown_with_their_default():
+    registry = ModelRegistryService(default_transcription_model="ear", default_speech_model="mouth")
+    registry.register("ear", transcription_model())
+    registry.register("mouth", speech_model())
+    resources = ModelRegistryResources(registry)
+
+    for canonical_id, kind in (("ear", "transcription"), ("mouth", "speech")):
+        sheet = asyncio.run(resources.read(canonical_id)).view["value"]
+        assert sheet["default_for"] == [kind]
+        assert sheet["models"][0]["kind"] == kind
+
+
+def test_who_serves_a_model_and_who_answers_when_it_does_not_are_shown():
+    registry = ModelRegistryService(
+        default_chat_model=[ModelChoice("gpt-5.5", "openrouter"), "claude-sonnet-5"],
+        provider_order=["openrouter", "openai"],
+    )
+    registry.register("gpt-5.5", _chat("openai", "gpt-5.5"))
+    registry.register("gpt-5.5", _chat("openrouter", "openai/gpt-5.5"))
+    registry.register("claude-sonnet-5", _chat("anthropic", "claude-sonnet-5"))
+    resources = ModelRegistryResources(registry)
+    entries = {e.name: e.attributes for e in asyncio.run(resources.list()).entries}
+
+    assert entries["gpt-5.5"]["providers"] == "openrouter, openai"
+    assert entries["gpt-5.5"]["default"] == "chat"
+    assert entries["claude-sonnet-5"]["backup"] == "chat"
+    assert "default" not in entries["claude-sonnet-5"]
+
+    sheet = json.loads(asyncio.run(resources.read("gpt-5.5")).content.text)
+    assert [m["provider"] for m in sheet["models"]] == ["openrouter", "openai"]
+    assert sheet["answers"] == [
+        {"model": "gpt-5.5", "provider": "openrouter"},
+        {"model": "gpt-5.5", "provider": "openai"},
+        {"model": "claude-sonnet-5", "provider": "anthropic"},
+    ]

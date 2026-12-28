@@ -60,6 +60,8 @@ export interface Message {
   timestamp: Date;
   agent?: AgentType;
   modelId?: string | null;
+  /** The model asked, when a backup (`modelId`) answered instead. */
+  fallbackFrom?: string;
   activityLine?: string; // Single-line live status (legacy, kept for backward compat)
   toolCalls?: ToolCall[]; // Ordered list of tool invocations for this message
   images?: string[]; // Base64-encoded images for multimodal chat
@@ -416,6 +418,7 @@ interface WorkspaceState {
     conversationId: string,
     messageId: string,
     modelId: string,
+    fallbackFrom?: string,
   ) => void;
   togglePinConversation: (id: string) => void;
   toggleArchiveConversation: (id: string) => void;
@@ -579,6 +582,9 @@ const mapApiMessage = (message: ApiChatMessage): Message => {
         : typeof meta.model === 'string' && meta.model.trim()
           ? meta.model.trim()
           : undefined,
+    ...(typeof meta.fallback_from === 'string' && meta.fallback_from
+      ? { fallbackFrom: meta.fallback_from }
+      : {}),
     toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
     sources: sources && sources.length > 0 ? sources : undefined,
     executionTime,
@@ -1053,7 +1059,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
   // The model a turn ran on is only known server-side: slides raise it inside
   // the request. Lets the stream correct the model the composer guessed.
-  setMessageModelId: (conversationId, messageId, modelId) => {
+  setMessageModelId: (conversationId, messageId, modelId, fallbackFrom) => {
     if (!messageId || !modelId) return;
     set((state) => ({
       conversations: state.conversations.map((conv) =>
@@ -1061,7 +1067,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           ? {
               ...conv,
               messages: conv.messages.map((msg) =>
-                msg.id === messageId ? { ...msg, modelId } : msg,
+                msg.id === messageId
+                  ? { ...msg, modelId, ...(fallbackFrom ? { fallbackFrom } : {}) }
+                  : msg,
               ),
             }
           : conv,
