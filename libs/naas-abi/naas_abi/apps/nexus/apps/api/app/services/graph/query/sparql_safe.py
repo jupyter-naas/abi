@@ -30,6 +30,7 @@ from typing import Any
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
     GraphQuerySpecError,
 )
+from naas_abi_core.services.iam.action_types import PERMISSION_NAMESPACE
 
 XSD = "http://www.w3.org/2001/XMLSchema#"
 
@@ -151,3 +152,9 @@ def lucene_query_literal(term: str) -> str:
         else:
             escaped.append(ch)
     return sparql_string_literal("".join(escaped))
+
+
+def sparql_is_permission(variable: str) -> str:
+    """Whether ``variable`` is one of IAM's permissions: a graph of who may do what has
+    hundreds, listed after its other individuals."""
+    return f"STRSTARTS(STR({variable}), {sparql_string_literal(PERMISSION_NAMESPACE)})"

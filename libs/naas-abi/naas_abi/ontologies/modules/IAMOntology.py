@@ -1,4 +1,4 @@
-# onto2py-source-sha256: ec07c64f446afef5ae3aa63ea07252ad1be1f72058f2fe414f79125260eec312
+# onto2py-source-sha256: 4a7723e381e6f22482ce743d24d9d5b8216e7a070b28ba91d8a0d196abc1d18c
 from __future__ import annotations
 
 import contextlib
@@ -14,7 +14,9 @@ from typing import (
     get_origin,
 )
 
-from naas_abi.ontologies.modules.PlatformOntology import BuiltinRole
+from naas_abi.ontologies.modules.PlatformOntology import (
+    BuiltinRole,
+)
 from pydantic import BaseModel, Field, ValidationError
 from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, XSD

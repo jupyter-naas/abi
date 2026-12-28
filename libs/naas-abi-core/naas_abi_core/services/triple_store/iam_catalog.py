@@ -17,7 +17,7 @@ from naas_abi_core.services.iam.catalog import (
     stream_subjects,
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
-from naas_abi_core.services.iam.names import encode_id, resource_name
+from naas_abi_core.services.iam.names import encode_id, encode_segment, resource_name
 
 SERVICE = "triple_store"
 SUBJECT_PREFIX = "abi.svc.triple_store.v1"
@@ -159,18 +159,53 @@ CATALOG = ActionCatalog(
 # The graph of the platform itself (its organizations, workspaces, people, roles and
 # offers) and those below it, one per organization (#2235). Nexus derives them.
 PLATFORM_GRAPH = "http://ontology.naas.ai/graph/platform"
+# Below it too, the graph of one person, ``<prefix><their IAM id>`` (#2236): theirs alone.
+USER_GRAPHS = f"{PLATFORM_GRAPH}/user/"
 GRAPH_WRITES = ("Insert", "Remove", "CreateGraph", "ClearGraph", "DropGraph")
+# Everything that says a graph is there, or what it holds.
+GRAPH_READS = tuple(
+    action.name
+    for action in CATALOG.actions
+    if GRAPH in action.resource_types and action.name not in GRAPH_WRITES
+)
+
+
+def is_user_graph(iri: str) -> bool:
+    """Whether ``iri`` is one person's graph, which no one else reads."""
+    return iri.startswith(USER_GRAPHS)
+
+
+def user_graph(user_id: str) -> str:
+    """The graph about one person, by the id their calls name them by."""
+    return f"{USER_GRAPHS}{encode_segment(user_id)}"
+
+
+_USER_GRAPHS_NAME = resource_name(SERVICE, GRAPH, USER_GRAPHS, kind="opaque")
+# The graph of the user of the call, as a policy or a seal names it.
+OWN_USER_GRAPH = _USER_GRAPHS_NAME + "${principal.id}"
 
 # Written by Nexus (``api``) alone, and by the engine, which restores snapshots: no
 # policy, the platform admin's included, writes, clears or drops one. Reading them
 # stays IAM's to give. At the platform only: a graph of the same IRI that a workspace
 # made before is that workspace's, and stays writable there.
-SEALS: tuple[Seal, ...] = tuple(
+#
+# A person's graph is sealed for its reads as well, but to that person: "every graph",
+# the platform admin's right, is not theirs.
+SEALS: tuple[Seal, ...] = (
+    *(
+        Seal(
+            resource_name(SERVICE, GRAPH, PLATFORM_GRAPH, kind="opaque") + rest,
+            "api",
+            co_owners=("engine",),
+            actions=tuple(CATALOG.qualified(action) for action in GRAPH_WRITES),
+        )
+        for rest in ("", encode_id("/", "opaque") + "*")
+    ),
     Seal(
-        resource_name(SERVICE, GRAPH, PLATFORM_GRAPH, kind="opaque") + rest,
+        _USER_GRAPHS_NAME + "*",
         "api",
         co_owners=("engine",),
-        actions=tuple(CATALOG.qualified(action) for action in GRAPH_WRITES),
-    )
-    for rest in ("", encode_id("/", "opaque") + "*")
+        actions=tuple(CATALOG.qualified(action) for action in GRAPH_READS),
+        person=OWN_USER_GRAPH,
+    ),
 )

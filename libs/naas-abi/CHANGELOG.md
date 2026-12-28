@@ -121,6 +121,35 @@
 
 <!-- version list -->
 
+## v8.39.0 (2026-12-28)
+
+### Documentation
+
+- Permissions in the platform's graphs, separate graphs per person and the view to come
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`1366b1a`](https://github.com/jupyter-naas/abi/commit/1366b1a572acda1903ceac4ff39246d76cecbb8b))
+
+### Features
+
+- **nexus**: A page with too many links draws first the ones that keep it in one piece
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`7a6811c`](https://github.com/jupyter-naas/abi/commit/7a6811c4267755ea6ec0af9f4e97aeca5ac61ece))
+
+- **nexus**: Explore opens without IAM's permissions, which come after the names in lists
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`8943f07`](https://github.com/jupyter-naas/abi/commit/8943f07fe7caa7bb6fbbc291d35cea141e1657f7))
+
+- **nexus**: Permissions and policies are individuals of the platform's graphs, none stands alone
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`10afc6b`](https://github.com/jupyter-naas/abi/commit/10afc6b8e2e414c5d9a301dd9d72de0a4617c0ce))
+
+### Refactoring
+
+- **nexus**: One description of a permission, for a person's graph and the platform's
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`07b272f`](https://github.com/jupyter-naas/abi/commit/07b272fe4739af2c79a0fd9d86ba18b2d97e214c))
+
+
 ## v8.38.1 (2026-12-27)
 
 ### Bug Fixes

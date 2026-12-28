@@ -1,17 +1,20 @@
 """What the platform's graphs say of the platform itself, the same in each of them: its
-services and their actions, the features that gate them, the built-in roles and the
-actions each one holds, the event types those actions record (#2235).
+services and their permissions, the features that gate them, the built-in policies and the
+permissions each one grants, the event types those actions record (#2235).
 
 Read from the code's IAM catalogs with the terms of the platform ontology (#2234,
-``iam/iam_ontology``): types only, never an event.
+``iam/iam_ontology``). No person, and no event: only their types.
 
-The actions of a role are the ones its built-in policy holds (``roles.role_policy``), not
-those of its levels: a few actions within a level are not the role's (deleting a workspace
-is its owner's, IAM's own actions are the admins'). ``abi:hasRealization`` says it, from
-the role to each type of process that realizes it, the reverse of the ``abi:realizes``
-(WHY) of an event. The actions no workspace role holds (the platform administrator's, and
-those the workspace's offer gives one by one: using a feature, an agent, a model) are left
-out.
+A page of a graph draws individuals, never classes, and an action's type is a class: a
+permission is the individual that a service defines, a policy grants and a feature gates
+(#2236, ADR ``20261227_user_graphs``).
+
+The permissions of a role are the ones its built-in policy holds (``roles.role_policy``),
+not those of its levels: a few actions within a level are not the role's (deleting a
+workspace is its owner's, IAM's own actions are the admins'). They are said of the policy,
+once, and each person's role leads to it (``abi:isGrantedBy``). The ones no workspace role
+holds (the platform administrator's, and those the workspace's offer gives one by one:
+using a feature, an agent, a model) are left out.
 
 What a workspace role may do in *its* workspace is that, less the actions of the features
 the workspace does not offer. It is read, not written, for writing it would make workspaces
@@ -23,7 +26,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from functools import lru_cache
 
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import label_of
 from naas_abi.apps.nexus.apps.api.app.services.iam import iam_ontology
@@ -31,21 +33,21 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NE
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import ABI, NEXUS
 from naas_abi.ontologies.modules.NexusPlatformOntology import Feature
 from naas_abi_core.services.iam import roles
-from naas_abi_core.services.iam.action_types import action_iri
+from naas_abi_core.services.iam.action_types import action_iri, permission_iri
 from naas_abi_core.services.iam.catalog import ActionCatalog, CatalogRegistry
+from naas_abi_core.services.iam.names import split_action
 from rdflib import OWL, RDF, RDFS, Graph, Literal, URIRef
 
-# The actions each person's role allows in its workspace: the role's, less those gated by
+# The actions each person's role allows in its workspace: its policy's, less those gated by
 # a feature the workspace does not offer.
-ALLOWED_ACTIONS = f"""PREFIX rdfs: <{RDFS}>
-PREFIX abi: <{ABI}>
+ALLOWED_ACTIONS = f"""PREFIX abi: <{ABI}>
 PREFIX nexus: <{NEXUS}>
 SELECT DISTINCT ?workspace ?role ?action WHERE {{
   ?role abi:concretizes/nexus:isMembershipOfWorkspace ?workspace ;
-        a/rdfs:subClassOf ?builtin .
-  ?builtin abi:hasRealization ?action .
+        abi:isGrantedBy/abi:grantsPermission ?permission .
+  ?permission abi:permitsAction ?action .
   FILTER NOT EXISTS {{
-    ?feature nexus:gatesAction ?action .
+    ?feature nexus:gatesPermission ?permission .
     FILTER NOT EXISTS {{ ?workspace nexus:hasPart ?feature }}
   }}
 }}"""
@@ -70,50 +72,107 @@ def actions_of_roles(catalogs: Iterable[ActionCatalog]) -> dict[str, frozenset[s
 def platform_vocabulary() -> Graph:
     """The running code's. Shared: read it, never change it."""
     catalogs = platform_catalogs()
-    graph = Graph()
-
-    def named(iri: str, kind: URIRef, label: str) -> URIRef:
-        subject = URIRef(iri)
-        graph.add((subject, RDF.type, kind))
-        graph.add((subject, RDFS.label, Literal(label)))
-        return subject
-
     held = actions_of_roles(catalogs)
     reached = frozenset().union(*held.values())
+    graph = Graph()
+    describe_access(graph, reached, FEATURE_OF.values())
 
-    for policy, levels in iam_ontology.ROLE_LEVELS.items():
+    # Offered nowhere, a feature that gates something is still a part of Nexus.
+    nexus = URIRef(iam_ontology.service_iri(NEXUS_CATALOG.service))
+    for key in set(FEATURE_OF.values()):
+        feature = iam_ontology.feature_iri(key)
+        graph += Feature(_uri=feature, label=key, feature_key=key).rdf()
+        graph.add((nexus, NEXUS.hasPart, URIRef(feature)))
+
+    for policy, nexus_roles in iam_ontology.NEXUS_ROLES.items():
         name = policy.removeprefix("builtin.").replace("_", " ")
-        role = named(iam_ontology.role_iri(policy), OWL.Class, f"built-in {name} role")
+        role = _named(graph, iam_ontology.role_iri(policy), OWL.Class, f"built-in {name} role")
         graph.add((role, RDFS.subClassOf, ABI.BuiltInRole))
-        graph.add((role, ABI.iamPolicy, Literal(policy)))
-        for level in levels:
-            graph.add((role, ABI.allowsActionLevel, Literal(level)))
-        for nexus_role in iam_ontology.NEXUS_ROLES[policy]:
+        for nexus_role in nexus_roles:
             graph.add((NEXUS[nexus_role], RDFS.subClassOf, role))
-        for action in held.get(policy, ()):
-            graph.add((role, ABI.hasRealization, URIRef(action_iri(*action.split(":", 1)))))
-
-    for key in KNOWN_FEATURE_KEYS:
-        graph += Feature(_uri=iam_ontology.feature_iri(key), label=key, feature_key=key).rdf()
+        # The platform administrator's is not a role's: said where someone bears it.
+        if policy in held:
+            grant(graph, describe_policy(graph, policy), held[policy])
 
     for catalog in catalogs:
-        actions = [a for a in catalog.actions if catalog.qualified(a.name) in reached]
-        if not actions:
-            continue
-        service = named(iam_ontology.service_iri(catalog.service), ABI.Service, catalog.service)
-        graph.add((service, RDF.type, OWL.NamedIndividual))
-        for spec in actions:
-            qualified = catalog.qualified(spec.name)
-            action = named(action_iri(catalog.service, spec.name), OWL.Class, qualified)
-            graph.add((action, RDFS.subClassOf, ABI.ActionType))
-            graph.add((action, ABI.actionLevel, Literal(spec.level)))
-            graph.add((service, ABI.hasAction, action))
-            feature = FEATURE_OF.get(spec.name) if catalog is NEXUS_CATALOG else None
-            if feature is not None:
-                gate = URIRef(iam_ontology.feature_iri(feature))
-                graph.add((gate, NEXUS.gatesAction, action))
+        for spec in catalog.actions:
+            if catalog.qualified(spec.name) not in reached:
+                continue
             for event_type in spec.events:
-                event = named(event_type, OWL.Class, label_of(event_type))
+                event = _named(graph, event_type, OWL.Class, label_of(event_type))
                 graph.add((event, RDFS.subClassOf, ABI.LogProcess))
+                action = URIRef(action_iri(catalog.service, spec.name))
                 graph.add((event, ABI.realizesAction, action))
     return graph
+
+
+def describe_access(graph: Graph, actions: Iterable[str], features: Iterable[str]) -> None:
+    """The permissions to run ``actions`` (qualified), and which of ``features`` gate them."""
+    usable = set(features)
+    levels = _levels()
+    for qualified in set(actions):
+        allowed = _permission(graph, qualified, levels.get(qualified))
+        feature = gate_of(qualified)
+        if feature in usable:
+            gate = URIRef(iam_ontology.feature_iri(feature))
+            graph.add((gate, NEXUS.gatesPermission, allowed))
+
+
+def permission(qualified: str) -> URIRef:
+    """The permission to run an action (``nexus:ListFiles``)."""
+    return URIRef(permission_iri(*split_action(qualified)))
+
+
+def grant(graph: Graph, holder: URIRef, actions: Iterable[str]) -> None:
+    """The permissions to run ``actions`` a role or a policy gives, and their services."""
+    services = set()
+    for qualified in actions:
+        graph.add((holder, ABI.grantsPermission, permission(qualified)))
+        services.add(split_action(qualified)[0])
+    for service in services:
+        graph.add((holder, ABI.opensService, URIRef(iam_ontology.service_iri(service))))
+
+
+def describe_policy(graph: Graph, policy: str) -> URIRef:
+    return _individual(graph, iam_ontology.policy_iri(policy), ABI.IAMPolicy, policy)
+
+
+def gate_of(qualified: str) -> str | None:
+    """The feature that gates an action, if one does."""
+    service, name = split_action(qualified)
+    return FEATURE_OF.get(name) if service == NEXUS_CATALOG.service else None
+
+
+@lru_cache(maxsize=1)
+def _levels() -> dict[str, str]:
+    return {c.qualified(a.name): a.level for c in platform_catalogs() for a in c.actions}
+
+
+def _named(graph: Graph, iri: str, kind: URIRef, label: str) -> URIRef:
+    subject = URIRef(iri)
+    graph.add((subject, RDF.type, kind))
+    graph.add((subject, RDFS.label, Literal(label)))
+    return subject
+
+
+def _individual(graph: Graph, iri: str, kind: URIRef, label: str) -> URIRef:
+    subject = _named(graph, iri, kind, label)
+    graph.add((subject, RDF.type, OWL.NamedIndividual))
+    return subject
+
+
+def _permission(graph: Graph, qualified: str, level: str | None) -> URIRef:
+    """The permission to run an action, the service it is of and the action's type. No
+    level: a remote module's, whose catalog is not in the code."""
+    service, name = split_action(qualified)
+    allowed = _individual(graph, permission(qualified), ABI.Permission, qualified)
+    if level is not None:
+        graph.add((allowed, ABI.actionLevel, Literal(level)))
+    of = _individual(graph, iam_ontology.service_iri(service), ABI.Service, service)
+    graph.add((of, NEXUS.hasPart, allowed))
+    # No label: its permission carries it.
+    action = URIRef(action_iri(service, name))
+    graph.add((action, RDF.type, OWL.Class))
+    graph.add((action, RDFS.subClassOf, ABI.ActionType))
+    graph.add((allowed, ABI.permitsAction, action))
+    return allowed

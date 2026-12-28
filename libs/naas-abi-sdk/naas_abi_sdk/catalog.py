@@ -77,6 +77,7 @@ OPERATIONS = {
         "filter",
         "explain",
         "grantable",
+        "effective_actions",
         "list_resources",
         "ensure_user",
         "create_service_account",

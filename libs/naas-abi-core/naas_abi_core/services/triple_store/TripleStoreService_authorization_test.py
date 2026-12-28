@@ -8,6 +8,7 @@ process or over NATS; a SPARQL Update touches only graphs it may write.
 from __future__ import annotations
 
 import pytest
+from naas_abi_core.engine.call_context import use_call_context
 from naas_abi_core.engine.engine_loaders.EngineNATSDependencies import (
     RemoteTripleStoreService,
 )
@@ -32,7 +33,7 @@ from naas_abi_core.services.triple_store.adapters.secondary.TripleStoreSecondary
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
-from naas_abi_core.services.triple_store.iam_catalog import CATALOG
+from naas_abi_core.services.triple_store.iam_catalog import CATALOG, USER_GRAPHS
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import Graph, Literal, URIRef
@@ -899,13 +900,16 @@ def test_the_writers_of_the_platforms_graphs_keep_the_whole_store_shortcut(tmp_p
         with as_service_account(account):
             assert every("Insert") and every("DropGraph") and every("Query")
     with use_call_context(admin):
-        assert every("Query")
+        # Every graph but the people's own, and none of the platform's to write.
+        assert owner._guard.allows_every("Query", "graph", but_sealed=True)
+        assert not every("Query")
         assert not every("Insert")
 
 
 def test_a_platform_admins_reads_are_not_parsed(tmp_path, monkeypatch):
-    """They read every graph, so nothing is left to check: parsing each read, one at a
-    time, took longer than the store's answer. Their updates still are, for the seals."""
+    """They read every graph but the people's own: a query that says its graphs first
+    (as Nexus's do) leaves nothing to parse for, which took longer than the store's
+    answer. Another is parsed once. Their updates still are, for the seals."""
     from naas_abi_core.engine.call_context import use_call_context
     from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
     from naas_abi_core.services.triple_store import sparql_access
@@ -916,11 +920,200 @@ def test_a_platform_admins_reads_are_not_parsed(tmp_path, monkeypatch):
     monkeypatch.setattr(
         sparql_access, "analyze", lambda q, **k: parsed.append(q) or analyze(q, **k)
     )
+    sparql_access._analyzed.cache_clear()
+    said = f"SELECT ?o FROM <{PLATFORM_GRAPHS[0]}> WHERE {{ ?s ?p ?o }}"
     query = f"SELECT ?o WHERE {{ GRAPH <{PLATFORM_GRAPHS[0]}> {{ ?s ?p ?o }} }}"
     drop = f"DROP GRAPH <{PLATFORM_GRAPHS[0]}>"
     with use_call_context(admin):
-        assert _objects(owner.query(query)) == ["derived"]
+        assert _objects(owner.query(said)) == ["derived"]
         assert parsed == []
+        for _ in range(3):
+            assert _objects(owner.query(query)) == ["derived"]
+        assert parsed == [query]
         with pytest.raises(PermissionDeniedError):
             owner.query(drop)
-    assert parsed == [drop]
+    assert parsed == [query, drop]
+
+
+# -- a person's own graph (#2236): theirs alone, the platform admin's included ---------
+
+
+def _people(tmp_path):
+    """The store, the calls Nexus makes for the platform admin and for ann, and the
+    graph about each."""
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        as_service_account,
+        service_account,
+        user,
+    )
+    from naas_abi_core.services.iam.enforcement import internal_call
+
+    owner, admin = _platform_owner(tmp_path)
+    iam = owner.services.iam
+    with internal_call():
+        ann = iam.ensure_user("https://idp.test", "ann")
+    calls = {
+        "admin": admin,
+        "ann": CallContext(principal=service_account("api"), on_behalf_of=user(ann.id)),
+    }
+    graphs = {
+        name: URIRef(f"{USER_GRAPHS}{call.on_behalf_of.id}")
+        for name, call in calls.items()
+    }
+    with as_service_account("api"):
+        owner.insert(_triple("shared"), SHARED)
+        for name, iri in graphs.items():
+            owner.insert(_triple(f"about {name}"), iri)
+    return owner, calls, graphs
+
+
+def _reads(owner, iri):
+    """Every way to read ``iri``, or all there is: what each says."""
+
+    def got(graph) -> list[str]:
+        return sorted(str(o) for _, p, o in graph if p == P)
+
+    def subject(graph: str = "*") -> list[str]:
+        said = []
+        for name in ("ann", "admin"):
+            try:
+                found = owner.get_subject_graph(f"http://s/about-{name}", graph)
+            except Exceptions.SubjectNotFoundError:
+                continue
+            said += got(found)
+        return said
+
+    queries = {
+        "graph": f"SELECT ?o WHERE {{ GRAPH <{iri}> {{ ?s ?p ?o }} }}",
+        "from": f"SELECT ?o FROM <{iri}> WHERE {{ ?s ?p ?o }}",
+        "from after another": f"SELECT ?o FROM <{SHARED}> FROM <{iri}> {{ ?s ?p ?o }}",
+        "from named": f"SELECT ?o FROM NAMED <{iri}> {{ GRAPH ?g {{ ?s ?p ?o }} }}",
+        "prefix": f"PREFIX g: <{USER_GRAPHS}> SELECT ?o FROM g:{iri.rsplit('/', 1)[1]} "
+        "WHERE { ?s ?p ?o }",
+        "escaped": "SELECT ?o FROM <"
+        + str(iri).replace("/user/", "/\\u0075ser/")
+        + "> WHERE { ?s ?p ?o }",
+        "comment": f"SELECT ?o # FROM <{SHARED}> {{\nFROM <{iri}> WHERE {{ ?s ?p ?o }}",
+        "any graph": "SELECT ?o WHERE { GRAPH ?g { ?s ?p ?o } }",
+        "any graph, another said": f"SELECT ?o WHERE {{ GRAPH <{SHARED}> {{ ?a ?b ?c }} "
+        "GRAPH ?g { ?s ?p ?o } }",
+        "default": "SELECT ?o WHERE { ?s ?p ?o }",
+    }
+    return {
+        **{name: (lambda q=q: _objects(owner.query(q))) for name, q in queries.items()},
+        **{
+            f"stream, {name}": (lambda q=q: _streamed(owner, q))
+            for name, q in queries.items()
+        },
+        "export": lambda: _exported(owner, iri),
+        "export all": lambda: _exported(owner),
+        "get": lambda: got(owner.get()),
+        "subject": lambda: subject(str(iri)),
+        "subject anywhere": subject,
+        "listing": lambda: [
+            "about it" for graph in owner.list_graphs() if str(graph) == str(iri)
+        ],
+    }
+
+
+def _said(read) -> list[str]:
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    try:
+        return [value for value in read() if value.startswith("about")]
+    except (PermissionDeniedError, Exceptions.GraphNotFoundError):
+        return []
+
+
+def test_the_platform_admin_reads_no_ones_graph_but_their_own(tmp_path):
+    owner, calls, graphs = _people(tmp_path)
+    with use_call_context(calls["admin"]):
+        for name, read in _reads(owner, graphs["ann"]).items():
+            assert "about ann" not in _said(read), name
+            assert "about it" not in _said(read), name
+        assert _objects(
+            owner.query(f"SELECT ?o FROM <{graphs['admin']}> {{ ?s ?p ?o }}")
+        ) == ["about admin"]
+        with pytest.raises(Exceptions.GraphNotFoundError):
+            owner.subscribe(
+                (None, None, None), lambda _: None, graph_name=graphs["ann"]
+            )
+
+
+def test_a_person_reads_the_graph_about_them(tmp_path):
+    owner, calls, graphs = _people(tmp_path)
+    with use_call_context(calls["ann"]):
+        for name, read in _reads(owner, graphs["ann"]).items():
+            if name.endswith(("default", "another", "another said", "all", "get")):
+                continue  # not in the default graph, nor hers beside one she may not read
+            assert _said(read) in (["about ann"], ["about it"]), name
+        for name, read in _reads(owner, graphs["admin"]).items():
+            assert "about admin" not in _said(read), name
+
+
+@pytest.mark.parametrize("who", ["ann", "admin"])
+def test_not_even_the_person_writes_their_graph(tmp_path, who):
+    from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+
+    owner, calls, graphs = _people(tmp_path)
+    with use_call_context(calls[who]):
+        for name, write in _writes(owner, graphs[who]).items():
+            try:
+                write()
+            except (PermissionDeniedError, Exceptions.GraphNotFoundError):
+                continue
+            pytest.fail(f"{name} was allowed")
+
+
+def test_a_deny_takes_ones_own_graph_away(tmp_path):
+    from naas_abi_core.services.iam.enforcement import internal_call
+    from naas_abi_core.services.iam.tests.iam_harness import document, statement
+
+    owner, calls, graphs = _people(tmp_path)
+    iam = owner.services.iam
+    with internal_call():
+        policy = iam.create_policy(
+            "no graphs",
+            document(
+                statement("Deny", ["triple_store:*"], ["abi:triple_store:graph/*"])
+            ),
+        )
+        iam.attach_policy(policy.id, calls["ann"].on_behalf_of.id)
+    with use_call_context(calls["ann"]):
+        for name, read in _reads(owner, graphs["ann"]).items():
+            assert _said(read) == [], name
+
+
+def test_what_a_persons_graph_says_is_not_broadcast(tmp_path, monkeypatch):
+    from naas_abi_core.engine.call_context import as_service_account
+
+    owner, _calls, graphs = _people(tmp_path)
+    told: list = []
+    monkeypatch.setattr(_Bus, "publish_many", lambda self, *a, **k: told.append(a))
+    with as_service_account("api"):
+        owner.insert(_triple("more"), graphs["ann"])
+        assert told == []
+        owner.insert(_triple("more"), SHARED)
+    assert len(told) == 1
+
+
+@pytest.mark.parametrize("who", ["ann", "admin"])
+def test_listing_the_graphs_asks_iam_of_no_one_elses(tmp_path, monkeypatch, who):
+    """There is one per person: a list would cost IAM a decision for each."""
+    owner, calls, graphs = _people(tmp_path)
+    asked: list[str] = []
+    allowed = owner.services.iam.filter
+
+    def spy(action, names, *args, **kwargs):
+        names = list(names)
+        asked.extend(names)
+        return allowed(action, names, *args, **kwargs)
+
+    monkeypatch.setattr(owner.services.iam, "filter", spy)
+    with use_call_context(calls[who]):
+        listed = set(owner.list_graphs())
+    other = graphs["ann" if who == "admin" else "admin"]
+    assert graphs[who] in listed and other not in listed
+    assert (SHARED in listed) is (who == "admin")
+    assert not [name for name in asked if name.endswith(str(other).rsplit("/", 1)[1])]

@@ -275,7 +275,10 @@ class IamAdminService:
         """A change IAM decides, audited first: no record, no change."""
         session = self._session(user)
         action = AdminAction(_actor_id(user), SERVICE, operation, resource_id, detail)
-        return await run_audited(self._audit, action, lambda: run_in_threadpool(call, session))
+        done = await run_audited(self._audit, action, lambda: run_in_threadpool(call, session))
+        if operation not in _NO_ONES_ACCESS:
+            _tell_access_changed()
+        return done
 
     @staticmethod
     def _wildcard(kind: str, owner: str = PLATFORM) -> str:
@@ -1405,6 +1408,19 @@ def _actor_id(user: Any) -> str:
 
 
 __all__ = ["ACCESS_ACTIONS", "IamAdminService"]
+
+
+# Changes that leave what people may do as it is: a key says who calls, and a new
+# account is nobody's.
+_NO_ONES_ACCESS = frozenset({"create_key", "revoke_key", "rotate_key", "create_service_account"})
+
+
+def _tell_access_changed() -> None:
+    """What people may do may be another now (a policy attached, a member of a group): what
+    is derived from it, the graph about each person (#2236), follows."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    AUTHZ.access_changed()
 
 
 def _forget_offers() -> None:

@@ -79,7 +79,13 @@ rule of its own.
   for who may `UpdateWorkspace` there and whom IAM lets read it (`build_scope`,
   `administers`): its admins and its organization's, never its members. They define the terms they use, so the
   Explorer reads those definitions beside the schema graph's (`explorer._defining_graphs`):
-  an organization's admin does not read the schema graph.
+  an organization's admin does not read the schema graph. No individual in them stands alone
+  (`identity_graph/platform_graphs_test.py`), and IAM's permissions, hundreds per graph, come last
+  in lists and are left out of the network until someone expands a role, a service or a feature
+  (`explorer.network`).
+- The graph about a person (`graph/platform/user/<id>`, #2236, ADR `20261227_user_graphs`) is
+  in every workspace's view, for that person (`graph_iam.own_graph`), and in no other list: IAM
+  seals its reads to them, so a platform administrator is refused it on every route.
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.

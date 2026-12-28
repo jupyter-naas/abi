@@ -1,4 +1,4 @@
-# onto2py-source-sha256: 584a496867e57ab11b0f2c3a728bbf6b3560886d7cc7f0cb8dba976184fdcf9e
+# onto2py-source-sha256: 8ea676bdd9a68a3fcee9319c8458703b041ab557b111ac85275e327c912bbc19
 from __future__ import annotations
 
 import contextlib
@@ -329,6 +329,58 @@ class Service(RDFEntity):
     ] = os.environ.get("USER")
 
 
+class Permission(RDFEntity):
+    """
+    Permission
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/Permission"
+    _name: ClassVar[str] = "Permission"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
+class IAMPolicy(RDFEntity):
+    """
+    IAM Policy
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/IAMPolicy"
+    _name: ClassVar[str] = "IAM Policy"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = set()
+
+    # Data properties
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+
 class BuiltinRole(RDFEntity):
     """
     Built-in Role
@@ -361,4 +413,6 @@ class BuiltinRole(RDFEntity):
 
 # Rebuild models to resolve forward references
 Service.model_rebuild()
+Permission.model_rebuild()
+IAMPolicy.model_rebuild()
 BuiltinRole.model_rebuild()

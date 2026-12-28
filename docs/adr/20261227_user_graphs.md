@@ -1,0 +1,106 @@
+# The graph of a person: what each one may do on the platform, for them alone
+
+- **Status:** Accepted
+- **Date:** 2026-12-27
+- **Relates to:** #2236 (this), after #2235
+  ([20261223_platform_graphs.md](20261223_platform_graphs.md), whose builder, terms, seal and sync
+  it uses) and #2234 ([20261223_platform_ontology.md](20261223_platform_ontology.md)).
+
+## Context
+
+The platform's graphs say what each built-in role allows, to administrators. Nobody could see what
+*they* may do, across their workspaces: a role is not the answer, since an offer, a group, another
+policy or a Deny changes it, and IAM had no operation that says it. `explain` answers for one action
+on one resource, `grantable` for what one may give to others.
+
+## Decision
+
+1. **IAM says what a principal may do in a container**: `IIAMService.effective_actions(scope,
+   principal_id=None)`, per catalog, the actions and the resource patterns, after groups, roles,
+   custom policies, the offer's bound, Denies and seals. It is `grantable` (`grants.Holdings`) read
+   with what was only *given* to someone counted, and what is sealed taken away: one algorithm, not
+   a second evaluator. A contract test compares it with `explain` for every action. About oneself it
+   needs no permission; about someone else, `iam:ListAttachments` on them at the scope, and a caller
+   without it is told they are not found.
+2. **What is held is worked out once per role.** `Holdings.seen_from(scope)` writes what the answer
+   depends on relative to the container: everyone who holds the same at a container of the same type
+   shares the result (`IAMService._held_there`).
+3. **One graph per person**, `graph/platform/user/<id>`, for the whole platform rather than one per
+   workspace: their person and account, the organizations and workspaces they belong to, their role
+   in each. From each role, `abi:grantsPermission` leads to the permissions IAM gives *them* there
+   and `abi:opensService` to their services; from each workspace, `nexus:hasPart` leads to the
+   features they can use there. It names nobody else, and holds types, never an event. An action
+   allowed on some things only (one's own conversations) is listed: the graph says which actions,
+   not on what.
+   `<id>` is the id Nexus's calls name the person by (`users.id`), as for My Drive.
+4. **IAM seals its reads to that person.** A seal could only name an owner; `Seal.person` leaves what
+   a pattern names to the one person it is about. "Every graph", the platform admin's right, does not
+   open it, on any path: the kernel decides, so the Graph pages, Settings > Knowledge graph, its
+   "Browse and edit", SPARQL and the term search all follow. `builtin.self` gives each person their
+   own. A Deny still wins, and nobody writes, clears or drops one.
+   *Not chosen:* hiding them in Nexus's pages (each new path would have to remember), or a Deny
+   attached to each platform admin (a policy they can detach).
+5. **They are not in snapshots**, whose files an administrator can open, and their changes are not
+   broadcast. The next sync writes them again.
+6. **It is in every workspace's Graph pages**, for that person: `build_scope` adds it as it adds the
+   workspace's own graph to its admins. Viewing as someone shows theirs, as view-as does for the
+   rest. Its record in the catalog says "My access", never a name; until the sync has written
+   it, the pages do not list it. What is cached for a workspace's graphs is by the graphs the
+   caller reads, so it is no longer shared between its members.
+7. **The identity graph sync keeps them** (`PersonAccessPort`, `person_graphs.py`). What a person may
+   do is part of what their graph's digest is made from, so only the graphs of those whose access
+   changed are written. A change made by hand in IAM's pages (a policy attached, a member of a
+   group) asks for a sync too (`AUTHZ.on_access_changed`).
+
+8. **No individual stands alone, in any of the platform's graphs.** The Graph pages list, draw and
+   follow individuals, never classes. An action was a class only, so a service was a dot linked to
+   nothing, and what a role allows could not be reached from it: 19 of the 76 individuals of an
+   administrator's graph, and 18 in the platform's, an organization's and a workspace's. What a
+   role, a policy, a service and a feature have in common is now an individual, the
+   `abi:Permission` (`abi:permitsAction` leads to the action's type), and a built-in policy is one
+   too (`abi:IAMPolicy`). A feature that nobody offers and that gates nothing is not said.
+   Two tests fail when an individual is apart: one on each graph, one on the page Explore opens
+   with. Left out: an organization or a workspace where nobody bears a role, which Nexus does not
+   let exist (the last owner cannot leave); what roles allow would stand beside it.
+   Explore draws 200 links at most. Cut in the order of their IRIs, they left people and services
+   in pieces from 6 people in a workspace: the page now keeps first the links that hold it in one
+   piece, then some of each property (`explorer._links_to_draw`), in every graph.
+   *Not chosen:* drawing classes in the pages (the class behind every individual of every graph
+   would come too), or an action both class and individual (OWL 2 punning, which the ontologies
+   avoid).
+9. **Permissions are drawn when asked for.** A member has 216 of them, which hid the person. They
+   come last in the lists of individuals and in the searches; Explore opens without them, on the
+   services each role opens, and expanding a role, a service or a feature loads them.
+   *Not chosen:* a general limit on links per individual. Most services hold few permissions, so
+   half of a member's would still be drawn, and every other graph would open differently.
+10. **Access, activity and contents are separate graphs; "My graph" will be the view over them.**
+   This graph is dropped and written whole when a right changes, sealed against every write, left
+   out of the snapshots, and bounded by what the platform has, not by what the person does. What a
+   person does and makes has the opposite needs: it grows without limit, is appended to, and must
+   be in the snapshots. One graph for both would rewrite, on each change of role, all a person has.
+   The same IRI names the person in each, so a view joins them without copying: #2347.
+
+`user_feature_flags` stays as it is, and the sync calls it: it asks one `filter` for the features of
+every workspace listed, where `effective_actions` would be one call per workspace, and the graph
+then says exactly what the pages show.
+
+## Consequences
+
+- Measured at 100 workspaces, 300 people and 1,000 memberships (in process): asking IAM for all of
+  them takes 8 s the first time and 7 s after, in a worker thread, at each sync; a person's graph is
+  about 4,200 triples (6,100 at most) and writes in about 0.3 s; the first sync writes the 287 of
+  them in about 80 s, on top of the 34 s of the other graphs; a sync where nothing changed takes
+  0.2 s more than what asking IAM costs.
+- "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
+  for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
+  0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.
+  Listing the graphs asks IAM of the caller's own person graph, never of the others'
+  (1.5 ms against 1.0 for 300 graphs).
+- What someone may do changes in the graph at the next sync, a couple of seconds later. The graph
+  informs; IAM decides each call.
+- A person an administrator suspends keeps their graph, and cannot sign in to read it.
+- Someone with direct access to the store's files or to Nexus's database reads everything in them,
+  these graphs included: IAM guards what goes through the platform.
+- Tests: core `grant_contract.run_effective_actions` (in process and over NATS),
+  `TripleStoreService_authorization_test.py`; Nexus `identity_graph/platform_graphs_test.py`,
+  `graph/platform_graphs_access_test.py`.

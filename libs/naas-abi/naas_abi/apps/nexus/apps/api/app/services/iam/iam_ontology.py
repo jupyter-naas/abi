@@ -73,6 +73,10 @@ def feature_iri(key: str) -> str:
     return f"{NEXUS}feature/{key}"
 
 
+def policy_iri(policy: str) -> str:
+    return f"{ABI}policy/{policy}"
+
+
 def role_iri(policy: str) -> str:
     """``builtin.viewer`` -> ``abi:BuiltInViewerRole``."""
     name = "".join(part.capitalize() for part in policy.removeprefix("builtin.").split("_"))

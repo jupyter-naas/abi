@@ -196,13 +196,14 @@ def _schedule_identity_graph_sync(*_changed: Any) -> None:
 
 
 def _follow_access_changes() -> None:
-    """The platform's graphs say each person's roles and each workspace's offer, which
-    IAM holds: their changes ask for a sync, as the identity events do."""
+    """The platform's graphs say each person's roles, what they may do and each workspace's
+    offer, which IAM holds: their changes ask for a sync, as the identity events do."""
     from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
     from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
 
     _identity_graph_changes.bind(asyncio.get_running_loop())
     AUTHZ.on_offers_changed(_schedule_identity_graph_sync)
+    AUTHZ.on_access_changed(_schedule_identity_graph_sync)
     MEMBERSHIPS.on_roles_changed(_schedule_identity_graph_sync)
 
 

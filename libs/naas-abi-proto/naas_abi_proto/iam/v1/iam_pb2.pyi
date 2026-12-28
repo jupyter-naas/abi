@@ -476,6 +476,24 @@ class GrantableResponse(_message.Message):
     catalogs: _containers.RepeatedCompositeFieldContainer[GrantableCatalog]
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., catalogs: _Optional[_Iterable[_Union[GrantableCatalog, _Mapping]]] = ...) -> None: ...
 
+class EffectiveActionsRequest(_message.Message):
+    __slots__ = ("context", "scope", "principal_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    scope: str
+    principal_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., scope: _Optional[str] = ..., principal_id: _Optional[str] = ...) -> None: ...
+
+class EffectiveActionsResponse(_message.Message):
+    __slots__ = ("error", "catalogs")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    CATALOGS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    catalogs: _containers.RepeatedCompositeFieldContainer[GrantableCatalog]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., catalogs: _Optional[_Iterable[_Union[GrantableCatalog, _Mapping]]] = ...) -> None: ...
+
 class ListedResource(_message.Message):
     __slots__ = ("name", "id", "label", "description")
     NAME_FIELD_NUMBER: _ClassVar[int]

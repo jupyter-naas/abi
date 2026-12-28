@@ -145,6 +145,17 @@ class IAMService(ServiceProxy):
             )
         return await self._request("grantable", scope=scope)
 
+    async def effective_actions(
+        self, scope: str, *, principal_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """What the caller, or ``principal_id``, may do at ``scope``, after groups,
+        roles, the scope's bounds and the Denies: as ``grantable`` lists it, with
+        what was only given to them too. About oneself no permission is needed;
+        about another, ``iam:ListAttachments`` on them at ``scope``."""
+        return await self._request(
+            "effective_actions", scope=scope, principal_id=principal_id or ""
+        )
+
     async def list_resources(
         self,
         service: str,

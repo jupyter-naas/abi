@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__access import (  # noqa: E501
+    PersonAccessSecondaryAdapterIam,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__catalog import (  # noqa: E501
     PlatformGraphCatalogSecondaryAdapterTripleStore,
 )
@@ -17,7 +20,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
     IdentityGraphStoreSecondaryAdapterTripleStore,
 )
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs_service import (
     PlatformGraphsService,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.service import IdentityGraphService
@@ -25,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def identity_graph_service(session: AsyncSession) -> IdentityGraphService:
-    """The identity graph and the platform's graphs (#2235) of the running engine."""
+    """The identity graph and the platform's graphs (#2235, #2236) of the running engine."""
     from naas_abi import ABIModule
     from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
     from naas_abi.apps.nexus.apps.api.app.services.graph.service import _invalidate_graph_cache
@@ -50,5 +53,6 @@ def identity_graph_service(session: AsyncSession) -> IdentityGraphService:
             catalog=PlatformGraphCatalogSecondaryAdapterTripleStore(
                 triple_store, get_graph_read_model(), _invalidate_graph_cache
             ),
+            people=PersonAccessSecondaryAdapterIam(),
         ),
     )

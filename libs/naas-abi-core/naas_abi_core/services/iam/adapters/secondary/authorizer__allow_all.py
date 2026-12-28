@@ -42,6 +42,12 @@ class AllowAllAuthorizer(IAuthorizer):
         return Explanation(True, "allow", action, resource)
 
     def allows_every(
-        self, ctx: CallContext, action: str, service: str, resource_type: str
+        self,
+        ctx: CallContext,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
     ) -> bool:
         return True
