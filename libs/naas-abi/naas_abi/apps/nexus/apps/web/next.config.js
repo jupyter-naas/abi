@@ -1,4 +1,7 @@
-const path = require('path');
+const createNextIntlPlugin = require('next-intl/plugin');
+
+// The language of a request and its catalog (#2138): no language in the URL, see src/i18n/README.md.
+const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 // A workspace page that was retired, and the one that replaced it. The IDE and code
 // review moved into Code; Lab is retired; the Knowledge Graph explorer replaced Network
@@ -9,6 +12,11 @@ const RETIRED_WORKSPACE_PAGES = [
   ['review', 'code/pulls'],
   ['graph/network', 'graph/explorer'],
 ];
+
+// Next 16's dev server refuses the pages of any host but localhost, which then stay blank: name
+// the Docker stack's domain (docker-compose.yml) and the host `abi dev up` is opened at.
+const { NEXT_PUBLIC_SITE_URL: siteUrl = '', ABI_DEV_BROWSER_HOST: browserHost } = process.env;
+const DEV_HOSTS = [URL.canParse(siteUrl) && new URL(siteUrl).hostname, browserHost].filter(Boolean);
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -23,24 +31,24 @@ const nextConfig = {
     maxInactiveAge: 60 * 60 * 1000,
     pagesBufferLength: 25,
   },
+  allowedDevOrigins: DEV_HOSTS,
+  // next dev would write an AGENTS.md of its own here, and again each time it is deleted:
+  // this repository's are written by hand (apps/nexus/AGENTS.md).
+  agentRules: false,
   experimental: {
+    agentUpgrade: false,
     optimizePackageImports: ['lucide-react'],
+    // Lightning CSS would turn `:dir(rtl)` into the page's language (`:lang(ar, he, …)`), and so turn
+    // the arrows of a left-to-right part of an Arabic page (globals.css, #2241).
+    lightningCssFeatures: { exclude: ['dir-selector'] },
   },
   // pnpm's strict package isolation stops the bundler from resolving this
   // ESM-only package through normal module lookup; point it directly to the
-  // bundle file. Next 16 builds with Turbopack, Next 15 with webpack: both
-  // carry the alias.
+  // bundle file.
   turbopack: {
     resolveAlias: {
       '@embedpdf/snippet': './node_modules/@embedpdf/snippet/dist/embedpdf.js',
     },
-  },
-  webpack(config) {
-    config.resolve.alias['@embedpdf/snippet'] = path.resolve(
-      __dirname,
-      'node_modules/@embedpdf/snippet/dist/embedpdf.js'
-    );
-    return config;
   },
   async headers() {
     return [
@@ -64,7 +72,7 @@ const nextConfig = {
         permanent: true,
       },
       // Retired pages, kept for bookmarks (the query string is carried over), at both
-      // workspace prefixes: middleware rewrites `/org/:orgSlug/workspace/...` after
+      // workspace prefixes: src/proxy.ts rewrites `/org/:orgSlug/workspace/...` after
       // redirects run, so that prefix needs its own.
       ...RETIRED_WORKSPACE_PAGES.flatMap(([from, to]) =>
         ['/workspace/:workspaceId', '/org/:orgSlug/workspace/:workspaceId'].map((prefix) => ({
@@ -117,4 +125,4 @@ const nextConfig = {
   },
 };
 
-module.exports = nextConfig;
+module.exports = withNextIntl(nextConfig);

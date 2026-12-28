@@ -197,6 +197,7 @@ describe('PLATFORM_SETTINGS_SECTIONS', () => {
     expect(PLATFORM_SETTINGS_SECTIONS).toEqual([
       'general',
       'theme',
+      'language',
       'tables',
       'system',
       'activity',
@@ -204,6 +205,7 @@ describe('PLATFORM_SETTINGS_SECTIONS', () => {
       'data',
       'organizations',
       'users',
+      'analytics',
       'access',
       'drives',
     ]);
@@ -221,6 +223,11 @@ describe('PLATFORM_SETTINGS_SECTIONS', () => {
     expect(platformSettingsRedirect('/settings/users')).toBeNull();
     expect(platformSettingsRedirect('/settings/users/')).toBeNull();
     expect(isPlatformSettingsPath('/settings/users')).toBe(true);
+  });
+
+  it('serves Analytics, never sent to a workspace as a legacy link (#2192)', () => {
+    expect(platformSettingsRedirect('/settings/analytics')).toBeNull();
+    expect(isPlatformSettingsPath('/settings/analytics')).toBe(true);
   });
 
   it('serves Drives, never sent to a workspace as a legacy link', () => {

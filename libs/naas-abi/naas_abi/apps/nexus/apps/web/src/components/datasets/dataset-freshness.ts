@@ -10,6 +10,8 @@
  * UTC: a gap only differs from the trigger's own timezone across a DST change.
  */
 import type { DatasetInfo } from './datasets-types';
+import type { Formatter } from '@/i18n/format';
+import { msg, type Message } from '@/i18n/message';
 
 export type Freshness = 'fresh' | 'stale' | 'unknown';
 
@@ -223,18 +225,19 @@ export function namespaceFreshness(
 }
 
 /** A namespace card's badge: "N stale", "Fresh" when every known table is, null when none is known. */
-export function namespaceFreshnessLabel(counts: NamespaceFreshness): { label: string; stale: boolean } | null {
-  if (counts.stale > 0) return { label: `${counts.stale} stale`, stale: true };
-  if (counts.fresh > 0) return { label: 'Fresh', stale: false };
+export function namespaceFreshnessLabel(counts: NamespaceFreshness): { label: Message; stale: boolean } | null {
+  if (counts.stale > 0) return { label: msg('datasets.freshness.staleCount', { count: counts.stale }), stale: true };
+  if (counts.fresh > 0) return { label: msg('datasets.freshness.fresh'), stale: false };
   return null;
 }
 
-/** "2 h" or "3 d": an interval as a badge's tooltip says it. */
-export function formatInterval(ms: number): string {
+/** "2 hr" or "3 days" ("2 h", "3 j"): an interval as a badge's tooltip says it. */
+export function formatInterval(format: Formatter, ms: number): string {
+  const unit = (value: number, name: 'minute' | 'hour' | 'day') =>
+    format.number(value, { style: 'unit', unit: name, unitDisplay: 'short', maximumFractionDigits: 1 });
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  if (minutes < 60) return unit(Math.max(1, minutes), 'minute');
   const hours = ms / 3_600_000;
-  if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
-  const days = ms / DAY_MS;
-  return `${Number.isInteger(days) ? days : days.toFixed(1)} d`;
+  if (hours < 48) return unit(hours, 'hour');
+  return unit(ms / DAY_MS, 'day');
 }

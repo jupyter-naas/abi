@@ -42,6 +42,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coordination.leader import (
 from naas_abi.apps.nexus.apps.api.app.services.exceptions import (
     register_service_exception_handlers,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
 from naas_abi.apps.nexus.apps.api.app.services.idp.paths import is_idp_path
 from naas_abi.apps.nexus.apps.api.app.services.ollama import (
     DEFAULT_MODEL,
@@ -113,13 +114,15 @@ def _invalidate_settings_cache() -> None:
 _identity_graph_sync_lock: asyncio.Lock | None = None
 
 
-async def _sync_identity_graph() -> None:
+async def _sync_identity_graph(rebuild: bool = True) -> None:
     """Rebuild graph/nexus-identity from Postgres and the running configuration:
     users and persons, organizations, workspaces, memberships and access roles,
     features and policies, and their setup processes. Event payloads only hold
-    ids; this graph resolves them to people. One at a time: the boot's and one an
+    ids; this graph resolves them to people. Then the platform's graphs (#2235), from the
+    same snapshot, for the administrators to read. One at a time: the boot's and one an
     identity event scheduled would each read everything and rewrite the same graph,
-    in this process or another.
+    in this process or another. ``rebuild``: a start, which writes the identity graph even
+    unchanged.
     """
     global _identity_graph_sync_lock
     from naas_abi.apps.nexus.apps.api.app.core import database
@@ -135,39 +138,19 @@ async def _sync_identity_graph() -> None:
         async with advisory_lock.held(
             database.async_engine, advisory_lock.IDENTITY_GRAPH_LOCK, what="Identity graph sync"
         ):
-            await _sync_identity_graph_now()
+            await _sync_identity_graph_now(rebuild)
 
 
-async def _sync_identity_graph_now() -> None:
+async def _sync_identity_graph_now(rebuild: bool) -> None:
     _log = logging.getLogger(__name__)
     try:
-        from naas_abi import ABIModule
         from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-        from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import live_settings
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__postgres import (  # noqa: E501
-            IdentitySourceSecondaryAdapterPostgres,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__settings import (  # noqa: E501
-            PlatformConfigurationSourceSettings,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
-            IdentityGraphStoreSecondaryAdapterTripleStore,
-        )
-        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.service import (
-            IdentityGraphService,
+        from naas_abi.apps.nexus.apps.api.app.services.identity_graph.factory import (
+            identity_graph_service,
         )
 
         async with AsyncSessionLocal() as session:
-            service = IdentityGraphService(
-                source=IdentitySourceSecondaryAdapterPostgres(session),
-                store=IdentityGraphStoreSecondaryAdapterTripleStore(
-                    lambda: ABIModule.get_instance().engine.services.triple_store
-                ),
-                platform=PlatformConfigurationSourceSettings(
-                    settings_getter=live_settings,
-                    module_config_getter=lambda: ABIModule.get_instance().configuration,
-                ),
-            )
+            service = identity_graph_service(session)
             # Boot races Fuseki writes from schema load and seeds. A single
             # CLEAR/DROP can lose the dataset lock; retry rather than skip.
             delays = (0.0, 2.0, 8.0)
@@ -176,7 +159,7 @@ async def _sync_identity_graph_now() -> None:
                 if delay:
                     await asyncio.sleep(delay)
                 try:
-                    result = await service.sync()
+                    result = await service.sync(rebuild=rebuild)
                     break
                 except Exception:
                     if attempt == len(delays) - 1:
@@ -189,40 +172,45 @@ async def _sync_identity_graph_now() -> None:
                     )
         assert result is not None
         _log.info(
-            "✓ Identity graph synced (%d users, %d organizations, %d workspaces, %d memberships, %d triples)",
+            "✓ Identity graph synced (%d users, %d organizations, %d workspaces, %d memberships, %s triples)",
             result.users,
             result.organizations,
             result.workspaces,
             result.memberships,
-            result.triples,
+            "unchanged" if result.triples is None else result.triples,
         )
     except Exception:
         _log.exception("Background identity graph sync failed (non-fatal)")
 
 
-_identity_graph_sync_task: asyncio.Task | None = None
+async def _follow_identity_change(_what: str) -> None:
+    from naas_abi_core.engine.call_context import as_service_account
+
+    # Housekeeping, whoever's change asked for it: Nexus's own account.
+    with as_service_account("api"):
+        await _sync_identity_graph(rebuild=False)
 
 
-def _schedule_identity_graph_sync(_published: int = 0, delay_seconds: float = 2.0) -> None:
-    """Rebuild the identity graph shortly after identity events, coalescing bursts
-    (a config seed or a bulk invite commits many changes in a row)."""
-    global _identity_graph_sync_task
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    if _identity_graph_sync_task is not None and not _identity_graph_sync_task.done():
-        return
+# On a large install a sync takes seconds: under a steady flow of changes, the next one
+# waits as long as the last one took.
+_identity_graph_changes = Debouncer(_follow_identity_change, 2.0, spacing=1.0, max_spacing=60.0)
 
-    async def _later() -> None:
-        from naas_abi_core.engine.call_context import as_service_account
 
-        await asyncio.sleep(delay_seconds)
-        # Housekeeping, whoever's commit scheduled it: Nexus's own account.
-        with as_service_account("api"):
-            await _sync_identity_graph()
+def _schedule_identity_graph_sync(*_changed: Any) -> None:
+    """Rebuild the identity graph and the platform's graphs shortly after a change,
+    coalescing bursts (a config seed or a bulk invite commits many in a row)."""
+    _identity_graph_changes.schedule("identity graph")
 
-    _identity_graph_sync_task = loop.create_task(_later())
+
+def _follow_access_changes() -> None:
+    """The platform's graphs say each person's roles and each workspace's offer, which
+    IAM holds: their changes ask for a sync, as the identity events do."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+    from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
+
+    _identity_graph_changes.bind(asyncio.get_running_loop())
+    AUTHZ.on_offers_changed(_schedule_identity_graph_sync)
+    MEMBERSHIPS.on_roles_changed(_schedule_identity_graph_sync)
 
 
 def _install_drive_writers() -> None:
@@ -761,11 +749,15 @@ async def _offer_moves() -> None:
     (``org_people_view``), each organization's one access policy, its own
     (``organization_access``: a copy of "<O> access", where IAM will not give it in place,
     carries what the moves above wrote), and, last, what its organization's access denies
-    taken out of each workspace's offer (``organization_refusals``, issue #2052). Not while
-    IAM's moves wait: the next start does it."""
+    taken out of each workspace's offer (``organization_refusals``, issue #2052), then each
+    organization's access still in an older form made an allow-list
+    (``organization_allow_lists``, issue #2137), and the created ontologies the workspaces
+    offer opened in their organizations' (``created_ontologies_bound``, issue #2295). Not
+    while IAM's moves wait: the next start does it."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
     from naas_abi.apps.nexus.apps.api.app.services.iam import (
         authz,
+        created_ontologies_bound,
         files_offer,
         given_data_offer,
         graphs_offer,
@@ -774,6 +766,7 @@ async def _offer_moves() -> None:
         ontologies_offer,
         org_people_view,
         organization_access,
+        organization_allow_lists,
         organization_refusals,
         search_sources_offer,
     )
@@ -792,6 +785,8 @@ async def _offer_moves() -> None:
         given_data_offer,
         organization_access,
         organization_refusals,
+        organization_allow_lists,
+        created_ontologies_bound,
     ):
         try:
             async with AsyncSessionLocal() as db:
@@ -828,6 +823,29 @@ async def _copy_audit_history() -> None:
             continue
         if report is not None:
             log.info(f"The {what} history copied into the event log: {report.to_json()}")
+
+
+async def _restore_lost_ontologies() -> None:
+    """The ontologies made in workspaces whose catalog entry a platform rebuild removed
+    before #2199, given back to the workspace that made them (``ontology/sharing``); then
+    the version histories of ontologies deleted long ago, purged (#2200). Retried at the
+    next start when it cannot run."""
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.sharing import (
+        restore_lost_ontologies,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.registry import ServiceRegistry
+
+    try:
+        await restore_lost_ontologies(ServiceRegistry.instance().ontology)
+    except Exception:  # noqa: BLE001 - retried at the next start
+        logging.getLogger(__name__).exception(
+            "Lost ontologies were not restored: the next start retries"
+        )
+    try:
+        # The histories of ontologies deleted 30 days ago (#2200); a deletion purges too.
+        await ServiceRegistry.instance().ontology.purge_histories()
+    except Exception:  # noqa: BLE001 - retried at the next start or deletion
+        logging.getLogger(__name__).exception("Old ontology histories were not purged")
 
 
 async def _place_workspace_resources() -> None:
@@ -939,6 +957,16 @@ async def _startup(app: FastAPI) -> None:
 
     await _after_boot(app)
     _check_relying_apps()
+
+    # The Slides render check's Chromium, warm before the first save (#2205).
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import start_render_pool
+
+    start_render_pool()
+
+    # The agent's export_deck on the export service (#2208), on this process's loop.
+    from naas_abi.apps.nexus.apps.api.app.services.slides.agent import register_deck_exporter
+
+    register_deck_exporter(app)
 
 
 def _check_relying_apps() -> None:
@@ -1052,6 +1080,7 @@ async def _after_boot(app: FastAPI) -> None:
     # may have changed users, workspaces and organizations).
     await asyncio.to_thread(_invalidate_settings_cache)
 
+    _follow_access_changes()
     # Tasks copy the context they are created in: Nexus's own housekeeping.
     with as_service_account("api"):
         # After seeds, so seeded users/workspaces are in the graph on first boot. By
@@ -1071,6 +1100,11 @@ async def _after_boot(app: FastAPI) -> None:
         # The access move's report: who gains and loses what, compared from IAM as
         # it was before the move, while the API serves.
         asyncio.create_task(_complete_access_report())
+        # Ontologies a platform rebuild took out of their workspace's catalog (#2199),
+        # given back, by one of the API processes starting together.
+        asyncio.create_task(
+            run_claimed("ontology.restore", BOOT_JOB_SECONDS, _restore_lost_ontologies)
+        )
 
     # The graph read model (#1737): bound to this loop, reconciled once in the background.
     try:
@@ -1204,6 +1238,14 @@ async def _shutdown(app: FastAPI) -> None:
         task.cancel()
     _BACKGROUND.clear()
     _stop_coordination()
+
+    from naas_abi.apps.nexus.apps.api.app.services.slides.deck_check import stop_render_pool
+
+    stop_render_pool()
+
+    from naas_abi.apps.nexus.slides.export_port import set_deck_exporter
+
+    set_deck_exporter(None)
 
     from naas_abi.apps.nexus.apps.api.app.services.oidc import sign_in_log
 
@@ -1729,6 +1771,12 @@ def create_app(app: FastAPI | None = None):
         app.state._nexus_api_patched = True
 
     # Wrap app with WebSocket support (must be LAST, after all middleware)
+    from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.primary import (
+        ontology__primary_adapter__socket as ontology_socket,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.websocket import runtime as websocket_runtime
+
+    ontology_socket.register(websocket_runtime.sio)
     asgi_app = init_websocket(app)
     app.state._nexus_asgi_app = asgi_app
     return asgi_app

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { RequestPreview, activityLogView, statusClass } from './activity-log';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -50,10 +51,10 @@ describe('activity log view', () => {
     const level = activityLogView.level!(1, 'user%3Au1');
     mounted = await mount(Show, { node: level.columns!.map((c) => c.render(request)) });
 
-    expect(level.columns!.map((c) => c.label)).toEqual(['Method', 'Status', 'Took', 'When']);
+    expect(level.columns!.map((c) => en(c.label))).toEqual(['Method', 'Status', 'Took', 'When']);
     expect(mounted.host.querySelector('.data-activity-log-method-delete')?.textContent).toBe('DELETE');
     expect(mounted.host.querySelector('.data-activity-log-status-5xx')?.textContent).toBe('503');
-    expect(mounted.host.querySelector('.data-activity-log-slow')?.textContent).toBe('2.4 s');
+    expect(mounted.host.querySelector('.data-activity-log-slow')?.textContent).toBe('2.4 sec');
   });
 
   it('shows actors with their kind', async () => {
@@ -61,7 +62,7 @@ describe('activity log view', () => {
     mounted = await mount(Show, { node: activityLogView.level!(0, '').columns![0].render(actor) });
 
     expect(mounted.host.textContent).toBe('user');
-    expect(activityLogView.nounFor!(actor, 0).one).toBe('actor');
+    expect(en(activityLogView.nounFor!(actor, 0).one)).toBe('actor');
   });
 
   it('previews a request: line, stats, query, body', async () => {

@@ -118,4 +118,28 @@ describe('the datasets list on the resource cache', () => {
     await useDatasetsStore.getState().fetchDatasets('ws-1');
     expect(lists()).toHaveLength(1);
   });
+
+  it('keeps a namespace label when the held list is shown again', async () => {
+    api = fakeApi(({ method, path, url }) => {
+      const ws = url.searchParams.get('workspace_id') ?? '';
+      if (method === 'GET' && path === '/api/datasets/') {
+        return Response.json({
+          datasets: tables[ws] ?? [],
+          namespaces: [{ namespace: 'finance', label: 'Finance', description: 'Ledgers.' }],
+        });
+      }
+      if (method === 'GET' && path === '/api/datasets/rows') {
+        const namespace = url.searchParams.get('namespace') ?? '';
+        const rows = Object.fromEntries((tables[ws] ?? []).filter((t) => t.namespace === namespace).map((t) => [t.name, 5]));
+        return Response.json({ namespace, rows });
+      }
+      return undefined;
+    });
+    await useDatasetsStore.getState().fetchDatasets('ws-1');
+    expect(useDatasetsStore.getState().datasets.find((t) => t.namespace === 'finance')?.namespace_label).toBe('Finance');
+    await useDatasetsStore.getState().fetchDatasets('ws-1');
+    expect(lists()).toHaveLength(1);
+    expect(useDatasetsStore.getState().datasets.find((t) => t.namespace === 'finance')?.namespace_label).toBe('Finance');
+    expect(useDatasetsStore.getState().datasets.find((t) => t.namespace === 'hr')?.namespace_label).toBeUndefined();
+  });
 });

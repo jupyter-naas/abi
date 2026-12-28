@@ -1349,17 +1349,20 @@ async def test_build_abi_injection_preamble_includes_open_slides_deck() -> None:
     assert "Open Slides presentation" in preamble
     assert "q3-br" in preamble
     assert "Do not ask which deck" in preamble
-    assert "Edit HTML sections only" in preamble
-    assert "buildPptx" in preamble
+    assert "never HTML or CSS" in preamble
+    assert "buildPptx" not in preamble
     assert "Plan, then write" in preamble
-    assert "write_slides_sections" in preamble
+    assert "add_slide" in preamble and "set_slots" in preamble
+    assert "write_slides_sections" not in preamble
     assert "web_search" in preamble
     assert "start editing immediately" not in preamble
     assert "today:" in preamble
 
 
 @pytest.mark.asyncio
-async def test_build_abi_injection_preamble_namespaces_deck_when_path_omitted() -> None:
+async def test_build_abi_injection_preamble_names_no_deck_file() -> None:
+    """A deck is deck.json in the workspace's repository: the tools find it by its
+    slug, the prompt names no file or branch for the model to write."""
     service = ChatService(adapter=SimpleNamespace())
     preamble = await service.build_abi_injection_preamble(
         prior_messages=[SimpleNamespace(role="assistant", content="Hello")],
@@ -1368,8 +1371,8 @@ async def test_build_abi_injection_preamble_namespaces_deck_when_path_omitted() 
         client_context={"slides": {"slug": "untitled-mtsg9zse"}},
     )
     assert preamble is not None
-    assert "slides/ws-894202a3986f/untitled-mtsg9zse/deck.html" in preamble
-    assert "slides/untitled-mtsg9zse/deck.html" not in preamble
+    assert "- slug: untitled-mtsg9zse" in preamble
+    assert "deck.html" not in preamble
 
 
 _APPS_PANE_CONTEXT = {

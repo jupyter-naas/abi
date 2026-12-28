@@ -144,11 +144,12 @@ async def transcribe_audio(
         detail = response.text if response.text else ""
         return JSONResponse(
             {
-                "error": f"Transcription failed ({response.status_code})",
+                "error": f"Transcription failed: the provider answered {response.status_code}",
                 "detail": detail,
                 "conversation_id": preserved_conversation_id,
             },
-            status_code=response.status_code,
+            # The provider's 401 is about the platform's key, never the caller's session.
+            status_code=502,
         )
 
     try:

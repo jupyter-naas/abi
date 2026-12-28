@@ -5,6 +5,7 @@
 
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useEffect } from 'react';
 import { useWebSocket } from '@/contexts/websocket-context';
 import { Circle } from 'lucide-react';
@@ -15,6 +16,7 @@ interface PresenceIndicatorProps {
 }
 
 export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicatorProps) {
+  const t = useTranslations('shell.presence');
   const { presenceUsers, joinWorkspace, leaveWorkspace, isConnected } = useWebSocket();
 
   useEffect(() => {
@@ -35,21 +37,21 @@ export function PresenceIndicator({ workspaceId, users = [] }: PresenceIndicator
     <div className="flex items-center gap-2 px-4 py-2 border-b border-border/40">
       <Circle className="h-2 w-2 fill-green-500 text-green-500" />
       <span className="text-xs text-muted-foreground">
-        {onlineUsers.length} {onlineUsers.length === 1 ? 'person' : 'people'} online
+        {t('online', { count: onlineUsers.length })}
       </span>
       
-      <div className="flex -space-x-2 ml-2">
+      <div className="flex ms-2">
         {onlineUsers.slice(0, 5).map((user) => (
           <div
             key={user.id}
-            className="flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-xs font-medium border-2 border-background"
+            className="-ms-2 first:ms-0 flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-xs font-medium border-2 border-background"
             title={user.name}
           >
             {user.name.split(' ').map(n => n[0]).join('').toUpperCase()}
           </div>
         ))}
         {onlineUsers.length > 5 && (
-          <div className="flex items-center justify-center h-6 w-6 rounded-full bg-muted border-2 border-background">
+          <div className="-ms-2 flex items-center justify-center h-6 w-6 rounded-full bg-muted border-2 border-background">
             <span className="text-[10px] text-muted-foreground">
               +{onlineUsers.length - 5}
             </span>

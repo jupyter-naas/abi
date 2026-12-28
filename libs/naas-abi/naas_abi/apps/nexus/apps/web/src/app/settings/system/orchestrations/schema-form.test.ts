@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { INGEST_SCHEMA } from './jobs-fixtures';
+import { testText } from '@/i18n/testing';
+import type { Text } from '@/i18n/message';
+
+// Issues name their fault with a message of the catalog: compared in English.
+const english = testText();
+const en = <I extends { message: Text }>(issues: I[]) => issues.map((i) => ({ ...i, message: english(i.message) }));
+const enError = (read: ReturnType<typeof parseNumber>) => ('error' in read ? { error: english(read.error) } : read);
+import { INGEST_SCHEMA } from './jobs-fixtures.testkit';
 import {
   buildForm,
   clearDrafts,
@@ -131,19 +138,19 @@ describe('values', () => {
     expect(parseNumber(' 4 ', true)).toEqual({ value: 4 });
     expect(parseNumber('', true)).toEqual({ value: undefined });
     expect(parseNumber('2.5', false)).toEqual({ value: 2.5 });
-    expect(parseNumber('2.5', true)).toEqual({ error: 'Enter a whole number.' });
-    expect(parseNumber('abc', false)).toEqual({ error: 'Enter a number.' });
-    expect(parseNumber('Infinity', false)).toEqual({ error: 'Enter a number.' });
+    expect(enError(parseNumber('2.5', true))).toEqual({ error: 'Enter a whole number.' });
+    expect(enError(parseNumber('abc', false))).toEqual({ error: 'Enter a number.' });
+    expect(enError(parseNumber('Infinity', false))).toEqual({ error: 'Enter a number.' });
   });
 });
 
 describe('validate', () => {
   it('accepts what matches', () => {
-    expect(validate(INGEST_SCHEMA, { filter: 'news', limit: 3, tags: ['a'], window: { days: 1 }, mode: 'full' })).toEqual([]);
+    expect(en(validate(INGEST_SCHEMA, { filter: 'news', limit: 3, tags: ['a'], window: { days: 1 }, mode: 'full' }))).toEqual([]);
   });
 
   it('names each fault at its pointer', () => {
-    const issues = validate(INGEST_SCHEMA, { limit: 0, dry_run: 'yes', mode: 'slow', tags: ['a', 2], window: { days: 1.5 } });
+    const issues = en(validate(INGEST_SCHEMA, { limit: 0, dry_run: 'yes', mode: 'slow', tags: ['a', 2], window: { days: 1.5 } }));
 
     expect(issues).toEqual([
       { path: '/filter', message: 'Required.' },
@@ -166,13 +173,13 @@ describe('validate', () => {
       additionalProperties: false,
     };
 
-    expect(validate(schema, { s: 'A', n: 0, l: [] }).map((i) => i.path + ' ' + i.message)).toEqual([
+    expect(en(validate(schema, { s: 'A', n: 0, l: [] })).map((i) => i.path + ' ' + i.message)).toEqual([
       '/s At least 2 characters.',
       '/s Must match ^[a-z]+$.',
       '/n Greater than 0.',
-      '/l At least 1 items.',
+      '/l At least 1 item.',
     ]);
-    expect(validate(schema, { s: 'abcd', n: 11, l: [1, 2, 3], other: 1 }).map((i) => i.path)).toEqual(['/s', '/n', '/l', '/other']);
+    expect(en(validate(schema, { s: 'abcd', n: 11, l: [1, 2, 3], other: 1 })).map((i) => i.path)).toEqual(['/s', '/n', '/l', '/other']);
   });
 
   it('follows references, optional wrappers and unions', () => {
@@ -185,18 +192,18 @@ describe('validate', () => {
       },
     };
 
-    expect(validate(schema, { w: null, u: 3 })).toEqual([]);
-    expect(validate(schema, { w: {}, u: 'x' })).toEqual([{ path: '/w', message: 'Does not match any of the allowed shapes.' }]);
-    expect(validate(schema, { u: [] })).toEqual([{ path: '/u', message: 'Does not match any of the allowed shapes.' }]);
+    expect(en(validate(schema, { w: null, u: 3 }))).toEqual([]);
+    expect(en(validate(schema, { w: {}, u: 'x' }))).toEqual([{ path: '/w', message: 'Does not match any of the allowed shapes.' }]);
+    expect(en(validate(schema, { u: [] }))).toEqual([{ path: '/u', message: 'Does not match any of the allowed shapes.' }]);
   });
 
   it('ignores keywords it does not know and patterns it cannot read', () => {
-    expect(validate({ type: 'object', properties: { s: { type: 'string', pattern: '(' } }, format: 'whatever' }, { s: 'x' })).toEqual([]);
-    expect(validate({ type: 'object', properties: { s: { $ref: '#/$defs/none' } } }, { s: 1 })).toEqual([]);
+    expect(en(validate({ type: 'object', properties: { s: { type: 'string', pattern: '(' } }, format: 'whatever' }, { s: 'x' }))).toEqual([]);
+    expect(en(validate({ type: 'object', properties: { s: { $ref: '#/$defs/none' } } }, { s: 1 }))).toEqual([]);
   });
 
   it('stops at twenty faults', () => {
-    expect(validate({ type: 'array', items: { type: 'integer' } }, Array(100).fill('x'))).toHaveLength(20);
+    expect(en(validate({ type: 'array', items: { type: 'integer' } }, Array(100).fill('x')))).toHaveLength(20);
   });
 });
 
@@ -211,10 +218,10 @@ describe('form state', () => {
 
     state = editNumber(state, ['ratio'], '-', false);
     expect(state.values.ratio).toBeUndefined();
-    expect(draftIssues(form, state)).toEqual([{ path: '/ratio', message: 'Enter a number.' }]);
+    expect(en(draftIssues(form, state))).toEqual([{ path: '/ratio', message: 'Enter a number.' }]);
 
     state = editNumber(state, ['window', 'days'], '2.5', true);
-    expect(draftIssues(form, state).map((i) => i.path)).toEqual(['/ratio', '/window/days']);
+    expect(en(draftIssues(form, state)).map((i) => i.path)).toEqual(['/ratio', '/window/days']);
   });
 
   it('reports a number field that cannot be read once, not also as missing', () => {
@@ -222,8 +229,8 @@ describe('form state', () => {
     const fields = buildForm(schema)!;
     const state = editNumber({ values: {}, drafts: {} }, ['n'], 'x', true);
 
-    expect(formIssues(schema, fields, state)).toEqual([{ path: '/n', message: 'Enter a number.' }]);
-    expect(formIssues(schema, fields, { values: {}, drafts: {} })).toEqual([{ path: '/n', message: 'Required.' }]);
+    expect(en(formIssues(schema, fields, state))).toEqual([{ path: '/n', message: 'Enter a number.' }]);
+    expect(en(formIssues(schema, fields, { values: {}, drafts: {} }))).toEqual([{ path: '/n', message: 'Required.' }]);
   });
 
   it('checks number fields in lists by position and forgets their text when the list changes', () => {
@@ -232,7 +239,7 @@ describe('form state', () => {
     let state = edit({ values: {}, drafts: {} }, ['ids'], [1, 2]);
     state = editNumber(state, ['ids', 1], '2x', true);
 
-    expect(draftIssues(fields, state)).toEqual([{ path: '/ids/1', message: 'Enter a number.' }]);
+    expect(en(draftIssues(fields, state))).toEqual([{ path: '/ids/1', message: 'Enter a number.' }]);
     expect(clearDrafts(state, ['ids']).drafts).toEqual({});
     expect(pathPointer(['a/b', 0])).toBe('/a~1b/0');
   });
@@ -241,7 +248,7 @@ describe('form state', () => {
     let state = editNumber(fresh(), ['limit'], '0', true);
     state = edit(state, ['tags'], ['a']);
 
-    expect(formIssues(INGEST_SCHEMA, form, state)).toEqual([
+    expect(en(formIssues(INGEST_SCHEMA, form, state))).toEqual([
       { path: '/filter', message: 'Required.' },
       { path: '/limit', message: 'At least 1.' },
     ]);

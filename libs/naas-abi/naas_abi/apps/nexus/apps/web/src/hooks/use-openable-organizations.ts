@@ -9,18 +9,44 @@ import { openableOrganizations, organizationsOpenedByRole } from '@/hooks/use-or
 type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
 /** `role`: the caller's there, which decides the sections an organization shows them. */
-export type OpenableOrganization = { id: string; name: string; role: string | null };
+export type OpenableOrganization = {
+  id: string;
+  name: string;
+  role: string | null;
+  primaryColor: string | null;
+  accentColor: string | null;
+};
 export type OpenableOrganizationsStatus = 'checking' | 'ready' | 'error';
 
 /** How long a list stays fresh: a mount after that reads it again, showing the old one meanwhile. */
 export const OPENABLE_ORGANIZATIONS_TTL_MS = 60_000;
 
-type Listed = { id: string; name?: string | null; current_user_role?: string | null };
+type Listed = {
+  id: string;
+  name?: string | null;
+  current_user_role?: string | null;
+  primary_color?: string | null;
+  primaryColor?: string | null;
+  accent_color?: string | null;
+  accentColor?: string | null;
+};
 
-export type ListedOrganization = { id: string; name: string; currentUserRole: string | null };
+export type ListedOrganization = {
+  id: string;
+  name: string;
+  currentUserRole: string | null;
+  primaryColor: string | null;
+  accentColor: string | null;
+};
 
 function asOpenable(org: ListedOrganization): OpenableOrganization {
-  return { id: org.id, name: org.name, role: org.currentUserRole };
+  return {
+    id: org.id,
+    name: org.name,
+    role: org.currentUserRole,
+    primaryColor: org.primaryColor,
+    accentColor: org.accentColor,
+  };
 }
 
 /** `GET /api/organizations`, with the caller's role in each. Nothing when the list is refused. */
@@ -31,7 +57,13 @@ export async function fetchOrganizationList(fetcher: Fetcher = authFetch): Promi
   if (response.status === 401 || response.status === 403 || response.status === 404) return [];
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const orgs = (await response.json()) as Listed[];
-  return orgs.map((org) => ({ id: org.id, name: org.name || org.id, currentUserRole: org.current_user_role ?? null }));
+  return orgs.map((org) => ({
+    id: org.id,
+    name: org.name || org.id,
+    currentUserRole: org.current_user_role ?? null,
+    primaryColor: org.primary_color ?? org.primaryColor ?? null,
+    accentColor: org.accent_color ?? org.accentColor ?? null,
+  }));
 }
 
 /** `GET /api/organizations`, then the access of those the role does not open. */

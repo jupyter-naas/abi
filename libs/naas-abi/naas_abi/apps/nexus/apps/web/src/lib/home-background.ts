@@ -1,4 +1,5 @@
 import { authFetch } from '@/stores/auth';
+import { msg, UserError, type Message } from '@/i18n/message';
 
 /**
  * Home desk wallpaper, kept in Workspace Files under `.home/`. The API
@@ -12,14 +13,15 @@ const base = (workspaceId: string) => `/api/workspaces/${encodeURIComponent(work
 /** Max size the API accepts; checked here too so a large file fails fast. */
 export const MAX_BACKGROUND_IMAGE_BYTES = 10 * 1024 * 1024;
 
-async function errorDetail(response: Response, fallback: string): Promise<string> {
+/** A refused request: the API's `detail` as it said it, else the catalog's message. */
+async function refused(response: Response, fallback: Message): Promise<Error> {
   try {
     const data = (await response.json()) as { detail?: unknown };
-    if (typeof data.detail === 'string') return data.detail;
+    if (typeof data.detail === 'string') return new Error(data.detail);
   } catch {
     // not JSON
   }
-  return fallback;
+  return new UserError(fallback);
 }
 
 /** Stage a local file or a URL in `.home/tmp`; returns the draft's name. */
@@ -31,7 +33,7 @@ export async function stageBackgroundImage(
   if ('file' in source) body.append('file', source.file);
   else body.append('url', source.url.trim());
   const response = await authFetch(`${base(workspaceId)}/draft`, { method: 'POST', body });
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not load the image'));
+  if (!response.ok) throw await refused(response, msg('home.background.loadFailed'));
   const data = (await response.json()) as { draft: string };
   return data.draft;
 }
@@ -39,7 +41,7 @@ export async function stageBackgroundImage(
 /** The staged draft as a blob (the preview endpoint needs the auth header). */
 export async function fetchBackgroundDraft(workspaceId: string, draft: string): Promise<Blob> {
   const response = await authFetch(`${base(workspaceId)}/draft/${encodeURIComponent(draft)}`);
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not preview the image'));
+  if (!response.ok) throw await refused(response, msg('home.background.previewFailed'));
   return response.blob();
 }
 
@@ -51,7 +53,7 @@ export async function fetchBackgroundDraft(workspaceId: string, draft: string): 
 export async function fetchCurrentBackgroundImage(workspaceId: string): Promise<string | null> {
   const response = await authFetch(`${base(workspaceId)}/current`);
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not load the background image'));
+  if (!response.ok) throw await refused(response, msg('home.background.currentFailed'));
   const data = (await response.json()) as { background_image_url?: string | null };
   return data.background_image_url || null;
 }
@@ -79,9 +81,9 @@ export async function commitBackgroundImage(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...target, x: framing.x, y: framing.y, zoom: framing.zoom }),
   });
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not save the background image'));
+  if (!response.ok) throw await refused(response, msg('home.background.saveFailed'));
   const data = (await response.json()) as { background_image_url?: string | null };
-  if (!data.background_image_url) throw new Error('Could not save the background image');
+  if (!data.background_image_url) throw new UserError(msg('home.background.saveFailed'));
   return data.background_image_url;
 }
 
@@ -91,7 +93,7 @@ export async function commitBackgroundImage(
  */
 export async function removeBackgroundImage(workspaceId: string): Promise<void> {
   const response = await authFetch(base(workspaceId), { method: 'DELETE' });
-  if (!response.ok) throw new Error(await errorDetail(response, 'Could not remove the background image'));
+  if (!response.ok) throw await refused(response, msg('home.background.removeFailed'));
 }
 
 /** True for a wallpaper served by the API (needs the auth header, so no plain CSS url()). */

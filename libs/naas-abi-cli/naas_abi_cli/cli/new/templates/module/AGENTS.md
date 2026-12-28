@@ -6,7 +6,7 @@
 
 `{{module_name_snake}}` is an ABI module scaffolded with `abi new module`. It subclasses `BaseModule` from `naas_abi_core.module.Module` and registers itself in the engine's module registry when enabled in `config.yaml`.
 
-A module is the **unit of composition** in ABI: it bundles agents, integrations, workflows, pipelines, orchestrations, and ontologies behind a single declared surface (dependencies + configuration).
+A module is the **unit of composition** in ABI: it bundles agents, integrations, workflows, pipelines, and ontologies behind a single declared surface (dependencies + configuration).
 
 ## Layout
 
@@ -18,7 +18,6 @@ A module is the **unit of composition** in ABI: it bundles agents, integrations,
 ├── integrations/      # typed wrappers over third-party APIs
 ├── workflows/         # multi-step automations
 ├── pipelines/         # data pipelines
-├── orchestrations/    # Dagster definitions (legacy: projects without NATS only)
 └── ontologies/        # RDF/OWL/TTL schemas this module reasons over
 ```
 
@@ -84,7 +83,7 @@ Secrets are resolved through the `secret` service — reference them as `{% raw 
 - Agent constants exposed by every `<Name>Agent.py`:
   - `NAME`, `SLUG`, `TYPE`, `DESCRIPTION`, `AVATAR_URL`, `MODEL`, `SYSTEM_PROMPT`, `INTENTS`, plus a `create_agent(shared_state=None, configuration=None) -> IntentAgent` factory.
 - Integration files (`<Name>Integration.py`) hold the **typed API wrapper** — no LLM calls there; that goes in the agent.
-- Workflows / pipelines / orchestrations are individually testable units — add a `<Name>_test.py` next to each.
+- Workflows / pipelines are individually testable units — add a `<Name>_test.py` next to each.
 
 ## Adding things to this module
 
@@ -94,14 +93,13 @@ abi new agent <name>          ./<this-module-path>/agents
 abi new integration <name>    ./<this-module-path>/integrations
 abi new workflow <name>       ./<this-module-path>/workflows
 abi new pipeline <name>       ./<this-module-path>/pipelines
-abi new orchestration <name>  ./<this-module-path>/orchestrations  # legacy, without NATS
 ```
 
 Each command scaffolds a `PascalCase.py` file from the CLI's templates. After scaffolding, wire the new component into the module:
 
 - New **agent**: import in `agents/__init__.py` if you re-export it; register in `INTENTS` if it's discoverable by a coordinator.
 - New **integration**: typically used by an agent's tools — bind it as a tool inside the agent.
-- New **workflow / pipeline / orchestration**: expose a `run(...)` (or equivalent) entry point and add it to the relevant agent's toolset, schedule, or API route.
+- New **workflow / pipeline**: expose a `run(...)` (or equivalent) entry point and add it to the relevant agent's toolset, schedule, or API route.
 
 ## Using core services
 

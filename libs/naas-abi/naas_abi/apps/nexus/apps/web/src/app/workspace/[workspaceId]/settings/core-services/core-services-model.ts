@@ -1,29 +1,32 @@
 /**
  * Settings › Access › Services: the core services' access levels as the Users table shows them.
- * Pure: the view is `core-services.tsx`; the levels are `access-levels`' (`kind=service`).
+ * Pure: the view is `core-services.tsx`, which gives the levels' names (`useLevelLabel`); the
+ * levels are `access-levels`' (`kind=service`).
  */
-import { LEVEL_LABELS, type LevelRow } from '@/lib/access-model/access-levels';
+import type { AccessLevel, LevelRow } from '@/lib/access-model/access-levels';
+
+/** A level's name in the page's words. */
+export type LevelText = (level: AccessLevel) => string;
 
 export type ServiceColumnId = 'service' | 'access';
-export const SERVICE_COLUMNS: { id: ServiceColumnId; label: string }[] = [
-  { id: 'service', label: 'Service' },
-  { id: 'access', label: 'Access' },
-];
+/** The table's columns, headed in the page's words (`columns.<id>`). */
+export const SERVICE_COLUMN_IDS: readonly ServiceColumnId[] = ['service', 'access'];
 
-export function serviceCellValues(row: LevelRow, column: ServiceColumnId): string[] {
-  return column === 'service' ? [row.label] : [LEVEL_LABELS[row.level]];
+export function serviceCellValues(row: LevelRow, column: ServiceColumnId, level: LevelText): string[] {
+  return column === 'service' ? [row.label] : [level(row.level)];
 }
 
-export function serviceSearchTexts(row: LevelRow): string[] {
-  return [row.label, row.name, LEVEL_LABELS[row.level], ...Object.values(row.actions).flat()];
+export function serviceSearchTexts(row: LevelRow, level: LevelText): string[] {
+  return [row.label, row.name, level(row.level), ...Object.values(row.actions).flat()];
 }
 
-export const SERVICE_EXPORT_HEADERS = ['Service', 'Name', 'Access', 'Read', 'Write', 'Admin'];
-export function serviceExportRow(row: LevelRow): string[] {
+/** The export's columns: the service, its name, its access, then the actions of each level. */
+export const SERVICE_EXPORT_COLUMNS = ['service', 'name', 'access', 'read', 'write', 'admin'] as const;
+export function serviceExportRow(row: LevelRow, level: LevelText): string[] {
   return [
     row.label,
     row.name,
-    LEVEL_LABELS[row.level],
+    level(row.level),
     (row.actions.read ?? []).join('; '),
     (row.actions.write ?? []).join('; '),
     (row.actions.admin ?? []).join('; '),

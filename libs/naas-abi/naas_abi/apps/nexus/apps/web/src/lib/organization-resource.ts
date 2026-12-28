@@ -1,4 +1,4 @@
-import { defineResource, invalidateResource, pathUnder, readResource, type ReadOptions } from '@/lib/resource-cache';
+import { defineResource, invalidateResource, pathUnder, peekResource, readResource, type ReadOptions } from '@/lib/resource-cache';
 import { authFetch } from '@/stores/auth';
 
 type OrgParams = { orgId: string };
@@ -36,6 +36,18 @@ export function readOrganization(orgId: string, options?: ReadOptions): Promise<
     () => authFetch(`/api/organizations/${orgId}`, {}, { settingsCache: ORGANIZATION.backendCache }),
     options,
   );
+}
+
+/** The organization already held, with no request: its colours for the first paint of a switch. */
+export function peekOrganization(orgId: string): Record<string, unknown> | null {
+  const held = peekResource(ORGANIZATION, { orgId });
+  if (!held) return null;
+  try {
+    const data = JSON.parse(held.body) as unknown;
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function readOrganizationDomains(orgId: string, options?: ReadOptions): Promise<Response> {

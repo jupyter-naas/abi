@@ -3,16 +3,20 @@
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { BarChart3 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
-import { UserFilter, WorkspaceFilter } from './filters';
+import { OrganizationFilter, UserFilter, WorkspaceFilter } from './filters';
 import { PeriodControl } from './period-control';
 import {
   ALL,
-  DEFAULT_PERIOD,
+  filteredTimeZone,
   initialAnalyticsFilters,
-  keepUserInWorkspace,
+  narrowFilters,
+  offeredUsers,
+  offeredWorkspaces,
   periodGranularity,
+  scopeHasOrganizations,
   scopeHasWorkspaces,
   type AnalyticsFilters,
   type AnalyticsScope,
@@ -38,24 +42,26 @@ const ChatsTab = dynamic(() => import('./tabs/chats-tab').then((m) => m.ChatsTab
 const UserDetailTab = dynamic(() => import('./tabs/user-detail').then((m) => m.UserDetailTab), { loading });
 
 /** The directories (members, workspaces) do not depend on the period: read once per scope. */
-const DIRECTORY_FILTERS: AnalyticsFilters = { period: DEFAULT_PERIOD, userId: ALL, workspaceId: ALL };
+const DIRECTORY_FILTERS: AnalyticsFilters = initialAnalyticsFilters();
 
 /**
- * Nexus Analytics of one scope, as a settings section: an organization (its members across
- * its workspaces) or a workspace (its members, in it). The API resolves the scope; this
- * shows what it answers, for the period and filters picked here. Rendered inside the
- * organization's or the workspace's settings layout, it wears their theme (tokens only).
+ * Nexus Analytics of one scope, as a settings section: the platform (every organization), an
+ * organization (its members across its workspaces) or a workspace (its members, in it). The
+ * API resolves the scope; this shows what it answers, for the period and filters picked here.
+ * Rendered inside that level's settings layout, it wears its theme (tokens only).
  */
 export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
+  const t = useTranslations('analytics.section');
+  const tTabs = useTranslations('analytics.tabs');
   const { status: accessStatus, access } = useAnalyticsAccess(scope, { refresh: true });
   const canRead = access?.can_read === true;
   // The charts start with the access read. A refusal replaces them once that read answers.
   const refused = accessStatus !== 'checking' && !canRead;
-  const timeZone = access?.timezone || 'UTC';
 
   const [filters, setFilters] = useState<AnalyticsFilters>(initialAnalyticsFilters);
   const [tab, setTab] = useState<AnalyticsTab>('overview');
   const hasWorkspaces = scopeHasWorkspaces(scope);
+  const hasOrganizations = scopeHasOrganizations(scope);
 
   // A platform admin may count the platform admins too: off by default, and the
   // user list then offers them.
@@ -66,14 +72,11 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
     skip: refused || !hasWorkspaces,
   });
   const directory = useMemo(() => users.data?.directory ?? [], [users.data]);
-  // In an organization, a picked workspace narrows the user list to its members.
-  const userOptions = useMemo(
-    () =>
-      hasWorkspaces && filters.workspaceId !== ALL
-        ? directory.filter((u) => u.workspace_ids.includes(filters.workspaceId))
-        : directory,
-    [directory, hasWorkspaces, filters.workspaceId]
-  );
+  const workspaceDirectory = useMemo(() => workspaces.data?.directory ?? [], [workspaces.data]);
+  const organizations = workspaces.data?.organizations;
+  const timeZone = filteredTimeZone(filters, workspaces.data, access?.timezone || 'UTC');
+  const workspaceOptions = useMemo(() => offeredWorkspaces(filters, workspaceDirectory), [filters, workspaceDirectory]);
+  const userOptions = useMemo(() => offeredUsers(filters, directory), [filters, directory]);
 
   const userSelected = filters.userId !== ALL;
   const tabs = analyticsTabs(scope, { userSelected });
@@ -84,15 +87,13 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
     setTab('overview');
   }, []);
 
-  if (accessStatus === 'error' && !access) return <ErrorBlock message="The analytics access could not be read." />;
+  if (accessStatus === 'error' && !access) return <ErrorBlock message={t('accessFailed')} />;
   if (refused) {
     return (
       <EmptyState framed
         icon={<BarChart3 size={40} className="opacity-40" />}
-        title="You cannot read these analytics"
-        description={`Your role and policies do not let you read this ${
-          scope.kind === 'organization' ? "organization's" : "workspace's"
-        } analytics. Its owners and admins can.`}
+        title={t('refusedTitle')}
+        description={t('refusedDescription', { scope: scope.kind })}
       />
     );
   }
@@ -108,11 +109,23 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
   return (
     <div className="space-y-6 text-foreground">
       <div className="flex flex-wrap items-center gap-3">
+        {hasOrganizations && (
+          <OrganizationFilter
+            value={filters.organizationId}
+            onChange={(organizationId) =>
+              setFilters((f) => narrowFilters(f, { organizationId }, directory, workspaceDirectory))
+            }
+            organizations={organizations ?? []}
+          />
+        )}
         {hasWorkspaces && (
           <WorkspaceFilter
             value={filters.workspaceId}
-            onChange={(workspaceId) => setFilters((f) => keepUserInWorkspace(f, workspaceId, directory))}
-            workspaces={workspaces.data?.directory ?? []}
+            onChange={(workspaceId) =>
+              setFilters((f) => narrowFilters(f, { workspaceId }, directory, workspaceDirectory))
+            }
+            workspaces={workspaceOptions}
+            organizations={filters.organizationId === ALL ? organizations : undefined}
           />
         )}
         <UserFilter
@@ -136,27 +149,27 @@ export function AnalyticsSection({ scope }: { scope: AnalyticsScope }) {
                 userId: checked ? f.userId : ALL,
               }))
             }
-            label="Include admins"
-            title="Count the platform admins' visits too (platform admins only)"
+            label={t('includeAdmins')}
+            title={t('includeAdminsTitle')}
           />
         )}
       </div>
 
-      <nav aria-label="Analytics views" className="flex flex-wrap items-center gap-1 border-b border-border">
-        {tabs.map((t) => (
+      <nav aria-label={t('views')} className="flex flex-wrap items-center gap-1 border-b border-border">
+        {tabs.map((item) => (
           <button
-            key={t.key}
+            key={item.key}
             type="button"
-            aria-current={activeTab === t.key ? 'page' : undefined}
-            onClick={() => setTab(t.key)}
+            aria-current={activeTab === item.key ? 'page' : undefined}
+            onClick={() => setTab(item.key)}
             className={cn(
               '-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
-              activeTab === t.key
+              activeTab === item.key
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             )}
           >
-            {t.label}
+            {tTabs(item.key)}
           </button>
         ))}
       </nav>

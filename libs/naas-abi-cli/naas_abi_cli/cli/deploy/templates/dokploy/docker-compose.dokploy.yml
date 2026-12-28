@@ -23,7 +23,7 @@
 # machines reach the broker at wss://<PUBLIC_API_HOST>/nats through the
 # `nats-ws` relay, which runs only with the `machines` profile.
 {% else %}
-# Classic mode: RabbitMQ bus and Dagster. The engine reads config.dokploy.yaml.
+# Classic mode: RabbitMQ bus. The engine reads config.dokploy.yaml.
 {% endif %}
 # =============================================================================
 
@@ -149,6 +149,10 @@ services:
       - sh
       - -c
       - '{{ SECRETS_SETUP }} && exec uv run --no-dev python -m naas_abi_core.apps.api.api'
+    # Docker's default seccomp profile plus the user namespaces the Slides render
+    # check's Chromium sandboxes itself with (#2281, render check ADR D9).
+    security_opt:
+      - seccomp=./.deploy/docker/chromium-seccomp.json
     labels:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network
@@ -332,53 +336,6 @@ services:
     networks:
       - abi-network
 
-{% if not NATS %}
-  # -----------------------------------------------------------------------------
-  # Dagster - workflow orchestration (internal only, not routed)
-  # -----------------------------------------------------------------------------
-  dagster:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
-    volumes:
-      - dagster_home:/app/.dagster
-      - ./.deploy/docker/dagster/dagster.yaml:/app/.dagster/dagster.yaml:ro
-      - abi_secrets:{{ SECRETS_DIR }}
-{% if INCLUDE_CODING %}
-      - coding_secrets:{{ CODING_SECRETS_DIR }}:ro
-{% endif %}
-    environment:
-      - ENV=dokploy
-      - PYTHONPATH=/app
-      - DAGSTER_HOME=/app/.dagster
-      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER}
-      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD}
-      - DAGSTER_S3_LOG_BUCKET=dagster-logs
-      - MINIO_ENDPOINT_URL=http://minio:${MINIO_PORT}
-      - MINIO_REGION_NAME=us-east-1
-      - DAGSTER_PG_HOSTNAME=postgres
-      - DAGSTER_PG_USERNAME=${POSTGRES_USER}
-      - DAGSTER_PG_PASSWORD=${POSTGRES_PASSWORD}
-      - DAGSTER_PG_DB=${POSTGRES_DB}
-    command:
-      - /bin/bash
-      - -c
-      - '{{ SECRETS_SETUP }} && exec uv run --no-dev dagster dev --host 0.0.0.0 --port 3001 -m naas_abi_core.apps.dagster.dagster'
-{% if INCLUDE_CODING %}
-    depends_on:
-      coding-init:
-        condition: service_completed_successfully
-{% endif %}
-    networks:
-      - abi-network
-      # Dagster runs the engine too (telemetry.otlp_endpoint).
-      - tracing
-{% endif %}
-
   # -----------------------------------------------------------------------------
   # MinIO - S3-compatible object storage
   # -----------------------------------------------------------------------------
@@ -411,7 +368,6 @@ services:
     entrypoint: >-
       /bin/sh -c "
       until /usr/bin/mc alias set ${MINIO_ROOT_USER} http://minio:${MINIO_PORT} ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD}; do sleep 1; done &&
-      /usr/bin/mc mb -p ${MINIO_ROOT_USER}/dagster-logs || true &&
       /usr/bin/mc mb -p ${MINIO_ROOT_USER}/abi || true
       "
     networks:
@@ -587,9 +543,8 @@ services:
   # Nothing waits for it: the engine sends spans in the background and drops
   # them while Jaeger is down.
   # OTLP and the query API have no login: Jaeger is on the `tracing` network
-  # only, which the engines join and nothing else: abi, and dagster (legacy),
-  # which loads the same config. Remote modules, the IdP and mcp-server
-  # cannot read or write traces.
+  # only, which the engine (abi) joins and nothing else. Remote modules, the
+  # IdP and mcp-server cannot read or write traces.
   # The UI has no login: no host port and no Traefik route. Read traces in
   # the Nexus System app (Traces tab).
   # The image runs as uid 10001 and a new volume belongs to root: this one-shot
@@ -934,7 +889,6 @@ volumes:
   nats_data:
 {% else %}
   rabbitmq_data:
-  dagster_home:
 {% endif %}
 {% if INCLUDE_CODING %}
   coder_data:
@@ -976,7 +930,7 @@ networks:
     driver: bridge
   dokploy-network:
     external: true
-  # Jaeger and the engines (abi, dagster) only: OTLP and the query API have
+  # Jaeger and the engine (abi) only: OTLP and the query API have
   # no login. No port is published, so it is internal.
   tracing:
     driver: bridge

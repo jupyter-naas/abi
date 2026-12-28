@@ -2,6 +2,8 @@
 
 import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import { Notice } from '@/components/ui/notice';
 import { unavailableSources, type Tone } from './system-model';
 import type { JobSummary, SourceStatus } from './system-types';
@@ -19,10 +21,12 @@ export function Status({ tone, label }: { tone: Tone; label: string }) {
   );
 }
 
-export function SourceNote({ label, reason }: { label: string; reason: string }) {
+export function SourceNote({ label, reason }: { label: Text; reason: string }) {
+  const t = useTranslations('settings.platform.system.ui');
+  const text = useText();
   return (
     <Notice tone="warning" className="system-source-note">
-      <strong>{label} unavailable.</strong> {reason}
+      {t.rich('sourceUnavailable', { label: text(label), reason, strong: (chunks) => <strong>{chunks}</strong> })}
     </Notice>
   );
 }
@@ -81,13 +85,14 @@ export function Chips({ values, muted }: { values: string[]; muted?: boolean }) 
 }
 
 export function JobList({ jobs }: { jobs: JobSummary[] }) {
+  const t = useTranslations('settings.platform.system.ui');
   if (!jobs.length) return <span className="system-empty-cell">–</span>;
   return (
     <ul className="system-jobs">
       {jobs.map((job) => (
         <li key={job.name} className="system-job" title={job.description || undefined}>
           <span className="system-job-name">{job.name}</span>
-          <Chips values={job.triggers.length ? job.triggers : ['manual']} muted />
+          <Chips values={job.triggers.length ? job.triggers : [t('manual')]} muted />
         </li>
       ))}
     </ul>

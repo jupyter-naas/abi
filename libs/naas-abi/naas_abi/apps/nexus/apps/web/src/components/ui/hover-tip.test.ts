@@ -28,6 +28,16 @@ describe('placeHoverTip', () => {
     expect(under.top).toBe(137);
   });
 
+  it('goes left of its anchor in a right-to-left page, right when the left has no room (#2241)', () => {
+    const anchorAtRight = anchor(1060, 100);
+    expect(placeHoverTip(anchorAtRight, SIZE, VIEWPORT, 10, true)).toEqual({ top: 86, left: 1060 - 10 - 256, side: 'left' });
+    expect(placeHoverTip(anchor(20, 100), SIZE, VIEWPORT, 10, true).side).toBe('right');
+    const narrow = { width: 360, height: 640 };
+    const under = placeHoverTip(anchor(20, 100, 320), SIZE, narrow, 10, true);
+    expect(under.side).toBe('below');
+    expect(under.left + SIZE.width).toBe(340);
+  });
+
   it('stays inside the screen at its top and bottom edges', () => {
     expect(placeHoverTip(anchor(20, 0, 200, 10), SIZE, VIEWPORT).top).toBe(8);
     expect(placeHoverTip(anchor(20, 790, 200, 10), SIZE, VIEWPORT).top).toBe(800 - 60 - 8);

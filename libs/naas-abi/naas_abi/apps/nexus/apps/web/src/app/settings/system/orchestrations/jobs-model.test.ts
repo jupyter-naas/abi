@@ -1,4 +1,9 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
+import { ltrText } from '@/i18n/bidi';
+
+// Labels are messages of the catalog: compared in English.
+const en = testText();
 import {
   autoPauseReason,
   decodeJobsLocation,
@@ -21,8 +26,10 @@ import {
   triggerClass,
   truncatedResult,
 } from './jobs-model';
+import { rowMatchesColumnFilter } from '@/components/settings/users-table/users-table-filter';
 import { STATUS_FILTERS } from './runs-list';
-import { job, run, step, workflowJob } from './jobs-fixtures';
+import { runCellValues } from './runs-table';
+import { job, run, step, workflowJob } from './jobs-fixtures.testkit';
 
 describe('jobs model', () => {
   it("tells an automatic pause from a person's, and says why in one line", () => {
@@ -34,19 +41,29 @@ describe('jobs model', () => {
       since: '2026-12-11T09:00:00Z',
       probe_at: null,
     };
-    expect(pauseLabel(job())).toBeNull();
-    expect(pauseLabel(job({ paused: true }))).toBe('Paused');
-    expect(pauseLabel(job({ paused: true, pause: { ...pause, automatic: false } }))).toBe('Paused');
-    expect(pauseLabel(job({ paused: true, pause }))).toBe('Paused automatically');
-    expect(autoPauseReason(pause, 'UTC')).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
-    expect(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' })).toBe('1 failed run');
+    expect(en(pauseLabel(job()))).toBeNull();
+    expect(en(pauseLabel(job({ paused: true })))).toBe('Paused');
+    expect(en(pauseLabel(job({ paused: true, pause: { ...pause, automatic: false } })))).toBe('Paused');
+    expect(en(pauseLabel(job({ paused: true, pause })))).toBe('Paused automatically');
+    expect(en(autoPauseReason(pause, 'UTC'))).toBe('5 failed runs since Dec 11, 2026, 09:00:00 AM: RuntimeError: 402 Payment Required');
+    expect(en(autoPauseReason({ ...pause, failures: 1, since: null, reason: '' }))).toBe('1 failed run');
+  });
+
+  it('filters runs by the duration as it reads: "equals" and "starts with" match', () => {
+    const cells = runCellValues(run({ duration_ms: 820 }), 'duration', String);
+    expect(cells).toEqual(['820 ms']);
+    const matches = (operator: 'eq' | 'startsWith', value: string) =>
+      rowMatchesColumnFilter(cells, { conditions: [{ operator, value }] } as Parameters<typeof rowMatchesColumnFilter>[1]);
+    expect(matches('eq', '820 ms')).toBe(true);
+    expect(matches('startsWith', '82')).toBe(true);
+    expect(matches('startsWith', '4')).toBe(false);
   });
 
   it('formats durations and delays', () => {
-    expect(formatMs(820)).toBe('820 ms');
-    expect(formatMs(4200)).toBe('4.2 s');
-    expect(formatMs(185_000)).toBe('3 min 05 s');
-    expect(formatMs(4_320_000)).toBe('1 h 12 min');
+    expect(formatMs(820)).toBe(ltrText('820 ms'));
+    expect(formatMs(4200)).toBe(ltrText('4.2 s'));
+    expect(formatMs(185_000)).toBe(ltrText('3 min 05 s'));
+    expect(formatMs(4_320_000)).toBe(ltrText('1 h 12 min'));
     expect(formatMs(null)).toBe('—');
     expect(startDelay(run())).toBe(2000);
     const live = run({ status: 'RUNNING', finished_at: null, duration_ms: null });
@@ -84,7 +101,7 @@ describe('jobs model', () => {
   });
 
   it('treats skipped runs as nothing to do, never as failures', () => {
-    expect(statusLabel('SKIPPED')).toBe('Skipped');
+    expect(en(statusLabel('SKIPPED'))).toBe('Skipped');
     expect(statusTone('SKIPPED')).toBe('neutral');
     const h = health([run(), run({ status: 'SKIPPED', duration_ms: 5 }), run({ status: 'FAILED', duration_ms: 1000 })]);
     expect(h).toMatchObject({ total: 2, succeeded: 1, failed: 1, rate: 0.5, averageMs: 2000 });
@@ -211,8 +228,8 @@ describe('the orchestrations dashboard', () => {
     expect(f.upNext.map((j) => j.key)).toEqual(['b/busy', 'a/failing']);
 
     const now = Date.parse('2026-10-02T10:55:30+00:00');
-    expect(untilText('2026-10-02T11:00:00+00:00', now)).toBe('in 4 min');
-    expect(untilText('2026-10-02T10:00:00+00:00', now)).toBe('due now');
-    expect(untilText(null, now)).toBe('—');
+    expect(en(untilText('2026-10-02T11:00:00+00:00', now))).toBe(`in ${ltrText('4 min')}`);
+    expect(en(untilText('2026-10-02T10:00:00+00:00', now))).toBe('due now');
+    expect(en(untilText(null, now))).toBe('—');
   });
 });

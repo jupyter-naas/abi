@@ -1,6 +1,7 @@
 import type { Config } from 'tailwindcss';
 import plugin from 'tailwindcss/plugin';
 import { BREAKPOINTS, MEDIA } from './src/lib/breakpoints';
+import { TYPE_SCALE } from './src/lib/type-scale';
 
 const config: Config = {
   darkMode: ['class'],
@@ -73,17 +74,13 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        // Arabic first, limited to the Arabic letters by its unicode-range (app/layout.tsx): the
+        // rest stays in Inter.
+        sans: ['var(--font-arabic)', 'var(--font-inter)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-mono)', 'monospace'],
       },
-      // Two steps below text-xs, so sub-12px type is a decision made once here
-      // rather than re-invented as text-[10px]/text-[11px] at each call site.
-      // caption: page-level fine print (terms, attribution, footers).
-      // micro: dense chrome and any line that must survive a 360px viewport.
-      fontSize: {
-        caption: ['0.6875rem', { lineHeight: '0.9375rem' }],
-        micro: ['0.625rem', { lineHeight: '0.875rem' }],
-      },
+      // Below text-xs: src/lib/type-scale.ts, which cn() reads too.
+      fontSize: TYPE_SCALE,
     },
   },
   plugins: [

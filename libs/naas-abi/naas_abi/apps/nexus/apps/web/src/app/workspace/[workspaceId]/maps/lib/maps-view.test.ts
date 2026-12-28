@@ -1,3 +1,4 @@
+import { formatter } from '@/i18n/format';
 import { describe, expect, it } from 'vitest';
 import {
   formatMapsFeedAge,
@@ -60,9 +61,10 @@ describe('mapsNmBetween / formatMapsFeedAge', () => {
 
   it('formats observation age', () => {
     const now = Date.parse('2026-09-21T00:00:00Z');
-    expect(formatMapsFeedAge('2026-09-21T00:00:00Z', now)).toBe('just now');
-    expect(formatMapsFeedAge('2026-09-20T23:59:40Z', now)).toBe('20s ago');
-    expect(formatMapsFeedAge('2026-09-20T23:50:00Z', now)).toBe('10m ago');
-    expect(formatMapsFeedAge('not-a-date', now)).toBe('');
+    const format = formatter('en');
+    expect(formatMapsFeedAge(format, '2026-09-21T00:00:00Z', now)).toBe('now');
+    expect(formatMapsFeedAge(format, '2026-09-20T23:59:40Z', now)).toBe('20 seconds ago');
+    expect(formatMapsFeedAge(format, '2026-09-20T23:50:00Z', now)).toBe('10 minutes ago');
+    expect(formatMapsFeedAge(format, 'not-a-date', now)).toBe('');
   });
 });

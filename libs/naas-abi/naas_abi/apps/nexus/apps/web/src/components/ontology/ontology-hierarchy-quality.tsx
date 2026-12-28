@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useText, type Text } from '@/i18n/message';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -24,7 +26,8 @@ import { BFO_BUCKET_BY_TYPE, bfoBucketName } from '@/lib/bfo-buckets';
 import { OntologyTopicIcon } from './ontology-topic-icon';
 
 /** "Process (What)": the bucket's BFO name with the question it answers. */
-const barName = (bar: { key: string; label: string }) => (BFO_BUCKET_BY_TYPE[bar.key] ? bfoBucketName(BFO_BUCKET_BY_TYPE[bar.key]) : bar.label);
+const barName = (bar: { key: string; label: Text }, text: (value: Text) => string) =>
+  (BFO_BUCKET_BY_TYPE[bar.key] ? bfoBucketName(BFO_BUCKET_BY_TYPE[bar.key], text) : text(bar.label));
 
 const REASON_CLASS: Record<OntologyGapReason, string> = {
   label: 'is-label',
@@ -34,17 +37,21 @@ const REASON_CLASS: Record<OntologyGapReason, string> = {
 };
 
 function BfoBucketBar({ bar, onSelect }: { bar: ClassBfoBucketBar; onSelect: (bar: ClassBfoBucketBar) => void }) {
-  const count = bar.count.toLocaleString();
-  const pct = bar.pctOfTotal === null ? null : `${Math.round(bar.pctOfTotal * 100)}%`;
-  const stat = pct === null ? count : `${count} (${pct})`;
+  const t = useTranslations('ontology.hierarchyQuality');
+  const text = useText();
+  const format = useFormatter();
+  const count = format.number(bar.count);
+  const stat = bar.pctOfTotal === null ? count
+    : t('stat', { count, pct: format.number(bar.pctOfTotal, { style: 'percent', maximumFractionDigits: 0 }) });
+  const name = barName(bar, text);
   return (
     <li>
       <button type="button" className="ontology-bfo-bucket-row-button" onClick={() => onSelect(bar)}
-        aria-label={`${barName(bar)}: ${stat} of classes. Show details`}>
+        aria-label={t('barLabel', { name, stat })}>
         <div className="ontology-metadata-kind-head">
           <span className="ontology-metadata-kind-name ontology-bfo-bucket-title">
             <span className="ontology-bfo-bucket-swatch" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-            {barName(bar)}
+            {name}
           </span>
           <span className="ontology-metadata-kind-pct">{stat}</span>
         </div>
@@ -70,6 +77,9 @@ function BfoBucketDetailDialog({
   onClose: () => void;
   onOpen: (term: DictionaryTerm) => void;
 }) {
+  const t = useTranslations('ontology.hierarchyQuality');
+  const tc = useTranslations('common');
+  const text = useText();
   const members = useMemo(() => classesInBfoBucket(terms, bar.key), [terms, bar.key]);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(BUCKET_DETAIL_PAGE);
@@ -88,10 +98,11 @@ function BfoBucketDetailDialog({
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasMore, shown.length]);
-  const noun = (count: number) => (count === 1 ? 'class' : 'classes');
-  const matched = search.trim() ? ` · ${matches.length.toLocaleString()} ${matches.length === 1 ? 'match' : 'matches'}` : '';
-  const listed = hasMore ? ` · ${shown.length.toLocaleString()} listed` : '';
-  const countLabel = `${bar.count.toLocaleString()} ${noun(bar.count)} in this file${matched}${listed}`;
+  const name = barName(bar, text);
+  const countLabel = t('detailCount', {
+    count: bar.count, searching: search.trim() ? 'yes' : 'no', matches: matches.length,
+    more: hasMore ? 'yes' : 'no', listed: shown.length,
+  });
   return (
     <Dialog
       open
@@ -99,12 +110,12 @@ function BfoBucketDetailDialog({
       onClose={onClose}
       title={<span className="inline-flex items-center gap-2">
         <span className="ontology-bfo-bucket-swatch mt-0.5" style={{ backgroundColor: bar.color, borderColor: bar.border }} aria-hidden />
-        {barName(bar)}
+        {name}
       </span>}
       description={countLabel}
     >
       {members.length === 0
-        ? <p className="text-muted-foreground">No classes in this bucket for this ontology file.</p>
+        ? <p className="text-muted-foreground">{t('noClasses')}</p>
         : <>
           <label className="ontology-bfo-bucket-detail-search">
             <Search size={14} aria-hidden="true" />
@@ -112,14 +123,14 @@ function BfoBucketDetailDialog({
               type="search"
               data-autofocus=""
               value={search}
-              placeholder="Search the classes…"
-              aria-label={`Search the classes of ${barName(bar)}`}
+              placeholder={t('searchPlaceholder')}
+              aria-label={t('searchLabel', { name })}
               onChange={(event) => { setSearch(event.target.value); setLimit(BUCKET_DETAIL_PAGE); }}
             />
           </label>
           {matches.length === 0
-            ? <p className="text-muted-foreground">No class matches “{search.trim()}”.</p>
-            : <ul className="ontology-bfo-bucket-detail-list" aria-label={`Classes of ${barName(bar)}`}>
+            ? <p className="text-muted-foreground">{t('noMatch', { query: search.trim() })}</p>
+            : <ul className="ontology-bfo-bucket-detail-list" aria-label={t('classesOf', { name })}>
               {shown.map((term) => (
                 <li key={term.id}>
                   <button type="button" className="ontology-bfo-bucket-detail-row" onClick={() => { onOpen(term); onClose(); }}
@@ -128,7 +139,7 @@ function BfoBucketDetailDialog({
                     <span className="ontology-bfo-bucket-detail-text">
                       <span className="ontology-bfo-bucket-detail-name">{term.name}</span>
                       <span className="ontology-bfo-bucket-detail-sub">
-                        Subclass of: {bfoBucketSubclassChain(term, allTerms)}
+                        {t('subclassOf', { chain: bfoBucketSubclassChain(term, allTerms) })}
                       </span>
                     </span>
                   </button>
@@ -138,7 +149,7 @@ function BfoBucketDetailDialog({
             </ul>}
           {hasMore && (
             <Button variant="ghost" size="sm" className="mt-2" onClick={more}>
-              Load more
+              {tc('loadMore')}
             </Button>
           )}
         </>}
@@ -160,6 +171,9 @@ export function OntologyHierarchyQuality({
   onOpen: (term: DictionaryTerm) => void;
   onOpenNetwork: () => void;
 }) {
+  const t = useTranslations('ontology.hierarchyQuality');
+  const text = useText();
+  const format = useFormatter();
   const gaps = useMemo(() => ontologyGapItems(terms, path), [terms, path]);
   const gapCounts = useMemo(() => ontologyGapReasonCounts(gaps), [gaps]);
   const [gapQuickFilters, setGapQuickFilters] = useState<OntologyGapReason[]>([]);
@@ -178,11 +192,11 @@ export function OntologyHierarchyQuality({
   }
 
   return (
-    <section className="ontology-hierarchy-quality" aria-label="Quality and BFO distribution">
+    <section className="ontology-hierarchy-quality" aria-label={t('label')}>
       <article className="ontology-hierarchy-bfo-card" aria-labelledby="ontology-bfo-heading">
         <div className="ontology-bfo-buckets-head">
-          <h2 id="ontology-bfo-heading" className="ontology-viz-title">BFO 7 buckets</h2>
-          <button type="button" className="ontology-open-view" aria-label="Open Network" onClick={onOpenNetwork}>
+          <h2 id="ontology-bfo-heading" className="ontology-viz-title">{t('bfoHeading')}</h2>
+          <button type="button" className="ontology-open-view" aria-label={t('openNetwork')} onClick={onOpenNetwork}>
             <ArrowRight size={12} aria-hidden />
           </button>
         </div>
@@ -201,12 +215,12 @@ export function OntologyHierarchyQuality({
         </div>
       </article>
       <article className="ontology-hierarchy-gaps-card" aria-labelledby="ontology-gaps-heading">
-        <h2 id="ontology-gaps-heading" className="ontology-viz-title">To complete</h2>
-        <p className="ontology-page-section-note">Missing an rdfs:label, a skos:definition, a skos:example, or a BFO bucket (classes).</p>
+        <h2 id="ontology-gaps-heading" className="ontology-viz-title">{t('gapsHeading')}</h2>
+        <p className="ontology-page-section-note">{t('gapsNote')}</p>
         {gaps.length === 0
-          ? <p className="ontology-dashboard-empty">Every declared type in this file is complete.</p>
+          ? <p className="ontology-dashboard-empty">{t('complete')}</p>
           : <>
-            <div className="ontology-hierarchy-gap-quick" role="group" aria-label="Quick access">
+            <div className="ontology-hierarchy-gap-quick" role="group" aria-label={t('quickAccess')}>
               {ONTOLOGY_GAP_QUICK_FILTERS.map((reason) => {
                 const count = gapCounts[reason];
                 const on = gapQuickFilters.includes(reason);
@@ -219,13 +233,13 @@ export function OntologyHierarchyQuality({
                     disabled={count === 0 && !on}
                     onClick={() => toggleGapQuickFilter(reason)}
                   >
-                    {ontologyGapReasonLabel(reason)} ({count.toLocaleString()})
+                    {t('gapFilter', { label: text(ontologyGapReasonLabel(reason)), count: format.number(count) })}
                   </button>
                 );
               })}
             </div>
             {filteredGaps.length === 0
-              ? <p className="ontology-dashboard-empty">No term matches the selected filters.</p>
+              ? <p className="ontology-dashboard-empty">{t('noTermMatches')}</p>
               : <ul className="ontology-hierarchy-gap-list">
             {filteredGaps.map((item) => (
               <li key={`${item.term.type}:${item.term.id}`}>
@@ -233,13 +247,13 @@ export function OntologyHierarchyQuality({
                   title={`${item.term.name}\n${item.term.id}`}>
                   <OntologyTopicIcon subject={item.term} className="ontology-page-row-icon" />
                   <span className="ontology-hierarchy-gap-name">
-                    <span className="ontology-hierarchy-gap-kind">{item.kindLabel}</span>
+                    <span className="ontology-hierarchy-gap-kind">{text(item.kindLabel)}</span>
                     <span>{item.term.name}</span>
                   </span>
                   <span className="ontology-hierarchy-gap-reasons">
                     {item.reasons.map((reason) => (
                       <span key={reason} className={`ontology-hierarchy-gap-chip ${REASON_CLASS[reason]}`}>
-                        {ontologyGapReasonLabel(reason)}
+                        {text(ontologyGapReasonLabel(reason))}
                       </span>
                     ))}
                   </span>

@@ -57,7 +57,7 @@ CATALOG = ActionCatalog(
     actions=(
         _action("ListActors", "list", ("actor",), "list_actors"),
         _action("Query", "read", ("actor",), "query"),
-        _action("QueryStream", "read", ("actor",), *STREAM),
+        _action("QueryStream", "read", ("actor",), *STREAM, "aggregate"),
         _action("Record", "write", ("actor",), "record", "record_many"),
         _action("Shutdown", "admin", ("service",), "shutdown"),
     ),

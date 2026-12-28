@@ -1,3 +1,4 @@
+import type { Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import {
   errorText,
@@ -13,7 +14,7 @@ export const PROVIDERS_API = '/api/invitations/providers';
 
 export type Fetcher = (url: string, options?: RequestInit) => Promise<Response>;
 
-export type Answer<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
+export type Answer<T> = { ok: true; data: T } | { ok: false; status: number; error: Text };
 
 async function call<T>(fetcher: Fetcher, url: string, options?: RequestInit): Promise<Answer<T>> {
   let res: Response;

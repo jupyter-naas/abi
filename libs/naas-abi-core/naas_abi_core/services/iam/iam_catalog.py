@@ -21,6 +21,7 @@ from naas_abi_core.services.iam.catalog import (
 )
 from naas_abi_core.services.iam.IAMPorts import Seal
 from naas_abi_core.services.secret.iam_catalog import SEALS as SECRET_SEALS
+from naas_abi_core.services.triple_store.iam_catalog import SEALS as GRAPH_SEALS
 
 SERVICE = "iam"
 SUBJECT_PREFIX = "abi.iam.v1"
@@ -68,6 +69,10 @@ CATALOG = ActionCatalog(
     # 12: the accounts of the work service's agents (``agent_account``,
     # ``agent_accounts.py``): CreateAgentAccount, UpdateAgentAccount,
     # DeleteAgentAccount, in process only, sealed to ``work``.
+    # 13: 12 with the audit events of IAM's own actions (``ActionSpec.events``,
+    # ``event_types``), which came from the other side of a merge.
+    # 14: the agent accounts' actions name their event, ``ServiceAccountChange``,
+    # which IAM emits itself.
     version=14,
     resource_types=(
         ResourceType("principal", id="opaque", placement="platform"),
@@ -374,4 +379,9 @@ CATALOG = ActionCatalog(
 
 # Sealed in code, each next to its service: no policy, no API and
 # no OBO user opens them.
-SEALS: tuple[Seal, ...] = (*DOCUMENT_SEALS, *SECRET_SEALS, *AGENT_ACCOUNT_SEALS)
+SEALS: tuple[Seal, ...] = (
+    *DOCUMENT_SEALS,
+    *SECRET_SEALS,
+    *AGENT_ACCOUNT_SEALS,
+    *GRAPH_SEALS,
+)

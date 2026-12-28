@@ -1,0 +1,36 @@
+{
+  "about": "A body three times longer than its box: the text runs past its bottom.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "body": "Renewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter.\n\nRenewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter.\n\nRenewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter.\n\nRenewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter.\n\nRenewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter.\n\nRenewals carried the quarter: every region grew, and the two new partners brought their first customers in the last month of the quarter."
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "overflow",
+      "message": "slide s2, slot body: text overflows its box by 45 px; shorten it or pick a roomier layout",
+      "slide": "s2",
+      "slot": "body",
+      "item": null,
+      "limit": 0,
+      "actual": 45
+    }
+  ]
+}

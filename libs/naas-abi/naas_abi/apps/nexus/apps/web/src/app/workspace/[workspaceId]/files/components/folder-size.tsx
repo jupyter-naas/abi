@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import {
   folderStatsCache,
   formatFolderStats,
@@ -37,6 +39,8 @@ export function FolderSizeLabel({
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const entry = useFolderStatsEntry(context, path);
+  const t = useTranslations('files.folderStats');
+  const text = useText();
 
   useEffect(() => {
     const element = ref.current;
@@ -52,8 +56,8 @@ export function FolderSizeLabel({
     if (visible && !entry && batcher) batcher.request(path);
   }, [visible, entry, batcher, path]);
 
-  const label = entry?.stats ? formatFolderStats(entry.stats) : '—';
-  const title = entry ? (entry.stats ? undefined : (entry.error ?? undefined)) : 'Loading size…';
+  const label = entry?.stats ? text(formatFolderStats(entry.stats)) : '—';
+  const title = entry ? (entry.stats || !entry.error ? undefined : text(entry.error)) : t('loadingSize');
   return (
     <span ref={ref} title={title} data-testid="folder-size">
       {label}

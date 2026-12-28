@@ -8,6 +8,9 @@
  * zone. Each due time makes one task, owned by the schedule's owner; while the task of the last
  * run is open, the next due time is skipped.
  */
+import { baseLocale } from '@/i18n/resolve';
+import { registeredLocale } from '@/i18n/registry';
+import { msg, translate } from '@/i18n/message';
 import { formatSize, MAX_FILE_BYTES, MAX_TASK_BYTES } from './task-panel';
 import type {
   ClearableScheduleField,
@@ -144,10 +147,10 @@ function choiceOf(draft: ScheduleDraft): ScheduleChoice | null {
 /** Why the form cannot be sent yet, by field; empty when it can. */
 export function draftProblems(draft: ScheduleDraft): Partial<Record<'project' | 'title' | 'cron' | 'timezone', string>> {
   const problems: Partial<Record<'project' | 'title' | 'cron' | 'timezone', string>> = {};
-  if (draft.projectId === null) problems.project = 'Choose a project.';
-  if (!draft.title.trim()) problems.title = 'Give it a title.';
-  if (!draft.cron.trim()) problems.cron = 'Give the times, as a cron expression.';
-  if (!draft.timezone.trim()) problems.timezone = 'Give a time zone.';
+  if (draft.projectId === null) problems.project = translate(msg('work.schedules.problems.project'));
+  if (!draft.title.trim()) problems.title = translate(msg('work.schedules.problems.title'));
+  if (!draft.cron.trim()) problems.cron = translate(msg('work.schedules.problems.cron'));
+  if (!draft.timezone.trim()) problems.timezone = translate(msg('work.schedules.problems.timezone'));
   return problems;
 }
 
@@ -284,10 +287,10 @@ export function startColumns(workflow: Workflow | null): WorkflowColumn[] {
 export function defaultStartLabel(workflow: Workflow | null): string {
   const columns = workflow?.definition.columns ?? [];
   const first = columns.find((column) => !column.incoming) ?? columns[0];
-  if (!first) return 'The first column that is not Incoming';
+  if (!first) return translate(msg('work.schedules.start.notIncoming'));
   return columns.some((column) => column.incoming)
-    ? `The first column that is not Incoming (${first.label})`
-    : `The first column (${first.label})`;
+    ? translate(msg('work.schedules.start.notIncomingNamed', { label: first.label }))
+    : translate(msg('work.schedules.start.first', { label: first.label }));
 }
 
 // -- the list -----------------------------------------------------------------------------
@@ -303,13 +306,13 @@ export interface RunWords {
 export function runWords(run: ScheduleRun | null): RunWords | null {
   if (!run) return null;
   const outcome = run.outcome;
-  if (outcome.startsWith('created')) return { label: 'Created', tone: 'success', taskId: run.task_id };
-  if (outcome.startsWith('skipped')) return { label: 'Skipped: the last task is still open', tone: 'warning', taskId: run.task_id };
+  if (outcome.startsWith('created')) return { label: translate(msg('work.schedules.run.created')), tone: 'success', taskId: run.task_id };
+  if (outcome.startsWith('skipped')) return { label: translate(msg('work.schedules.run.skipped')), tone: 'warning', taskId: run.task_id };
   if (outcome.startsWith('failed')) {
     const reason = outcome.replace(/^failed:\s*/, '');
-    return { label: reason ? `Failed: ${reason}` : 'Failed', tone: 'destructive', taskId: run.task_id };
+    return { label: translate(reason ? msg('work.schedules.run.failedFor', { reason }) : msg('work.schedules.run.failed')), tone: 'destructive', taskId: run.task_id };
   }
-  if (outcome === 'caught up') return { label: 'Caught up', tone: 'neutral', taskId: run.task_id };
+  if (outcome === 'caught up') return { label: translate(msg('work.schedules.run.caughtUp')), tone: 'neutral', taskId: run.task_id };
   return { label: outcome, tone: 'neutral', taskId: run.task_id };
 }
 
@@ -317,13 +320,13 @@ export function runWords(run: ScheduleRun | null): RunWords | null {
 export function pausedWords(schedule: Pick<Schedule, 'paused' | 'paused_reason'>): string | null {
   if (!schedule.paused) return null;
   if (schedule.paused_reason) {
-    return 'Paused: its owner no longer works on this project. Hand it over, then resume it.';
+    return translate(msg('work.schedules.pausedOwner'));
   }
-  return 'Paused';
+  return translate(msg('work.schedules.paused'));
 }
 
 /** A due time, in the schedule's zone ("Mon 8 Dec, 09:00"); the text as given when it cannot be read. */
-export function formatDue(iso: string, timezone: string, locale?: string): string {
+export function formatDue(iso: string, timezone: string, locale: string = baseLocale(registeredLocale())): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   const options: Intl.DateTimeFormatOptions = {
@@ -344,9 +347,9 @@ export function formatDue(iso: string, timezone: string, locale?: string): strin
 
 /** The owner, for a person. */
 export function ownerWords(schedule: Pick<Schedule, 'owner_id' | 'owner_name' | 'owner_is_you'>): string {
-  if (schedule.owner_is_you) return 'You';
+  if (schedule.owner_is_you) return translate(msg('work.author.you'));
   if (schedule.owner_name) return schedule.owner_name;
-  return schedule.owner_id ? 'A person' : 'No owner';
+  return schedule.owner_id ? translate(msg('work.author.person')) : translate(msg('work.schedules.noOwner'));
 }
 
 /** In the list's order: by project name, then by title. */
@@ -406,10 +409,10 @@ export function shownTaskIds(list: readonly Schedule[]): Set<number> {
 /** Why these files may not be added to a schedule that holds `held` bytes, or null. */
 export function scheduleFileRefusal(files: readonly { name: string; size: number }[], held: number): string | null {
   const big = files.find((file) => file.size > MAX_FILE_BYTES);
-  if (big) return `${big.name} is ${formatSize(big.size)}: a file can be at most ${formatSize(MAX_FILE_BYTES)}.`;
+  if (big) return translate(msg('work.files.tooBig', { name: big.name, size: formatSize(big.size), max: formatSize(MAX_FILE_BYTES) }));
   const total = held + files.reduce((sum, file) => sum + file.size, 0);
   if (total > MAX_TASK_BYTES) {
-    return `The schedule would hold ${formatSize(total)} of files: it holds at most ${formatSize(MAX_TASK_BYTES)}.`;
+    return translate(msg('work.files.scheduleFull', { size: formatSize(total), max: formatSize(MAX_TASK_BYTES) }));
   }
   return null;
 }

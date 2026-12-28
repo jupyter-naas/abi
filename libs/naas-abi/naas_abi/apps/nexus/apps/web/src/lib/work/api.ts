@@ -15,6 +15,7 @@
  * Later pages of the Work section add their calls with `createWorkClient` (its `get`, `post`,
  * `patch`, `put`, `del`), so they share the errors.
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import type {
   Board,
   Landing,
@@ -123,14 +124,14 @@ export function errorKind(status: number, code: string | null): WorkErrorKind {
   return 'other';
 }
 
-const FALLBACK_MESSAGE: Partial<Record<WorkErrorKind, string>> = {
-  not_found: 'Not found',
-  forbidden: 'You may not do this',
-  conflict: 'Someone changed it since you read it',
-  too_large: 'The file is too large',
-  capacity: 'Too many open connections. Try again later.',
-  unavailable: 'Work is not available now. Try again.',
-  unknown: 'The result is not known. Read it again before you try again.',
+const FALLBACK_MESSAGE: Partial<Record<WorkErrorKind, Message>> = {
+  not_found: msg('work.errors.notFound'),
+  forbidden: msg('work.errors.forbidden'),
+  conflict: msg('work.errors.conflict'),
+  too_large: msg('work.errors.tooLarge'),
+  capacity: msg('work.errors.capacity'),
+  unavailable: msg('work.errors.unavailable'),
+  unknown: msg('work.errors.unknown'),
 };
 
 function numberOr(value: unknown): number | null {
@@ -179,8 +180,9 @@ export function errorFromBody(status: number, body: unknown, retryAfter: string 
     taskId = numberOr(value.task_id);
   }
   const kind = errorKind(status, code);
+  const fallback = FALLBACK_MESSAGE[kind];
   const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null;
-  return new WorkApiError(kind, status, message || FALLBACK_MESSAGE[kind] || `HTTP ${status}`, {
+  return new WorkApiError(kind, status, message || (fallback && translate(fallback)) || `HTTP ${status}`, {
     code,
     version,
     edits,
@@ -194,8 +196,8 @@ export function errorFromBody(status: number, body: unknown, retryAfter: string 
 /** Words for a person, from a refusal (a toast, a notice). */
 export function errorMessage(error: unknown): string {
   if (error instanceof WorkApiError) return error.message;
-  if (error instanceof Error && error.name === 'AbortError') return 'Cancelled';
-  return 'Work could not be reached. Check your connection.';
+  if (error instanceof Error && error.name === 'AbortError') return translate(msg('work.errors.cancelled'));
+  return translate(msg('work.errors.offline'));
 }
 
 /** A board read that names tasks (`taskIds`) names this many at most (the route's limit). */

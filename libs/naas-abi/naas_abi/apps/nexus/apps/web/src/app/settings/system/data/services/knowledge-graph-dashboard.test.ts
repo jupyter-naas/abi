@@ -31,6 +31,7 @@ const OVERVIEW: ExplorerOverview = {
   classes: [],
 };
 
+const REFUSED = 'https://ontology.example.org/graph/refused';
 const INSTANCES = {
   items: [
     { uri: 'https://ontology.example.org/id/acme', graph_uri: SALES, label: 'Acme', class_uri: 'https://ontology.example.org/Company', class_label: 'Company', properties: {} },
@@ -47,8 +48,10 @@ vi.mock('@/hooks/use-graph-request', () => ({
   },
   useGraphRequest: (endpoint: string, body: Record<string, unknown>, enabled = true) => {
     if (enabled) reads.push({ endpoint, body });
+    if ((body.graph_uris as string[] | undefined)?.includes(REFUSED))
+      return { data: null, error: 'refused', unavailable: enabled, loading: false, retry: () => undefined, refresh: () => undefined };
     const data = enabled && endpoint.endsWith('overview') ? OVERVIEW : enabled && endpoint.endsWith('catalog') ? { graphs: OVERVIEW.graphs, selected_graphs: [], classes: [] } : enabled && endpoint.endsWith('instances') ? INSTANCES : null;
-    return { data, error: null, loading: false, retry: () => undefined, refresh: () => undefined };
+    return { data, error: null, unavailable: false, loading: false, retry: () => undefined, refresh: () => undefined };
   },
 }));
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
@@ -130,10 +133,10 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     expect(reads.some((r) => r.endpoint === 'admin/explorer/instances' && (r.body.graph_uris as string[])[0] === SALES)).toBe(true);
     // The platform reads only: the table, Export above it, no individual page to open.
     expect(mounted.host.querySelector('tbody tr')?.textContent).toContain('Acme');
-    // One bar: the graph's views lead, then the database's (Paths and Timeline hidden until #2027, #2028).
+    // One bar: the graph's views lead, then the database's (Timeline hidden until #2028).
     const viewTabs = [...mounted.host.querySelectorAll('[data-testid^="view-tab-"]')].map((tab) => tab.getAttribute('data-testid'));
-    expect(viewTabs).toEqual(expect.arrayContaining(['view-tab-explore', 'view-tab-clusters']));
-    expect(viewTabs).not.toContain('view-tab-paths');
+    expect(viewTabs).toEqual(expect.arrayContaining(['view-tab-explore', 'view-tab-clusters', 'view-tab-paths']));
+    expect(viewTabs).not.toContain('view-tab-timeline');
     expect(mounted.host.querySelectorAll('[data-action="export"]')).toHaveLength(1);
     expect(mounted.host.querySelector('.graph-tabs-page .ontology-page-heading [data-action="export"]')).toBeNull();
   });
@@ -148,17 +151,30 @@ describe('Platform Settings › Data › Knowledge graph', () => {
     const instances = reads.filter((r) => r.endpoint === 'admin/explorer/instances');
     expect(instances.at(-1)?.body.class_uris).toEqual([company]);
     expect(mounted.host.querySelector('tbody tr td')?.textContent).toBe('Acme');
-    expect(mounted.host.querySelector('.knowledge-graph-detail')?.firstElementChild?.querySelector('[data-action="export"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-view-bar] [data-action="export"]')).not.toBeNull();
+  });
+
+  it('says a graph the caller may not read is not available, without its address nor its tools', async () => {
+    nav.query = `graph=${encodeURIComponent(REFUSED)}&view=instances`;
+    mounted = await mount(PlatformKnowledgeGraph, {});
+    expect(mounted.host.querySelector('[role="status"]')?.textContent).toContain('This graph is not available');
+    expect(mounted.host.textContent).not.toContain(REFUSED);
+    expect(mounted.host.textContent).not.toContain('Recount');
+    expect(mounted.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    const back = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'All graphs');
+    back?.click();
+    expect(nav.push).toHaveBeenCalled();
   });
 
   it('opens Instances on Explore, and Details', async () => {
     nav.query = `graph=${encodeURIComponent(SALES)}&view=individuals`;
     mounted = await mount(PlatformKnowledgeGraph, {});
     expect(mounted.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Instances');
-    // The graph's views shown (Paths and Timeline wait for #2027, #2028), then the database's.
+    // The graph's views shown (Timeline waits for #2028), then the database's.
     expect([...mounted.host.querySelectorAll('[aria-label="Network modes"] [role="tab"]')].map((tab) => tab.textContent)).toEqual([
       'Explore',
       'Clusters',
+      'Paths',
       'Table',
       'Gallery',
     ]);

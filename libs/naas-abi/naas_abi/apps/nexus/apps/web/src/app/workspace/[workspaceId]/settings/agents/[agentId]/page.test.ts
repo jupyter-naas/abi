@@ -31,13 +31,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => undefined }),
   usePathname: () => '/workspace/ws-1/settings/agents/agent-1',
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('@/stores/agents', () => ({
   readAgentRoster: async () => ROSTER,
   useAgentsStore: () => ({ ...STORES.agents, updateAgent: UPDATE }),

@@ -1,7 +1,8 @@
 'use client';
 
-import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { useIsomorphicLayoutEffect } from '@/hooks/use-isomorphic-layout-effect';
 import { resolveShellTitle, type ShellTitleEntry } from './shell-title-entry';
 
 /**
@@ -27,9 +28,8 @@ export function ShellTitleProvider({ children }: { children: React.ReactNode }) 
 }
 
 // Register before paint so a route change swaps the title in the same frame as
-// the page, instead of flashing the fallback. useEffect on the server, where
-// layout effects do not run.
-const useRegisterEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+// the page, instead of flashing the fallback.
+const useRegisterEffect = useIsomorphicLayoutEffect;
 
 export function useRegisterShellTitle(title?: string, subtitle?: string): void {
   const register = useContext(ShellTitleRegisterContext);

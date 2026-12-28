@@ -39,12 +39,14 @@ const byLabel = (a: AppsFacetOption, b: AppsFacetOption) =>
   a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.value.localeCompare(b.value);
 
 /**
- * The options of each picker, from the apps that exist, with how many apps each holds.
+ * The options of each picker, from the apps that exist, with how many apps each holds
+ * (``appCount`` says it in the page's language: "3 apps").
  * Values selected in the URL but absent from the list stay pickable, so they can be cleared.
  */
 export function appsFacetOptions(
   records: AppRecord[],
-  facets: AppsFacets = { category: [], module: [] },
+  facets: AppsFacets,
+  appCount: (count: number) => string,
 ): Record<AppsFacetKey, AppsFacetOption[]> {
   const categories = new Map<string, number>();
   const modules = new Map<string, { name: string; count: number }>();
@@ -60,21 +62,13 @@ export function appsFacetOptions(
   for (const value of facets.module) {
     if (!modules.has(value)) modules.set(value, { name: value.split('.').pop() || value, count: 0 });
   }
-  const count = (n: number) => `${n} ${n === 1 ? 'app' : 'apps'}`;
+  const count = appCount;
   return {
     category: [...categories].map(([value, n]) => ({ value, label: value, detail: count(n) })).sort(byLabel),
     module: [...modules]
       .map(([value, { name, count: n }]) => ({ value, label: name, detail: count(n), title: value }))
       .sort(byLabel),
   };
-}
-
-/** "All categories", the one selected value's name, or "3 modules". */
-export function appsFacetLabel(key: AppsFacetKey, selected: string[], options: AppsFacetOption[]): string {
-  const noun = key === 'category' ? 'categories' : 'modules';
-  if (!selected.length) return `All ${noun}`;
-  if (selected.length > 1) return `${selected.length} ${noun}`;
-  return options.find((o) => o.value === selected[0])?.label ?? selected[0];
 }
 
 /** `query` with `key` set to `values` (other parameters, e.g. ?open=, untouched). */
@@ -106,12 +100,9 @@ export function withAppsFacets(path: string, facets: AppsFacets): string {
   return `${path}${path.includes('?') ? '&' : '?'}${query}`;
 }
 
-/** The Apps sidebar's list (#1663): one alphabetical list, or grouped by module. */
+/** The Apps sidebar's list (#1663): one alphabetical list, or grouped by module (named by the shell). */
 export type AppsSidebarLayout = 'alphabetical' | 'modules';
-export const APPS_SIDEBAR_LAYOUTS: { value: AppsSidebarLayout; label: string }[] = [
-  { value: 'alphabetical', label: 'A–Z' },
-  { value: 'modules', label: 'Modules' },
-];
+export const APPS_SIDEBAR_LAYOUTS: { value: AppsSidebarLayout }[] = [{ value: 'alphabetical' }, { value: 'modules' }];
 /** Where the choice is remembered, per browser. */
 export const APPS_SIDEBAR_LAYOUT_KEY = 'nexus.apps.sidebarLayout';
 
@@ -129,16 +120,16 @@ const byName = (a: AppRecord, b: AppRecord) =>
 
 /**
  * The records under their module (by module path, headed by the module's name), groups by
- * name and apps by name; the external apps last, under « External ».
+ * name and apps by name; the external apps last, under ``externalLabel`` (« External »).
  */
-export function groupAppsByModule(records: AppRecord[]): AppsModuleGroup[] {
+export function groupAppsByModule(records: AppRecord[], externalLabel: string): AppsModuleGroup[] {
   const groups = new Map<string, AppsModuleGroup>();
   for (const record of records) {
     const key = record.modulePath || EXTERNAL_GROUP_KEY;
     let group = groups.get(key);
     if (!group) {
       group = key === EXTERNAL_GROUP_KEY
-        ? { key, label: 'External', records: [] }
+        ? { key, label: externalLabel, records: [] }
         : { key, label: record.module || key.split('.').pop() || key, title: key, records: [] };
       groups.set(key, group);
     }

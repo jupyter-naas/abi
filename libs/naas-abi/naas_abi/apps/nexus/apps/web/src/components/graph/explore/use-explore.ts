@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { authFetch } from '@/stores/auth'
+import { msg, type Text } from '@/i18n/message'
 import { discoveredToColumns } from '@/lib/graph-query/columns'
 import {
   fetchColumns,
@@ -61,14 +62,14 @@ export interface UseExplore {
 
   discovered: DiscoveredColumn[]
   discoveredLoading: boolean
-  discoveryError: string | null
+  discoveryError: Text | null
   retryDiscovery: () => void
   /** Anchor key the current `discovered` belongs to (empty while a new grain loads). */
   discoveredFor: string
 
   result: GraphQueryResponse | null
   running: boolean
-  error: string | null
+  error: Text | null
   rowsLoadingMore: boolean
 
   /** Flattened convenience: the current list spec (null in aggregate mode). */
@@ -102,14 +103,14 @@ export function useExplore(workspaceId: string): UseExplore {
   // The anchor key the current `discovered` belongs to (guards column auto-seed against
   // stale results while a new grain's discovery is in flight).
   const [discoveredFor, setDiscoveredFor] = useState('')
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null)
+  const [discoveryError, setDiscoveryError] = useState<Text | null>(null)
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0)
   const retryDiscovery = useCallback(() => setDiscoveryAttempt(n => n + 1), [])
 
   const [result, setResult] = useState<GraphQueryResponse | null>(null)
   const [running, setRunning] = useState(false)
   const [rowsLoadingMore, setRowsLoadingMore] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Text | null>(null)
   // When on, every query sends force_refresh so the server bypasses its result cache.
   const [bypassCache, setBypassCache] = useState(false)
 
@@ -199,7 +200,7 @@ export function useExplore(workspaceId: string): UseExplore {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setDiscoveryError(err instanceof GraphApiError ? err.detail : 'Could not load columns. Please retry.')
+        setDiscoveryError(err instanceof GraphApiError ? err.detail : msg('graph.explore.useExplore.columnsFailed'))
         setDiscoveredFor(anchorKey)
       })
       .finally(() => {
@@ -233,7 +234,7 @@ export function useExplore(workspaceId: string): UseExplore {
         }
       } catch (err) {
         if (token !== runToken.current) return
-        const message = err instanceof GraphApiError ? err.detail : 'Query failed'
+        const message = err instanceof GraphApiError ? err.detail : msg('graph.explore.useExplore.queryFailed')
         setError(message)
         if (mode === 'replace') setResult(null)
       } finally {

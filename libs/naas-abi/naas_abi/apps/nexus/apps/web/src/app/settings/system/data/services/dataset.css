@@ -29,11 +29,11 @@
 }
 
 .data-dataset-stats > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-dataset-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);

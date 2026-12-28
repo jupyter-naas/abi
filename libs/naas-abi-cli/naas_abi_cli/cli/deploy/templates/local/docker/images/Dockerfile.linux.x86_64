@@ -65,6 +65,18 @@ COPY --from=builder --chown=abi:abi /app/.local /app/.local
 COPY --from=builder --chown=abi:abi /app/.venv /app/.venv
 COPY --from=builder --chown=abi:abi /app/.python-version /app/.python-version
 
+# Headless Chromium for the Nexus Slides render check, which every Slides create and
+# save goes through (without it they answer 503): Playwright's headless shell and its
+# system libraries, installed by the venv's playwright (the project's uv.lock), the
+# build it drives. The API runs as abi, not root, so Chromium runs as abi too, in its
+# sandbox where the container allows user namespaces; Docker's default seccomp profile
+# does not, and it then runs without its sandbox, sealed, logged at each launch.
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN /app/.venv/bin/playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+USER abi
+
 # Copy the remaining files
 ADD --chown=abi:abi ./config.yaml /app/config.yaml
 ADD --chown=abi:abi ./Makefile /app/Makefile

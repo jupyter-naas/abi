@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
 import { useRememberSettingsPath } from '@/hooks/use-remember-settings-scope';
@@ -11,33 +12,41 @@ import { opensAccess } from '@/components/access/access-sections';
 import { organizationContainer } from '@/components/access/access-scope';
 import { useIamAccess } from '@/lib/iam-admin/use-access';
 import { readOrganization } from '@/lib/organization-resource';
+import { colorsOfOrganization, knownOrganizationBrand, type OrgSettingsBrand } from './lib/org-settings-brand';
 import { useAnalyticsAccess } from '@/hooks/use-analytics-access';
 import { useSandboxPolicyOffered } from '@/hooks/use-sandbox-policy-offered';
 import { SettingsLevelsNav } from '@/components/settings/settings-levels-nav';
 import { SettingsLayoutRoot, useWorkspaceReturnPath } from '@/components/settings/settings-shell';
-import { SettingsShellHeader } from '@/components/settings/settings-shell-header';
+import { SettingsDesktopOnly, SettingsShellHeader } from '@/components/settings/settings-shell-header';
 import { SettingsNoAccess } from '@/components/settings/settings-no-access';
 import {
   isOrgAdminRole,
   orgSectionRedirect,
   orgSettingsAccess,
-  orgSettingsIndexPath,
   orgSettingsNavForRole,
   orgSettingsSectionPath,
+  useOrgSettingsNavLabel,
 } from './lib/nav';
 import { parseOrgSettingsRoute } from './lib/org-settings-route';
 import './org-settings-layout.css';
 
 const MEMBER_PAGE = /^\/organizations\/[^/]+\/settings\/users\/(?!new(?:[/?#]|$))[^/?#]+/;
 
-export default function OrganizationSettingsLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function OrganizationSettingsLayout({ children }: { children: React.ReactNode }) {
+  // A phone opens Account alone (#2100, D3): none of the settings' reads start.
+  const isMobile = useIsMobile();
+  const t = useTranslations('settings.organization.layout');
+  if (isMobile) return <SettingsDesktopOnly label={t('desktopOnly')} />;
+  return <OrganizationSettingsShell>{children}</OrganizationSettingsShell>;
+}
+
+function OrganizationSettingsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const params = useParams();
+  const t = useTranslations('settings.organization.layout');
+  const tc = useTranslations('common');
+  const orgLabel = useOrgSettingsNavLabel();
   const orgId = params.orgId as string;
   // The list already carries the caller's role: the tabs use it without waiting for this
   // organization's own read (colours, and a role the list does not have yet).
@@ -49,7 +58,6 @@ export default function OrganizationSettingsLayout({
   const fetched = !!orgId && viewer?.orgId === orgId;
   const roleKnown = fetched || (orgsStatus !== 'checking' && !!listed);
   const viewerRole = fetched ? viewer.role : (listed?.role ?? null);
-  const isMobile = useIsMobile();
   // The organization list is the permission read for these tabs. An owner or admin sees
   // Analytics and Access at once; a read that says no takes the entry off, and the page
   // loads on its own.
@@ -78,6 +86,7 @@ export default function OrganizationSettingsLayout({
         accessKnown: listReady && !!orgId && !accessLoading,
         analyticsKnown: !!analyticsScope && analyticsEntry.status !== 'checking',
         offered: { agent_session: sandboxPolicyOffered },
+        label: orgLabel,
       }),
     [
       viewerRole,
@@ -89,28 +98,27 @@ export default function OrganizationSettingsLayout({
       analyticsScope,
       analyticsEntry.status,
       sandboxPolicyOffered,
+      orgLabel,
     ]
   );
   const navOrganization = useMemo(() => ({ id: orgId, items: visibleNav }), [orgId, visibleNav]);
-  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization, mobile: isMobile });
-  const { isDetail, section, sectionLabel } = parseOrgSettingsRoute(pathname);
+  const { tabs, level, pagesReady } = useSettingsTabs({ organization: navOrganization });
+  const { section, knownSection } = parseOrgSettingsRoute(pathname);
   // A member's page (`users/<id>`): whoever opens Access here sees what they hold there.
   const memberPage = section === 'users' && MEMBER_PAGE.test(pathname ?? '');
-  const showMobileList = isMobile && !isDetail;
-  const showMobileDetail = isMobile && isDetail;
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
 
   const [borderRadius, setBorderRadius] = useState('0');
   // The organization's colours, not the last workspace's (see SettingsLayoutRoot).
-  const [orgColors, setOrgColors] = useState<{ primary: string | null; accent: string | null }>({
-    primary: null,
-    accent: null,
-  });
+  // Known at once from the list, a previous read, or the colours this page last kept:
+  // starting empty painted Nexus green for a frame on every organization switch.
+  const [readBrand, setReadBrand] = useState<{ orgId: string; colors: OrgSettingsBrand } | null>(null);
+  const orgColors = readBrand?.orgId === orgId ? readBrand.colors : knownOrganizationBrand(orgId, listed);
 
   // Reopened only once its section opens: not while the role or the access is read, not
   // refused, not the index, nor a section that sends the caller to Access.
   const sectionOpens =
-    !!sectionLabel &&
+    !!knownSection &&
     (settingsAccess === 'admin' || settingsAccess === 'iam') &&
     !orgSectionRedirect({ section, memberPage, role: viewerRole, roleKnown, access, accessSettled: !accessLoading });
   useRememberSettingsPath(sectionOpens ? pathname : null);
@@ -124,9 +132,9 @@ export default function OrganizationSettingsLayout({
           setViewer({ orgId, role: data.current_user_role ?? null });
           const radius = data.loginBorderRadius ?? data.login_border_radius ?? '0';
           setBorderRadius(radius);
-          setOrgColors({
-            primary: data.primary_color ?? data.primaryColor ?? null,
-            accent: data.accent_color ?? data.accentColor ?? null,
+          setReadBrand({
+            orgId,
+            colors: colorsOfOrganization(data) ?? { primary: null, accent: null },
           });
         }
 
@@ -170,52 +178,25 @@ export default function OrganizationSettingsLayout({
     currentWorkspaceId
   );
 
-  const handleBack = () => {
-    if (showMobileDetail) {
-      router.push(orgSettingsIndexPath(orgId));
-      return;
-    }
-    router.push(workspaceHref);
-  };
-
-  const showNav = !showMobileDetail;
-  // On a phone the section list is the index; with no section, the refusal is shown instead.
-  const showMain = !showMobileList || settingsAccess === 'none';
+  const handleBack = () => router.push(workspaceHref);
 
   return (
-    <SettingsLayoutRoot brand={orgColors} borderRadius={borderRadius}>
+    <SettingsLayoutRoot brand={orgColors ?? null} brandPending={orgColors === undefined} borderRadius={borderRadius}>
       <div className="org-settings-layout-left">
-      <SettingsShellHeader
-        detailTitle={showMobileDetail ? sectionLabel : null}
-        tabs={showMobileDetail ? undefined : tabs}
-        tabsPending={!showMobileDetail && !pagesReady}
-        onBack={handleBack}
-        backAriaLabel={showMobileDetail ? 'Back to settings' : 'Back to workspace'}
-      />
+      <SettingsShellHeader tabs={tabs} tabsPending={!pagesReady} onBack={handleBack} backAriaLabel={tc('backToWorkspace')} />
 
-      <div
-        data-org-settings-body=""
-        className={
-          showMobileList
-            ? 'org-settings-layout-body org-settings-layout-body-mobile-list'
-            : showMobileDetail
-              ? 'org-settings-layout-body org-settings-layout-body-mobile-detail'
-              : 'org-settings-layout-body'
-        }
-      >
-        {showNav && <SettingsLevelsNav level={level} mobileList={showMobileList} />}
+      <div data-org-settings-body="" className="org-settings-layout-body">
+        <SettingsLevelsNav level={level} />
 
-        {showMain && (
-          <div className="org-settings-layout-main">
-            <div className="org-settings-layout-content">
-              {settingsAccess === 'none' ? (
-                <SettingsNoAccess of="organization" />
-              ) : settingsAccess === 'unknown' ? null : (
-                children
-              )}
-            </div>
+        <div className="org-settings-layout-main">
+          <div className="org-settings-layout-content">
+            {settingsAccess === 'none' ? (
+              <SettingsNoAccess of="organization" />
+            ) : settingsAccess === 'unknown' ? null : (
+              children
+            )}
           </div>
-        )}
+        </div>
       </div>
       </div>
     </SettingsLayoutRoot>

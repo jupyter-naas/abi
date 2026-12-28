@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RotateCcw, Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
@@ -55,6 +56,8 @@ export interface WorkflowEditorProps {
 }
 
 export function WorkflowEditor({ api, workspaceId, workflow, options, others, editable, onSaved, onReload }: WorkflowEditorProps) {
+  const t = useTranslations('work.editor');
+  const tCommon = useTranslations('common');
   const [state, setState] = useState<WorkflowDraft>(() => draftOf(workflow));
   const draft = state.draft;
   // The read that the draft started from: a column that it has keeps its id.
@@ -204,7 +207,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
       lastRead.current = outcome.workflow;
       setState(draftOf(outcome.workflow));
       onSaved(outcome.workflow);
-      toast({ title: `${outcome.workflow.name} is saved`, tone: 'success' });
+      toast({ title: t('saved', { name: outcome.workflow.name }), tone: 'success' });
     } else if (outcome.kind === 'conflict') {
       setRefusal(null);
       setNotice(outcome.message);
@@ -252,31 +255,31 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
 
   return (
     <div className="work-flow-editor" data-testid="workflow-editor" data-dirty={dirty ? 'true' : 'false'}>
-      <div className="work-flow-bar" role="toolbar" aria-label="Workflow editor">
+      <div className="work-flow-bar" role="toolbar" aria-label={t('title')}>
         <span className="work-flow-bar-count">
           {columns} {columns === 1 ? 'column' : 'columns'}
           {limits ? ` of ${limits.columns}` : ''} · {draft.edges.length} {draft.edges.length === 1 ? 'edge' : 'edges'}
         </span>
-        {dirty && <span className="work-flow-bar-dirty">Not saved</span>}
+        {dirty && <span className="work-flow-bar-dirty">{t('notSaved')}</span>}
         <div className="work-flow-bar-end">
           <Button variant="ghost" size="sm" onClick={() => edit(WORKFLOW)}>
-            Settings
+            {tCommon('settings')}
           </Button>
           {canEdit && (
             <>
               <Button variant="secondary" size="sm" onClick={add} disabled={!canChange || !limits || columns >= limits.columns}>
-                <Plus size={14} aria-hidden="true" /> Add column
+                <Plus size={14} aria-hidden="true" /> {' '}{t('addColumn')}
               </Button>
               <Button variant="ghost" size="sm" onClick={discard} disabled={!dirty || saving}>
-                <RotateCcw size={14} aria-hidden="true" /> Discard
+                <RotateCcw size={14} aria-hidden="true" /> {' '}{t('discard')}
               </Button>
               <Button
                 size="sm"
                 onClick={() => void save()}
                 disabled={!dirty || saving || problem !== null}
-                title={problem ? problem.message : 'Save (⌘S / Ctrl+S)'}
+                title={problem ? problem.message : t('saveKey')}
               >
-                <Save size={14} aria-hidden="true" /> {saving ? 'Saving…' : 'Save'}
+                <Save size={14} aria-hidden="true" /> {saving ? tCommon('saving') : tCommon('save')}
               </Button>
             </>
           )}
@@ -288,7 +291,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
           {refusal.message}
           {refusal.at && (
             <Button variant="link" size="sm" className="work-flow-show" onClick={() => edit(refusal.at ?? WORKFLOW)}>
-              Show it
+              {t('showIt')}
             </Button>
           )}
         </Notice>

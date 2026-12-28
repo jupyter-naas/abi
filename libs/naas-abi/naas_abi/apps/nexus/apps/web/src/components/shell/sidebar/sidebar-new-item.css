@@ -27,7 +27,7 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--muted-foreground-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease;
 }

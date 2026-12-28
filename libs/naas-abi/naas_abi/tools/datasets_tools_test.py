@@ -54,7 +54,7 @@ def turn(tmp_path, monkeypatch):
             lambda slug: (SheetWorkbook(sheets=[]), "", "stub"),
         )
 
-        def persist(slug, workbook, html, message):
+        def persist(slug, workbook, html, message, *, base):
             written.extend(row for tab in workbook.sheets for row in tab.rows)
             return {"slug": slug}
 

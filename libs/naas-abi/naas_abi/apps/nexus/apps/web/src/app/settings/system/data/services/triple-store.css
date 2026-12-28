@@ -2,7 +2,7 @@
 
 .data-triple-store-iri {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -33,7 +33,7 @@
 
 .data-triple-store-meter .data-num {
   min-width: 56px;
-  text-align: right;
+  text-align: end;
   color: var(--foreground-hex);
 }
 
@@ -57,11 +57,11 @@
 }
 
 .data-triple-store-stats > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-triple-store-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -166,7 +166,7 @@
   }
 
   .data-triple-store-stats > div:nth-child(3) {
-    border-left: none;
+    border-inline-start: none;
   }
 
   .data-triple-store-meter-track {

@@ -236,7 +236,8 @@
 
 .agent-session-usage-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   background: var(--workspace-accent, var(--color-primary));
 }
 
@@ -300,11 +301,11 @@
   margin-top: var(--space-2);
 }
 .agent-session-markdown ul {
-  padding-left: var(--space-6);
+  padding-inline-start: var(--space-6);
   list-style: disc;
 }
 .agent-session-markdown ol {
-  padding-left: var(--space-6);
+  padding-inline-start: var(--space-6);
   list-style: decimal;
 }
 .agent-session-markdown a {
@@ -348,7 +349,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -372,7 +373,8 @@
 }
 
 .agent-session-thought-text {
-  margin: 4px 0 0 20px;
+  margin-block: 4px 0;
+  margin-inline: 20px 0;
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
   white-space: pre-wrap;
@@ -410,7 +412,8 @@
 }
 
 .agent-session-tool-locations {
-  padding: 0 var(--space-3) 6px 34px;
+  padding-block: 0 6px;
+  padding-inline: 34px var(--space-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   color: var(--muted-foreground-hex);
@@ -512,8 +515,8 @@
 }
 
 .agent-session-diff-no {
-  padding-right: 6px;
-  text-align: right;
+  padding-inline-end: 6px;
+  text-align: end;
   color: var(--muted-foreground-hex);
   user-select: none;
 }
@@ -529,7 +532,7 @@
 
 .agent-session-plan {
   padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--workspace-accent, var(--color-primary));
+  border-inline-start: 2px solid var(--workspace-accent, var(--color-primary));
   background: var(--surface-subtle-hex);
 }
 
@@ -748,7 +751,7 @@
 }
 
 .agent-session-file:has(.agent-session-file-remove) {
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 
 .agent-session-file[data-status='uploading'] {
@@ -821,8 +824,8 @@
 @media (max-width: 767px) {
   .agent-session-header,
   .agent-session-footer {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+    padding-inline-start: var(--space-3);
+    padding-inline-end: var(--space-3);
   }
   .agent-session-timeline {
     padding: var(--space-3);

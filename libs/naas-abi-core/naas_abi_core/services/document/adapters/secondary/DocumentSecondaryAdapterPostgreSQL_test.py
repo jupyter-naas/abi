@@ -10,6 +10,7 @@ from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapter
 from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     DocumentStorageError,
+    DocumentTimeoutError,
     FieldSpec,
     UniqueViolation,
 )
@@ -194,6 +195,24 @@ class TestDocumentSecondaryAdapterPostgreSQL(
                 )
             assert isinstance(failed.value.__cause__, QueryCanceled)
         assert adapter.collections("module") == []
+
+    def test_a_statement_out_of_time_is_a_timeout_for_the_caller(
+        self, adapter, connection_options
+    ):
+        impatient = DocumentSecondaryAdapterPostgreSQL(
+            **connection_options, statement_timeout=100
+        )
+        try:
+            with (
+                pytest.raises(DocumentTimeoutError) as failed,
+                impatient.transaction() as connection,
+            ):
+                connection.execute("SELECT pg_sleep(5)")
+            assert isinstance(failed.value, TimeoutError)
+            assert "took too long" in str(failed.value)
+            assert impatient.collections("module") == []
+        finally:
+            impatient.close()
 
     def test_pool_acquisition_timeout_uses_portable_storage_error(
         self, adapter, connection_options

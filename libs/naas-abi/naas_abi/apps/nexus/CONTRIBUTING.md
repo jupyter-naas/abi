@@ -185,7 +185,7 @@ apps/web/src/
 ├── components/       # React components
 ├── stores/           # Zustand state management
 ├── lib/              # Utilities
-└── middleware.ts     # Next.js middleware
+└── proxy.ts          # Next.js proxy (redirects, route protection)
 
 apps/api/app/
 ├── api/endpoints/    # FastAPI routes

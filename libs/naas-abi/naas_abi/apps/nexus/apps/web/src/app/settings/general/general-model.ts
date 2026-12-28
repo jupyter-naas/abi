@@ -57,13 +57,41 @@ export interface SiteRow {
    * (the addresses, and the ontology namespace, which follows `tenant.domain`).
    */
   key: string | null;
-  label: string;
+  /** Names the row on the page (`settings.platform.general.rows`). */
+  id: SiteRowId;
   value: SiteValue;
 }
 
+export type SiteRowId =
+  | 'name'
+  | 'domain'
+  | 'tabTitle'
+  | 'favicon'
+  | 'ogTitle'
+  | 'ogDescription'
+  | 'ogImage'
+  | 'logo'
+  | 'logoWide'
+  | 'emoji'
+  | 'backgroundColor'
+  | 'cardColor'
+  | 'textColor'
+  | 'fieldColor'
+  | 'cornerRadius'
+  | 'cardWidth'
+  | 'cardPadding'
+  | 'font'
+  | 'backgroundImage'
+  | 'footerText'
+  | 'termsLine'
+  | 'poweredByLine'
+  | 'webAddress'
+  | 'apiAddress'
+  | 'ontologyNamespace';
+
+/** A section, titled by the page from its id (`settings.platform.general.sections`). */
 export interface SiteSection {
   id: 'identity' | 'logo' | 'sign-in' | 'addresses';
-  title: string;
   rows: SiteRow[];
 }
 
@@ -106,51 +134,47 @@ export function siteIdentitySections(
   return [
     {
       id: 'identity',
-      title: 'Site identity',
       rows: [
-        { key: 'name', label: 'Name', value: site.name?.trim() ? text(site.name) : { kind: 'unset' } },
-        { key: 'domain', label: 'Domain', value: text(site.domain) },
-        { key: 'tab_title', label: 'Tab title', value: text(site.tab_title) },
-        { key: 'favicon_url', label: 'Favicon', value: image(site.favicon_url) },
-        { key: 'og_title', label: 'Link preview title', value: text(site.og_title) },
-        { key: 'og_description', label: 'Link preview description', value: text(site.og_description) },
-        { key: 'og_image_url', label: 'Link preview image', value: image(site.og_image_url) },
+        { key: 'name', id: 'name', value: site.name?.trim() ? text(site.name) : { kind: 'unset' } },
+        { key: 'domain', id: 'domain', value: text(site.domain) },
+        { key: 'tab_title', id: 'tabTitle', value: text(site.tab_title) },
+        { key: 'favicon_url', id: 'favicon', value: image(site.favicon_url) },
+        { key: 'og_title', id: 'ogTitle', value: text(site.og_title) },
+        { key: 'og_description', id: 'ogDescription', value: text(site.og_description) },
+        { key: 'og_image_url', id: 'ogImage', value: image(site.og_image_url) },
       ],
     },
     {
       id: 'logo',
-      title: 'Default logo',
       rows: [
-        { key: 'logo_url', label: 'Square logo', value: image(site.logo_url) },
-        { key: 'logo_rectangle_url', label: 'Wide logo', value: image(site.logo_rectangle_url) },
-        { key: 'logo_emoji', label: 'Emoji', value: text(site.logo_emoji) },
+        { key: 'logo_url', id: 'logo', value: image(site.logo_url) },
+        { key: 'logo_rectangle_url', id: 'logoWide', value: image(site.logo_rectangle_url) },
+        { key: 'logo_emoji', id: 'emoji', value: text(site.logo_emoji) },
       ],
     },
     {
       id: 'sign-in',
-      title: 'Sign-in page',
       rows: [
-        { key: 'background_color', label: 'Background color', value: color(site.background_color) },
-        { key: 'login_card_color', label: 'Card color', value: color(site.login_card_color) },
-        { key: 'login_text_color', label: 'Text color', value: color(site.login_text_color) },
-        { key: 'login_input_color', label: 'Field color', value: color(site.login_input_color) },
-        { key: 'login_border_radius', label: 'Corner radius', value: px(site.login_border_radius) },
-        { key: 'login_card_max_width', label: 'Card width', value: text(site.login_card_max_width) },
-        { key: 'login_card_padding', label: 'Card padding', value: text(site.login_card_padding) },
-        { key: 'font_family', label: 'Font', value: text(site.font_family) },
-        { key: 'login_bg_image_url', label: 'Background image', value: image(site.login_bg_image_url) },
-        { key: 'login_footer_text', label: 'Footer text', value: text(site.login_footer_text) },
-        { key: 'show_terms_footer', label: 'Terms line', value: { kind: 'flag', on: site.show_terms_footer } },
-        { key: 'show_powered_by', label: '"Powered by" line', value: { kind: 'flag', on: site.show_powered_by } },
+        { key: 'background_color', id: 'backgroundColor', value: color(site.background_color) },
+        { key: 'login_card_color', id: 'cardColor', value: color(site.login_card_color) },
+        { key: 'login_text_color', id: 'textColor', value: color(site.login_text_color) },
+        { key: 'login_input_color', id: 'fieldColor', value: color(site.login_input_color) },
+        { key: 'login_border_radius', id: 'cornerRadius', value: px(site.login_border_radius) },
+        { key: 'login_card_max_width', id: 'cardWidth', value: text(site.login_card_max_width) },
+        { key: 'login_card_padding', id: 'cardPadding', value: text(site.login_card_padding) },
+        { key: 'font_family', id: 'font', value: text(site.font_family) },
+        { key: 'login_bg_image_url', id: 'backgroundImage', value: image(site.login_bg_image_url) },
+        { key: 'login_footer_text', id: 'footerText', value: text(site.login_footer_text) },
+        { key: 'show_terms_footer', id: 'termsLine', value: { kind: 'flag', on: site.show_terms_footer } },
+        { key: 'show_powered_by', id: 'poweredByLine', value: { kind: 'flag', on: site.show_powered_by } },
       ],
     },
     {
       id: 'addresses',
-      title: 'Addresses',
       rows: [
-        { key: null, label: 'Web address', value: webAddress ? { kind: 'url', url: webAddress } : { kind: 'unset' } },
-        { key: null, label: 'API address', value: apiAddress ? { kind: 'url', url: apiAddress } : { kind: 'unset' } },
-        { key: null, label: 'Ontology namespace', value: text(site.ontology_namespace) },
+        { key: null, id: 'webAddress', value: webAddress ? { kind: 'url', url: webAddress } : { kind: 'unset' } },
+        { key: null, id: 'apiAddress', value: apiAddress ? { kind: 'url', url: apiAddress } : { kind: 'unset' } },
+        { key: null, id: 'ontologyNamespace', value: text(site.ontology_namespace) },
       ],
     },
   ];

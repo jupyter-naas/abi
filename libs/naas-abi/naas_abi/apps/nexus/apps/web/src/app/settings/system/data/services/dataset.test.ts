@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { TablePreview, csvProblem, datasetView, splitNames } from './dataset';
+import { en } from '../data-text.testkit';
 
 const table = (id: string, attributes: Record<string, string> = {}): ResourceEntry => ({
   id,
@@ -50,9 +51,9 @@ describe('datasets view', () => {
 
   it('checks CSV headers before saving', () => {
     expect(csvProblem('# rows: 2\nid,name\n1,a\n')).toBeNull();
-    expect(csvProblem('')).toMatch(/header row/);
-    expect(csvProblem('id,,name')).toMatch(/empty column/);
-    expect(csvProblem('id,name,id')).toMatch(/"id" appears twice/);
+    expect(en(csvProblem(''))).toMatch(/header row/);
+    expect(en(csvProblem('id,,name'))).toMatch(/empty column/);
+    expect(en(csvProblem('id,name,id'))).toMatch(/"id" appears twice/);
   });
 
   it('previews stats, the schema with key and partition, the rows and a query', async () => {
@@ -107,9 +108,9 @@ describe('datasets view', () => {
     const validate = datasetView.editor?.validateName;
     expect(validate?.('commits')).toBeNull();
     expect(validate?.('github/commits')).toBeNull();
-    expect(validate?.('1bad')).not.toBeNull();
-    expect(validate?.('a/b/c')).not.toBeNull();
-    expect(datasetView.deleteWarning?.(table('github/commits', { rows: '1234' }))).toContain('1,234 rows');
-    expect(datasetView.nounFor?.(table('github'), 0).one).toBe('namespace');
+    expect(en(validate?.('1bad'))).not.toBeNull();
+    expect(en(validate?.('a/b/c'))).not.toBeNull();
+    expect(en(datasetView.deleteWarning?.(table('github/commits', { rows: '1234' })))).toContain('1,234 rows');
+    expect(en(datasetView.nounFor?.(table('github'), 0).one)).toBe('namespace');
   });
 });

@@ -192,7 +192,7 @@ export function permissionReadKey(url: string, apiBase: string, options: Request
   if (target.search) return null;
   if (path === '/api/organizations' && options.cache === 'force-cache') return `http:${path}`;
   if (['/api/admin/me', '/api/admin/ping'].includes(path) ||
-      /^\/api\/(?:analytics|(?:organizations|workspaces)\/[^/]+\/analytics)\/access$/.test(path)) return `http:${path}`;
+      /^\/api\/(?:(?:admin\/)?analytics|(?:organizations|workspaces)\/[^/]+\/analytics)\/access$/.test(path)) return `http:${path}`;
   return null;
 }
 

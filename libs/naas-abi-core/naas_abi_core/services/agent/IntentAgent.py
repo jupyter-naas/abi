@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import MessagesState
 from langgraph.types import Command
 from naas_abi_core.models.Model import ChatModel
+from naas_abi_core.services.model_registry.model_errors import describe_model_error
 from naas_abi_core.utils.Logger import logger
 from spacy.cli import download as spacy_download
 
@@ -355,7 +356,7 @@ class IntentAgent(Agent):
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 f"⚠️ Intent mapping unavailable for '{self.name}', falling back to "
-                f"model routing: {exc}"
+                f"model routing: {describe_model_error(exc)}"
             )
             intents = []
         # The mapper is the template's, over every agent it had: keep the routes
@@ -638,7 +639,7 @@ Last user message: "{last_human_message.content}"
                     messages.append(message)
 
             response = self._chat_model.invoke(messages)
-            if response.content == "true":
+            if self._content_to_text(response.content).strip() == "true":
                 filtered_intents.append(intent)
 
         logger.debug(

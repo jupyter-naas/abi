@@ -8,6 +8,7 @@
  * end: a refusal is shown as it says it.
  */
 
+import { msg, type Message, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 
 const ADMIN_ROLES = new Set(['owner', 'admin']);
@@ -79,26 +80,34 @@ export interface LosingPerson {
 }
 
 /** A person of `losing`, as the confirmation names them: name and email, and their role there. */
-export function losingLabel(person: LosingPerson, fromLabel: string): string {
+export function losingLabel(person: LosingPerson, fromLabel: string): Message {
   const who = person.name?.trim() || person.email?.trim() || person.user_id;
-  const email = person.name?.trim() && person.email?.trim() ? ` · ${person.email.trim()}` : '';
-  return `${who}${email} (${person.role} of ${fromLabel})`;
+  const email = person.name?.trim() && person.email?.trim() ? person.email.trim() : '';
+  return msg('settings.workspace.general.move.losingPerson', {
+    who,
+    email,
+    hasEmail: email ? 'yes' : 'no',
+    role: person.role,
+    organization: fromLabel,
+  });
 }
 
-/** The answer of the plan or of the move: the plan, or why it is refused. */
-export type MoveAnswer<T> = { ok: true; value: T } | { ok: false; reason: string; message: string };
+/** The answer of the plan or of the move: the plan, or why it is refused (the API's words, or ours). */
+export type MoveAnswer<T> = { ok: true; value: T } | { ok: false; reason: string; message: Text };
 
-const BLOCKER_MESSAGES: Record<string, string> = {
-  forbidden: 'Only the platform admin, or an owner or admin of both organizations, can move this workspace.',
-  unknown_workspace: 'This workspace no longer exists.',
-  unknown_organization: 'This organization no longer exists.',
-  same_organization: 'The workspace is already in this organization.',
-  organization_not_ready: 'This organization is not set up yet: open its settings once, then move the workspace.',
-  move_failed: 'The workspace could not be moved. Nothing was changed.',
-};
+const BLOCKERS = [
+  'forbidden',
+  'unknown_workspace',
+  'unknown_organization',
+  'same_organization',
+  'organization_not_ready',
+  'move_failed',
+] as const;
+type Blocker = (typeof BLOCKERS)[number];
+const isBlocker = (reason: string): reason is Blocker => (BLOCKERS as readonly string[]).includes(reason);
 
-export function blockerMessage(reason: string): string {
-  return BLOCKER_MESSAGES[reason] ?? 'The workspace cannot be moved.';
+export function blockerMessage(reason: string): Message {
+  return msg(`settings.workspace.general.move.blockers.${isBlocker(reason) ? reason : 'other'}`);
 }
 
 async function answer<T>(response: Response): Promise<MoveAnswer<T>> {
@@ -123,7 +132,7 @@ export async function fetchMovePlan(workspaceId: string, organizationId: string)
   try {
     return answer<MovePlan>(await authFetch(`${movePath(workspaceId)}?${query}`, { cache: 'no-store' }));
   } catch {
-    return { ok: false, reason: 'move_failed', message: 'The plan could not be read. Try again.' };
+    return { ok: false, reason: 'move_failed', message: msg('settings.workspace.general.move.planFailed') };
   }
 }
 
@@ -155,69 +164,53 @@ export async function moveWorkspace(
 /** One section of the confirmation: a heading and its lines; empty sections are left out. */
 export interface PlanSection {
   key: string;
-  title: string;
-  lines: string[];
+  title: Message;
+  lines: Text[];
 }
 
-const SECTION_NAMES: Record<string, string> = {
-  org_files: 'Organization files',
-  graphs_read: 'Graphs (read)',
-  graphs_write: 'Graphs (write)',
-  graphs_all: 'Every graph of the organization',
-  maps: 'Maps',
-  agents: 'Agents',
-  apps: 'Apps',
-  workflows: 'Workflows',
-  pipelines: 'Pipelines',
-  jobs: 'Jobs',
-  features: 'Features',
-  search_sources: 'Search sources',
-  ontologies: 'Ontologies',
-  models: 'Models',
-  default_model: 'Default model',
-};
-
-const itemLine = (item: { section: string; item: string }) =>
-  `${SECTION_NAMES[item.section] ?? item.section}: ${item.item}`;
+/** A line naming what the move drops: the section's name (`move.item`'s select), then the item. */
+const itemLine = (item: { section: string; item: string }): Message =>
+  msg('settings.workspace.general.move.item', { section: item.section, item: item.item });
 
 /** What the confirmation shows of a plan, in the order a reader weighs it. */
 export function planSections(plan: MovePlan, fromLabel: string): PlanSection[] {
+  const from = { organization: fromLabel };
   const sections: PlanSection[] = [
     {
       key: 'dropped',
-      title: `No longer given by ${fromLabel}`,
+      title: msg('settings.workspace.general.move.sections.dropped', from),
       lines: plan.dropped.map(itemLine),
     },
     {
       key: 'trimmed',
-      title: 'Not offered by the new organization',
+      title: msg('settings.workspace.general.move.sections.trimmed'),
       lines: plan.trimmed.map(itemLine),
     },
     {
       key: 'detached',
-      title: `Policies of ${fromLabel} removed from this workspace`,
+      title: msg('settings.workspace.general.move.sections.detached', from),
       lines: [...new Set(plan.detached.map((d) => d.policy_name || d.policy_id))],
     },
     {
       key: 'invitations',
-      title: 'Pending invitations cancelled',
+      title: msg('settings.workspace.general.move.sections.invitations'),
       lines: plan.invitations.map((i) =>
-        i.whole ? i.email : `${i.email} (keeps the invitation to ${fromLabel})`
+        i.whole ? i.email : msg('settings.workspace.general.move.invitationKept', { email: i.email, organization: fromLabel })
       ),
     },
     {
       key: 'kept',
-      title: `Stays with ${fromLabel}`,
+      title: msg('settings.workspace.general.move.sections.kept', from),
       lines: [
-        ...plan.skills_kept.map((s) => `Skill: ${s.name}`),
-        ...(plan.analytics_history ? ['The analytics history of this workspace'] : []),
+        ...plan.skills_kept.map((s) => msg('settings.workspace.general.move.skill', { name: s.name })),
+        ...(plan.analytics_history ? [msg('settings.workspace.general.move.analyticsHistory')] : []),
       ],
     },
     {
       key: 'views',
-      title: 'Ended',
+      title: msg('settings.workspace.general.move.sections.views'),
       lines: plan.active_views > 0
-        ? [`${plan.active_views} view-as session${plan.active_views > 1 ? 's' : ''} on this workspace`]
+        ? [msg('settings.workspace.general.move.viewSessions', { count: plan.active_views })]
         : [],
     },
   ];

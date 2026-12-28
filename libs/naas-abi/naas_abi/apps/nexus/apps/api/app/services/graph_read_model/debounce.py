@@ -1,5 +1,6 @@
 """Debounced background work, one key at a time: a burst of writes to one graph is
-counted once, after the burst, and never while a page renders."""
+counted once, after the burst, and never while a page renders; a burst of identity
+changes is one sync of the identity graph (``main``)."""
 
 from __future__ import annotations
 
@@ -60,7 +61,7 @@ class Debouncer:
         elif self._loop is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._arm, key, wait)
         else:
-            logger.debug("Read model: no loop to count %s on; the reconciliation will", key)
+            logger.debug("Background work: no loop to run %s on", key)
 
     def pending(self, key: str) -> bool:
         return key in self._timers or key in self._running
@@ -115,7 +116,7 @@ class Debouncer:
         try:
             await self._work(key)
         except Exception as exc:  # noqa: BLE001 - background work: the write stood
-            logger.warning("Read model: counting %s failed (%s)", key, exc)
+            logger.warning("Background work: %s failed (%s)", key, exc)
         finally:
             ended = self._clock()
             self._last[key] = (ended, ended - started)

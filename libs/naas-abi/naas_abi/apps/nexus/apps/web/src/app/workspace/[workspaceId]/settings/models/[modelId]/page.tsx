@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { invalidateModelCatalog } from '@/stores/models';
 import { getApiUrl } from '@/lib/config';
 import { ArrowLeft } from 'lucide-react';
+import { Ltr } from '@/components/ui/ltr';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
@@ -62,6 +65,9 @@ function toForm(model: Model): EditableFields {
 export default function ModelDetailPage() {
   // Links keep the policy picked (`?policy=`).
   const policyHref = usePolicyHref();
+  const t = useTranslations('settings.workspace.models.detail');
+  const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const params = useParams();
   const workspaceId = (params?.workspaceId as string | undefined) ?? '';
@@ -74,7 +80,7 @@ export default function ModelDetailPage() {
   const [form, setForm] = useState<EditableFields>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
   // Opened from the Model catalog: back to it.
@@ -89,17 +95,17 @@ export default function ModelDetailPage() {
         `${getApiBase()}/api/providers/models/${encodeURIComponent(modelId)}`,
       );
       if (!res.ok) {
-        throw new Error(
+        throw new UserError(
           res.status === 404
-            ? `Model "${modelId}" was not found.`
-            : `Failed to load model (${res.status}).`,
+            ? msg('settings.workspace.models.detail.notFound', { id: modelId })
+            : msg('settings.workspace.models.detail.loadFailed', { status: res.status }),
         );
       }
       const data: Model = await res.json();
       setModel(data);
       setForm(toForm(data));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof UserError ? err.text : err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -146,7 +152,7 @@ export default function ModelDetailPage() {
         },
       );
       if (!res.ok) {
-        throw new Error(`Failed to save changes (${res.status}).`);
+        throw new UserError(msg('settings.workspace.models.detail.saveFailed', { status: res.status }));
       }
       const data: Model = await res.json();
       // The list, the chat and the agents name the model from the catalog.
@@ -155,7 +161,7 @@ export default function ModelDetailPage() {
       setForm(toForm(data));
       setSavedAt(Date.now());
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof UserError ? err.text : err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -171,17 +177,17 @@ export default function ModelDetailPage() {
       <div>
         <Button variant="secondary" onClick={() => router.push(policyHref(backToList))}>
           <ArrowLeft size={16} />
-          Back to the catalog
+          {t('back')}
         </Button>
       </div>
 
       {loading ? (
-        <Loading label="Loading model…" />
+        <Loading label={t('loading')} />
       ) : error && !model ? (
         <div className="space-y-4">
-          <Notice tone="error">{error}</Notice>
+          <Notice tone="error">{text(error)}</Notice>
           <Button variant="secondary" onClick={() => void load()}>
-            Retry
+            {tc('retry')}
           </Button>
         </div>
       ) : model ? (
@@ -198,76 +204,76 @@ export default function ModelDetailPage() {
               </div>
             }
             title={model.name ?? model.canonical_id}
-            description={<span className="font-mono text-xs">{model.canonical_id}</span>}
+            description={<Ltr className="font-mono text-xs">{model.canonical_id}</Ltr>}
             actions={
               <Badge variant={model.configured ? 'primary' : 'neutral'}>
-                {model.configured ? 'Configured' : 'Not configured'}
+                {model.configured ? t('configured') : t('notConfigured')}
               </Badge>
             }
           />
 
-          <Card title="Display properties">
+          <Card title={t('displayProperties')}>
             <div className="space-y-4">
-              <Field label="Name">
+              <Field label={tc('name')}>
                 <Input
                   type="text"
                   value={form.name}
                   onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="Model display name"
+                  placeholder={t('namePlaceholder')}
                 />
               </Field>
 
-              <Field label="Description">
+              <Field label={tc('description')}>
                 <Textarea
                   value={form.description}
                   onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
                   rows={4}
                   className="resize-y"
-                  placeholder="Short description shown in the model list"
+                  placeholder={t('descriptionPlaceholder')}
                 />
               </Field>
 
-              <Field label="Image URL">
+              <Field label={tc('imageUrl')}>
                 <Input
                   type="text"
                   value={form.image}
                   onChange={(e) => setForm((f) => ({ ...f, image: e.target.value }))}
-                  placeholder="https://… or a relative asset path"
+                  placeholder={t('imagePlaceholder')}
                 />
               </Field>
 
-              <Field label="Context window">
+              <Field label={t('contextWindow')}>
                 <Input
                   type="number"
                   min={0}
                   value={form.context_window}
                   onChange={(e) => setForm((f) => ({ ...f, context_window: e.target.value }))}
-                  placeholder="e.g. 200000"
+                  placeholder={t('contextWindowPlaceholder')}
                 />
-                {contextWindowInvalid && <p className="text-xs text-destructive">Context window must be a number.</p>}
+                {contextWindowInvalid && <p className="text-xs text-destructive">{t('contextWindowInvalid')}</p>}
               </Field>
             </div>
           </Card>
 
-          <Card title="Source identity (read-only)">
+          <Card title={t('sourceIdentity')}>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-              <ReadOnly label="Model ID" value={model.model_id} mono />
-              <ReadOnly label="Provider" value={model.provider} />
-              <ReadOnly label="Provider ID" value={model.provider_id} />
-              <ReadOnly label="Status" value={model.configured ? 'Configured' : 'Not configured'} />
-              <ReadOnly label="Module path" value={model.module_path} mono wide />
+              <ReadOnly label={t('modelId')} value={model.model_id} mono />
+              <ReadOnly label={t('provider')} value={model.provider} />
+              <ReadOnly label={t('providerId')} value={model.provider_id} />
+              <ReadOnly label={tc('status')} value={model.configured ? t('configured') : t('notConfigured')} />
+              <ReadOnly label={t('modulePath')} value={model.module_path} mono wide />
             </dl>
           </Card>
 
           <div className="flex items-center gap-3 border-t border-border pt-5">
             <Button onClick={() => void handleSave()} disabled={!isDirty || saving || contextWindowInvalid}>
-              {saving ? 'Saving…' : 'Save changes'}
+              {saving ? tc('saving') : tc('saveChanges')}
             </Button>
             <Button variant="secondary" onClick={handleReset} disabled={!isDirty || saving}>
-              Reset
+              {tc('reset')}
             </Button>
-            {error && <span className="text-sm text-destructive">{error}</span>}
-            {!error && savedAt && !isDirty && <span className="text-sm text-primary">Saved.</span>}
+            {error && <span className="text-sm text-destructive">{text(error)}</span>}
+            {!error && savedAt && !isDirty && <span className="text-sm text-primary">{tc('savedDot')}</span>}
           </div>
         </div>
       ) : null}
@@ -290,7 +296,7 @@ function ReadOnly({
     <div className={wide ? 'sm:col-span-2' : undefined}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={`mt-0.5 break-all text-sm ${mono ? 'font-mono' : ''}`}>
-        {value}
+        {mono ? <Ltr>{value}</Ltr> : value}
       </dd>
     </div>
   );

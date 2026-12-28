@@ -1,3 +1,4 @@
+import { msg } from '@/i18n/message';
 import { describe, expect, it } from 'vitest';
 import {
   ONTOLOGY_ACCESS_LEVELS,
@@ -29,11 +30,11 @@ describe('ontologyNameError', () => {
   });
 
   it('refuses an empty name, one not starting with a letter, other characters, and Graph', () => {
-    expect(ontologyNameError('  ')).toMatch(/required/);
-    expect(ontologyNameError('2026Sales')).toMatch(/start with a letter/);
-    expect(ontologyNameError('Sales pipeline')).toMatch(/letters and digits/);
-    expect(ontologyNameError('Graph')).toMatch(/reserved/);
-    expect(ontologyNameError('graph')).toMatch(/reserved/);
+    expect(ontologyNameError('  ')).toEqual(msg('ontology.create.nameRequired'));
+    expect(ontologyNameError('2026Sales')).toEqual(msg('ontology.create.nameStartsWithLetter'));
+    expect(ontologyNameError('Sales pipeline')).toEqual(msg('ontology.create.namePascalCase'));
+    expect(ontologyNameError('Graph')).toEqual(msg('ontology.create.nameReserved', { name: 'Graph' }));
+    expect(ontologyNameError('graph')).toEqual(msg('ontology.create.nameReserved', { name: 'graph' }));
   });
 });
 
@@ -54,11 +55,11 @@ describe('createErrorOf', () => {
   it('says a refusal with no target, and anything else, on the form', () => {
     expect(createErrorOf(403, undefined, false)).toEqual({
       field: 'form',
-      message: 'You may not create ontologies in this workspace.',
+      message: msg('ontology.create.mayNotCreate'),
     });
     expect(createErrorOf(500, undefined)).toEqual({
       field: 'form',
-      message: 'Failed to create the ontology (500).',
+      message: msg('ontology.create.failedStatus', { status: 500 }),
     });
   });
 
@@ -71,13 +72,13 @@ describe('termMenuState', () => {
   const created = { source: 'workspace', editable: true, iri: 'http://ontology.naas.ai/Sales' };
 
   it('enables New Class and New Object Property for a created ontology the caller edits', () => {
-    expect(termMenuState('http://ontology.naas.ai/Sales', created)).toEqual({ enabled: true, note: '' });
+    expect(termMenuState('http://ontology.naas.ai/Sales', created)).toEqual({ enabled: true, note: null });
   });
 
   it('keeps them disabled for a module ontology, a read-only one, and no open ontology', () => {
     expect(termMenuState('/srv/modules/ReportsOntology.ttl', { source: 'module' }).enabled).toBe(false);
-    expect(termMenuState('/srv/modules/ReportsOntology.ttl', { source: 'module' }).note).toMatch(/read-only/);
-    expect(termMenuState('http://ontology.naas.ai/Sales', { ...created, editable: false }).note).toMatch(/its own workspace/);
+    expect(termMenuState('/srv/modules/ReportsOntology.ttl', { source: 'module' }).note).toEqual(msg('ontology.create.menuModuleReadOnly'));
+    expect(termMenuState('http://ontology.naas.ai/Sales', { ...created, editable: false }).note).toEqual(msg('ontology.create.menuReadOnlyHere'));
     expect(termMenuState(null, undefined).enabled).toBe(false);
     expect(termMenuState('http://ontology.naas.ai/Sales', undefined).enabled).toBe(false);
   });

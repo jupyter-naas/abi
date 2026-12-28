@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Result } from '../data/data-api';
 import { mount, type Mounted } from '../system-render';
 import type { JobsApi } from './jobs-api';
-import { run } from './jobs-fixtures';
+import { run } from './jobs-fixtures.testkit';
 import type { JobFailures } from './jobs-types';
 import { SEEN_KEY, failuresSeenKey, useJobFailures } from './failures';
 

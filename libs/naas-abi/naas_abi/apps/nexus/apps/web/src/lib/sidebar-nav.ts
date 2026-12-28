@@ -125,13 +125,22 @@ export type DockNavLayout = {
  * Fit dock icons without shrinking them.
  * Use the loosest gap that fits. If none do, reserve one slot for a More list.
  * If even that button does not fit, scroll the full-size icons.
+ * With `maxVisible` (the tablet's compact dock), at most that many icons stay on the
+ * rail and the rest go in More, however tall the rail is.
  */
 export function layoutDockNav(
   available: number,
   count: number,
   itemSize: number,
   padding = 24,
+  maxVisible = Number.POSITIVE_INFINITY,
 ): DockNavLayout {
+  if (count > maxVisible) {
+    // The capped icons and More, fitted to the rail like any list of that length.
+    const fit = layoutDockNav(available, maxVisible + 1, itemSize, padding);
+    if (fit.scroll) return { ...fit, visibleCount: count };
+    return fit.overflow ? fit : { ...fit, visibleCount: maxVisible, overflow: true };
+  }
   const showAll = (gap: number): DockNavLayout => ({
     gap,
     visibleCount: count,

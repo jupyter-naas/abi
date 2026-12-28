@@ -1,5 +1,6 @@
 syntax = "proto3";
 package abi.document.v1;
+import "naas_abi_proto/common/v1/aggregation.proto";
 import "naas_abi_proto/common/v1/common.proto";
 
 // Namespace is explicit under the existing deployment-wide trusted-caller model.
@@ -110,3 +111,10 @@ message BatchRequest {
   abi.common.v1.CallContext context = 1; string namespace = 2; string partition = 3; repeated BatchOperation operations = 4; repeated BatchEvent events = 5;
 }
 message BatchResponse { abi.common.v1.CallError error = 1; repeated BatchResult results = 2; optional int32 failed_index = 3; }
+// The figures of the matching documents, computed in the store. With `limit`,
+// of the first `limit` of them in `order_by`.
+message AggregateRequest {
+  abi.common.v1.CallContext context = 1; string namespace = 2; string collection = 3; repeated Predicate where = 4;
+  repeated abi.common.v1.Grouping groupings = 5; OrderBy order_by = 6; optional int64 limit = 7;
+}
+message AggregateResponse { abi.common.v1.CallError error = 1; abi.common.v1.Aggregation aggregation = 2; }

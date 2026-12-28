@@ -523,8 +523,9 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         placeholder. No error or log holds the value."""
 
     @abstractmethod
-    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
-        """Detach and delete a credential of the sandbox. Safe to repeat."""
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> bool:
+        """Detach and delete a credential of the sandbox. Safe to repeat: False
+        when it was not there (revoked already, or its sandbox is gone)."""
 
     @abstractmethod
     def credential_grants(self, *, workspace_id: str) -> list[CredentialGrant]:

@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 217 actions.
+# nexus: 226 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -224,6 +224,13 @@
     abi:iamAction "nexus:DeleteObjectStoreFile" ;
     abi:actionLevel "write" .
 
+<http://ontology.naas.ai/abi/action/nexus/DeleteOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:DeleteOntology"@en ;
+    skos:definition "A run of the IAM action nexus:DeleteOntology, a write action on ontology."@en ;
+    abi:iamAction "nexus:DeleteOntology" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/nexus/DeleteOntologyEntity> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:DeleteOntologyEntity"@en ;
@@ -378,6 +385,13 @@
     abi:iamAction "nexus:ExportOntology" ;
     abi:actionLevel "read" .
 
+<http://ontology.naas.ai/abi/action/nexus/ExportProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ExportProject"@en ;
+    skos:definition "A run of the IAM action nexus:ExportProject, a write action on project."@en ;
+    abi:iamAction "nexus:ExportProject" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/nexus/GetAbiServer> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:GetAbiServer"@en ;
@@ -511,6 +525,13 @@
     rdfs:label "nexus:GetOntology"@en ;
     skos:definition "A run of the IAM action nexus:GetOntology, a read action on ontology."@en ;
     abi:iamAction "nexus:GetOntology" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/nexus/GetOntologyVersion> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:GetOntologyVersion"@en ;
+    skos:definition "A run of the IAM action nexus:GetOntologyVersion, a read action on ontology."@en ;
+    abi:iamAction "nexus:GetOntologyVersion" ;
     abi:actionLevel "read" .
 
 <http://ontology.naas.ai/abi/action/nexus/GetOrgFile> a owl:Class ;
@@ -820,6 +841,13 @@
     abi:iamAction "nexus:ListOntologies" ;
     abi:actionLevel "list" .
 
+<http://ontology.naas.ai/abi/action/nexus/ListOntologyVersions> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ListOntologyVersions"@en ;
+    skos:definition "A run of the IAM action nexus:ListOntologyVersions, a read action on ontology."@en ;
+    abi:iamAction "nexus:ListOntologyVersions" ;
+    abi:actionLevel "read" .
+
 <http://ontology.naas.ai/abi/action/nexus/ListOrgFiles> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:ListOrgFiles"@en ;
@@ -1012,6 +1040,13 @@
     abi:iamAction "nexus:PreviewTopic" ;
     abi:actionLevel "admin" .
 
+<http://ontology.naas.ai/abi/action/nexus/PublishProject> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:PublishProject"@en ;
+    skos:definition "A run of the IAM action nexus:PublishProject, a write action on project."@en ;
+    abi:iamAction "nexus:PublishProject" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/nexus/PutFile> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:PutFile"@en ;
@@ -1165,6 +1200,13 @@
     skos:definition "A run of the IAM action nexus:RemoveWorkspaceMember, a admin action on member."@en ;
     abi:iamAction "nexus:RemoveWorkspaceMember" ;
     abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/RestoreOntologyVersion> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:RestoreOntologyVersion"@en ;
+    skos:definition "A run of the IAM action nexus:RestoreOntologyVersion, a write action on ontology."@en ;
+    abi:iamAction "nexus:RestoreOntologyVersion" ;
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/nexus/ResumeUser> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1358,6 +1400,20 @@
     abi:iamAction "nexus:UpdateMapsAccess" ;
     abi:actionLevel "admin" .
 
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntology> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOntology"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOntology, a write action on ontology."@en ;
+    abi:iamAction "nexus:UpdateOntology" ;
+    abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdateOntologyEntity> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdateOntologyEntity"@en ;
+    skos:definition "A run of the IAM action nexus:UpdateOntologyEntity, a write action on ontology."@en ;
+    abi:iamAction "nexus:UpdateOntologyEntity" ;
+    abi:actionLevel "write" .
+
 <http://ontology.naas.ai/abi/action/nexus/UpdateOrganization> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:UpdateOrganization"@en ;
@@ -1385,6 +1441,14 @@
     skos:definition "A run of the IAM action nexus:UpdatePlatformColors, a admin action on platform_branding."@en ;
     rdfs:comment "Change the platform's primary and accent colors, or reset them to the configuration's."@en ;
     abi:iamAction "nexus:UpdatePlatformColors" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/UpdatePlatformLanguages> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:UpdatePlatformLanguages"@en ;
+    skos:definition "A run of the IAM action nexus:UpdatePlatformLanguages, a admin action on platform_languages."@en ;
+    rdfs:comment "Change the texts of Nexus in any language; add, rename or remove a language."@en ;
+    abi:iamAction "nexus:UpdatePlatformLanguages" ;
     abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/UpdateProject> a owl:Class ;

@@ -1,3 +1,4 @@
+import { testTranslator } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { DataApi } from '@/app/settings/system/data/data-api';
 import { createPlatformDatasetsApi, createWorkspaceDatasetsApi, DatasetsApiError } from './datasets-api';
@@ -84,6 +85,7 @@ describe('CSV helpers', () => {
     expect(csvDropName({ name: 'orders.csv' })).toBe('orders');
     expect(csvDropName({ name: '_x.csv' })).toBeNull();
     expect(nameProblem('orders')).toBeNull();
-    expect(nameProblem(' ')).toBe('Name the table.');
+    expect(nameProblem(' ')).toEqual({ key: 'datasets.csv.nameMissing', values: { what: 'table' } });
+    expect(testTranslator('en')('datasets.csv.nameMissing', { what: 'table' })).toBe('Name the table.');
   });
 });

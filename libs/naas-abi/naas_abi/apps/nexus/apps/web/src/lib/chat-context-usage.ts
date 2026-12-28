@@ -5,7 +5,12 @@
  * plus a client-side estimate of the draft, attached images, and visible
  * transcript. System prompt / tools / skills are not measured here unless they
  * already sit in the transcript (for example a tool output).
+ *
+ * Returns numbers and ids only; the meter writes them in the page's language
+ * (`chat.contextUsage`).
  */
+
+import type { Formatter } from '@/i18n/format';
 
 export const CHARS_PER_TOKEN_ESTIMATE = 4;
 
@@ -37,8 +42,8 @@ export type ContextUsageBucketId =
   | 'output_reserve';
 
 export type ContextUsageBucket = {
+  /** What the tokens are; its label is `chat.contextUsage.buckets.<id>`. */
   id: ContextUsageBucketId;
-  label: string;
   tokens: number;
   estimated: boolean;
 };
@@ -75,10 +80,10 @@ export type ContextUsageSnapshot = {
   buckets: ContextUsageBucket[];
   hasMeasuredUsage: boolean;
   windowSource: ContextWindowSource;
-  /** Button title only. Not shown in the popover. */
-  tooltip: string;
-  /** One line, and only when reserve would change calm/warning/danger. */
-  reserveFootnote: string | null;
+  /** The transcript holds a full deck.html with embedded images (said in the button's title). */
+  heavyTranscript: boolean;
+  /** The output reserve, only when it would change calm/warning/danger (a footnote). */
+  reserveTokens: number | null;
 };
 
 export function estimateTokensFromText(text: string): number {
@@ -113,14 +118,16 @@ export function contextUsageTone(percent: number): ContextUsageTone {
   return 'calm';
 }
 
-export function formatCompactTokens(n: number): string {
+/** The meter's percent: "<1%" for a conversation that has started but rounds to 0. */
+export function formatUsagePercent(percent: number, format: Formatter): string {
+  if (percent > 0 && percent < 0.5) return `<${format.number(0.01, { style: 'percent' })}`;
+  return format.number(Math.round(percent) / 100, { style: 'percent' });
+}
+
+/** "42", "162.1K", "1.2M" (in French "162,1 k"). */
+export function formatCompactTokens(n: number, format: Formatter): string {
   const abs = Math.max(0, Math.round(n));
-  if (abs < 1000) return String(abs);
-  if (abs < 1_000_000) {
-    const k = abs / 1000;
-    return Number.isInteger(k) ? `${k}K` : `${k.toFixed(1)}K`;
-  }
-  return `${(abs / 1_000_000).toFixed(1)}M`;
+  return format.number(abs, { notation: 'compact', maximumFractionDigits: 1 });
 }
 
 export function asFiniteTokenCount(value: unknown): number | null {
@@ -242,7 +249,6 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
   if (measured) {
     buckets.push({
       id: 'last_request',
-      label: 'Last request',
       tokens: input.lastPromptTokens as number,
       estimated: false,
     });
@@ -250,16 +256,14 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
     if (systemTokens > 0) {
       buckets.push({
         id: 'system',
-        label: 'System prompt',
-        tokens: systemTokens,
+          tokens: systemTokens,
         estimated: true,
       });
     }
     if (conversationTokens > 0) {
       buckets.push({
         id: 'conversation',
-        label: 'Conversation',
-        tokens: conversationTokens,
+          tokens: conversationTokens,
         estimated: true,
       });
     }
@@ -267,7 +271,6 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
   if (draftTokens > 0) {
     buckets.push({
       id: 'draft',
-      label: 'Draft',
       tokens: draftTokens,
       estimated: true,
     });
@@ -275,7 +278,6 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
   if (attachmentTokens > 0) {
     buckets.push({
       id: 'attachments',
-      label: 'Attachments',
       tokens: attachmentTokens,
       estimated: true,
     });
@@ -292,15 +294,7 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
     reserve > 0 && windowTokens > 0
       ? contextUsageTone(Math.min(999, ((usedTokens + reserve) / windowTokens) * 100))
       : tone;
-  const reserveFootnote =
-    reserve > 0 && toneWithReserve !== tone
-      ? `+~${formatCompactTokens(reserve)} output reserve`
-      : null;
-
-  const tooltipParts = [`Context usage ${Math.round(percent)}%`];
-  if (transcriptLooksHeavy(input.messages)) {
-    tooltipParts.push('Conversation includes a full deck.html with embedded images.');
-  }
+  const reserveTokens = reserve > 0 && toneWithReserve !== tone ? reserve : null;
 
   return {
     usedTokens,
@@ -310,7 +304,7 @@ export function buildContextUsage(input: ContextUsageInput): ContextUsageSnapsho
     buckets,
     hasMeasuredUsage: measured,
     windowSource: input.windowSource,
-    tooltip: tooltipParts.join('. '),
-    reserveFootnote,
+    heavyTranscript: transcriptLooksHeavy(input.messages),
+    reserveTokens,
   };
 }

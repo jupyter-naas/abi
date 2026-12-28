@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from naas_abi_core import logger
@@ -103,6 +103,52 @@ def job_identity(iam: Any, module_id: str) -> str:
             account = iam.create_service_account(name)
         iam.attach_policy(roles.JOB, account.id)
     return name
+
+
+def retire_job_accounts(iam: Any, module_ids: Iterable[str]) -> list[str]:
+    """Retire the jobs account of every module this engine no longer loads: each
+    ``job/<module_id>`` account whose module is not in ``module_ids`` drops
+    ``builtin.job``. Returns the names of the accounts retired.
+
+    An account holding ``builtin.job`` reserves its module id for the engine
+    (``IAMService._module_id_refused``), so a module moved out of the engine to a
+    remote container is refused until its jobs account is retired (#1676). The
+    account itself stays, with its id (audit records and run history name it),
+    its status and any other policy attached to it: a module that comes back
+    gets it back from ``job_identity``. Only the serving engine, which owns the
+    job accounts and hosts the jobs, calls it (``EngineJobLoader.start``)."""
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.services.iam import roles
+
+    if iam is None or not hasattr(iam, "create_service_account"):
+        return []
+    kept = {roles.job_account_name(module_id) for module_id in module_ids}
+    prefix = roles.job_account_name("")
+    retired: list[str] = []
+    with as_service_account(ENGINE_IDENTITY):
+        after: str | None = None
+        while True:
+            page = iam.list_principals(
+                "service_account", limit=500, after=after, text=prefix
+            )
+            for account in page.items:
+                name = account.name or ""
+                if (
+                    name.startswith(prefix)
+                    and name not in kept
+                    and account.status != "deleted"
+                    and iam.detach_policy(roles.JOB, account.id)
+                ):
+                    retired.append(name)
+            if page.next_after is None:
+                break
+            after = page.next_after
+    if retired:
+        logger.info(
+            f"Engine jobs: retired {sorted(retired)}, of modules this engine no "
+            "longer loads: their module ids are free for remote modules"
+        )
+    return retired
 
 
 class LoopThread:
@@ -318,7 +364,14 @@ class EngineJobLoader:
         return discovery.project if discovery is not None else "default"
 
     def start(self, modules: Mapping[str, Any], *, document_available: bool) -> None:
-        """Start a host per module with jobs. Raises if a declared job cannot run."""
+        """Start a host per module with jobs. Raises if a declared job cannot run.
+
+        In NATS mode, first retire the jobs accounts of the modules no longer
+        loaded (``retire_job_accounts``), jobs enabled or not."""
+        if self.iam is None:
+            self.iam = _module_iam(modules)
+        if self.configuration is not None:
+            self._retire_job_accounts(modules)
         with_jobs = {mid: m for mid, m in modules.items() if getattr(m, "jobs", ())}
         if not with_jobs:
             return
@@ -345,8 +398,6 @@ class EngineJobLoader:
                 "Engine jobs need the document service for their run records"
             )
 
-        if self.iam is None:
-            self.iam = _module_iam(modules)
         self._ensure_loop()
         try:
             for module_id, module in with_jobs.items():
@@ -361,6 +412,16 @@ class EngineJobLoader:
             f"Engine jobs: hosting {sum(len(m.jobs) for m in with_jobs.values())} job(s) "
             f"({workflows} workflow(s)) of {sorted(with_jobs)} in project {self.project!r}"
         )
+
+    def _retire_job_accounts(self, modules: Mapping[str, Any]) -> None:
+        """Housekeeping: a failure is logged and the engine starts."""
+        try:
+            retire_job_accounts(self.iam, modules)
+        except Exception as exc:  # noqa: BLE001 - never fails the engine's start
+            logger.warning(
+                "Engine jobs: could not retire the jobs accounts of modules no "
+                f"longer loaded: {exc!r}"
+            )
 
     def _ensure_loop(self) -> LoopThread:
         with self._lock:

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CATALOG_LANGUAGES } from '@/i18n/config';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test', getOllamaUrl: () => 'http://ollama.invalid' }));
-// The config preseeding and the group list read the API: not under test here.
+// The config preseeding, the GitHub link and the group list read the API: not under test here.
 // The wallpaper editor stands in: its props are kept, and the page's Save and Discard reach it.
 const wallpaper = vi.hoisted(() => ({
   props: null as null | { control?: { current: unknown }; onDirtyChange?: (dirty: boolean) => void },
@@ -18,6 +19,7 @@ vi.mock('../../home/components/background-image-editor', () => ({
   },
 }));
 vi.mock('./workspace-configuration', () => ({ WorkspaceConfiguration: () => null }));
+vi.mock('./github-link', () => ({ GitHubLinkSettings: () => null }));
 vi.mock('@/lib/home-background', () => ({ fetchCurrentBackgroundImage: vi.fn(async () => undefined) }));
 vi.mock('@/lib/workspace-groups', () => ({ existingWorkspaceGroups: vi.fn(async () => ['Audit']) }));
 // The organizations the Organization field lists: two, the workspace's own among them, with
@@ -48,6 +50,7 @@ vi.mock('./organization-move', async (original) => ({
 import { clearPageState } from '@/lib/page-state';
 import { clearResources } from '@/lib/resource-cache';
 import { clearViewFlag } from '@/lib/view-flag';
+import { navigation } from '@/lib/view-model';
 import { usePermissionCache } from '@/lib/permission-cache';
 import { useAuthStore, type User } from '@/stores/auth';
 import { DEFAULT_THEME, useWorkspaceStore, type Workspace } from '@/stores/workspace';
@@ -332,5 +335,79 @@ describe('Workspace › General keeps unsaved edits, as Organization › General
       page: 'general',
       detail: 'wallpaper',
     });
+  });
+});
+
+describe('Workspace › General › Language (#2186)', () => {
+  const select = () => mounted!.host.querySelector<HTMLSelectElement>('#workspace-language')!;
+  const save = () => mounted!.host.querySelector<HTMLButtonElement>('button.org-settings-primary-button')!;
+  let patches: Record<string, unknown>[] = [];
+  let reload: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    patches = [];
+    reload = vi.spyOn(navigation, 'reload').mockImplementation(() => undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: string, init: RequestInit = {}) => {
+        if (init.method === 'PATCH') patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({});
+      })
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    reload.mockRestore();
+  });
+
+  it('offers Not set, then every language, Not set being the default', async () => {
+    await open();
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([['', 'Not set'], ...CATALOG_LANGUAGES.map(({ code, name }) => [code, name])]);
+    expect(select().value).toBe('');
+    expect(select().disabled).toBe(false);
+  });
+
+  it('shows the language the workspace holds', async () => {
+    useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, language: 'fr' }], currentWorkspaceId: 'ws-1' });
+    await open();
+    expect(select().value).toBe('fr');
+  });
+
+  it('saves a language, then reloads the page so every label is in it', async () => {
+    await open();
+    await mounted!.select(select(), 'fr');
+    expect(save().disabled).toBe(false);
+    await mounted!.click(save());
+    await mounted!.flush();
+    expect(patches.at(-1)).toMatchObject({ language: 'fr' });
+    expect(useWorkspaceStore.getState().workspaces[0].language).toBe('fr');
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(document.cookie).toMatch(/nexus-language-saved=\d+/);
+  });
+
+  it('clears it with Not set (an empty string), and reloads', async () => {
+    useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, language: 'fr' }], currentWorkspaceId: 'ws-1' });
+    await open();
+    await mounted!.select(select(), '');
+    await mounted!.click(save());
+    await mounted!.flush();
+    expect(patches.at(-1)).toMatchObject({ language: '' });
+    expect(useWorkspaceStore.getState().workspaces[0].language).toBeUndefined();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no language, and does not reload, when only another field changed', async () => {
+    await open();
+    await mounted!.type(mounted!.host.querySelector('#workspace-name'), 'Alpha Prime');
+    await mounted!.click(save());
+    await mounted!.flush();
+    expect(patches.at(-1)).not.toHaveProperty('language');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('is read-only for who cannot edit the workspace', async () => {
+    useWorkspaceStore.setState({ workspaces: [{ ...WORKSPACE, currentUserRole: 'member' }], currentWorkspaceId: 'ws-1' });
+    await open();
+    expect(select().disabled).toBe(true);
   });
 });

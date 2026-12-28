@@ -16,6 +16,8 @@ import {
   validateDocument,
   validateDocumentId,
 } from './document-model';
+import { en } from '../data-text.testkit';
+import { renderWithIntl } from '@/i18n/testing';
 
 const doc = (id: string, fields: Record<string, unknown>, attributes: Record<string, string> = {}): ResourceEntry => ({
   id: `acme.module/records/${id}`,
@@ -60,13 +62,13 @@ describe('document model', () => {
       context: 'operations.projects.nats_probe',
     });
     expect(namespaceLabel('naas_abi')).toEqual({ lead: 'naas_abi', context: '' });
-    expect(namespaceKind('operations.projects.nats_probe.researcher')).toBe('Project');
-    expect(namespaceKind('naas_abi')).toBe('Platform');
-    expect(namespaceKind('naas_abi_core.dataset')).toBe('Core');
-    expect(collectionPurpose('agent_runs_206bba6b1fb4fd72')).toBe('Agent runs');
-    expect(collectionPurpose('langgraph_checkpoints_v1')).toBe('LangGraph checkpoints');
-    expect(collectionPurpose('langgraph_checkpoints_v2')).toBe('LangGraph checkpoints');
-    expect(collectionPurpose('langgraph_items_v2')).toBe('LangGraph values');
+    expect(en(namespaceKind('operations.projects.nats_probe.researcher'))).toBe('Project');
+    expect(en(namespaceKind('naas_abi'))).toBe('Platform');
+    expect(en(namespaceKind('naas_abi_core.dataset'))).toBe('Core');
+    expect(en(collectionPurpose('agent_runs_206bba6b1fb4fd72'))).toBe('Agent runs');
+    expect(en(collectionPurpose('langgraph_checkpoints_v1'))).toBe('LangGraph checkpoints');
+    expect(en(collectionPurpose('langgraph_checkpoints_v2'))).toBe('LangGraph checkpoints');
+    expect(en(collectionPurpose('langgraph_items_v2'))).toBe('LangGraph values');
     expect(collectionPurpose('records')).toBeNull();
   });
 
@@ -82,11 +84,11 @@ describe('document model', () => {
 
   it('validates documents and ids before saving', () => {
     expect(validateDocument('{"a": 1}')).toBeNull();
-    expect(validateDocument('[1, 2]')).toMatch(/JSON object/);
-    expect(validateDocument('{"a": ')).toMatch(/Not valid JSON/);
-    expect(validateDocument('{"$t": "datetime", "$v": "2026-10-02"}')).toMatch(/tagged value/);
-    expect(validateDocument('   ')).toMatch(/JSON object/);
-    expect(validateDocumentId(' padded')).toMatch(/spaces/);
+    expect(en(validateDocument('[1, 2]'))).toMatch(/JSON object/);
+    expect(en(validateDocument('{"a": '))).toMatch(/Not valid JSON/);
+    expect(en(validateDocument('{"$t": "datetime", "$v": "2026-10-02"}'))).toMatch(/tagged value/);
+    expect(en(validateDocument('   '))).toMatch(/JSON object/);
+    expect(en(validateDocumentId(' padded'))).toMatch(/spaces/);
     expect(validateDocumentId('runs/2026/10')).toBeNull();
   });
 });
@@ -117,8 +119,8 @@ describe('document view', () => {
 
     expect(mounted.host.textContent).toContain('Agent runs');
     expect(mounted.host.textContent).toContain('1,234');
-    expect(documentView.nounFor!(entry, 1).one).toBe('collection');
-    expect(documentView.deleteWarning!(entry)).toContain('1,234 documents');
+    expect(en(documentView.nounFor!(entry, 1).one)).toBe('collection');
+    expect(en(documentView.deleteWarning!(entry))).toContain('1,234 documents');
   });
 
   it('shows the fields and indexes each collection declares', async () => {
@@ -167,7 +169,7 @@ describe('document view', () => {
       ),
     });
 
-    expect(level.columns!.map((c) => c.label)).toEqual(['title', 'status', 'n', 'Version', 'Updated']);
+    expect(level.columns!.map((c) => en(c.label))).toEqual(['title', 'status', 'n', 'Version', 'Updated']);
     expect([...mounted.host.querySelectorAll('.data-document-chip-key')].map((n) => n.textContent)).toEqual([
       'title',
       'status',
@@ -198,7 +200,7 @@ describe('document view', () => {
     const editor = documentView.editor!;
     expect(editor.language('acme.module/records/a')).toBe('json');
     expect(editor.validate!(editor.template!('acme.module/records'))).toBeNull();
-    expect(documentView.deleteWarning!(doc('a', {}))).toContain('not found');
+    expect(en(documentView.deleteWarning!(doc('a', {})))).toContain('not found');
   });
 });
 
@@ -223,11 +225,11 @@ describe('checkpoint collections', () => {
     expect(checkpointKind('acme.agents/langgraph_writes_v2')).toBe('write');
     expect(checkpointKind('acme.agents/langgraph_blobs_v2/b-1')).toBeNull();
     expect(checkpointKind('acme.agents/records/x')).toBeNull();
-    expect(checkpointTitle(entry)).toBe('Step 3 · loop');
-    expect(threadLabel(entry)).toBe('Thread 3a52e297b6b9… · agent-a');
-    expect(documentView.title!(entry)).toBe('Step 3 · loop');
+    expect(en(checkpointTitle(entry))).toBe('Step 3 · loop');
+    expect(en(threadLabel(entry))).toBe('Thread 3a52e297b6b9… · agent-a');
+    expect(en(documentView.title!(entry))).toBe('Step 3 · loop');
     expect(documentView.title!(doc('a', {}))).toBeNull();
-    expect(documentView.summary!(entry)).toBe('5 messages · ai: Done.');
+    expect(renderWithIntl(createElement(Fragment, null, documentView.summary!(entry)))).toBe('5 messages · ai: Done.');
   });
 
   it('lists checkpoints grouped by thread with messages and save time, and no manual create', () => {
@@ -236,10 +238,10 @@ describe('checkpoint collections', () => {
       'acme.agents/langgraph_checkpoints_v1',
     );
 
-    expect(level.noun).toEqual({ one: 'checkpoint', many: 'checkpoints' });
-    expect(level.columns!.map((c) => c.label)).toEqual(['Messages', 'Saved']);
-    expect(level.groupBy!(step('t-1', { step: '1' }))).toBe('Thread t-1 · agent-a');
-    expect(documentView.canCreate!(2, 'acme.agents/langgraph_checkpoints_v1')).toMatch(/Agents write checkpoints/);
+    expect([en(level.noun!.one), en(level.noun!.many)]).toEqual(['checkpoint', 'checkpoints']);
+    expect(level.columns!.map((c) => en(c.label))).toEqual(['Messages', 'Saved']);
+    expect(en(level.groupBy!(step('t-1', { step: '1' })))).toBe('Thread t-1 · agent-a');
+    expect(en(documentView.canCreate!(2, 'acme.agents/langgraph_checkpoints_v1'))).toMatch(/Agents write checkpoints/);
     expect(documentView.canCreate!(2, 'acme.module/records')).toBe(true);
   });
 });

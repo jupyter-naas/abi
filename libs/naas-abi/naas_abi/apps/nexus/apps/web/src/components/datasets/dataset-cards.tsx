@@ -2,11 +2,12 @@
 
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Folder, KeyRound, Layers, Table2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { DataCard } from '@/components/data-card';
 import { Badge } from '@/components/ui/badge';
 import { useOrgTimeZone } from '@/app/settings/system/orchestrations/time-zone';
-import { formatAbsolute } from './dataset-table-model';
-import { namespaceAbout, namespaceDescription, tableChips, tableSubtitle } from './datasets-model';
+import { namespaceAbout, namespaceIdUnderLabel } from './datasets-model';
+import { formatAbsolute, namespaceDescription, tableChips, tableSubtitle, useDatasetsFormat } from './datasets-format';
 import type { DatasetInfo, DatasetPartition } from './datasets-types';
 import './datasets.css';
 
@@ -67,8 +68,11 @@ export function NamespaceCard({
   onOpen?: () => void;
   maxChips?: number;
 }) {
+  const t = useTranslations('datasets.cards');
+  const text = useDatasetsFormat();
   const chips = tableChips(
-    tables.map((t) => t.name),
+    text,
+    tables.map((table) => table.name),
     maxChips,
   );
   return (
@@ -76,12 +80,13 @@ export function NamespaceCard({
       icon={NAMESPACE_ICON}
       title={namespaceAbout(tables).label ?? namespace}
       titleHint={namespace}
+      subtitle={namespaceIdUnderLabel(namespace, tables)}
       badges={badges}
       data-namespace={namespace}
-      aria-label={`Open ${namespace}`}
+      aria-label={t('open', { name: namespace })}
       {...opener(onOpen)}
     >
-      <p className="datasets-card-subtitle">{namespaceDescription(tables)}</p>
+      <p className="datasets-card-subtitle">{namespaceDescription(text, tables)}</p>
       <TableChips names={chips.names} more={chips.more} />
     </DataCard>
   );
@@ -104,8 +109,10 @@ export function TableCard({
   /** The time "updated … ago" is counted from; now by default. */
   now?: number;
 }) {
+  const t = useTranslations('datasets.cards');
+  const text = useDatasetsFormat();
   const timeZone = useOrgTimeZone();
-  const updated = formatAbsolute(table.updated_at, timeZone);
+  const updated = formatAbsolute(text, table.updated_at, timeZone);
   const key = table.primary_key.length > 0;
   const partitioned = table.partitions.length > 0;
   return (
@@ -114,18 +121,18 @@ export function TableCard({
       title={table.name}
       titleHint={`${table.namespace}.${table.name}`}
       data-table={`${table.namespace}.${table.name}`}
-      aria-label={`Open ${table.namespace}.${table.name}`}
+      aria-label={t('open', { name: `${table.namespace}.${table.name}` })}
       badges={
         key || partitioned || badges ? (
           <>
             {key ? (
-              <Badge mono title="Primary key">
+              <Badge mono title={t('primaryKey')}>
                 <KeyRound size={10} aria-hidden="true" />
                 {table.primary_key.join(', ')}
               </Badge>
             ) : null}
             {partitioned ? (
-              <Badge title="Partitioned by">
+              <Badge title={t('partitionedBy')}>
                 <Layers size={10} aria-hidden="true" />
                 {table.partitions.map(partitionLabel).join(', ')}
               </Badge>
@@ -136,8 +143,8 @@ export function TableCard({
       }
       {...opener(onOpen)}
     >
-      <p className="datasets-card-subtitle" title={updated ? `Updated ${updated}` : undefined}>
-        {tableSubtitle(table, now, timeZone)}
+      <p className="datasets-card-subtitle" title={updated ? t('updatedAt', { date: updated }) : undefined}>
+        {tableSubtitle(text, table, now, timeZone)}
       </p>
     </DataCard>
   );

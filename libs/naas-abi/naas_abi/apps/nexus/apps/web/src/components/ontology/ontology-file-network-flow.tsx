@@ -16,11 +16,16 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
+import '@/components/graph/explorer/flow-canvas.css';
+import { useTranslations } from 'next-intl';
+import { BFO_BUCKET_BY_TYPE, bfoBucketTag } from '@/lib/bfo-buckets';
+import { useText, type Text } from '@/i18n/message';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
 import { bfoZoneLayout, zoneParents, type Zone, type ZoneLayout } from '@/components/graph/bfo-zone-layout';
 import { bucketKey, edgeSides } from '@/components/graph/bfo-edge-rules';
 import { routeEdges } from '@/components/graph/orthogonal-grid-route';
+import { useFlowCorners } from '@/components/graph/explorer/flow-corners';
+import { FLOW_PADDING } from '@/components/graph/explorer/flow-framing';
 import { routeLabel, type Box, type Point } from '@/components/graph/orthogonal-route';
 
 const NODE_W = 168;
@@ -103,10 +108,9 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
-function zoneTitle(key: string): string {
+function zoneTitle(key: string, text: (value: Text) => string): string {
   const bucket = BFO_BUCKET_BY_TYPE[key];
-  if (!bucket) return key;
-  return bucket.label === bucket.type ? bucket.type : `${bucket.label} · ${bucket.type}`;
+  return bucket ? bfoBucketTag(bucket, text) : key;
 }
 
 function linkHandles(from: { x: number; y: number }, to: { x: number; y: number }): [string, string] {
@@ -146,6 +150,9 @@ export function OntologyFileNetworkFlow({
   focusOnSelect?: boolean;
   onSelect: (nodeId: string | null) => void;
 }) {
+  const t = useTranslations('shell.sidebar.ontology.entry.termNetwork');
+  const text = useText();
+  const corners = useFlowCorners();
   const nodeH = graphNodes.some((node) => typeof node.properties?.detail === 'string' && node.properties.detail) ? NODE_H_DETAIL : NODE_H;
   const placed = useMemo(() => {
     const buckets = new Map(graphNodes.map((node) => [node.id, bucketKey(node.type)]));
@@ -220,7 +227,7 @@ export function OntologyFileNetworkFlow({
     if (zones) {
       for (const zone of placed.zones) {
         const bucket = BFO_BUCKET_BY_TYPE[zone.key];
-        flowNodes.push(zoneNode(zone, bucket?.border || '#d4d4d8', bucket?.color || '#a1a1aa'));
+        flowNodes.push(zoneNode(zone, bucket?.border || '#d4d4d8', bucket?.color || '#a1a1aa', text));
       }
     }
     for (const graphNode of graphNodes) {
@@ -281,7 +288,7 @@ export function OntologyFileNetworkFlow({
       }];
     });
     return { nodes: flowNodes, edges: flowEdges };
-  }, [graphNodes, graphEdges, placed, geometry, selectedNodeId, focused, zones]);
+  }, [graphNodes, graphEdges, placed, geometry, selectedNodeId, focused, zones, text]);
 
   const instance = useRef<ReactFlowInstance | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -294,7 +301,7 @@ export function OntologyFileNetworkFlow({
     const ids = relatedNodeIds(selectedNodeId, edgesRef.current);
     void flow.fitView({
       nodes: ids.map((id) => ({ id })),
-      padding: 0.28,
+      padding: FLOW_PADDING.selection,
       duration: 280,
       maxZoom: 1.2,
     });
@@ -310,14 +317,14 @@ export function OntologyFileNetworkFlow({
       const flow = instance.current;
       const bounds = flow?.getNode('layout-bounds');
       if (!flow) return;
-      void flow.fitView(bounds ? { padding: 0.08, nodes: [bounds], duration: 280 } : { padding: 0.12, duration: 280 });
+      void flow.fitView(bounds ? { padding: FLOW_PADDING.buckets, nodes: [bounds], duration: 280 } : { padding: FLOW_PADDING.graph, duration: 280 });
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, [focusOnSelect, ready]);
 
   return (
-    <div ref={canvas} className="ontology-file-flow" aria-label="Ontology network">
+    <div ref={canvas} className="ontology-file-flow" dir="ltr" aria-label={t('flowLabel')}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -331,7 +338,7 @@ export function OntologyFileNetworkFlow({
         onInit={(flow) => {
           instance.current = flow;
           setReady(true);
-          if (!selectedNodeId) void flow.fitView({ padding: 0.08, nodes: [{ id: 'layout-bounds' }] });
+          if (!selectedNodeId) void flow.fitView({ padding: FLOW_PADDING.buckets, nodes: [{ id: 'layout-bounds' }] });
         }}
         panOnScroll={false}
         zoomOnScroll={false}
@@ -340,8 +347,9 @@ export function OntologyFileNetworkFlow({
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} position={corners.controls} />
         <MiniMap
+          position={corners.minimap}
           pannable
           zoomable
           ariaLabel="Network minimap"
@@ -418,7 +426,7 @@ function layoutFrame(layout: ZoneLayout): { x: number; y: number; width: number;
   };
 }
 
-function zoneNode(zone: Zone, border: string, color: string): Node<ZoneData> {
+function zoneNode(zone: Zone, border: string, color: string, text: (value: Text) => string): Node<ZoneData> {
   return {
     id: `zone:${zone.key}`,
     type: 'ontologyZone',
@@ -430,6 +438,6 @@ function zoneNode(zone: Zone, border: string, color: string): Node<ZoneData> {
     draggable: false,
     selectable: false,
     focusable: false,
-    data: { title: zoneTitle(zone.key), border, fill: `color-mix(in srgb, ${color} 16%, transparent)` },
+    data: { title: zoneTitle(zone.key, text), border, fill: `color-mix(in srgb, ${color} 16%, transparent)` },
   };
 }

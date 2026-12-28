@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -12,6 +13,7 @@ import { authFetch } from '@/stores/auth';
  *  search index. A write through the triple store counts its graph itself; this is for what
  *  reached the store another way (a SPARQL update, the store directly). */
 export function GraphRecountButton({ target, graphUri }: { target: KnowledgeGraphTarget; graphUri: string }) {
+  const t = useTranslations('graph.recount');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const recount = async () => {
@@ -28,7 +30,7 @@ export function GraphRecountButton({ target, graphUri }: { target: KnowledgeGrap
       // The page reads its figures again.
       window.dispatchEvent(new Event('graph-cache-refresh'));
     } catch {
-      setError('Could not recount this graph. Please try again.');
+      setError(t('failed'));
     } finally {
       setBusy(false);
     }
@@ -45,11 +47,11 @@ export function GraphRecountButton({ target, graphUri }: { target: KnowledgeGrap
         size="sm"
         onClick={() => void recount()}
         disabled={busy}
-        title="Count this graph again: its triples, individuals, classes and relationships"
+        title={t('title')}
         data-action="recount-graph"
       >
         {busy ? <Spinner size={14} /> : <RefreshCw size={14} aria-hidden="true" />}
-        Recount
+        {t('label')}
       </Button>
     </>
   );

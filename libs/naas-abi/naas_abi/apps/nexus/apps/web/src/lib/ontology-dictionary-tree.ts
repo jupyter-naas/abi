@@ -1,3 +1,5 @@
+import { msg, type Message } from '@/i18n/message';
+
 export type DictionaryLink = {
   id: string; name: string; sources?: Array<{path: string; name: string; moduleName: string}>;
   /** BFO bucket of a referenced class not declared in the workspace, resolved server-side through imports. */
@@ -98,8 +100,9 @@ export function filterDictionaryTree(nodes: DictionaryNode[], query: string): Di
   });
 }
 
-export function dictionaryKindLabel(kind: DictionaryTerm['type'] | 'ontology'): string {
-  return { entity: 'Class', relationship: 'Object Property', attribute: 'Data Property', annotation: 'Annotation', individual: 'Individual', ontology: 'Ontology' }[kind];
+/** A term's kind as the views name it ("Class", "Object Property"): a catalog message, shown with `useText()`. */
+export function dictionaryKindLabel(kind: DictionaryTerm['type'] | 'ontology'): Message {
+  return msg(`shell.sidebar.ontology.kinds.${kind}`);
 }
 
 export const DICTIONARY_TERM_KIND_ORDER: DictionaryTerm['type'][] = [

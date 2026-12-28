@@ -5,6 +5,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { MessagePreview, busView, isKvStream } from './bus';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -48,13 +49,13 @@ describe('bus view', () => {
     expect(text).toContain('read-only');
     expect(text).toContain('$KV.settings.>');
     expect(text).toContain('12');
-    expect(text).toContain('2.0 KB');
+    expect(text).toContain('2 kB');
     expect(isKvStream('KV_settings/3') && !isKvStream('ABI_JOBS_zen/3')).toBe(true);
   });
 
   it('explains why key-value revisions are read-only when the stream is empty', () => {
-    expect(busView.level!(1, 'KV_settings').emptyText).toContain('key-value bucket');
-    expect(busView.level!(1, 'naas-abi-events').emptyTitle).toBe('No messages stored');
+    expect(en(busView.level!(1, 'KV_settings').emptyText)).toContain('key-value bucket');
+    expect(en(busView.level!(1, 'naas-abi-events').emptyTitle)).toBe('No messages stored');
   });
 
   it('previews a message: envelope, JSON payload, redacted headers', async () => {
@@ -80,9 +81,9 @@ describe('bus view', () => {
   });
 
   it('states what deleting a message does', () => {
-    expect(busView.deleteWarning!(message)).toBe(
+    expect(en(busView.deleteWarning!(message))).toBe(
       'Removes message #9 from naas-abi-events. Consumers that have not read it yet never will, and it cannot be restored.',
     );
-    expect(busView.nounFor!(stream, 0).one).toBe('stream');
+    expect(en(busView.nounFor!(stream, 0).one)).toBe('stream');
   });
 });

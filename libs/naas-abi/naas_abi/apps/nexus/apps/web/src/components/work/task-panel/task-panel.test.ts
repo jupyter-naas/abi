@@ -27,7 +27,7 @@ import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { Project, Task, TaskDetail } from '@/lib/work/types';
-import { fakeDetail, fakeEvent, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/testing';
+import { fakeDetail, fakeEvent, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
 

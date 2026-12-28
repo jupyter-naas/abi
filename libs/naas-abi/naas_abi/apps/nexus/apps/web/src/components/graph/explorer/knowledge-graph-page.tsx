@@ -15,26 +15,25 @@
  *                                      one) · Graphs (the table) · Instances (`tab=instances`)
  *   class= / classFilter=            → the instances of those classes (the sidebar's picks)
  *
- * The instances are a settings table (`instances-table.tsx`, as the Datasets table) the
- * server pages; a row opens the instance's inspector beside it (the workspace only).
+ * Instances across graphs or of a class are one table everywhere (`graphs-instances-table.tsx`);
+ * a row opens the instance's page (the workspace only).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowUpRight, GraphStar, Orbit, Plus, Rows3, SearchX } from 'lucide-react';
+import { GraphStar, Orbit, Plus, Rows3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
-import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
-import { ServerTablePager, type PageSize } from '@/components/settings/users-table/table-pager';
-import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { useGraphRequest } from '@/hooks/use-graph-request';
 import { useClassBuckets } from '@/hooks/use-class-buckets';
-import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
+import { useFormatter, useTranslations } from 'next-intl';
+import { msg, useText, type Message } from '@/i18n/message';
+import type { Formatter } from '@/i18n/format';
 import { classDefinitionHref } from '@/lib/graph-instance-browser';
 import { individualPage, individualPageQuery, individualReturn } from '@/lib/graph-explorer-page';
 import {
@@ -48,21 +47,14 @@ import {
   type ExplorerOverview,
   type KnowledgeGraphTarget,
 } from '@/lib/graph-explorer';
-import type { ApiDiscoveryInstance } from '../individuals-table';
-import { InstanceInspector } from '../instance-inspector';
 import { GraphIndividualPage } from './graph-individual-page';
-import { exportInstances, GraphsInstancesTable, useGraphsInstances } from './graphs-instances-table';
+import { GraphsInstancesTable, InstancesBar, useGraphsInstances } from './graphs-instances-table';
 import { GraphTabsPage } from './graph-tabs-page';
 import { GraphsDatabase, formatCount, graphRecords, graphsBadge, type GraphRecord, type GraphsPageTab } from './graphs-database';
 import { GraphsKnowledge } from './graphs-knowledge';
-import { InstancesTable, type InstancesExporter } from './instances-table';
 import '../instance-browser.css';
 import './graph-explorer.css';
 
-const DESCRIPTION: Record<KnowledgeGraphTarget['scope'], string> = {
-  workspace: 'The named graphs this workspace reads: open one to explore its instances',
-  platform: 'Every named graph of the triple store, by role',
-};
 
 // ── The graphs ───────────────────────────────────────────────────────────────
 
@@ -104,18 +96,32 @@ export interface KnowledgeGraphListProps {
   onTab?: (tab: GraphsListTab | null) => void;
   /** The catalog's classes: the Knowledge tab's labels and buckets, the Instances tab's. */
   classes?: ExplorerClass[];
-  revision?: number;
   /** A class of the Knowledge tab: its instances across the graphs listed. */
   onOpenClass?: (classUri: string) => void;
   /** A row of the Instances tab: the instance's page. */
   onOpenInstance?: (uri: string, graphUri: string) => void;
 }
 
+/** What each scope lists, and says when it holds none (`graph.knowledgeGraphPage`). */
+const DESCRIPTIONS = {
+  workspace: 'descriptionWorkspace',
+  platform: 'descriptionPlatform',
+  organization: 'descriptionOrganization',
+} as const;
+const NO_GRAPHS = {
+  workspace: 'noGraphsWorkspace',
+  platform: 'noGraphsPlatform',
+  organization: 'noGraphsOrganization',
+} as const;
+
 export type GraphsListTab = 'knowledge' | 'instances';
 export const graphsListTab = (query: string): GraphsListTab | null => {
   const tab = new URLSearchParams(query).get('tab');
   return tab === 'knowledge' || tab === 'instances' ? tab : null;
 };
+
+/** The most graphs one read of the explorer takes (the API's `ExplorerRequest`). */
+const MAX_READ_GRAPHS = 500;
 
 export function KnowledgeGraphList({
   target,
@@ -131,27 +137,25 @@ export function KnowledgeGraphList({
   tab = null,
   onTab,
   classes = [],
-  revision = 0,
   onOpenClass,
   onOpenInstance,
 }: KnowledgeGraphListProps) {
+  const t = useTranslations('graph.knowledgeGraphPage');
+  const tc = useTranslations('common');
   const records = useMemo(() => graphRecords(overview?.graph_metrics ?? [], target), [overview, target]);
-  const [exporter, setExporter] = useState<InstancesExporter | null>(null);
   const { bucketOf } = useClassBuckets(target.scope === 'workspace' ? target.workspaceId : null, classes);
   // The Instances tab's rows: the sidebar's A-Z preview (read once for both), then 50 more at a time.
   const graphLabels = useMemo(() => Object.fromEntries(records.map((record) => [record.uri, record.label])), [records]);
-  const instances = useGraphsInstances(
-    target.scope === 'workspace' ? target.workspaceId : '',
-    filters,
-    tab === 'instances' && target.scope === 'workspace',
-    bucketOf,
-    graphLabels,
-  );
+  // An organization or the platform is asked for the graphs listed here, up to what one read
+  // takes; a workspace's index lists its own without naming them.
+  const instanceGraphs =
+    filters.length > 0 || target.scope === 'workspace' || records.length > MAX_READ_GRAPHS ? filters : records.map((record) => record.uri);
+  const instances = useGraphsInstances(target, instanceGraphs, [], tab === 'instances' && !!overview, bucketOf, graphLabels, records.length > 1);
   const pageTabs: GraphsPageTab[] = onTab
     ? [
         {
           id: 'knowledge',
-          label: 'Knowledge',
+          label: t('tabs.knowledge'),
           icon: Orbit,
           at: 'first',
           active: tab === 'knowledge',
@@ -173,35 +177,19 @@ export function KnowledgeGraphList({
         },
         {
           id: 'instances',
-          label: 'Instances',
+          label: tc('instances'),
           icon: Rows3,
           at: 'last',
           active: tab === 'instances',
           onSelect: () => onTab('instances'),
           onLeave: () => onTab(null),
           content: (
-            target.scope === 'workspace' ? (
-              <GraphsInstancesTable listing={instances} onOpen={onOpenInstance ? (row) => onOpenInstance(row.uri, row.graphUri) : undefined} />
-            ) : (
-              <InstancePanel
-                key={JSON.stringify([target, filters])}
-                target={target}
-                graphs={filters}
-                classes={[]}
-                catalog={overview?.graphs ?? []}
-                allClasses={classes}
-                revision={revision}
-                onExporter={setExporter}
-                bucketOf={bucketOf}
-              />
-            )
+            <GraphsInstancesTable
+              instances={instances}
+              onOpen={onOpenInstance ? (row) => onOpenInstance(row.uri, row.graphUri) : undefined}
+            />
           ),
-          actions:
-            target.scope === 'workspace' ? (
-              <UsersExportMenu onExport={(format) => exportInstances(instances.rows, format)} disabled={!instances.rows.length} iconOnly />
-            ) : (
-              <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} iconOnly />
-            ),
+          bar: (tabs) => <InstancesBar instances={instances} tabs={tabs} />,
         },
       ]
     : [];
@@ -216,23 +204,19 @@ export function KnowledgeGraphList({
         {error}{' '}
         {onRetry ? (
           <Button variant="link" size="sm" className="h-auto" onClick={onRetry}>
-            Retry
+            {tc('retry')}
           </Button>
         ) : null}
       </Notice>
     );
-  else if (loading && !overview) body = <Loading label="Loading graphs…" />;
+  else if (loading && !overview) body = <Loading label={t('loadingGraphs')} />;
   else if (records.length === 0)
     body = (
       <EmptyState
         framed
         icon={<GraphStar size={20} />}
-        title="No graphs yet"
-        description={
-          target.scope === 'workspace'
-            ? 'Create a graph, or ask an administrator to share one with this workspace.'
-            : 'The triple store holds no named graph yet.'
-        }
+        title={t('noGraphs')}
+        description={t(NO_GRAPHS[target.scope])}
       />
     );
   else
@@ -249,8 +233,8 @@ export function KnowledgeGraphList({
   return (
     <div className="knowledge-graph-page" data-scope={target.scope}>
       <PageHeader
-        title="Knowledge graph"
-        description={DESCRIPTION[target.scope]}
+        title={tc('knowledgeGraph')}
+        description={t(DESCRIPTIONS[target.scope])}
         // What the database holds, after the sidebar's filters.
         badge={loading && !overview ? undefined : graphsBadge(records.length)}
         actions={
@@ -260,7 +244,7 @@ export function KnowledgeGraphList({
               {canCreate ? (
                 <Button size="sm" onClick={onNewGraph}>
                   <Plus size={14} aria-hidden="true" />
-                  New graph
+                  {t('newGraph')}
                 </Button>
               ) : null}
             </>
@@ -269,35 +253,35 @@ export function KnowledgeGraphList({
       />
       {filters.length > 0 && onClearFilters ? (
         <p className="knowledge-graph-filtered" role="status">
-          <span>Filtered:</span>
+          <span>{t('filtered')}</span>
           <strong>{filters.map((uri) => labels.get(uri) ?? uri).join(', ')}</strong>
           <span aria-hidden="true">·</span>
           <button type="button" onClick={onClearFilters}>
-            Clear
+            {tc('clear')}
           </button>
         </p>
       ) : null}
       {!error && records.length > 0 ? (
-        <div className="knowledge-graph-kpis" role="group" aria-label="Graph figures" data-testid="graphs-kpis">
+        <div className="knowledge-graph-kpis" role="group" aria-label={t('figuresLabel')} data-testid="graphs-kpis">
           <KpiCard
-            label="Graphs"
+            label={tc('graphs')}
             value={formatCount(kpis.graphs)}
-            hint={<span title="How many named graphs this view lists, after the sidebar filters.">Named graphs in this view</span>}
+            hint={<span title={t('figures.graphs.title')}>{t('figures.graphs.hint')}</span>}
           />
           <KpiCard
-            label="Classes"
+            label={tc('classes')}
             value={formatCount(kpis.classes)}
-            hint={<span title="Distinct objects of rdf:type other than owl:NamedIndividual (and the OWL/RDFS schema types). A class used in several graphs counts once.">Unique rdf:type other than owl:NamedIndividual</span>}
+            hint={<span title={t('figures.classes.title')}>{t('figures.classes.hint')}</span>}
           />
           <KpiCard
-            label="Instances"
+            label={tc('instances')}
             value={formatCount(kpis.instances)}
-            hint={<span title="Distinct subjects with rdf:type owl:NamedIndividual (schema declarations excluded). A subject in several graphs counts once.">Unique subjects typed owl:NamedIndividual</span>}
+            hint={<span title={t('figures.instances.title')}>{t('figures.instances.hint')}</span>}
           />
           <KpiCard
-            label="Triples"
+            label={t('figures.triples.label')}
             value={formatCount(kpis.triples)}
-            hint={<span title="The (subject, predicate, object) statements stored in the listed graphs, added up graph by graph: a statement stored in two graphs counts twice.">Subject, predicate, object statements</span>}
+            hint={<span title={t('figures.triples.title')}>{t('figures.triples.hint')}</span>}
           />
         </div>
       ) : null}
@@ -309,20 +293,25 @@ export function KnowledgeGraphList({
 // ── One graph ────────────────────────────────────────────────────────────────
 
 export interface GraphKpi {
-  label: string;
+  /** Its stable id (the React key). */
+  id: string;
+  label: Message;
   value: string;
   /** The line under the value: what it counts, or why it is missing. */
-  note?: string;
-  title: string;
+  note?: Message;
+  title: Message;
 }
 
+const KPI = 'graph.knowledgeGraphPage.kpis' as const;
+
 /** The KPIs of one graph's overview: Instances, Triples, Label coverage, then the breakdown. */
-export function graphKpis(data: ExplorerOverview): { summary: GraphKpi[]; breakdown: GraphKpi[] } {
+export function graphKpis(data: ExplorerOverview, format: Formatter): { summary: GraphKpi[]; breakdown: GraphKpi[] } {
   const k = data.kpis;
   const counting = (data.pending ?? []).length > 0;
   const excluded = data.excluded ?? {};
-  const missing = (key: keyof ExplorerKpis) =>
-    counting ? 'Counting…' : (excluded[key] ?? []).length > 0 ? 'Could not be read' : undefined;
+  const count = (value: number | null | undefined) => (value == null ? '—' : format.number(value));
+  const missing = (key: keyof ExplorerKpis): Message | undefined =>
+    counting ? msg(`${KPI}.counting`) : (excluded[key] ?? []).length > 0 ? msg(`${KPI}.unreadable`) : undefined;
   const sameScope = (excluded.instances ?? []).join() === (excluded.labeled_instances ?? []).join();
   const coverage =
     k.instances && k.labeled_instances != null && sameScope ? Math.round((k.labeled_instances / k.instances) * 100) : null;
@@ -330,44 +319,46 @@ export function graphKpis(data: ExplorerOverview): { summary: GraphKpi[]; breakd
     k.instances == null || k.labeled_instances == null || !sameScope ? null : k.instances - k.labeled_instances;
   const summary: GraphKpi[] = [
     {
-      label: 'Instances',
-      value: formatCount(k.instances),
-      note: missing('instances') ?? 'Unique in this graph',
-      title: 'Distinct typed IRIs in this graph. Schema declarations and blank nodes are excluded.',
+      id: 'instances',
+      label: msg(`${KPI}.instances.label`),
+      value: count(k.instances),
+      note: missing('instances') ?? msg(`${KPI}.instances.note`),
+      title: msg(`${KPI}.instances.title`),
     },
     {
-      label: 'Triples',
-      value: formatCount(k.triples),
-      note: missing('triples') ?? 'Stored in this graph',
-      title: 'Stored triples of this named graph.',
+      id: 'triples',
+      label: msg(`${KPI}.triples.label`),
+      value: count(k.triples),
+      note: missing('triples') ?? msg(`${KPI}.triples.note`),
+      title: msg(`${KPI}.triples.title`),
     },
     {
-      label: 'Label coverage',
-      value: coverage === null ? '—' : `${coverage}%`,
-      note: missing('labeled_instances') ?? `${formatCount(k.labeled_instances)} labeled · ${formatCount(unlabeled)} missing`,
-      title: 'Instances with a non-empty RDFS label in this graph.',
+      id: 'coverage',
+      label: msg(`${KPI}.coverage.label`),
+      value: coverage === null ? '—' : format.number(coverage / 100, { style: 'percent' }),
+      note: missing('labeled_instances') ?? msg(`${KPI}.coverage.note`, { labeled: count(k.labeled_instances), missing: count(unlabeled) }),
+      title: msg(`${KPI}.coverage.title`),
     },
   ];
-  const breakdown: GraphKpi[] = (
-    [
-      ['Classes', 'classes', 'Distinct classes used by instances.'],
-      ['Named instances', 'named_individuals', 'Instances explicitly declared owl:NamedIndividual.'],
-      ['Predicates', 'predicates', 'Distinct predicates used in this graph.'],
-      ['Relationships', 'relations', 'Triples with an IRI object, excluding rdf:type.'],
-      ['Literal values', 'literal_values', 'Triples with a literal object.'],
-    ] as const
-  ).map(([label, key, title]) => ({ label, value: formatCount(k[key]), note: missing(key), title }));
+  const breakdown: GraphKpi[] = (['classes', 'named_individuals', 'predicates', 'relations', 'literal_values'] as const).map((key) => ({
+    id: key,
+    label: msg(`${KPI}.breakdown.${key}.label`),
+    value: count(k[key]),
+    note: missing(key),
+    title: msg(`${KPI}.breakdown.${key}.title`),
+  }));
   return { summary, breakdown };
 }
 
 function KpiStrip({ items, label, wide }: { items: GraphKpi[]; label: string; wide?: boolean }) {
+  const text = useText();
   return (
     <section className="graph-kpis" data-columns={wide ? 5 : 3} aria-label={label}>
       {items.map((kpi) => (
-        <div className="graph-kpi" key={kpi.label} title={kpi.title}>
-          <span>{kpi.label}</span>
+        <div className="graph-kpi" key={kpi.id} title={text(kpi.title)}>
+          <span>{text(kpi.label)}</span>
           <strong>{kpi.value}</strong>
-          {kpi.note ? <span className="graph-kpi-note">{kpi.note}</span> : null}
+          {kpi.note ? <span className="graph-kpi-note">{text(kpi.note)}</span> : null}
         </div>
       ))}
     </section>
@@ -390,16 +381,19 @@ export function GraphDetail({
   badge?: ReactNode;
   onBack: () => void;
   /** One graph's overview: its KPIs show under the header. None across several graphs. */
-  overview: ExplorerOverview | null;
+  overview?: ExplorerOverview | null;
   overviewError?: string | null;
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const kpis = overview ? graphKpis(overview) : null;
+  const t = useTranslations('graph.knowledgeGraphPage');
+  const tCommon = useTranslations('common');
+  const format = useFormatter();
+  const kpis = overview ? graphKpis(overview, format) : null;
   return (
     <div className="knowledge-graph-page knowledge-graph-detail">
       <PageHeader
-        leading={<SettingsBackButton label="Knowledge graph" onClick={onBack} />}
+        leading={<SettingsBackButton label={tCommon('knowledgeGraph')} onClick={onBack} />}
         title={title}
         description={description}
         badge={badge}
@@ -408,195 +402,12 @@ export function GraphDetail({
       {overviewError ? <Notice tone="error">{overviewError}</Notice> : null}
       {kpis ? (
         <>
-          <KpiStrip items={kpis.summary} label="Overview" />
-          <KpiStrip items={kpis.breakdown} label="Breakdown" wide />
+          <KpiStrip items={kpis.summary} label={tCommon('overview')} />
+          <KpiStrip items={kpis.breakdown} label={t('breakdown')} wide />
         </>
       ) : null}
       {children}
     </div>
-  );
-}
-
-// ── The instances of a graph (or of several) ─────────────────────────────────
-
-/** The server's first page: 50 rows, as before the settings table. */
-const FIRST_PAGE: { page: number; size: PageSize } = { page: 0, size: 50 };
-
-export function InstancePanel({
-  target,
-  graphs,
-  classes,
-  catalog,
-  allClasses,
-  revision,
-  onExporter,
-  onOpenIndividual,
-  bucketOf,
-}: {
-  target: KnowledgeGraphTarget;
-  graphs: string[];
-  classes: string[];
-  catalog: ExplorerOverview['graphs'];
-  allClasses: ExplorerOverview['classes'];
-  revision: number;
-  /** The page's header shows Export: the table hands it the export of the rows shown. */
-  onExporter?: (exporter: InstancesExporter | null) => void;
-  /** The inspector's Open page: the individual's own page (a graph's Overview). */
-  onOpenIndividual?: (uri: string) => void;
-  /** Fills the Bucket column the server leaves empty, from the class's superclasses. */
-  bucketOf?: (classUri: string) => BfoBucketDef;
-}) {
-  const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
-  // The table's pager drives the server's offset and limit: the table pages nothing itself.
-  const [paging, setPaging] = useState(FIRST_PAGE);
-  const [search, setSearch] = useState('');
-  const [submitted, setSubmitted] = useState('');
-  const [selected, setSelected] = useState<ApiDiscoveryInstance | null>(null);
-  const read = explorerRequest(target, 'instances', {
-    graph_uris: graphs,
-    class_uris: classes,
-    search: submitted,
-    offset: paging.page * paging.size,
-    limit: paging.size,
-  });
-  const request = useGraphRequest<{ items: ApiDiscoveryInstance[]; has_more: boolean }>(read.endpoint, read.body);
-  // External mutations refresh the table as well as the KPIs.
-  useEffect(() => {
-    const refresh = () => setSelected(null);
-    window.addEventListener('graph-cache-refresh', refresh);
-    return () => window.removeEventListener('graph-cache-refresh', refresh);
-  }, []);
-  const labels = useMemo(() => Object.fromEntries(catalog.map((g) => [g.uri, g.label])), [catalog]);
-  const onlyClass = classes.length === 1 ? allClasses.find((c) => c.uri === classes[0]) : undefined;
-  const title =
-    classes.length === 1
-      ? onlyClass?.label || classes[0].split(/[/#]/).pop() || 'Class instances'
-      : classes.length
-        ? `${classes.length} classes`
-        : 'All instances';
-  const graphLabel =
-    graphs.length === 1 ? labels[graphs[0]] || 'Selected graph' : graphs.length ? `${graphs.length} graphs` : 'All graphs';
-  const items = useMemo(
-    () =>
-      (request.data?.items ?? []).map((item) => {
-        if (item.bfo_bucket_label || !bucketOf) return item;
-        const bucket = bucketOf(item.class_uri);
-        return { ...item, bfo_bucket_uri: bucket.uri, bfo_bucket_label: bfoBucketName(bucket) };
-      }),
-    [request.data, bucketOf],
-  );
-  // The inspector reads and edits through the workspace's routes: not on the platform.
-  const inspect = target.scope === 'workspace';
-  const submit = (text: string) => {
-    setSubmitted(text.trim());
-    setPaging((current) => ({ ...current, page: 0 }));
-    setSelected(null);
-  };
-
-  let body: ReactNode;
-  if (request.loading) body = <Loading label="Loading instances…" />;
-  else if (request.error)
-    body = (
-      <Notice tone="error">
-        {request.error}{' '}
-        <Button variant="link" size="sm" className="h-auto" onClick={request.retry}>
-          Retry
-        </Button>
-      </Notice>
-    );
-  else if (!items.length)
-    body = submitted ? (
-      <EmptyState framed icon={<SearchX size={20} />} title="No instances match this search." description={`Nothing in ${graphLabel} matches “${submitted}”.`} />
-    ) : (
-      <EmptyState framed icon={<Rows3 size={20} />} title="No instances in this selection." />
-    );
-  else
-    body = (
-      <InstancesTable
-        instances={items}
-        graphLabels={labels}
-        showGraph={graphs.length !== 1}
-        selected={selected}
-        onOpen={inspect ? setSelected : undefined}
-        exportName={`instances_${graphLabel.replace(/[^\w-]+/g, '_')}`}
-        note="one row per instance per graph"
-        onExporter={onExporter}
-      />
-    );
-
-  return (
-    <section className="knowledge-graph-instances" data-revision={revision} aria-label="Instances">
-      <div className="knowledge-graph-instances-toolbar">
-        <div className="knowledge-graph-instances-heading">
-          <h3>{title}</h3>
-          <p>
-            {graphLabel}
-            {onlyClass ? ` · ${onlyClass.count.toLocaleString()} instances in the selected graphs` : null}
-            {' · '}
-            {inspect ? 'select an instance to inspect' : 'read only'}
-            {inspect && classes.length === 1 ? (
-              <>
-                {' · '}
-                <Link href={classDefinitionHref(workspaceId, classes[0])} title={classes[0]} data-action="open-class">
-                  Open in Ontology <ArrowUpRight size={12} aria-hidden="true" />
-                </Link>
-              </>
-            ) : null}
-          </p>
-        </div>
-      </div>
-      <div className="knowledge-graph-instances-body">
-        <div className="knowledge-graph-instances-main" aria-busy={request.loading}>
-          <form
-            className="knowledge-graph-instances-search"
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit(search);
-            }}
-          >
-            <SearchBox
-              size="sm"
-              label="Search instances"
-              placeholder="Search instances, press Enter…"
-              value={search}
-              onChange={(value) => {
-                setSearch(value);
-                if (!value) submit('');
-              }}
-            />
-          </form>
-          {body}
-          {request.error ? null : (
-            <ServerTablePager
-              page={paging.page}
-              size={paging.size}
-              rows={items.length}
-              hasMore={!!request.data?.has_more}
-              busy={request.loading}
-              onChange={(next) => {
-                setPaging(next);
-                setSelected(null);
-              }}
-            />
-          )}
-        </div>
-        {inspect && selected?.graph_uri ? (
-          <aside className="graph-instance-panel" aria-label="Instance">
-            <InstanceInspector
-              key={`${selected.graph_uri}:${selected.uri}`}
-              instance={selected}
-              graphUri={selected.graph_uri}
-              graphLabel={labels[selected.graph_uri]}
-              workspaceId={workspaceId}
-              onClose={() => setSelected(null)}
-              onSelectInstance={(instance) => setSelected({ ...instance, properties: {}, graph_uri: selected.graph_uri })}
-              onOpenPage={onOpenIndividual ? () => onOpenIndividual(selected.uri) : undefined}
-            />
-          </aside>
-        ) : null}
-      </div>
-    </section>
   );
 }
 
@@ -637,10 +448,14 @@ export function KnowledgeGraphPage({
   /** The page's path: its query (graph, class, view) is the page's state. */
   basePath: string;
   /** The graphs and classes of the selection (labels, the Details tab). */
-  catalog: { data: ExplorerCatalog | null; revision: number };
+  catalog: { data: ExplorerCatalog | null };
   onNewGraph?: () => void;
   actions?: ReactNode;
 }) {
+  const t = useTranslations('graph.knowledgeGraphPage');
+  const tInstances = useTranslations('graph.knowledgeGraphPage.instances');
+  const tCommon = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const query = useSearchParams().toString();
   const scope = explorerScope(query);
@@ -652,10 +467,11 @@ export function KnowledgeGraphPage({
   // Several graphs (or none) without a class: the graphs' database, narrowed to them.
   const listed = scope.dashboard || (single === null && classes.length === 0);
   const overview = useOverview(target, scope.graphs, listed || kpisShown);
-  // Export of the rows the table shows, in the header's top-right corner.
-  const [exporter, setExporter] = useState<InstancesExporter | null>(null);
   const go = (next: string) => router.push(next ? `${basePath}?${next}` : basePath, { scroll: false });
   const navigate = (changes: Record<string, string | string[] | null>) => go(explorerQuery(query, changes));
+  // An instance's page reads and edits through the workspace's routes.
+  const openInstance =
+    target.scope === 'workspace' ? (uri: string, graphUri: string) => go(individualPageQuery(query, uri, { from: null, graph: graphUri })) : undefined;
   const toList = () => navigate({ graph: null, class: null, classFilter: null, view: null, selected: null, selectedGraph: null, from: null, tab: null });
   const graphsCatalog = catalog.data?.graphs ?? overview.data?.graphs ?? [];
   const individual = individualPage(query);
@@ -673,7 +489,7 @@ export function KnowledgeGraphPage({
         uri={individual.uri}
         classes={catalog.data?.classes ?? []}
         canWrite={meta?.can_write === true}
-        backLabel={back.label}
+        backLabel={text(back.label)}
         onBack={() => go(back.query)}
         onClose={() => (single ? go(explorerQuery(back.query, { view: 'instances' })) : toList())}
         onOpenIndividual={(uri) => go(individualPageQuery(query, uri))}
@@ -698,13 +514,29 @@ export function KnowledgeGraphPage({
         tab={graphsListTab(query)}
         onTab={(next) => navigate({ tab: next })}
         classes={catalog.data?.classes ?? []}
-        revision={catalog.revision}
         onOpenClass={(uri) => navigate({ classFilter: [uri], class: null, view: 'instances', tab: null })}
-        onOpenInstance={(uri, graphUri) => go(individualPageQuery(query, uri, { from: null, graph: graphUri }))}
+        onOpenInstance={openInstance}
       />
     );
 
   const graph = single ? graphsCatalog.find((g) => g.uri === single) : undefined;
+  // Not the caller's to read, or gone: no tabs nor tools over a graph with nothing to show.
+  if (kpisShown && overview.unavailable)
+    return (
+      <GraphDetail title={tCommon('knowledgeGraph')} onBack={toList}>
+        <EmptyState
+          framed
+          icon={<GraphStar size={20} />}
+          title={t('unavailable')}
+          description={t('unavailableDescription')}
+          action={
+            <Button size="sm" variant="secondary" onClick={toList}>
+              {tInstances('allGraphs')}
+            </Button>
+          }
+        />
+      </GraphDetail>
+    );
   // One graph: its tabs, as an ontology's.
   if (single && kpisShown)
     return (
@@ -723,30 +555,70 @@ export function KnowledgeGraphPage({
       />
     );
   return (
-    <GraphDetail
-      title={single ? graph?.label || single.split(/[/#]/).pop() || single : scope.graphs.length ? `${scope.graphs.length} graphs` : 'All graphs'}
-      description={single ?? 'The instances across the selected graphs'}
-      badge={graph?.role_label}
+    <ClassInstances
+      key={JSON.stringify([target, scope.graphs, classes])}
+      target={target}
+      graphs={scope.graphs}
+      classes={classes}
+      catalog={graphsCatalog}
+      allClasses={catalog.data?.classes ?? []}
+      actions={actions}
       onBack={toList}
-      overview={kpisShown ? overview.data : null}
-      overviewError={kpisShown ? overview.error : null}
-      actions={
+      onOpen={openInstance}
+    />
+  );
+}
+
+/** The instances of the classes picked, over the graphs picked (or all): their table alone. */
+export function ClassInstances({
+  target,
+  graphs,
+  classes,
+  catalog,
+  allClasses,
+  actions,
+  onBack,
+  onOpen,
+}: {
+  target: KnowledgeGraphTarget;
+  graphs: string[];
+  classes: string[];
+  catalog: ExplorerOverview['graphs'];
+  allClasses: ExplorerClass[];
+  actions?: ReactNode;
+  onBack: () => void;
+  onOpen?: (uri: string, graphUri: string) => void;
+}) {
+  const t = useTranslations('graph.knowledgeGraphPage.instances');
+  const tc = useTranslations('common');
+  const workspaceId = target.scope === 'workspace' ? target.workspaceId : null;
+  const { bucketOf } = useClassBuckets(workspaceId, allClasses);
+  const labels = useMemo(() => Object.fromEntries(catalog.map((g) => [g.uri, g.label])), [catalog]);
+  const instances = useGraphsInstances(target, graphs, classes, true, bucketOf, labels, graphs.length !== 1 && catalog.length > 1);
+  const only = classes.length === 1 ? classes[0] : null;
+  const known = only ? allClasses.find((c) => c.uri === only) : undefined;
+  return (
+    <GraphDetail
+      title={only ? known?.label || only.split(/[/#]/).pop() || t('classInstances') : tc('classCount', { count: classes.length })}
+      description={
         <>
-          {actions}
-          <UsersExportMenu onExport={(format) => exporter?.run(format)} disabled={!exporter?.rows} />
+          {graphs.length === 1 ? labels[graphs[0]] || t('selectedGraph') : graphs.length ? tc('graphCount', { count: graphs.length }) : t('allGraphs')}
+          {workspaceId && only ? (
+            <>
+              {' · '}
+              <Link href={classDefinitionHref(workspaceId, only)} title={only} className="hover:underline" data-action="open-class">
+                {t('openInOntology')}
+              </Link>
+            </>
+          ) : null}
         </>
       }
+      badge={known ? tc('instanceCount', { count: known.count }) : undefined}
+      onBack={onBack}
+      actions={actions}
     >
-      <InstancePanel
-        key={JSON.stringify([target, scope.graphs, classes])}
-        target={target}
-        graphs={scope.graphs}
-        classes={classes}
-        catalog={graphsCatalog}
-        allClasses={catalog.data?.classes ?? []}
-        revision={catalog.revision}
-        onExporter={setExporter}
-      />
+      <InstancesBar instances={instances} />
+      <GraphsInstancesTable instances={instances} onOpen={onOpen ? (row) => onOpen(row.uri, row.graphUri) : undefined} />
     </GraphDetail>
   );
 }

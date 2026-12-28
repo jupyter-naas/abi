@@ -3,14 +3,15 @@
  * faded until a switch differs from what was last loaded or saved; the server's
  * answer to a save becomes the new saved state.
  */
+import { msg, type Message } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { savePreferences, type CategoryPreference, type Fetcher, type NotificationCategory } from './api';
 
-export const CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
-  needs_you: 'When an agent or a task waits for your answer',
-  agent_finished: 'When an agent finishes a task you started',
-  mentions: 'When someone mentions you',
-  security: 'Important security events on your account',
+export const CATEGORY_DESCRIPTIONS: Record<NotificationCategory, Message> = {
+  needs_you: msg('account.notifications.categories.needs_you'),
+  agent_finished: msg('account.notifications.categories.agent_finished'),
+  mentions: msg('account.notifications.categories.mentions'),
+  security: msg('account.notifications.categories.security'),
 };
 
 export type Channel = 'email' | 'push';

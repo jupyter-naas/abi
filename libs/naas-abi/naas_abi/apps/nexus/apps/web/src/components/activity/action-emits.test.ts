@@ -1,3 +1,4 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
   activityTypeHref,
@@ -26,6 +27,8 @@ const ANSWER: ActionEmits = {
   ],
 };
 
+const english = testText();
+
 describe('what each action emits', () => {
   it('reads the services of a page in one call', async () => {
     expect(emitsPath(['triple_store', 'keyvalue', 'keyvalue'])).toBe('/api/admin/events/emits?service=keyvalue&service=triple_store');
@@ -42,13 +45,13 @@ describe('what each action emits', () => {
     expect(index.of('keyvalue:Lost')).toEqual([{ event_type: `${ABI}keyvalue/KeyValueGone`, label: 'KeyValueGone', service: '' }]);
     expect(index.knows('keyvalue:Get')).toBe(true);
     expect(index.knows('nexus:Other')).toBe(false);
-    expect(index.without('keyvalue:Get')).toBe(withoutEvents('read'));
-    expect(withoutEvents('admin')).toContain('ActionPerformed');
-    expect(index.without('keyvalue:Renew')).toBe('No event: a heartbeat, only its refusals are recorded (ActionDenied)');
+    expect(index.without('keyvalue:Get')).toEqual(withoutEvents('read'));
+    expect(english(withoutEvents('admin'))).toContain('ActionPerformed');
+    expect(english(index.without('keyvalue:Renew'))).toBe('No event: a heartbeat, only its refusals are recorded (ActionDenied)');
   });
 
   it('links a type to Activity narrowed to it, without a count', () => {
     expect(activityTypeHref(SET)).toBe(`/settings/activity?view=events&type=${encodeURIComponent(SET)}`);
-    expect(emittedTitle(ANSWER.types[0])).toBe('KeyValueSet: open its events in Activity.');
+    expect(english(emittedTitle(ANSWER.types[0]))).toBe('KeyValueSet: open its events in Activity.');
   });
 });

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -38,6 +39,8 @@ import '@/components/sandbox-policy/sandbox-policy.css';
 type Status = 'loading' | 'ready' | 'not_offered' | 'forbidden' | 'error';
 
 export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPolicyApi }) {
+  const t = useTranslations('settings.sandboxPolicy');
+  const tCommon = useTranslations('common');
   const [status, setStatus] = useState<Status>('loading');
   const [read, setRead] = useState<PolicyRead | null>(null);
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
@@ -90,17 +93,17 @@ export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPo
 
   const header = (
     <PageHeader
-      title="Sandbox policy"
-      description="The hosts that the agents' sandboxes may reach, in every workspace of this organization. A block wins over every allowed entry."
+      title={t('title')}
+      description={t('organization.description')}
       actions={
         editable ? (
           <>
             <Button variant="secondary" size="sm" disabled={!changed || saving} onClick={() => read && setDraft(draftOf(read.policy))}>
-              Discard
+              {t('discard')}
             </Button>
             <Button size="sm" disabled={!changed || saving} onClick={() => void save()} data-testid="sandbox-policy-save">
               {saving && <Spinner size={12} />}
-              Save
+              {tCommon('save')}
             </Button>
           </>
         ) : undefined
@@ -108,7 +111,7 @@ export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPo
     />
   );
 
-  if (status === 'loading') return <Loading label="Loading the sandbox policy…" />;
+  if (status === 'loading') return <Loading label={t('loading')} />;
   if (status !== 'ready' || !read || !draft) {
     return (
       <div className="sandbox-policy-page">
@@ -117,12 +120,12 @@ export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPo
           <EmptyState
             framed
             icon={<ShieldCheck size={24} aria-hidden="true" />}
-            title="Agent sessions are not offered in this organization"
-            description="Offer the feature in Access › Features to set the hosts that the agents' sandboxes may reach."
+            title={t('organization.notOffered')}
+            description={t('organization.notOfferedHint')}
           />
         ) : (
           <Notice tone="error">
-            {status === 'forbidden' ? 'You may not read the sandbox policy of this organization.' : 'The sandbox policy could not be read.'}
+            {status === 'forbidden' ? t('organization.forbidden') : t('unreadable')}
           </Notice>
         )}
       </div>
@@ -132,68 +135,68 @@ export function OrgSandboxPolicy({ orgId, api }: { orgId: string; api: SandboxPo
   return (
     <div className="sandbox-policy-page" data-testid="org-sandbox-policy">
       {header}
-      {!editable && <Notice>You can read this policy. Only the organization's admins change it.</Notice>}
+      {!editable && <Notice>{t('organization.readOnly')}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
 
-      <Card title="Blocked hosts" description="No sandbox reaches them. No workspace or approval allows them.">
+      <Card title={t('blocked')} description={t('organization.blockedHint')}>
         <PatternListEditor
           testId="sandbox-policy-blocked"
           entries={draft.blocked}
           onChange={(blocked) => edit({ blocked })}
           readOnly={!editable}
-          emptyText="No host is blocked."
-          addLabel="Block a host"
+          emptyText={t('organization.blockedEmpty')}
+          addLabel={t('blockHost')}
         />
       </Card>
 
       <Card
-        title="Boundary"
-        description="When the boundary has entries, a workspace allows only hosts inside it, and an approval too. Empty: no boundary."
+        title={t('boundary')}
+        description={t('organization.boundaryHint')}
       >
         <PatternListEditor
           testId="sandbox-policy-boundary"
           entries={draft.may_allow}
           onChange={(may_allow) => edit({ may_allow })}
           readOnly={!editable}
-          emptyText="No boundary: a workspace may allow any host that is not blocked."
-          addLabel="Add to the boundary"
+          emptyText={t('organization.boundaryEmpty')}
+          addLabel={t('organization.boundaryAdd')}
         />
       </Card>
 
-      <Card title="Allowed hosts" description="Every sandbox of the organization reaches them, unless a level blocks them.">
+      <Card title={t('allowed')} description={t('organization.allowedHint')}>
         <AllowedListEditor
           testId="sandbox-policy-allowed"
           entries={draft.allowed}
           onChange={(allowed) => edit({ allowed })}
           readOnly={!editable}
-          emptyText="No host is allowed at the organization."
+          emptyText={t('organization.allowedEmpty')}
         />
       </Card>
 
-      <Card title="Access requests">
+      <Card title={t('organization.accessRequests')}>
         <Checkbox
           checked={draft.access_requests}
           disabled={!editable}
           onCheckedChange={(access_requests) => edit({ access_requests })}
-          label="An agent may ask for a host that its sandbox denies. An approver answers. Off: the sandbox refuses at once."
+          label={t('organization.accessRequestsHint')}
           data-testid="sandbox-policy-access-requests"
         />
       </Card>
 
       <Card
-        title="Enrolled machines"
-        description="A person can run an agent session on their own machine (Account › Machines). The agent runs in a sandbox on that machine, with this policy."
+        title={t('organization.machines')}
+        description={t('organization.machinesHint')}
       >
         <Checkbox
           checked={draft.direct_on_machines}
           disabled={!editable}
           onCheckedChange={(direct_on_machines) => edit({ direct_on_machines })}
-          label="Allow direct mode: an agent may run directly as its user, with no sandbox. The machine's node must allow it too (abi-node up --allow-direct), and the person asks for it when the session starts."
+          label={t('organization.direct')}
           data-testid="sandbox-policy-direct-mode"
         />
         {draft.direct_on_machines && (
           <Notice tone="warning">
-            In direct mode the agent has the user's files and logins on that machine, and this policy does not apply. Each direct start is in the activity log.
+            {t('organization.directHint')}
           </Notice>
         )}
       </Card>

@@ -440,6 +440,30 @@ def test_recent_requests_page_on_with_their_cursor_and_a_bad_one_is_422(monkeypa
     )
 
 
+def test_a_request_log_too_slow_to_read_is_a_504_that_asks_for_a_shorter_frame(monkeypatch) -> None:
+    from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
+
+    class _Failing:
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        def query_across(self, query=None, actors=None):
+            raise self.error
+
+        def aggregate(self, groupings, query=None, actors=None):
+            raise self.error
+
+    client = _client(superadmin=True, auth_service=AsyncMock())
+    for error, status, detail in (
+        (TimeoutError("too long"), 504, admin.REQUEST_LOG_TIMEOUT_DETAIL),
+        (RuntimeError("down"), 503, "The activity log cannot be read"),
+    ):
+        monkeypatch.setattr(admin, "_activity_log", lambda error=error: _Failing(error))
+        for path in ("summary", "recent"):
+            response = client.get(f"/api/admin/requests/{path}")
+            assert (response.status_code, response.json()["detail"]) == (status, detail)
+
+
 def test_without_an_activity_log_the_request_pages_are_empty(monkeypatch) -> None:
     from naas_abi.apps.nexus.apps.api.app.api.endpoints import admin
 

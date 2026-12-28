@@ -516,3 +516,87 @@ def test_threads_asking_at_once_share_one_loader_one_loop_and_one_connection():
     finally:
         e._Engine__job_loader.stop()  # type: ignore[attr-defined]
     assert loader._loop is None and loader._transport is None
+
+
+def _job_iam():
+    from naas_abi_core.services.document.iam_catalog import CATALOG as DOCUMENT
+    from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
+        IAMStoreMemory,
+    )
+    from naas_abi_core.services.iam.IAMService import IAMService
+
+    iam = IAMService(IAMStoreMemory())
+    iam.bootstrap()
+    iam._register_catalog(DOCUMENT)
+    return iam
+
+
+def _holds_jobs(iam, module_id: str) -> bool:
+    from naas_abi_core.services.iam import roles
+
+    account = iam.store.find_service_account(roles.job_account_name(module_id))
+    return roles.JOB in {
+        a.policy_id for a in iam.store.list_attachments(principal_id=account.id)
+    }
+
+
+@pytest.mark.parametrize("jobs", [{}, {"enabled": False}])
+def test_a_module_that_leaves_the_engine_frees_its_id_for_a_remote_module(jobs):
+    """#1676: the jobs account of a module this engine no longer loads drops
+    ``builtin.job``, so the module, moved to a remote container, holds its id.
+    The account is kept: the module may come back, and gets it back."""
+    from naas_abi_core.engine.call_context import as_service_account
+    from naas_abi_core.engine.engine_loaders.EngineJobLoader import job_identity
+    from naas_abi_core.services.iam.IAMPorts import IAMConflictError
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
+    from naas_abi_sdk.module import ModuleDependencies
+    from naas_abi_sdk.permissions import default_manifest
+
+    iam = _job_iam()
+    h = IAMHarness(iam)
+    # A previous start hosted the jobs of both modules.
+    job_identity(iam, "acme.jobs")
+    moved = iam.store.find_service_account(job_identity(iam, "acme.moved"))
+    remote = h.service_account("module/zen/acme.moved")
+    manifest = default_manifest(ModuleDependencies(services=("document",)))
+    with h.as_(remote), pytest.raises(IAMConflictError, match="engine module"):
+        iam.submit_manifest("acme.moved", "zen", manifest)
+
+    hosts: list[_Host] = []
+    loader = EngineJobLoader(
+        _config(**jobs),
+        credentials=TEST_TOKENS.source("engine"),
+        documents_factory=lambda transport, module_id: f"docs:{module_id}",
+        host_factory=lambda *a, **k: hosts.append(_Host(*a, **k)) or hosts[-1],
+        iam=iam,
+    )
+    # acme.moved is no longer configured; acme.quiet (no jobs) never had an account.
+    loader.start(
+        {"acme.jobs": _Jobs(), "acme.quiet": _NoJobs()}, document_available=True
+    )
+    loader.stop()
+
+    assert _holds_jobs(iam, "acme.jobs")
+    assert not _holds_jobs(iam, "acme.moved")
+    with h.as_(remote):
+        iam.submit_manifest("acme.moved", "zen", manifest)
+    h.admin("approve_manifest", remote.id)
+    assert h.allowed("document:Put", "abi:document:document/acme.moved/c/d", remote)
+
+    # Back in the engine: the same account, its id the engine's again.
+    with as_service_account("engine"):
+        assert job_identity(iam, "acme.moved") == moved.name
+    assert iam.store.find_service_account(moved.name).id == moved.id
+    assert not h.allowed("document:Put", "abi:document:document/acme.moved/c/d", remote)
+
+
+def test_an_engine_without_iam_of_its_own_retires_nothing():
+    from naas_abi_core.engine.engine_loaders.EngineJobLoader import job_identity
+
+    iam = _job_iam()
+    job_identity(iam, "acme.moved")
+    # The loader finds no IAM through its modules (a client-role engine, tests).
+    loader = _loader(_config(), [])
+    loader.start({"acme.jobs": _Jobs()}, document_available=True)
+    loader.stop()
+    assert _holds_jobs(iam, "acme.moved")

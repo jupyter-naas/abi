@@ -12,6 +12,7 @@
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Play } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -39,6 +40,8 @@ export function StartSessionForm({
   api: AgentSessionsApi;
   onStarted: (session: AgentSession) => void;
 }) {
+  const t = useTranslations('agentSessions.start');
+  const tCommon = useTranslations('common');
   const ids = {
     profile: useId(),
     runOn: useId(),
@@ -80,7 +83,7 @@ export function StartSessionForm({
         if (usable.length === 1) setProfileId(usable[0].id);
       },
       (err: unknown) => {
-        if (!controller.signal.aborted) setProfilesError(err instanceof Error ? err.message : 'The profiles could not be read');
+        if (!controller.signal.aborted) setProfilesError(err instanceof Error ? err.message : t('profilesFailed'));
       },
     );
     // No machines offered (a 404), or none enrolled: "Run on" is not shown.
@@ -177,12 +180,12 @@ export function StartSessionForm({
     } catch (err) {
       if (isApiError(err) && err.field && FORM_FIELDS.has(err.field)) setFieldError({ field: err.field, message: err.message });
       else if (isApiError(err) && err.field) setFormError(`${err.field}: ${err.message}`);
-      else setFormError(isApiError(err) ? err.message : 'The session did not start');
+      else setFormError(isApiError(err) ? err.message : t('notStarted'));
       setStarting(false);
     }
   };
 
-  if (profiles === null && !profilesError) return <Loading label="Loading the profiles…" />;
+  if (profiles === null && !profilesError) return <Loading label={t('loadingProfiles')} />;
 
   const errorOf = (field: string) => (fieldError?.field === field ? fieldError.message : undefined);
 
@@ -196,30 +199,29 @@ export function StartSessionForm({
     >
       {profilesError && <Notice tone="error">{profilesError}</Notice>}
       {profiles !== null && usableProfiles.length === 0 && (
-        <Notice tone="warning">No agent profile is available to you in this workspace. Ask a workspace admin.</Notice>
+        <Notice tone="warning">{t('noProfile')}</Notice>
       )}
       <Field
-        label="Profile"
+        label={tCommon('profile')}
         htmlFor={ids.profile}
         error={errorOf('profile_id')}
         hint={selected ? selected.description || `${selected.program} · ${selected.model}` : undefined}
       >
         <Select id={ids.profile} value={profileId} onChange={(e) => setProfileId(e.target.value)} required data-testid="agent-session-profile">
-          <option value="">Choose a profile…</option>
+          <option value="">{t('chooseProfile')}</option>
           {usableProfiles.map((p) => (
             <option key={p.id} value={p.id} disabled={!p.model_offered}>
-              {p.name}
-              {p.model_offered ? '' : ' (model not offered here)'}
+              {p.model_offered ? p.name : t('modelNotOffered', { name: p.name })}
             </option>
           ))}
         </Select>
       </Field>
       {runOn.length > 1 && (
         <Field
-          label="Run on"
+          label={t('runOn')}
           htmlFor={ids.runOn}
           error={errorOf('machine_id') ?? errorOf('direct')}
-          hint={machine ? directReason ?? 'In a sandbox on your machine, unless you choose to run directly as you.' : undefined}
+          hint={machine ? directReason ?? t('sandboxHint') : undefined}
         >
           <Select id={ids.runOn} value={machineId} onChange={(e) => pickRunOn(e.target.value)} data-testid="agent-session-run-on">
             {runOn.map((choice) => (
@@ -234,15 +236,15 @@ export function StartSessionForm({
         <Checkbox
           checked={direct}
           onCheckedChange={setDirect}
-          label="Run directly as you on this machine, with no sandbox: the agent has your files and logins there."
+          label={t('direct')}
           data-testid="agent-session-direct"
         />
       )}
       {repos.length > 0 && machineId === ON_ABI && (
         <div className="agent-session-start-row">
-          <Field label="Repository (optional)" htmlFor={ids.repo} error={errorOf('repository')} hint="Cloned into the session's sandbox">
+          <Field label={t('repository')} htmlFor={ids.repo} error={errorOf('repository')} hint={t('repositoryHint')}>
             <Select id={ids.repo} value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-              <option value="">None</option>
+              <option value="">{tCommon('none')}</option>
               {repos.map((r) => (
                 <option key={r.repo_id} value={r.repo_id}>
                   {r.repo_id}
@@ -251,9 +253,9 @@ export function StartSessionForm({
             </Select>
           </Field>
           {repoId && (
-            <Field label="Branch" htmlFor={ids.branch} error={errorOf('branch')}>
+            <Field label={t('branch')} htmlFor={ids.branch} error={errorOf('branch')}>
               <Select id={ids.branch} value={branch} onChange={(e) => setBranch(e.target.value)} disabled={branches === null}>
-                {branches === null && <option value="">Loading…</option>}
+                {branches === null && <option value="">{tCommon('loading')}</option>}
                 {(branches ?? []).map((b) => (
                   <option key={b.name} value={b.name}>
                     {b.name}
@@ -266,10 +268,10 @@ export function StartSessionForm({
       )}
       {credentials.length > 0 && (
         <Field
-          label="Runs on"
+          label={t('runsOn')}
           htmlFor={ids.credential}
           error={errorOf('credential')}
-          hint="Your own login stays out of the agent's sandbox: the sandbox sees a placeholder only."
+          hint={t('runsOnHint')}
         >
           <Select
             id={ids.credential}
@@ -285,10 +287,10 @@ export function StartSessionForm({
           </Select>
         </Field>
       )}
-      <Field label="Title (optional)" htmlFor={ids.title} error={errorOf('title')}>
+      <Field label={t('title')} htmlFor={ids.title} error={errorOf('title')}>
         <Input id={ids.title} value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />
       </Field>
-      <Field label="First prompt" htmlFor={ids.prompt} error={errorOf('prompt')} hint="Optional: you can also write it once the agent is ready">
+      <Field label={t('firstPrompt')} htmlFor={ids.prompt} error={errorOf('prompt')} hint={t('firstPromptHint')}>
         <Textarea
           id={ids.prompt}
           rows={5}
@@ -307,7 +309,7 @@ export function StartSessionForm({
       <div className="agent-session-start-actions">
         <Button type="submit" disabled={!profileId || starting} data-testid="agent-session-start">
           {starting ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
-          Start
+          {t('start')}
         </Button>
       </div>
     </form>

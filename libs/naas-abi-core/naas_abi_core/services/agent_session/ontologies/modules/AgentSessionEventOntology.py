@@ -475,7 +475,11 @@ class _LoginEvent(_AgentSessionEvent):
         Annotated[str, Field(description="The agent kind the login is for.")] | None
     ) = None
     change: (
-        Annotated[str, Field(description="What changed: token, name or order.")] | None
+        Annotated[
+            str,
+            Field(description="What changed: token, name, token,name (both) or order."),
+        ]
+        | None
     ) = None
 
 

@@ -295,7 +295,7 @@ const NODES_DEF = [
   {
     id: 'minio', label: 'MinIO', group: 'data',
     type: 'Object Storage',
-    desc: 'S3-compatible object storage — Dagster compute logs, pipeline artifacts, and file assets.',
+    desc: 'S3-compatible object storage — pipeline artifacts and file assets.',
     status: 'running',
     links: [
       { label: 'Console', port: 9001, path: '/' },
@@ -326,14 +326,6 @@ const NODES_DEF = [
 
   // ── TOOLING ──────────────────────────────────────────────────────────────
   {
-    id: 'dagster', label: 'Dagster', group: 'ui',
-    type: 'Orchestration',
-    desc: 'Pipeline orchestration UI — schedule, monitor, and trigger data pipelines and asset materializations.',
-    status: 'local',
-    links: [{ label: 'Dagster UI', port: 3001, path: '/' }],
-  },
-
-  {
     id: 'jaeger', label: 'Jaeger', group: 'ui',
     type: 'Tracing',
     desc: 'Jaeger v2 — traces of the engine and the Nexus API, kept on disk for 7 days. Also in Nexus, System > Traces.',
@@ -363,10 +355,6 @@ const EDGES_DEF = [
   { from: 'abi-api',  to: 'redis'    },
   { from: 'abi-api',  to: 'rabbitmq' },
   { from: 'rabbitmq', to: 'abi-api'  },
-  // core ↔ orchestration
-  { from: 'abi-api', to: 'dagster' },
-  { from: 'dagster', to: 'minio'   },
-  { from: 'dagster', to: 'postgres' },
   // core ↔ tracing
   { from: 'abi-api', to: 'jaeger' },
   // nexus ↔ data

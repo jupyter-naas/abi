@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useMapsStore, workspaceLayoutsOf } from '@/stores/maps';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { MAPS_DATASETS } from './datasets';
+import { mapsDatasets } from './datasets';
 import { buildLayoutEntries, visibleEntries, type LayoutEntry } from './layouts';
 import { useStoredLogoUrls } from './use-stored-logo-urls';
 import { layoutsApi } from './layouts-api';
@@ -79,9 +81,15 @@ export function useMapLayers() {
   }, [workspaceId, storeLoading, catalogLoaded, workspace.canEdit, workspace.layouts, loadLayouts]);
 
   const logoUrls = useStoredLogoUrls(workspaceId, workspace.layouts, workspace.hiddenFeeds);
+  // Built-in layers and the kind of a layer without a description: the sidebar's
+  // namespace, as every page that lists the layers (the sidebar, Settings › Maps) has it.
+  const text = useText();
+  const t = useTranslations('shell.sidebar.maps.kindDescription');
+  const builtins = useMemo(() => mapsDatasets(text), [text]);
   const all = useMemo(
     () =>
-      buildLayoutEntries(MAPS_DATASETS, graphLayers.layers, workspace.layouts, {
+      buildLayoutEntries(builtins, graphLayers.layers, workspace.layouts, {
+        kindDescription: (kind) => t(kind),
         colors: workspace.colors,
         logoUrls,
         // The API gives every feed a layer; fall back to one per feed until it has.
@@ -91,7 +99,7 @@ export function useMapLayers() {
           group: layer.group ?? DEFAULT_LAYER_GROUP,
         })),
       }),
-    [graphLayers.layers, workspace.layouts, workspace.feedLayers, workspace.colors, importedLayers, logoUrls],
+    [builtins, t, graphLayers.layers, workspace.layouts, workspace.feedLayers, workspace.colors, importedLayers, logoUrls],
   );
   const entries = useMemo(
     () => visibleEntries(all, workspace.hidden, workspace.hiddenFeeds),

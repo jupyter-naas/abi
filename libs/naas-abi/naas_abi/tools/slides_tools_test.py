@@ -1,1361 +1,543 @@
-"""Unit tests for slides tool helpers (no Forgejo)."""
+"""The Slides agent's tools: operations on deck.json through the one write path.
+
+The tools run on a real workspace of decks (git on disk, the deck contract, a sealed
+browser that measures every slide clean unless told otherwise); only the chat
+boundary is replaced by ``LocalSlides``.
+"""
 
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
+import pytest
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from naas_abi_core.services.agent.context import (
-    agent_container,
     agent_user_id,
     slides_active_slug,
-    slides_active_title,
     slides_brief,
+    slides_reads,
     slides_research_queries,
     slides_research_required,
-)
-from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
-    InMemoryAdapter,
-)
-from naas_abi_core.services.source_control.SourceControlPorts import RepoNotFoundError
-from naas_abi_core.services.source_control.SourceControlService import (
-    SourceControlService,
+    slides_writes_completed,
 )
 
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
+from naas_abi.apps.nexus.apps.api.app.services.slides.decks import DECK_HTML, DECK_JSON
+from naas_abi.apps.nexus.slides.export_port import (
+    DeckExportPort,
+    DeckRef,
+    set_deck_exporter,
+)
+from naas_abi.apps.nexus.slides.render_check import DEFAULT_CACHE
+from naas_abi.apps.nexus.slides.testing import CleanBrowser
+from naas_abi.tools import slides_tools as tools_module
+from naas_abi.tools.slides_testing import REPO, LocalSlides
 from naas_abi.tools.slides_tools import (
-    _DATA_URL_RE,
-    _READ_SECTION_BUDGET,
-    _REDACTED_PLACEHOLDER,
-    _WIPED_DECK_ERROR,
-    _apply_replacements,
-    _apply_replacements_in_section,
-    _apply_section_writes,
-    _cover_h1_text,
-    _cover_subtitle_text,
-    _deck_path,
-    _delete_slide_html,
-    _download_remote_image,
-    _duplicate_slide_html,
-    _ensure_coding_repo,
-    _extract_profile_portrait_candidates,
     _forget_active_slugs,
-    _friendly_sc_error,
-    _image_dimensions,
-    _image_query_for_slide,
-    _insert_slide_html,
-    _join_sections,
-    _parse_section_writes,
-    _persist_deck,
-    _redact_data_urls,
-    _reorder_slides_html,
-    _replace_image_src_in_section,
-    _replace_string_pairs,
-    _replaceable_image_matches,
-    _resolve_person_portrait,
-    _resolve_slug,
-    _restore_redacted_data_urls,
-    _search_remote_images,
-    _section_meta,
-    _split_sections,
-    _validate_section_edit,
-    _view_for_llm,
+    bind_slides_session,
+    maybe_auto_title_open_deck,
     slides_tools,
-)
-
-_SAMPLE = """<!DOCTYPE html>
-<html><head></head><body>
-<main class="deck">
-<section id="slide-cover" class="slide cover">
-  <h1>Presentation Title &amp; Overview</h1>
-  <img src="data:image/png;base64,AAAA" />
-</section>
-<!-- gap -->
-<section id="slide-agenda" class="slide">
-  <h1>Agenda</h1>
-  <p>Session details</p>
-</section>
-</main>
-<script>const IMG = {"hero": "data:image/png;base64,HEAVYASSETDATA"}</script>
-</body></html>
-"""
-
-_TEMPLATE = (
-    Path(__file__).resolve().parents[1]
-    / "apps"
-    / "nexus"
-    / "assets"
-    / "slides"
-    / "templates"
-    / "minimal-light-v1.html"
+    with_article,
 )
 
 
-def test_redact_data_urls_shrinks_payload_and_counts():
-    html = "x" + ("data:image/jpeg;base64," + ("A" * 5000)) + "y"
-    redacted, count = _redact_data_urls(html)
-    assert count == 1
-    assert _REDACTED_PLACEHOLDER in redacted
-    assert len(redacted) < len(html)
+class Overflowing(CleanBrowser):
+    """The body of every slide overflows its box by 30 px."""
 
-
-def _fetched(url: str, content_type: str, body: bytes):
-    from naas_abi_core.utils.outbound import FetchedResponse
-
-    return FetchedResponse(
-        url=url,
-        status_code=200,
-        headers={"content-type": content_type},
-        content=body,
-        truncated=False,
-    )
-
-
-def test_download_remote_image_rejects_html_returned_with_http_200(monkeypatch):
-    monkeypatch.setattr(
-        "naas_abi_core.utils.outbound.fetch",
-        lambda *_args, **_kwargs: _fetched(
-            "https://images.example/photo", "text/html", b"<html>blocked</html>"
-        ),
-    )
-    result = _download_remote_image("https://images.example/photo")
-    assert "error" in result
-    assert "supported" in result["error"]
-
-
-def test_download_remote_image_returns_stable_local_asset_name(monkeypatch):
-    payload = b"\x89PNG\r\n\x1a\nvalid-png"
-    monkeypatch.setattr(
-        "naas_abi_core.utils.outbound.fetch",
-        lambda *_args, **_kwargs: _fetched(
-            "https://images.example/photo.png", "image/png", payload
-        ),
-    )
-    result = _download_remote_image("https://images.example/photo.png")
-    assert result["bytes"] == payload
-    assert result["media_type"] == "image/png"
-    assert result["filename"].startswith("ai-")
-    assert result["filename"].endswith(".png")
-
-
-def test_image_dimensions_reads_png_header():
-    payload = (
-        b"\x89PNG\r\n\x1a\n"
-        + b"\x00\x00\x00\rIHDR"
-        + (1600).to_bytes(4, "big")
-        + (900).to_bytes(4, "big")
-    )
-    assert _image_dimensions(payload, "image/png") == (1600, 900)
-
-
-def test_search_remote_images_ignores_thumbnail_only_results(monkeypatch):
-    class FakeDDGS:
-        def images(self, _query, **_kwargs):
-            return [
-                {"thumbnail": "https://images.example/low.jpg"},
-                {
-                    "image": "https://images.example/original.jpg",
-                    "title": "Original photo",
-                },
-            ]
-
-    monkeypatch.setitem(sys.modules, "ddgs", SimpleNamespace(DDGS=FakeDDGS))
-    result = _search_remote_images("electric mobility")
-    assert result == [
-        {
-            "image_url": "https://images.example/original.jpg",
-            "title": "Original photo",
-            "source_url": "",
-            "width": "",
-            "height": "",
-        }
-    ]
-
-
-def test_extract_profile_portrait_candidates_prefers_og_image():
-    html = """
-    <html><head>
-      <meta property="og:image" content="/media/alex-morgan.jpg">
-      <meta name="twitter:image" content="/media/social-card.jpg">
-    </head><body>
-      <img alt="Alex Morgan portrait" src="/media/portrait-thumb.jpg">
-    </body></html>
-    """
-    candidates = _extract_profile_portrait_candidates(
-        html,
-        "https://profiles.example/people/alex-morgan",
-        "Alex Morgan",
-    )
-    assert candidates
-    assert (
-        candidates[0]["image_url"] == "https://profiles.example/media/alex-morgan.jpg"
-    )
-    assert candidates[0]["source"] == "og:image"
-
-
-def test_resolve_person_portrait_extracts_public_profile_image(monkeypatch):
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._fetch_public_profile_page",
-        lambda url: {
-            "final_url": url,
-            "html": '<meta property="og:image" content="/people/alex-morgan.jpg">',
-        },
-    )
-    result = _resolve_person_portrait(
-        "Alex Morgan", "https://profiles.example/people/alex-morgan"
-    )
-    assert result["image_url"] == "https://profiles.example/people/alex-morgan.jpg"
-    assert result["source"] == "og:image"
-
-
-def test_resolve_person_portrait_does_not_guess_when_person_is_unknown():
-    result = _resolve_person_portrait("Unknown Person")
-    assert "error" in result
-    assert "profile URL" in result["error"]
-
-
-def test_split_sections_preserves_prefix_suffix_and_ids():
-    prefix, sections, suffix = _split_sections(_SAMPLE)
-    assert "<main" in prefix
-    assert len(sections) == 2
-    assert 'id="slide-cover"' in sections[0]
-    assert 'id="slide-agenda"' in sections[1]
-    assert "HEAVYASSETDATA" in suffix
-    assert prefix + "".join(sections) + suffix == _SAMPLE
-
-
-def test_section_meta_exposes_title_without_assets():
-    _prefix, sections, _suffix = _split_sections(_SAMPLE)
-    meta = _section_meta(0, sections[0])
-    assert meta["index"] == 0
-    assert meta["id"] == "slide-cover"
-    assert "Presentation" in meta["title"]
-    assert meta["redacted_assets"] == 1
-
-
-def test_restore_redacted_data_urls_round_trip():
-    original = (
-        '<section><img src="data:image/png;base64,QQQQ"/>'
-        '<img src="data:image/png;base64,RRRR"/></section>'
-    )
-    redacted, count = _redact_data_urls(original)
-    assert count == 2
-    edited = redacted.replace("<section>", '<section data-x="1">')
-    restored = _restore_redacted_data_urls(edited, original)
-    assert _DATA_URL_RE.findall(restored) == _DATA_URL_RE.findall(original)
-    assert _REDACTED_PLACEHOLDER not in restored
-
-
-def test_view_for_llm_strips_heavy_scripts():
-    view = _view_for_llm(_SAMPLE)
-    assert "html" not in view
-    dumped = json.dumps(view)
-    assert "HEAVYASSETDATA" not in dumped
-    assert "data:image" not in dumped
-    assert view["redacted_scripts"] >= 1
-    assert view["chars_redacted"] < view["chars"]
-    assert view["section_count"] == 2
-    assert [row["title"] for row in view["sections"]] == [
-        "Presentation Title &amp; Overview",
-        "Agenda",
-    ]
-
-
-def test_resolve_slug_defaults_to_open_deck_context():
-    token = slides_active_slug.set("q3-br")
-    try:
-        assert _resolve_slug("") == "q3-br"
-        assert _resolve_slug("other-deck") == "other-deck"
-    finally:
-        slides_active_slug.reset(token)
-
-
-def test_resolve_slug_errors_without_context():
-    token = slides_active_slug.set(None)
-    try:
-        err = _resolve_slug("")
-        assert isinstance(err, dict)
-        assert "error" in err
-    finally:
-        slides_active_slug.reset(token)
-
-
-def test_real_template_sections_round_trip_and_compact_view():
-    if not _TEMPLATE.is_file():
-        return
-    html = _TEMPLATE.read_text()
-    prefix, sections, suffix = _split_sections(html)
-    assert len(sections) == 10
-    assert prefix + "".join(sections) + suffix == html
-    assert "Presentation Title" in sections[0]
-    low = html.lower()
-    assert "iso 27001" not in low
-    view = _view_for_llm(html)
-    # Editable surface must stay far below the ~256k-token failure mode.
-    assert "html" not in view
-    assert view["chars_redacted"] < 120_000
-    assert view["section_count"] == 10
-    assert len(view["sections"]) == 10
-
-
-def test_apply_replacements_in_section_not_found_returns_target():
-    # A failed scoped replace should hand back the (redacted) HTML of the
-    # targeted section so the model can self-correct without a re-read.
-    updated = _apply_replacements_in_section(
-        _SAMPLE, "NO SUCH TEXT", "x", 0, section_index=0
-    )
-    # The low-level helper returns the plain not-found error; the tool layer is
-    # what attaches the target section HTML (covered by the end-to-end test).
-    assert isinstance(updated, dict)
-    assert updated["error"] == "old string not found in deck"
-
-
-def test_apply_replacements_rejects_html_in_plain_text_new_value():
-    applied = _apply_replacements(_SAMPLE, "Session details", "<p>New copy</p>", 0)
-    assert isinstance(applied, dict)
-    assert "plain visible text" in applied["error"]
-
-    escaped = _apply_replacements(
-        _SAMPLE, "Session details", "&lt;p&gt;New copy&lt;/p&gt;", 0
-    )
-    assert isinstance(escaped, dict)
-    assert "plain visible text" in escaped["error"]
-
-
-def test_validate_section_edit_rejects_nested_paragraph_in_heading():
-    original = '<section id="s1"><h1 data-element-id="title">Old</h1></section>'
-    updated = '<section id="s1"><h1 data-element-id="title"><p>New</p></h1></section>'
-    error = _validate_section_edit(original, updated)
-    assert error is not None
-    assert "nest <p>" in error
-
-
-def test_validate_section_edit_rejects_visible_escaped_markup():
-    original = '<section id="s1"><div data-element-id="body" data-semantic-role="text-body"><p>Old</p></div></section>'
-    updated = '<section id="s1"><div data-element-id="body" data-semantic-role="text-body"><p>&lt;p style="color:red"&gt;New&lt;/p&gt;</p></div></section>'
-    error = _validate_section_edit(original, updated)
-    assert error is not None
-    assert "visible HTML markup" in error
-
-
-def test_validate_section_edit_allows_paragraph_after_heading():
-    original = (
-        '<section id="s1"><h1 data-element-id="title">Old</h1><p>Body</p></section>'
-    )
-    updated = (
-        '<section id="s1"><h1 data-element-id="title">New</h1><p>Body</p></section>'
-    )
-    assert _validate_section_edit(original, updated) is None
-
-
-def test_validate_section_edit_preserves_semantic_handles():
-    original = (
-        '<section id="s1"><h1 data-element-id="title" '
-        'data-semantic-role="title">Old</h1></section>'
-    )
-    updated = '<section id="s1"><h1>New</h1></section>'
-    error = _validate_section_edit(original, updated)
-    assert error is not None
-    assert "data-element-id" in error
-
-
-def test_validate_section_edit_rejects_new_placeholder():
-    original = '<section id="s1"><h1 data-element-id="title">Old</h1></section>'
-    updated = '<section id="s1"><h1 data-element-id="title">Name</h1></section>'
-    error = _validate_section_edit(original, updated)
-    assert error is not None
-    assert "placeholder" in error
-
-
-def test_replace_image_src_preserves_layout_and_semantic_attributes():
-    section = (
-        '<section id="s1"><img data-element-id="photo-1" '
-        'data-semantic-role="image" data-asset-name="old-photo" '
-        'src="assets/old.jpg" style="position:absolute;left:12px;top:24px;'
-        'width:400px;height:200px;object-fit:cover" alt="Old photo"></section>'
-    )
-    applied = _replace_image_src_in_section(
-        section, "assets/new-photo.jpg", element_id="photo-1"
-    )
-    assert not isinstance(applied, dict)
-    updated, old_src = applied
-    assert old_src == "assets/old.jpg"
-    assert 'src="assets/new-photo.jpg"' in updated
-    assert (
-        'style="position:absolute;left:12px;top:24px;width:400px;height:200px;object-fit:cover"'
-        in updated
-    )
-    assert 'data-element-id="photo-1"' in updated
-    assert 'data-asset-name="old-photo"' in updated
-
-
-def test_replace_image_src_rejects_unsafe_or_ambiguous_targets():
-    section = '<section><img data-asset-name="photo" src="assets/old.jpg"></section>'
-    unsafe = _replace_image_src_in_section(
-        section, "javascript:alert(1)", asset_name="photo"
-    )
-    assert isinstance(unsafe, dict)
-    assert "executable" in unsafe["error"]
-    missing = _replace_image_src_in_section(
-        section + '<img data-asset-name="other" src="assets/other.jpg">',
-        "assets/new.jpg",
-        target="photo",
-    )
-    assert isinstance(missing, dict)
-    assert "ambiguous" in missing["error"]
-
-
-def test_replace_image_src_can_choose_main_photo_without_internal_location():
-    section = (
-        '<section><img data-semantic-role="brand-logo" src="assets/logo.svg" '
-        'style="width:100px;height:40px">'
-        '<img data-semantic-role="image" data-asset-role="hero-photo" '
-        'src="assets/hero.jpg" style="width:800px;height:400px;object-fit:cover">'
-        "</section>"
-    )
-    applied = _replace_image_src_in_section(
-        section, "assets/new-hero.jpg", target="main photo"
-    )
-    assert not isinstance(applied, dict)
-    updated, old_src = applied
-    assert old_src == "assets/hero.jpg"
-    assert 'src="assets/new-hero.jpg"' in updated
-    assert 'src="assets/logo.svg"' in updated
-
-
-def test_replaceable_image_matches_excludes_logos_icons_and_decorative_images():
-    section = """
-    <section id="s1">
-      <img data-semantic-role="brand-logo" src="assets/logo.svg">
-      <img class="icon" src="assets/icon.svg">
-      <img data-semantic-role="decorative" src="assets/shape.png">
-      <img data-semantic-role="image" data-asset-role="hero-photo"
-           alt="vehicle assembly" src="assets/old.jpg">
-    </section>
-    """
-    matches = _replaceable_image_matches(section)
-    assert len(matches) == 1
-    assert "vehicle assembly" in matches[0][1]
-
-
-def test_image_query_for_slide_combines_theme_title_and_image_metadata():
-    section = '<section><h1>Electric mobility</h1><img alt="battery plant" src="old.jpg"></section>'
-    tag = _replaceable_image_matches(section)[0][1]
-    query = _image_query_for_slide("automotive mobility", 2, section, tag)
-    assert query == "automotive mobility Electric mobility battery plant"
-
-
-def test_adapt_deck_images_replaces_editorial_images_and_preserves_logo(monkeypatch):
-    sc = _bind_in_memory_git(monkeypatch)
-    html = """<!DOCTYPE html><html><body><main>
-    <section id="slide-one" class="slide"><h1>Electric mobility</h1>
-      <img data-semantic-role="brand-logo" src="assets/logo.svg">
-      <img data-semantic-role="image" alt="battery plant" src="assets/old-one.jpg"
-           style="position:absolute;left:10px;top:20px;width:400px;height:200px;object-fit:cover">
-    </section>
-    <section id="slide-two" class="slide"><h1>Smart mobility</h1>
-      <img data-semantic-role="image" alt="vehicle sensor" src="assets/old-two.jpg"
-           style="position:absolute;left:30px;top:40px;width:300px;height:180px;object-fit:cover">
-    </section>
-    </main></body></html>"""
-    _seed_in_memory_deck(sc, html)
-    tokens = _slides_context()
-    search_calls = []
-
-    def fake_search(query, _max_results):
-        search_calls.append(query)
-        number = len(search_calls)
+    def evaluate(self, html: str, script: str, arg: Any = None) -> Any:
         return [
-            {
-                "image_url": f"https://images.example/low-{number}.png",
-                "title": "Low quality",
-            },
-            {
-                "image_url": f"https://images.example/high-{number}.png",
-                "title": query,
-            },
+            {**s, "boxes": [{"slot": "body", "vertical": 30, "horizontal": 0}]}
+            for s in super().evaluate(html, script, arg)
         ]
 
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._search_remote_images", fake_search
-    )
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._download_remote_image",
-        lambda url: {
-            "bytes": b"\x89PNG\r\n\x1a\nvalid",
-            "filename": f"ai-{url.rsplit('/', 1)[-1]}",
-            "media_type": "image/png",
-            "final_url": url,
-            "width": 500 if "/low-" in url else 1600,
-            "height": 300 if "/low-" in url else 900,
-        },
-    )
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._persist_image_asset",
-        lambda _slug, filename, _payload, _message: {
-            "asset_path": f"assets/{filename}"
-        },
-    )
-    try:
-        adapt = next(
-            tool for tool in slides_tools() if tool.name == "adapt_deck_images"
-        )
-        result = adapt.invoke({"theme": "automotive mobility"})
-        assert result["images_found"] == 2
-        assert result["images_replaced"] == 2
-        assert len(result["queries"]) == 2
-        assert all("automotive mobility" in query for query in search_calls)
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/deck.html",
-            ref="slides/ws-test/untitled-local",
-        )
-        saved = deck.text or ""
-        assert 'src="assets/logo.svg"' in saved
-        assert 'src="assets/ai-high-1.png"' in saved
-        assert 'src="assets/ai-high-2.png"' in saved
-        assert 'src="assets/ai-low-1.png"' not in saved
-        assert 'src="assets/ai-low-2.png"' not in saved
-        assert (
-            'style="position:absolute;left:10px;top:20px;width:400px;height:200px;object-fit:cover"'
-            in saved
-        )
-    finally:
-        _reset_tokens(tokens)
 
-
-def test_replace_in_slides_deck_not_found_includes_target_section_html(monkeypatch):
-    # A missed scoped replace hands back the (redacted) HTML of the targeted
-    # section so the model can self-correct without a re-read round-trip.
-    sc = _bind_in_memory_git(monkeypatch)
-    sc.ensure_repo(owner="abi", name="monorepo")
-    sc.create_branch(
-        repo_id="abi/monorepo", name="slides/ws-test/untitled-local", from_ref="main"
-    )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/deck.html",
-        content=_SAMPLE,
-        message="Seed deck",
-        branch="slides/ws-test/untitled-local",
-    )
-    tokens = _slides_context()
-    try:
-        replace = next(t for t in slides_tools() if t.name == "replace_in_slides_deck")
-        res = replace.invoke(
-            {"old": "NO SUCH TEXT", "new": "x", "section_index": 0, "occurrence": 0}
-        )
-        assert res["error"] == "old string not found in deck"
-        assert res["target_section_index"] == 0
-        assert "<h1>" in res["target_section_html"]
-        assert _REDACTED_PLACEHOLDER in res["target_section_html"]  # image redacted
-    finally:
-        _reset_tokens(tokens)
-        slides_tools._read_section_calls = 0
-
-
-def test_read_slides_section_budget_stops_runaway_reads(monkeypatch):
-    # Repeated section reads must eventually be refused so the agent cannot
-    # loop and bloat the model context until the call times out.
-    sc = _bind_in_memory_git(monkeypatch)
-    sc.ensure_repo(owner="abi", name="monorepo")
-    sc.create_branch(
-        repo_id="abi/monorepo", name="slides/ws-test/untitled-local", from_ref="main"
-    )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/deck.html",
-        content=_SAMPLE,
-        message="Seed deck",
-        branch="slides/ws-test/untitled-local",
-    )
-    tokens = _slides_context()
-    try:
-        read = next(t for t in slides_tools() if t.name == "read_slides_section")
-        results = [
-            read.invoke({"index": i % 2}) for i in range(_READ_SECTION_BUDGET + 2)
-        ]
-        # first budget-many succeed, the rest are refused
-        assert all("html" in r for r in results[:_READ_SECTION_BUDGET])
-        assert all("error" in r for r in results[_READ_SECTION_BUDGET:])
-    finally:
-        _reset_tokens(tokens)
-        slides_tools._read_section_calls = 0
-
-
-def test_replace_string_pairs_covers_amp_entity():
-    pairs = _replace_string_pairs(
-        "Presentation Title & Overview",
-        "Presentation Title & Overview test",
-    )
-    olds = {o for o, _ in pairs}
-    news = {n for _, n in pairs}
-    assert "Presentation Title & Overview" in olds
-    assert "Presentation Title &amp; Overview" in olds
-    assert "Presentation Title &amp; Overview test" in news
-
-
-def test_apply_replacements_updates_h1_and_script_footer():
-    """Cover-like HTML: same title as both ``&amp;`` (H1) and ``&`` (script)."""
-    html = (
-        "<!DOCTYPE html><html><body><main>"
-        '<section id="slide-cover" class="slide cover">'
-        "<h1>Presentation Title &amp; Overview</h1>"
-        "</section>"
-        "</main>"
-        '<script>const FOOTER_TXT = "Presentation Title & Overview";</script>'
-        "</body></html>"
-    )
-    applied = _apply_replacements(
-        html,
-        "Presentation Title & Overview",
-        "Presentation Title & Overview test",
-        0,
-    )
-    assert not isinstance(applied, dict)
-    updated, found, replaced = applied
-    assert found == 2
-    assert replaced == 2
-    assert "<h1>Presentation Title &amp; Overview test</h1>" in updated
-    assert 'FOOTER_TXT = "Presentation Title & Overview test"' in updated
-    assert "Presentation Title &amp; Overview</h1>" not in updated
-    assert _cover_h1_text(updated) == "Presentation Title & Overview test"
-
-
-def test_section_scoped_replace_updates_cover_h1_not_document_title():
-    """occurrence=1 document-wide hits <title>; section_index=0 hits cover H1."""
-    html = (
-        "<!DOCTYPE html><html><head>"
-        "<title>Presentation Title &amp; Overview | Deck</title>"
-        "</head><body><main>"
-        '<section id="slide-cover">'
-        "<h1>Presentation Title &amp; Overview</h1>"
-        "</section>"
-        '<section id="slide-two"><h1>Agenda</h1></section>'
-        "</main>"
-        '<script>const FOOTER_TXT = "Presentation Title & Overview";</script>'
-        "</body></html>"
-    )
-    doc_first = _apply_replacements(
-        html,
-        "Presentation Title & Overview",
-        "Presentation Title & Overview COCO",
-        1,
-    )
-    assert not isinstance(doc_first, dict)
-    updated_doc, found, replaced = doc_first
-    assert found >= 3
-    assert replaced == 1
-    # Document-order first hit is <title>, not the visible cover H1.
-    assert "<title>Presentation Title &amp; Overview COCO | Deck</title>" in updated_doc
-    assert _cover_h1_text(updated_doc) == "Presentation Title & Overview"
-
-    scoped = _apply_replacements_in_section(
-        html,
-        "Presentation Title & Overview",
-        "Presentation Title & Overview COCO",
-        0,
-        section_index=0,
-    )
-    assert not isinstance(scoped, dict)
-    updated, found, replaced, section_idx = scoped
-    assert section_idx == 0
-    assert found == 1
-    assert replaced == 1
-    assert _cover_h1_text(updated) == "Presentation Title & Overview COCO"
-    assert "<title>Presentation Title &amp; Overview | Deck</title>" in updated
-
-
-def test_apply_replacements_matches_mdash_entity_in_cover_subtitle():
-    """Regression: searching unicode em dash must update ``&mdash;`` in Preview."""
-    html = (
-        "<!DOCTYPE html><html><body><main>"
-        '<section id="slide-cover" class="slide cover">'
-        "<h1>Presentation Title</h1>"
-        '<p class="subtitle">Securing quality certification &mdash; best practices '
-        "and a phased delivery roadmap.</p>"
-        "</section>"
-        "</main>"
-        '<script>const NOTE = "certification — best practices";</script>'
-        "</body></html>"
-    )
-    assert _cover_subtitle_text(html)
-    assert "—" in _cover_subtitle_text(html)  # unescaped view
-    # Search with entity form (what Abi often copies from read tools).
-    applied = _apply_replacements(
-        html,
-        "certification &mdash; best practices",
-        "certification: best practices",
-        0,
-    )
-    assert not isinstance(applied, dict)
-    updated, found, replaced = applied
-    assert found >= 2  # subtitle entity + script unicode
-    assert replaced == found
-    assert "&mdash;" not in updated
-    assert "—" not in updated.split("<script>")[0]
-    assert "certification: best practices" in updated
-    assert "certification: best practices" in (_cover_subtitle_text(updated) or "")
-
-    # Search with literal unicode em dash must also hit ``&mdash;``.
-    applied2 = _apply_replacements(
-        html,
-        "certification — best practices",
-        "certification: best practices",
-        0,
-    )
-    assert not isinstance(applied2, dict)
-    updated2, found2, _replaced2 = applied2
-    assert found2 >= 2
-    assert "certification: best practices" in (_cover_subtitle_text(updated2) or "")
-
-
-def test_apply_replacements_real_template_cover_title():
-    if not _TEMPLATE.is_file():
-        return
-    html = _TEMPLATE.read_text()
-    before = _cover_h1_text(html)
-    assert before == "Presentation Title"
-    applied = _apply_replacements(
-        html,
-        "Presentation Title",
-        "Presentation Title test",
-        0,
-    )
-    assert not isinstance(applied, dict)
-    updated, found, replaced = applied
-    assert found >= 2
-    assert replaced == found
-    assert "<h1>Presentation Title test</h1>" in updated
-    assert _cover_h1_text(updated) == "Presentation Title test"
-
-
-def _bind_in_memory_git(monkeypatch):
-    sc = SourceControlService(InMemoryAdapter())
-    monkeypatch.setattr("naas_abi.tools.slides_tools._get_source_control", lambda: sc)
-    monkeypatch.setattr("naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo")
-    return sc
-
-
-def _seed_in_memory_deck(sc, html: str, *, slug: str = "untitled-local"):
-    sc.ensure_repo(owner="abi", name="monorepo")
-    branch = f"slides/ws-test/{slug}"
-    names = {b.name for b in sc.list_branches(repo_id="abi/monorepo")}
-    if branch not in names:
-        default = "main" if "main" in names else next(iter(names))
-        sc.create_branch(repo_id="abi/monorepo", name=branch, from_ref=default)
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path=f"slides/ws-test/{slug}/deck.html",
-        content=html,
-        message="Seed deck",
-        branch=branch,
-    )
-    return sc
-
-
-def _slides_context(*, workspace: str = "ws-test", slug: str = "untitled-local"):
+@pytest.fixture
+def session(tmp_path):
     _forget_active_slugs()
+    DEFAULT_CACHE.clear()
+    local = LocalSlides(tmp_path)
     tokens = [
-        agent_container.set(workspace_container(None, workspace)),
-        slides_active_slug.set(slug),
-        agent_user_id.set("user-1"),
-        slides_research_required.set(False),
-        slides_research_queries.set(None),
+        (bind_slides_session, bind_slides_session(local)),
+        (agent_user_id, agent_user_id.set("user-1")),
+        (slides_active_slug, slides_active_slug.set(None)),
+        (slides_research_required, slides_research_required.set(False)),
+        (slides_research_queries, slides_research_queries.set(None)),
+        (slides_writes_completed, slides_writes_completed.set([])),
+        (slides_reads, slides_reads.set([])),
     ]
-    return tokens
-
-
-def _reset_tokens(tokens) -> None:
-    agent_container.reset(tokens[0])
-    slides_active_slug.reset(tokens[1])
-    agent_user_id.reset(tokens[2])
-    slides_research_required.reset(tokens[3])
-    slides_research_queries.reset(tokens[4])
-
-
-def test_friendly_sc_error_never_returns_raw_repo_id():
-    assert _friendly_sc_error(RepoNotFoundError("abi/monorepo")) == _WIPED_DECK_ERROR
-    assert (
-        _friendly_sc_error(
-            RepoNotFoundError("abi/monorepo:slides/ws-test/untitled-local/deck.html")
-        )
-        == _WIPED_DECK_ERROR
-    )
-    assert (
-        _friendly_sc_error(
-            RepoNotFoundError("abi/monorepo@slides/ws-test/untitled-local")
-        )
-        == _WIPED_DECK_ERROR
-    )
-    assert _friendly_sc_error(RepoNotFoundError("abi/monorepo")) != "abi/monorepo"
-
-
-def test_ensure_coding_repo_seeds_empty_in_memory_on_write(monkeypatch):
-    sc = _bind_in_memory_git(monkeypatch)
-    try:
-        sc.list_branches(repo_id="abi/monorepo")
-        raise AssertionError("empty in_memory should not have the coding repo")
-    except RepoNotFoundError as exc:
-        assert str(exc) == "abi/monorepo"
-    tokens = _slides_context()
-    try:
-        assert _ensure_coding_repo() == "abi/monorepo"
-        assert [b.name for b in sc.list_branches(repo_id="abi/monorepo")]
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section class='slide'>"
-            "<h1>Iran now</h1></section></main></body></html>",
-            "Write via Abi",
-        )
-        assert result.get("error") != "abi/monorepo"
-        assert "error" not in result, result
-        assert result["path"] == "slides/ws-test/untitled-local/deck.html"
-        assert result["branch"] == "slides/ws-test/untitled-local"
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/deck.html",
-            ref="slides/ws-test/untitled-local",
-        )
-        assert "Iran now" in (deck.text or "")
-        meta = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/project.json",
-            ref="slides/ws-test/untitled-local",
-        )
-        assert "ws-test" in (meta.text or "")
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_persist_deck_uses_tool_default_type_for_unprefixed_message(monkeypatch):
-    """A free-text agent message with no type(scope): prefix must bucket into
-    the calling tool's own Conventional Commits type (e.g. "fix" for a text
-    replace), not the non-bumping "chore" fallback — otherwise the deck
-    version never advances even though real content changed."""
-    _bind_in_memory_git(monkeypatch)
-    tokens = _slides_context()
-    try:
-        _ensure_coding_repo()
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section class='slide'>"
-            "<h1>Updated date</h1></section></main></body></html>",
-            "Update the conference date on the cover slide",
-            default_type="fix",
-        )
-        assert "error" not in result, result
-        assert result["message"].startswith("fix(slides): ")
-        assert "Update the conference date" in result["message"]
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_replace_write_path_matches_ui_create(monkeypatch):
-    """UI create seeds namespaced deck.html; replace must edit that file."""
-    sc = _bind_in_memory_git(monkeypatch)
-    sc.ensure_repo(owner="abi", name="monorepo")
-    sc.create_branch(
-        repo_id="abi/monorepo",
-        name="slides/ws-test/untitled-local",
-        from_ref="main",
-    )
-    seed = (
-        "<!DOCTYPE html><html><body><main>"
-        '<section id="slide-cover" class="slide cover">'
-        "<h1>Presentation Title</h1>"
-        "</section></main></body></html>"
-    )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/deck.html",
-        content=seed,
-        message="Seed deck",
-        branch="slides/ws-test/untitled-local",
-    )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/project.json",
-        content='{"slug":"untitled-local","workspace_id":"ws-test"}\n',
-        message="Seed project",
-        branch="slides/ws-test/untitled-local",
-    )
-    tokens = _slides_context()
-    try:
-        assert _deck_path("untitled-local") == "slides/ws-test/untitled-local/deck.html"
-        replace = next(t for t in slides_tools() if t.name == "replace_in_slides_deck")
-        result = replace.invoke(
-            {
-                "old": "Presentation Title",
-                "new": "Iran briefing",
-                "section_index": 0,
-                "occurrence": 0,
-            }
-        )
-        assert result.get("error") != "abi/monorepo"
-        assert "error" not in result, result
-        assert result["path"] == "slides/ws-test/untitled-local/deck.html"
-        assert result.get("cover_h1_updated") is True
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/deck.html",
-            ref="slides/ws-test/untitled-local",
-        )
-        assert _cover_h1_text(deck.text or "") == "Iran briefing"
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_missing_repo_error_is_wipe_message(monkeypatch):
-    class _MissingRepo:
-        def ensure_repo(self, **_kwargs):
-            raise RepoNotFoundError("abi/monorepo")
-
-        def list_branches(self, **_kwargs):
-            raise RepoNotFoundError("abi/monorepo")
-
-        def upsert_file(self, **_kwargs):
-            raise RepoNotFoundError("abi/monorepo")
-
-    monkeypatch.setattr(
-        "naas_abi.tools.slides_tools._get_source_control",
-        lambda: _MissingRepo(),
-    )
-    monkeypatch.setattr("naas_abi.tools.slides_tools._repo_id", lambda: "abi/monorepo")
-    tokens = _slides_context()
-    try:
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section><h1>X</h1></section></main></body></html>",
-            "Write via Abi",
-        )
-        assert result.get("error") == _WIPED_DECK_ERROR
-        assert result.get("error") != "abi/monorepo"
-    finally:
-        _reset_tokens(tokens)
-
-
-def _main_chat_context(*, workspace: str = "ws-test"):
-    """Main chat surface: authenticated, but no deck open."""
+    yield local
+    for var, token in reversed(tokens):
+        if var is bind_slides_session:
+            tools_module.slides_session.reset(token)
+        else:
+            var.reset(token)
     _forget_active_slugs()
-    return [
-        agent_container.set(workspace_container(None, workspace)),
-        slides_active_slug.set(None),
-        agent_user_id.set("user-1"),
-        slides_research_required.set(False),
-        slides_research_queries.set(None),
+    DEFAULT_CACHE.clear()
+
+
+def _call(name: str, **args: Any) -> dict[str, Any]:
+    tool = next(t for t in slides_tools() if t.name == name)
+    return tool.invoke(args)
+
+
+def _slots(**values: Any) -> str:
+    return json.dumps(values)
+
+
+# --- the toolset -------------------------------------------------------------------------
+
+OPERATIONS = {
+    "create_deck",
+    "list_decks",
+    "open_deck",
+    "rename_deck",
+    "list_layouts",
+    "read_deck",
+    "read_slide",
+    "add_slide",
+    "set_slots",
+    "change_layout",
+    "move_slide",
+    "duplicate_slide",
+    "delete_slide",
+    "validate_deck",
+    "export_deck",
+    "publish_deck",
+    "find_images",
+    "save_image",
+    "resolve_person_portrait",
+}
+
+
+def test_the_toolset_has_operations_and_no_html_write_tool() -> None:
+    names = {tool.name for tool in slides_tools()}
+    assert names == OPERATIONS
+    gone = {
+        "write_slides_deck",
+        "write_slides_section",
+        "write_slides_sections",
+        "replace_in_slides_deck",
+        "replace_slide_image",
+        "adapt_deck_images",
+        "insert_slide",
+        "create_slides_project",
+    }
+    assert names & gone == set()
+    # No argument of any tool takes HTML.
+    for tool in slides_tools():
+        assert not {"html", "section_html", "new", "old"} & set(tool.args), tool.name
+
+
+def _closed(schema: Any, where: str) -> None:
+    if isinstance(schema, dict):
+        if schema.get("type") == "object":
+            assert schema.get("additionalProperties") is False, where
+            assert set(schema.get("required", [])) == set(
+                schema.get("properties", {})
+            ), where
+        assert "default" not in schema, where
+        for key, value in schema.items():
+            _closed(value, f"{where}.{key}")
+    elif isinstance(schema, list):
+        for index, value in enumerate(schema):
+            _closed(value, f"{where}[{index}]")
+
+
+def test_every_tool_schema_is_strict() -> None:
+    """The configured Slides models (Claude, GPT through OpenAI-compatible APIs) take
+    strict tool schemas: closed objects, every property required (optional ones
+    nullable), no defaults, no free-form object. Slot values travel as one JSON
+    string for that reason."""
+    for tool in slides_tools():
+        converted = convert_to_openai_tool(tool, strict=True)
+        assert converted["function"]["strict"] is True
+        _closed(converted["function"]["parameters"], tool.name)
+
+
+# --- create, and the open deck -------------------------------------------------------------
+
+
+def test_create_deck_makes_the_repo_and_one_commit_with_deck_json_only(session) -> None:
+    result = _call("create_deck", title="Latest News About AI", theme=None)
+    assert result["ok"] is True, result
+    assert (result["slug"], result["title"]) == (
+        "latest-news-about-ai",
+        "Latest News About AI",
+    )
+    assert result["workspace_id"] == "ws-1"
+    assert session.made is True
+    assert session.files("latest-news-about-ai") == {DECK_JSON, "project.json"}
+    decks = session.workspace().decks()
+    deck = decks.get("latest-news-about-ai")
+    assert decks.history(deck)[0].message == (
+        "feat(slides): create latest-news-about-ai from abi/default"
+    )
+    assert (
+        len([c for c in decks.history(deck) if "latest-news-about-ai" in c.message])
+        == 1
+    )
+    assert session.document("latest-news-about-ai")["slides"] == [
+        {"id": "s1", "layout": "cover", "slots": {"title": "Latest News About AI"}}
+    ]
+    assert ("CreateProject", "-") in session.asked
+    # It is the open deck for the rest of the conversation (tools run in their own
+    # context: the memo carries it).
+    outline = _call("read_deck")
+    assert outline["slug"] == "latest-news-about-ai"
+    assert outline["slides"][0]["id"] == "s1"
+
+
+def test_create_deck_names_the_deck_after_a_french_brief(session) -> None:
+    brief = slides_brief.set("fais des slides sur les matériaux de construction")
+    try:
+        result = _call(
+            "create_deck",
+            title="fais des slides sur les matériaux de construction",
+            theme=None,
+        )
+    finally:
+        slides_brief.reset(brief)
+    assert (result["title"], result["slug"]) == (
+        "Matériaux de construction",
+        "materiaux-de-construction",
+    )
+    again = _call("create_deck", title="Matériaux de construction", theme=None)
+    assert again["slug"] == "materiaux-de-construction-2"
+
+
+def test_a_cover_title_too_long_is_refused_with_the_report(session) -> None:
+    result = _call(
+        "create_deck",
+        title="The complete history of European energy markets",
+        theme=None,
+    )
+    assert result["ok"] is False
+    (line,) = result["violations"]
+    assert line.startswith("slide s1, slot title: ") and line.endswith(
+        "characters, capacity 41"
+    )
+    assert "Never shrink" in result["fix"]
+    assert session.made is False  # nothing was made
+
+
+def test_without_an_open_deck_the_tools_say_what_to_do(session) -> None:
+    result = _call("add_slide", layout="one-column", after=None, slots="{}", notes=None)
+    assert result["ok"] is False
+    assert "create_deck" in result["error"] and "open_deck" in result["error"]
+
+
+# --- writes and their reports ------------------------------------------------------------
+
+
+@pytest.fixture
+def deck(session):
+    created = _call("create_deck", title="Quarterly review", theme=None)
+    assert created["ok"], created
+    return created["slug"]
+
+
+def test_a_value_over_capacity_is_refused_with_an_actionable_report(
+    session, deck
+) -> None:
+    body = "x" * 612
+    result = _call(
+        "add_slide",
+        layout="one-column",
+        after=None,
+        slots=_slots(title="Revenue", body=body),
+        notes=None,
+    )
+    assert result["ok"] is False
+    assert result["violations"] == ["slide s2, slot body: 612 characters, capacity 543"]
+    assert len(session.document(deck)["slides"]) == 1  # nothing saved
+
+
+def test_every_kind_of_refusal_names_the_slide_and_slot(session, deck) -> None:
+    unknown = _call("add_slide", layout="mosaic", after=None, slots="{}", notes=None)
+    assert "list_layouts" in unknown["error"]
+    missing = _call(
+        "add_slide",
+        layout="one-column",
+        after=None,
+        slots=_slots(title="Only"),
+        notes=None,
+    )
+    assert missing["violations"] == [
+        "slide s2, slot body: required by layout one-column"
+    ]
+    bad_json = _call("set_slots", slide_id="s1", slots="{title: x}", notes=None)
+    assert "not valid JSON" in bad_json["error"]
+    html = _call(
+        "set_slots", slide_id="s1", slots=_slots(title="<h1>Q3</h1>"), notes=None
+    )
+    assert html["ok"] is False and html["violations"][0].startswith(
+        "slide s1, slot title:"
+    )
+    no_slide = _call("set_slots", slide_id="s9", slots=_slots(title="x"), notes=None)
+    assert "its slides are s1" in no_slide["error"]
+
+
+def test_a_render_that_overflows_is_refused_with_its_report(tmp_path) -> None:
+    local = LocalSlides(tmp_path, Overflowing())
+    token = bind_slides_session(local)
+    user = agent_user_id.set("user-1")
+    try:
+        _forget_active_slugs()
+        DEFAULT_CACHE.clear()
+        local.browser = CleanBrowser()
+        _call("create_deck", title="Quarterly review", theme=None)
+        local.workspace().browser = Overflowing()
+        result = _call(
+            "add_slide",
+            layout="one-column",
+            after=None,
+            slots=_slots(title="Revenue", body="Up in every region."),
+            notes=None,
+        )
+    finally:
+        tools_module.slides_session.reset(token)
+        agent_user_id.reset(user)
+        _forget_active_slugs()
+        DEFAULT_CACHE.clear()
+    assert result["ok"] is False
+    assert result["violations"] == [
+        "slide s2, slot body: text overflows its box by 30 px; shorten it or pick a roomier layout"
     ]
 
 
-def test_create_slides_project_from_main_chat_without_an_open_deck(monkeypatch):
-    """Capability A: Abi can create a deck from the ordinary chat surface."""
-    sc = _bind_in_memory_git(monkeypatch)
-    tokens = _main_chat_context()
-    try:
-        create = next(t for t in slides_tools() if t.name == "create_slides_project")
-        result = create.invoke({"title": "Latest News About AI"})
-        assert "error" not in result, result
-        slug = result["slug"]
-        assert slug == "latest-news-about-ai"
-        assert result["branch"] == "slides/ws-test/latest-news-about-ai"
-        assert result["path"] == "slides/ws-test/latest-news-about-ai/deck.html"
-        assert result["title"] == "Latest News About AI"
-
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path=result["path"],
-            ref=result["branch"],
-        )
-        assert deck.text and "<section" in deck.text.lower()
-        project = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/latest-news-about-ai/project.json",
-            ref=result["branch"],
-        )
-        assert '"workspace_id": "ws-test"' in (project.text or "")
-
-        # The new deck becomes the active one, so a later tool call in the
-        # same turn resolves to it without being passed a slug. Asserted
-        # through the tool boundary because LangChain runs each tool in an
-        # isolated context, where a ContextVar set by create is not visible.
-        sections = next(t for t in slides_tools() if t.name == "list_slides_sections")
-        listed = sections.invoke({})
-        assert "error" not in listed, listed
-        assert listed["slug"] == slug
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_create_slides_project_avoids_colliding_with_an_existing_slug(monkeypatch):
-    sc = _bind_in_memory_git(monkeypatch)
-    tokens = _main_chat_context()
-    try:
-        create = next(t for t in slides_tools() if t.name == "create_slides_project")
-        first = create.invoke({"title": "AI News"})
-        second = create.invoke({"title": "AI News"})
-        assert first["slug"] != second["slug"]
-        assert second["slug"].startswith("ai-news")
-        names = {b.name for b in sc.list_branches(repo_id="abi/monorepo")}
-        assert first["branch"] in names
-        assert second["branch"] in names
-    finally:
-        _reset_tokens(tokens)
-
-
-_FRENCH_BRIEF = "fais des slides sur les matériaux de construction"
-
-
-def test_create_slides_project_names_the_deck_after_a_french_brief(monkeypatch):
-    """The model often passes the raw request. Name the deck after the topic."""
-    sc = _bind_in_memory_git(monkeypatch)
-    tokens = _main_chat_context()
-    brief = slides_brief.set(_FRENCH_BRIEF)
-    try:
-        create = next(t for t in slides_tools() if t.name == "create_slides_project")
-        result = create.invoke({"title": _FRENCH_BRIEF})
-        assert "error" not in result, result
-        assert result["title"] == "Matériaux de construction"
-        # Slug is derived at creation, so the URL carries the topic too.
-        assert result["slug"] == "materiaux-de-construction"
-        assert result["branch"] == "slides/ws-test/materiaux-de-construction"
-
-        # The sidebar tree reads project.json; the chat card reads the payload.
-        project = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/materiaux-de-construction/project.json",
-            ref=result["branch"],
-        )
-        assert '"title": "Matériaux de construction"' in (project.text or "")
-
-        # And the deck cover opens named, not as template filler.
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path=result["path"],
-            ref=result["branch"],
-        )
-        assert _cover_h1_text(deck.text or "") == "Matériaux de construction"
-    finally:
-        slides_brief.reset(brief)
-        _reset_tokens(tokens)
-
-
-def test_create_slides_project_falls_back_to_the_turn_brief(monkeypatch):
-    _bind_in_memory_git(monkeypatch)
-    tokens = _main_chat_context()
-    brief = slides_brief.set("Make a deck about the latest news in AI")
-    try:
-        create = next(t for t in slides_tools() if t.name == "create_slides_project")
-        result = create.invoke({"title": "Untitled presentation"})
-        assert "error" not in result, result
-        assert result["title"] == "Latest news in AI"
-        assert result["slug"] == "latest-news-in-ai"
-    finally:
-        slides_brief.reset(brief)
-        _reset_tokens(tokens)
-
-
-def _seed_untitled_deck(sc, *, title: str = "Untitled presentation") -> None:
-    sc.ensure_repo(owner="abi", name="monorepo")
-    sc.create_branch(
-        repo_id="abi/monorepo",
-        name="slides/ws-test/untitled-local",
-        from_ref="main",
+def test_change_layout_maps_the_values_and_reports_what_it_dropped(
+    session, deck
+) -> None:
+    added = _call(
+        "add_slide",
+        layout="two-columns",
+        after=None,
+        slots=_slots(title="Two sides", left="Costs went up.", right="Prices held."),
+        notes=None,
     )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/deck.html",
-        content=(
-            "<!DOCTYPE html><html><body><main>"
-            '<section id="slide-cover" class="slide cover">'
-            "<h1>Presentation Title</h1>"
-            "</section></main></body></html>"
-        ),
-        message="Seed deck",
-        branch="slides/ws-test/untitled-local",
+    assert added["ok"], added
+    changed = _call("change_layout", slide_id="s2", layout="one-column", slots=None)
+    assert changed["ok"], changed
+    assert changed["moved"] == {"left": "body"}
+    assert changed["dropped"] == ["right"]
+    assert "set_slots" in changed["note"]
+    slide = session.document(deck)["slides"][1]
+    assert (slide["id"], slide["layout"]) == ("s2", "one-column")
+    assert slide["slots"] == {"title": "Two sides", "body": "Costs went up."}
+
+
+def test_a_picture_and_a_cover_image_in_one_change(session, deck, monkeypatch) -> None:
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1600).to_bytes(4, "big")
+    png += (900).to_bytes(4, "big")
+    monkeypatch.setattr(
+        tools_module.slides_images,
+        "_download_remote_image",
+        lambda url: {
+            "bytes": png,
+            "filename": "ai-hills.png",
+            "width": 1600,
+            "height": 900,
+        },
     )
-    sc.upsert_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/project.json",
-        content=(
-            f'{{"slug":"untitled-local","workspace_id":"ws-test","title":"{title}"}}\n'
-        ),
-        message="Seed project",
-        branch="slides/ws-test/untitled-local",
+    saved = _call("save_image", url="https://images.example/hills.png")
+    assert saved["src"] == f"operations/slides/{deck}/assets/ai-hills.png"
+    picture = {"src": saved["src"], "alt": "Green hills at dawn"}
+    # cover-image needs its picture: in the same save as the layout change.
+    alone = _call("change_layout", slide_id="s1", layout="cover-image", slots=None)
+    assert alone["violations"] == [
+        "slide s1, slot picture: required by layout cover-image"
+    ]
+    changed = _call(
+        "change_layout",
+        slide_id="s1",
+        layout="cover-image",
+        slots=json.dumps({"picture": picture}),
     )
+    assert changed["ok"], changed
+    assert session.document(deck)["slides"][0]["slots"]["picture"] == picture
 
 
-def _stored_title(sc) -> str:
-    meta = sc.get_file(
-        repo_id="abi/monorepo",
-        path="slides/ws-test/untitled-local/project.json",
-        ref="slides/ws-test/untitled-local",
+def test_structure_operations_keep_ids_and_refuse_the_last_slide(session, deck) -> None:
+    for title in ("Results", "Customers"):
+        _call(
+            "add_slide",
+            layout="one-column",
+            after=None,
+            slots=_slots(title=title, body=f"{title} in short."),
+            notes=None,
+        )
+    moved = _call("move_slide", slide_id="s3", after="s1")
+    assert moved["ok"], moved
+    assert [s["id"] for s in session.document(deck)["slides"]] == ["s1", "s3", "s2"]
+    copy = _call("duplicate_slide", slide_id="s3", slots=None)
+    assert copy["violations"] == [
+        'slide s4, slot title: "Customers" is already the title of slide s3'
+    ]
+    copy = _call(
+        "duplicate_slide", slide_id="s3", slots=_slots(title="Customers, again")
     )
-    return json.loads(meta.text or "{}").get("title", "")
+    assert copy["ok"] and copy["slide_id"] == "s4"
+    assert _call("delete_slide", slide_id="s4")["ok"]
+    for slide_id in ("s2", "s3"):
+        assert _call("delete_slide", slide_id=slide_id)["ok"]
+    last = _call("delete_slide", slide_id="s1")
+    assert last["ok"] is False and "last one" in last["error"]
 
 
-def test_write_names_a_still_untitled_deck_after_the_brief(monkeypatch):
-    """A deck created by the UI New button starts untitled. Name it on write."""
-    sc = _bind_in_memory_git(monkeypatch)
-    _seed_untitled_deck(sc)
-    tokens = _slides_context()
-    brief = slides_brief.set(_FRENCH_BRIEF)
-    title = slides_active_title.set("Untitled presentation")
+def test_reads_list_layouts_and_respect_the_turn_budget(session, deck) -> None:
+    layouts = _call("list_layouts")["layouts"]
+    assert set(layouts) >= {"cover", "cover-image", "workflow", "org-chart", "graph"}
+    assert layouts["cover"]["slots"]["title"] == "title! 41"
+    assert layouts["section"]["slots"]["tab_label"] == "caption 14 (its tab label)"
+    assert "4: label 18, text 63" in layouts["workflow"]["slots"]["steps"]
+    assert layouts["graph"]["slots"]["arrangement"].startswith(
+        "choice one of hub|chain|grid"
+    )
+    # It fits in one tool result the agent keeps whole (8,000 characters).
+    assert len(json.dumps(layouts)) < 7_000
+    assert _call("read_deck")["ok"]
+    assert "already ran" in _call("read_deck")["error"]
+    slide = _call("read_slide", slide_id="s1")
+    assert slide["slide"]["slots"]["title"] == "Quarterly review"
+    assert slide["layout_slots"]["title"]["capacity"] == 41
+    assert "already read" in _call("read_slide", slide_id="s1")["error"]
+
+
+def test_validate_publish_and_export(session, deck) -> None:
+    assert _call("validate_deck") == {"ok": True, "slug": deck, "violations": []}
+    published = _call("publish_deck")
+    assert published["ok"], published
+    on_main = session.sc.get_file(
+        repo_id=REPO, path=f"slides/{deck}/deck.json", ref="main"
+    )
+    assert (
+        json.loads(on_main.text or "")["slides"][0]["slots"]["title"]
+        == "Quarterly review"
+    )
+    assert ("PublishProject", deck) in session.asked
+    unavailable = _call("export_deck", format="pptx")
+    assert unavailable["ok"] is False and "#2208" in unavailable["error"]
+
+    class Stored(DeckExportPort):
+        def export(self, ref: DeckRef, format: str) -> str:  # type: ignore[override]
+            assert ref.actor is session.actor and ref.commit
+            return f"operations/slides/{ref.slug}/{ref.slug}.{format}"
+
+    set_deck_exporter(Stored())
     try:
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section class='slide'>"
-            "<h1>Matériaux</h1></section></main></body></html>",
-            "Write via Abi",
-        )
-        assert "error" not in result, result
-        # Widget payload.
-        assert result["title"] == "Matériaux de construction"
-        # Sidebar tree record.
-        assert _stored_title(sc) == "Matériaux de construction"
+        exported = _call("export_deck", format="pdf")
     finally:
-        slides_active_title.reset(title)
-        slides_brief.reset(brief)
-        _reset_tokens(tokens)
+        set_deck_exporter(None)
+    assert exported == {
+        "ok": True,
+        "slug": deck,
+        "format": "pdf",
+        "path": f"operations/slides/{deck}/{deck}.pdf",
+    }
 
 
-def test_write_keeps_a_deck_title_the_user_already_has(monkeypatch):
-    sc = _bind_in_memory_git(monkeypatch)
-    _seed_untitled_deck(sc, title="Q3 Revenue Review")
-    tokens = _slides_context()
-    brief = slides_brief.set(_FRENCH_BRIEF)
-    try:
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section class='slide'>"
-            "<h1>Q3</h1></section></main></body></html>",
-            "Write via Abi",
-        )
-        assert "error" not in result, result
-        assert result["title"] == "Q3 Revenue Review"
-        assert _stored_title(sc) == "Q3 Revenue Review"
-    finally:
-        slides_brief.reset(brief)
-        _reset_tokens(tokens)
-
-
-def test_write_does_not_rename_a_deck_from_an_edit_instruction(monkeypatch):
-    """ "Change the cover title to X" names nothing. Leave the deck alone."""
-    sc = _bind_in_memory_git(monkeypatch)
-    _seed_untitled_deck(sc)
-    tokens = _slides_context()
-    brief = slides_brief.set("change the cover title to REFRESH PROBE ALPHA")
-    try:
-        result = _persist_deck(
-            "untitled-local",
-            "<html><body><main><section class='slide'>"
-            "<h1>REFRESH PROBE ALPHA</h1></section></main></body></html>",
-            "Write via Abi",
-        )
-        assert "error" not in result, result
-        assert _stored_title(sc) == "Untitled presentation"
-    finally:
-        slides_brief.reset(brief)
-        _reset_tokens(tokens)
-
-
-def test_create_slides_project_rejects_an_empty_title(monkeypatch):
-    _bind_in_memory_git(monkeypatch)
-    tokens = _main_chat_context()
-    try:
-        create = next(t for t in slides_tools() if t.name == "create_slides_project")
-        assert "error" in create.invoke({"title": "   "})
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_parse_section_writes_accepts_json_array():
-    parsed = _parse_section_writes(
-        '[{"index": 0, "html": "<section>A</section>"}, '
-        '{"section_id": "slide-agenda", "html": "<section id=\\"slide-agenda\\">B</section>"}]'
+def test_research_gate_holds_content_writes_until_a_search(
+    session, deck, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "naas_abi.agents.slides.policy.slides_search_tool_bound", lambda: True
     )
-    assert isinstance(parsed, list)
-    assert parsed[0]["index"] == 0
-    assert parsed[1]["section_id"] == "slide-agenda"
-
-
-def test_apply_section_writes_replaces_two_slides_in_one_pass():
-    applied = _apply_section_writes(
-        _SAMPLE,
-        [
-            {
-                "index": 0,
-                "section_id": None,
-                "html": '<section id="slide-cover" class="slide cover"><h1>Iran now</h1></section>',
-            },
-            {
-                "index": 1,
-                "section_id": None,
-                "html": '<section id="slide-agenda" class="slide"><h1>What changed</h1></section>',
-            },
-        ],
+    slides_research_required.set(True)
+    blocked = _call(
+        "add_slide",
+        layout="one-column",
+        after=None,
+        slots=_slots(title="News", body="Fresh."),
+        notes=None,
     )
-    assert not isinstance(applied, dict)
-    html, written = applied
-    assert written == [0, 1]
-    assert "Iran now" in html
-    assert "What changed" in html
-    assert "Presentation Title" not in html
-    assert "<!-- gap -->" in html or "<main" in html
+    assert blocked["ok"] is False and "web_search" in blocked["error"]
+    slides_research_queries.set(["energy news 2026"])
+    assert _call(
+        "add_slide",
+        layout="one-column",
+        after=None,
+        slots=_slots(title="News", body="Fresh."),
+        notes=None,
+    )["ok"]
 
 
-def test_write_slides_sections_persists_once(monkeypatch):
-    sc = _seed_in_memory_deck(_bind_in_memory_git(monkeypatch), _SAMPLE)
-    tokens = _slides_context()
-    try:
-        write = next(t for t in slides_tools() if t.name == "write_slides_sections")
-        result = write.invoke(
-            {
-                "sections": json.dumps(
-                    [
-                        {
-                            "index": 0,
-                            "html": (
-                                '<section id="slide-cover" class="slide cover">'
-                                "<h1>Iran briefing</h1></section>"
-                            ),
-                        },
-                        {
-                            "index": 1,
-                            "html": (
-                                '<section id="slide-agenda" class="slide">'
-                                "<h1>Actors</h1></section>"
-                            ),
-                        },
-                    ]
-                )
-            }
-        )
-        assert "error" not in result, result
-        assert result["sections_written"] == 2
-        assert result["section_indexes"] == [0, 1]
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/deck.html",
-            ref="slides/ws-test/untitled-local",
-        )
-        assert "Iran briefing" in (deck.text or "")
-        assert "Actors" in (deck.text or "")
-    finally:
-        _reset_tokens(tokens)
-
-
-def test_join_sections_round_trips_split():
-    prefix, sections, suffix = _split_sections(_SAMPLE)
-    assert _join_sections(prefix, sections, suffix) == _SAMPLE
-
-
-def test_insert_slide_appends_and_clones_content_layout():
-    result = _insert_slide_html(
-        _SAMPLE, after_index=-1, layout="content", title="Risks"
+def test_an_untitled_deck_is_named_after_the_first_prompt(session) -> None:
+    workspace = session.workspace()
+    made = workspace.create("Untitled presentation", slug="untitled-local")
+    assert made.deck.meta["title"] == "Untitled presentation"
+    named = maybe_auto_title_open_deck(
+        "Make a deck about the latest news in AI", "untitled-local"
     )
-    assert result["ok"] is True
-    assert result["section_count"] == 3
-    assert result["section_index"] == 2
-    assert "html" in result
-    assert "Risks" in result["html"]
-    assert "HEAVYASSETDATA" in result["html"]
-    prefix, sections, suffix = _split_sections(result["html"])
-    assert len(sections) == 3
-    assert 'id="slide-001"' in sections[2]
-    assert _join_sections(prefix, sections, suffix) == result["html"]
-
-
-def test_insert_slide_after_current_uses_catalog_when_layout_missing():
-    result = _insert_slide_html(
-        _SAMPLE, after_index=0, layout="section-divider", title="Part two"
+    assert named == "Latest news in AI"
+    assert workspace.decks().get("untitled-local").meta["title"] == "Latest news in AI"
+    assert (
+        maybe_auto_title_open_deck("Make a deck about cats", "untitled-local") is None
     )
-    assert result["ok"] is True
-    assert result["section_index"] == 1
-    assert result["section_count"] == 3
-    assert "Part two" in result["html"]
-    assert 'data-layout="section-divider"' in result["html"]
 
 
-def test_insert_slide_rejects_unknown_layout():
-    result = _insert_slide_html(_SAMPLE, layout="hero-grid")
-    assert result["error"].startswith("Unknown layout")
-    assert "html" not in result
+def test_a_write_from_a_stale_read_is_refused_not_merged(session, deck) -> None:
+    """The editor saved between the agent's read and its write: the write is refused
+    with the deck's current version, never merged over it."""
+    from naas_abi.apps.nexus.slides.operations import set_slots
 
-
-def test_delete_slide_refuses_last():
-    one = (
-        "<!DOCTYPE html><html><body><main>"
-        '<section class="slide"><h1>Only</h1></section>'
-        "</main></body></html>"
+    workspace = session.workspace()
+    stale = workspace.decks().get(deck)
+    base = stale.head
+    document = session.document(deck)
+    workspace.save(
+        stale,
+        set_slots(document, "s1", {"title": "Editor's title"}),
+        message="fix: editor",
+        base=base,
     )
-    result = _delete_slide_html(one, 0)
-    assert result["error"] == "Cannot delete the last slide."
-    gone = _delete_slide_html(_SAMPLE, 1)
-    assert gone["ok"] is True
-    assert gone["section_count"] == 1
-    assert gone["section_index"] == 0
-    assert "slide-agenda" not in gone["html"]
-
-
-def test_duplicate_slide_keeps_title_and_new_id():
-    result = _duplicate_slide_html(_SAMPLE, 0)
-    assert result["ok"] is True
-    assert result["section_count"] == 3
-    assert result["section_index"] == 1
-    assert result["html"].count("Presentation Title") >= 2
-    ids = [sid for sid in result["ids"] if sid]
-    assert len(ids) == len(set(ids))
-
-
-def test_reorder_slides_from_to_and_order_list():
-    moved = _reorder_slides_html(_SAMPLE, from_index=0, to_index=1)
-    assert moved["ok"] is True
-    assert moved["section_index"] == 1
-    _prefix, sections, _suffix = _split_sections(moved["html"])
-    assert 'id="slide-agenda"' in sections[0]
-    assert 'id="slide-cover"' in sections[1]
-    permuted = _reorder_slides_html(moved["html"], order=[1, 0])
-    assert permuted["ok"] is True
-    _p, restored, _s = _split_sections(permuted["html"])
-    assert 'id="slide-cover"' in restored[0]
-    assert 'id="slide-agenda"' in restored[1]
-
-
-def test_structure_tools_persist_without_returning_html(monkeypatch):
-    sc = _seed_in_memory_deck(_bind_in_memory_git(monkeypatch), _SAMPLE)
-    tokens = _slides_context()
-    try:
-        tools = {t.name: t for t in slides_tools()}
-        inserted = tools["insert_slide"].invoke(
-            {"after_index": 0, "layout": "content", "title": "Risks"}
+    result = tools_module._run(
+        lambda: workspace.save(
+            workspace.decks().get(deck),
+            set_slots(document, "s1", {"title": "Agent's title"}),
+            message="fix: agent",
+            base=base,
         )
-        assert "error" not in inserted, inserted
-        assert inserted["ok"] is True
-        assert inserted["section_count"] == 3
-        assert inserted["section_index"] == 1
-        assert "html" not in inserted
-        assert "<section" not in json.dumps(inserted)
-        duplicated = tools["duplicate_slide"].invoke({"index": 0})
-        assert duplicated["ok"] is True
-        assert duplicated["section_count"] == 4
-        assert "html" not in duplicated
-        reordered = tools["reorder_slides"].invoke({"from_index": 0, "to_index": 1})
-        assert reordered["ok"] is True
-        assert "html" not in reordered
-        deleted = tools["delete_slide"].invoke({"index": 3})
-        assert deleted["ok"] is True
-        assert deleted["section_count"] == 3
-        assert tools["delete_slide"].invoke({"index": 0})["section_count"] == 2
-        assert tools["delete_slide"].invoke({"index": 0})["section_count"] == 1
-        last = tools["delete_slide"].invoke({"index": 0})
-        assert last["error"] == "Cannot delete the last slide."
-        deck = sc.get_file(
-            repo_id="abi/monorepo",
-            path="slides/ws-test/untitled-local/deck.html",
-            ref="slides/ws-test/untitled-local",
-        )
-        assert "Risks" in (deck.text or "")
-    finally:
-        _reset_tokens(tokens)
+    )
+    assert result["ok"] is False and result["conflict"] is True
+    assert result["current"] != base
+    assert session.document(deck)["slides"][0]["slots"]["title"] == "Editor's title"
+    assert DECK_HTML not in session.files(deck)
+
+
+@pytest.mark.parametrize(
+    ("layout", "phrase"),
+    [
+        ("agenda", "an agenda"),
+        ("org-chart", "an org-chart"),
+        ("one-column", "a one-column"),
+        ("cover", "a cover"),
+        ("key-figures", "a key-figures"),
+        ("Image", "an Image"),
+        ("user-story", "a user-story"),
+    ],
+)
+def test_with_article_follows_the_first_sound(layout: str, phrase: str) -> None:
+    assert with_article(layout) == phrase
+
+
+def test_the_commit_of_an_added_slide_reads_as_english(session, deck) -> None:
+    added = _call(
+        "add_slide",
+        layout="section",
+        after=None,
+        slots=_slots(title="Results"),
+        notes=None,
+    )
+    assert added["ok"], added
+    added = _call(
+        "add_slide",
+        layout="agenda",
+        after="s1",
+        slots=_slots(title="Agenda"),
+        notes=None,
+    )
+    assert added["ok"], added
+    decks = session.workspace().decks()
+    messages = [c.message for c in decks.history(decks.get(deck))]
+    assert "feat(slides): add an agenda slide" in messages
+    assert "feat(slides): add a section slide" in messages

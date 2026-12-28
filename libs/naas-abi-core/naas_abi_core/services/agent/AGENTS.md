@@ -221,6 +221,7 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_routing_test
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_events_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/Agent_hooks_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/IntentAgent_test.py
+uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/CoordinatorAgent_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/AgentMemory_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/test_agent_memory.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/agent/DocumentCheckpointSaver_test.py

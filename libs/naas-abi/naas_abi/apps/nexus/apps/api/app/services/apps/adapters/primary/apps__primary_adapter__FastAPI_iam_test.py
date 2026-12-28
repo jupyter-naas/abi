@@ -313,6 +313,35 @@ def _sso_catalog(monkeypatch, **settings):
     return portal, other, live
 
 
+@pytest.mark.asyncio
+async def test_the_listing_says_how_an_app_opens_and_who_has_a_portal_sign_in(
+    world, monkeypatch
+) -> None:
+    """``portal_sign_in`` is true for an app with a non-empty secret alone, and the
+    secret itself never leaves the API."""
+    portal, other, live = _sso_catalog(monkeypatch)
+    tool = adapter._build_app_info(
+        "acme.portal",
+        Path("/modules/tool"),
+        {"name": "Tool", "url": "https://tool.example.com", "open_in": "new_tab"},
+    )
+    monkeypatch.setattr(adapter, "_scan_apps_catalog", lambda: (portal, other, tool))
+    live.pages_sso_secrets = {portal.app_id: "sso-test-secret", other.app_id: ""}
+    world.iam.allow("member", ["module:OpenApp"], ["${scope}/module:app/*"], world.scope)
+
+    async with world.as_("member") as http:
+        listed = await http.get("/api/apps/?workspace_id=ws-1")
+
+    assert {
+        a["app_id"]: (a["url"], a["open_in"], a["portal_sign_in"]) for a in listed.json()["apps"]
+    } == {
+        portal.app_id: ("https://portal.example.com", "embed", True),
+        other.app_id: ("https://other.example.com", "embed", False),
+        tool.app_id: ("https://tool.example.com", "new_tab", False),
+    }
+    assert "sso-test-secret" not in listed.text
+
+
 def _deny(world, role: str, action: str, resource: str) -> None:
     with as_service_account("engine"):
         policy = world.iam.iam.create_policy(

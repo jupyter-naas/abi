@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Camera,
   ExternalLink,
@@ -26,13 +27,16 @@ type PlaceCard = {
 
 function fallbackPhotos(media: ReturnType<typeof resolvePinMedia>): CardPhoto[] {
   const photos: CardPhoto[] = [];
-  if (media.photoUrl) photos.push({ url: media.photoUrl, label: 'Cited', source: 'cited' });
-  photos.push({ url: media.previewUrl, label: 'Street View', source: 'streetview' });
+  if (media.photoUrl) photos.push({ url: media.photoUrl, source: 'cited' });
+  photos.push({ url: media.previewUrl, source: 'streetview' });
   return photos;
 }
 
 export function MapsRecordMedia({ pin }: { pin: MapsPinMarker }) {
+  const t = useTranslations('maps.recordMedia');
   const media = resolvePinMedia(pin);
+  const photoLabel = (photo: CardPhoto) =>
+    photo.source === 'cited' ? t('cited') : photo.source === 'streetview' ? t('streetView') : photo.label;
   const [card, setCard] = useState<PlaceCard | null>(null);
 
   useEffect(() => {
@@ -71,9 +75,9 @@ export function MapsRecordMedia({ pin }: { pin: MapsPinMarker }) {
           >
             <img src={photo.url} alt="" referrerPolicy="no-referrer" />
             {index === 0 ? (
-              <span className="maps-record-photos__see">See photos</span>
-            ) : photo.label ? (
-              <span className="maps-record-photos__label">{photo.label}</span>
+              <span className="maps-record-photos__see">{t('seePhotos')}</span>
+            ) : photoLabel(photo) ? (
+              <span className="maps-record-photos__label">{photoLabel(photo)}</span>
             ) : null}
           </a>
         ))}
@@ -82,18 +86,18 @@ export function MapsRecordMedia({ pin }: { pin: MapsPinMarker }) {
       {typeof rating === 'number' && (
         <p className="maps-record-card__rating">
           {rating.toFixed(1)}
-          {typeof reviews === 'number' ? ` · ${reviews} reviews` : ''}
+          {typeof reviews === 'number' ? ` · ${t('reviews', { count: reviews })}` : ''}
         </p>
       )}
       {category && <p className="maps-record-card__meta">{category}</p>}
       <div className="maps-record-chips">
         {website && (
           <a className="maps-record-chip" href={website} target="_blank" rel="noreferrer">
-            <Globe size={14} /> Website
+            <Globe size={14} /> {t('website')}
           </a>
         )}
         <a className="maps-record-chip" href={media.directionsUrl} target="_blank" rel="noreferrer">
-          <Navigation size={14} /> Directions
+          <Navigation size={14} /> {t('directions')}
         </a>
         <a
           className="maps-record-chip maps-record-streetview"
@@ -101,7 +105,7 @@ export function MapsRecordMedia({ pin }: { pin: MapsPinMarker }) {
           target="_blank"
           rel="noreferrer"
         >
-          <Camera size={14} /> Street View
+          <Camera size={14} /> {t('streetView')}
         </a>
         <a
           className="maps-record-chip maps-record-images"
@@ -109,28 +113,28 @@ export function MapsRecordMedia({ pin }: { pin: MapsPinMarker }) {
           target="_blank"
           rel="noreferrer"
         >
-          <Search size={14} /> Search images
+          <Search size={14} /> {t('searchImages')}
         </a>
         {phone && (
           <a className="maps-record-chip" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
-            <Phone size={14} /> Call
+            <Phone size={14} /> {t('call')}
           </a>
         )}
       </div>
       {address && (
         <p className="maps-record-fact">
-          <span>Address</span> {address}
+          <span>{t('address')}</span> {address}
         </p>
       )}
       {phone && (
         <p className="maps-record-fact">
-          <span>Phone</span> {phone}
+          <span>{t('phone')}</span> {phone}
         </p>
       )}
       {media.photoSource && (
         <p className="maps-record-fact">
           <a href={media.photoSource} target="_blank" rel="noreferrer">
-            Cited photo source <ExternalLink size={12} />
+            {t('citedSource')} <ExternalLink size={12} />
           </a>
         </p>
       )}

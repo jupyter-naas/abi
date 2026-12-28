@@ -2,27 +2,21 @@
 
 import { useTheme } from 'next-themes';
 import { useState, useEffect } from 'react';
+import { useTranslations } from 'next-intl';
 import { Sun, Moon, Check, SunMoon } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { AccountPageHeader } from '../components/account-page-header';
+import { LanguageCard } from './language-card';
 import './appearance.css';
 
 const themes = [
-  {
-    id: 'light',
-    label: 'Light',
-    description: 'A bright theme for well-lit environments',
-    icon: Sun,
-  },
-  {
-    id: 'dark',
-    label: 'Dark',
-    description: 'A dark theme that reduces eye strain',
-    icon: Moon,
-  },
-];
+  { id: 'light', icon: Sun },
+  { id: 'dark', icon: Moon },
+] as const;
 
 export default function AppearancePage() {
+  const t = useTranslations('account.appearance');
+  const tc = useTranslations('common');
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -42,8 +36,8 @@ export default function AppearancePage() {
   return (
     <div className="account-appearance-page">
       <AccountPageHeader
-        title="Appearance"
-        subtitle="Customize how NEXUS looks on your device"
+        title={t('title')}
+        subtitle={t('subtitle')}
       />
 
       {/* A section as on Organization › General and Branding: a 16px icon and a sentence-case title. */}
@@ -51,22 +45,22 @@ export default function AppearancePage() {
         title={
           <span className="flex items-center gap-2">
             <SunMoon size={16} className="text-muted-foreground" />
-            Theme
+            {tc('theme')}
           </span>
         }
-        description="Select your preferred color scheme"
+        description={t('theme.description')}
         bodyClassName="space-y-4 p-4"
       >
         <div className="account-appearance-theme-grid">
-          {themes.map((t) => {
-            const Icon = t.icon;
-            const isSelected = currentTheme === t.id;
+          {themes.map((option) => {
+            const Icon = option.icon;
+            const isSelected = currentTheme === option.id;
 
             return (
               <button
-                key={t.id}
+                key={option.id}
                 type="button"
-                onClick={() => handleThemeChange(t.id)}
+                onClick={() => handleThemeChange(option.id)}
                 className={
                   isSelected
                     ? 'account-appearance-theme-option account-appearance-theme-option-selected'
@@ -82,17 +76,17 @@ export default function AppearancePage() {
                   <Icon size={20} />
                 </div>
                 <div className="account-appearance-theme-option-text">
-                  <p className="account-appearance-theme-option-name">{t.label}</p>
-                  <p className="account-appearance-theme-option-detail">{t.description}</p>
+                  <p className="account-appearance-theme-option-name">{t(`theme.${option.id}.label`)}</p>
+                  <p className="account-appearance-theme-option-detail">{t(`theme.${option.id}.description`)}</p>
                 </div>
               </button>
             );
           })}
         </div>
-        <p className="account-appearance-hint-text">
-          Theme changes are applied immediately and saved to your account.
-        </p>
+        <p className="account-appearance-hint-text">{t('theme.hint')}</p>
       </Card>
+
+      <LanguageCard />
     </div>
   );
 }

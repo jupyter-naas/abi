@@ -6,6 +6,7 @@
  */
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 const nav = vi.hoisted(() => ({
@@ -55,6 +56,7 @@ async function press(el: HTMLElement, init: MouseEventInit = {}) {
 let mounted: Mounted | null = null;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', NoResizeObserver);
+  stubMatchMedia();
   HTMLElement.prototype.setPointerCapture = () => undefined;
   nav.push.mockClear();
   forgetFeaturePaths();

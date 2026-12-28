@@ -1,6 +1,6 @@
 """Name a deck after the topic the user asked about.
 
-``create_slides_project`` takes a title from the model, which often arrives as
+``create_deck`` takes a title from the model, which often arrives as
 the raw request ("fais des slides sur les materiaux de construction") or not at
 all. The deck then shows up as "Untitled presentation" in the sidebar tree, as
 "Untitled Mtq5Mtz0" on the chat card, and as ``untitled-mtq5mtz0`` in the URL.

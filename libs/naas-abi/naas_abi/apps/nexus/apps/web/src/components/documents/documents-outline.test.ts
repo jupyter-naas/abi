@@ -1,3 +1,4 @@
+import { testTranslator } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 import {
   clampSectionIndex,
@@ -76,7 +77,8 @@ describe('sectionLayoutFromAttrs', () => {
 
 describe('paragraph styles', () => {
   it('lists the picker names and maps heading tags', () => {
-    expect(DOCUMENT_PARAGRAPH_STYLES.map((item) => item.label)).toEqual([
+    const t = testTranslator();
+    expect(DOCUMENT_PARAGRAPH_STYLES.map((item) => t(`documents.paragraphStyles.${item.id}`))).toEqual([
       'Normal text',
       'Title',
       'Subtitle',

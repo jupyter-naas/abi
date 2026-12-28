@@ -1,6 +1,8 @@
 // Invitations through the engine's identity providers, and the IdP groups bound
 // to roles: the shapes the API answers, and what the UI says about them.
 
+import { msg, UserError, type Message, type Text } from '@/i18n/message';
+
 export type InviteProvider = {
   name: string;
   display_name: string;
@@ -96,44 +98,33 @@ export function providerToSend(known: InviteProviders, picked: string | undefine
 }
 
 /** What the invite dialog tells the admin about the provider before they send. */
-export function providerHint(provider: InviteProvider | undefined): string | null {
+export function providerHint(provider: InviteProvider | undefined): Message | null {
   if (!provider) return null;
-  if (provider.managed_in_provider) {
-    return (
-      `People of ${provider.display_name} are managed in the identity provider. ` +
-      'The invitation grants access once they sign in with this email; if they have no account ' +
-      `there yet, it must be created in ${provider.display_name}.`
-    );
-  }
-  return `${provider.display_name} creates the account if needed; they sign in with an emailed code.`;
+  return msg(provider.managed_in_provider ? 'invitations.providerHint.managed' : 'invitations.providerHint.builtin', {
+    provider: provider.display_name,
+  });
 }
 
 /** The success message after an invitation for someone with no account. */
-export function inviteSuccessMessage(answer: Extract<InviteAnswer, { kind: 'invited' }>): string {
+export function inviteSuccessMessage(answer: Extract<InviteAnswer, { kind: 'invited' }>): Message {
   const { invitation, provider } = answer;
-  const verb = answer.renewed ? 'Invitation renewed for' : 'Invitation sent to';
-  const lead = `${verb} ${invitation.email}.`;
-  const sentence = answer.emailSent
-    ? ` They were emailed, and sign in with ${provider.display_name} using this email.`
-    : ` No email could be sent: tell them to sign in with ${provider.display_name} using this email.`;
-  const warning = answer.warning ? ` Warning: ${answer.warning}.` : '';
-  if (provider.managed_in_provider) {
-    return (
-      `${lead} Access is granted once they sign in with this email.` +
-      ` People of ${provider.display_name} are managed in the identity provider: ` +
-      `their account must exist there.${answer.emailSent ? ' They were emailed.' : ''}` +
-      warning
-    );
-  }
-  return lead + sentence + warning;
+  return msg(provider.managed_in_provider ? 'invitations.success.managed' : 'invitations.success.direct', {
+    renewed: answer.renewed ? 'yes' : 'no',
+    email: invitation.email,
+    provider: provider.display_name,
+    emailed: answer.emailSent ? 'yes' : 'no',
+    hasWarning: answer.warning ? 'yes' : 'no',
+    warning: answer.warning ?? '',
+  });
 }
 
-/** The roles an invitation carries, for a list: "Org admin · Workspace member". */
-export function invitationRoles(invitation: Invitation): string {
-  const roles: string[] = [];
-  if (invitation.org_role) roles.push(`Organization ${invitation.org_role}`);
-  if (invitation.workspace_role) roles.push(`Workspace ${invitation.workspace_role}`);
-  return roles.join(' · ') || '—';
+/** The roles an invitation carries, for a list ("Organization admin", "Workspace member"),
+ *  joined with " · " where they are shown; none: an empty list. */
+export function invitationRoles(invitation: Invitation): Message[] {
+  const roles: Message[] = [];
+  if (invitation.org_role) roles.push(msg('invitations.roles.organization', { role: invitation.org_role }));
+  if (invitation.workspace_role) roles.push(msg('invitations.roles.workspace', { role: invitation.workspace_role }));
+  return roles;
 }
 
 // -- API ----------------------------------------------------------------------------
@@ -143,7 +134,8 @@ async function api(url: string, options: RequestInit = {}): Promise<Response> {
   return authFetch(url, options);
 }
 
-export async function readApiError(response: Response, fallback: string): Promise<string> {
+/** What the API said of a refusal (`detail`), or null when it said nothing readable. */
+async function apiDetail(response: Response): Promise<string | null> {
   try {
     const data = await response.json();
     if (typeof data?.detail === 'string') return data.detail;
@@ -153,11 +145,20 @@ export async function readApiError(response: Response, fallback: string): Promis
   } catch {
     // ignore parse errors
   }
-  return fallback;
+  return null;
 }
 
-async function json<T>(response: Response, fallback: string): Promise<T> {
-  if (!response.ok) throw new Error(await readApiError(response, fallback));
+/**
+ * The error to throw for a refused request: the API's words as they are (D6), else `fallback`,
+ * a message of the catalog (a `UserError`).
+ */
+export async function apiFailure(response: Response, fallback: Message): Promise<Error> {
+  const detail = await apiDetail(response);
+  return detail ? new Error(detail) : new UserError(fallback);
+}
+
+async function json<T>(response: Response, fallback: Message): Promise<T> {
+  if (!response.ok) throw await apiFailure(response, fallback);
   return (await response.json()) as T;
 }
 
@@ -180,7 +181,7 @@ export async function fetchInviteProviders(): Promise<InviteProviders> {
 export async function fetchInvitations(scope: InviteScope, id: string): Promise<Invitation[]> {
   const data = await json<{ invitations: Invitation[] }>(
     await api(`/api/invitations/${scope}/${encodeURIComponent(id)}`),
-    'Failed to load invitations'
+    msg('invitations.api.loadFailed')
   );
   return data.invitations ?? [];
 }
@@ -188,21 +189,21 @@ export async function fetchInvitations(scope: InviteScope, id: string): Promise<
 export async function resendInvitation(id: string): Promise<{ sign_in_email_sent: boolean }> {
   return json(
     await api(`/api/invitations/${encodeURIComponent(id)}/resend`, { method: 'POST' }),
-    'Failed to resend the invitation'
+    msg('invitations.api.resendFailed')
   );
 }
 
 export async function revokeInvitation(id: string): Promise<void> {
   await json(
     await api(`/api/invitations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    'Failed to revoke the invitation'
+    msg('invitations.api.revokeFailed')
   );
 }
 
 export async function fetchGroupBindings(scope: InviteScope, id: string): Promise<GroupBindings> {
   return json(
     await api(`/api/idp-groups/${scope}/${encodeURIComponent(id)}`),
-    'Failed to load identity provider groups'
+    msg('invitations.api.groupsLoadFailed')
   );
 }
 
@@ -217,7 +218,7 @@ export async function bindGroup(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(binding),
     }),
-    'Failed to bind the group'
+    msg('invitations.api.bindFailed')
   );
 }
 
@@ -233,6 +234,9 @@ export async function unbindGroup(
   });
   return json(
     await api(`/api/idp-groups/${scope}/${encodeURIComponent(id)}?${query}`, { method: 'DELETE' }),
-    'Failed to unbind the group'
+    msg('invitations.api.unbindFailed')
   );
 }
+
+/** What to show of a failure (`i18n/message`): kept here for this module's importers. */
+export { failureText } from '@/i18n/message';

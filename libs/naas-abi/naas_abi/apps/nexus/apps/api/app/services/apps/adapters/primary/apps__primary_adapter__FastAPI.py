@@ -49,6 +49,7 @@ from naas_abi.apps.nexus.apps.api.app.services.apps.pages_sso import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.apps.port import (
     AppInfo,
+    AppOpenIn,
     AppPricing,
     AppsResponse,
 )
@@ -166,6 +167,7 @@ def _build_app_info(
         name=manifest.get("name") or _fallback_name(app_dir.name),
         description=manifest.get("description") or "",
         url=url,
+        open_in=_manifest_open_in(manifest.get("open_in"), module_path, app_dir.name),
         avatar_url=_resolve_avatar_url(manifest.get("avatar_url"), module_path),
         icon_emoji=manifest.get("icon_emoji"),
         demo_login=manifest.get("demo_login"),
@@ -180,6 +182,20 @@ def _build_app_info(
         dependencies=dict(manifest.get("dependencies") or {}),
         agent=_normalize_manifest_agent(manifest.get("agent")),
     )
+
+
+def _manifest_open_in(raw: Any, module_path: str, app_name: str) -> AppOpenIn:
+    """The manifest's ``open_in``; a value Nexus does not know opens as ``embed``."""
+    if raw == "new_tab":
+        return "new_tab"
+    if raw not in (None, "embed"):
+        _log.warning(
+            "App %s:%s: unknown open_in %r, opened as 'embed' (known: embed, new_tab)",
+            module_path,
+            app_name,
+            raw,
+        )
+    return "embed"
 
 
 def _normalize_manifest_agent(raw: Any) -> str | None:
@@ -350,7 +366,8 @@ def _remote_avatar_url(avatar_url: str) -> str | None:
 
 
 def _remote_app_info(app: Any) -> AppInfo:
-    """An app of a READY remote module: served, so installed."""
+    """An app of a READY remote module: served, so installed. ``open_in`` stays
+    ``embed``: Nexus serves the page itself, so no site can refuse the frame."""
     return AppInfo(
         module_path=app.module_path,
         module_name=app.module_id,
@@ -713,9 +730,10 @@ async def list_apps(
         scope_of=lambda app: app_scope(app.app_id),
     )
 
+    portals = portal_secrets(getattr(_live_settings(), "pages_sso_secrets", None))
     results: list[AppInfo] = []
     for app in catalog:
-        update: dict = {}
+        update: dict = {"portal_sign_in": app.app_id in portals}
 
         # Manifest values take precedence; only fall back to runtime config
         # when the manifest omits the credential.

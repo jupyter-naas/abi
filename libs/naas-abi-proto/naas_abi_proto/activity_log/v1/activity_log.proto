@@ -6,6 +6,7 @@
 //   abi.svc.activity_log.v1.record
 //   abi.svc.activity_log.v1.record_many
 //   abi.svc.activity_log.v1.query
+//   abi.svc.activity_log.v1.aggregate
 //   abi.svc.activity_log.v1.list_actors
 //   abi.svc.activity_log.v1.shutdown
 //
@@ -16,6 +17,7 @@ syntax = "proto3";
 
 package abi.activity_log.v1;
 
+import "naas_abi_proto/common/v1/aggregation.proto";
 import "naas_abi_proto/common/v1/common.proto";
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/struct.proto";
@@ -93,6 +95,23 @@ message QueryAcross {
   optional ActivityLogQueryFilter filter = 1;
   bool some_actors = 2;
   repeated string actors = 3;
+}
+
+// The figures of the events `query_across` would stream, computed where they
+// are stored: same filter, same actors, same authorization. A field path starts
+// with a field of ActivityEvent ("actor_id", "attributes", ...).
+message AggregateRequest {
+  abi.common.v1.CallContext context = 1;
+  optional ActivityLogQueryFilter filter = 2;
+  bool some_actors = 3;
+  repeated string actors = 4;
+  repeated abi.common.v1.Grouping groupings = 5;
+}
+message AggregateResponse {
+  oneof result {
+    abi.common.v1.Aggregation aggregation = 1;
+    abi.common.v1.CallError error = 2;
+  }
 }
 
 message ActivityEvents {

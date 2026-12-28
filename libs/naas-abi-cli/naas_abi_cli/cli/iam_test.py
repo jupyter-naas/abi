@@ -814,3 +814,75 @@ def test_the_machine_url_without_an_api_host_names_it(tmp_path, monkeypatch):
     monkeypatch.delenv("PUBLIC_API_HOST", raising=False)
     monkeypatch.chdir(tmp_path)
     assert broker_websocket_url() == "wss://<PUBLIC_API_HOST>/nats"
+
+
+# -- abi iam migrate-org-access -----------------------------------------------------------
+
+
+@pytest.fixture
+def org_allow_lists(monkeypatch, service):
+    """The Nexus side, stubbed: what the command was asked, and the report it prints (the
+    conversion itself is tested in Nexus, ``organization_allow_lists_test``)."""
+    from types import SimpleNamespace
+
+    module = importlib.import_module(
+        "naas_abi.apps.nexus.apps.api.app.services.iam.organization_allow_lists"
+    )
+    user_cli = importlib.import_module("naas_abi_cli.cli.user")
+    calls: list[tuple[str, object, object]] = []
+    report = module.Report(
+        dry_run=True,
+        converted={
+            "abi:nexus:organization/acme": {
+                "policy": "Acme access",
+                "added": {"agents": ["acme.sales/*"], "features": ["vectors"]},
+                "denied": {},
+                "dropped": [],
+            }
+        },
+    )
+
+    async def migrate_from_cli(url, iam_service, *, settings=None):
+        calls.append((url, iam_service, settings))
+        return report
+
+    monkeypatch.setattr(module, "migrate_from_cli", migrate_from_cli)
+    monkeypatch.setattr(user_cli, "_configured_nexus_settings", lambda: "the settings")
+
+    def invoke(*args):
+        return CliRunner().invoke(
+            iam,
+            ["migrate-org-access", "--database-url", "sqlite+aiosqlite:///n.db", *args],
+            obj={"iam_opener": lambda: (service, lambda: None)},
+        )
+
+    return SimpleNamespace(invoke=invoke, calls=calls, opened=service)
+
+
+def test_migrate_org_access_dry_run_prints_the_report(org_allow_lists):
+    result = org_allow_lists.invoke("--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Organization allow-lists (dry run): 1 converted" in result.output
+    assert "Acme access (abi:nexus:organization/acme)" in result.output
+    assert "+ agents (1): acme.sales/*" in result.output
+    assert "Dry run: nothing changed" in result.output
+    assert org_allow_lists.calls == [
+        ("sqlite+aiosqlite:///n.db", org_allow_lists.opened, "the settings")
+    ]
+
+
+def test_migrate_org_access_prints_json(org_allow_lists):
+    result = org_allow_lists.invoke("--dry-run", "--json")
+    assert result.exit_code == 0, result.output
+    printed = json.loads(result.output.splitlines()[0])
+    assert printed["dry_run"] is True
+    assert (
+        printed["converted"]["abi:nexus:organization/acme"]["policy"] == "Acme access"
+    )
+
+
+def test_migrate_org_access_only_reports(org_allow_lists):
+    result = org_allow_lists.invoke()
+    assert result.exit_code != 0
+    assert "--dry-run" in result.output
+    assert org_allow_lists.calls == []

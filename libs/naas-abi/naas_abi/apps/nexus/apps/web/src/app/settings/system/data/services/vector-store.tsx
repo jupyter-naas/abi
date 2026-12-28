@@ -7,6 +7,9 @@ import { formatCount } from '../data-model';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { CopyButton } from '@/components/ui/copy-button';
 import { VectorBars, VectorView } from '../viewers/vector-view';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
+import { dm, navLabel, noun } from '../data-text';
 import type { Level, ServiceView } from './types';
 import { VECTOR_TEMPLATE, parseSample, textExcerpt, validateVectorDocument } from './vector-store-model';
 import { VectorsIcon } from '@/components/vectors/vectors-icon';
@@ -14,11 +17,12 @@ import { VectorsIcon } from '@/components/vectors/vectors-icon';
 const EXCERPT_LIMIT = 1200;
 
 function CollectionCard({ entry }: { entry: ResourceEntry }) {
+  const t = useTranslations('settings.platform.system.data.services.vectorStore');
   const sample = parseSample(entry.attributes.sample);
   if (sample.length) {
     return (
       <span className="data-vector-card">
-        <span className="data-vector-spark" title="First components of one stored vector">
+        <span className="data-vector-spark" title={t('sparkTitle')}>
           <VectorBars components={sample} />
         </span>
       </span>
@@ -28,7 +32,7 @@ function CollectionCard({ entry }: { entry: ResourceEntry }) {
   if (entry.attributes.documents !== '0') return null;
   return (
     <span className="data-vector-card">
-      <span className="data-vector-spark data-vector-spark-empty">No vectors yet</span>
+      <span className="data-vector-spark data-vector-spark-empty">{t('noVectorsYet')}</span>
     </span>
   );
 }
@@ -36,13 +40,13 @@ function CollectionCard({ entry }: { entry: ResourceEntry }) {
 function level(depth: number): Level {
   if (depth === 0) {
     return {
-      noun: { one: 'collection', many: 'collections' },
+      noun: noun('collection'),
       layout: 'cards',
       card: (e) => <CollectionCard entry={e} />,
       columns: [
         {
           id: 'documents',
-          label: 'Vectors',
+          label: navLabel('vectors'),
           width: '1fr',
           render: (e) =>
             e.attributes.documents ? (
@@ -53,22 +57,22 @@ function level(depth: number): Level {
         },
         {
           id: 'dimension',
-          label: 'Dimension',
+          label: dm('services.vectorStore.dimension'),
           width: '1fr',
           render: (e) => <span className="data-num">{e.attributes.dimension ?? '—'}</span>,
         },
-        { id: 'distance', label: 'Distance', width: '1fr', render: (e) => e.attributes.distance ?? '—' },
+        { id: 'distance', label: dm('services.vectorStore.distance'), width: '1fr', render: (e) => e.attributes.distance ?? '—' },
       ],
-      emptyTitle: 'No vector collections',
-      emptyText: 'Collections appear when a module indexes embeddings. Writing a vector to a new collection creates it.',
+      emptyTitle: dm('services.vectorStore.collectionsEmptyTitle'),
+      emptyText: dm('services.vectorStore.collectionsEmptyText'),
     };
   }
   return {
-    noun: { one: 'vector', many: 'vectors' },
+    noun: noun('vector'),
     columns: [
       {
         id: 'fields',
-        label: 'Fields',
+        label: dm('services.document.fields'),
         width: 'minmax(120px, 0.45fr)',
         render: (e) =>
           e.attributes.fields ? (
@@ -80,12 +84,13 @@ function level(depth: number): Level {
           ),
       },
     ],
-    emptyTitle: 'This collection holds no vectors',
-    emptyText: 'Add one with its vector and metadata, or let the indexing module write here.',
+    emptyTitle: dm('services.vectorStore.vectorsEmptyTitle'),
+    emptyText: dm('services.vectorStore.vectorsEmptyText'),
   };
 }
 
 function VectorPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.vectorStore');
   const view = detail.view as {
     type: 'vector';
     dimension: number;
@@ -101,9 +106,9 @@ function VectorPreview({ detail }: { detail: ResourceDetail }) {
         <figure className="data-vector-excerpt">
           <figcaption className="data-vector-excerpt-head">
             <Quote size={13} aria-hidden="true" />
-            <span>Embeds · {excerpt.field}</span>
+            <span>{t('embeds', { field: excerpt.field })}</span>
             <span className="data-spacer" />
-            <CopyButton value={excerpt.text} label="Copy text" />
+            <CopyButton value={excerpt.text} label={t('copyText')} />
           </figcaption>
           <blockquote className="data-vector-excerpt-text">
             {clipped ? `${excerpt.text.slice(0, EXCERPT_LIMIT)}…` : excerpt.text}
@@ -122,25 +127,28 @@ function VectorPreview({ detail }: { detail: ResourceDetail }) {
 
 export const vectorStoreView: ServiceView = {
   name: 'vector_store',
-  label: 'Vector store',
-  description: 'Embeddings and their metadata, by collection.',
+  label: navLabel('vectorStore'),
+  description: dm('services.vectorStore.description'),
   icon: VectorsIcon,
-  noun: { one: 'vector', many: 'vectors' },
+  noun: noun('vector'),
   entryIcon: (e) => (e.kind === 'container' ? VectorsIcon : ScatterChart),
-  nounFor: (e) => (e.kind === 'container' ? { one: 'collection', many: 'collections' } : { one: 'vector', many: 'vectors' }),
+  nounFor: (e) => (e.kind === 'container' ? noun('collection') : noun('vector')),
   level,
-  canCreate: (depth) => (depth >= 1 ? true : 'Open a collection to add vectors to it.'),
+  canCreate: (depth) => (depth >= 1 ? true : dm('services.vectorStore.openCollection')),
   facts: (detail) => {
     const view = detail.view as { type?: string; dimension?: number; norm?: number | null } | null | undefined;
     if (view?.type !== 'vector') return [];
     return [
-      { label: 'Dimension', value: formatCount(view.dimension ?? 0) },
-      { label: 'Norm', value: view.norm === null || view.norm === undefined ? '—' : view.norm.toFixed(3) },
-      { label: 'Fields', value: detail.entry.attributes.fields ?? '—' },
+      { label: dm('services.vectorStore.dimension'), value: formatCount(view.dimension ?? 0) },
+      {
+        label: dm('services.vectorStore.norm'),
+        value: view.norm === null || view.norm === undefined ? '—' : formatter().number(view.norm, { maximumFractionDigits: 3, minimumFractionDigits: 3 }),
+      },
+      { label: dm('services.document.fields'), value: detail.entry.attributes.fields ?? '—' },
     ];
   },
   preview: (detail) => (detail.view?.type === 'vector' ? <VectorPreview detail={detail} /> : null),
-  createLabel: 'New vector',
+  createLabel: dm('services.vectorStore.create'),
   editor: {
     language: () => 'json',
     template: () => VECTOR_TEMPLATE,
@@ -150,9 +158,10 @@ export const vectorStoreView: ServiceView = {
   deleteWarning: (e) => {
     if (e.kind === 'container') {
       const n = Number(e.attributes.documents);
-      const what = Number.isFinite(n) ? `its ${formatCount(n)} ${n === 1 ? 'vector' : 'vectors'}` : 'every vector';
-      return `Removes the ${e.name} collection with ${what} and their metadata. Searches against it fail until a module recreates and refills it.`;
+      return Number.isFinite(n)
+        ? dm('services.vectorStore.deleteCollection', { name: e.name, count: n })
+        : dm('services.vectorStore.deleteCollectionAll', { name: e.name });
     }
-    return `Removes ${e.name} and its metadata. It stops matching similarity searches at once.`;
+    return dm('services.vectorStore.deleteVector', { name: e.name });
   },
 };

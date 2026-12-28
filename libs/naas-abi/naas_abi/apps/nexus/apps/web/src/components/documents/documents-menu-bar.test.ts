@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import {
   buildSectionsEditMenu,
   buildSectionsInsertMenu,
@@ -8,9 +8,15 @@ import {
   DocumentsMenuBar,
 } from './documents-menu-bar';
 
+
+/** The words the menu bar hands its builders, in English. */
+const editLabels = { undo: 'Undo', redo: 'Redo', duplicate: 'Duplicate page', delete: 'Delete page', manualEdit: 'Manual edit' };
+const insertLabels = { pageBreak: 'Page break', heading: 'Heading', paragraph: 'Paragraph', duplicate: 'Duplicate page' };
+
 describe('buildSectionsEditMenu', () => {
   it('keeps Undo/Redo disabled and groups Duplicate / Delete page', () => {
     const items = buildSectionsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -39,6 +45,7 @@ describe('buildSectionsEditMenu', () => {
   it('checks Manual edit when on and toggles on click', () => {
     const onManualEditChange = vi.fn();
     const on = buildSectionsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -55,6 +62,7 @@ describe('buildSectionsEditMenu', () => {
     expect(onManualEditChange).toHaveBeenCalledWith(false);
 
     const off = buildSectionsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -70,6 +78,7 @@ describe('buildSectionsEditMenu', () => {
 
   it('disables Delete page on the last page', () => {
     const items = buildSectionsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: false,
       mod: 'Ctrl+',
@@ -84,6 +93,7 @@ describe('buildSectionsInsertMenu', () => {
   it('offers Page break, Heading, Paragraph, then Duplicate page', () => {
     const onInsert = vi.fn();
     const items = buildSectionsInsertMenu({
+      labels: insertLabels,
       canInsert: true,
       canDuplicate: true,
       onInsert,

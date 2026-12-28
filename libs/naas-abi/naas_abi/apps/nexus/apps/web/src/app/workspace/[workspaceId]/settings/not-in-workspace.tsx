@@ -1,6 +1,7 @@
 'use client';
 
 import { Blocks } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/empty-state';
 
 /**
@@ -8,11 +9,12 @@ import { EmptyState } from '@/components/ui/empty-state';
  * hold, or no agent, app, workflow or pipeline of that kind they may use): nothing to manage.
  */
 export function NotInWorkspace({ label }: { label: string }) {
+  const t = useTranslations('settings.workspace.notInWorkspace');
   return (
     <EmptyState framed
       icon={<Blocks size={40} className="opacity-40" />}
-      title={`${label} is not available to you in this workspace`}
-      description="Policies decide what you may use here, in Access › Policies."
+      title={t('title', { label })}
+      description={t('description')}
     />
   );
 }

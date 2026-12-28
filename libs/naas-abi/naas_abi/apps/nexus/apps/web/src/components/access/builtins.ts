@@ -8,10 +8,14 @@
  *   Module bootstrap) and each module's approved manifest (`module.<project>.<module>`, "Module
  *   <m>") appear only under Platform › Service accounts, read-only.
  */
+import { useTranslations } from 'next-intl';
 import { isRoleCompanion } from './roles/role-change';
 
-/** How a person's automatic platform policy reads, whichever of the two it is. */
-export const PLATFORM_ACCESS_LABEL = 'Platform access (automatic)';
+/** How a person's automatic platform policy reads, whichever of the two it is
+ *  (`access.builtins.platformAccess`, "Platform access (automatic)"). */
+export function usePlatformAccessLabel(): string {
+  return useTranslations('access.builtins')('platformAccess');
+}
 
 /** `builtin.platform.member` / `.viewer`: IAM's, with a workspace membership. */
 export const isPlatformAccess = isRoleCompanion;

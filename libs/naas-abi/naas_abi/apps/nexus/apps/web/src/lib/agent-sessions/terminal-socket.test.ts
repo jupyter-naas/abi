@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_RETRIES,
@@ -14,6 +15,9 @@ import {
   type TerminalConnectionOptions,
   type TerminalConnectionState,
 } from './terminal-socket';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 class FakeSocket implements SocketLike {
   binaryType = 'blob';

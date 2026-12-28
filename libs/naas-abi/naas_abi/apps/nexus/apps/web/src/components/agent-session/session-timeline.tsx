@@ -20,6 +20,8 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Notice } from '@/components/ui/notice';
 import { FileChip } from './file-chip';
@@ -74,11 +76,11 @@ const TOOL_ICONS: Record<string, typeof Wrench> = {
   switch_mode: ToggleLeft,
 };
 
-const TOOL_STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'success' | 'destructive' }> = {
-  pending: { label: 'Pending', tone: 'neutral' },
-  in_progress: { label: 'Running', tone: 'info' },
-  completed: { label: 'Done', tone: 'success' },
-  failed: { label: 'Failed', tone: 'destructive' },
+const TOOL_STATUS: Record<string, { label: Message; tone: 'neutral' | 'info' | 'success' | 'destructive' }> = {
+  pending: { label: msg('agentSessions.timeline.toolStatus.pending'), tone: 'neutral' },
+  in_progress: { label: msg('agentSessions.timeline.toolStatus.running'), tone: 'info' },
+  completed: { label: msg('common.done'), tone: 'success' },
+  failed: { label: msg('agentSessions.timeline.toolStatus.failed'), tone: 'destructive' },
 };
 
 function json(value: unknown): string {
@@ -91,6 +93,7 @@ function json(value: unknown): string {
 }
 
 function ToolStepView({ step }: { step: ToolStep }) {
+  const t = useTranslations('agentSessions.timeline');
   const [open, setOpen] = useState(false);
   const Icon = TOOL_ICONS[step.kind ?? ''] ?? Wrench;
   const status = TOOL_STATUS[step.status] ?? { label: step.status, tone: 'neutral' as const };
@@ -107,9 +110,9 @@ function ToolStepView({ step }: { step: ToolStep }) {
         onClick={() => setOpen((v) => !v)}
       >
         <Icon size={13} aria-hidden="true" className="agent-session-tool-icon" />
-        <span className="agent-session-tool-title">{step.title || step.kind || 'Tool'}</span>
+        <span className="agent-session-tool-title">{step.title || step.kind || t('tool')}</span>
         <Badge variant={status.tone} className="agent-session-tool-status">
-          {status.label}
+          {translate(status.label)}
         </Badge>
         {hasDetails && <ChevronRight size={12} aria-hidden="true" className={open ? 'is-open' : undefined} />}
       </button>
@@ -128,25 +131,25 @@ function ToolStepView({ step }: { step: ToolStep }) {
         <div className="agent-session-tool-details">
           {step.input != null && (
             <>
-              <p className="agent-session-tool-label">Input</p>
+              <p className="agent-session-tool-label">{t('input')}</p>
               <pre className="agent-session-pre">{json(step.input)}</pre>
             </>
           )}
           {texts.length > 0 && (
             <>
-              <p className="agent-session-tool-label">Output</p>
+              <p className="agent-session-tool-label">{t('output')}</p>
               <pre className="agent-session-pre">{texts.map((t) => t.text).join('\n')}</pre>
             </>
           )}
           {step.output != null && (
             <>
-              <p className="agent-session-tool-label">Result</p>
+              <p className="agent-session-tool-label">{t('result')}</p>
               <pre className="agent-session-pre">{json(step.output)}</pre>
             </>
           )}
-          {terminals.map((t) => (
-            <p key={t.terminal_id} className="agent-session-tool-label">
-              Terminal {t.terminal_id}
+          {terminals.map((terminal) => (
+            <p key={terminal.terminal_id} className="agent-session-tool-label">
+              {t('terminal', { terminal_id: terminal.terminal_id ?? '' })}
             </p>
           ))}
         </div>
@@ -159,9 +162,10 @@ function ToolStepView({ step }: { step: ToolStep }) {
 }
 
 function PlanView({ entries, truncated }: { entries: PlanEntry[]; truncated: boolean }) {
+  const t = useTranslations('agentSessions.timeline');
   return (
     <div className="agent-session-plan" data-plan="">
-      <p className="agent-session-plan-title">Plan</p>
+      <p className="agent-session-plan-title">{t('plan')}</p>
       <ul>
         {entries.map((entry, i) => {
           const Icon = entry.status === 'completed' ? CircleCheck : entry.status === 'in_progress' ? CircleDot : Circle;
@@ -170,7 +174,7 @@ function PlanView({ entries, truncated }: { entries: PlanEntry[]; truncated: boo
               <Icon size={13} aria-hidden="true" />
               <span>{entry.content}</span>
               <span className="sr-only">
-                {entry.status === 'completed' ? 'done' : entry.status === 'in_progress' ? 'in progress' : 'pending'}
+                {t('planStatus', { status: entry.status })}
               </span>
             </li>
           );
@@ -182,12 +186,13 @@ function PlanView({ entries, truncated }: { entries: PlanEntry[]; truncated: boo
 }
 
 function ThoughtView({ text, truncated }: { text: string; truncated: boolean }) {
+  const t = useTranslations('agentSessions.timeline');
   const [open, setOpen] = useState(false);
   return (
     <div className="agent-session-thought">
       <button type="button" className="agent-session-thought-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <ChevronRight size={12} aria-hidden="true" className={open ? 'is-open' : undefined} />
-        Thinking…
+        {t('thinking')}
       </button>
       {open && <div className="agent-session-thought-text">{text}</div>}
       {truncated && <CutNote />}
@@ -209,35 +214,38 @@ function ErrorView({ item }: { item: Extract<TimelineItem, { type: 'error' }> })
 
 /** The mark of an item that the owner did in the agent's TUI (`source: "terminal"`). */
 function FromTerminal() {
+  const t = useTranslations('agentSessions.timeline');
   return (
     <span className="agent-session-from-terminal" data-testid="agent-session-from-terminal">
       <SquareTerminal size={11} aria-hidden="true" />
-      From the terminal
+      {t('fromTerminal')}
     </span>
   );
 }
 
 function giveBackLine(item: Extract<TimelineItem, { type: 'give_back' }>): string {
-  const why = item.reason === 'button' ? 'Given back to the agent' : `Given back to the agent: ${giveBackReasonLabel(item.reason)}`;
+  const why = translate(
+    item.reason === 'button'
+      ? msg('agentSessions.timeline.givenBack')
+      : msg('agentSessions.timeline.givenBackReason', { reason: giveBackReasonLabel(item.reason) }),
+  );
   if (item.import === 'done') {
-    return item.count > 0
-      ? `${why} (${item.count} ${item.count === 1 ? 'event' : 'events'} from the terminal)`
-      : `${why} (nothing new from the terminal)`;
+    return translate(msg('agentSessions.timeline.imported', { why, count: item.count }));
   }
-  if (item.import === 'skipped') return `${why} (the terminal's turns could not be added here)`;
+  if (item.import === 'skipped') return translate(msg('agentSessions.timeline.importSkipped', { why }));
   return why;
 }
 
-const STATUS_LINES: Record<string, string> = {
-  stopped: 'The agent stopped',
-  closed: 'The session is closed',
-  failed: 'The session failed',
+const STATUS_LINES: Record<string, Message> = {
+  stopped: msg('agentSessions.timeline.status.stopped'),
+  closed: msg('agentSessions.timeline.status.closed'),
+  failed: msg('agentSessions.timeline.status.failed'),
 };
 
 function tokensLabel(tokens: TokenUsage | null): string | null {
   if (!tokens) return null;
   const total = tokens.total ?? (tokens.input ?? 0) + (tokens.output ?? 0);
-  return total > 0 ? `${total.toLocaleString('en-US')} tokens` : null;
+  return total > 0 ? translate(msg('agentSessions.timeline.tokens', { count: total })) : null;
 }
 
 interface ItemProps {
@@ -254,6 +262,8 @@ interface ItemProps {
 const NO_ACCESS_ANSWER: SendAccessAnswer = async () => 'failed';
 
 function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = null, onAccessAnswer }: ItemProps): ReactNode {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('agentSessions.timeline');
   switch (item.type) {
     case 'user':
       return (
@@ -261,7 +271,7 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
           {item.fromTerminal && <FromTerminal />}
           {item.text && <p>{item.text}</p>}
           {item.files.length > 0 && (
-            <div className="agent-session-files" aria-label="Files">
+            <div className="agent-session-files" aria-label={tCommon('files')}>
               {item.files.map((file, index) => (
                 // The same link may come twice from an SDK caller: the index keeps each key one.
                 <FileChip key={`${index}:${file.uri}`} name={file.name} size={file.size} mimeType={file.mimeType} />
@@ -333,7 +343,7 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
       return (
         <p className="agent-session-status-line agent-session-terminal-row" data-kind="takeover">
           <SquareTerminal size={12} aria-hidden="true" />
-          Taken over in the terminal{item.turnCancelled ? ' (the running turn was cancelled)' : ''}
+          {t('takenOver', { cancelled: String(item.turnCancelled) })}
         </p>
       );
     case 'give_back':
@@ -346,13 +356,13 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
     case 'mode':
       return (
         <div className="agent-session-chip-row">
-          <Badge variant="outline">Mode: {item.mode}</Badge>
+          <Badge variant="outline">{t('mode', { mode: item.mode })}</Badge>
         </div>
       );
     case 'status':
       return (
         <p className="agent-session-status-line" data-state={item.state}>
-          {STATUS_LINES[item.state] ?? item.state}
+          {translate(STATUS_LINES[item.state] ?? item.state)}
           {item.detail ? ` (${item.detail})` : ''}
         </p>
       );

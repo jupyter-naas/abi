@@ -41,7 +41,6 @@ from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary.docume
     _paths_for,
     _probe_sidecar,
     _project_path,
-    _read_document_via_sidecar,
     _repo_id,
     _runtime_label,
     _sidecar_tool_call,
@@ -648,10 +647,6 @@ def test_sidecar_tool_helpers_require_binding() -> None:
     assert _sidecar_tool_call(None, "s", "read_file", {"path": "x"}) == {
         "error": "sidecar not bound"
     }
-    assert (
-        _read_document_via_sidecar(None, "s", document_path="documents/ws/demo/document.html")
-        is None
-    )
     assert (
         _write_document_via_sidecar(
             None, "s", document_path="documents/ws/demo/document.html", html="<html></html>"
@@ -1403,6 +1398,7 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "made a copy tweak",
         },
     )
@@ -1413,9 +1409,7 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
         "/documents/projects/diff-document/history", params={"workspace_id": "ws-test"}
     )
     # A free-text message with no Conventional Commits type is bucketed as
-    # `chore(sections): ...` rather than saved as raw free text. put_document also
-    # commits a metadata touch on top, so the branch tip is that commit, not
-    # the document commit itself.
+    # `chore(sections): ...` rather than saved as raw free text.
     commits2 = history2.json()
     messages = [c["message"] for c in commits2]
     assert "chore(sections): made a copy tweak" in messages
@@ -1431,10 +1425,11 @@ def test_history_uses_conventional_commits_and_diff_resolves_head(monkeypatch) -
     body = diff.json()
     assert body["base"] == base_sha
     assert body["head"] == head_sha
-    # InMemoryAdapter.get_diff is a stub (no per-commit tree snapshots), so it
-    # always reports no changed files. Only Forgejo/LocalGitAdapter compute a
-    # real diff; this asserts today's stub behavior, not the intended one.
-    assert body["files"] == []
+    # What the save changed since the base: the content and the metadata touch.
+    assert [(f["path"], f["status"]) for f in body["files"]] == [
+        ("documents/ws-test/diff-document/document.html", "modified"),
+        ("documents/ws-test/diff-document/project.json", "modified"),
+    ]
 
     missing = client.get(
         "/documents/projects/does-not-exist/history/diff",
@@ -1473,6 +1468,7 @@ def test_document_version_bumps_from_conventional_commit_history(monkeypatch) ->
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "fix(document): correct typo",
         },
     )
@@ -1481,10 +1477,9 @@ def test_document_version_bumps_from_conventional_commit_history(monkeypatch) ->
     version2 = client.get(
         "/documents/projects/version-document/version", params={"workspace_id": "ws-test"}
     )
-    # `fix` bumps patch only; the metadata-touch `chore` commit alongside it
-    # does not bump anything.
+    # `fix` bumps patch only; the metadata goes in the same commit.
     assert version2.json()["version"] == "0.1.1"
-    assert version2.json()["commit_count"] == 3
+    assert version2.json()["commit_count"] == 2
 
     inserted = client.post(
         "/documents/projects/version-document/sections/insert",
@@ -1527,6 +1522,7 @@ def test_history_tracks_version_per_commit(monkeypatch) -> None:
         json={
             "workspace_id": "ws-test",
             "html": document.json()["html"],
+            "base": document.json()["commit_sha"],
             "message": "fix(document): correct typo",
         },
     )
@@ -1658,7 +1654,14 @@ def test_a_forge_without_user_accounts_serves_documents(monkeypatch) -> None:
     assert renamed.status_code == 200, renamed.text
     current = client.get(f"{base}/document", params=workspace)
     assert current.status_code == 200, current.text
-    saved = client.put(f"{base}/document", json={**workspace, "html": current.json()["html"]})
+    saved = client.put(
+        f"{base}/document",
+        json={
+            **workspace,
+            "html": current.json()["html"],
+            "base": current.json()["commit_sha"],
+        },
+    )
     assert saved.status_code == 200, saved.text
     inserted = client.post(
         f"{base}/sections/insert", json={**workspace, "after_index": 0, "title": "More"}

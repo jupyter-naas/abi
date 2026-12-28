@@ -8,6 +8,7 @@
  * the access requests. A workspace's policy holds allowed and blocked hosts. A block at
  * any level wins. Every route is a 404 when the feature `agent_session` is not offered.
  */
+import { msg, translate } from '@/i18n/message';
 import { AGENT_SESSIONS_API, errorFromBody, isApiError, type FetchFn } from './api';
 
 export type Protocol = 'rest' | 'tcp';
@@ -215,7 +216,7 @@ export const DEFAULT_PORT = 443;
 
 /** `api.example.com:443`; a pattern with no port: `*.example.com (every port)`. */
 export function patternLabel(entry: HostPatternEntry): string {
-  return entry.port === null ? `${entry.host} (every port)` : `${entry.host}:${entry.port}`;
+  return entry.port === null ? translate(msg('settings.sandboxPolicy.everyPort', { host: entry.host })) : `${entry.host}:${entry.port}`;
 }
 
 export function hostPortLabel(host: string, port: number): string {
@@ -229,15 +230,15 @@ export function hostPortLabel(host: string, port: number): string {
  */
 export function parseHostPort(text: string): { host: string; port: number | null } | { error: string } {
   const value = text.trim().toLowerCase();
-  if (!value) return { error: 'Type a host name.' };
-  if (/\s|\/|@/.test(value)) return { error: 'Type a host name only, with no scheme, path or user.' };
+  if (!value) return { error: translate(msg('settings.sandboxPolicy.errors.host')) };
+  if (/\s|\/|@/.test(value)) return { error: translate(msg('settings.sandboxPolicy.errors.hostOnly')) };
   const at = value.lastIndexOf(':');
   if (at < 0) return { host: value, port: null };
   const host = value.slice(0, at);
   const portText = value.slice(at + 1);
   const port = Number(portText);
-  if (!host) return { error: 'Type a host name before the port.' };
-  if (!/^\d+$/.test(portText) || port < 1 || port > 65535) return { error: 'A port is a number from 1 to 65535.' };
+  if (!host) return { error: translate(msg('settings.sandboxPolicy.errors.hostBeforePort')) };
+  if (!/^\d+$/.test(portText) || port < 1 || port > 65535) return { error: translate(msg('settings.sandboxPolicy.errors.port')) };
   return { host, port };
 }
 
@@ -248,7 +249,7 @@ export function parseBinaries(text: string): string[] | { error: string } {
     .map((part) => part.trim())
     .filter(Boolean);
   const bad = paths.find((path) => !path.startsWith('/'));
-  if (bad) return { error: `A binary is an absolute path: ${bad}` };
+  if (bad) return { error: translate(msg('settings.sandboxPolicy.errors.binary', { path: bad })) };
   return paths;
 }
 
@@ -260,17 +261,17 @@ export function sameHostPort(a: { host: string; port: number | null }, b: { host
 export function sourceLabel(source: string): string {
   switch (source) {
     case 'organization':
-      return 'Organization';
+      return translate(msg('common.organization'));
     case 'workspace':
-      return 'This workspace';
+      return translate(msg('common.thisWorkspace'));
     case 'project':
-      return 'Project';
+      return translate(msg('settings.sandboxPolicy.sources.project'));
     case 'grant':
-      return 'Approved request';
+      return translate(msg('settings.sandboxPolicy.sources.grant'));
     case 'abi':
       return 'ABI';
     case 'platform':
-      return 'Platform';
+      return translate(msg('common.platform'));
     default:
       return source;
   }
@@ -278,9 +279,9 @@ export function sourceLabel(source: string): string {
 
 /** Why an entry is inactive, in words. */
 export function inactiveReasonLabel(reason: string): string {
-  if (reason === 'blocked') return 'Blocked';
-  if (reason === 'outside_boundary') return 'Outside the boundary';
-  if (reason === 'host') return "The sandbox's host";
+  if (reason === 'blocked') return translate(msg('settings.sandboxPolicy.reasons.blocked'));
+  if (reason === 'outside_boundary') return translate(msg('settings.sandboxPolicy.reasons.outsideBoundary'));
+  if (reason === 'host') return translate(msg('settings.sandboxPolicy.reasons.sandboxHost'));
   return reason;
 }
 
@@ -288,27 +289,27 @@ export function inactiveReasonLabel(reason: string): string {
 export function savedSummary(sandboxes: PolicySaved['sandboxes']): string {
   const { updated, failed, pending } = sandboxes;
   const parts: string[] = [];
-  if (updated) parts.push(`${updated} running ${updated === 1 ? 'sandbox' : 'sandboxes'} updated`);
-  if (pending) parts.push(`${pending} still updating`);
-  if (failed) parts.push(`${failed} not updated yet (ABI tries again)`);
-  return parts.length ? `Saved: ${parts.join(', ')}.` : 'Saved.';
+  if (updated) parts.push(translate(msg('settings.sandboxPolicy.saved.updated', { count: updated })));
+  if (pending) parts.push(translate(msg('settings.sandboxPolicy.saved.pending', { count: pending })));
+  if (failed) parts.push(translate(msg('settings.sandboxPolicy.saved.failed', { count: failed })));
+  return parts.length ? translate(msg('settings.sandboxPolicy.saved.summary', { parts: parts.join(', ') })) : translate(msg('common.savedDot'));
 }
 
 /** An answered request, in words: "Allowed in this sandbox", "Rejected", ... */
 export function decisionLabel(record: Pick<AccessRequestRecord, 'state' | 'scope'>): string {
   switch (record.state) {
     case 'approved':
-      if (record.scope === 'workspace') return 'Allowed in this workspace';
-      if (record.scope === 'project') return 'Allowed in the project';
-      return 'Allowed in this sandbox';
+      if (record.scope === 'workspace') return translate(msg('settings.sandboxPolicy.decisions.workspace'));
+      if (record.scope === 'project') return translate(msg('settings.sandboxPolicy.decisions.project'));
+      return translate(msg('settings.sandboxPolicy.decisions.sandbox'));
     case 'rejected':
-      return 'Rejected';
+      return translate(msg('settings.sandboxPolicy.decisions.rejected'));
     case 'refused':
-      return 'Refused by the policy';
+      return translate(msg('settings.sandboxPolicy.decisions.refused'));
     case 'closed':
-      return 'Closed with no answer';
+      return translate(msg('settings.sandboxPolicy.decisions.closed'));
     case 'pending':
-      return 'Waits for an answer';
+      return translate(msg('settings.sandboxPolicy.decisions.waits'));
     default:
       return record.state;
   }
@@ -372,10 +373,10 @@ export function draftWithNewEntries(draft: PolicyDraft, before: SandboxPolicy, a
 /** A refused save, in words: a conflict asks for a reload; the service's message otherwise. */
 export function saveErrorMessage(error: unknown): string {
   if (isApiError(error, 'conflict')) {
-    return 'The policy changed since you opened it. Reload the page, then make your change again.';
+    return translate(msg('settings.sandboxPolicy.errors.conflict'));
   }
-  if (isApiError(error, 'forbidden')) return 'You may not change this policy.';
-  if (isApiError(error, 'not_found')) return 'Agent sessions are not offered here.';
+  if (isApiError(error, 'forbidden')) return translate(msg('settings.sandboxPolicy.errors.forbidden'));
+  if (isApiError(error, 'not_found')) return translate(msg('settings.sandboxPolicy.errors.notOffered'));
   if (isApiError(error)) return error.message;
-  return 'The policy was not saved. Try again.';
+  return translate(msg('settings.sandboxPolicy.errors.notSaved'));
 }

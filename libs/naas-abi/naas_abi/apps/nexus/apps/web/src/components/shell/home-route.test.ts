@@ -44,6 +44,20 @@ describe('panelFromPathChange', () => {
   const chat = '/workspace/ws-1/chat';
   const files = '/workspace/ws-1/files';
 
+  it('opens the page\'s column on a first load when none was chosen yet (#2115)', () => {
+    // /code/new straight from a link, in a browser that never had a column open.
+    expect(
+      panelFromPathChange({
+        previousPath: null,
+        pathname: '/workspace/ws-1/code/new',
+        urlSection: 'code',
+        keepPanelClosed: false,
+        currentPanel: null,
+        lastPanel: null,
+      }),
+    ).toBe('code');
+  });
+
   it('keeps a closed column on refresh of the same page', () => {
     expect(
       panelFromPathChange({
@@ -52,6 +66,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'chat',
         keepPanelClosed: false,
         currentPanel: null,
+        lastPanel: 'chat',
       }),
     ).toBe('keep');
   });
@@ -64,6 +79,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'files',
         keepPanelClosed: false,
         currentPanel: 'chat',
+        lastPanel: 'chat',
       }),
     ).toBe('files');
   });
@@ -76,6 +92,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'files',
         keepPanelClosed: false,
         currentPanel: null,
+        lastPanel: 'chat',
       }),
     ).toBe('files');
   });
@@ -88,6 +105,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'home',
         keepPanelClosed: false,
         currentPanel: 'chat',
+        lastPanel: 'chat',
       }),
     ).toBeNull();
     expect(
@@ -97,6 +115,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'home',
         keepPanelClosed: false,
         currentPanel: 'workspaces',
+        lastPanel: 'chat',
       }),
     ).toBe('keep');
   });
@@ -109,6 +128,7 @@ describe('panelFromPathChange', () => {
         urlSection: null,
         keepPanelClosed: false,
         currentPanel: 'chat',
+        lastPanel: 'chat',
       }),
     ).toBeNull();
     expect(
@@ -118,6 +138,7 @@ describe('panelFromPathChange', () => {
         urlSection: 'files',
         keepPanelClosed: true,
         currentPanel: 'chat',
+        lastPanel: 'chat',
       }),
     ).toBeNull();
   });

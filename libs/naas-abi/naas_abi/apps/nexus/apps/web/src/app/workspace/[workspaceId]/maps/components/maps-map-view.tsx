@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Header } from '@/components/shell/header';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMapsStore } from '@/stores/maps';
@@ -18,6 +20,8 @@ import { mapsPath } from '../lib/maps-route';
 import './maps-components.css';
 
 export function MapsMapView() {
+  const t = useTranslations('maps.mapView');
+  const nav = useNavText();
   const isMobile = useIsMobile();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -38,14 +42,14 @@ export function MapsMapView() {
   }, [isMobile, hasLayerChoice, loading, defaultLayerIds, router, workspaceId]);
 
   const subtitle = useMemo(() => {
-    if (layerIds.length === 0) return 'Basemap';
+    if (layerIds.length === 0) return t('basemap');
     if (layerIds.length === 1) {
       const entry = entries.find((e) => e.id === layerIds[0]);
-      if (!entry) return 'Map';
+      if (!entry) return t('map');
       return entry.feedTitle && entry.feedTitle !== entry.title ? `${entry.feedTitle} · ${entry.title}` : entry.title;
     }
-    return `${layerIds.length} active layers`;
-  }, [entries, layerIds]);
+    return t('activeLayers', { count: layerIds.length });
+  }, [entries, layerIds, t]);
 
   const takenLayerIds = useMemo(() => new Set(all.map((entry) => entry.id)), [all]);
   const { allDefs: basemapDefs } = useWorkspaceBasemaps(workspaceId);
@@ -71,7 +75,7 @@ export function MapsMapView() {
   return (
     <div className="maps-root">
       <div className="maps-header-gap">
-        <Header title="Maps" subtitle={subtitle} nav={menu} />
+        <Header title={nav.label('maps')} subtitle={subtitle} nav={menu} />
       </div>
       <div className="maps-body">
         <MapsAllLayers layerIds={layerIds} />

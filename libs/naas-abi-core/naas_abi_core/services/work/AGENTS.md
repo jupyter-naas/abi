@@ -257,7 +257,9 @@ operations that the action authorizes record it, with `operation` naming which (
 `WorkService._record` emits the event of each operation it records in the history, by the call's subject; a
 coordinator's checked write for its person (`CheckedTaskAgents`) emits `coordinator_<write>` (a move, a create, a
 subtask, a note, a link, a run start, a landing); a run's agent's write on its own task (`agent_task`) emits
-`agent_<operation>`, the event of the action that guards it, by its owner; a work agent's tool call that writes emits
+`agent_<operation>`, the event of the action that guards it, by its owner; a coordinator's settled proposal
+(`OrganisationProposalTasks`) emits `proposal_file`, `proposal_subtask` or `proposal_note`, with the proposal's id and
+the person whose agent proposed it; a work agent's tool call that writes emits
 `call_tool` with the tool's name (`TalkToCoordinator`). Ids only: never a title, a description, a note's or a message's text, a file's
 content or a tool's arguments. A refused call emits nothing, and an event that fails never undoes its operation.
 `ImportProject` names `WorkProjectImported`: its operation is not served yet, and records it when it is. `scan_branch`

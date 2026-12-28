@@ -267,4 +267,33 @@ describe('layoutDockNav', () => {
     expect(layoutDockNav(Number.POSITIVE_INFINITY, count, item, pad).visibleCount).toBe(count);
     expect(layoutDockNav(0, 0, item, pad).visibleCount).toBe(0);
   });
+
+  describe('with a cap (the tablet dock)', () => {
+    it('keeps the first icons and moves the rest into More, even when all would fit', () => {
+      expect(layoutDockNav(800, count, item, pad, 9)).toEqual({
+        gap: 4,
+        visibleCount: 9,
+        overflow: true,
+        scroll: false,
+      });
+      expect(layoutDockNav(Number.POSITIVE_INFINITY, count, item, pad, 9)).toMatchObject({
+        visibleCount: 9,
+        overflow: true,
+      });
+    });
+
+    it('still fits the capped icons to a short rail', () => {
+      // 400px holds 9 packed slots: 8 icons and More.
+      expect(layoutDockNav(400, count, item, pad, 9)).toEqual({
+        gap: 0,
+        visibleCount: 8,
+        overflow: true,
+        scroll: false,
+      });
+    });
+
+    it('changes nothing when the icons are within the cap', () => {
+      expect(layoutDockNav(800, count, item, pad, count)).toEqual(layoutDockNav(800, count, item, pad));
+    });
+  });
 });

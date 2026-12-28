@@ -3,6 +3,7 @@
  * members (with those whose role comes from the organization), an organization's members.
  * The platform has no member list: its holders are the attachments themselves.
  */
+import { msg, UserError } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import type { AccessScope } from './access-scope';
 import { BUILT_IN_ROLES, type BuiltInRole } from './roles/role-change';
@@ -59,7 +60,7 @@ export function createAccessDirectory(fetcher: Fetcher = authFetch): AccessDirec
       }
       if (!url) return [];
       const response = await fetcher(url);
-      if (!response.ok) throw new Error(`Could not load the members (HTTP ${response.status}).`);
+      if (!response.ok) throw new UserError(msg('access.directory.loadFailed', { status: String(response.status) }));
       return toMembers(await response.json());
     },
   };

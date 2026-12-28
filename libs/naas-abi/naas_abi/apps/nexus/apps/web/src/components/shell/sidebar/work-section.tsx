@@ -9,6 +9,8 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { BotMessageSquare, CalendarClock, Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
@@ -28,6 +30,8 @@ const ICONS: Record<WorkView['icon'], LucideIcon> = {
 };
 
 export function WorkSection() {
+  const t = useTranslations('shell.sidebar.work');
+  const text = useText();
   const shared = useWorkspaceWork();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -50,11 +54,11 @@ export function WorkSection() {
           data-testid="work-new-task"
         >
           <Plus size={14} aria-hidden="true" />
-          <span>New task</span>
+          <span>{t('newTask')}</span>
         </Link>
       )}
-      <nav className="work-section-group" aria-label="Work views">
-        <p className="work-section-label">Views</p>
+      <nav className="work-section-group" aria-label={t('workViews')}>
+        <p className="work-section-label">{t('views')}</p>
         {WORK_VIEWS.map((view) => {
           const Icon = ICONS[view.icon];
           const active = view.isActive(route, search);
@@ -67,13 +71,13 @@ export function WorkSection() {
               data-work-view={view.id}
             >
               <Icon size={14} aria-hidden="true" />
-              <span className="work-section-row-title">{view.label}</span>
+              <span className="work-section-row-title">{text(view.label)}</span>
             </Link>
           );
         })}
       </nav>
-      <section className="work-section-group" aria-label="Projects">
-        <p className="work-section-label">Projects</p>
+      <section className="work-section-group" aria-label={t('projects')}>
+        <p className="work-section-label">{t('projects')}</p>
         {error && (
           <Notice tone="error" className="work-section-notice">
             {error}
@@ -82,10 +86,10 @@ export function WorkSection() {
         {projects === null && !error && (
           <div className="work-section-loading" role="status" aria-busy="true">
             <Spinner size={14} />
-            Loading projects…
+            {t('loadingProjects')}
           </div>
         )}
-        {projects !== null && projects.length === 0 && <p className="work-section-empty">No project yet</p>}
+        {projects !== null && projects.length === 0 && <p className="work-section-empty">{t('noProject')}</p>}
         {projects?.map((project) => {
           const active = route.page === 'board' && query.project === project.id;
           return (

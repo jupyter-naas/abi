@@ -1,0 +1,55 @@
+// Figures a store computes over the records a query matches, so that only the
+// figures cross the wire. Shared by the services that aggregate (document,
+// activity_log). Mirrors naas_abi_core/utils/aggregation.py.
+syntax = "proto3";
+
+package abi.common.v1;
+
+// A value to group by, or a figure. Unset: null (also an absent field, a list,
+// an object or bytes, which are never compared).
+message Scalar {
+  oneof kind {
+    string string_value = 1;
+    sint64 int_value = 2;
+    double float_value = 3;
+    bool bool_value = 4;
+    // ISO 8601, with its offset.
+    string datetime_value = 5;
+  }
+}
+
+// A record's field, then the keys inside it: each one literal.
+message FieldPath { repeated string keys = 1; }
+
+message GroupKey {
+  FieldPath path = 1;
+  // Both or none: a datetime is grouped by the start of its step, counted from
+  // `since` (ISO 8601, with its offset).
+  optional string since = 2;
+  optional int64 step_seconds = 3;
+}
+
+// One set of groups: the matching records that share `by` (all of them when it
+// is empty), counted, with the newest `latest` and the nearest-rank
+// `quantile` of the numbers in `quantile_of` when set.
+message Grouping {
+  repeated GroupKey by = 1;
+  FieldPath latest = 2;
+  FieldPath quantile_of = 3;
+  double quantile = 4;
+}
+
+message Group {
+  repeated Scalar keys = 1;
+  int64 count = 2;
+  optional string latest = 3;
+  Scalar quantile = 4;
+}
+message Groups { repeated Group groups = 1; }
+
+message Aggregation {
+  // One per grouping asked, in order; the groups themselves are in no order.
+  repeated Groups groupings = 1;
+  // More records matched than the limit: the figures are partial.
+  bool truncated = 2;
+}

@@ -5,9 +5,9 @@ import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /**
- * One row of a sidebar list or tree (12/18 density): an optional disclosure triangle (or
- * its spacer, so labels align), an icon, the label, then actions that show on hover. The
- * row itself is whatever `children` is: a link, a button, an inline rename field.
+ * One row of a sidebar list or tree (12/18 density, 40 px tall on a touch screen): an optional
+ * disclosure triangle (or its spacer, so labels align), an icon, the label, then actions that
+ * show on hover. The row itself is whatever `children` is: a link, a button, an inline rename field.
  */
 export function TreeTwisty({
   expanded,
@@ -45,7 +45,7 @@ export function treeRowClass({
   inert?: boolean;
 } = {}) {
   return cn(
-    'flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-xs leading-[18px] no-underline transition-colors',
+    'flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-xs leading-[18px] no-underline transition-colors coarse:min-h-10',
     !inert && 'hover:bg-workspace-accent-10',
     active ? 'bg-workspace-accent-15 font-medium text-workspace-accent' : muted || inert ? 'text-muted-foreground' : 'text-foreground'
   );

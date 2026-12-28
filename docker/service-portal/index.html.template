@@ -295,7 +295,7 @@ const NODES_DEF = [
   {
     id: 'minio', label: 'MinIO', group: 'data',
     type: 'Object Storage',
-    desc: 'S3-compatible object storage — Dagster compute logs, pipeline artifacts, and file assets.',
+    desc: 'S3-compatible object storage — pipeline artifacts and file assets.',
     status: 'running',
     links: [
       { label: 'Console', port: 9001, path: '/' },
@@ -325,13 +325,6 @@ const NODES_DEF = [
   },
 
   // ── TOOLING ──────────────────────────────────────────────────────────────
-  {
-    id: 'dagster', label: 'Dagster', group: 'ui',
-    type: 'Orchestration',
-    desc: 'Pipeline orchestration UI — schedule, monitor, and trigger data pipelines and asset materializations.',
-    status: 'local',
-    links: [{ label: 'Dagster UI', port: 3001, path: '/' }],
-  },
   {
     id: 'matrix', label: 'Matrix\n+ Element', group: 'ui',
     type: 'Messaging UI',
@@ -365,10 +358,6 @@ const EDGES_DEF = [
   { from: 'abi-api',  to: 'redis'    },
   { from: 'abi-api',  to: 'rabbitmq' },
   { from: 'rabbitmq', to: 'abi-api'  },
-  // core ↔ orchestration
-  { from: 'abi-api', to: 'dagster' },
-  { from: 'dagster', to: 'minio'   },
-  { from: 'dagster', to: 'postgres' },
   // matrix
   { from: 'matrix', to: 'abi-api' },
   // nexus ↔ data

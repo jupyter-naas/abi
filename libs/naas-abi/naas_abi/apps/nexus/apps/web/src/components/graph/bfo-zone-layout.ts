@@ -533,7 +533,8 @@ function withAlpha(hex: string, alpha: number) {
 export function drawBfoZones(
   ctx: CanvasRenderingContext2D,
   layout: ZoneLayout,
-  buckets: Record<string, { label: string; color: string; border?: string } | undefined>,
+  /** Each bucket's colours and its title as the page shows it (`bfoBucketTag`: "Who · Material Entity"). */
+  buckets: Record<string, { title: string; color: string; border?: string } | undefined>,
   { dark = false, bands = true, zones = true } = {},
 ) {
   ctx.save();
@@ -573,7 +574,7 @@ export function drawBfoZones(
       // The title reads like the ontology Network view's: small, muted, in capitals.
       ctx.fillStyle = dark ? '#a1a1aa' : '#71717a';
       ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
-      const title = (bucket ? `${bucket.label} · ${zone.key}` : zone.key).toUpperCase();
+      const title = (bucket ? bucket.title : zone.key).toUpperCase();
       ctx.fillText(title, zone.x + 12, zone.y + 10);
     }
   }

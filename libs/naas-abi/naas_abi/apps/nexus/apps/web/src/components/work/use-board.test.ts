@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { WorkApi } from '@/lib/work/api';
-import { fakeTask } from '@/lib/work/testing';
+import { fakeTask } from '@/lib/work/work.testkit';
 import type { Board, BoardChange, ProjectList, Task, TaskState, WorkflowList } from '@/lib/work/types';
 import { BOARD_READ_DELAY_MS, useBoard, type BoardState } from './use-board';
 import { WorkspaceWorkProvider, useWorkspaceWork } from './workspace-work';

@@ -306,7 +306,7 @@ describe('Workspace settings › Sandbox policy', () => {
     expect(part(mounted, 'sandbox-policy-pending')).toBeNull();
     expect(part(mounted, 'sandbox-policy-save')).toBeNull();
     expect(api.accessRequests).not.toHaveBeenCalled();
-    expect(mounted.host.textContent).toContain("Only the workspace's admins change it.");
+    expect(mounted.host.textContent).toContain("Only the workspace’s admins change it.");
   });
 
   it("says that the organization's policy is not readable, and shows what it allows", async () => {
@@ -321,7 +321,7 @@ describe('Workspace settings › Sandbox policy', () => {
     });
     mounted = await mount(WorkspaceSandboxPolicy, { workspaceId: 'w1', organizationId: 'o1', api });
     await mounted.flush();
-    expect(mounted.host.textContent).toContain("You cannot read the organization's sandbox policy.");
+    expect(mounted.host.textContent).toContain("You cannot read the organization’s sandbox policy.");
     expect(mounted.host.textContent).toContain('docs.example.com:443');
   });
 

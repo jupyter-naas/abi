@@ -33,8 +33,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--space-1);
-  margin-left: auto;
-  padding-left: var(--space-3);
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-3);
 }
 
 .settings-header-action {
@@ -120,7 +120,7 @@
 
 /* The organization or workspace the level is, after its label. */
 .settings-tab-name {
-  margin-left: var(--space-1);
+  margin-inline-start: var(--space-1);
   font-weight: var(--font-weight-normal);
   color: var(--muted-foreground-hex);
 }
@@ -187,7 +187,7 @@
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0 5px;
   border-radius: 999px;
   background-color: var(--destructive-hex);
@@ -215,7 +215,7 @@
 .settings-nav-search-icon {
   position: absolute;
   top: 50%;
-  left: 10px;
+  inset-inline-start: 10px;
   transform: translateY(-50%);
   color: var(--muted-foreground-hex);
   pointer-events: none;
@@ -224,7 +224,8 @@
 .settings-nav-search input {
   width: 100%;
   min-height: 32px;
-  padding: 4px 10px 4px 30px;
+  padding: 4px 10px;
+  padding-inline-start: 30px;
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   background: var(--background-hex, transparent);
@@ -258,7 +259,7 @@
 .settings-nav-subgroup-toggle {
   position: absolute;
   top: 4px;
-  right: 4px;
+  inset-inline-end: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -277,13 +278,14 @@
 }
 
 .settings-nav-item-with-subgroup > .org-settings-nav-item {
-  padding-right: 36px;
+  padding-inline-end: 36px;
 }
 
 /* The Features pages, 12px in behind a rule: the pages' highlight and the
    filter's tint span the same width, from the rule to the column's edge. */
 .settings-nav-subgroup {
-  margin: var(--space-1) 0 var(--space-1) 12px;
-  border-left: 1px solid var(--border-hex);
+  margin: var(--space-1) 0;
+  margin-inline-start: 12px;
+  border-inline-start: 1px solid var(--border-hex);
 }
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins } from '../lib/maps-feed';
 import { MapsFeedCanvas } from './maps-feed-canvas';
@@ -13,13 +15,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsTropicalStorms() {
+  const t = useTranslations('maps.feeds.tropicalStorms');
   return (
     <MapsFeedCanvas
-      title="Tropical Storms"
-      loadingLabel="Loading NHC storms…"
-      readyMeta={(n) => `${n} active cyclone${n === 1 ? '' : 's'} · NHC`}
-      emptyTitle="No active tropical storms"
-      emptyBody="NHC CurrentStorms reports no active named cyclones right now."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="https://www.nhc.noaa.gov/"
       sourceLabel="NHC"
       fetchPins={fetchPins}

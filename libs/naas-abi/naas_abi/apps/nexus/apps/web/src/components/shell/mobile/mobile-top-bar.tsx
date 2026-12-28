@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  ArrowLeft, X,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { useRouter, usePathname } from 'next/navigation';
-import { cn } from '@/lib/utils';
+import { Dialog } from '@/components/ui/dialog';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isMobileChatThreadOpen, parseChatRoute } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { getWorkspacePath } from '../sidebar/utils';
@@ -17,7 +15,7 @@ import { resolveMobileTopBarTitle } from './mobile-top-bar-title';
 import { AccountMenu } from '../account-menu';
 import { NotificationBell } from '@/components/notifications/notification-bell';
 import { toggleWorkspacesPanel } from '../toggle-workspaces-panel';
-import { PHONE_SHEET_INSETS, PHONE_TOP_INSET } from './safe-area';
+import { PHONE_TOP_INSET } from './safe-area';
 
 type MobileTopBarProps = {
   /** Top-level tab chrome, or an immersive detail view (chat thread, file browser). */
@@ -38,6 +36,8 @@ export function MobileTopBar({
   onDetailBack,
   detailBackLabel,
 }: MobileTopBarProps) {
+  const t = useTranslations('shell.mobile');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
@@ -56,15 +56,6 @@ export function MobileTopBar({
 
   useEffect(() => setMounted(true), []);
 
-  useEffect(() => {
-    if (!workspacesOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeWorkspacesPanel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [workspacesOpen, closeWorkspacesPanel]);
-
   const currentWorkspace = mounted
     ? workspaces.find((w) => w.id === currentWorkspaceId) || null
     : null;
@@ -73,7 +64,7 @@ export function MobileTopBar({
   const isChatThread = isMobileChatThreadOpen(chatRoute, mobilePendingChatSlug);
 
   const threadTitle =
-    conversations.find((c) => c.id === activeConversationId)?.title || 'New chat';
+    conversations.find((c) => c.id === activeConversationId)?.title || t('newChat');
 
   const title = resolveMobileTopBarTitle({
     variant,
@@ -105,7 +96,7 @@ export function MobileTopBar({
             type="button"
             onClick={handleBack}
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center text-foreground hover:bg-muted"
-            aria-label={detailBackLabel ?? 'Back to chats'}
+            aria-label={detailBackLabel ?? t('backToChats')}
           >
             <ArrowLeft size={20} />
           </button>
@@ -114,8 +105,8 @@ export function MobileTopBar({
             type="button"
             onClick={toggleWorkspacesPanel}
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center"
-            title={currentWorkspace?.name || 'Workspace'}
-            aria-label="Workspaces"
+            title={currentWorkspace?.name || tc('workspace')}
+            aria-label={tc('workspaces')}
             aria-expanded={workspacesOpen}
           >
             <WorkspaceMarkFrame
@@ -138,7 +129,7 @@ export function MobileTopBar({
           </button>
         )}
 
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
+        <h1 dir="auto" className="min-w-0 flex-1 truncate text-base font-semibold own-direction">{title}</h1>
 
         {actions}
 
@@ -147,44 +138,13 @@ export function MobileTopBar({
         {variant === 'top' && <AccountMenu placement="phone" />}
       </header>
 
-      {workspacesOpen && mounted && createPortal(
-        <div
-          className="fixed inset-0 z-[300]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Workspaces"
-          data-org-branded="true"
-        >
-          <button
-            type="button"
-            className="absolute inset-0 bg-black/40"
-            aria-label="Close"
-            onClick={() => closeWorkspacesPanel()}
-          />
-          <div
-            className={cn(
-              'absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col border border-border/60 bg-background shadow-xl',
-              'animate-in slide-in-from-bottom duration-200',
-            )}
-            style={PHONE_SHEET_INSETS}
-          >
-            <div className="flex items-center justify-between px-4 pt-3 pb-2">
-              <span className="text-sm font-semibold">Workspaces</span>
-              <button
-                type="button"
-                onClick={() => closeWorkspacesPanel()}
-                className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                aria-label="Close workspaces"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-hidden p-2">
-              <WorkspacesSection onPicked={() => closeWorkspacesPanel()} />
-            </div>
+      {workspacesOpen && (
+        // data-org-branded: the dialog is a portal, outside the shell, where the radius token lives.
+        <Dialog title={tc('workspaces')} flush onClose={closeWorkspacesPanel} data-org-branded="true">
+          <div className="min-h-0 flex-1 overflow-hidden p-2">
+            <WorkspacesSection onPicked={closeWorkspacesPanel} />
           </div>
-        </div>,
-        document.body
+        </Dialog>
       )}
     </>
   );

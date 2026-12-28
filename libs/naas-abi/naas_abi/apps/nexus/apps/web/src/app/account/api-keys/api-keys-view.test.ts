@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiKey, CreatedApiKey } from '@/lib/api-keys';
 import {

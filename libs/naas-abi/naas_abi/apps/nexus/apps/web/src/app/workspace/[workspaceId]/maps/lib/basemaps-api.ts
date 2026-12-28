@@ -1,3 +1,4 @@
+import { msg, translate } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { authFetch } from '@/stores/auth';
 import { LayoutApiError } from './layouts-api';
@@ -105,7 +106,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const errors = (detail as { errors: string[] }).errors;
     throw new LayoutApiError(errors.join('\n'), errors);
   }
-  throw new LayoutApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`);
+  throw new LayoutApiError(typeof detail === 'string' ? detail : translate(msg('maps.errors.requestFailed', { status: response.status })));
 }
 
 const json = (method: string, body: unknown): RequestInit => ({

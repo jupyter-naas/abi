@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, RotateCw, SquareTerminal } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { formatter } from '@/i18n/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -34,7 +36,7 @@ const CONNECT_AGAIN = new Set(['lost', 'error', '']);
 function sinceLabel(since: string): string | null {
   const at = Date.parse(since);
   if (Number.isNaN(at)) return null;
-  return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return formatter().dateTime(new Date(at), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** A string of `onBinary` (one byte for each character) as bytes. */
@@ -60,6 +62,7 @@ export function TerminalPanel({
   /** A test gives a fake socket. */
   openSocket?: (url: string) => SocketLike;
 }) {
+  const t = useTranslations('agentSessions.terminal');
   const screen = useRef<HTMLDivElement>(null);
   const connection = useRef<TerminalConnection | null>(null);
   const terminal = useRef<TerminalLike | null>(null);
@@ -176,31 +179,31 @@ export function TerminalPanel({
   const readOnly = writer === false && ended === null;
 
   return (
-    <section className="agent-session-terminal" aria-label="Terminal" data-testid="agent-session-terminal" data-state={state}>
+    <section className="agent-session-terminal" aria-label={t('title')} data-testid="agent-session-terminal" data-state={state}>
       <div className="agent-session-terminal-bar">
         <span className="agent-session-terminal-title">
           <SquareTerminal size={14} aria-hidden="true" />
-          Terminal
+          {t('title')}
         </span>
-        {since && <span className="agent-session-terminal-lease">Taken over since {since}</span>}
+        {since && <span className="agent-session-terminal-lease">{t('since', { since })}</span>}
         {state === 'connecting' && (
           <Badge variant="info">
-            <Spinner size={10} /> Connecting…
+            <Spinner size={10} /> {' '}{t('connecting')}
           </Badge>
         )}
         {state === 'reconnecting' && (
-          <Badge variant="warning" title="The connection dropped: it connects again">
-            Reconnecting…
+          <Badge variant="warning" title={t('reconnectingHint')}>
+            {t('reconnecting')}
           </Badge>
         )}
-        {state === 'open' && writer === true && <Badge variant="success">You type here</Badge>}
+        {state === 'open' && writer === true && <Badge variant="success">{t('youType')}</Badge>}
       </div>
       {readOnly && (
         <div className="agent-session-terminal-readonly" data-testid="agent-session-terminal-readonly">
-          <span>Read only: another tab has the keyboard.</span>
+          <span>{t('readOnly')}</span>
           <Button size="sm" variant="secondary" onClick={takeKeyboard} data-testid="agent-session-take-keyboard">
             <Keyboard size={12} aria-hidden="true" />
-            Take the keyboard here
+            {t('takeKeyboard')}
           </Button>
         </div>
       )}
@@ -223,12 +226,12 @@ export function TerminalPanel({
               data-testid="agent-session-terminal-connect-again"
             >
               <RotateCw size={12} aria-hidden="true" />
-              Connect again
+              {t('connectAgain')}
             </Button>
           )}
         </div>
       )}
-      {failed && <Notice tone="error">The terminal could not load in this browser.</Notice>}
+      {failed && <Notice tone="error">{t('notLoaded')}</Notice>}
       <div className="agent-session-terminal-screen" ref={screen} data-read-only={readOnly ? '' : undefined} />
     </section>
   );

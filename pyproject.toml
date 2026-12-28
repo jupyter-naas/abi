@@ -13,10 +13,9 @@ readme = "README.md"
 dependencies = [
     "naas-abi",
     "naas-abi-cli",
-    # This repository runs on NATS, but tests Dagster and RabbitMQ and runs
-    # them in its legacy stack (`abi stack start --legacy`, `abi dev up
-    # --without-nats`): the legacy extras are not in [all].
-    "naas-abi-core[all,dagster,rabbitmq]",
+    # This repository runs on NATS, but runs RabbitMQ in its legacy stack (`abi
+    # stack start --legacy`): the legacy extras are not in [all].
+    "naas-abi-core[all,rabbitmq]",
     "naas-abi-idp",
     "naas-abi-marketplace[ai-chatgpt]",
     "naas-abi-marketplace[ai-claude]",
@@ -85,6 +84,9 @@ dependencies = [
     # The document module's HtmlToVectorPipeline (was pulled in by the
     # google_search extra until that module moved to a remote module).
     "beautifulsoup4>=4.12.0",
+    # The IANA time zones zoneinfo reads (an organization's timezone, the agents'
+    # clock): the image's Ubuntu has none.
+    "tzdata",
 ]
 
 [project.scripts]
@@ -103,13 +105,22 @@ terminal-agent = [
     "langchain-openai>=0.3.3,<0.4",
     "rich>=13.9.4,<14",
 ]
+# Apart from dev so that a lint installs ruff alone. Its version is uv.lock's,
+# for `make check`, CI and the virtual environment alike.
+lint = ["ruff>=0.13.0"]
+# Apart from lint, which the marketplace modules workflow installs for ruff only.
+security = ["bandit>=1.9.4"]
 dev = [
+    { include-group = "lint" },
+    { include-group = "security" },
+    # The tests of naas-abi-core's legacy Dagster code. Not a dependency: the
+    # images, installed with --no-dev, run no Dagster.
+    "naas-abi-core[dagster]",
     "pytest>=8.3.4,<10",
     "mypy>=1.15.0",
     "pyrefly>=0.16.1",
     "pytest-xdist>=3.7.0",
     "pytest-asyncio>=1.1.0",
-    "ruff>=0.13.0",
     "pytest-cov>=7.0.0",
     "coverage>=7.10.7",
     "coverage-badge>=1.1.2",

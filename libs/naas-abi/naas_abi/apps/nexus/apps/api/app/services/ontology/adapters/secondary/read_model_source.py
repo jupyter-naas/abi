@@ -140,8 +140,19 @@ class OntologyListingSource(IOntologySource):
 
     def modified_at(self, record: OntologyRecord) -> datetime | None:
         if record.file_path:
+            from naas_abi.apps.nexus.apps.api.app.services.ontology.service import (
+                _is_platform_ontology_file,
+                _platform_ontology_files,
+            )
+
+            # The platform ontology is counted whole (#2234): it changes with any of its files.
+            files = (
+                _platform_ontology_files()
+                if _is_platform_ontology_file(record.file_path)
+                else [record.file_path]
+            )
             try:
-                return datetime.fromtimestamp(os.stat(record.file_path).st_mtime, UTC)
+                return datetime.fromtimestamp(max(os.stat(f).st_mtime for f in files), UTC)
             except OSError:
                 return None
         return record.updated_at

@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { applyBrandColorVariables, brandColorVariables } from '@/lib/color';
-import { rememberBrandColors } from '@/lib/brand-color-cache';
+import { keptBrandColors, rememberBrandColors } from '@/lib/brand-color-cache';
 import { useDevRouteWarmup } from '@/hooks/use-dev-route-warmup';
 import { workspaceReturnPath } from '@/lib/workspace-return-path';
 import { useHoverTip } from '@/components/ui/hover-tip';
@@ -34,30 +35,41 @@ export type SettingsBrand = { primary: string | null; accent: string | null };
  */
 export function SettingsLayoutRoot({
   brand,
+  brandPending = false,
   borderRadius,
   className,
   children,
 }: {
   /** Organization colours; omit for the platform defaults. */
   brand?: SettingsBrand | null;
+  /** The organization's colours are not known yet: keep the ones this page last showed, never Nexus green. */
+  brandPending?: boolean;
   /** Corner radius in px (organization branding). */
   borderRadius?: string;
   className?: string;
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
   const brandPrimary = brand?.primary ?? null;
   const brandAccent = brand?.accent ?? null;
-  const brandVariables = brand ? brandColorVariables(brandPrimary, brandAccent) : {};
-  const usesPlatformColors = Object.keys(brandVariables).length === 0;
+  const kept = brandPending ? keptBrandColors(pathname ?? '') : null;
+  const brandVariables = brandPending
+    ? (kept ?? {})
+    : brand
+      ? brandColorVariables(brandPrimary, brandAccent)
+      : {};
+  const usesPlatformColors = !brandPending && Object.keys(brandVariables).length === 0;
   const rootRef = useRef<HTMLDivElement>(null);
-  useSettingsScrollMemory(rootRef, usePathname());
+  useSettingsScrollMemory(rootRef, pathname);
 
   useEffect(() => {
+    // Still reading: leave the boot sheet and the last colours in place.
+    if (brandPending) return;
     const variables = brandColorVariables(brandPrimary, brandAccent);
     // Kept for the next hard refresh of this page (none: the platform's colors, forgotten).
     rememberBrandColors(window.location.pathname, variables);
     return applyBrandColorVariables(document.documentElement.style, variables);
-  }, [brandPrimary, brandAccent]);
+  }, [brandPending, brandPrimary, brandAccent]);
   const style = {
     ...PHONE_SIDE_INSETS,
     ...PHONE_BOTTOM_INSET,
@@ -109,6 +121,7 @@ export function SettingsNavItem({
    *  row's right so the row keeps its look, and what it unfolds. */
   subgroup?: { open: boolean; onToggle: () => void; label: string; children: ReactNode };
 }) {
+  const t = useTranslations('access.kit.levels');
   const router = useRouter();
   // The dock's tip: the page's name and what it is for.
   const hover = useHoverTip({ title: label, description, disabled: chevron });
@@ -147,7 +160,7 @@ export function SettingsNavItem({
           type="button"
           className="settings-nav-subgroup-toggle"
           aria-expanded={subgroup.open}
-          aria-label={`${subgroup.open ? 'Fold' : 'Unfold'} ${subgroup.label}`}
+          aria-label={t('subgroupToggle', { open: String(subgroup.open), label: subgroup.label })}
           data-action="subgroup"
           onClick={subgroup.onToggle}
         >

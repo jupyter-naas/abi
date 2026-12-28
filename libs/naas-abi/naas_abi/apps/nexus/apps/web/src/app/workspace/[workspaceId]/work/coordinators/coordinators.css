@@ -99,7 +99,8 @@
 }
 
 .work-coordinators-steps {
-  margin: var(--space-1) 0 0 var(--space-4);
+  margin-block: var(--space-1) 0;
+  margin-inline: var(--space-4) 0;
   list-style: decimal;
   font-size: var(--font-size-sm);
 }
@@ -175,7 +176,7 @@
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-hex);
   font-size: var(--font-size-sm);
-  text-align: left;
+  text-align: start;
 }
 
 .work-coordinator-thread:hover,

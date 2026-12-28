@@ -179,7 +179,7 @@ export function WorkspacePolicyNav({
       : null;
   const nav: PolicyNav = {
     href: (href) => (policyDriven(href) ? withPolicy(href, policyId) : href),
-    links: (group) => (group.label === 'Features' ? grantedLinks(group.links, granted) : group.links),
+    links: (group) => (group.id === 'features' ? grantedLinks(group.links, granted) : group.links),
   };
   return <>{children(nav)}</>;
 }

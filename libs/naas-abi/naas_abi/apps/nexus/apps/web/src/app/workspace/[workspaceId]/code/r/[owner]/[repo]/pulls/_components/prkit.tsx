@@ -1,7 +1,8 @@
 'use client';
 
 // Shared primitives + helpers for the GitHub-style pull-request views.
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -15,6 +16,9 @@ import {
   GitPullRequestClosed,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
+import { msg, UserError, type Message, type Text, TextError } from '@/i18n/message';
+import { mediumDate, parseDate, relativeTime } from '@/i18n/format';
 
 // Stable DOM id for a file's diff card, so the tree can scroll to it.
 export const diffAnchorId = (path: string) => `diff:${path}`;
@@ -75,33 +79,54 @@ export interface Branch {
 
 // ---- HTTP helper -----------------------------------------------------------
 
+/** A refused request: its status, and what to show (the API's reason as received, else the status). */
+export class RequestError extends TextError {
+  constructor(
+    readonly status: number,
+    text: Text,
+  ) {
+    super(text);
+    this.name = 'RequestError';
+  }
+}
+
+/** The answer's JSON, or a `RequestError` with the API's reason (`detail`), else the status. */
 export async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
+    let detail: string | null = null;
     try {
       const body = (await res.json()) as { detail?: string };
       if (body?.detail) detail = body.detail;
     } catch {
       // keep generic
     }
-    throw new Error(detail);
+    throw new RequestError(res.status, detail ?? msg('code.errors.requestFailed', { status: res.status }));
   }
   return (await res.json()) as T;
 }
 
-export function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const s = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString();
+/**
+ * What to show of a failure: a refused request's text, a `UserError`'s message, the message of
+ * another `Error` (the browser's, as received), else `fallback`.
+ */
+export function failureText(error: unknown, fallback: Message = msg('common.somethingWentWrong')): Text {
+  if (error instanceof RequestError) return error.text;
+  if (error instanceof UserError) return error.text;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+/** "3 minutes ago" in the page's language; a date once older than 30 days. */
+export function useTimeAgo(): (iso: string | null | undefined) => string {
+  const format = useFormatter();
+  return useCallback(
+    (iso: string | null | undefined) => {
+      const date = parseDate(iso);
+      if (!date) return '';
+      return Date.now() - date.getTime() < 30 * 86_400_000 ? relativeTime(format, date) : mediumDate(format, date);
+    },
+    [format],
+  );
 }
 
 // ---- Avatar ----------------------------------------------------------------
@@ -143,12 +168,13 @@ export function Avatar({ name, size = 20 }: { name: string; size?: number }) {
 // ---- State badge -----------------------------------------------------------
 
 export function StateBadge({ state, size = 'md' }: { state: string; size?: 'sm' | 'md' }) {
+  const t = useTranslations('code.pr.state');
   const cfg =
     state === 'merged'
-      ? { tone: 'bg-violet-500/15 text-violet-600', Icon: GitMerge, label: 'Merged' }
+      ? { tone: 'bg-violet-500/15 text-violet-600', Icon: GitMerge, label: t('merged') }
       : state === 'closed'
-        ? { tone: 'bg-red-500/15 text-red-600', Icon: GitPullRequestClosed, label: 'Closed' }
-        : { tone: 'bg-emerald-500/15 text-emerald-600', Icon: GitPullRequest, label: 'Open' };
+        ? { tone: 'bg-red-500/15 text-red-600', Icon: GitPullRequestClosed, label: t('closed') }
+        : { tone: 'bg-emerald-500/15 text-emerald-600', Icon: GitPullRequest, label: t('open') };
   const { tone, Icon, label } = cfg;
   return (
     <span
@@ -178,7 +204,7 @@ export function BranchChip({ name }: { name: string }) {
 
 export function Markdown({ children }: { children: string }) {
   return (
-    <div className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
+    <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
     </div>
   );
@@ -194,8 +220,9 @@ function parseHunkStart(line: string): { oldLn: number; newLn: number } | null {
 }
 
 export function DiffViewer({ files }: { files: DiffFile[] }) {
+  const t = useTranslations('code.pr.diff');
   if (files.length === 0) {
-    return <p className="text-xs text-muted-foreground">No file changes.</p>;
+    return <p className="text-xs text-muted-foreground">{t('noChanges')}</p>;
   }
   return (
     <div className="space-y-3">
@@ -209,16 +236,18 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
             <span className="rounded border border-border px-1 py-0.5 text-[10px] uppercase text-muted-foreground">
               {f.status}
             </span>
-            <span className="truncate font-mono">
+            <span dir="ltr" className="truncate font-mono">
               {f.old_path && f.old_path !== f.path ? `${f.old_path} → ${f.path}` : f.path}
             </span>
-            <span className="ml-auto flex-shrink-0 font-mono">
-              <span className="text-emerald-600">+{f.additions}</span>{' '}
-              <span className="text-red-600">−{f.deletions}</span>
+            <span className="ms-auto flex-shrink-0 font-mono">
+              <Ltr>
+                <span className="text-emerald-600">+{f.additions}</span>{' '}
+                <span className="text-red-600">−{f.deletions}</span>
+              </Ltr>
             </span>
           </div>
           {f.patch ? (
-            <div className="overflow-x-auto font-mono text-[12px] leading-[1.5]">
+            <div dir="ltr" className="overflow-x-auto font-mono text-[12px] leading-[1.5]">
               {(() => {
                 let oldLn = 0;
                 let newLn = 0;
@@ -250,7 +279,7 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
                   if (!isDel) newLn += 1;
                   return (
                     <div key={i} className={cn('flex', tone)}>
-                      <span className="flex w-[5.5rem] flex-shrink-0 select-none border-r border-border/40 text-right text-[10px] text-muted-foreground/70">
+                      <span className="flex w-[5.5rem] flex-shrink-0 select-none border-e border-border/40 text-end text-[10px] text-muted-foreground/70">
                         <span className="w-1/2 px-1">{oldCell}</span>
                         <span className="w-1/2 px-1">{newCell}</span>
                       </span>
@@ -261,9 +290,7 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
               })()}
             </div>
           ) : (
-            <p className="px-3 py-2 text-xs text-muted-foreground">
-              Binary file or no inline diff available.
-            </p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t('noInlineDiff')}</p>
           )}
         </div>
       ))}
@@ -329,8 +356,8 @@ function TreeRows({
           <div key={d.path}>
             <button
               onClick={() => onToggle(d.path)}
-              className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-workspace-accent-10"
-              style={{ paddingLeft: depth * 12 + 4 }}
+              className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-start hover:bg-workspace-accent-10"
+              style={{ paddingInlineStart: depth * 12 + 4 }}
             >
               {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
               {isCollapsed ? (
@@ -338,7 +365,7 @@ function TreeRows({
               ) : (
                 <FolderOpen size={12} className="text-muted-foreground" />
               )}
-              <span className="truncate">{d.name}</span>
+              <span dir="ltr" className="truncate">{d.name}</span>
             </button>
             {!isCollapsed && (
               <TreeRows
@@ -356,15 +383,17 @@ function TreeRows({
         <button
           key={l.path}
           onClick={() => onSelect(l.path)}
-          className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-workspace-accent-10"
-          style={{ paddingLeft: depth * 12 + 4 }}
+          className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-start hover:bg-workspace-accent-10"
+          style={{ paddingInlineStart: depth * 12 + 4 }}
           title={l.path}
         >
           <File size={12} className={cn('flex-shrink-0', fileStatusColor(l.file!.status))} />
-          <span className="truncate">{l.name}</span>
-          <span className="ml-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
-            <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
-            <span className="text-red-600">−{l.file!.deletions}</span>
+          <span dir="ltr" className="truncate">{l.name}</span>
+          <span className="ms-auto flex-shrink-0 whitespace-nowrap font-mono text-[10px]">
+            <Ltr>
+              <span className="text-emerald-600">+{l.file!.additions}</span>{' '}
+              <span className="text-red-600">−{l.file!.deletions}</span>
+            </Ltr>
           </span>
         </button>
       ))}

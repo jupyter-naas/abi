@@ -129,6 +129,12 @@ def test_lock_keeps_a_release_age_cooldown(project: Path) -> None:
     assert pyproject["project"]["name"].startswith("naas-abi-")
 
 
+def test_checks_run_the_locked_tools() -> None:
+    # `uvx <tool>` is the latest release: the result would change with the day.
+    for path in (REPO / "Makefile", *WORKFLOWS):
+        assert not re.search(r"\buvx\b", path.read_text()), path.name
+
+
 def test_advisory_allowlist_keeps_a_reason_per_entry() -> None:
     lines = (REPO / ".github/advisories-allowlist.txt").read_text().splitlines()
     entries = [line for line in lines if line.strip() and not line.startswith("#")]

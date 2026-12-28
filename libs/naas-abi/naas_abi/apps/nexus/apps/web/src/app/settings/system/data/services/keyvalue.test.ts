@@ -5,6 +5,7 @@ import { badgeVariant, mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { KeyValuePreview, keyDeleteWarning, keyIcon, keyValueView } from './keyvalue';
 import { TtlBadge, keyFamily, keyPrefix, ttlState } from './keyvalue-parts';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -39,9 +40,9 @@ describe('key families', () => {
   });
 
   it('warns about what deleting a lock or a session does', () => {
-    expect(keyDeleteWarning(entry('lock:job'))).toContain('releases it');
-    expect(keyDeleteWarning(entry('session:1'))).toContain('signs that session out');
-    expect(keyDeleteWarning(entry('flags'))).toContain('not found');
+    expect(en(keyDeleteWarning(entry('lock:job')))).toContain('releases it');
+    expect(en(keyDeleteWarning(entry('session:1')))).toContain('signs that session out');
+    expect(en(keyDeleteWarning(entry('flags')))).toContain('not found');
   });
 
   it('edits JSON values as JSON', () => {
@@ -55,10 +56,11 @@ describe('expiry', () => {
   const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
 
   it('reads as no expiry, minutes, the last minute, then expired', () => {
-    expect(ttlState(undefined, now)).toEqual({ tone: 'neutral', label: 'no expiry', seconds: null });
-    expect(ttlState(at(240), now)).toMatchObject({ tone: 'info', label: 'expires in 4 min' });
-    expect(ttlState(at(42), now)).toMatchObject({ tone: 'warning', label: 'expires in 42 s' });
-    expect(ttlState(at(-1), now)).toMatchObject({ tone: 'destructive', label: 'expired' });
+    const read = (state: ReturnType<typeof ttlState>) => ({ ...state, label: en(state.label) });
+    expect(read(ttlState(undefined, now))).toEqual({ tone: 'neutral', label: 'no expiry', seconds: null });
+    expect(read(ttlState(at(240), now))).toMatchObject({ tone: 'info', label: 'expires in 4 min' });
+    expect(read(ttlState(at(42), now))).toMatchObject({ tone: 'warning', label: 'expires in 42 sec' });
+    expect(read(ttlState(at(-1), now))).toMatchObject({ tone: 'destructive', label: 'expired' });
   });
 
   it('counts down live', async () => {
@@ -70,7 +72,7 @@ describe('expiry', () => {
     await act(async () => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(mounted.host.textContent).toBe('expires in 55 s');
+    expect(mounted.host.textContent).toBe('expires in 55 sec');
     expect(badgeVariant(mounted.host.querySelector('.data-keyvalue-ttl > span'))).toBe('warning');
 
     await act(async () => {
@@ -95,7 +97,7 @@ describe('key-value rows and preview', () => {
     });
     const text = mounted.host.textContent ?? '';
     expect(text).toContain('lock');
-    expect(text).toContain('Binary value · 6 B');
+    expect(text).toContain('Binary value · 6 byte');
     expect(mounted.host.querySelector('[data-col="encoding"]')?.textContent).toBe('Binary');
     expect(mounted.host.querySelector('[data-col="expiry"]')?.textContent).toBe('no expiry');
   });

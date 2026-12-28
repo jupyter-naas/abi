@@ -44,6 +44,10 @@ from naas_abi_sdk.agents._messages import (
     logger,
     validate_name,
 )
+from naas_abi_sdk.agents._model_errors import (
+    describe_model_error,
+    is_provider_failure,
+)
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful assistant. If a tool you used did not return the result you "
@@ -404,7 +408,12 @@ class Agent(ToolCallRepair):
         try:
             response = await self._chat_model_with_tools.ainvoke(messages)
         except Exception as e:  # noqa: BLE001
-            logger.error("Model invocation failed for agent '%s': %s", self._name, e)
+            # Never the text: a provider's can hold credentials or the prompt.
+            logger.error(
+                "Model invocation failed for agent '%s': %s",
+                self._name,
+                describe_model_error(e),
+            )
             return Command(
                 goto="__end__",
                 update={
@@ -432,22 +441,23 @@ class Agent(ToolCallRepair):
     async def _pretty_display_markdown(self, response: BaseMessage) -> BaseMessage:
         prompt = [
             SystemMessage(content=PRETTY_DISPLAY_PROMPT),
-            HumanMessage(content=f"Initial content:\n{response.content}"),
+            HumanMessage(
+                content=f"Initial content:\n{self._content_to_text(response.content)}"
+            ),
         ]
         try:
             formatted_response = await self._chat_model.ainvoke(prompt)
-            formatted = formatted_response.content
-            if (
-                not isinstance(formatted, str)
-                or not formatted.strip()
-                or getattr(formatted_response, "tool_calls", None)
-            ):
+            # A list of blocks from the Responses API and Bedrock Converse.
+            formatted = self._content_to_text(formatted_response.content)
+            if not formatted.strip() or getattr(formatted_response, "tool_calls", None):
                 return response
             response.content = formatted.strip()
             return response
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                "Markdown pretty display failed for agent '%s': %s", self._name, e
+                "Markdown pretty display failed for agent '%s': %s",
+                self._name,
+                describe_model_error(e),
             )
             return response
 
@@ -742,7 +752,15 @@ class Agent(ToolCallRepair):
             try:
                 final_state: Any = await self.invoke(prompt)
             except Exception as e:  # noqa: BLE001
-                logger.exception("Agent invoke error for '%s': %s", self._name, e)
+                if is_provider_failure(e):
+                    # A provider's failure: its text and traceback stay out.
+                    logger.error(
+                        "Agent invoke error for '%s': %s",
+                        self._name,
+                        describe_model_error(e),
+                    )
+                else:
+                    logger.exception("Agent invoke error for '%s': %s", self._name, e)
                 final_state = friendly_model_invoke_error(e)
             queue.put_nowait(FinalStateEvent(payload=final_state))
 

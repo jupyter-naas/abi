@@ -4,6 +4,7 @@ import type { Simulation } from '@/lib/iam-admin/types';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WS, ada, catalogsView, fakeApi } from '../access-fixtures';
 import { headline, reasonText, simulatorHref, simulatorPrefill, statementFacts } from './simulator-model';
+import { say } from '../text.testkit';
 import { SimulatorView } from './simulator';
 
 let mounted: Mounted | null = null;
@@ -56,14 +57,14 @@ async function ask(result: Simulation | Error) {
 
 describe('simulator wording', () => {
   it('says each reason in a sentence', () => {
-    expect(reasonText('implicit_deny')).toContain('No statement allows it');
-    expect(reasonText('explicit_deny')).toContain('explicit Deny always wins');
-    expect(reasonText('sealed')).toContain('only its owner opens it');
-    expect(headline({ allowed: true })).toBe('Allowed');
+    expect(say(reasonText('implicit_deny'))).toContain('No statement allows it');
+    expect(say(reasonText('explicit_deny'))).toContain('explicit Deny always wins');
+    expect(say(reasonText('sealed'))).toContain('only its owner opens it');
+    expect(say(headline({ allowed: true }))).toBe('Allowed');
   });
 
   it('lists the facts of the deciding statement, leaving out what is missing', () => {
-    expect(statementFacts({ ...denied.statement!, attachment_id: null, scope: null, via_group: null, sid: null })).toEqual([
+    expect(statementFacts({ ...denied.statement!, attachment_id: null, scope: null, via_group: null, sid: null }).map((f) => ({ label: say(f.label), value: say(f.value) }))).toEqual([
       { label: 'Effect', value: 'Deny' },
       { label: 'Held by', value: 'the principal itself' },
       { label: 'Policy', value: 'No drops (pol_9)' },

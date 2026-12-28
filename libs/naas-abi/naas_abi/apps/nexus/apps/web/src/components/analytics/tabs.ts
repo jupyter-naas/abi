@@ -8,24 +8,25 @@ import type { AnalyticsGranularity } from './types';
 
 export type AnalyticsTab = 'overview' | 'users' | 'sessions' | 'pages' | 'workspaces' | 'chats' | 'events';
 
-export const ANALYTICS_TABS: { key: AnalyticsTab; label: string }[] = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'users', label: 'Users' },
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'pages', label: 'Pages' },
-  { key: 'workspaces', label: 'Workspaces' },
-  { key: 'chats', label: 'Chats' },
-  { key: 'events', label: 'Events' },
+/** The tabs, in order; their names are `analytics.tabs.<key>` in the catalog. */
+export const ANALYTICS_TABS: { key: AnalyticsTab }[] = [
+  { key: 'overview' },
+  { key: 'users' },
+  { key: 'sessions' },
+  { key: 'pages' },
+  { key: 'workspaces' },
+  { key: 'chats' },
+  { key: 'events' },
 ];
 
 /** What a single user's view keeps: their detail (Overview), their events and their chats. */
 const USER_TABS: ReadonlySet<AnalyticsTab> = new Set(['overview', 'events', 'chats']);
 
-/** The tabs of a scope: Workspaces only in an organization; three tabs once a user is picked. */
+/** The tabs of a scope: Workspaces in an organization and on the platform; three tabs once a user is picked. */
 export function analyticsTabs(
   scope: AnalyticsScope,
   { userSelected = false }: { userSelected?: boolean } = {}
-): { key: AnalyticsTab; label: string }[] {
+): { key: AnalyticsTab }[] {
   return ANALYTICS_TABS.filter(
     (tab) => (tab.key !== 'workspaces' || scopeHasWorkspaces(scope)) && (!userSelected || USER_TABS.has(tab.key))
   );

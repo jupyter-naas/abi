@@ -684,10 +684,18 @@ class GitLabAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         writes = [item for item in files if item.path.strip("/")]
         if not writes:
             raise ValidationError("upsert_files requires at least one path")
+        if expected_head is not None:
+            # GitLab's commits API has no compare-and-swap on a branch's head.
+            # Refused, never written unconditionally.
+            raise NotImplementedError(
+                "A conditional write (expected_head) is not supported by the"
+                " gitlab adapter"
+            )
         try:
             return self._commit(
                 repo_id, writes, message, branch, author_name, author_email

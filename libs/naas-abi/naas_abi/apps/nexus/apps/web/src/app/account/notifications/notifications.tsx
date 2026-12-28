@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, Mail, Save } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText, type Message } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -25,9 +27,12 @@ import './notifications.css';
 
 type Status = 'loading' | 'off' | 'error' | 'ready';
 
-const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const messageOf = (error: unknown, fallback: Message) => (error instanceof Error ? error.message : translate(fallback));
 
 export default function NotificationsPage() {
+  const text = useText();
+  const t = useTranslations('account.notifications');
+  const tCommon = useTranslations('common');
   const [status, setStatus] = useState<Status>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<PreferencesForm>(() => loadedForm([]));
@@ -44,7 +49,7 @@ export default function NotificationsPage() {
         setStatus('off');
         return;
       }
-      setLoadError(messageOf(error, 'Could not load your preferences.'));
+      setLoadError(messageOf(error, msg('account.notifications.errors.load')));
       setStatus('error');
     }
   }, []);
@@ -66,9 +71,9 @@ export default function NotificationsPage() {
     setSaveError(null);
     try {
       setForm(await saveForm(form));
-      toast.success('Preferences saved');
+      toast.success(t('saved'));
     } catch (error) {
-      setSaveError(messageOf(error, 'Could not save your preferences.'));
+      setSaveError(messageOf(error, msg('account.notifications.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -76,23 +81,23 @@ export default function NotificationsPage() {
 
   return (
     <div className="account-notifications-page">
-      <AccountPageHeader title="Notifications" subtitle="Choose how you want to be notified" />
+      <AccountPageHeader title={t('title')} subtitle={t('subtitle')} />
 
       {status === 'loading' ? (
-        <Loading label="Loading preferences…" />
+        <Loading label={t('loading')} />
       ) : status === 'off' ? (
         <EmptyState
           framed
           icon={<BellOff size={20} />}
-          title="Notifications are not offered here"
-          description="This platform does not send notifications."
+          title={t('notOffered')}
+          description={t('notOfferedHint')}
         />
       ) : status === 'error' ? (
         <Notice tone="error">
           <div className="account-notifications-load-error">
             <span>{loadError}</span>
             <Button size="sm" variant="secondary" onClick={() => void load()}>
-              Try again
+              {tCommon('tryAgain')}
             </Button>
           </div>
         </Notice>
@@ -102,17 +107,17 @@ export default function NotificationsPage() {
             <table className="account-notifications-table">
               <thead>
                 <tr className="account-notifications-table-head-row">
-                  <th className="account-notifications-table-head-cell">Notification</th>
+                  <th className="account-notifications-table-head-cell">{t('columns.notification')}</th>
                   <th className="account-notifications-table-head-cell account-notifications-table-head-cell-center">
                     <div className="account-notifications-column-heading">
                       <Mail size={16} />
-                      Email
+                      {tCommon('email')}
                     </div>
                   </th>
                   <th className="account-notifications-table-head-cell account-notifications-table-head-cell-center">
                     <div className="account-notifications-column-heading">
                       <Bell size={16} />
-                      Push
+                      {t('columns.push')}
                     </div>
                   </th>
                 </tr>
@@ -123,21 +128,21 @@ export default function NotificationsPage() {
                     <td className="account-notifications-table-cell">
                       <p className="account-notifications-setting-label">{category.label}</p>
                       <p className="account-notifications-setting-description">
-                        {CATEGORY_DESCRIPTIONS[category.id] ?? ''}
+                        {text(CATEGORY_DESCRIPTIONS[category.id])}
                       </p>
                     </td>
                     <td className="account-notifications-table-cell account-notifications-table-cell-center">
                       <AccountToggle
                         checked={category.email}
                         onChange={() => toggle(category.id, 'email')}
-                        aria-label={`Email notifications for ${category.label}`}
+                        aria-label={t('emailFor', { label: category.label })}
                       />
                     </td>
                     <td className="account-notifications-table-cell account-notifications-table-cell-center">
                       <AccountToggle
                         checked={category.push}
                         onChange={() => toggle(category.id, 'push')}
-                        aria-label={`Push notifications for ${category.label}`}
+                        aria-label={t('pushFor', { label: category.label })}
                       />
                     </td>
                   </tr>
@@ -151,7 +156,7 @@ export default function NotificationsPage() {
           <div className="account-notifications-actions">
             <Button onClick={() => void handleSave()} disabled={!dirty || saving}>
               {saving ? <Spinner size={16} /> : <Save size={16} />}
-              {saving ? 'Saving…' : 'Save preferences'}
+              {saving ? tCommon('saving') : t('save')}
             </Button>
           </div>
 

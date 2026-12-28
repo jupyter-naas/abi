@@ -1,3 +1,4 @@
+import { msg, type Message } from '@/i18n/message';
 import type { FileView, FileViewId } from '@/lib/file-views';
 
 /** The `scope` the files API takes for each view (unchanged by the views' new names). */
@@ -46,15 +47,11 @@ const VIEW_SCOPES: Record<FileViewSource, FilesScope> = {
   'system-files': 'system_drive',
 };
 
-const VIEW_LABELS: Record<FilesSource, string> = {
-  all: 'All Views',
-  'my-files': 'My Files',
-  'workspace-files': 'Workspace Files',
-  'organization-files': 'Organization Files',
-  'platform-files': 'Platform Files',
-  'system-files': 'System Files',
-};
-
+/**
+ * The views' names in English, only for `viewFolders`' `label`, which the shell's Files
+ * sidebar still reads (`hooks/use-file-views.ts`). Pages show `viewLabel(source)`, a message
+ * of the catalog (`files.views.<source>`).
+ */
 const VIEW_IDS: Record<FileViewId, FileViewSource> = {
   my_files: 'my-files',
   workspace_files: 'workspace-files',
@@ -121,9 +118,9 @@ export function driveRootForSource(
 }
 
 /** A view's name: "My Files"… ("Organization Files" is never the organization's name). */
-export function viewLabel(source: string): string {
+export function viewLabel(source: string): Message {
   const view = filesSourceFrom(source);
-  return view ? VIEW_LABELS[view] : VIEW_LABELS.all;
+  return msg(`files.views.${view ?? ALL_VIEWS}`);
 }
 
 // -- Drives -------------------------------------------------------------------
@@ -131,9 +128,9 @@ export function viewLabel(source: string): string {
 /** The Drive dropdown: All Drives, then each drive (File System, the object storage, today). */
 export type FilesDrive = 'all' | 'file_system';
 
-export const FILES_DRIVES: readonly { value: FilesDrive; label: string }[] = [
-  { value: 'all', label: 'All Drives' },
-  { value: 'file_system', label: 'File System' },
+export const FILES_DRIVES: readonly { value: FilesDrive; label: Message }[] = [
+  { value: 'all', label: msg('files.drives.all') },
+  { value: 'file_system', label: msg('files.drives.file_system') },
 ];
 
 export function filesDriveFrom(raw: string): FilesDrive {
@@ -149,10 +146,10 @@ export function viewsOfDrive(views: readonly FileView[], drive: FilesDrive): Fil
 export function viewChoices(
   views: readonly FileView[],
   drive: FilesDrive,
-): { value: FilesSource; label: string }[] {
+): { value: FilesSource; label: Message }[] {
   return [
-    { value: ALL_VIEWS, label: VIEW_LABELS.all },
-    ...viewFolders(views, drive).map((folder) => ({ value: folder.source, label: folder.label })),
+    { value: ALL_VIEWS, label: viewLabel(ALL_VIEWS) },
+    ...viewFolders(views, drive).map((folder) => ({ value: folder.source, label: viewLabel(folder.source) })),
   ];
 }
 
@@ -160,10 +157,10 @@ export function viewChoices(
 export function viewFolders(
   views: readonly FileView[],
   drive: FilesDrive,
-): { source: FileViewSource; label: string }[] {
+): { source: FileViewSource; label: Message }[] {
   return viewsOfDrive(views, drive)
     .filter((view) => view.id in VIEW_IDS)
-    .map((view) => ({ source: VIEW_IDS[view.id], label: VIEW_LABELS[VIEW_IDS[view.id]] }));
+    .map((view) => ({ source: VIEW_IDS[view.id], label: viewLabel(VIEW_IDS[view.id]) }));
 }
 
 /**

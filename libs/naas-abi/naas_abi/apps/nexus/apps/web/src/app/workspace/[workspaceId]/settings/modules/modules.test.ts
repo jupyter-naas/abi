@@ -8,13 +8,7 @@ import { WS, fakeApi, publishedType, resourcePage } from '@/components/access/ac
 import { WorkspaceModules } from './modules';
 
 vi.mock('@/hooks/use-workspace-resources', () => ({ reloadWorkspaceResources: vi.fn() }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const OFFER = {
   workspace_id: 'ws-1',

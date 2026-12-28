@@ -76,7 +76,7 @@ describe('Knowledge graph › Read model', () => {
     expect(m.host.querySelector('[data-testid="read-model-summary"]')?.textContent).toBe(
       '12 graphs · 12 counted · 11 indexed · 30 ontologies',
     );
-    expect(m.host.querySelector('[data-testid="read-model-last"]')?.textContent).toContain('5 min ago');
+    expect(m.host.querySelector('[data-testid="read-model-last"]')?.textContent).toContain('5 minutes ago');
     expect(m.host.textContent).toContain('counted again on every insert or delete');
     expect(m.host.textContent).toContain('Latest runs');
   });

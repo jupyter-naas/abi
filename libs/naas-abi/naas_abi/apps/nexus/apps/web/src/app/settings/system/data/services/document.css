@@ -19,7 +19,7 @@
 .data-document-ns-context {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -41,13 +41,13 @@
   max-width: 240px;
   min-width: 0;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   white-space: nowrap;
 }
 
 .data-document-chip + .data-document-chip::before {
   content: '·';
-  margin-right: 2px;
+  margin-inline-end: 2px;
   color: var(--muted-foreground-hex);
 }
 
@@ -63,7 +63,7 @@
 
 .data-document-chip-more {
   flex: none;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
 }
 
@@ -90,7 +90,7 @@
   gap: 6px;
   min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -115,11 +115,11 @@
 }
 
 .data-document-meta > div + div {
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
 }
 
 .data-document-meta dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -140,7 +140,7 @@
   }
 
   .data-document-meta > div:nth-child(3) {
-    border-left: none;
+    border-inline-start: none;
   }
 
   .data-document-meta > div:nth-child(n + 3) {

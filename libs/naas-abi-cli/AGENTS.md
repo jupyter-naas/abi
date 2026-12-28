@@ -27,6 +27,7 @@ deploys it (`abi deploy dokploy|naas`) and administers a running Nexus (`abi use
 | `naas_abi_cli/cli/admin_credentials.py` | Per-project secrets generated into `.env` (API key, IdP client secret, broker passwords, auth-callout seed) |
 | `naas_abi_cli/cli/local_operator.py`, `engine_role.py` | Who a command that loads an engine runs as (`engine`), and whether it serves or is a client |
 | `naas_abi_cli/cli/utils/Copier.py` | Renders a template tree (Jinja in file names and contents) |
+| `naas_abi_cli/cli/slides_chromium.py` | Chromium for the Nexus Slides render check: naas-abi's `slides-chromium` for `abi deploy local`, the headless shell for `abi dev up` |
 
 ## Identity, access and users
 
@@ -72,6 +73,7 @@ side is [`services/iam/AGENTS.md`](../naas-abi-core/naas_abi_core/services/iam/A
 | `invitation list [--email] [--provider]`, `invitation revoke GRANT_ID` | The pending grants; withdrawing one does not undo a membership already made |
 | `group bind PROVIDER GROUP --role R (--org O \| --workspace W [--org O])`, `unbind`, `list [--provider]` | Give the members of an identity provider's group (a claim value) a role at an org or workspace |
 | `migrate-access --dry-run [--database-url URL] [--json]` | The report of Nexus's access move (`access_model_v1`, #1587: per-person attachments become groups) on a copy of the project's IAM (read from its store, as the other `abi iam` commands: a client of IAM over NATS does not list everything the copy holds), with Nexus's database (`DATABASE_URL`, else the project's `nexus_config`) and the project's `nexus_config` (`migration.default_workspace_admin`); writes nothing. Without `--dry-run` it refuses: the move runs at Nexus's start |
+| `migrate-org-access --dry-run [--database-url URL] [--json]` | What Nexus's conversion of each organization's access still in an older form (`organization_allow_lists_v1`, #2137: the wildcards `Modules` and `Features` become an allow-list) would write, per organization: the module items and features added, what its Denies take out, the statements dropped. The module items are those the project's IAM names and the workspaces offer (no module is loaded; Nexus also counts what the engine lists), the features the project's `nexus_config.feature_flags`; writes nothing. Without `--dry-run` it refuses: the conversion runs at Nexus's start |
 
 - Roles are `owner`, `admin`, `member`, `viewer`; `--org` / `--workspace` take the ids
   Nexus shows, turned into the containers Nexus registers in IAM:
@@ -237,8 +239,7 @@ ABI_SMOKE_DIR=~/abi-smoke ABI_SMOKE_KEEP=1 scripts/cli_smoke.sh nats   # keep it
   is the package's `workflows/`, `pipelines/` or `integrations/` folder
   (`component_destination`), the only folders discovery scans; an explicit path
   elsewhere warns and prints no "builds it" promise. Elsewhere the
-  in-engine templates are unchanged. `abi new orchestration` still refuses
-  (`_REMOTE_ALTERNATIVES`). The SDK's rules for these classes (names, building,
+  in-engine templates are unchanged. The SDK's rules for these classes (names, building,
   `expose_workflow`) are in `libs/naas-abi-sdk/AGENTS.md`; the module template's
   `workflows/`, `pipelines/` and `integrations/` folders each carry an `AGENTS.md`.
 - Messages tell the user the next command to run; failures raise
@@ -340,10 +341,7 @@ Decision:
 - Nothing waits for Jaeger. The engine sends spans in the background and drops them
   while Jaeger is down, so a tracing problem never stops the platform.
 - OTLP and the query API have no login, so Jaeger is on the `tracing` network only,
-  which only the engines join: `abi` (the engine and the Nexus API) and, where it runs,
-  `dagster` (legacy: `abi stack start --legacy`, a project without NATS, Dokploy
-  without NATS), which builds an `Engine()` from the same config and so sends spans to
-  `telemetry.otlp_endpoint`. Remote modules, the IdP, mcp-server and nexus-web are on
+  which only the engine joins: `abi` (the engine and the Nexus API). Remote modules, the IdP, mcp-server and nexus-web are on
   `abi-network` and cannot read traces (`/api/v3/traces`) or write spans. `jaeger-init`
   is on `tracing` too (it only changes the volume owner). A remote module reaches the
   platform through NATS only.
@@ -498,3 +496,63 @@ Consequences:
   files, `.github/`, `scripts/`, `docker/` or the CLI name it again.
 - Tests: `admin_credentials_test.py`, `dev_test.py`, `deploy/local_test.py`,
   `deploy/dokploy_test.py`, `repository_stack_test.py`.
+
+## Decision: Chromium in every image that runs the Nexus API (Slides render check)
+
+Every Slides create and save goes through the render check, a headless Chromium
+(`naas_abi/apps/nexus/slides/`, `docs/adr/20261223_nexus_slides_render_check.md`). It is
+blocking: without a Chromium, the API answers 503. Only the repository's
+`docker/images/Dockerfile`, which nothing built, installed one, so a project made with
+`abi new project`, or deployed with the CLI's templates, could not use Slides (#2201).
+The repository's own API images (`.deploy/docker/images/Dockerfile`,
+`docker/images/Dockerfile.linux.x86_64`) now use these templates' lines
+(`tests/unit/test_slides_chromium_image.py`).
+
+Decision:
+
+- The images the templates build install Playwright's headless shell and its system
+  libraries in `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`, with the playwright version
+  the project's `uv.lock` pins: `abi new project`'s `Dockerfile` (which `abi deploy
+  dokploy` builds) runs the venv's playwright after `uv sync`; `abi deploy local`'s
+  `.deploy/docker/images/Dockerfile`, built before the mounted project's venv is
+  synced, reads the version from `uv.lock`; `Dockerfile.linux.x86_64` runs the venv's.
+- Where the API runs as root (the first two), the image also creates the system user
+  `chromium` and installs `slides-chromium` at `/usr/local/bin/slides-chromium`, as the
+  repository's root API image does: the browser never runs as root. The headless shell
+  is found as `chrome-headless-shell` or `headless_shell` (Playwright's name before its
+  Chrome for Testing builds, 1.49 for one, which a project's lock may pin: naas-abi
+  allows `playwright>=1.49`), and the build stops with a message when there is not
+  exactly one. The script has one copy, in the naas-abi package
+  (`naas_abi/apps/nexus/slides/slides-chromium`): the project image takes it from its venv, and `abi deploy local` copies the CLI's naas-abi one into
+  `.deploy/docker/images/` (`slides_chromium.install_script`).
+- The API's container runs with `chromium-seccomp.json` (#2281): Docker's default
+  seccomp profile plus the user namespaces Chromium's sandbox needs, nothing else. One
+  copy, `deploy/templates/local/docker/chromium-seccomp.json`: `abi deploy local` ships
+  it with its templates, `abi deploy dokploy` with its `.deploy/docker` files
+  (`_LOCAL_FILES`), and the `abi` service of both compose templates sets `security_opt:
+  ["seccomp=./.deploy/docker/chromium-seccomp.json"]`. Rules, trade-off and upgrade of
+  older deployments: `docs/adr/20261223_nexus_slides_render_check.md`, D9.
+- `abi dev up`, when it starts the api on a machine with no Chrome or Chromium
+  (`SLIDES_CHROMIUM` or one on `PATH`) and no headless shell for the project's
+  playwright, runs `uv run python -m playwright install --only-shell chromium` once, and
+  stops with that command (and `--with-deps` for the system libraries) if it fails. A
+  project without playwright (no naas-abi) is left alone.
+
+Consequences:
+
+- Upgrading a project made before this: `abi deploy local --regenerate` renders the new
+  `.deploy/docker/images/Dockerfile` and copies `slides-chromium`; then rebuild
+  (`docker compose build abi`). For `abi new project`'s `Dockerfile` (Dokploy), copy the
+  two Chromium steps of `naas_abi_cli/cli/new/templates/project/Dockerfile` into the
+  project's own `Dockerfile`. Until then, Slides answers 503.
+- The images grow by the headless shell and its libraries (about 440 MB, measured on
+  the local image). Rebuild the local image when the lock moves playwright: its shell
+  must be the build the venv's playwright drives.
+- With the profile, the browser runs in its sandbox: as `chromium` in the root images,
+  as `abi` in `Dockerfile.linux.x86_64`, whose API is not root. Without it (Docker's
+  default profile, a deployment made before #2281) it runs unsandboxed, sealed, logged
+  at each launch; saves never fail for it.
+- Tests: `slides_chromium_test.py` (the templates against the repository image's rules,
+  the shell lookup under either name, the copy, `abi dev up`), `deploy/local_test.py`
+  and `deploy/dokploy_test.py` (the profile and `security_opt`), `dev_test.py`; the CLI's tests stub the install
+  (`naas_abi_cli/cli/conftest.py`).

@@ -1,9 +1,10 @@
 import type { GraphNode } from '../stores/knowledge-graph';
 
+/** The spacings a canvas offers; the menus name them from the catalog (`ontology.spacing.<value>`). */
 export const ONTOLOGY_SPACING = [
-  { value: 'compact', label: 'Compact', gap: 40, scale: 1 },
-  { value: 'comfortable', label: 'Comfortable', gap: 80, scale: 1.3 },
-  { value: 'spacious', label: 'Spacious', gap: 140, scale: 1.7 },
+  { value: 'compact', gap: 40, scale: 1 },
+  { value: 'comfortable', gap: 80, scale: 1.3 },
+  { value: 'spacious', gap: 140, scale: 1.7 },
 ] as const;
 
 export type OntologySpacingValue = (typeof ONTOLOGY_SPACING)[number]['value'];

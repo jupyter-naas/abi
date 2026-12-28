@@ -250,7 +250,7 @@ def test_an_agent_attaches_files_lists_and_reads_them(h, work, people, board, hi
     ]
 
 
-def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history):
+def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history, audit):
     b = board
     with h.as_(people["member"]):
         made = call(work, b, "create_task", title="Clean the CSS")
@@ -259,6 +259,42 @@ def test_an_agent_adds_a_task_to_its_project(h, work, people, board, history):
         assert work.get_task(made["task"]["id"]).task.title == "Clean the CSS"
     [record] = [a for _, action, a in history.records if action == "agent_create_task"]
     assert record["task"] == b.task.id and record["made"] == [made["task"]["id"]]
+    [created] = [e for e in audit.emitted if e.operation == "agent_create_task"]
+    assert (type(created).__name__, created.made) == (
+        "WorkTaskCreated",
+        str(made["task"]["id"]),
+    )
+    assert "Clean the CSS" not in repr(created)
+
+
+def test_a_task_an_agent_proposes_to_the_coordinator_is_audited_as_proposed():
+    """With the project's coordinator on, `create_task` makes a proposal and no task: its event says so, by the
+    proposal's id; once the coordinator files it, `proposal_file` says which task it made."""
+    from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import (
+        work_event,
+    )
+    from naas_abi_core.services.work.WorkService import _agent_task_targets
+
+    done = {"id": 44, "proposal": {"id": 9, "title": "Clean the CSS"}}
+    ids = {"workspace": "w", "task": 44, **_agent_task_targets("create_task", {}, done)}
+    assert ids == {"workspace": "w", "task": 44, "proposal": 9}
+    proposed = work_event("agent_create_task", ids, "usr_mia")
+    assert proposed is not None
+    assert (type(proposed).__name__, proposed.proposal_id, proposed.made) == (
+        "WorkTaskProposed",
+        "9",
+        None,
+    )
+    # Filed at once (the coordinator could not take it): a task, so created.
+    done["task"] = {"id": 46, "title": "Clean the CSS"}
+    ids = {"workspace": "w", "task": 44, **_agent_task_targets("create_task", {}, done)}
+    filed = work_event("agent_create_task", ids, "usr_mia")
+    assert filed is not None
+    assert (type(filed).__name__, filed.made, filed.proposal_id) == (
+        "WorkTaskCreated",
+        "46",
+        "9",
+    )
 
 
 def test_a_scoping_agent_splits_its_task_and_its_family_notes_each_other(

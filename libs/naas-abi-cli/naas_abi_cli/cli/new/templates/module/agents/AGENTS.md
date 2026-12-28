@@ -27,7 +27,7 @@ class <Name>Agent(Agent):
         agent_shared_state: Optional[AgentSharedState] = None,
         agent_configuration: Optional[AgentConfiguration] = None,
     ) -> "<Name>Agent":
-        from naas_abi_marketplace.ai.chatgpt.models.gpt_5 import model as chatgpt_model
+        from naas_abi_marketplace.ai.chatgpt.models.gpt_6_2_sol import model as chatgpt_model
 
         if agent_configuration is None:
             agent_configuration = AgentConfiguration(system_prompt=SYSTEM_PROMPT)

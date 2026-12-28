@@ -139,6 +139,17 @@ def test_a_type_with_no_lister_is_offered_as_wildcards_and_a_bad_one_refused(lis
     assert _resources(listed, "root", "abi:o:w", "triple_store", "graph").status_code == 422
 
 
+# What every person holds on their own work coordinators and Master, whatever their role
+# (``roles.PERSONAL_PLACED``).
+OWN_WORK_TYPES = [("work", "coordinator"), ("work", "master")]
+OWN_WORK_ACTIONS = {
+    "work:ApproveRequest",
+    "work:ConfigureCoordinator",
+    "work:GetCoordinator",
+    "work:TalkToCoordinator",
+}
+
+
 def test_a_user_holding_only_agent_a_gets_only_a(listed):
     _hold(
         listed,
@@ -164,12 +175,15 @@ def test_a_user_holding_only_agent_a_gets_only_a(listed):
     assert [(a["action"], a["resources"]) for a in agent["actions"]] == [
         ("module:UseAgent", ["${scope}/module:agent/p/a"])
     ]
-    assert [(t["service"], t["type"]) for t in by_id["engine"]["types"]] == [("iam", "policy")]
+    assert [(t["service"], t["type"]) for t in by_id["engine"]["types"]] == [
+        ("iam", "policy"),
+        *OWN_WORK_TYPES,
+    ]
 
     catalogs = get(listed, f"/catalogs?scope={quote(WS1, safe='')}", "builder")
     assert catalogs.status_code == 200, catalogs.text
     actions = {a["qualified"] for c in catalogs.json()["catalogs"] for a in c["actions"]}
-    assert actions == {"module:UseAgent", "iam:CreatePolicy"}
+    assert actions == {"module:UseAgent", "iam:CreatePolicy", *OWN_WORK_ACTIONS}
     module = next(c for c in catalogs.json()["catalogs"] if c["service"] == "module")
     assert [t["name"] for t in module["resource_types"]] == ["agent"]
 
@@ -186,10 +200,15 @@ def test_publishers_come_in_order_with_what_each_type_lets_the_caller_grant(list
     graphs = next(t for t in publishers["publishers"][0]["types"] if t["service"] == "triple_store")
     assert graphs["listed"] is True
     assert all(r.startswith("${scope}") for a in graphs["actions"] for r in a["resources"])
-    assert (
-        get(listed, f"/publishers?scope={quote(WS1, safe='')}", "stranger").json()["publishers"]
-        == []
-    )
+    # A person with no role there: their own coordinators and Master, nothing else.
+    (engine,) = get(listed, f"/publishers?scope={quote(WS1, safe='')}", "stranger").json()[
+        "publishers"
+    ]
+    assert engine["id"] == "engine"
+    assert [(t["service"], t["type"]) for t in engine["types"]] == OWN_WORK_TYPES
+    given = [a for t in engine["types"] for a in t["actions"]]
+    assert {a["action"] for a in given} == OWN_WORK_ACTIONS
+    assert all("/${principal.id}" in r for a in given for r in a["resources"])
 
 
 def test_the_nexus_feature_lister_lists_only_enabled_features():

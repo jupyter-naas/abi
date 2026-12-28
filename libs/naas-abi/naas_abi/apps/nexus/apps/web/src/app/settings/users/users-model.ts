@@ -1,4 +1,5 @@
 import type { RoleChip } from '@/components/people/role-chips';
+import { msg, type Text } from '@/i18n/message';
 /**
  * Platform Settings › Users: the pure part (the rows' cells, filters, sort and
  * export, the person's page, the delete confirmation, the API's words).
@@ -107,28 +108,37 @@ export type UserAccess = {
 
 export type ColumnId = 'user' | 'iam' | 'status' | 'organizations' | 'role' | 'created';
 
-export const COLUMNS: { id: ColumnId; label: string }[] = [
-  { id: 'user', label: 'User' },
+/** The table's columns, by id: the page names each (`settings.platform.users.columns`). */
+export const COLUMNS: { id: ColumnId }[] = [
+  { id: 'user' },
   // The IAM id is not a column: it stays in the search, the export and the person's page.
-  { id: 'status', label: 'Status' },
-  { id: 'organizations', label: 'Organizations' },
-  { id: 'role', label: 'Role' },
-  { id: 'created', label: 'Created' },
+  { id: 'status' },
+  { id: 'organizations' },
+  { id: 'role' },
+  { id: 'created' },
 ];
 
-export const SIGNED_IN = 'Signed in';
-export const INVITED = 'Invited, not yet';
-export const DEACTIVATED = 'Deactivated';
-export const ACTIVE = 'Active';
-export const NO_ROLE = 'No role';
-export const NO_ORGANIZATION = 'No organization';
-/** The Created column's value for an invitation with no date. */
-export const NO_DATE = 'No date';
-export const NO_IAM_ID = 'None yet';
+/**
+ * The words of the cells (what the filters and the search see), in the page's language: the page
+ * passes them (`settings.platform.users.words`).
+ */
+export type UserWords = {
+  signedIn: string;
+  invited: string;
+  deactivated: string;
+  active: string;
+  noRole: string;
+  noOrganization: string;
+  /** The Created column's value for an invitation with no date. */
+  noDate: string;
+  noIamId: string;
+  yes: string;
+  no: string;
+};
 
 /** Anything but invited has signed in: `active`, or the older `signed_in`. */
-export function statusLabel(user: AdminUser): string {
-  return user.status === 'invited' ? INVITED : SIGNED_IN;
+export function statusLabel(user: AdminUser, words: UserWords): string {
+  return user.status === 'invited' ? words.invited : words.signedIn;
 }
 
 /** `YYYY-MM-DD`, or the text as it came when it is not a date. */
@@ -140,29 +150,29 @@ export function createdDay(user: AdminUser): string {
 }
 
 /** The texts of a cell, as the column filters and their facets see them. */
-export function cellValues(user: AdminUser, column: ColumnId): string[] {
+export function cellValues(user: AdminUser, column: ColumnId, words: UserWords): string[] {
   switch (column) {
     case 'user':
       return [user.name || user.email, user.email].filter((v, i, all) => v && all.indexOf(v) === i);
     case 'iam':
-      return [user.principal_id || NO_IAM_ID];
+      return [user.principal_id || words.noIamId];
     case 'status':
-      return [statusLabel(user), user.deactivated ? DEACTIVATED : ACTIVE];
+      return [statusLabel(user, words), user.deactivated ? words.deactivated : words.active];
     case 'role':
-      return user.roles && user.roles.length > 0 ? [...new Set(user.roles.map((r) => r.name))] : [NO_ROLE];
+      return user.roles && user.roles.length > 0 ? [...new Set(user.roles.map((r) => r.name))] : [words.noRole];
     case 'organizations':
       return user.organizations.length > 0
         ? [...new Set(user.organizations.map((o) => o.name || o.id))].sort((a, b) => a.localeCompare(b))
-        : [NO_ORGANIZATION];
+        : [words.noOrganization];
     case 'created':
-      return [createdDay(user) || NO_DATE];
+      return [createdDay(user) || words.noDate];
   }
 }
 
 /** Everything the global search looks in: every column, the ids and the provider. */
-export function searchTexts(user: AdminUser): string[] {
+export function searchTexts(user: AdminUser, words: UserWords): string[] {
   return [
-    ...COLUMNS.flatMap((column) => cellValues(user, column.id)),
+    ...COLUMNS.flatMap((column) => cellValues(user, column.id, words)),
     user.id,
     user.provider ?? '',
     ...user.organizations.map((o) => o.role),
@@ -171,45 +181,45 @@ export function searchTexts(user: AdminUser): string[] {
 
 export type SortDir = 'asc' | 'desc';
 
-function sortText(user: AdminUser, column: ColumnId): string {
+function sortText(user: AdminUser, column: ColumnId, words: UserWords): string {
   if (column === 'created') return user.created_at || '';
   if (column === 'user') return (user.name || user.email).toLowerCase();
-  return cellValues(user, column).join(' ').toLowerCase();
+  return cellValues(user, column, words).join(' ').toLowerCase();
 }
 
 /** The rows sorted by a column, then by email, so equal cells keep one order. A row with no
  *  creation date sorts last, either way. */
-export function sortUsers(users: AdminUser[], column: ColumnId, dir: SortDir): AdminUser[] {
+export function sortUsers(users: AdminUser[], column: ColumnId, dir: SortDir, words: UserWords): AdminUser[] {
   const sign = dir === 'asc' ? 1 : -1;
   const undated = (user: AdminUser) => (column === 'created' && !user.created_at ? 1 : 0);
   return [...users].sort(
     (a, b) =>
       undated(a) - undated(b) ||
-      sign * sortText(a, column).localeCompare(sortText(b, column)) ||
+      sign * sortText(a, column, words).localeCompare(sortText(b, column, words)) ||
       a.email.localeCompare(b.email)
   );
 }
 
-/** The export: every column of the visible rows. */
-export const EXPORT_HEADERS = [
-  'Name',
-  'Email',
-  'IAM ID',
-  'Status',
-  'Deactivated',
-  'Organizations',
-  'Role',
-  'Created',
-  'Identity provider',
+/** The export: every column of the visible rows, by id (the page names each). */
+export const EXPORT_COLUMNS = [
+  'name',
+  'email',
+  'iamId',
+  'status',
+  'deactivated',
+  'organizations',
+  'role',
+  'created',
+  'provider',
 ] as const;
 
-export function exportRow(user: AdminUser): string[] {
+export function exportRow(user: AdminUser, words: UserWords): string[] {
   return [
     user.name,
     user.email,
     user.principal_id ?? '',
-    statusLabel(user),
-    user.deactivated ? 'yes' : 'no',
+    statusLabel(user, words),
+    user.deactivated ? words.yes : words.no,
     user.organizations.map((o) => `${o.name || o.id} (${o.role})`).join('; '),
     (user.roles ?? []).map((r) => r.name).join('; '),
     createdDay(user),
@@ -234,39 +244,38 @@ export function deleteConfirmed(user: AdminUser, typed: string): boolean {
   return email !== '' && typed.trim().toLowerCase() === email;
 }
 
-/** "1 session", "2 sessions". */
-export function count(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-/** What the API said about a refusal: its `detail` when it is text, else the status. */
-export function errorText(status: number, body: unknown): string {
+/** What the API said about a refusal: its `detail` when it is text (as received), else the status. */
+export function errorText(status: number, body: unknown): Text {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === 'string' && detail) return detail;
   if (Array.isArray(detail) && detail.length > 0) {
     const first = detail[0] as { msg?: unknown };
     if (typeof first?.msg === 'string') return first.msg;
   }
-  if (status === 403) return 'You may not do this.';
-  if (status === 404) return 'User not found.';
-  if (status === 0) return 'The API did not answer.';
-  return `The API answered ${status}.`;
+  if (status === 403) return msg('settings.platform.api.forbidden');
+  if (status === 404) return msg('settings.platform.users.notFound');
+  if (status === 0) return msg('settings.platform.api.noAnswer');
+  return msg('settings.platform.api.answered', { status });
 }
 
-/** What an invitation did, in words, for the admin who sent it. */
-export function inviteSummary(outcome: InviteOutcome): string[] {
-  const said: string[] = [];
-  said.push(outcome.renewed ? `Invitation to ${outcome.user.email} renewed.` : `${outcome.user.email} invited.`);
-  if (outcome.user_created) said.push('Their account was made at the identity provider.');
+/** What an invitation did, for the admin who sent it: messages, and the API's warning as received. */
+export function inviteSummary(outcome: InviteOutcome): Text[] {
+  const email = outcome.user.email;
+  const said: Text[] = [];
+  said.push(
+    outcome.renewed
+      ? msg('settings.platform.users.invite.renewed', { email })
+      : msg('settings.platform.users.invite.invited', { email })
+  );
+  if (outcome.user_created) said.push(msg('settings.platform.users.invite.accountMade'));
   // Only this page's invite can skip it: an organization's or a workspace's invitation
   // makes the account once IAM authorized it.
-  if (outcome.provisioning_skipped) {
-    said.push(
-      'No account was made at the identity provider (you may not create one there). ' +
-        'The email tells them to sign in with an account they have there, or to ask an administrator to create one.'
-    );
-  }
-  said.push(outcome.sign_in_email_sent ? 'A sign-in link was emailed to them.' : 'No email could be sent: send them the sign-in link yourself.');
+  if (outcome.provisioning_skipped) said.push(msg('settings.platform.users.invite.provisioningSkipped'));
+  said.push(
+    outcome.sign_in_email_sent
+      ? msg('settings.platform.users.invite.emailSent')
+      : msg('settings.platform.users.invite.emailNotSent')
+  );
   if (outcome.warning) said.push(outcome.warning);
   return said;
 }

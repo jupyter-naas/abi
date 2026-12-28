@@ -50,6 +50,7 @@ class AuthService:
         bio: str | None,
         linkedin_url: str | None = None,
         github_handle: str | None = None,
+        language: str | None = None,
     ) -> AuthUserRecord:
         """Edit what the person says about themselves. The email is never edited
         here: it is how invitations find an account, and the identity provider
@@ -62,6 +63,7 @@ class AuthService:
             bio=bio,
             linkedin_url=linkedin_url,
             github_handle=github_handle,
+            language=language,
         )
         if updated_user is None:
             raise UserNotFoundError(user_id=user_id)

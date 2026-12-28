@@ -30,6 +30,7 @@ vi.mock('@/lib/safe-storage', () => ({
 
 const { useAuthStore } = await import('@/stores/auth');
 const { default: LoginForm } = await import('./login-form');
+const { withIntl } = await import('@/i18n/testing');
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -64,7 +65,7 @@ async function mount() {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(React.createElement(LoginForm)));
+  await act(async () => root.render(withIntl(React.createElement(LoginForm))));
   await settle();
 }
 

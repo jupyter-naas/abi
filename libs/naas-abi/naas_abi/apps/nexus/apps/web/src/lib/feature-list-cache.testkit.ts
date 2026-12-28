@@ -10,7 +10,7 @@ import { useAuthStore, type User } from '@/stores/auth';
 
 export const FAKE_API = 'https://api.example.test';
 
-export type FakeRoute = (request: { method: string; path: string; url: URL; body: unknown }) => Response | undefined;
+export type FakeRoute = (request: { method: string; path: string; url: URL; body: unknown }) => Response | Promise<Response> | undefined;
 
 /** What the browser asked the API, as "METHOD /path?query" (the session read left out). */
 export function fakeApi(route: FakeRoute): { calls: string[] } {
@@ -26,7 +26,7 @@ export function fakeApi(route: FakeRoute): { calls: string[] } {
       }
       record.calls.push(`${method} ${url.pathname}${url.search}`);
       const body = typeof init.body === 'string' ? safeJson(init.body) : init.body;
-      return route({ method, path: url.pathname, url, body }) ?? Response.json({});
+      return (await route({ method, path: url.pathname, url, body })) ?? Response.json({});
     }),
   );
   return record;

@@ -70,18 +70,13 @@ export interface ViewConfig<K extends string = string, T extends string = string
 
 export interface RecordGroup<R> {
   key: string;
+  /** The group's value as shown; empty for the rows without one (see ``emptyOf``). */
   label: string;
   records: R[];
+  /** The rows with no value for the grouping property: that property's label. The view names the
+   *  group in the page's language ("No status", `useGroupLabel`). */
+  emptyOf?: string;
 }
-
-export const FILTER_OPERATOR_LABELS: Record<FilterOperator, string> = {
-  is: 'is',
-  is_not: 'is not',
-  contains: 'contains',
-  not_contains: 'does not contain',
-  is_empty: 'is empty',
-  is_not_empty: 'is not empty',
-};
 
 export function isBoundedType(type: PropertyType): boolean {
   return type === 'select' || type === 'multi' || type === 'person';
@@ -280,7 +275,7 @@ export function createSchema<R, K extends string>(
     }));
 
     if (empty.length > 0) {
-      result.push({ key: '__empty__', label: `No ${def.label.toLowerCase()}`, records: empty });
+      result.push({ key: '__empty__', label: '', emptyOf: def.label, records: empty });
     }
     return result;
   };

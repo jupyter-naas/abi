@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { RefreshCw } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { AccessPage, type AccessHrefs } from '@/components/access/access-page';
 import { AccessHeaderSlot } from '@/components/access/access-list';
 import {
@@ -12,16 +13,11 @@ import {
   type ContainerAccessPage,
 } from '@/components/access/access-paths';
 import { organizationAccessScope, workspaceAccessScope } from '@/components/access/access-scope';
-import { accessSection } from '@/components/access/access-sections';
 import { OrgSettingsPageHeader } from './org-settings-page-header';
+import { useOrgSettingsNavLabel } from '../lib/nav';
 import './org-settings-components.css';
 
 type OrgWorkspace = { id: string; name: string };
-
-const SUBTITLES: Record<ContainerAccessPage, string> = {
-  policies: 'The policies of the organization and its workspaces, and who holds each',
-  groups: 'Groups of people here and in its workspaces, and what each holds',
-};
 
 /**
  * Organization settings › Access › Policies or Groups: the shared Access UI at the
@@ -31,6 +27,9 @@ const SUBTITLES: Record<ContainerAccessPage, string> = {
  */
 export function OrgAccess({ section }: { section: ContainerAccessPage }) {
   const orgId = useParams().orgId as string;
+  const t = useTranslations('settings.organization.access');
+  const tc = useTranslations('common');
+  const sectionLabel = useOrgSettingsNavLabel();
   const router = useRouter();
   const pathname = usePathname();
   const [workspaces, setWorkspaces] = useState<OrgWorkspace[]>([]);
@@ -59,10 +58,10 @@ export function OrgAccess({ section }: { section: ContainerAccessPage }) {
 
   const scopes = useMemo(
     () => [
-      organizationAccessScope(orgId, 'This organization'),
-      ...workspaces.map((w) => workspaceAccessScope(orgId, w.id, `Workspace: ${w.name}`)),
+      organizationAccessScope(orgId, t('thisOrganization')),
+      ...workspaces.map((w) => workspaceAccessScope(orgId, w.id, t('workspaceScope', { name: w.name }))),
     ],
-    [orgId, workspaces],
+    [orgId, workspaces, t],
   );
   const picked = Math.max(0, scopes.findIndex((s) => !!inWorkspace && s.workspaceId === inWorkspace));
   const query = picked > 0 && inWorkspace ? `?in=${encodeURIComponent(inWorkspace)}` : '';
@@ -84,9 +83,9 @@ export function OrgAccess({ section }: { section: ContainerAccessPage }) {
     <div className="access-settings-page">
       {!alone && (
       <OrgSettingsPageHeader
-        title={accessSection(section).label}
+        title={sectionLabel(section)}
         badge={badge ?? undefined}
-        subtitle={SUBTITLES[section]}
+        subtitle={t(`subtitle.${section}`)}
         actions={
           <>
             <button
@@ -94,8 +93,8 @@ export function OrgAccess({ section }: { section: ContainerAccessPage }) {
               className="org-settings-users-secondary-button"
               data-action="refresh"
               onClick={() => setNonce((n) => n + 1)}
-              title="Refresh"
-              aria-label="Refresh"
+              title={tc('refresh')}
+              aria-label={tc('refresh')}
             >
               <RefreshCw size={16} />
             </button>

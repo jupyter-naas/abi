@@ -1,18 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+/**
+ * Code in the sidebar: New repository, All repositories (the page), a search (it narrows this
+ * list and the page alike, `useCodeRepos`), then the workspace's repositories. A row opens its
+ * repository.
+ */
+import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import { BookMarked, Code, Lock, Plus, Unlock } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { Code, LayoutGrid, Lock, Search, Unlock } from 'lucide-react';
+import { useText } from '@/i18n/message';
+import { pathUnder } from '@/lib/resource-cache';
 import { cn } from '@/lib/utils';
-import { peekCodeRepos, readCodeRepos } from '@/lib/code-repos';
+import { useCodeRepos, useCodeReposStore } from '@/stores/code';
 import { CollapsibleSection } from './collapsible-section';
+import { SidebarNewItem } from './sidebar-new-item';
 import { getWorkspacePath } from './utils';
-
-interface Repo {
-  repo_id: string;
-  name: string;
-  private: boolean;
-}
 
 export function CodeSection({
   collapsed,
@@ -21,102 +24,78 @@ export function CodeSection({
   collapsed: boolean;
   detailOnly?: boolean;
 }) {
+  const t = useTranslations('shell.sidebar.code');
+  const tc = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const codeBase = getWorkspacePath(workspaceId, '/code');
-  // The repositories held for the workspace show at once; a fresh answer asks nothing.
-  const [repos, setRepos] = useState<Repo[]>(() => peekCodeRepos<Repo>(workspaceId)?.data ?? []);
-  /** The workspace the repositories shown belong to. */
-  const listedFor = useRef(workspaceId);
+  const { repos, shown, loading, error } = useCodeRepos(workspaceId);
+  const query = useCodeReposStore((s) => s.searchQuery);
+  const setSearchQuery = useCodeReposStore((s) => s.setSearchQuery);
 
-  const fetchRepos = useCallback(async () => {
-    if (!workspaceId) return;
-    const held = peekCodeRepos<Repo>(workspaceId);
-    if (held) {
-      setRepos(held.data);
-      listedFor.current = workspaceId;
-      if (held.fresh) return;
-    } else if (listedFor.current !== workspaceId) {
-      // Another workspace's repositories are never shown while this one's are read.
-      setRepos([]);
-    }
-    try {
-      const res = await readCodeRepos(workspaceId);
-      if (res.ok) {
-        setRepos((await res.json()) as Repo[]);
-        listedFor.current = workspaceId;
-      }
-    } catch {
-      // ignore
-    }
-  }, [workspaceId]);
-
-  useEffect(() => {
-    void fetchRepos();
-  }, [fetchRepos]);
+  let note = '';
+  if (loading) note = t('loading');
+  else if (repos.length === 0) note = error ? text(error) : t('noRepositories');
+  else if (shown.length === 0) note = t('noMatch');
 
   return (
     <CollapsibleSection
       id="code"
       icon={<Code size={18} />}
-      label="Code"
-      description="Repositories, workspaces and reviews"
+      label={tc('code')}
+      description={t('description')}
       href={getWorkspacePath(workspaceId, '/code/repos')}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
-      <div className="flex items-center justify-between px-1 pb-1">
-        <button
-          onClick={() => router.push(`${codeBase}/repos`)}
-          className={cn(
-            'flex items-center gap-1.5 rounded-md px-2 py-1 code-sidebar-list-row font-medium hover:bg-workspace-accent-10',
-            pathname === `${codeBase}/repos` && 'text-workspace-accent',
-          )}
-        >
-          <BookMarked size={13} />
-          All repositories
-        </button>
-        <button
-          onClick={() => router.push(`${codeBase}/new`)}
-          title="New repository"
-          aria-label="New repository"
-          className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-workspace-accent-10 hover:text-workspace-accent"
-        >
-          <Plus size={13} />
-        </button>
-      </div>
-
-      <div className="space-y-0.5 px-1">
-        <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-          Repositories
+      <SidebarNewItem label={t('newRepository')} onClick={() => router.push(`${codeBase}/new`)} />
+      <Link
+        href={`${codeBase}/repos`}
+        aria-current={pathname === `${codeBase}/repos` ? 'page' : undefined}
+        className="shell-sidebar-home"
+      >
+        <LayoutGrid size={14} aria-hidden="true" />
+        <span>{t('allRepositories')}</span>
+      </Link>
+      {repos.length > 0 && (
+        <div className="px-2 pb-2 pt-2">
+          <label className="relative block">
+            <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" />
+            <input
+              aria-label={t('search')}
+              placeholder={t('search')}
+              value={query}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
+            />
+          </label>
         </div>
-        {repos.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-muted-foreground">No repositories</p>
-        ) : (
-          repos.map((r) => {
-            const href = `${codeBase}/r/${r.repo_id}`;
-            const active = pathname.startsWith(href);
-            return (
-              <button
-                key={r.repo_id}
-                onClick={() => router.push(href)}
-                className={cn(
-                  'flex w-full items-center gap-1 rounded-md px-2 py-1 code-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
-                  active ? 'bg-workspace-accent-10 font-medium text-workspace-accent' : 'text-foreground',
-                )}
-              >
-                {r.private ? (
-                  <Lock size={11} className="flex-shrink-0 text-muted-foreground" />
-                ) : (
-                  <Unlock size={11} className="flex-shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate">{r.repo_id}</span>
-              </button>
-            );
-          })
-        )}
+      )}
+      <div className="shell-sidebar-home-gutter space-y-px">
+        {note && <p className="px-2 py-1 text-xs text-muted-foreground">{note}</p>}
+        {shown.map((repo) => {
+          const href = `${codeBase}/r/${repo.repo_id}`;
+          const active = pathUnder(pathname, href);
+          const Visibility = repo.private ? Lock : Unlock;
+          return (
+            <Link
+              key={repo.repo_id}
+              href={href}
+              data-repo-row={repo.repo_id}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex w-full items-center gap-1 rounded-md px-2 py-1 code-sidebar-list-row transition-colors hover:bg-workspace-accent-10',
+                active && 'bg-workspace-accent-10',
+              )}
+            >
+              <Visibility size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">{repo.repo_id}</span>
+            </Link>
+          );
+        })}
       </div>
     </CollapsibleSection>
   );

@@ -2,6 +2,7 @@
 
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -100,21 +101,28 @@ export function useSettingsReloadGeneration(): number {
 }
 
 /**
- * Reload button for settings page headers, an icon as on every Users page. Shown on the
- * cached settings pages only (Components and Members); renders nothing elsewhere or outside a
- * settings tree.
+ * The page's Reload, on the cached settings pages only (Components and Members); null
+ * elsewhere or outside a settings tree.
  */
-export function SettingsReloadButton({ className }: { className?: string }) {
+export function useSettingsReload(): Pick<SettingsReloadValue, 'reload' | 'reloading'> | null {
   const context = useContext(SettingsReloadContext);
   const pathname = usePathname();
-  if (!context || !isCachedSettingsRoute(pathname ?? '')) return null;
+  return context && isCachedSettingsRoute(pathname ?? '') ? context : null;
+}
+
+/** Reload button for settings page headers, an icon as on every Users page (`useSettingsReload`). */
+export function SettingsReloadButton({ className }: { className?: string }) {
+  const t = useTranslations('access.kit.settingsReload');
+  const tc = useTranslations('common');
+  const context = useSettingsReload();
+  if (!context) return null;
   return (
     <Button
       variant="secondary"
       onClick={() => void context.reload()}
       disabled={context.reloading}
-      title="Reload: skip the 24h cache and fetch this page's data again"
-      aria-label="Reload"
+      title={t('title')}
+      aria-label={tc('reload')}
       data-action="reload"
       className={className}
     >

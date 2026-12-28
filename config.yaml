@@ -105,19 +105,28 @@ modules:
           - name: "Dev"
             slug: "dev"
             owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
+            # Every workspace offers Abi and the office agents of the features enabled
+            # above, so Abi can hand a deck or a document over (dev stack only).
             workspaces:
               - name: "Default"
                 slug: "default"
                 owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
+                agents: &dev_agents
+                  - "naas_abi AbiAgent"
+                  - "naas_abi SlidesAgent"
+                  - "naas_abi DocumentsAgent"
               - name: "Alpha"
                 slug: "alpha"
                 owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
+                agents: *dev_agents
               - name: "Beta"
                 slug: "beta"
                 owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
+                agents: *dev_agents
               - name: "Gamma"
                 slug: "gamma"
                 owner_email: "{{ secret.NEXUS_USER_ADMIN_EMAIL }}"
+                agents: *dev_agents
   
   - module: naas_abi_marketplace.ai.chatgpt
     enabled: true
@@ -220,7 +229,7 @@ services:
   triple_store:
     triple_store_adapter:
       # Default to the HTTP-backed oxigraph adapter so multiple processes
-      # (api + dagster + …) can share the store concurrently. `abi dev`
+      # (api, scripts, …) can share the store concurrently. `abi dev`
       # spawns a local oxigraph server (see naas_abi_core.services
       # .triple_store.oxigraph_server) and injects OXIGRAPH_URL into each
       # consumer's environment, which overrides this value.
@@ -243,7 +252,7 @@ services:
       batch_size: 10000
   vector_store:
     # File-backed SQLite + sqlite-vec store. Multi-process safe via WAL,
-    # so api and dagster can share it without a server. For prod, switch
+    # so the api and scripts can share it without a server. For prod, switch
     # to the "qdrant" HTTP adapter (see config.local.yaml / config.remote.yaml).
     vector_store_adapter:
       adapter: "sqlite_vec"

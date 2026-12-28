@@ -21,6 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileQuestion } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
@@ -88,6 +89,7 @@ export function TaskPanel({
   fetchFile,
   initialTab = 'task',
 }: TaskPanelProps) {
+  const tr = useTranslations('work.task');
   const shared = useWorkspaceWork();
   const api = shared?.api ?? null;
   const workspaceId = shared?.workspaceId ?? '';
@@ -187,10 +189,10 @@ export function TaskPanel({
     [done],
   );
 
-  const title = useTextEdit(api, task, 'title', { onSaved, onError: (err) => report(err, 'The title was not saved') });
+  const title = useTextEdit(api, task, 'title', { onSaved, onError: (err) => report(err, tr('titleNotSaved')) });
   const description = useTextEdit(api, task, 'description', {
     onSaved,
-    onError: (err) => report(err, 'The description was not saved'),
+    onError: (err) => report(err, tr('descriptionNotSaved')),
   });
 
   // `[` and `]`: the board's order; else the one it saved in this tab; else the project's.
@@ -218,8 +220,8 @@ export function TaskPanel({
         ? [
             {
               keys: ['e'],
-              label: 'Edit the description',
-              group: 'Task',
+              label: tr('editDescription'),
+              group: tr('task'),
               run: () => {
                 show('task');
                 if (!description.editing) description.start();
@@ -227,10 +229,10 @@ export function TaskPanel({
             },
           ]
         : []),
-      ...(canMove ? [{ keys: ['m'], label: 'Move to…', group: 'Task', run: () => setMoveOpen(true) }] : []),
-      { keys: ['['], label: 'Previous task', group: 'Task', run: () => steps.previous !== null && onOpen(steps.previous) },
-      { keys: [']'], label: 'Next task', group: 'Task', run: () => steps.next !== null && onOpen(steps.next) },
-      { keys: ['Escape'], label: size === 'side' ? 'Close the panel' : 'Back to the board', group: 'Task', run: onClose },
+      ...(canMove ? [{ keys: ['m'], label: tr('moveTo'), group: tr('task'), run: () => setMoveOpen(true) }] : []),
+      { keys: ['['], label: tr('previous'), group: tr('task'), run: () => steps.previous !== null && onOpen(steps.previous) },
+      { keys: [']'], label: tr('next'), group: tr('task'), run: () => steps.next !== null && onOpen(steps.next) },
+      { keys: ['Escape'], label: size === 'side' ? tr('closePanel') : tr('backToBoard'), group: tr('task'), run: onClose },
     ],
     { over: true },
   );
@@ -246,13 +248,13 @@ export function TaskPanel({
       <EmptyState
         className="work-panel-gone"
         icon={<FileQuestion size={28} aria-hidden="true" />}
-        title="This task is not here"
-        description="It was deleted, or you may not see it."
+        title={tr('notHere')}
+        description={tr('notHereDetail')}
       />,
     );
   }
   if (!task || !detail) {
-    return frame(error ? <Notice tone="error">{error.text}</Notice> : <Loading label="Loading the task…" />);
+    return frame(error ? <Notice tone="error">{error.text}</Notice> : <Loading label={tr('loading')} />);
   }
 
   const panel: PanelState = {
@@ -284,12 +286,12 @@ export function TaskPanel({
       />
       <Tabs
         className="work-panel-tabs"
-        label="Task panel"
+        label={tr('panel')}
         value={tab}
         onChange={show}
         items={[
-          { id: 'task', label: 'Task' },
-          { id: 'changes', label: 'Changes' },
+          { id: 'task', label: tr('task') },
+          { id: 'changes', label: tr('changes') },
         ]}
       />
       <div className="work-panel-body">
@@ -300,7 +302,7 @@ export function TaskPanel({
           </Notice>
         )}
         {(opened.has('task') || tab === 'task') && (
-          <div className="work-panel-tab" role="tabpanel" aria-label="Task" hidden={tab !== 'task'} data-testid="work-tab-task">
+          <div className="work-panel-tab" role="tabpanel" aria-label={tr('task')} hidden={tab !== 'task'} data-testid="work-tab-task">
             <TaskDescription panel={panel} edit={description} />
             <TaskRuns panel={panel} sessionsApi={sessions} />
             <TaskNotes panel={panel} />
@@ -311,7 +313,7 @@ export function TaskPanel({
           </div>
         )}
         {(opened.has('changes') || tab === 'changes') && (
-          <div className="work-panel-tab" role="tabpanel" aria-label="Changes" hidden={tab !== 'changes'} data-testid="work-tab-changes">
+          <div className="work-panel-tab" role="tabpanel" aria-label={tr('changes')} hidden={tab !== 'changes'} data-testid="work-tab-changes">
             <TaskChanges key={task.id} panel={panel} />
           </div>
         )}

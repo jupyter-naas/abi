@@ -8,8 +8,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { exportFailed, exportNotReady, exportTimedOut } from '@/components/office/office-export';
 import { cn } from '@/lib/utils';
 import { resolveDocumentsPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -42,6 +45,12 @@ export interface DocumentsPreviewFrameProps {
   onSelectedIndexChange?: (index: number) => void;
   manualEdit?: boolean;
   onManualEditCommit?: (edits: DocumentsTextEdit[]) => void;
+  /**
+   * A phone's reading view: one column at the screen's width, the template's type at its
+   * own size, no A4 sheet. `footer` follows the text.
+   */
+  read?: boolean;
+  footer?: ReactNode;
 }
 
 /**
@@ -59,6 +68,9 @@ export interface DocumentsPreviewFrameProps {
  *
  * The iframe stays transparent (and a spinner shows) until the in-frame
  * bridge reports every ``<img>`` has loaded/errored, or the ready timeout.
+ *
+ * ``read`` (a phone) drops the sheets: the frame is the host's width at scale 1 and
+ * as tall as the text, so the page scrolls like a web article.
  */
 export const DocumentsPreviewFrame = forwardRef<
   DocumentsPreviewFrameHandle,
@@ -69,15 +81,21 @@ export const DocumentsPreviewFrame = forwardRef<
     workspaceId = '',
     slug = '',
     className,
-    title = 'Documents preview',
+    title,
     selectedIndex = 0,
     onSelectedIndexChange,
     manualEdit = false,
     onManualEditCommit,
+    read = false,
+    footer,
   },
   ref,
 ) {
-  const { width: pageWidth, height: pageHeight } = documentsPageSize(html);
+  const t = useTranslations('documents.preview');
+  const frameTitle = title ?? t('title');
+  const { width: pageWidth, height: sheetHeight } = documentsPageSize(html);
+  // A reading column is as tall as its text: no sheet sets a floor.
+  const pageHeight = read ? 0 : sheetHeight;
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const manualEditRef = useRef(manualEdit);
@@ -98,12 +116,12 @@ export const DocumentsPreviewFrame = forwardRef<
     setDocHeight(pageHeight);
     void resolveDocumentsPreviewAssets(html, workspaceId, slug).then((resolved) => {
       if (cancelled) return;
-      setPreviewHtml(prepareSectionsPreviewHtml(resolved));
+      setPreviewHtml(prepareSectionsPreviewHtml(resolved, { read }));
     });
     return () => {
       cancelled = true;
     };
-  }, [html, workspaceId, slug, pageHeight]);
+  }, [html, workspaceId, slug, pageHeight, read]);
 
   useEffect(() => {
     if (imagesReady) return;
@@ -126,8 +144,8 @@ export const DocumentsPreviewFrame = forwardRef<
     const host = hostRef.current;
     if (!host) return;
     const { width } = host.getBoundingClientRect();
-    setScale(computeSectionsPreviewScale(width, undefined, pageWidth));
-  }, [pageWidth]);
+    setScale(read ? 1 : computeSectionsPreviewScale(width, undefined, pageWidth));
+  }, [pageWidth, read]);
 
   useLayoutEffect(() => {
     measureHost();
@@ -188,7 +206,7 @@ export const DocumentsPreviewFrame = forwardRef<
         if (payload.ok) {
           waiters.forEach((w) => w.resolve());
         } else {
-          const err = new Error(payload.error || 'PDF export failed');
+          const err = exportFailed('PDF', payload.error);
           waiters.forEach((w) => w.reject(err));
         }
       }
@@ -232,7 +250,7 @@ export const DocumentsPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
+            reject(exportNotReady('PDF'));
             return;
           }
           const waiter = {
@@ -242,7 +260,7 @@ export const DocumentsPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
+                reject(exportTimedOut('PDF'));
               }
             }, 15000),
           };
@@ -257,7 +275,7 @@ export const DocumentsPreviewFrame = forwardRef<
         new Promise<void>((resolve, reject) => {
           const win = iframeRef.current?.contentWindow;
           if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
+            reject(exportNotReady('PDF'));
             return;
           }
           const waiter = {
@@ -267,7 +285,7 @@ export const DocumentsPreviewFrame = forwardRef<
               const idx = exportWaiters.current.indexOf(waiter);
               if (idx >= 0) {
                 exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
+                reject(exportTimedOut('PDF'));
               }
             }, SLIDES_PDF_EXPORT_ACK_MS),
           };
@@ -282,14 +300,14 @@ export const DocumentsPreviewFrame = forwardRef<
     [],
   );
 
-  const scaledW = pageWidth * scale;
+  const scaledW = read ? '100%' : pageWidth * scale;
   const scaledH = docHeight * scale;
-  const topPad = 24;
+  const topPad = read ? 0 : 24;
 
   return (
     <div
       ref={hostRef}
-      className={cn('absolute inset-0 overflow-auto bg-muted', className)}
+      className={cn('absolute inset-0 overflow-auto', read ? 'bg-background' : 'bg-muted', className)}
       onScroll={() => {
         if (!onSelectedIndexChange || ignoreScrollRef.current) return;
         const host = hostRef.current;
@@ -307,12 +325,14 @@ export const DocumentsPreviewFrame = forwardRef<
           width: scaledW,
           height: scaledH,
           marginTop: topPad,
+          // Until the text is measured, the spinner fills the screen.
+          minHeight: read && !imagesReady ? '100%' : undefined,
         }}
       >
         {previewHtml ? (
           <iframe
             ref={iframeRef}
-            title={title}
+            title={frameTitle}
             sandbox="allow-scripts allow-downloads allow-modals"
             srcDoc={previewHtml}
             className={cn(
@@ -320,7 +340,7 @@ export const DocumentsPreviewFrame = forwardRef<
               imagesReady ? 'opacity-100' : 'opacity-0',
             )}
             style={{
-              width: pageWidth,
+              width: read ? '100%' : pageWidth,
               height: docHeight,
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
@@ -333,10 +353,11 @@ export const DocumentsPreviewFrame = forwardRef<
             aria-hidden="true"
           >
             <Loader2 size={16} className="animate-spin" />
-            Loading document…
+            {t('loading')}
           </div>
         )}
       </div>
+      {read && imagesReady ? footer : null}
     </div>
   );
 });

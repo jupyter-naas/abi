@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { toRecord, toTenantRecord, type AppInfo, type ViewConfig } from '../components/types';
+import { testTranslator } from '@/i18n/testing';
+import { createAppsSchema, toRecord, toTenantRecord, type AppInfo, type ViewConfig } from '../components/types';
 import type { AppsFacets } from './apps-facets';
-import { appsBadge, visibleAppCount, visibleAppGroups } from './apps-count';
+import { visibleAppCount, visibleAppGroups } from './apps-count';
+
+const en = testTranslator('en');
+const schema = createAppsSchema({
+  property: (key) => en(`apps.properties.${key}`),
+  source: (source) => en(`apps.sources.${source}`),
+});
+/** The page header's badge, as the English page shows it. */
+const appsBadge = (count: number, loaded: boolean) => (loaded ? en('apps.count', { count }) : undefined);
 
 const app = (overrides: Partial<AppInfo> & Pick<AppInfo, 'app_id' | 'name'>): AppInfo => ({
   module_path: 'naas_abi_marketplace.domains.demo',
@@ -27,7 +36,7 @@ type View = Pick<ViewConfig, 'type' | 'filters' | 'sort' | 'groupBy'>;
 const gallery: View = { type: 'gallery', filters: [], sort: null, groupBy: null };
 
 const badgeFor = (facets: AppsFacets, view: View, search = '') =>
-  appsBadge(visibleAppCount(visibleAppGroups(records, facets, view, search)), true);
+  appsBadge(visibleAppCount(visibleAppGroups(schema, records, facets, view, search)), true);
 
 describe('Apps header badge (#1724)', () => {
   it('counts every app when nothing filters the list', () => {
@@ -48,7 +57,7 @@ describe('Apps header badge (#1724)', () => {
   });
 
   it('counts an app once when a multi-value group-by lists it in two groups', () => {
-    const groups = visibleAppGroups(records, noFacets, { ...gallery, groupBy: 'keywords' }, '');
+    const groups = visibleAppGroups(schema, records, noFacets, { ...gallery, groupBy: 'keywords' }, '');
     expect(groups.reduce((n, g) => n + g.records.length, 0)).toBeGreaterThan(4);
     expect(visibleAppCount(groups)).toBe(4);
   });

@@ -23,6 +23,11 @@ class ActivityLogClient:
             "abi.svc.activity_log.v1.query", request, pb.QueryResponse
         )
 
+    async def aggregate(self, request: pb.AggregateRequest) -> pb.AggregateResponse:
+        return await self._transport.call(
+            "abi.svc.activity_log.v1.aggregate", request, pb.AggregateResponse
+        )
+
     async def list_actors(self, request: pb.ListActorsRequest) -> pb.ListActorsResponse:
         return await self._transport.call(
             "abi.svc.activity_log.v1.list_actors", request, pb.ListActorsResponse

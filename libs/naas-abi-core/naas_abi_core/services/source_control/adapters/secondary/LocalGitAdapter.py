@@ -3,12 +3,14 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NoReturn
 
 from naas_abi_core.services.source_control.names import (
+    commit_ok,
     path_segments,
     ref_ok,
     segment_ok,
@@ -27,6 +29,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileContent,
     FileWrite,
     GitToken,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeResult,
     Proposal,
@@ -40,9 +43,6 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     WorkflowRun,
 )
 
-# git's status letters (diff --name-status) -> the port's file status.
-_DIFF_STATUS = {"A": "added", "D": "removed", "M": "modified", "T": "modified"}
-
 # Every git call runs with the repository's hooks and fsmonitor turned off:
 # what a repository's files or config say never runs as the engine.
 _SAFE_GIT = (
@@ -51,6 +51,21 @@ _SAFE_GIT = (
     "-c",
     "core.fsmonitor=false",
 )
+
+# ``git diff --name-status`` letters, as Forgejo's compare names them.
+_DIFF_STATUS = {
+    "A": "added",
+    "C": "copied",
+    "D": "removed",
+    "M": "modified",
+    "R": "renamed",
+    "T": "modified",
+}
+
+
+def _count(value: str) -> int:
+    """A ``--numstat`` count; ``-`` for a binary file."""
+    return int(value) if value.isdigit() else 0
 
 
 def _git_env(author_name: str | None = None, author_email: str | None = None) -> dict[str, str]:
@@ -124,19 +139,26 @@ class LocalGitAdapter(ISourceControlAdapter):
         *args: str,
         cwd: Path | None = None,
         env: dict[str, str] | None = None,
+        data: bytes | None = None,
     ) -> str:
+        """Run git; ``data`` is its standard input (bytes, e.g. a blob)."""
         result = subprocess.run(
             ["git", *_SAFE_GIT, *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
+            text=data is None,
+            input=data,
             env=env or os.environ.copy(),
             check=False,
         )
+        stdout, stderr = result.stdout, result.stderr
+        if data is not None:
+            stdout = stdout.decode("utf-8", "replace")
+            stderr = stderr.decode("utf-8", "replace")
         if result.returncode != 0:
-            message = (result.stderr or result.stdout or "git command failed").strip()
+            message = (stderr or stdout or "git command failed").strip()
             raise SourceControlError(message)
-        return result.stdout.strip()
+        return stdout.strip()
 
     def _repo_exists(self, repo_id: str) -> bool:
         path = self._repo_path(repo_id)
@@ -148,6 +170,14 @@ class LocalGitAdapter(ISourceControlAdapter):
             raise RepoNotFoundError(repo_id)
         if ref:
             return self._ref(ref)
+        return self._default_branch(path)
+
+    def _default_branch(self, path: Path) -> str:
+        """``main``, which every repository starts on (``init -b main``), else
+        the checked-out branch. Not simply the checkout's HEAD: each write checks
+        its branch out, so HEAD is the branch written last."""
+        if self._run("for-each-ref", "--format=%(refname)", "refs/heads/main", cwd=path):
+            return "main"
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
     def _to_repo(self, repo_id: str) -> Repo:
@@ -157,7 +187,7 @@ class LocalGitAdapter(ISourceControlAdapter):
         owner, _, name = repo_id.partition("/")
         default_branch = "main"
         try:
-            default_branch = self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
+            default_branch = self._default_branch(path)
         except SourceControlError:
             default_branch = "main"
         return Repo(
@@ -175,7 +205,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         # No ``--end-of-options``: git 2.43 then counts ``--`` as a second ref
         # ("only one reference expected, 2 given"). ``_ref`` refuses a leading
         # ``-``, so the branch is never read as an option.
-        self._run("checkout", self._ref(branch), "--", cwd=repo_path, env=env)
+        # ``-f``: the index and the tree are the branch's commit, even when the
+        # branch moved without the checkout (a conditional write swaps the ref
+        # without touching the tree); a plain checkout of the current branch
+        # would keep the old index, and the next commit would undo that write.
+        self._run("checkout", "-f", self._ref(branch), "--", cwd=repo_path, env=env)
 
     @contextmanager
     def _on_branch(
@@ -403,6 +437,7 @@ class LocalGitAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         writes = [item for item in files if item.path]
         if not writes:
@@ -413,6 +448,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         env = _git_env(author_name or "abi", author_email or "abi@local")
         for item in writes:
             self._rel(item.path)  # refused before the working tree changes
+        if expected_head is not None:
+            sha = self._commit_on(
+                repo_path, branch, writes, message=message, env=env, head=expected_head
+            )
+            return Commit(sha=sha, message=message, author=author_name or "abi")
         with self._on_branch(repo_path, branch, env):
             added: list[str] = []
             removed: list[str] = []
@@ -435,6 +475,77 @@ class LocalGitAdapter(ISourceControlAdapter):
             self._run("commit", "-m", message, cwd=repo_path, env=env)
             sha = self._run("rev-parse", "HEAD", cwd=repo_path, env=env)
         return Commit(sha=sha, message=message, author=author_name or "abi")
+
+    def _branch_head(self, repo_path: Path, ref: str) -> str | None:
+        try:
+            return self._run("rev-parse", "--verify", "--quiet", ref, cwd=repo_path)
+        except SourceControlError:
+            return None
+
+    def _commit_on(
+        self,
+        repo_path: Path,
+        branch: str,
+        writes: Sequence[FileWrite],
+        *,
+        message: str,
+        env: dict[str, str],
+        head: str,
+    ) -> str:
+        """One commit of ``writes`` on ``branch``, only if it is still at ``head``.
+
+        Built in an index of its own from ``head``'s tree, never in the checkout,
+        then the ref is swapped with ``git update-ref <ref> <new> <head>``, which
+        compares and writes under git's ref lock: of two writers on one head, in
+        any processes, one lands and the other gets ``HeadMovedError``."""
+        ref = f"refs/heads/{self._ref(branch)}"
+        current = self._branch_head(repo_path, ref)
+        if current is None:
+            raise BranchNotFoundError(branch)
+        if current != head:
+            raise HeadMovedError(f"{branch} is at {current}, not {head}", head=current)
+        with tempfile.TemporaryDirectory(prefix="abi-index-") as scratch:
+            index = {
+                **env,
+                "GIT_INDEX_FILE": str(Path(scratch) / "index"),
+                "GIT_LITERAL_PATHSPECS": "1",
+            }
+            self._run("read-tree", head, cwd=repo_path, env=index)
+            for item in writes:
+                rel = self._rel(item.path)
+                if item.delete:
+                    self._run(
+                        "update-index", "--force-remove", "--", rel, cwd=repo_path, env=index
+                    )
+                    continue
+                staged = self._run("ls-files", "-s", "--", rel, cwd=repo_path, env=index)
+                mode = staged.split(" ", 1)[0] if staged else "100644"
+                if mode not in ("100644", "100755"):  # a link or a submodule
+                    raise ValidationError(f"Invalid path: {item.path!r}")
+                content = item.content
+                raw = content if isinstance(content, bytes) else content.encode("utf-8")
+                blob = self._run(
+                    "hash-object", "-w", "--no-filters", "--stdin",
+                    cwd=repo_path, env=index, data=raw,
+                )
+                try:
+                    self._run(
+                        "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}",
+                        cwd=repo_path, env=index,
+                    )
+                except SourceControlError:
+                    # Under a file, or over a directory, of the tree.
+                    raise ValidationError(f"Invalid path: {item.path!r}") from None
+            tree = self._run("write-tree", cwd=repo_path, env=index)
+        sha = self._run("commit-tree", tree, "-p", head, "-m", message, cwd=repo_path, env=env)
+        try:
+            self._run("update-ref", "-m", message, ref, sha, head, cwd=repo_path, env=env)
+        except SourceControlError:
+            current = self._branch_head(repo_path, ref)
+            raise HeadMovedError(
+                f"{branch} moved on from {head} (now {current})", head=current
+            ) from None
+        return sha
 
     def list_commits(
         self, *, repo_id: str, ref: str | None = None, limit: int = 20
@@ -507,64 +618,73 @@ class LocalGitAdapter(ISourceControlAdapter):
         self._run("branch", "-D", "--end-of-options", self._ref(name), cwd=repo_path)
 
     def get_diff(self, *, repo_id: str, base: str, head: str) -> Diff:
-        """The files ``head`` changes since its merge base with ``base``
-        (``git diff base...head``, as a forge's compare). No patch."""
+        """The files changed from ``base`` to ``head``, as Forgejo's compare
+        (``base...head``: from their merge base), renames detected."""
+        if not commit_ok(base) or not commit_ok(head):
+            raise ValidationError("base and head are commit ids")
         repo_path = self._repo_path(repo_id)
         if not self._repo_exists(repo_id):
             raise RepoNotFoundError(repo_id)
-        for ref in (base, head):
+        for commit in (base, head):
             try:
                 self._run(
                     "rev-parse",
                     "--quiet",
                     "--verify",
                     "--end-of-options",
-                    f"{self._ref(ref)}^{{commit}}",
+                    f"{commit}^{{commit}}",
                     cwd=repo_path,
                 )
             except SourceControlError:
-                raise ValidationError(f"Unknown commit in {repo_id}: {ref}") from None
-        spec = f"{self._ref(base)}...{self._ref(head)}"
-        statuses = self._run(
-            "diff",
-            "--no-renames",
-            "--name-status",
-            "-z",
-            "--end-of-options",
-            spec,
-            "--",
-            cwd=repo_path,
-        ).split("\0")
-        numstat = self._run(
-            "diff",
-            "--no-renames",
-            "--numstat",
-            "-z",
-            "--end-of-options",
-            spec,
-            "--",
-            cwd=repo_path,
-        ).split("\0")
+                raise ValidationError(f"Unknown commit in {repo_id}: {commit}") from None
+        span = f"{base}...{head}"
+        options = ("diff", "-M", "--end-of-options", span)
+
+        def fields(flag: str) -> list[str]:
+            output = self._run(
+                *options[:2], flag, "-z", *options[2:], "--", cwd=repo_path
+            )
+            return output.split("\0") if output else []
+
         counts: dict[str, tuple[int, int]] = {}
-        for entry in numstat:
-            parts = entry.split("\t", 2)
-            if len(parts) == 3:
-                added, deleted, path = parts
-                counts[path] = (
-                    int(added) if added.isdigit() else 0,
-                    int(deleted) if deleted.isdigit() else 0,
-                )
-        files: list[DiffFile] = []
-        for letter, path in zip(statuses[0::2], statuses[1::2]):
-            if not letter or not path:
+        numstat = fields("--numstat")
+        i = 0
+        while i < len(numstat):
+            if not numstat[i]:
+                i += 1
                 continue
+            added, deleted, path = numstat[i].split("\t", 2)
+            if not path:  # a rename: the old path, then the new one
+                path = numstat[i + 2]
+                i += 2
+            counts[path] = (_count(added), _count(deleted))
+            i += 1
+        files: list[DiffFile] = []
+        status = fields("--name-status")
+        i = 0
+        while i < len(status):
+            code = status[i]
+            if not code:
+                i += 1
+                continue
+            old_path = None
+            if code[0] in "RC":
+                old_path, path = status[i + 1], status[i + 2]
+                i += 3
+            else:
+                path = status[i + 1]
+                i += 2
+            pathspec = (old_path, path) if old_path else (path,)
+            patch = self._run(*options, "--", *pathspec, cwd=repo_path)
             additions, deletions = counts.get(path, (0, 0))
             files.append(
                 DiffFile(
                     path=path,
-                    status=_DIFF_STATUS.get(letter[0], "modified"),
+                    status=_DIFF_STATUS.get(code[0], "modified"),
                     additions=additions,
                     deletions=deletions,
+                    patch=patch or None,
+                    old_path=old_path,
                 )
             )
         return Diff(files=tuple(files))
@@ -680,8 +800,9 @@ class LocalGitAdapter(ISourceControlAdapter):
 
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
+    ) -> bool:
         del user_id, name, external_id
+        return False  # it mints no token
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

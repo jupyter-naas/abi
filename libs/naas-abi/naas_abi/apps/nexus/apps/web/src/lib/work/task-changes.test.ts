@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   MAX_COMMENTS,
@@ -34,8 +35,11 @@ import {
   type Drafts,
   type LineSelection,
 } from './task-changes';
-import { FAKE_DEFINITION, fakeAgent } from './testing';
+import { FAKE_DEFINITION, fakeAgent } from './work.testkit';
 import type { ChangedFile, LineComment, Round, WorkflowDefinition } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const PATCH = [
   '@@ -1,4 +1,5 @@',
