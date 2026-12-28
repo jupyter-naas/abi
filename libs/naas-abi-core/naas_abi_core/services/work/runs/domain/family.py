@@ -2,7 +2,11 @@
 builders and reviewers, and to hold the parent's builder until every subtask has landed."""
 
 from naas_abi_core.services.work.runs.domain.briefs import Family, Member
-from naas_abi_core.services.work.runs.domain.builds import build_to_land, has_landed
+from naas_abi_core.services.work.runs.domain.builds import (
+    build_to_land,
+    has_landed,
+    whole_cut_from,
+)
 from naas_abi_core.services.work.runs.domain.models import TaskInfo, is_real_run
 from naas_abi_core.services.work.runs.ports import (
     LandingRepository,
@@ -72,6 +76,7 @@ async def family_of(
         lands_on,
         parent.base_remote if parent.base and parent.family_branch else None,
         clone,
+        whole_cut_from(parent, default_branch),
     )
 
 

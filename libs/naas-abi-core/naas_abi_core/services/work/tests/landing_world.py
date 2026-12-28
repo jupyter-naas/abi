@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -1016,3 +1018,79 @@ def a_build_moves_on_once_its_work_is_pushed(world: World, repository: str) -> N
         world.release(session.id)
     finally:
         world.forge.clean(repository, branch)
+
+
+def a_branch_its_owner_may_not_list_stops_no_build(
+    world: World, repository: str
+) -> None:
+    """The forge's list hides a branch from who may not list it, and says nothing: the build's agent can't push what
+    is there already, so its move goes on, and a note on the task says that nobody checked."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    world.move(task.id, "in_progress")
+    session = world.agent.store.get_session(world.working(task.id))
+    cloned, container = session.repository, session.container
+    assert cloned and container
+    ada = world.people["ada"].id
+    world.h.grant(ada, statement("Deny", ["source_control:ListBranches"], ["*"]))
+
+    with world.as_ada():
+        moved = world.work.agent_task(
+            session.id,
+            container,
+            "move",
+            {"stage": "review"},
+            AgentClone(cloned, lambda: "c1" * 20),
+        )
+        notes = [note.body for note in world.work.get_task(task.id).notes]
+    assert moved["moved"] and world.stage(task.id) == "review"
+    assert any("may not list that branch on the forge" in body for body in notes)
+    world.release(session.id)
+
+
+def a_review_compares_with_what_its_build_was_cut_from(
+    world: World, repository: str
+) -> None:
+    """What a Review agent is told to compare with is what the sandbox of the build was asked to cut from, in the same
+    order: for a subtask whose family branch is not on the forge yet, and for a task that lands on a new branch."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        world.sc.create_branch(repo_id=repository, name="develop", from_ref=MAIN)
+        whole = world.work.create_task(project_id, NewTask("Whole job", stage="ready"))
+        login = world.work.create_task(project_id, NewTask("Login", stage="ready"))
+
+        async def split() -> Any:
+            board = (await world.host.workspace(WS)).board
+            await board.choose_target(whole.id, "develop")
+            await board.add_subtask(whole.id, "One part")
+            return await board.subtasks(whole.id)
+
+        [part] = world.host.run(split)
+    new = world.lands_on_a_new_branch(login.id)
+
+    for task_id, points in (
+        (part.id, (f"work/{whole.id}-whole-job", "develop")),
+        (login.id, (MAIN,)),
+    ):
+        world.move(task_id, "in_progress")
+        build = world.working(task_id)
+        _, branch, cut_from = world.sandboxes.clones[build]
+        assert branch and cut_from == points
+        world.push(repository, branch, FIRST, "Work")
+        world.agent_moves(build, "review")
+        world.release(build)
+        told = world.wait(
+            partial(_review_told, world, task_id), "the brief of the Review agent"
+        )
+        asked = re.findall(r"see the changes with `git diff (\S+)\.\.\.HEAD`", told)
+        asked += re.findall(r"compare with `([^`]+)` instead", told)
+        assert asked == [f"origin/{point}" for point in points]
+        assert f"origin/{new}" not in told
+
+
+def _review_told(world: World, task_id: int) -> str:
+    with world.as_ada():
+        runs = world.work.get_task(task_id).runs
+    session = next((r.session_id for r in runs if r.agent == "review"), None)
+    return world.told(session) if session else ""

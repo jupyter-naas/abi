@@ -238,6 +238,14 @@ LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 NO_ROLE = "its person has no role in its workspace or organisation any more"
 
 
+# What `LandTask` lets a person do, in the words of its refusal: what they may not do, and what an administrator can.
+_LAND_ACTS = {
+    "land": ("land", "land it, or retry this landing"),
+    "discard": ("discard the work of", "discard it"),
+    "pull_request": ("open the pull request of", "open it"),
+}
+
+
 class WorkService(CoordinatorOperations, ServiceBase):
     def __init__(
         self,
@@ -1886,7 +1894,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def discard_landing(self, task_id: int) -> Landing:
         card, workspace = self._task_place(task_id)
-        self._require_land(card, workspace)
+        self._require_land(card, workspace, "discard")
         discarding = self._in(
             workspace, lambda work: _served(work.landing).discard(task_id)
         )
@@ -1897,7 +1905,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def open_pull_request(self, task_id: int) -> TaskLanding:
         card, workspace = self._task_place(task_id)
-        self._require_land(card, workspace)
+        self._require_land(card, workspace, "pull_request")
         self._in(workspace, lambda work: _served(work.pulls).retry(task_id))
         self._record(
             "open_pull_request", workspace, project=card.project_id, task=task_id
@@ -1917,14 +1925,16 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._require_land(card, workspace)
         self._require_merge(*lands)
 
-    def _require_land(self, card: board_models.Task, workspace: str) -> None:
-        """`LandTask` on the task, an administrator's: a refusal says in words who can land it."""
+    def _require_land(
+        self, card: board_models.Task, workspace: str, act: str = "land"
+    ) -> None:
+        """`LandTask` on the task, an administrator's: a refusal says in words who can do `act`, one of `_LAND_ACTS`."""
         try:
             self._require_task("LandTask", card, workspace)
         except PermissionDeniedError as denied:
+            what, who = _LAND_ACTS[act]
             raise WorkRefused(
-                f"You may not land #{card.id} (work:LandTask): a workspace administrator can land it, or retry this "
-                "landing.",
+                f"You may not {what} #{card.id} (work:LandTask): a workspace administrator can {who}.",
                 action=denied.action,
                 resource=denied.resource,
             ) from denied
@@ -2475,7 +2485,26 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     session_id,
                     exc_info=True,
                 )
-            self._in(workspace, lambda w: w.runs.check_pushed(work, head))
+            listed = self._may_list(work.repository, work.branch)
+            self._in(workspace, lambda w: w.runs.check_pushed(work, head, listed))
+
+    def _may_list(self, repository: str, branch: str) -> bool:
+        """Whether the caller sees `branch` in the list of the repository's branches, once it is there
+        (`source_control:ListBranches`): the list hides one they may not see and says nothing."""
+        iam = self._iam()
+        if iam is None:
+            return True
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        name = ServiceGuard.of(SOURCE_CONTROL, self).name(
+            "branch", [repo_key(repository), branch]
+        )
+        return iam.authorize("source_control:ListBranches", name).allowed
 
     def _agent_change(
         self,

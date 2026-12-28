@@ -20,6 +20,7 @@ Within one process, a task's starts and resumes are decided one at a time (`_tas
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import uuid
@@ -65,6 +66,7 @@ from naas_abi_core.services.work.runs.domain.briefs import (
 )
 from naas_abi_core.services.work.runs.domain.builds import (
     build_to_land,
+    cut_from,
     lands_on_new_branch,
     parent_family_branch,
 )
@@ -408,7 +410,7 @@ class RunService:
         )
         # Where a helper checks the result, worked out once: refused early, with the reason.
         qa = (
-            await self._qa_place(task, sessions, column.id, _clones(project))
+            await self._qa_place(task, sessions, column.id, project)
             if agent.helps
             else None
         )
@@ -782,7 +784,12 @@ class RunService:
             else:
                 # Its subtasks were deleted once they landed: the whole job is still on its family branch.
                 changes = Changes(
-                    own, task.base, family=True, remote=task.base_remote, clone=clone
+                    own,
+                    task.base,
+                    family=True,
+                    remote=task.base_remote,
+                    clone=clone,
+                    cut_from=await self._cut_on_forge(task, project),
                 )
                 brief = review_brief(
                     brief_of,
@@ -813,6 +820,7 @@ class RunService:
                 latest.base if latest else None,
                 remote=remote,
                 clone=clone,
+                cut_from=await self._cut_on_forge(task, project),
             )
             here = dataclasses.replace(stay, branch=changes.branch is not None)
             brief = review_brief(
@@ -2113,6 +2121,7 @@ class RunService:
             family=whole,
             remote=remote_for(latest.base, latest, task),
             clone=clone,
+            cut_from=await self._cut_on_forge(task, project),
         )
         # Its clone is as it left it: the builder pushed since.
         first = f"{fetched} " if (fetched := changes.fetched()) else ""
@@ -2414,11 +2423,12 @@ class RunService:
     # Where the result is
 
     async def _qa_place(
-        self, task: TaskInfo, sessions: list[Run], column: str, clone: bool
+        self, task: TaskInfo, sessions: list[Run], column: str, project: ProjectInfo
     ) -> _QaPlace:
         """Where the task's result is, for a helper of `column`: its latest build's branch, or, for a parent without a
-        build of its own, its family branch; before family branches, the base its subtasks landed on. `clone`: the
-        helper has a clone of the project's repository. Raises RunRefused with why there is none."""
+        build of its own, its family branch; before family branches, the base its subtasks landed on. Raises
+        RunRefused with why there is none."""
+        clone = _clones(project)
         if task.stage != column:
             raise RunRefused(
                 f"Move the task to {task.workflow.label(column)} first: its helper checks the result there."
@@ -2428,6 +2438,7 @@ class RunService:
                 "It has landed already: its work is on the branch it landed on."
             )
         build = _build_of(sessions)
+        cut = await self._cut_on_forge(task, project)
         if build is None and (own := parent_family_branch(task)):
             # The whole job is on its family branch.
             if unlanded(await self._family(task)):
@@ -2437,7 +2448,14 @@ class RunService:
             opened = _opened(task, sessions)
             base = (opened.base if opened else None) or task.base
             remote = remote_for(base, opened, task)
-            changes = Changes(own, base, family=True, remote=remote, clone=clone)
+            changes = Changes(
+                own,
+                base,
+                family=True,
+                remote=remote,
+                clone=clone,
+                cut_from=cut,
+            )
             return _QaPlace(
                 changes.how_to_see(),
                 branch=own,
@@ -2464,7 +2482,9 @@ class RunService:
         ):
             raise RunRefused("Its work was discarded: there is nothing left to check.")
         remote = remote_for(build.base, build, task)
-        changes = Changes(build.branch, build.base, remote=remote, clone=clone)
+        changes = Changes(
+            build.branch, build.base, remote=remote, clone=clone, cut_from=cut
+        )
         return _QaPlace(
             changes.how_to_see(),
             branch=build.branch,
@@ -2495,7 +2515,7 @@ class RunService:
         build on another branch, gets a new one. What it is told: where the result is, and the notes written and the
         files attached since it stopped. Raises RunRefused."""
         place = await self._qa_place(
-            task, await self._sessions_of(task), ended.column, _clones(project)
+            task, await self._sessions_of(task), ended.column, project
         )
         if ended.branch != place.branch:
             raise RunRefused(
@@ -2542,6 +2562,16 @@ class RunService:
             project.default_branch if project else None,
             project is not None and _clones(project),
         )
+
+    async def _cut_on_forge(
+        self, task: TaskInfo, project: ProjectInfo
+    ) -> tuple[str | None, ...]:
+        """The branches of the project's repository the task's work was cut from, the first one it has."""
+        parent: TaskInfo | None = None
+        if task.parent_id is not None:
+            with contextlib.suppress(LookupError):  # deleted meanwhile
+                parent = await self._tasks.task(task.parent_id)
+        return cut_from(task, parent, project.default_branch)
 
     async def _subtasks_waiting(self, task: TaskInfo) -> list:
         """The task's subtasks that haven't landed yet; none for a task with no subtasks."""
@@ -2597,10 +2627,13 @@ class RunService:
             task_id, project.forge.repository, run.branch, task.stage_since
         )
 
-    async def check_pushed(self, work: WorkToPush, head: str | None) -> None:
+    async def check_pushed(
+        self, work: WorkToPush, head: str | None, listed: bool = True
+    ) -> None:
         """Refuses the move (RunRefused, saying what to do) when the forge lacks the branch, or the branch lacks
         `head`, the commit the agent's clone is on. What can't be read decides nothing: the move goes on, and a note
-        of the work service says so to the next agents, once a stay. `head` None: the clone was not read."""
+        of the work service says so to the next agents, once a stay. `head` None: the clone was not read. `listed` False: the
+        forge's list hides the branch from the caller, so a branch it lacks says nothing."""
         assert self._heads is not None
         repository, branch = work.repository, work.branch
         push = (
@@ -2624,6 +2657,11 @@ class RunService:
             )
             await self._unchecked(work, "the forge could not be read")
             return
+        if there is None and not listed:
+            await self._unchecked(
+                work, "the session's owner may not list that branch on the forge"
+            )
+            return
         if there is None:
             raise RunRefused(
                 f"{repository} has no branch {branch}: the next agents and the landing read your work there, not in "
@@ -2639,8 +2677,8 @@ class RunService:
 
     async def _unchecked(self, work: WorkToPush, why: str) -> None:
         body = (
-            f"The work service could not check that the build pushed all its work to {work.branch}: {why}. The move goes "
-            "on. If that branch lacks work the summary names, send the task back."
+            f"The work service could not check that the build pushed all its work to {work.branch}: {why}. "
+            "If that branch lacks work the summary names, send the task back."
         )
         for note in await self._tasks.notes(work.task_id):
             if note.body == body and (

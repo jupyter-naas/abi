@@ -30,10 +30,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.tests.landing_world import (
     InMemoryForge,
     World,
+    a_branch_its_owner_may_not_list_stops_no_build,
     a_build_moves_on_once_its_work_is_pushed,
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
+    a_review_compares_with_what_its_build_was_cut_from,
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
@@ -90,3 +92,15 @@ def test_a_new_branch_task_with_a_push_after_the_review_merges_nothing_until_it_
 
 def test_a_build_moves_on_once_its_work_is_pushed(world: World, repository: str):
     a_build_moves_on_once_its_work_is_pushed(world, repository)
+
+
+def test_a_branch_the_session_s_owner_may_not_list_stops_no_build(
+    world: World, repository: str
+):
+    a_branch_its_owner_may_not_list_stops_no_build(world, repository)
+
+
+def test_a_review_compares_with_what_its_build_was_cut_from(
+    world: World, repository: str
+):
+    a_review_compares_with_what_its_build_was_cut_from(world, repository)

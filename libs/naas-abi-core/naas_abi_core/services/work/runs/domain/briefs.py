@@ -340,23 +340,34 @@ class Changes:
     # The remote branch of `base` the branch was cut from instead: what the changes are compared with.
     remote: str | None = None
     clone: bool = False
+    # With `clone`: the branches of the repository the branch was cut from, the first one it has (`builds.cut_from`).
+    # None: its default branch.
+    cut_from: tuple[str | None, ...] = (None,)
 
     def how_to_see(self) -> str:
         if self.branch is None:
             return "The builder worked directly in this checkout and left its changes uncommitted: see them with `git diff` and `git status`."
-        cut, ref = _cut_from(self.branch, self.base, self.remote, self.clone)
         if self.clone:
+            first, *later = self.cut_from
+            cut, ref = _in_words(first), _origin(first)
+            # The brief can't know what the repository has by the time it is read.
+            missing = "".join(
+                f" If origin has no branch {first}, the work was cut from {_in_words(other)}: compare with "
+                f"`{_origin(other)}` instead."
+                for other in later
+            )
             if self.family:
                 return (
                     f"This checkout is your own clone, on the task's family branch {self.branch}, where each of its "
                     f"subtasks landed, cut from {cut}: see the whole job with `git diff {ref}...HEAD` and "
-                    f"`git log {ref}..HEAD`."
+                    f"`git log {ref}..HEAD`.{missing}"
                 )
             return (
                 f"This checkout is your own clone, on branch {self.branch} as its builder pushed it, cut from {cut}: see "
-                f"the changes with `git diff {ref}...HEAD` and `git log {ref}..HEAD`. No commit there means that the "
-                "builder did not push its work."
+                f"the changes with `git diff {ref}...HEAD` and `git log {ref}..HEAD`.{missing} No commit there means "
+                "that the builder did not push its work."
             )
+        cut, ref = _cut_from(self.branch, self.base, self.remote)
         if self.family:
             return (
                 f"This checkout is the task's own, on its family branch {self.branch}, where each of its subtasks "
@@ -377,15 +388,11 @@ class Changes:
 
 
 def _cut_from(
-    branch: str, base: str | None, remote: str | None = None, clone: bool = False
+    branch: str, base: str | None, remote: str | None = None
 ) -> tuple[str, str]:
     """What a task's branch or a family branch was cut from, in a sentence and in git commands: the remote branch of its
     base when it was cut from that, since the local one may be behind it. Without a recorded base, the branch remembers
-    it: never prose or `None` inside a command. A `clone` has every branch of its repository as `origin/<name>`, most of
-    them only so, and was cut from the repository's default branch when no base is recorded."""
-    if clone:
-        ref = remote or (f"origin/{base}" if base else DEFAULT_REF)
-        return (ref if ref != DEFAULT_REF else "the repository's default branch"), ref
+    it: never prose or `None` inside a command."""
     if base and remote:
         return (
             f"{remote} ({base}'s remote branch; the local {base} may be behind it)",
@@ -399,8 +406,16 @@ def _cut_from(
     )
 
 
-# A clone's name for the default branch of its repository.
-DEFAULT_REF = "origin/HEAD"
+ORIGIN = "origin/"
+
+
+def _origin(branch: str | None) -> str:
+    """A branch of the repository as a clone has it: most of them only as `origin/<name>`. None: the default branch."""
+    return f"{ORIGIN}{branch.removeprefix(ORIGIN)}" if branch else f"{ORIGIN}HEAD"
+
+
+def _in_words(branch: str | None) -> str:
+    return _origin(branch) if branch else "the repository's default branch"
 
 
 def since_round(head: str | None) -> str:
@@ -700,6 +715,9 @@ class Family:
     remote: str | None = None
     # Its project has a repository: each agent session has a clone of its own (`Changes.clone`).
     clone: bool = False
+    # With `clone`: the branch of the repository the family branch is cut from (`builds.whole_cut_from`): what the
+    # whole job is compared with. None: its default branch.
+    cut_from: str | None = None
 
 
 def links_context(linked: Sequence[LinkInfo], before: Sequence[LinkInfo]) -> str:
@@ -831,10 +849,16 @@ def subtask_context(family: Family, task_id: int) -> str:
     if me is not None and (after := [by_id[id] for id in me.after if id in by_id]):
         before = "\n\nIt comes after:\n" + "\n".join(_predecessor(m) for m in after)
     if family.branch:
+        compare = f"`git diff {family.branch}...HEAD`"
+        if family.clone:
+            compare = (
+                f"`git diff {_origin(family.branch)}...HEAD`, or `git diff {_origin(family.cut_from)}...HEAD` while "
+                "origin has no such branch: the first subtask that lands makes it"
+            )
         how = (
             f"The work service builds the subtasks side by side, each in its own sandbox, on a branch cut from {family.branch}, "
             f"#{family.parent_id}'s family branch, and lands each one there by itself once it is approved: compare a subtask's "
-            f"work with it (`git diff {'origin/' if family.clone else ''}{family.branch}...HEAD`). Nothing reaches {_job(family)} one subtask at a time: the "
+            f"work with it ({compare}). Nothing reaches {_job(family)} one subtask at a time: the "
             f"whole job lands there through #{family.parent_id}, after its final review."
         )
     else:
@@ -883,7 +907,7 @@ def parent_context(family: Family, building: bool = False) -> str:
     )
     if family.branch:
         ref = (
-            _cut_from(family.branch, family.lands_on, family.remote, clone=True)[1]
+            _origin(family.cut_from)
             if family.clone
             else family.lands_on or "<that branch>"
         )
@@ -901,20 +925,31 @@ def parent_context(family: Family, building: bool = False) -> str:
 {work}{yourself}"""
 
 
+def _whole_job_from(family: Family) -> tuple[str, str]:
+    """What the family branch was cut from, in a sentence and in git commands."""
+    assert family.branch is not None
+    if family.clone:
+        return _in_words(family.cut_from), _origin(family.cut_from)
+    return _cut_from(family.branch, family.lands_on, family.remote)
+
+
 def _ranges(family: Family) -> str:
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
     if family.branch:
         # The whole job on its family branch, in the parent's own checkout, or in the reviewer's clone.
-        job, ref = _cut_from(
-            family.branch, family.lands_on, family.remote, family.clone
-        )
+        job, ref = _whole_job_from(family)
         checkout = (
             f"your own clone, on #{family.parent_id}'s family branch"
             if family.clone
             else f"#{family.parent_id}'s own, in its sandbox, on its family branch"
         )
         lands_from = "" if family.clone else ": the whole job lands from it"
-        return f"""This checkout is {checkout} {family.branch}, cut from {job}, where it lands as a whole once approved. Every subtask landed on {family.branch}: see the whole job with `git diff {ref}...HEAD` and `git log --stat {ref}..HEAD`. Each subtask's work landed as a range of commits: read each with `git log --stat <range>` and `git diff <range>`. `task.show <id>` prints a subtask with its description and notes.
+        lands = (
+            f"cut from {job}. It lands on {_job(family)} as a whole once approved"
+            if family.clone
+            else f"cut from {job}, where it lands as a whole once approved"
+        )
+        return f"""This checkout is {checkout} {family.branch}, {lands}. Every subtask landed on {family.branch}: see the whole job with `git diff {ref}...HEAD` and `git log --stat {ref}..HEAD`. Each subtask's work landed as a range of commits: read each with `git log --stat <range>` and `git diff <range>`. `task.show <id>` prints a subtask with its description and notes.
 {work}
 
 You may run the project's tests and checks here. Leave the checkout as you found it (`git status` shows nothing){lands_from}."""
@@ -928,7 +963,7 @@ def final_again(family: Family) -> str:
     what its builder says it did, and on a family branch, the whole job."""
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
     if family.branch:
-        ref = _cut_from(family.branch, family.lands_on, family.remote, family.clone)[1]
+        ref = _whole_job_from(family)[1]
         named = (
             ""
             if family.lands_on or family.clone

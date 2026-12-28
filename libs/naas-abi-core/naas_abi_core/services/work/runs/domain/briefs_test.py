@@ -3624,7 +3624,7 @@ def test_the_brief_names_the_person_as_the_chat_marks_their_messages():
 
 # A project with a repository: each agent has a clone of its own
 
-CLONED = Changes("work/12-x", "main", clone=True)
+CLONED = Changes("work/12-x", "main", clone=True, cut_from=("main",))
 
 
 def test_a_builder_with_a_clone_pushes_its_branch_before_the_move():
@@ -3649,10 +3649,30 @@ def test_a_reviewer_with_a_clone_reads_the_branch_as_it_was_pushed():
     )
     # A base that only the remote has: a clone knows it as `origin/<name>` only.
     assert "`git diff origin/develop...HEAD`" in (
-        Changes("work/12-x", "develop", clone=True).how_to_see()
+        dataclasses.replace(CLONED, cut_from=("develop",)).how_to_see()
     )
     assert "`git diff origin/HEAD...HEAD`" in (
         Changes("work/12-x", None, clone=True).how_to_see()
+    )
+    # A base named with its remote is named once.
+    assert "`git diff origin/develop...HEAD`" in (
+        dataclasses.replace(CLONED, cut_from=("origin/develop",)).how_to_see()
+    )
+
+
+def test_a_reviewer_of_a_subtask_with_a_clone_reads_what_to_compare_with_before_a_sibling_landed():
+    """Its family branch is on the forge only once a first subtask landed there."""
+    changes = dataclasses.replace(CLONED, cut_from=(FAMILY, "develop"))
+
+    assert changes.how_to_see() == (
+        "This checkout is your own clone, on branch work/12-x as its builder pushed it, cut from "
+        f"origin/{FAMILY}: see the changes with `git diff origin/{FAMILY}...HEAD` and `git log origin/{FAMILY}..HEAD`. "
+        f"If origin has no branch {FAMILY}, the work was cut from origin/develop: compare with `origin/develop` instead. "
+        "No commit there means that the builder did not push its work."
+    )
+    unknown = dataclasses.replace(CLONED, cut_from=(FAMILY, None)).how_to_see()
+    assert "cut from the repository's default branch: compare with `origin/HEAD`" in (
+        unknown
     )
 
 
@@ -3665,7 +3685,7 @@ def test_a_resumed_reviewer_with_a_clone_brings_it_to_the_pushed_branch():
 
 
 def test_the_briefs_of_a_family_with_clones_name_the_remote_s_branches():
-    cloned = dataclasses.replace(ON_FAMILY, clone=True)
+    cloned = dataclasses.replace(ON_FAMILY, clone=True, cut_from="main")
     whole = dataclasses.replace(FINAL_REVIEW, branch=True, clone=True)
     final = final_review_brief(TASK, cloned, whole, [], "")
     subtask = subtask_context(cloned, 33)
@@ -3682,8 +3702,20 @@ def test_the_briefs_of_a_family_with_clones_name_the_remote_s_branches():
     assert f"`git diff origin/{FAMILY}...HEAD`" in subtask
     assert "`git fetch origin` and `git log origin/<its branch>`" in subtask
     assert "The whole job is `git diff origin/main...HEAD`." in parent
-    family = Changes(FAMILY, "main", family=True, clone=True).how_to_see()
+    assert "`git diff origin/main...HEAD` while origin has no such branch" in subtask
+    # It lands on a new branch that the forge does not have: it was cut from the one that branch is made from.
+    new = dataclasses.replace(cloned, lands_on="big", cut_from="develop")
+    for text in (
+        final_review_brief(TASK, new, whole, [], ""),
+        final_again(new),
+        parent_context(new),
+        subtask_context(new, 33),
+    ):
+        assert "git diff origin/develop...HEAD" in text and "origin/big" not in text
+    family = Changes(
+        FAMILY, "main", family=True, clone=True, cut_from=("main",)
+    ).how_to_see()
     assert "your own clone, on the task's family branch" in family
-    unknown = dataclasses.replace(cloned, lands_on=None)
+    unknown = dataclasses.replace(cloned, lands_on=None, cut_from=None)
     for text in (final_again(unknown), parent_context(unknown)):
         assert "git diff origin/HEAD...HEAD" in text and "<that branch>" not in text

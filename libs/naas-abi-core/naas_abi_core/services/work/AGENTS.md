@@ -459,7 +459,10 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   forge"). Each session has a sandbox and a clone of its own, so the next agents see only what was pushed: a build's
   brief, and what a build is told when its task comes back, ask for the push before the move (`briefs.PUSH_ASK`). A
   reviewer or a helper that resumes first brings its clone to the pushed branch (`Changes.fetched`), and the briefs
-  compare with `origin/<base>`, since a clone has most branches only so. `Stay.clone`, `Changes.clone` and
+  compare with the branch of `origin` the work was cut from (`builds.cut_from`, in the order of `cut_points`), since a
+  clone has most branches only so: for a subtask the family branch, else, while the forge has none (no subtask landed
+  yet), where that one is cut from, both named in the text; for a new branch the one it is made from, as the forge
+  gets the new branch only in QA, at the task's own head. `Stay.clone`, `Changes.clone` and
   `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
   with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
   "The call for agents"). `SessionStart.setup` is not
@@ -568,7 +571,8 @@ composed (the host tests that need none).
   while the forge lacks its branch (`RunService.work_to_push`) or the commit its clone is on (`check_pushed`). The
   refusal says to commit, push and move again. The forge is read as the owner without the key's scope, 20 s at most
   (`ROUND_HEAD_SECONDS`), never under the board's lock. A forge or a clone that can't be read stops nothing: a note of
-  the work service says so to the next agents, once a stay. A person's move is not checked, nor a move back, a session
+  the work service says so to the next agents, once a stay. So does a branch that the owner may not list
+  (`source_control:ListBranches`): the forge's list hides it, so its absence says nothing. A person's move is not checked, nor a move back, a session
   with no clone, or a project whose repository changed since the clone. Files not committed are not seen. The
   board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
   recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
@@ -1701,7 +1705,7 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
   `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
   (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
-  helper's notes, until leaving QA stops it. Five scenarios:
+  helper's notes, until leaving QA stops it. The scenarios:
   - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
     Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
     the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
@@ -1721,6 +1725,11 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
     with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
     new head, pinned to it), then Done lands it, with the pull request left open for others.
+  - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands
+    on a new branch: the Review agent is told to compare with what the build's sandbox was asked to cut from, in the
+    same order.
+  - `a_branch_its_owner_may_not_list_stops_no_build`: the build's move goes on, with a note, when the person may not
+    list its branch (`source_control:ListBranches`): the forge's list hides it without a word.
   - `a_build_moves_on_once_its_work_is_pushed`: the build's own move (`agent_task`, with its session's clone) is
     refused while the forge lacks the branch, then while it lacks the clone's last commit; then it goes on.
 
