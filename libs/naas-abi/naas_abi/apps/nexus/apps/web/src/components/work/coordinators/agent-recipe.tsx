@@ -10,7 +10,6 @@ import { askedSettings } from '@/lib/agent-sessions/settings';
 import type { AgentSession } from '@/lib/agent-sessions/types';
 import type { CoordinatorRecipe } from '@/lib/work/coordinators';
 import type { RecipeOption } from '@/lib/work/types';
-import { useTranslations } from 'next-intl';
 import { profileName, recipeWords } from './recipe-words';
 
 export function AgentRecipe({
@@ -29,15 +28,9 @@ export function AgentRecipe({
   profiles: readonly RecipeOption[];
   providers?: Readonly<Record<string, string>>;
 }) {
-  const t = useTranslations('work.coordinators.list');
   if (!sessionId) return <>{recipeWords(recipe, profiles, inherits, providers)}</>;
   const settings =
     sessions.get(sessionId)?.settings ??
     askedSettings(profileName(recipe.provider, profiles, providers), recipe.model, recipe.effort);
-  return (
-    <>
-      <AgentSettingsLine settings={settings} />
-      {inherits && ` · ${t('default')}`}
-    </>
-  );
+  return <AgentSettingsLine settings={settings} />;
 }

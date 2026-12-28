@@ -492,6 +492,7 @@ export function AgentSessionView({
   if (!session && !events)
     return <Loading label={follow === 'reconnecting' ? t('tryingAgain') : t('loading')} />;
 
+  const settings = view.settings ?? session?.settings ?? null;
   const profile = session ? profileName?.(session.profile_id) || session.profile_id : '';
   const title = session ? session.title || profile : (events?.title ?? '');
   const subtitle = session
@@ -514,9 +515,10 @@ export function AgentSessionView({
       <header className="agent-session-header">
         <div className="agent-session-header-text">
           <h1 className="agent-session-title">{title}</h1>
-          {subtitle && <p className="agent-session-subtitle">{subtitle}</p>}
+          {/* A profile with its program's name would say it two times. */}
+          {subtitle && subtitle !== settings?.program && <p className="agent-session-subtitle">{subtitle}</p>}
           {(session || view.lastSeq > 0) && (
-            <AgentSettingsLine className="is-header" settings={view.settings ?? session?.settings ?? null} />
+            <AgentSettingsLine className="is-header" settings={settings} />
           )}
           {runsOn && (
             <p className="agent-session-credential" data-testid="agent-session-credential">

@@ -93,10 +93,12 @@ export function AgentSessionsSection() {
                   title={stateLabel(session.state)}
                 />
                 <span className="agent-session-list-row-text">
-                  <span className="agent-session-list-row-title">{sessionLabel(session, profiles)}</span>
+                  <span className="agent-session-list-row-head">
+                    <span className="agent-session-list-row-title">{sessionLabel(session, profiles)}</span>
+                    <span className="agent-session-list-row-time">{lastActivity(session)}</span>
+                  </span>
                   <AgentSettingsLine settings={session.settings ?? null} />
                 </span>
-                <span className="agent-session-list-row-time">{lastActivity(session)}</span>
               </Link>
             );
           })}

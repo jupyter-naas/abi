@@ -78,15 +78,21 @@
   min-width: 0;
 }
 
+.agent-session-list-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* It wraps: its last word (the effort) is never cut. */
 .agent-session-list-row-text .agent-session-settings {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 11px;
   font-weight: var(--font-weight-normal);
 }
 
 .agent-session-list-row-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

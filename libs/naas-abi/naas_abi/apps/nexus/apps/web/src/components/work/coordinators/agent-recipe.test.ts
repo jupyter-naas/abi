@@ -80,7 +80,7 @@ describe('what a coordinator and a Master work with', () => {
     await mounted.flush();
     const meta = (key: string) =>
       mounted!.host.querySelector(`[data-testid="coordinator-${key}"] .work-coordinators-meta`)?.textContent;
-    expect(meta('project:1')).toBe(`Project · ${REAL} · Default`);
+    expect(meta('project:1')).toBe(`Project · ${REAL}`);
     expect(meta('project:2')).toBe('Project · Coordinator · asked for Sonnet 5 · asked for Max');
     // No session yet: the recipe that its first start uses.
     expect(meta('project:3')).toBe('Project · Coordinator · anthropic/claude-sonnet-5 · max');
