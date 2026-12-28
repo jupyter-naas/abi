@@ -453,10 +453,12 @@ class AgentTaskOps:
         await self._no_secret(agent, "plan", plan)
         workflow = await self._board.workflow_of(task)
         if not (column := workflow.column(task.stage)) or not column.split:
-            raise InvalidTask(
-                f"Only a {split_columns(workflow).lower()} agent splits its task: #{task.id} is in {workflow.label(task.stage)}. "
-                "Ask me to add subtasks from its panel instead."
+            who = (
+                f"Only a {columns.lower()} agent splits its task: #{task.id} is in {workflow.label(task.stage)}."
+                if (columns := split_columns(workflow))
+                else f"#{task.id} can't be split: its workflow has no column where an agent splits a task."
             )
+            raise InvalidTask(f"{who} Ask me to add subtasks from its panel instead.")
         drafts = parse_plan(plan)
         subtasks = await self._board.subtasks(task.id)
         work = await self._of(subtasks, await self._board.workflows_of(subtasks))

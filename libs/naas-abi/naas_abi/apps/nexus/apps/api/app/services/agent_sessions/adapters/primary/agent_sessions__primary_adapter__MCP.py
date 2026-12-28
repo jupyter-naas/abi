@@ -15,7 +15,8 @@ session is live and that the key is its **current** key
 (``AgentSessionService.mcp_session``): after a close, an idle stop, a failure,
 an engine restart or a renewal the key is refused at once (401), also while a
 token it bought is still valid. The owner must use the feature
-``agent_session`` in the session's workspace (else 404): the key's scope
+``agent_session`` in the session's workspace (else 404, with the reason in
+words: ``RIGHT_LOST``): the key's scope
 always allows that one check (``McpKeyPorts.mcp_scope``). Each tool then runs
 as ``api`` for the session's owner, in the session's container (its
 workspace, or a project of it where a work run started it), narrowed by the
@@ -158,6 +159,10 @@ NOT_ONE = (
     "answer while it runs as one."
 )
 NOT_CONFIGURED = "The work service is not configured on this engine."
+RIGHT_LOST = (
+    "The person this session belongs to may no longer use agent sessions in its workspace, so "
+    "no ABI tool answers. A workspace administrator can give the right back."
+)
 UNAVAILABLE = "The work service is not available now: try again soon."
 
 
@@ -548,7 +553,8 @@ async def _binding(request: Request) -> Bound | Response:
     if not await AUTHZ.allowed(
         "UseFeature", user=session.owner, workspace=session.workspace_id, id=FEATURE
     ):
-        return _refused(404, "Not found")
+        # The key is this session's own: the agent may know why, and tell its person.
+        return _refused(404, RIGHT_LOST)
     work = None
     tools = _tools_of(session)
     if _groups(tools) or tools & TASK_TOOLS.keys():

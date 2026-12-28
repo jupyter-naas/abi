@@ -3277,7 +3277,9 @@ class TaskBoard:
                 check_agent_writes(parent, by, workflow)
             if not (column := workflow.column(parent.stage)) or not column.split:
                 raise InvalidTask(
-                    f"#{parent.id} is in {workflow.label(parent.stage)}: a task splits only from {split_columns(workflow)}."
+                    f"#{parent.id} is in {workflow.label(parent.stage)}: a task splits only from {columns}."
+                    if (columns := split_columns(workflow))
+                    else f"#{parent.id} can't be split: its workflow has no column where a task splits."
                 )
             _check_one_level(parent)
             subtasks = await self._subtask_workflow(parent)

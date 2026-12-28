@@ -262,8 +262,17 @@ class RunService:
             tuple[int, str], dict[str, Callable[[Run], Awaitable[str]]]
         ] = {}
 
+        # The sessions that ended by themselves (an idle stop) and may go on with their run, with their task: whoever
+        # follows the sessions reports a change of one of them too (`report`).
+        self.away: dict[str, int] = {}
+        self._on_back: Callable[[int, str], None] = lambda task_id, session_id: None
+
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
+
+    def on_back(self, listener: Callable[[int, str], None]) -> None:
+        """`listener(task_id, session_id)`: a session that had ended goes on with its run, live again."""
+        self._on_back = listener
 
     async def sessions(self, task_id: int) -> list[Run]:
         """The task's sessions, newest first, as readers take them: a run of a stage change only once real."""
@@ -275,13 +284,19 @@ class RunService:
 
     async def project_sessions(self, project_id: int) -> dict[int, list[Run]]:
         """Every session of the project's tasks, by task, newest first: for showing only."""
+        return (await self._project_runs(project_id))[1]
+
+    async def _project_runs(
+        self, project_id: int
+    ) -> tuple[dict[int, TaskInfo], dict[int, list[Run]]]:
+        """The project's tasks on the board, and every session of its tasks, by task, newest first."""
         tasks = {task.id: task for task in await self._tasks.tasks_in(project_id)}
         grouped: dict[int, list[Run]] = {}
         for run in await self._runs.of_project(project_id):
             task = tasks.get(run.task_id)
             if run.real or (task is not None and is_real_run(run, task.stage_ops)):
                 grouped.setdefault(run.task_id, []).append(run)
-        return grouped
+        return tasks, grouped
 
     async def task_of(self, run_id: str) -> int | None:
         """The task a session works for, None for no such session: a session's routes are its task's."""
@@ -2277,10 +2292,15 @@ class RunService:
         self, task_id: int, session_id: str, state: SessionState
     ) -> None:
         """What the `agent_session` service reports about a session of the task: a request opened (it waits for you), a
-        turn started or ended (it runs), or the session ended (its run exited). The same report twice gives the same
-        result. A run that starts or resumes takes its state from that call's answer, not from a report."""
+        turn started or ended (it runs), or the session ended (its run exited). A session that ended by itself and runs
+        again goes on with its run (`_come_back`). The same report twice gives the same result. A run that starts or
+        resumes takes its state from that call's answer, not from a report."""
         run = await self._live_in(task_id, session_id)
-        if run is None or run.id in self._stopping or run.status is RunStatus.STARTING:
+        if run is None:
+            if not state.ended:
+                await self._come_back(task_id, session_id, state)
+            return
+        if run.id in self._stopping or run.status is RunStatus.STARTING:
             return
         if state.ended:
             await self._exited(run, state)
@@ -2309,9 +2329,12 @@ class RunService:
         (`session_changed`): a report that never came is late, not lost. An automatic stop that could not be done
         (`stop_due`) is tried again in the background, if it is still due (`_retry_stop`). The live sessions, by id,
         with their task's id: all of them, also when the read or the change of one failed (logged; the next one tries
-        again)."""
+        again). It also puts right which sessions may come back (`away`), without a read of them."""
         live: dict[str, int] = {}
-        for task_id, runs in (await self.project_sessions(project_id)).items():
+        known = set(self.away)
+        tasks, grouped = await self._project_runs(project_id)
+        self._put_right_away(project_id, known, tasks, grouped)
+        for task_id, runs in grouped.items():
             for run in runs:
                 if not run.live or run.session_id is None:
                     continue
@@ -2348,6 +2371,133 @@ class RunService:
 
         if (await self._update(run.id, ended)).status is RunStatus.EXITED:
             await self._unlink(run)
+            if state is not SessionState.FAILED and run.session_id is not None:
+                self.away[run.session_id] = run.task_id
+
+    # A session that comes back
+
+    def _put_right_away(
+        self,
+        project_id: int,
+        known: set[str],
+        tasks: Mapping[int, TaskInfo],
+        grouped: Mapping[int, list[Run]],
+    ) -> None:
+        """`away`, for one project, from a read of its runs: a session that ended meanwhile (not in `known`) stays."""
+        may = {
+            run.session_id: task_id
+            for task_id, runs in grouped.items()
+            if (task := tasks.get(task_id)) is not None
+            for run in runs
+            if run.session_id
+            and run.status is RunStatus.EXITED
+            and _why_not_back(run, task, runs) is None
+        }
+        read = {run.session_id for runs in grouped.values() for run in runs}
+        for session_id in known & read - may.keys():
+            self.away.pop(session_id, None)
+        self.away.update(may)
+
+    async def _come_back(
+        self, task_id: int, session_id: str, state: SessionState
+    ) -> None:
+        """Its person answered in a session that had ended by itself: its agent goes on, with its conversation, so its
+        run is live again and its task has it again, for the stay it was started for. Not when that stay is over or
+        another agent took its place (`_why_not_back`): the session then goes on with no task. Its person prompted it,
+        so a hold on the task does not matter here: the board keeps a held task where it is."""
+        async with self._task_lock(task_id):
+            try:
+                task = await self._tasks.task(task_id)
+            except LookupError:
+                self.away.pop(session_id, None)
+                return
+            sessions = await self._sessions_of(task)
+            ended = next((r for r in sessions if r.session_id == session_id), None)
+            if ended is None or ended.live:
+                return
+            if _why_not_back(ended, task, sessions) is not None:
+                self.away.pop(session_id, None)
+                return
+            self._linking.add(ended.id)
+            try:
+                back = await self._update(
+                    ended.id,
+                    lambda r: (
+                        dataclasses.replace(
+                            r,
+                            status=RunStatus.NEEDS_YOU
+                            if state is SessionState.WAITING
+                            else RunStatus.RUNNING,
+                            ended_at=None,
+                            end_reason=None,
+                            error=None,
+                            reminded_at=None,
+                            stop_due=None,
+                        )
+                        if r.status is RunStatus.EXITED
+                        else r
+                    ),
+                )
+                if not back.live:
+                    return
+                if not await self._link_back(back):
+                    await self._update(back.id, lambda r: _back_to(r, ended))
+                    return
+            finally:
+                self._linking.discard(ended.id)
+            self.away.pop(session_id, None)
+        self._on_back(task_id, session_id)
+
+    async def _link_back(self, run: Run) -> bool:
+        """Links a run's session to its task again, for the stay it was asked for. False when the task left that stay
+        meanwhile, is off its board, or the session has another task by now."""
+        assert run.session_id is not None
+        try:
+            await self._tasks.link_agent(
+                run.task_id, run.session_id, run.column, _asked(run), run.agent
+            )
+            task = await self._tasks.task(run.task_id)
+        except (LookupError, ValueError) as refused:
+            log.info("could not link %s back to its task: %s", run.id, refused)
+            return False
+        if _same_stay(run, task):
+            return True
+        await self._unlink(run)
+        return False
+
+    async def bring_back(self, session_id: str) -> None:
+        """A live agent session asks for its task and has none: if its run may go on, it does now, also when no report
+        of its return came. Raises SessionUnavailable when its state can't be read."""
+        if (task_id := self.away.get(session_id)) is not None:
+            await self.report(task_id, session_id)
+
+    async def why_no_task(
+        self, project_id: int, session_id: str
+    ) -> tuple[int, str] | None:
+        """Why a live agent session has no task any more: the task it worked on, and the reason in words for the agent.
+        None for one that no run of the project knows, and for one whose run goes on (now, if it only just came back).
+        Raises SessionUnavailable as `bring_back` does."""
+        run = next(
+            (
+                r
+                for r in await self._runs.of_project(project_id)
+                if r.session_id == session_id and r.status is not RunStatus.STARTING
+            ),
+            None,
+        )
+        if run is None:
+            return None
+        try:
+            task = await self._tasks.task(run.task_id)
+        except LookupError:
+            return None
+        sessions = await self._sessions_of(task)
+        if run.live or not any(r.id == run.id for r in sessions):
+            return None
+        if (why := _why_not_back(run, task, sessions)) is not None:
+            return task.id, why
+        await self.report(task.id, session_id)
+        return None
 
     # Starting up
 
@@ -2628,12 +2778,16 @@ class RunService:
         )
 
     async def check_pushed(
-        self, work: WorkToPush, head: str | None, listed: bool = True
+        self,
+        work: WorkToPush,
+        head: str | None,
+        listed: Callable[[], bool] = lambda: True,
     ) -> None:
         """Refuses the move (RunRefused, saying what to do) when the forge lacks the branch, or the branch lacks
         `head`, the commit the agent's clone is on. What can't be read decides nothing: the move goes on, and a note
-        of the work service says so to the next agents, once a stay. `head` None: the clone was not read. `listed` False: the
-        forge's list hides the branch from the caller, so a branch it lacks says nothing."""
+        of the work service says so to the next agents, once a stay. `head` None: the clone was not read. `listed`, asked
+        in a worker thread when the forge's list lacks the branch: False when that list hides it from the caller, so
+        its absence says nothing."""
         assert self._heads is not None
         repository, branch = work.repository, work.branch
         push = (
@@ -2657,11 +2811,20 @@ class RunService:
             )
             await self._unchecked(work, "the forge could not be read")
             return
-        if there is None and not listed:
-            await self._unchecked(
-                work, "the session's owner may not list that branch on the forge"
-            )
-            return
+        if there is None:
+            try:
+                sees = await asyncio.to_thread(listed)
+            except Exception:
+                log.warning(
+                    "work: the right to list %s was not read", branch, exc_info=True
+                )
+                await self._unchecked(work, "the right to list it could not be read")
+                return
+            if not sees:
+                await self._unchecked(
+                    work, "the session's owner may not list that branch on the forge"
+                )
+                return
         if there is None:
             raise RunRefused(
                 f"{repository} has no branch {branch}: the next agents and the landing read your work there, not in "
@@ -2790,6 +2953,57 @@ def _left_behind(
         else:
             base = spec.base
     return base, family_base, error.made_from, base_remote, family_remote
+
+
+def _asked(run: Run) -> datetime:
+    """When the run was asked for: the stay of its task it works for."""
+    return run.asked_at or run.started_at
+
+
+def _same_stay(run: Run, task: TaskInfo) -> bool:
+    """Whether the task is still in the stay the run was asked for: as the board checks an agent's changes."""
+    return run.column == task.stage and (
+        task.stage_since is None or _asked(run) >= task.stage_since
+    )
+
+
+def _why_not_back(run: Run, task: TaskInfo, sessions: Sequence[Run]) -> str | None:
+    """Why an agent whose run ended may not go on with its task, in words for the agent; None when it may: its session
+    ended by itself, its task is still in the same stay, and no other agent took its place. `sessions`: the task's."""
+    start = "Tell your person: to go on, they start an agent on the task."
+    label = task.workflow.label
+    if task.archived:
+        return f"#{task.id} is archived: you no longer work on it."
+    if task.landed:
+        return f"#{task.id} landed: you no longer work on it."
+    if run.column != task.stage:
+        return (
+            f"#{task.id} left {label(run.column)} while you were stopped, and it is in {label(task.stage)} now: you no "
+            f"longer work on it. {start}"
+        )
+    if not _same_stay(run, task):
+        return (
+            f"#{task.id} left {label(run.column)} and came back while you were stopped: you no longer work on it. "
+            f"{start}"
+        )
+    if run.status is not RunStatus.EXITED:
+        return f"Your run on #{task.id} was stopped: you no longer work on it. {start}"
+    if any(
+        other.id != run.id
+        and (
+            (other.live and other.origin is Origin.LINKED)
+            or (
+                other.agent == run.agent
+                and (other.live or (other.session_id and _asked(other) > _asked(run)))
+            )
+        )
+        for other in sessions
+    ):
+        return (
+            f"Another agent took your place on #{task.id} while you were stopped: you no longer work on it. Tell your "
+            "person to go on with that one."
+        )
+    return None
 
 
 def _back_to(run: Run, ended: Run) -> Run:

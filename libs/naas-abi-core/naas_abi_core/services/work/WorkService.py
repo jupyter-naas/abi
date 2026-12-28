@@ -60,6 +60,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
 from naas_abi_core.engine.call_context import (
@@ -2485,7 +2486,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     session_id,
                     exc_info=True,
                 )
-            listed = self._may_list(work.repository, work.branch)
+            listed = partial(self._may_list, work.repository, work.branch)
             self._in(workspace, lambda w: w.runs.check_pushed(work, head, listed))
 
     def _may_list(self, repository: str, branch: str) -> bool:
@@ -2572,12 +2573,17 @@ class WorkService(CoordinatorOperations, ServiceBase):
         """The task linked to the session, in the project of its container. A run's agent reads its brief, and can call,
         a moment before the run links its session: while a run of the project may be starting it, the link is read
         again, for `LINK_SECONDS` at most, less and less often: a session of no task waits too while another run
-        starts. A session whose run works on without its link is refused at once."""
+        starts. A session whose run works on without its link is refused at once. A session that ended by itself and
+        came back (its person answered after an idle stop) gets its task again here, if no report did it; one that may
+        not is told why (`RunService.why_no_task`), when its owner may read that task."""
 
         async def linked(
             work: WorkspaceWork,
         ) -> tuple[board_models.Task | None, bool]:
             agent = board_models.AgentLink(session_id)
+            if (task := await work.board.linked_task(agent)) is not None:
+                return task, False
+            await work.runs.bring_back(session_id)
             if (task := await work.board.linked_task(agent)) is not None:
                 return task, False
             if await work.runs.may_be_starting(project_id, session_id):
@@ -2593,9 +2599,38 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 break
             time.sleep(pause)
             pause = min(2 * pause, LINK_POLL_MAX_SECONDS)
+        if task is None:
+            task = self._unlinked_task(session_id, project_id, workspace)
         if task is None or task.project_id != project_id:
             raise WorkNotFound(NO_LINKED_TASK)
         return task
+
+    def _unlinked_task(
+        self, session_id: str, project_id: int, workspace: str
+    ) -> board_models.Task | None:
+        """The task of a session with no link, when its run goes on after all. `WorkNotFound` with the reason for one
+        that lost its task, if its owner may still read it; None for any other."""
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[board_models.Task | None, tuple[int, str] | None]:
+            why = await work.runs.why_no_task(project_id, session_id)
+            if why is not None:
+                return None, why
+            return await work.board.linked_task(
+                board_models.AgentLink(session_id)
+            ), None
+
+        task, lost = self._in(workspace, read)
+        if lost is None:
+            return task
+        task_id, why = lost
+        try:
+            card, place = self._task_place(task_id)
+            self._require_task("GetTask", card, place)
+        except (WorkNotFound, PermissionDeniedError):
+            return None
+        raise WorkNotFound(why)
 
     def _require_work_feature(self, workspace: str) -> None:
         """The caller may use the `work` feature in the workspace (`nexus:UseFeature` on its switch), as the Work

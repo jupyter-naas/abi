@@ -59,6 +59,7 @@ from naas_abi_core.services.work.board.domain.models import (
     TaskNotFound,
     Workflow,
 )
+from naas_abi_core.services.work.board.domain.plan import parse_plan
 from naas_abi_core.services.work.board.domain.uploads import AgentUploads
 
 pytestmark = pytest.mark.anyio
@@ -454,6 +455,25 @@ async def test_only_the_scoping_agent_splits_its_task(family):
         match=r"^Only a scoping agent splits its task: #\d+ is in Ready\. Ask me to add subtasks from its panel instead\.$",
     ):
         await ops.handle("box:w6:p1", "split", {"plan": PLAN})
+
+
+async def test_a_task_whose_workflow_splits_in_no_column_says_so(family, monkeypatch):
+    board, ops, parent = family
+    whole = await board.workflow_of(parent)
+    none = dataclasses.replace(
+        whole,
+        columns=tuple(dataclasses.replace(c, split=False) for c in whole.columns),
+    )
+
+    async def without(_task):
+        return none
+
+    monkeypatch.setattr(board, "workflow_of", without)
+    said = rf"^#{parent.id} can't be split: its workflow has no column where "
+    with pytest.raises(InvalidTask, match=said + "an agent splits a task. Ask me to"):
+        await ops.handle("box:w6:p1", "split", {"plan": PLAN})
+    with pytest.raises(InvalidTask, match=said + "a task splits.$"):
+        await board.split(parent.id, parse_plan(PLAN))
 
 
 async def test_a_scoping_agent_from_an_earlier_stay_can_t_split(family):

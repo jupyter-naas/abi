@@ -430,11 +430,14 @@ def test_a_profile_with_only_ask_reaches_the_route(world: World):
 
 def test_a_user_without_the_feature_gets_404(world: World):
     """A key only narrows: the owner who may not use the feature gets 404, in
-    the workspace and in a project of it."""
+    the workspace and in a project of it. The answer says why: the agent has
+    nothing else to tell its person."""
     project = world.project()
     for container in (None, project):
         session = world.start("tooled", name=WITHOUT_FEATURE, container=container)
-        assert world.post(world.key(session.id)).status_code == 404, container
+        refused = world.post(world.key(session.id))
+        assert refused.status_code == 404, container
+        assert "may no longer use agent sessions" in refused.json()["detail"]
 
 
 # -- the key stops working with its session --------------------------------------------

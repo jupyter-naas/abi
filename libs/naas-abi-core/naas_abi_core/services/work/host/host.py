@@ -53,6 +53,7 @@ from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, TypeVar
 
 from naas_abi_core.engine.call_context import as_service_account
@@ -449,6 +450,7 @@ class WorkHost:
                     landing=self.landing,
                     heads=self._heads,
                 )
+                work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()
                 self._workspaces[workspace] = work
                 self._organisation_of_workspace[workspace] = organisation
@@ -1032,8 +1034,15 @@ class WorkHost:
         loop = self._loop
         if loop is None or not self.serving:
             return
-        if session_id not in self._following and not any(
-            org.knows(session_id) for org in list(self._organisations.values())
+        if (
+            session_id not in self._following
+            and not any(
+                org.knows(session_id) for org in list(self._organisations.values())
+            )
+            # A run's session that ended by itself, and may go on.
+            and not any(
+                session_id in work.runs.away for work in list(self._workspaces.values())
+            )
         ):
             return
         with as_service_account("engine"):
@@ -1071,6 +1080,7 @@ class WorkHost:
                 org.reported(session_id)
         found = self._following.get(session_id)
         if found is None:
+            await self._back_again(session_id)
             return
         workspace, task_id = found
         await self._see_run(session_id, task_id)
@@ -1085,6 +1095,25 @@ class WorkHost:
             log.exception(
                 "work host: the report of agent session %s failed", session_id
             )
+
+    async def _back_again(self, session_id: str) -> None:
+        """The report of a run's session that ended by itself: when it runs again, its run goes on, and the host
+        follows it again (`_came_back`)."""
+        for work in list(self._workspaces.values()):
+            task_id = work.runs.away.get(session_id)
+            if task_id is None:
+                continue
+            try:
+                await work.runs.report(task_id, session_id)
+            except Exception:
+                log.exception(
+                    "work host: the report of agent session %s failed", session_id
+                )
+
+    def _came_back(self, workspace: str, task_id: int, session_id: str) -> None:
+        """A run's session goes on after it ended: followed again, and read for the waits."""
+        self._following[session_id] = (workspace, task_id)
+        self._followed(session_id)
 
     async def _follow_up(self, workspace: str, work: WorkspaceWork) -> None:
         """Follows the workspace's live sessions, each one's state read again (`WorkspaceWork.follow_up`). It forgets

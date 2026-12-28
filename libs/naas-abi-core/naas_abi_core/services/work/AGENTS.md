@@ -422,6 +422,17 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
   followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
   names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
+- **A session that comes back.** An agent that ends its turn on a question to its person stops at the idle limit of the
+  `agent_session` service: its run is `exited` and its task has no agent. The person's answer starts the same session
+  again, with its conversation, and its run goes on (`RunService._come_back`): live again, linked for the stay it was
+  asked for, and followed by the host (`on_back`). Only while the task is in that stay of that column (the rule of
+  `check_agent_writes`), and while no other agent took its place: one linked by hand, a live run of the same agent of
+  the workflow, or a later one that had a session (`_why_not_back`). A run that was stopped, by a person or by the
+  service, never comes back this way. `RunService.away` keeps the ended sessions that may come back: a run's end adds
+  one, and each follow-up puts it right from the runs it reads, with no read of those sessions. The host takes the
+  reports of these sessions too. When the report is lost, a later one or the agent's first tool call does it
+  (`bring_back`). It is done under the task's lock, so a start of another agent and a return never both win. A state
+  that can't be read decides nothing: the call says to try again.
   Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
@@ -546,7 +557,11 @@ composed (the host tests that need none).
   moment before its run links its session: while a run of the project may be starting or resuming it
   (`RunService.may_be_starting`), the link is read again, for 10 s at most (`LINK_SECONDS`), less and less often (0.1 s,
   then twice as long each time, up to 2 s). A run that works on without its link never gets it back: its session is
-  refused at once. With the call's context
+  refused at once. A session that ended by itself and came back has its task again (see "A session that comes back"),
+  at this call when no report did it. One that may not is told why in words, and what its person can do
+  (`RunService.why_no_task`: its task left the column, came back to it, landed or is archived, another agent took its
+  place, its run was stopped), when its owner may still read that task; else the words are those of a session with no
+  task. With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
@@ -1734,7 +1749,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     refused while the forge lacks the branch, then while it lacks the clone's last commit; then it goes on.
 
   `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
-  PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,
+  PostgreSQL, in CI. `host/landing_live_test.py` runs those that land a task (not the push check, the hidden branch
+  and the compare branch) on live scratch repositories: Forgejo as the default forge,
   GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
   forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
   otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch

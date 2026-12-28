@@ -198,11 +198,8 @@ def check_agent_land(workflow: Workflow, column: str) -> None:
 
 
 def split_columns(workflow: Workflow) -> str:
-    """The labels of the columns tasks split in, for a refusal: "Scoping", "Scoping or Design"."""
-    return (
-        " or ".join(column.label for column in workflow.columns if column.split)
-        or "no column"
-    )
+    """The labels of the columns tasks split in, for a refusal: "Scoping", "Scoping or Design"; empty for none."""
+    return " or ".join(column.label for column in workflow.columns if column.split)
 
 
 def author_in(workflow: Workflow, column: str) -> str:
