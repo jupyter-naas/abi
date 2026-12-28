@@ -37,6 +37,7 @@ from urllib.parse import unquote, urlparse
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FileTooBigError,
+    FileWriteError,
     InvalidContentError,
     Session,
 )
@@ -51,7 +52,7 @@ from naas_abi_core.services.work.board.domain.files import (
 from naas_abi_core.services.work.board.domain.models import InvalidTask
 from naas_abi_core.services.work.board.domain.plan import parse_new_task, parse_subtask
 from naas_abi_core.services.work.runs.domain.agent_tools import TASK_TOOLS
-from naas_abi_core.services.work.WorkPorts import WorkInvalid, WorkUnavailable
+from naas_abi_core.services.work.WorkPorts import WorkInvalid, WorkNotFound, WorkUnavailable
 
 # Where a session's start clones its repository: ``/sandbox/<name>``.
 CLONES = "/sandbox"
@@ -215,7 +216,8 @@ class Tools:
         files = [self._to_sandbox(file) for file in done["files"]]
         given = [f for f in files if "path" in f]
         if files and not given:
-            raise WorkInvalid(files[0]["error"])
+            errors = "; ".join(f"{f['name']}: {f['error']}" for f in files)
+            raise WorkInvalid(f"No file of #{done['id']} is in your sandbox. {errors}")
         lines = [
             f"- {f['name']}: {f['path']}" if "path" in f else f"- {f['name']}: {f['error']}"
             for f in files
@@ -226,8 +228,16 @@ class Tools:
         return Answer({"id": done["id"], "files": files}, said)
 
     def _to_sandbox(self, file: dict[str, Any]) -> dict[str, Any]:
-        """Writes one file of the task into the session's sandbox: the file with
-        its ``path`` there, or the ``error`` of one too big for the sandbox."""
+        """One file of the task with its ``path`` in the session's sandbox, or
+        with the ``error`` that kept it out: the agent still learns where the
+        others are."""
+        try:
+            return {**file, "path": self._written(file)}
+        except (FileTooBigError, FileWriteError, WorkInvalid, WorkNotFound) as exc:
+            return {**file, "error": str(exc)}
+
+    def _written(self, file: dict[str, Any]) -> str:
+        """Writes one file of the task into the session's sandbox: its path."""
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES) as data:
             digest = hashlib.sha256()
             offset = 0
@@ -240,19 +250,16 @@ class Tools:
                 data.write(chunk)
                 offset += len(chunk)
             if offset != file["size"] or digest.hexdigest() != file["sha256"]:
-                raise WorkInvalid(f"{file['name']} came damaged: run `task_files` again.")
-            try:
-                # No content type: an image keeps its name (a pasted one gets a new one).
-                link = self.sessions.add_file(
-                    self.session.id,
-                    name=file["name"],
-                    content_type=None,
-                    data=_chunks(data),
-                    size=offset,
-                )
-            except FileTooBigError as exc:
-                return {**file, "error": str(exc)}
-        return {**file, "path": unquote(urlparse(link["uri"]).path)}
+                raise WorkInvalid("It came damaged: run `task_files` again.")
+            # No content type: an image keeps its name (a pasted one gets a new one).
+            link = self.sessions.add_file(
+                self.session.id,
+                name=file["name"],
+                content_type=None,
+                data=_chunks(data),
+                size=offset,
+            )
+        return unquote(urlparse(link["uri"]).path)
 
     def _attach(self, paths: list[str]) -> Answer:
         with ExitStack() as opened:

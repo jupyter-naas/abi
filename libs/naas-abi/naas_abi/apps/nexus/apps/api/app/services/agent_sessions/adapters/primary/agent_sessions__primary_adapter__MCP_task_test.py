@@ -92,7 +92,12 @@ from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapte
 from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumentAdapter import (  # noqa: E501
     ProfileStoreDocumentAdapter,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind, InvalidContentError
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    FileTooBigError,
+    FileWriteError,
+    InvalidContentError,
+)
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS as TASK_TOOL_NAMES
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
@@ -561,6 +566,54 @@ def test_task_files_puts_the_tasks_files_in_the_sandbox(world: World):
         assert path.read_bytes() == data
         assert str(path) in _text(answer)
     assert Path(given["shot.png"]["path"]).name == "shot.png"
+
+
+def test_a_file_that_does_not_arrive_keeps_its_error_and_the_others_their_paths(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    _project_id, task, session = _building(world)
+    with world.served.client("ada") as client:
+        for name in ("a.txt", "big.txt", "broken.txt", "damaged.txt", "z.txt"):
+            url = f"{PREFIX}/tasks/{task}/files"
+            sent = client.post(url, params={"name": name}, content=name.encode())
+            assert sent.status_code < 300, sent.text
+    add_file, agent_task = world.agent.add_file, world.work.agent_task
+    failing = {
+        "big.txt": FileTooBigError("At most 3 bytes."),
+        "broken.txt": FileWriteError("The sandbox did not take the file."),
+    }
+
+    def add(session_id: str, *, name: str, **given: Any) -> Any:
+        if name in failing:
+            raise failing[name]
+        return add_file(session_id, name=name, **given)
+
+    def files(session_id: str, container: str, op: str, args: dict[str, Any]) -> Any:
+        done = agent_task(session_id, container, op, args)
+        if op == "files":
+            for file in done["files"]:
+                if file["name"] == "damaged.txt":
+                    file["sha256"] = "0" * 64
+        return done
+
+    monkeypatch.setattr(world.agent, "add_file", add)
+    monkeypatch.setattr(world.work, "agent_task", files)
+
+    answer = world.tool(session, "task_files")
+
+    given = {f["name"]: f for f in _data(answer)["files"]}
+    for name in ("a.txt", "z.txt"):
+        assert Path(given[name]["path"]).read_text() == name
+        assert given[name]["path"] in _text(answer)
+    assert given["big.txt"]["error"] == "At most 3 bytes."
+    assert given["broken.txt"]["error"] == "The sandbox did not take the file."
+    assert "damaged" in given["damaged.txt"]["error"]
+    assert "- broken.txt: The sandbox did not take the file." in _text(answer)
+
+    # None of them arrives: a refusal, which names each file.
+    failing |= {name: FileTooBigError("At most 3 bytes.") for name in ("a.txt", "z.txt")}
+    refused = _refusal(world.tool(session, "task_files"))
+    assert all(f"{name}: " in refused for name in given)
 
 
 def test_task_attach_attaches_files_of_the_sandbox(world: World):

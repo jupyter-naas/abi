@@ -149,6 +149,9 @@ MIN_GAP = 1e-6
 # What a move writes between its events and its task's card, by the stage-change protocol: the run that starts with it.
 # Called with the card version as read and the move's op id.
 InFlight: TypeAlias = Callable[[int, str], Awaitable[None]]
+# What an agent's move asks just before the task enters a column (the task, its workflow, the column): it raises to
+# refuse the move, which then changed nothing.
+Entering: TypeAlias = Callable[[Task, Workflow, str], Awaitable[None]]
 # The fields whose edits carry the version they started from.
 TEXT_FIELDS = ("title", "description")
 
@@ -2660,7 +2663,12 @@ class TaskBoard:
         agents of its column."""
         return (await self.agent_take(agent)).approval
 
-    async def agent_take(self, agent: AgentLink, stage: str | None = None) -> Taken:
+    async def agent_take(
+        self,
+        agent: AgentLink,
+        stage: str | None = None,
+        entering: Entering | None = None,
+    ) -> Taken:
         """The agent moves its task to `stage`, along an edge of its workflow that agents take, from the column it is
         in; without `stage`, it approves it, along its column's approving edge (Security → QA on Standard). A column of
         Standard that a copy of Standard dropped means the next one it keeps (see `onward`). An edge with `note` takes a note from
@@ -2672,18 +2680,11 @@ class TaskBoard:
         task moves once every agent started during its stay voted for the same column (see `tally`), each approval then
         recorded signed by its voter. Voting for different columns holds the task until you step in. The agent that
         lands never votes, nor does one in a column without voting agents (one you linked there, or one whose agent
-        was removed since it started): their moves go at once."""
-        return await self._take(agent, await self._agent_pick(stage))
+        was removed since it started): their moves go at once.
 
-    async def agent_enters(
-        self, agent: AgentLink, stage: str | None = None
-    ) -> str | None:
-        """The column `agent_take` would move the agent's task into, once every vote of its column is in; None when
-        the task stays where it is all the same (`stays_held`). Raises as `agent_take` for an edge no agent takes."""
-        task = await self.task_of_agent(agent)
-        workflow = await self.workflow_of(task)
-        edge = (await self._agent_pick(stage))(workflow, task.stage)
-        return None if stays_held(task, workflow, edge) else edge.target
+        `entering` is asked under the board's lock, once the votes are counted, and only when the task leaves its
+        column: what it raises refuses the move, with nothing saved (no vote, no approval)."""
+        return await self._take(agent, await self._agent_pick(stage), entering)
 
     async def _agent_pick(self, stage: str | None) -> Callable[[Workflow, str], Edge]:
         """What chooses the edge of an agent's move to `stage`, or of its approval without one."""
@@ -2700,7 +2701,10 @@ class TaskBoard:
         )
 
     async def _take(
-        self, agent: AgentLink, pick: Callable[[Workflow, str], Edge]
+        self,
+        agent: AgentLink,
+        pick: Callable[[Workflow, str], Edge],
+        entering: Entering | None = None,
     ) -> Taken:
         """The agent takes the edge `pick` chooses from the task's column: checked, voted, noted and moved with the board
         locked, so the task can't leave the agent's stay in between."""
@@ -2739,6 +2743,9 @@ class TaskBoard:
                 signers = ballot.voters
                 if len(order) < 2:
                     task = before  # one agent: nothing to keep, as before several agents per column
+            held = stays_held(task, workflow, edge)
+            if entering is not None and not held:
+                await entering(task, workflow, edge.target)
             notes = []
             if edge.approves:
                 body = f"Approved by {workflow.label(task.stage)}"
@@ -2753,7 +2760,7 @@ class TaskBoard:
                             self._clock(),
                         )
                     )
-            if stays_held(task, workflow, edge):
+            if held:
                 moved = await self._save(task) if task is not before else before
             else:
                 moved = await self._enter(

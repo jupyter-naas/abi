@@ -303,8 +303,13 @@ The `after:` line is optional: it lists the positions in the plan of the subtask
 Running `task.split` again gives the job a new plan, and replaces only the subtasks that haven't started. The ones that have started stay as they are, whether they landed, are in flight, are held, were moved back to Ready by hand or had a session: `task.family` lists the subtasks and where each stands. Write only the new subtasks. In `after:`, a bare number is a position in the plan and `#<id>` is a kept subtask, like `after: 1, #283`. A new subtask waits for a kept one only when its `after:` line names it. A subtask that hasn't started can't be named with `#`: give its position in the plan. A kept subtask that came after a replaced one loses that link, and a note on the task says so. A task has at most 20 subtasks, kept and new together. {then}"""
 
 
-def landing_again(stay: Stay, then: str = "") -> str:
-    """How the agent lands the task again, in the column that lands, and what `then` happens: empty elsewhere."""
-    if not stay.workflow.lands_in(stay.column):
-        return ""
-    return f"When the way is clear, run `task.land`{then}."
+# An agent has no tool that lands a task: a person does it, with Retry.
+WAY_IS_CLEAR = (
+    "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again "
+    "with Retry."
+)
+
+
+def landing_again(stay: Stay) -> str:
+    """What the agent does in the column that lands once the task can land again: empty elsewhere."""
+    return WAY_IS_CLEAR if stay.workflow.lands_in(stay.column) else ""

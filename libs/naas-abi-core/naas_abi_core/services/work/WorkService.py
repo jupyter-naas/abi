@@ -60,7 +60,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
 from naas_abi_core.engine.call_context import (
     CallContext,
@@ -194,6 +194,7 @@ if TYPE_CHECKING:
         SessionEventStream,
     )
     from naas_abi_core.services.iam.IAMPorts import IIAMService
+    from naas_abi_core.services.work.board.domain.agent_ops import AgentTaskOps
     from naas_abi_core.services.work.host.organisation import OrganisationBinding
 
 log = logging.getLogger(__name__)
@@ -2353,7 +2354,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
         person without that scope: what follows from it on the board (the next column's agents start, a landing) is
         the work service's, as after that person's own move, and a key of one session holds no right to start
         another one. The person's own rights still decide each of these: a move into the column that lands needs their
-        `LandTask`, and their right to merge into the repository, as their own move there does."""
+        `LandTask`, and their right to merge into the repository, as their own move there does. The board asks it while
+        it makes the move (`_agent_change`): a vote, or an approval that a hold keeps in place, needs neither."""
         _session_id(session_id)
         if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
             refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
@@ -2402,18 +2404,14 @@ class WorkService(CoordinatorOperations, ServiceBase):
             else:
                 self._require_task(action, card, workspace)
 
-        async def operate(work: WorkspaceWork) -> dict[str, Any]:
-            if work.agent_ops is None:
-                raise WorkUnavailable("This work service runs no operations of agents.")
-            return await work.agent_ops.handle(session_id, op, dict(args))
-
-        if op in ("move", "approve"):
-            stage = args.get("stage") if op == "move" else None
-            if op == "approve" or isinstance(stage, str):
-                self._require_agent_landing(session_id, stage, card, workspace)
         changes = not reads and op not in AGENT_TASK_STAGED
-        with _past_the_key() if changes else contextlib.nullcontext():
-            done = self._in(workspace, operate)
+        if changes:
+            done = self._agent_change(session_id, op, args, card, workspace)
+        else:
+            done = self._in(
+                workspace,
+                lambda work: _agent_ops_of(work).handle(session_id, op, dict(args)),
+            )
         if changes:
             self._record(
                 f"agent_{op}",
@@ -2425,31 +2423,47 @@ class WorkService(CoordinatorOperations, ServiceBase):
             )
         return _plain_json(done)
 
-    def _require_agent_landing(
+    def _agent_change(
         self,
         session_id: str,
-        stage: str | None,
+        op: str,
+        args: dict[str, Any],
         card: board_models.Task,
         workspace: str,
-    ) -> None:
-        """An agent's move (its approval without `stage`) into the column that lands lands the task as the session's
-        owner: they need what `_require_landing` asks for their own move. A move the board refuses raises here."""
+    ) -> dict[str, Any]:
+        """An agent's change on its task, as the session's owner without the key's scope. A move into the column that
+        lands lands the task as that person: they need what `_require_landing` asks for their own move. Only the board
+        knows whether a move lands it, once it counted the votes under its lock. So it stops there, with nothing
+        changed, and says where the task would land; the right is asked for that place, and the move is made again. It
+        goes through only when it lands there: what changed in between (a hold, a vote, the workflow, the landing or its
+        repository) is asked for in its turn."""
+        allowed: set[_LandsIn] = set()
 
-        async def landing(
-            work: WorkspaceWork,
-        ) -> tuple[str | None, int | None] | None:
-            agent = board_models.AgentLink(session_id)
-            target = await work.board.agent_enters(agent, stage)
-            if target is None:
-                return None
-            task = await work.board.task_of_agent(agent)
-            workflow = await work.board.workflow_of(task)
-            return await _lands_on_entering(work, task, workflow, target)
+        async def operate(work: WorkspaceWork) -> dict[str, Any] | _Lands:
+            async def entering(
+                task: board_models.Task, workflow: board_models.Workflow, target: str
+            ) -> None:
+                place = await _lands_on_entering(work, task, workflow, target)
+                if place is not None and place not in allowed:
+                    raise _Lands(place)
 
-        lands = self._in(workspace, landing)
-        # The person's right, not the key's: a session's key holds none to land.
+            try:
+                return await _agent_ops_of(work).handle(
+                    session_id, op, dict(args), entering=entering
+                )
+            except _Lands as lands:
+                return lands
+
         with _past_the_key():
-            self._require_landing(lands, card, workspace)
+            for _ in range(LANDING_CHECKS):
+                done = self._in(workspace, operate)
+                if not isinstance(done, _Lands):
+                    return done
+                self._require_landing(done.place, card, workspace)
+                allowed.add(done.place)
+        raise WorkConflict(
+            f"Where #{card.id} lands changed while it was moved: try again."
+        )
 
     def _session_project(self, container: str) -> tuple[int, str]:
         """The project of a session's container (the `work:project` that is it or holds it) and its workspace, once
@@ -2474,7 +2488,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
     ) -> board_models.Task:
         """The task linked to the session, in the project of its container. A run's agent reads its brief, and can call,
         a moment before the run links its session: while a run of the project may be starting it, the link is read
-        again, for `LINK_SECONDS` at most."""
+        again, for `LINK_SECONDS` at most, less and less often: a session of no task waits too while another run
+        starts."""
 
         async def linked(
             work: WorkspaceWork,
@@ -2485,11 +2500,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return None, await work.runs.may_be_starting(project_id, session_id)
 
         until = time.monotonic() + LINK_SECONDS
+        pause = LINK_POLL_SECONDS
         while True:
             task, starting = self._in(workspace, linked)
             if task is not None or not starting or time.monotonic() >= until:
                 break
-            time.sleep(LINK_POLL_SECONDS)
+            time.sleep(pause)
+            pause = min(2 * pause, LINK_POLL_MAX_SECONDS)
         if task is None or task.project_id != project_id:
             raise WorkNotFound(NO_LINKED_TASK)
         return task
@@ -3164,12 +3181,34 @@ AGENT_TASK_STAGED = frozenset({"upload_start", "upload_chunk"})
 # The operations of `AgentTaskOps` that agents do not get here: landing, and the project's secrets.
 AGENT_TASK_REFUSED = frozenset({"land", "secrets", "secret_values"})
 NO_LINKED_TASK = "No task is linked to this agent."
-# How long an agent's first call waits for its run to link its session, and how often it reads the link again.
+# How long an agent's first call waits for its run to link its session, and the pause before it reads the link again:
+# the first one, doubled each time up to the longest.
 LINK_SECONDS = 10.0
 LINK_POLL_SECONDS = 0.1
+LINK_POLL_MAX_SECONDS = 2.0
+# How often an agent's move is made again when it would land the task in another place than the one just checked.
+LANDING_CHECKS = 3
 USE_FEATURE = "nexus:UseFeature"
 WORK_FEATURE = "work"
 WORK_FEATURE_NOT_USABLE = "You may not use Work in this workspace"
+
+
+# Where a task lands: its repository, and its pull request there (`landing_rules.lands_on_entering`).
+_LandsIn: TypeAlias = tuple[str | None, int | None]
+
+
+class _Lands(Exception):
+    """An agent's move would land its task in `place`, and nobody checked yet that its owner may: nothing changed."""
+
+    def __init__(self, place: _LandsIn) -> None:
+        super().__init__(place)
+        self.place = place
+
+
+def _agent_ops_of(work: WorkspaceWork) -> AgentTaskOps:
+    if work.agent_ops is None:
+        raise WorkUnavailable("This work service runs no operations of agents.")
+    return work.agent_ops
 
 
 def _past_the_key() -> contextlib.AbstractContextManager[Any]:

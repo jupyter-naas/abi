@@ -6,7 +6,8 @@ operation's text here, and a brief names it so, with its arguments by name: `coo
 operations (`task.*`) are tools of the same route (`task.move` is `task_move`), and their briefs keep the names
 `group.verb`, then their arguments, like a command line with no program: `task.move review`; one that takes a text says
 so: "`task.note` with the note as its text". Each of those briefs says once how a name reads as a tool
-(`briefs.OPERATIONS_ARE_TOOLS`). `task.land` and `secret.*` have no tool yet. Each name a brief
+(`briefs.OPERATIONS_ARE_TOOLS`), so it names only operations that have one. Landing has none: the landing agent leaves
+a note, and a person lands the task again. `secret.*` has none for a run's agent yet. Each name a brief
 uses is in `OPERATIONS` (a test reads every brief), so that the tools can be checked against one list.
 
 Not here: the Master's SQL console, which is not part of the work service (its actions are `work` API calls).
@@ -29,7 +30,6 @@ OPERATIONS: dict[str, str] = {
     "task.new": "Adds a task for work outside this one, its text `=== <title>` then its description.",
     "task.subtask": "Adds a subtask to the task's family, its text `=== <title>` then its description.",
     "task.split": "Splits the task into subtasks, its text the plan: one `=== <title>` section per subtask.",
-    "task.land": "Lands the task again, once its landing agent cleared the way.",
     "task.workflow": "Lists the saved workflows; with a name, puts the task on another one before its build starts.",
     # Secrets, by name: an agent never reads a value.
     "secret.list": "Lists the secrets the agent may use: their names, levels and descriptions.",

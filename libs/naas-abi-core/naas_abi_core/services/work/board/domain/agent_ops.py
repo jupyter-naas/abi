@@ -5,7 +5,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from naas_abi_core.services.work.board.domain.board import TaskBoard
+from naas_abi_core.services.work.board.domain.board import Entering, TaskBoard
 from naas_abi_core.services.work.board.domain.comes_after import after_json, links_seen
 from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.files import (
@@ -98,9 +98,15 @@ class AgentTaskOps:
         self._task_secrets = task_secrets
 
     async def handle(
-        self, session_id: str, op: str, args: dict[str, Any]
+        self,
+        session_id: str,
+        op: str,
+        args: dict[str, Any],
+        *,
+        entering: Entering | None = None,
     ) -> dict[str, Any]:
-        """Runs `op` for the agent session `session_id`, whose task is the one linked to it."""
+        """Runs `op` for the agent session `session_id`, whose task is the one linked to it. `entering` is asked before
+        a move or an approval takes the task into another column (see `TaskBoard.agent_take`)."""
         agent = AgentLink(session_id)
         taken: dict[str, Any] = {}
         match op:
@@ -183,7 +189,7 @@ class AgentTaskOps:
                     heads(offered, args["head"])
                 try:
                     taken = await self._taken(
-                        await self._board.agent_take(agent, stage)
+                        await self._board.agent_take(agent, stage, entering)
                     )
                 except BaseException:
                     if heads is not None and offered is not None:
@@ -214,7 +220,9 @@ class AgentTaskOps:
             case "note_at":
                 await self._note_at(agent, args.get("comment"))
             case "approve":
-                taken = await self._taken(await self._board.agent_take(agent))
+                taken = await self._taken(
+                    await self._board.agent_take(agent, entering=entering)
+                )
             case "land":
                 task = await self._board.task_for_agent(agent)
                 check_agent_land(await self._board.workflow_of(task), task.stage)

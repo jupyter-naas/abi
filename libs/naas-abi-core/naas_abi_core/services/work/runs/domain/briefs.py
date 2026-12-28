@@ -30,6 +30,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.moves import (
     NOTHING,
+    WAY_IS_CLEAR,
     Stay,
     landing_again,
     late_subtasks,
@@ -183,32 +184,31 @@ def _secrets_listed(secrets: Sequence[SecretInfo]) -> str:
     return "\n".join(line(secret) for secret in secrets)
 
 
+# A run's agent has no tool for the secrets yet.
+NO_SECRET_TOOL = (
+    "No tool lets you use them yet. When your work needs one, ask me, and say which one by its name and what for. "
+    "Never ask for a value, print one, write one to a file, commit one, or put one in a note or a description."
+)
+
+
 def _secrets(task: TaskBrief) -> str:
-    """The secrets the project's agents may use, after the files, and how to use one without seeing it: nothing
-    without any."""
+    """The project's secrets, by name, after the files, and what the agent does when it needs one: nothing without
+    any."""
     if not task.secrets:
         return ""
-    name = task.secrets[0].name
     return f"""
 
-Secrets this project's agents may use, by name. You never see their values:
+Secrets of this project, by name. You never see their values:
 {_secrets_listed(task.secrets)}
 
-`secret.run NAME [NAME…] -- <command> [args…]` runs one command with the named secrets in its environment, as $NAME. Write $NAME inside single quotes, so your own shell doesn't expand it first:
-
-    secret.run {name} -- sh -c 'curl -H "Authorization: Bearer ${name}" https://…'
-
-Each value shows as *** in the command's output, and each use is recorded. `secret.list` lists them again. Never print a value, write one to a file, commit one, or put one in a note or a description: refer to a secret by its name."""
+{NO_SECRET_TOOL}"""
 
 
 def _secrets_added(secrets: Sequence[SecretInfo], since: str) -> str:
-    """For a resumed agent: the secrets added `since`, with the rules in short, since its brief may have had none."""
+    """For a resumed agent: the secrets added `since`, with the rules, since its brief may have had none."""
     if not secrets:
         return ""
-    return (
-        f"Secrets added {since}, for `secret.run NAME -- <command>` (your shell must not expand $NAME: single "
-        f"quotes). Never print a value or write one anywhere:\n{_secrets_listed(secrets)}\n\n"
-    )
+    return f"Secrets added to the project {since}:\n{_secrets_listed(secrets)}\n\n{NO_SECRET_TOOL}\n\n"
 
 
 def _signed(summary: Summary) -> str:
@@ -1236,7 +1236,7 @@ Never commit, push, stash, reset or switch branches, here or anywhere else.{_new
 
 {_paragraphs(send_backs(stay), f"{needs_me}, write what you found with `task.note`, then stop: the task waits in {stay.here} for me.")}
 
-{_sentences(landing_again(stay, ": the work service ends this session, then lands the task again"), onward(stay, "To move it on,"), yours(stay))} `task.show` prints the task and its notes at any time.{_instructions(task)}"""
+{_sentences(landing_again(stay), onward(stay, "To move it on,"), yours(stay))} `task.show` prints the task and its notes at any time.{_instructions(task)}"""
 
 
 def _pull_request_landing_brief(
@@ -1247,12 +1247,12 @@ def _pull_request_landing_brief(
     prompt: str,
 ) -> str:
     """The landing agent of a task landing through its pull request: the forge could not merge it, or the push was
-    refused. It brings the branch up to date with the remote's target, in the task's checkout, and `task.land` pushes it
-    again and retries the merge."""
+    refused. It brings the branch up to date with the remote's target, in the task's checkout, and a person's Retry
+    pushes it again and retries the merge."""
     base = landing.base
     return f"""You're clearing the way for task #{task.task_id} "{task.title}" for {_where(task)} to land. I moved it to {stay.here}. Landing it failed: {landing.reason}{_flow(task, stay)}
 
-Landing merges the task's pull request #{landing.pull_request} on its forge, with rebase, instead of fast-forwarding {base} with git. `task.land` pushes the branch {landing.branch} again when it moved, waits for the pull request's checks, merges it, then removes the branch. This checkout is the task's, on {landing.branch}. Its builder's work is done: don't add to it.
+Landing merges the task's pull request #{landing.pull_request} on its forge, with rebase, instead of fast-forwarding {base} with git. My Retry pushes the branch {landing.branch} again when it moved, waits for the pull request's checks, merges it, then removes the branch. This checkout is the task's, on {landing.branch}. Its builder's work is done: don't add to it.
 
 Check git yourself before you decide: the reason and the notes may be out of date.{_then(notes)}
 
@@ -1267,7 +1267,7 @@ Never commit, push, stash, reset or switch branches, here or anywhere else.{_new
 
 {_paragraphs(send_backs(stay), f"If the rebase stops at a conflict, or this checkout needs me, write what you found with `task.note`, then stop: the task waits in {stay.here} for me.")}
 
-{_sentences(landing_again(stay, ": the work service ends this session, then lands the task again"), onward(stay, "To move it on,"), yours(stay))} `task.show` prints the task and its notes at any time.{_instructions(task)}"""
+{_sentences(landing_again(stay), onward(stay, "To move it on,"), yours(stay))} `task.show` prints the task and its notes at any time.{_instructions(task)}"""
 
 
 def landing_note(task_id: int, reason: str, notes: Sequence[NoteInfo] = ()) -> str:
@@ -1282,7 +1282,7 @@ def landing_note(task_id: int, reason: str, notes: Sequence[NoteInfo] = ()) -> s
     return (
         f"Landing task #{task_id} failed again: {reason}{written}\n\n"
         "Check git again before you decide. Clear the way as before, send it back if the fix needs a commit, or stop if "
-        "the checkout needs me. When the way is clear, run `task.land`."
+        f"the checkout needs me. {WAY_IS_CLEAR}"
     )
 
 

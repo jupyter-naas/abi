@@ -172,7 +172,7 @@ ENDINGS = {
     "final review": RULE_TO_MOVE,
     "final security": RULE_TO_APPROVE,
     "qa": "`task.show` prints the task and its notes at any time. Start by bringing the app up, listening on 127.0.0.1 only, if it has one, then tell me what you'd check and wait for me.",
-    "join": "When the way is clear, run `task.land`.",
+    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry.",
 }
 
 
@@ -459,7 +459,7 @@ def test_join_brief_carries_the_latest_notes():
             "done",
             (
                 "write what you found for the builder, then send it back:\n\n    task.note <your findings, as its text>\n"
-                "    task.move in_progress\n\nWhen the way is clear, run `task.land`."
+                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
             ),
         ),
     ],
@@ -586,10 +586,10 @@ def test_the_landing_agent_sends_work_back_waits_for_me_or_lands_again():
     )
     assert "then stop: the task waits in Done for me." in brief
     assert (
-        "When the way is clear, run `task.land`: the work service ends this session, then lands the task again."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
         in brief
     )
-    assert brief.index("task.move in_progress") < brief.index("task.land`")
+    assert brief.index("task.move in_progress") < brief.index("When the way is clear")
 
 
 CONFLICT = FailedLanding(
@@ -609,7 +609,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         "merges the task's pull request #41 on its forge, with rebase, instead of fast-forwarding main with git"
         in brief
     )
-    assert "`task.land` pushes the branch work/12-fix-the-login-redirect again" in brief
+    assert "My Retry pushes the branch work/12-fix-the-login-redirect again" in brief
     allowed = brief[brief.index("You may only:") : brief.index("Never ")]
     assert "`git fetch`" in allowed and "`git rebase <remote>/main`" in allowed
     assert "`git rev-parse --abbrev-ref main@{upstream}` prints" in allowed
@@ -622,7 +622,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         and "merges it, then removes the branch" in brief
     )
     assert (
-        "When the way is clear, run `task.land`: the work service ends this session, then lands the task again."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
         in brief
     )
 
@@ -680,7 +680,8 @@ def test_a_resumed_landing_agent_hears_why_landing_failed_again_and_what_was_wri
     assert "I pulled main in the shared checkout." in note
     assert (
         "Check git again before you decide." in note
-        and "When the way is clear, run `task.land`" in note
+        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
+        in note
     )
     assert "Notes" not in landing_note(12, PUSH_REJECTED)
 
@@ -1555,16 +1556,13 @@ SECRETS = (
     SecretInfo("TOKEN", "workspace", "The workspace's API token", T0),
 )
 WITH_SECRETS = dataclasses.replace(TASK, files=ATTACHED, secrets=SECRETS)
-SECRETS_SECTION = """Secrets this project's agents may use, by name. You never see their values:
+NO_TOOL = "No tool lets you use them yet. When your work needs one, ask me, and say which one by its name and what for. Never ask for a value, print one, write one to a file, commit one, or put one in a note or a description."
+SECRETS_SECTION = f"""Secrets of this project, by name. You never see their values:
 - STRIPE_KEY, for this project: Stripe test key
 - DATABASE_URL, for every project
 - TOKEN, for the workspace: The workspace's API token
 
-`secret.run NAME [NAME…] -- <command> [args…]` runs one command with the named secrets in its environment, as $NAME. Write $NAME inside single quotes, so your own shell doesn't expand it first:
-
-    secret.run STRIPE_KEY -- sh -c 'curl -H "Authorization: Bearer $STRIPE_KEY" https://…'
-
-Each value shows as *** in the command's output, and each use is recorded. `secret.list` lists them again. Never print a value, write one to a file, commit one, or put one in a note or a description: refer to a secret by its name."""
+{NO_TOOL}"""
 
 
 @pytest.mark.parametrize("kind", list(every_brief(TASK)))
@@ -1580,21 +1578,14 @@ def test_briefs_of_a_project_without_secrets_say_nothing_of_them(kind):
     assert "secret" not in every_brief(WITH_FILES)[kind].lower()
 
 
-def test_the_example_uses_one_of_the_project_s_own_secrets():
-    brief = scoping_brief(dataclasses.replace(TASK, secrets=SECRETS[1:2]), SCOPING)
-
-    assert (
-        "secret.run DATABASE_URL -- sh -c 'curl -H \"Authorization: Bearer $DATABASE_URL\" https://…'"
-        in brief
-    )
-
-
 def test_the_landing_brief_lists_no_secrets():
     assert "secret" not in landing_brief(WITH_SECRETS, REFUSED, LANDING, [], "").lower()
 
 
-ADDED = """Secrets added since then, for `secret.run NAME -- <command>` (your shell must not expand $NAME: single quotes). Never print a value or write one anywhere:
-- TOKEN, for the workspace: The workspace's API token"""
+ADDED = f"""Secrets added to the project since then:
+- TOKEN, for the workspace: The workspace's API token
+
+{NO_TOOL}"""
 
 
 def test_a_resumed_agent_hears_of_the_secrets_added_meanwhile():

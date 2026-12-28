@@ -533,7 +533,8 @@ composed (the host tests that need none).
   stored project's IAM container. The task is the one linked to the session (`TaskBoard.linked_task`, the board's
   `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." A run's agent has its brief a
   moment before its run links its session: while a run of the project may be starting it (`RunService.may_be_starting`),
-  the link is read again, for 10 s at most (`LINK_SECONDS`). With the call's context
+  the link is read again, for 10 s at most (`LINK_SECONDS`), less and less often (0.1 s, then twice as long each
+  time, up to 2 s). With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
@@ -546,9 +547,13 @@ composed (the host tests that need none).
   own task). `land`, `secrets` and `secret_values` are refused (landing and the secrets of agents come later), as is
   an unknown operation. A change that these checks let through then runs as the same person without the key's scope:
   what follows from it (the next column's agents start, a landing) is what follows from that person's own move, and a
-  key of one session holds no right to start another. So a `move` or an `approve` into the column that lands needs the
-  owner's `LandTask` and their right to merge into the repository, asked before the board moves the task
-  (`TaskBoard.agent_enters` gives the column), as for their own move there: a member's agent does not land. The
+  key of one session holds no right to start another. So a `move` or an `approve` that lands the task needs the
+  owner's `LandTask` and their right to merge into the repository, as their own move there: a member's agent does not
+  land. The move itself asks for it (`_agent_change`): the board asks `entering` (`TaskBoard.agent_take`) under its
+  lock, once the votes are counted, just before the task leaves its column. A move that would land the task stops there
+  with nothing saved, the right is asked for the place it lands in, and the move is made again; it goes through only
+  when it lands in a place that was checked (after 3 other places, `WorkConflict`). So a vote or an approval that leaves
+  the task where it is needs no right to land, and the vote that ends a dispute into the column that lands does. The
   board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
   recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
   `create_task`, `add_subtask` and `split` made (`made`; a proposal's id as `proposal`), never a read nor a staged part
@@ -1090,8 +1095,11 @@ Runs are read by task or by project: no read takes every run of the platform.
   operations.py` (`task.move`, `coordinator.escalate`…), which the agent has as a tool of the MCP server `abi`: its
   name with `_` for `.` and `-` (`task_move`). A fresh run brief says so once (`briefs.OPERATIONS_ARE_TOOLS`). The
   tools and their arguments are one table, `runs/domain/agent_tools.py`: `TOOLS` (the coordinators' and the Masters'),
-  and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). `task.land` and
-  the secret operations have no tool yet. The board's refusals to an agent name the tools too. A brief names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+  and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). So a run's
+  brief names only operations with a tool (a test reads every one). Landing has none: a landing agent whose way is clear
+  writes a note and stops, and a person lands the task again with Retry. `secret.run` and `secret.list` have none for a
+  run's agent yet: its brief lists the project's secrets by name and says to ask. The board's refusals to an agent name
+  the tools too. The grant of a secret to one sandbox is the `agent_session` service's.
 
 ## Landing on `source_control`
 

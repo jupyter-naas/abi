@@ -46,10 +46,10 @@ def test_a_tools_text_is_its_operations():
 
 
 def test_each_task_operation_with_a_tool_has_one_and_no_profile_group_gives_it():
-    """All but `task.land` (landing is the work service's) and the secrets; the session key names the same tools."""
+    """The session key names the same tools. Landing is no operation of an agent, and the secrets have no tool yet."""
     operations = {name for name in OPERATIONS if name.startswith("task.")}
 
-    assert {t.operation for t in TASK_TOOLS.values()} == operations - {"task.land"}
+    assert {t.operation for t in TASK_TOOLS.values()} == operations
     assert tuple(TASK_TOOLS) == tuple(sorted(TASK_TOOLS, key=WORK_TOOLS.index))
     assert set(TASK_TOOLS) == set(WORK_TOOLS)
     assert RUN_TASK not in GROUPS and not set(TASK_TOOLS) & set(TOOLS)

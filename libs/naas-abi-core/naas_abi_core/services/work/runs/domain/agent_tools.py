@@ -14,7 +14,7 @@ Master; else each call answers that it is not one.
 The group `task` (`TASK_TOOLS`) is a run's agent's: the operations on the task linked to its session. No profile names
 it: every session in a `work:project` has it. The route runs its calls itself (`WorkService.agent_task`, and the
 session's sandbox for `task_files` and `task_attach`), so these tools are not in `TOOLS`, which the host calls.
-`task.land` and `secret.*` have no tool yet.
+Landing a task has no tool, and `secret.*` has none yet: no brief of a run names them.
 
 Domain code: no ABI service is imported here."""
 
