@@ -293,7 +293,7 @@ def test_a_new_task_s_description_may_start_with_after_in_lowercase_prose():
         ("===\nbody", "The task has no title"),
         (
             "=== A\n=== B",
-            "`work task new` adds one task at a time and this has 2: run it once for each.",
+            "`task_new` adds one task at a time and this has 2: run it once for each.",
         ),
         (
             "=== A\nafter: #32\nText",

@@ -200,6 +200,11 @@ class Program:
     # Claude Code's ACP adapter: ``{"claudeCode": {"options": {"allowedTools":
     # ["mcp__abi"]}}}``.
     tools_meta: Mapping[str, Any] = field(default_factory=dict)
+    # The same for the agent of a work's run (a session with the Work tools of
+    # its own task, ``McpKeyPorts.WORK_TOOLS``): its profile may have
+    # ``ask_agent`` too, which still asks, so this names those tools one by one
+    # (``mcp__abi__task_show``...), never the whole server.
+    task_tools_meta: Mapping[str, Any] = field(default_factory=dict)
 
     def slot(self, name: str) -> SecretSlot | None:
         return next((s for s in self.secrets if s.name == name), None)
@@ -266,6 +271,7 @@ def check_program(program: Program) -> None:
         raise ValueError(f"{where}: mcp_timeout_ms is positive")
     check_terminal(program.terminal, program.terminal_env, where)
     check_tools_meta(program.tools_meta, where)
+    check_tools_meta(program.task_tools_meta, where, "task_tools_meta")
 
 
 MAX_TOOLS_META = 4096
@@ -284,17 +290,19 @@ RESERVED_META_KEYS = (
 )
 
 
-def check_tools_meta(meta: Mapping[str, Any], where: str) -> None:
-    """A program's ``tools_meta``: a JSON object of at most ``MAX_TOOLS_META``
+def check_tools_meta(
+    meta: Mapping[str, Any], where: str, setting: str = "tools_meta"
+) -> None:
+    """A program's ``tools_meta`` (or ``task_tools_meta``): a JSON object of at most ``MAX_TOOLS_META``
     bytes, with no value that looks like a secret and no key of
     ``RESERVED_META_KEYS`` at its top level."""
     try:
         text = json.dumps(meta)
     except (TypeError, ValueError):
-        raise ValueError(f"{where}: tools_meta is a JSON object") from None
+        raise ValueError(f"{where}: {setting} is a JSON object") from None
     if not isinstance(meta, Mapping) or len(text.encode()) > MAX_TOOLS_META:
         raise ValueError(
-            f"{where}: tools_meta is a JSON object of {MAX_TOOLS_META} bytes at most"
+            f"{where}: {setting} is a JSON object of {MAX_TOOLS_META} bytes at most"
         )
 
     def strings(value: Any) -> Any:
@@ -309,11 +317,11 @@ def check_tools_meta(meta: Mapping[str, Any], where: str) -> None:
                 yield from strings(item)
 
     if any(SECRET_VALUE.search(s) for s in strings(meta)):
-        raise ValueError(f"{where}: a value of tools_meta looks like a secret")
+        raise ValueError(f"{where}: a value of {setting} looks like a secret")
     reserved = sorted(k for k in meta if k in RESERVED_META_KEYS)
     if reserved:
         raise ValueError(
-            f"{where}: tools_meta cannot hold {', '.join(reserved)}: "
+            f"{where}: {setting} cannot hold {', '.join(reserved)}: "
             "session/new and session/load give these themselves"
         )
 
@@ -687,6 +695,7 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
             if any(t in TOOL_GROUPS for t in spec.tools)
             else {}
         ),
+        task_meta=json.loads(json.dumps(program.task_tools_meta)),
         effort=spec.effort,
         own_effort=spec.effort,
         program_name=program.name or program.id,

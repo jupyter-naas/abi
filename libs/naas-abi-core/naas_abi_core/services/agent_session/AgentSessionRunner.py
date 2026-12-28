@@ -167,6 +167,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
 )
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
+    WORK_TOOLS,
     McpKey,
     McpSessionKey,
     session_tools,
@@ -2053,7 +2054,7 @@ class AcpRunner:
             reports = live.reports = reports_of(agent, profile)
             live.settings, live.settings_held = asked_settings(profile), True
             live.effort_option = None
-            meta = reports.meta(_prompt_meta(profile))
+            meta = reports.meta(_prompt_meta(profile, live.session))
             if mcp_servers and not _declares_http_mcp(capabilities):
                 # ACP: a client sends an HTTP MCP server only to an agent that
                 # declares it. No server, and its key goes.
@@ -4445,7 +4446,7 @@ class AcpRunner:
                 cwd=connection.cwd,
                 session_id=acp_session_id,
                 mcp_servers=[],
-                **_prompt_meta(profile),
+                **_prompt_meta(profile, live.session),
             )
             await _updates_handled(client, acp_session_id)
             return list(updates)
@@ -4812,12 +4813,17 @@ def _with_effort(profile: Profile, effort: str) -> Profile:
     return replace(profile, effort=effort or profile.own_effort)
 
 
-def _prompt_meta(profile: Profile) -> dict[str, Any]:
+def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:
     """The ``_meta`` of ``session/new`` and ``session/load``: the profile's
-    ``meta`` (its program's ``tools_meta``, for a work agent), and for a program
+    ``meta`` (its program's ``tools_meta``, for a work agent) or its
+    ``task_meta`` (for a session with the Work tools), and for a program
     whose prompt method is ``acp_meta``, ``systemPrompt`` with ``append``, so
     the agent keeps its own system prompt and adds the profile's."""
-    meta = json.loads(json.dumps(profile.meta)) if profile.meta else {}
+    has_task_tools = not session.machine_id and any(
+        tool in WORK_TOOLS for tool in session_tools(session, profile)
+    )
+    given = profile.task_meta if has_task_tools else profile.meta
+    meta = json.loads(json.dumps(given)) if given else {}
     if profile.prompt and profile.prompt_method == "acp_meta":
         meta["systemPrompt"] = {"append": profile.prompt}
     return meta

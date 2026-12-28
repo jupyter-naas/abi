@@ -149,6 +149,9 @@ MIN_GAP = 1e-6
 # What a move writes between its events and its task's card, by the stage-change protocol: the run that starts with it.
 # Called with the card version as read and the move's op id.
 InFlight: TypeAlias = Callable[[int, str], Awaitable[None]]
+# What an agent's move asks just before the task enters a column (the task, its workflow, the column): it raises to
+# refuse the move, which then changed nothing.
+Entering: TypeAlias = Callable[[Task, Workflow, str], Awaitable[None]]
 # The fields whose edits carry the version they started from.
 TEXT_FIELDS = ("title", "description")
 
@@ -1138,7 +1141,7 @@ class TaskBoard:
                 what = "tasks or proposals" if self._proposals is not None else "tasks"
                 raise InvalidTask(
                     f"#{origin.id} has made {made} {what} already, the most one task makes: put the work in a note on "
-                    "your task instead (`work task note`)."
+                    "your task instead (`task_note`)."
                 )
             who = f"#{origin.id}'s {_actor(origin_workflow, origin, agent)}"
             if self._proposals is not None:
@@ -2660,7 +2663,12 @@ class TaskBoard:
         agents of its column."""
         return (await self.agent_take(agent)).approval
 
-    async def agent_take(self, agent: AgentLink, stage: str | None = None) -> Taken:
+    async def agent_take(
+        self,
+        agent: AgentLink,
+        stage: str | None = None,
+        entering: Entering | None = None,
+    ) -> Taken:
         """The agent moves its task to `stage`, along an edge of its workflow that agents take, from the column it is
         in; without `stage`, it approves it, along its column's approving edge (Security → QA on Standard). A column of
         Standard that a copy of Standard dropped means the next one it keeps (see `onward`). An edge with `note` takes a note from
@@ -2672,24 +2680,31 @@ class TaskBoard:
         task moves once every agent started during its stay voted for the same column (see `tally`), each approval then
         recorded signed by its voter. Voting for different columns holds the task until you step in. The agent that
         lands never votes, nor does one in a column without voting agents (one you linked there, or one whose agent
-        was removed since it started): their moves go at once."""
+        was removed since it started): their moves go at once.
+
+        `entering` is asked under the board's lock, once the votes are counted, and only when the task leaves its
+        column: what it raises refuses the move, with nothing saved (no vote, no approval)."""
+        return await self._take(agent, await self._agent_pick(stage), entering)
+
+    async def _agent_pick(self, stage: str | None) -> Callable[[Workflow, str], Edge]:
+        """What chooses the edge of an agent's move to `stage`, or of its approval without one."""
         if stage is None:
-            return await self._take(agent, approving_edge)
+            return approving_edge
         standard, family = (
             await self._workflows.standard(),
             await self._workflows.standard_family(),
         )
-        return await self._take(
-            agent,
-            lambda workflow, column: agent_edge(
-                workflow,
-                column,
-                onward(workflow, stage, standard if workflow.id in family else None),
-            ),
+        return lambda workflow, column: agent_edge(
+            workflow,
+            column,
+            onward(workflow, stage, standard if workflow.id in family else None),
         )
 
     async def _take(
-        self, agent: AgentLink, pick: Callable[[Workflow, str], Edge]
+        self,
+        agent: AgentLink,
+        pick: Callable[[Workflow, str], Edge],
+        entering: Entering | None = None,
     ) -> Taken:
         """The agent takes the edge `pick` chooses from the task's column: checked, voted, noted and moved with the board
         locked, so the task can't leave the agent's stay in between."""
@@ -2728,6 +2743,9 @@ class TaskBoard:
                 signers = ballot.voters
                 if len(order) < 2:
                     task = before  # one agent: nothing to keep, as before several agents per column
+            held = stays_held(task, workflow, edge)
+            if entering is not None and not held:
+                await entering(task, workflow, edge.target)
             notes = []
             if edge.approves:
                 body = f"Approved by {workflow.label(task.stage)}"
@@ -2742,7 +2760,7 @@ class TaskBoard:
                             self._clock(),
                         )
                     )
-            if stays_held(task, workflow, edge):
+            if held:
                 moved = await self._save(task) if task is not before else before
             else:
                 moved = await self._enter(
@@ -2882,7 +2900,7 @@ class TaskBoard:
         if own.parent_id is None:
             raise InvalidTask(
                 f"#{own.id} isn't a subtask: only a subtask's sessions add notes to another task, to its siblings and its "
-                "parent. `work task note` without --task adds one to your own task."
+                "parent. `task_note` without `task` adds one to your own task."
             )
         try:
             target = await self.task(task_id)
@@ -2896,7 +2914,7 @@ class TaskBoard:
         if target.id != own.parent_id and target.parent_id != own.parent_id:
             raise InvalidTask(
                 f"#{target.id} isn't in #{own.id}'s family: a subtask's sessions add notes only to its siblings and its "
-                f"parent, #{own.parent_id}. `work task family` lists them."
+                f"parent, #{own.parent_id}. `task_family` lists them."
             )
         if target.archived:
             raise InvalidTask(
@@ -3259,7 +3277,9 @@ class TaskBoard:
                 check_agent_writes(parent, by, workflow)
             if not (column := workflow.column(parent.stage)) or not column.split:
                 raise InvalidTask(
-                    f"#{parent.id} is in {workflow.label(parent.stage)}: a task splits only from {split_columns(workflow)}."
+                    f"#{parent.id} is in {workflow.label(parent.stage)}: a task splits only from {columns}."
+                    if (columns := split_columns(workflow))
+                    else f"#{parent.id} can't be split: its workflow has no column where a task splits."
                 )
             _check_one_level(parent)
             subtasks = await self._subtask_workflow(parent)
@@ -3451,7 +3471,7 @@ class TaskBoard:
                 check_agent_writes(parent, by, workflow)
                 if (column := workflow.column(parent.stage)) and column.split:
                     raise InvalidTask(
-                        f"In {column.label}, give the whole plan to `work task split`: it keeps the subtasks that have started and replaces the others."
+                        f"In {column.label}, give the whole plan to `task_split`: it keeps the subtasks that have started and replaces the others."
                     )
             elif (
                 named is not None

@@ -1,7 +1,7 @@
 """The models of runs that other domains share: a task's workflow as runs follow it, runs (one agent session of a
 stage), landings, pull request records, and what a run knows of its task and project."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -347,8 +347,14 @@ class Run:
     )
     real: bool = True
     # The names (never a value) of the secrets its agent session got at its start, from its profile: the keys the
-    # secret scan of the branch it works on uses. None: not known (its start could not read them).
+    # secret scan of the branch it works on uses. It follows the start: `()` while nothing was given (created, or
+    # waiting for its start), what its `person` could get from just before the start call, `()` again once the start is
+    # refused, and what the session got once it started. A start whose result is not known keeps what its person could
+    # get: a session may run with it. None: not known (they could not be read, a linked run, or a run stored before).
     secret_keys: tuple[str, ...] | None = None
+    # The principal id of the person it starts for, recorded with `secret_keys` just before the start call. None: no
+    # start call was made, or a run stored before the field.
+    person: str | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -424,6 +430,15 @@ class MovedIn:
 
     at: datetime
     by: str | None = None
+
+
+@dataclass(frozen=True)
+class Recipient:
+    """Whom an agent session starts for (`person`, a principal id), and the names (never a value) of the secrets it
+    could give them: those of its profile that they may use now. `secret_keys` None: they could not be read."""
+
+    person: str | None
+    secret_keys: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -671,6 +686,17 @@ class ForgeInfo:
         """The named forge the repository is on (`github`); None on the default forge."""
         name, colon, _ = self.repository.partition(":")
         return name if colon else None
+
+
+@dataclass(frozen=True)
+class WorkToPush:
+    """The work of a build that moves its task on: the forge must have it, on `branch` of `repository`. `since`: when the
+    task entered the column that builds."""
+
+    task_id: int
+    repository: str
+    branch: str
+    since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -1482,13 +1508,31 @@ class RetargetRefused(RunError):
     landed, or git can't make or find it. Nothing was written."""
 
 
-class SecretsUnopened(Exception):
-    """Some of a project's secrets can't be scanned, so landing can't check a branch for them. By name, never a
-    value."""
+class Unopened(StrEnum):
+    """Why landing can't check a branch for a secret: it says who can go on (`scan.unscannable`)."""
 
-    def __init__(self, names: tuple[str, ...]) -> None:
-        super().__init__(", ".join(names))
-        self.names = tuple(names)
+    REFUSED = "refused"  # the secret service can't scan it: gone, or not the work service's to scan
+    NOT_YOURS = "not_yours"  # not known whether a run got it, and the person who moves the task can't use it
+    NOT_READ = "not_read"  # the secrets of an agent profile, which the person who moves the task can't read
+
+
+class SecretsUnopened(Exception):
+    """Some of a project's secrets can't be scanned, so landing can't check a branch for them: each by name, never a
+    value, with why (`why`, the same for all in a sequence of names)."""
+
+    def __init__(
+        self,
+        names: Mapping[str, Unopened] | Sequence[str],
+        why: Unopened = Unopened.REFUSED,
+    ) -> None:
+        self.reasons: dict[str, Unopened] = (
+            dict(names) if isinstance(names, Mapping) else dict.fromkeys(names, why)
+        )
+        super().__init__(", ".join(self.reasons))
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(self.reasons)
 
 
 class SecretsInPush(RunError):

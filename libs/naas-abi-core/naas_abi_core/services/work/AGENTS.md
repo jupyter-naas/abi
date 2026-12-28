@@ -423,6 +423,23 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
   names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
   Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
+- **A session that comes back.** An agent that ends its turn on a question to its person stops at the idle limit of the
+  `agent_session` service: its run is `exited` and its task has no agent. The person's answer starts the same session
+  again, with its conversation, and its run goes on (`RunService._come_back`): live again, linked for the stay it was
+  asked for, and followed by the host (`on_back`). Only while the task is in that stay of that column (the rule of
+  `check_agent_writes`), on a workflow that has this agent there, and while no other agent took its place: one linked
+  by hand since, a live run of the same agent, or a later one that had a session (`_why_not_back`). And only when a
+  start or a resume of it would not be refused now (`_refused_now`, the same checks): not a builder while a subtask
+  has to land or a starts-after link holds the task, not a landing agent unless the landing failed, not a helper when
+  the result is elsewhere. Both are asked again once it is linked: a change made meanwhile stops the live runs, and may
+  have missed this one. A run that was stopped, by a person or by the service, never comes back this way.
+  `RunService.away` keeps the ended sessions that may come back: a run's end adds one, and each follow-up puts it right
+  from the runs it reads, with no read of those sessions. The host takes the reports of these sessions too, and a
+  request of one brings its run back before the host says who takes its wait (`WorkHost._takes`). When the report is
+  lost, a later one or the agent's first tool call does it (`bring_back`). It is done under the task's lock, so a start
+  of another agent and a return never both win. A state that can't be read decides nothing: the call says to try again.
+  A return that an error or a cancel interrupts is undone in the background, and one that can't be undone is gone on
+  with by the next report, sweep or tool call (`_half_back`): a run never stays live with no agent on its task.
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
@@ -456,7 +473,16 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   It reports the base it asked for (`SessionStarted.base`, or `family_base` for a subtask, and `made_from`), as
   `InMemoryRuns` does, and a repeat of the start gives the same report. The agent commits and pushes the branch from
   its sandbox, with the git credential of the repository's forge (`coding_environment/AGENTS.md`, "Git on each
-  forge"). A project with no repository, or a run with no branch, starts with no clone. `SessionStart.setup` is not
+  forge"). Each session has a sandbox and a clone of its own, so the next agents see only what was pushed: a build's
+  brief, and what a build is told when its task comes back, ask for the push before the move (`briefs.PUSH_ASK`). A
+  reviewer or a helper that resumes first brings its clone to the pushed branch (`Changes.fetched`), and the briefs
+  compare with the branch of `origin` the work was cut from (`builds.cut_from`, in the order of `cut_points`), since a
+  clone has most branches only so: for a subtask the family branch, else, while the forge has none (no subtask landed
+  yet), where that one is cut from, both named in the text; for a new branch the one it is made from, as the forge
+  gets the new branch only in QA, at the task's own head. `Stay.clone`, `Changes.clone` and
+  `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
+  with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
+  "The call for agents"). `SessionStart.setup` is not
   run yet.
 
 **The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
@@ -533,7 +559,15 @@ composed (the host tests that need none).
   calls it with the session of the key, as the session's owner. `container` is the session's container from the
   `agent_session` service, never a value the agent gives: the `work:project` that is it or holds it, which must be the
   stored project's IAM container. The task is the one linked to the session (`TaskBoard.linked_task`, the board's
-  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." With the call's context
+  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." A run's agent has its brief a
+  moment before its run links its session: while a run of the project may be starting or resuming it
+  (`RunService.may_be_starting`), the link is read again, for 10 s at most (`LINK_SECONDS`), less and less often (0.1 s,
+  then twice as long each time, up to 2 s). A run that works on without its link never gets it back: its session is
+  refused at once. A session that ended by itself and came back has its task again (see "A session that comes back"),
+  at this call when no report did it. One that may not is told why in words, and what its person can do
+  (`RunService.why_no_task`: its task left the column, came back to it, landed or is archived, another agent took its
+  place, its run was stopped, or a start of it would be refused now), when its owner may still read that task; else the
+  words are those of a session with no task. With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
@@ -544,7 +578,24 @@ composed (the host tests that need none).
   gives an agent the edges of agents only, so a gate of `you` stays a person's); `AddFile` for the uploads;
   `CreateTask` on `<project>/work:task/-` for `create_task`, `add_subtask` and `split` (`split` also `UpdateTask` on its
   own task). `land`, `secrets` and `secret_values` are refused (landing and the secrets of agents come later), as is
-  an unknown operation. The board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
+  an unknown operation. A change that these checks let through then runs as the same person without the key's scope:
+  what follows from it (the next column's agents start, a landing) is what follows from that person's own move, and a
+  key of one session holds no right to start another. So a `move` or an `approve` that lands the task needs the
+  owner's `LandTask` and their right to merge into the repository, as their own move there: a member's agent does not
+  land. The move itself asks for it (`_agent_change`): the board asks `entering` (`TaskBoard.agent_take`) under its
+  lock, once the votes are counted, just before the task leaves its column. A move that would land the task stops there
+  with nothing saved, the right is asked for the place it lands in, and the move is made again; it goes through only
+  when it lands in a place that was checked (after 3 other places, `WorkConflict`). So a vote or an approval that leaves
+  the task where it is needs no right to land, and the vote that ends a dispute into the column that lands does.
+  A build moves on only with its work on the forge (`_require_pushed`): with the session's clone (`AgentClone`, given
+  by ABI's MCP route), a forward `move` or an `approve` of the task's build is refused, before the board is asked,
+  while the forge lacks its branch (`RunService.work_to_push`) or the commit its clone is on (`check_pushed`). The
+  refusal says to commit, push and move again. The forge is read as the owner without the key's scope, 20 s at most
+  (`ROUND_HEAD_SECONDS`), never under the board's lock. A forge or a clone that can't be read stops nothing: a note of
+  the work service says so to the next agents, once a stay. So does a branch that the owner may not list
+  (`source_control:ListBranches`): the forge's list hides it, so its absence says nothing. A person's move is not checked, nor a move back, a session
+  with no clone, or a project whose repository changed since the clone. Files not committed are not seen. The
+  board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
   recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
   `create_task`, `add_subtask` and `split` made (`made`; a proposal's id as `proposal`), never a read nor a staged part
   of an upload. The writes go through the board, so the
@@ -751,7 +802,8 @@ agent session still works in its sandbox". With no binding, the engine keeps its
 **Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
 `work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
 else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
-Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+Nexus), never after. Both refusals say in words who can do it: `LandTask` is an administrator's, so a member whose task
+is ready asks one to land it. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
 is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
@@ -784,8 +836,28 @@ launched since, on an enrolled machine, read over NATS, whose message does not c
 run's names from its start (`Run.secret_keys`, from the session's copy of its profile, or the profile as its starter
 reads it) count only for the keys its starter (the session's owner) may `Use`, checked for them as the delivery checks
 it (`RunSecretKeys.usable`): a slot naming a key they may not use was refused, never sent, and the work service never
-scans it. With no starter known (no session, or one not read), the keys are checked for the person who moves the task,
-and a key they may not use stops the landing by its name. The runs of a branch: each task with a run on it, and the tasks
+scans it. With no starter known (a session not read, or a run with no session that recorded nothing), the keys are
+checked for the person who moves the task, and a key they may not use stops the landing by its name.
+
+A run with no session is not proof that no key was given, so each run records it (`Run.secret_keys`, `Run.person`), and
+the rule is the session's: record first, then start. A run is created with `()`: nothing was given. Immediately before
+the start call, and in the same call context, the stage engine records the person it starts for and the keys they could
+get (`Runs.recipient`: the filled slots of the profile, read as that person, that they may `Use` in the project's
+container); keys it cannot read are None. If that record is not saved, the start call is not made. Then:
+- The start is refused (`SessionFailed`, with no branch cut): back to `()`. The scan takes no key from that run, and
+  reads no profile for it, so a refused start blocks no landing.
+- The result is not known (any other error, such as a timeout over NATS, or a restart of the work service meanwhile):
+  the record stays. A session may run with those keys, so the scan takes them as recorded. It asks no right of the mover
+  or of the person, and does not read the profile again: a right lost or a profile edited since removes no key.
+- The start works: the keys its session got, as above.
+So an adapter of `Runs` raises `SessionFailed` for a start only when it knows that no agent was launched. A start that
+waits (in a queue, for a free place) keeps `()` while it waits: it records its person and their keys immediately before
+its start call, in the context of the same person. A run stored before the person was recorded keeps the rule of a
+starter not known.
+
+What stops the scan says who can go on, by reason (`Unopened`, `scan.unscannable`): the secret service cannot scan a key
+(an admin of the secret), it is not known whether a run got a key that the mover cannot use (a person who may use it),
+or the profile was not read (a person who may read it). The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
 start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the
@@ -1082,8 +1154,14 @@ Runs are read by task or by project: no read takes every run of the platform.
   `Pull*` errors. A change of branch gives the board each refusal as `RetargetRefused` (InvalidTask on the board). A
   task that has a pull request lands through the repository on its record, whatever became of the project's.
 - **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
-  operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
-  names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+  operations.py` (`task.move`, `coordinator.escalate`…), which the agent has as a tool of the MCP server `abi`: its
+  name with `_` for `.` and `-` (`task_move`). A fresh run brief says so once (`briefs.OPERATIONS_ARE_TOOLS`). The
+  tools and their arguments are one table, `runs/domain/agent_tools.py`: `TOOLS` (the coordinators' and the Masters'),
+  and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). So a run's
+  brief names only operations with a tool (a test reads every one). Landing has none: a landing agent whose way is clear
+  writes a note and stops, and a person who may land it (`LandTask`) lands the task again with Retry. `secret.run` and `secret.list` have none for a
+  run's agent yet: its brief lists the project's secrets by name and says to ask. The board's refusals to an agent name
+  the tools too. The grant of a secret to one sandbox is the `agent_session` service's.
 
 ## Landing on `source_control`
 
@@ -1668,7 +1746,7 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   fake ACP agent. Its sandboxes run no git: each records what it clones, and the build's push is a
   `source_control.upsert_files` on the task's branch, as the person its session is for, while its turn holds
   (`hold`). QA has its helper, which starts on entry: the fake agent holds its turn on the word "wait" of the
-  helper's notes, until leaving QA stops it. Five scenarios:
+  helper's notes, until leaving QA stops it. The scenarios:
   - `lands_after_a_review_round`: Ready → In progress (the build pushes; the agent moves the task to Review) →
     Security → QA (the pull request opens at the pushed head) → a send-back with a line comment (the round records
     the head; the builder is told the note, the comment and the head) → a new push (the changes since round 1 are
@@ -1688,9 +1766,17 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
     with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
     new head, pinned to it), then Done lands it, with the pull request left open for others.
+  - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands
+    on a new branch: the Review agent is told to compare with what the build's sandbox was asked to cut from, in the
+    same order.
+  - `a_branch_its_owner_may_not_list_stops_no_build`: the build's move goes on, with a note, when the person may not
+    list its branch (`source_control:ListBranches`): the forge's list hides it without a word.
+  - `a_build_moves_on_once_its_work_is_pushed`: the build's own move (`agent_task`, with its session's clone) is
+    refused while the forge lacks the branch, then while it lacks the clone's last commit; then it goes on.
 
   `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
-  PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,
+  PostgreSQL, in CI. `host/landing_live_test.py` runs those that land a task (not the push check, the hidden branch
+  and the compare branch) on live scratch repositories: Forgejo as the default forge,
   GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
   forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
   otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch

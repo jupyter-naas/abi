@@ -482,6 +482,9 @@ class Profile:
     # a profile that names a work tool group (no permission request for ABI's
     # own tools). No secret: checked at load.
     meta: dict[str, Any] = field(default_factory=dict)
+    # The same, in place of ``meta``, for a session with the Work tools of its
+    # own task (a work's run): the program's ``task_tools_meta``.
+    task_meta: dict[str, Any] = field(default_factory=dict)
     # The effort to set at each start of the agent (the start's, else the
     # profile's); None: the program keeps its own default.
     effort: str | None = None

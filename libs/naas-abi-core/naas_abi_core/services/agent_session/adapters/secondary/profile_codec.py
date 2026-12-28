@@ -117,6 +117,7 @@ def launch_profile_to_data(profile: Profile) -> dict[str, Any]:
         "terminal": list(profile.terminal),
         "terminal_env": dict(profile.terminal_env),
         "meta": dict(profile.meta),
+        "task_meta": dict(profile.task_meta),
         "effort": profile.effort,
         "own_effort": profile.own_effort,
         "program_name": profile.program_name,
@@ -160,6 +161,7 @@ def launch_profile_from_data(data: dict[str, Any] | None) -> Profile | None:
         },
         # Absent in a copy stored before the work tools: none.
         meta=dict(data.get("meta") or {}),
+        task_meta=dict(data.get("task_meta") or {}),
         # Absent in a copy stored before efforts: none was asked for.
         effort=data.get("effort"),
         own_effort=data.get("own_effort"),

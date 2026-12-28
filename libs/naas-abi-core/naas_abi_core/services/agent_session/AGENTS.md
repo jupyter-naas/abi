@@ -1853,6 +1853,9 @@ work service acts on the task linked to the session only, in the session's
 project, as the session's owner and narrowed by the key's scope (its
 `AGENTS.md`, "The call for agents"). `task_files` puts the task's files into
 the sandbox (`AddFile`) and `task_attach` reads a file from it (`ReadFile`).
+The route carries them out (Nexus's `AGENTS.md`, "ABI's MCP route"). A change
+is checked with the key's scope, then runs as the owner without it: the move
+that starts the next column's agents needs no wider key.
 
 ### Work tools
 
@@ -1903,6 +1906,12 @@ work service (`additionalProperties: false`).
   allow every tool of the server `abi` and still ask for every other tool.
   Another program allows them with its own `_meta` (in `tools_meta`) or its
   configuration; the profiles of the work's agents name a program that does.
+  The agent of a run is not a work agent in this sense: its profile may have
+  `ask_agent`, which still asks. Its session gets the program's
+  `task_tools_meta` in place of `tools_meta` (`Profile.task_meta`): the 13 Work
+  tools of its own task, one by one (`mcp__abi__task_show`...), never
+  `mcp__abi`. With no `task_tools_meta`, each of its Work tool calls asks the
+  person. An engine configuration that writes its own `programs` sets both.
 - **Which profile.** `services.work.coordinator_profile` and
   `master_profile` name the profile of every coordinator's and Master's
   session (else the agent provider's). When the engine configuration holds
@@ -2950,7 +2959,10 @@ cancel of the turn stops the call), `files` (one line for each
 calls ABI's tools instead: each line `call <tool> <JSON arguments>` calls
 the tool on the server `abi` and answers with its result (or its error).
 `FAKE_ACP_WORDS` (a profile's `env`, words separated by commas) limits the
-words it acts on: a work agent's brief names many of them. Modes: `auto`
+words it acts on: a work agent's brief names many of them. With `call` among
+them, the `call` lines of any prompt are run, wherever they are in it: a
+column's recipe can say what its agent does (`call task_move
+{"stage": "review"}`). Modes: `auto`
 (first) and `default`. The in-memory transport runs it as a coroutine
 (`serve`).
 

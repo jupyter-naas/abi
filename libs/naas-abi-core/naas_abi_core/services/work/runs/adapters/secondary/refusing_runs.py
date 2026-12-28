@@ -2,6 +2,7 @@
 and the stage engine records it on the run. No session exists, so there is nothing to prompt, cancel or stop."""
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     SessionFailed,
     SessionFailure,
     SessionStart,
@@ -15,6 +16,10 @@ NOT_AVAILABLE = "agent sessions are not available"
 class RefusingRuns:
     async def start(self, spec: SessionStart) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
+
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        """No session starts, so none gets a secret."""
+        return Recipient(None, ())
 
     async def resume(
         self,

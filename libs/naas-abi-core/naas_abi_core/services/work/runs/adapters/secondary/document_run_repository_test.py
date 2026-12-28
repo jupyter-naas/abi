@@ -1,4 +1,6 @@
 import dataclasses
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -9,6 +11,8 @@ from naas_abi_core.services.work.runs.adapters.contracts.run_repository_contract
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     RUNS,
     DocumentRunRepository,
+    run_data,
+    run_of,
 )
 
 pytestmark = pytest.mark.anyio
@@ -37,3 +41,14 @@ async def test_a_run_keeps_the_names_of_its_session_s_secrets(work_store, keys):
     await repository.save(dataclasses.replace(run("r1", 12), secret_keys=keys))
 
     assert (await repository.get("r1")).secret_keys == keys
+
+
+async def test_a_run_stored_before_its_person_was_recorded_has_none(work_store):
+    repository = DocumentRunRepository(work_store)
+    saved = await repository.save(run("r1", 12, person="usr_ada", secret_keys=("K",)))
+    old = {**run_data(saved), "project": saved.project_id}
+    del old["person"], old["secret_keys"]
+
+    read = run_of(cast(Any, SimpleNamespace(id="r1", data=old, version=1)))
+
+    assert (read.person, read.secret_keys) == (None, None)
