@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from naas_abi_core.engine.call_context import CallContext, use_call_context, user
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
 )
@@ -31,13 +32,15 @@ from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 class Sessions:
     def __init__(self) -> None:
         self.profiles: list[str] = []
+        self.efforts: list[str | None] = []
 
-    def start(self, *, profile_id: str, **_: Any) -> Any:
+    def start(self, *, profile_id: str, effort: str | None, **_: Any) -> Any:
+        self.efforts.append(effort)
         self.profiles.append(profile_id)
         return SimpleNamespace(id=f"s{len(self.profiles)}")
 
 
-def _start(phase: Phase, run_id: str) -> SessionStart:
+def _start(phase: Phase, run_id: str, effort: str | None = None) -> SessionStart:
     return SessionStart(
         run_id=run_id,
         workspace_id="ws-1",
@@ -45,7 +48,7 @@ def _start(phase: Phase, run_id: str) -> SessionStart:
         task_id=None,
         agent="coordinator",
         phase=phase,
-        preset=AgentPreset("claude"),
+        preset=AgentPreset("claude", effort=effort),
         label="Coordinator",
         brief="Hello.",
     )
@@ -139,6 +142,20 @@ def test_a_master_s_session_starts_with_its_project_s_clone(repository, cloned):
     assert asked == [("ws-1", 7)]
 
 
+def test_a_coordinator_and_a_master_start_with_their_recipe_s_effort():
+    sessions = Sessions()
+    agents = _agents(sessions)
+
+    async def starts() -> None:
+        await agents.start(_start(Phase.MASTER, "m1", "high"))
+        await agents.start(_start(Phase.COORDINATOR, "c1", "max"))
+        await agents.start(_start(Phase.COORDINATOR, "c2"))
+
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        asyncio.run(starts())
+    assert sessions.efforts == ["high", "max", None]
+
+
 class Placed:
     """An agent session service where session `s1` exists in a workspace's container: its resume says not found (as
     IAM says to a caller that may not resume it), the work service's account finds none (it reads only under a
@@ -148,7 +165,7 @@ class Placed:
         self.gone = gone
         self.readers: list[str] = []
 
-    def resume(self, session_id: str) -> None:
+    def resume(self, session_id: str, *, effort: str | None = None) -> None:
         from naas_abi_core.services.agent_session.AgentSessionPorts import (
             SessionNotFoundError,
         )
@@ -206,7 +223,7 @@ class FailedSessions:
         self._readable = readable
         self.resumes = 0
 
-    def resume(self, session_id: str) -> AgentState:
+    def resume(self, session_id: str, *, effort: str | None = None) -> AgentState:
         """As the service: it answers before it writes that the agent starts."""
         self.resumes += 1
         return AgentState.STARTING

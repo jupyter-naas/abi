@@ -12917,6 +12917,14 @@
     }
   },
   "agentSessions": {
+    "settings": {
+      "title": "Ce que l’agent utilise : {words}",
+      "askedFor": "{asked} demandé",
+      "valueAsked": "{value} ({asked} demandé)",
+      "valueRefused": "{value} ({asked} refusé)",
+      "modelNotReported": "modèle non communiqué",
+      "effortNotReported": "effort non communiqué"
+    },
     "view": {
       "contextTitle": "Contexte : {used, number} sur {size, number} jetons ({percent} %)",
       "contextUsed": "Contexte utilisé",
@@ -13033,6 +13041,8 @@
       },
       "takenOver": "{cancelled, select, true {Main prise dans le terminal (le tour en cours a été annulé)} other {Main prise dans le terminal}}",
       "mode": "Mode : {mode}",
+      "model": "Modèle : {model}",
+      "effort": "Effort : {effort}",
       "planStatus": "{status, select, completed {terminé} in_progress {en cours} other {en attente}}",
       "givenBack": "Main rendue à l’agent",
       "givenBackReason": "Main rendue à l’agent : {reason}",

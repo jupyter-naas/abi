@@ -56,3 +56,25 @@ def lands_on_new_branch(task: TaskInfo, base: str | None) -> bool:
     """Whether work cut from, or landing onto, `base` lands on the new branch its task made: the whole job, for a
     parent. Not a subtask's, which lands on its family branch."""
     return task.new_branch and bool(base) and base == task.target
+
+
+def whole_cut_from(owner: TaskInfo, default_branch: str | None) -> str | None:
+    """The branch of the project's repository that the work of a task (no subtask), or the family branch of a parent,
+    is cut from. A new branch is not on the forge before the task's pull request opens, and is then made at the task's
+    own head: the work is compared with the branch the new one is made from. None: the repository's default branch."""
+    if owner.new_branch and owner.base in (None, owner.target):
+        return owner.made_from or owner.new_from or default_branch
+    return owner.base or owner.target or default_branch
+
+
+def cut_from(
+    task: TaskInfo, parent: TaskInfo | None, default_branch: str | None
+) -> tuple[str | None, ...]:
+    """The branches of the project's repository that a task's branch is cut from, the first one that the repository has:
+    the order of its sandbox (`cut_points`). A subtask's family branch is there only once a first subtask landed: until
+    then the subtask is cut from where the family branch is. `parent`: a subtask's. None: the default branch."""
+    if parent is None or parent.family_branch is None:
+        return (whole_cut_from(task, default_branch),)
+    return tuple(
+        dict.fromkeys((parent.family_branch, whole_cut_from(parent, default_branch)))
+    )

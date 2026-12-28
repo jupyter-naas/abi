@@ -12917,6 +12917,14 @@
     }
   },
   "agentSessions": {
+    "settings": {
+      "title": "What the agent works with: {words}",
+      "askedFor": "asked for {asked}",
+      "valueAsked": "{value} (asked for {asked})",
+      "valueRefused": "{value} ({asked} was refused)",
+      "modelNotReported": "model not reported",
+      "effortNotReported": "effort not reported"
+    },
     "view": {
       "contextTitle": "Context: {used, number} of {size, number} tokens ({percent}%)",
       "contextUsed": "Context used",
@@ -13033,6 +13041,8 @@
       },
       "takenOver": "{cancelled, select, true {Taken over in the terminal (the running turn was cancelled)} other {Taken over in the terminal}}",
       "mode": "Mode: {mode}",
+      "model": "Model: {model}",
+      "effort": "Effort: {effort}",
       "planStatus": "{status, select, completed {done} in_progress {in progress} other {pending}}",
       "givenBack": "Given back to the agent",
       "givenBackReason": "Given back to the agent: {reason}",

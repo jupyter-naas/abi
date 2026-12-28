@@ -35,6 +35,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     PullStatus,
     PushResult,
     PushSpec,
+    Recipient,
     RetargetResult,
     RetargetSpec,
     Run,
@@ -64,15 +65,26 @@ class Runs(Protocol):
 
     async def start(self, spec: SessionStart) -> SessionStarted:
         """Starts an agent session for the run, in its task's sandbox, and gives it its brief as its first prompt. A
-        repeat with the same `run_id` gives the same session. Raises SessionFailed."""
+        repeat with the same `run_id` gives the same session. Raises SessionFailed only when no agent was launched (or
+        with the branch its sandbox cut): any other exception says nothing of the result."""
+        ...
+
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        """Whom `start(spec)`, called now in the same call context, starts a session for, and the names of the secrets
+        it could give them. The stage engine records it before it calls `start`. Starts nothing. Keys it can't read are
+        None, not an error."""
         ...
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
-        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. Raises
-        SessionFailed."""
+        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
+        session's from now on (empty: its profile's own, as at a start with none; None: the one it has). Raises SessionFailed."""
         ...
 
     async def prompt(self, session_id: str, text: str) -> None:

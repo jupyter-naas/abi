@@ -1,0 +1,20 @@
+{
+ "the provider changes the model": [
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "option", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-haiku-5-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "used", "refused": false}}
+ ],
+ "typed changes": [
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "option", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "haiku", "source": "option", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "used", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-haiku-5-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "used", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-haiku-5-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "low", "source": "used", "refused": false}}
+ ],
+ "a change after a resume": [
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "option", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-sonnet-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "option", "refused": false}},
+  {"program": "Fake", "model": {"asked": "fake-model", "value": "claude-haiku-5-5", "source": "used", "refused": false}, "effort": {"asked": "high", "value": "high", "source": "used", "refused": false}}
+ ]
+}

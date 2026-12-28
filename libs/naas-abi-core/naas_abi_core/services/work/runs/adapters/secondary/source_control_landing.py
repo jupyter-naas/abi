@@ -777,7 +777,7 @@ class SourceControlLands:
         try:
             return await secrets_in_files(self._scan, project_id, files, head, branch)
         except SecretsUnopened as unopened:
-            raise LandingFailed(unscannable(unopened.names)) from None
+            raise LandingFailed(unscannable(unopened.reasons)) from None
 
     def _texts(self, repo: str, diff: Diff, head: str) -> list[tuple[str, str]]:
         """What each file the branch changes brings, each path once: the lines its patch adds, or the whole file at

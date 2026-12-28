@@ -59,6 +59,7 @@ from naas_abi_core.services.work.board.domain.models import (
     TaskNotFound,
     Workflow,
 )
+from naas_abi_core.services.work.board.domain.plan import parse_plan
 from naas_abi_core.services.work.board.domain.uploads import AgentUploads
 
 pytestmark = pytest.mark.anyio
@@ -454,6 +455,25 @@ async def test_only_the_scoping_agent_splits_its_task(family):
         match=r"^Only a scoping agent splits its task: #\d+ is in Ready\. Ask me to add subtasks from its panel instead\.$",
     ):
         await ops.handle("box:w6:p1", "split", {"plan": PLAN})
+
+
+async def test_a_task_whose_workflow_splits_in_no_column_says_so(family, monkeypatch):
+    board, ops, parent = family
+    whole = await board.workflow_of(parent)
+    none = dataclasses.replace(
+        whole,
+        columns=tuple(dataclasses.replace(c, split=False) for c in whole.columns),
+    )
+
+    async def without(_task):
+        return none
+
+    monkeypatch.setattr(board, "workflow_of", without)
+    said = rf"^#{parent.id} can't be split: its workflow has no column where "
+    with pytest.raises(InvalidTask, match=said + "an agent splits a task. Ask me to"):
+        await ops.handle("box:w6:p1", "split", {"plan": PLAN})
+    with pytest.raises(InvalidTask, match=said + "a task splits.$"):
+        await board.split(parent.id, parse_plan(PLAN))
 
 
 async def test_a_scoping_agent_from_an_earlier_stay_can_t_split(family):
@@ -1012,7 +1032,7 @@ def declaration(name, data, content_type="text/html"):
 
 
 async def upload(ops, pane, *files):
-    """Sends `files` (name, bytes) as `work task attach` does: start, every chunk in base64, then finish."""
+    """Sends `files` (name, bytes) as `task_attach` does: start, every chunk in base64, then finish."""
     started = await ops.handle(
         f"box:{pane}",
         "upload_start",
@@ -1539,7 +1559,7 @@ async def test_the_scoping_agent_is_sent_to_split(family):
 
     assert (
         str(refused.value)
-        == "In Scoping, give the whole plan to `work task split`: it keeps the subtasks that have started and replaces the others."
+        == "In Scoping, give the whole plan to `task_split`: it keeps the subtasks that have started and replaces the others."
     )
     assert await board.subtasks(parent.id) == []
 
@@ -2032,7 +2052,7 @@ async def test_the_workflow_op_refuses_an_unknown_name_an_ambiguous_one_and_a_fi
 
     with pytest.raises(
         InvalidTask,
-        match="There is no workflow called 'nope': `work task workflow` lists them.",
+        match="There is no workflow called 'nope': `task_workflow` lists them.",
     ):
         await ops.handle("box:w6:p1", "workflow", {"name": "nope"})
     with pytest.raises(InvalidTask, match="More than one workflow is called 'DOCS'"):

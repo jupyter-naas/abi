@@ -8,7 +8,8 @@ write that loses (another engine took the session) stops the live session at
 once, with no more writes.
 
 ACP: stable methods only to the agent (``initialize``, ``session/new``,
-``session/load``, ``session/set_mode``, ``session/prompt``, ``session/cancel``).
+``session/load``, ``session/set_mode``, ``session/set_config_option`` (the
+effort), ``session/prompt``, ``session/cancel``).
 From the agent: ``session/update``, ``session/request_permission``, and
 ``elicitation/create`` when it sends it (the client declares form elicitation;
 the library refuses that method unless ``use_unstable_protocol`` is on).
@@ -93,6 +94,11 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
+from naas_abi_core.services.agent_session.agent_reports import (
+    ProgramReports,
+    effort_option_id,
+    reports_of,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ENGINE_RESTART,
     ENGINE_SHUTDOWN,
@@ -110,6 +116,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentConnection,
     AgentInfo,
     AgentSessionError,
+    AgentSettings,
     AgentTransport,
     Answer,
     CapacityError,
@@ -153,6 +160,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TurnRunningError,
     UsageWait,
     WaitNotifier,
+    asked_settings,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
     OUT_UNKNOWN_SECONDS,
@@ -164,6 +172,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
 )
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
+    WORK_TOOLS,
     McpKey,
     McpSessionKey,
     session_tools,
@@ -218,6 +227,9 @@ SERVICE_SOURCE = "service"
 # A wait is never shorter than this: a reset the vendor gave in the past (or
 # none) does not start the session again at once.
 MIN_WAIT_SECONDS = 60.0
+# How long a program may take to set the effort: past it, the effort counts as
+# refused and the start goes on.
+EFFORT_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -378,6 +390,18 @@ class _Live:
     prior_wait: UsageWait | None = None
     # The next 5-minute reading of its login's usage (a login only).
     usage_watch_at: datetime | None = None
+    # What the agent works with, as its program (read by ``reports``) says it.
+    # ``settings_held``: the bring-up, or a change of the effort, reads several
+    # reports: they are written once, at its end.
+    settings: AgentSettings | None = None
+    settings_held: bool = True
+    reports: ProgramReports | None = None
+    # The id of the program's option that sets the effort (None: none).
+    effort_option: str | None = None
+    # The effort that a resume named ("": the profile's own; None: no change).
+    effort_choice: str | None = None
+    # The bring-up read the session from the store: a write follows its newest.
+    fresh: bool = False
 
 
 def _core_version() -> str:
@@ -525,8 +549,14 @@ class _Client:
         self._runner, self._live = runner, live
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        known = self._live.session.acp_session_id
+        if known is not None and session_id != known:
+            return  # another ACP session's (a helper agent's): not this one's
+        self._take(lambda: self._runner._on_update(self._live, update))
+
+    def _take(self, read: Callable[[], None]) -> None:
         try:
-            self._runner._on_update(self._live, update)
+            read()
         except _Fenced:
             asyncio.ensure_future(self._runner._drop(self._live))
         except Exception as exc:  # noqa: BLE001 - not left to the ACP library
@@ -580,7 +610,9 @@ class _Client:
         raise RequestError.method_not_found(method)
 
     async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
-        return None
+        """A notification of the program's own: read for its reports, never an
+        event of the timeline."""
+        self._take(lambda: self._runner._on_notification(self._live, method, params))
 
 
 CLIENT_CAPABILITIES = ClientCapabilities(
@@ -979,13 +1011,22 @@ class AcpRunner:
         self._submit(live, lambda: self._turn(live, turn_id))
         return turn_id
 
-    def resume(self, session: Session, credential: str | None = None) -> SessionState:
+    def resume(
+        self,
+        session: Session,
+        credential: str | None = None,
+        effort: str | None = None,
+    ) -> SessionState:
         """Start a stopped session's agent again. ``credential``: the resume's
-        explicit choice (an agent that is live keeps its own)."""
+        explicit choice (an agent that is live keeps its own). ``effort``: the
+        session's from now on, for a live agent too."""
         self._require_loop()
         with self._lock:
             held = self._usable(session.id)
             if held is not None and not held.terminal:
+                live = held
+                if effort is not None:
+                    self._submit(live, lambda: self._change_effort(live, effort))
                 return held.session.state
             # A TUI here (or a takeover that starts), or one elsewhere.
             if held is not None or session.state == SessionState.TAKEN_OVER:
@@ -995,6 +1036,7 @@ class AcpRunner:
             self.check_can_run(session)
             live = self._reserve(session, _current_context())
             live.credential_choice = credential
+            live.effort_choice = effort
             load = _loads(session)
             live.recheck_offer = not load
         self._submit(live, lambda: self._run_bring_up(live, load=load))
@@ -1559,6 +1601,8 @@ class AcpRunner:
                 live.capture.append(update)
             return
         turn = live.active_turn
+        if live.reports is not None and live.settings is not None:
+            self._report(live, live.reports.update(live.settings, update))
         if isinstance(update, AgentMessageChunk | AgentThoughtChunk):
             text = _text_of(update.content)
             if text:
@@ -1567,6 +1611,123 @@ class AcpRunner:
             return
         for kind, data, changes in _update_events(update):
             self._emit(live, kind, data, turn_id=turn, **changes)
+
+    def _on_notification(
+        self, live: _Live, method: str, params: dict[str, Any]
+    ) -> None:
+        if live.replaying or live.fenced:
+            return
+        if live.reports is not None and live.settings is not None:
+            self._report(
+                live,
+                live.reports.notification(
+                    live.settings, method, params, live.session.acp_session_id
+                ),
+            )
+
+    # -- what the agent works with -----------------------------------------------------
+
+    def _report(self, live: _Live, settings: AgentSettings) -> None:
+        """What the program says now: written at once, unless it is held."""
+        if settings == live.settings:
+            return
+        live.settings = settings
+        if not live.settings_held:
+            self._tell_settings(live)
+
+    def _tell_settings(self, live: _Live) -> None:
+        """Write the settings: an ``agent_settings`` event with all of them
+        when a reader sees another value, and for the first model that the
+        program used (a reader that follows the events then knows what the
+        next one changes); else the session alone."""
+        settings, known = live.settings, live.session.settings
+        if settings is None or settings == known:
+            return
+        first_used = settings.model.used and not (known and known.model.used)
+        if settings.reads_as(known) and not first_used:
+            self._save(live, settings=settings)
+            return
+        self._emit(
+            live,
+            EventKind.AGENT_SETTINGS,
+            settings.told(),
+            turn_id=live.active_turn,
+            settings=settings,
+        )
+
+    def _read_options(self, live: _Live, options: list[Any] | None) -> None:
+        """The options of an answer of the program."""
+        assert live.reports is not None and live.settings is not None
+        if options is not None:
+            live.effort_option = effort_option_id(options)
+        self._report(live, live.reports.options(live.settings, options))
+
+    async def _set_effort(self, live: _Live, effort: str) -> None:
+        """Ask the program for ``effort``. A program that has no such option,
+        refuses the level or does not answer in ``EFFORT_SECONDS`` goes on
+        with its own: the settings say ``refused``. A lost agent raises."""
+        client, acp_session_id = live.client, live.session.acp_session_id
+        taken = False
+        if live.effort_option is not None and client and acp_session_id:
+            try:
+                answer = await asyncio.wait_for(
+                    client.set_config_option(
+                        config_id=live.effort_option,
+                        session_id=acp_session_id,
+                        value=effort,
+                    ),
+                    EFFORT_SECONDS,
+                )
+            except (RequestError, TimeoutError, ValueError) as exc:
+                logger.info(
+                    f"agent_session {live.session.id}: the program did not take "
+                    f"the effort {effort} ({type(exc).__name__})"
+                )
+            else:
+                self._read_options(live, answer.config_options)
+                assert live.settings is not None
+                taken = live.settings.effort.option == effort
+        settings = live.settings
+        assert settings is not None
+        now = replace(settings.effort, refused=not taken)
+        if taken:  # newer than the level that it used before
+            now = replace(now, used=None)
+        self._report(live, replace(settings, effort=now))
+
+    def _keep_effort(self, live: _Live) -> None:
+        """The effort that a resume named, in the session's copy of its profile
+        (a session stored before copies has none to keep it in)."""
+        profile = live.session.profile
+        if profile is None or live.effort_choice is None:
+            return
+        chosen = _with_effort(profile, live.effort_choice)
+        if chosen != profile:
+            self._save(live, profile=chosen)
+
+    async def _change_effort(self, live: _Live, effort: str) -> None:
+        """A resume of a live agent with another effort: kept at once (the next
+        start sets it, if this agent ends before it is asked), then the program
+        is asked for it. With none to ask for, the program keeps what it has
+        until its next start."""
+        live.effort_choice = effort
+        if live.fresh:  # else its bring-up keeps it
+            self._keep_effort(live)
+        await live.up.wait()
+        profile = live.session.profile
+        if not live.up_ok or live.stopping or profile is None:
+            return
+        chosen = profile.effort
+        if live.settings is None or live.settings.effort.asked == chosen:
+            return
+        live.settings_held = True
+        try:
+            asked = replace(live.settings.effort, asked=chosen, refused=False)
+            live.settings = replace(live.settings, effort=asked)
+            if chosen is not None:
+                await self._set_effort(live, chosen)
+        finally:
+            live.settings_held = False
+        self._tell_settings(live)
 
     async def _ask(
         self,
@@ -1798,6 +1959,9 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
+        live.fresh = True
+        self._keep_effort(live)  # first: it stays when this start fails
+        session = live.session
         if session.usage_wait is not None:
             live.prior_wait = session.usage_wait
         if load or live.recheck_offer:
@@ -1859,9 +2023,11 @@ class AcpRunner:
             # The session's copy of its profile, from its start: a change of
             # the profile does not change it. A session stored before copies
             # resolves it again.
-            profile = session.profile or self.profiles.resolve(
+            profile = live.session.profile or self.profiles.resolve(
                 session.profile_id, session.workspace_id
             )
+            if live.effort_choice is not None:
+                profile = _with_effort(profile, live.effort_choice)
             # Its credential before its sandbox: a refusal makes none.
             await self._choose_credential(live, profile)
             # The session's sandbox first: its credentials go to it.
@@ -1909,6 +2075,12 @@ class AcpRunner:
                 protocol_version=init.protocol_version,
                 load_session=bool(capabilities and capabilities.load_session),
             )
+            # Nothing of an earlier agent stays: what was asked for, then what
+            # this one says.
+            reports = live.reports = reports_of(agent, profile)
+            live.settings, live.settings_held = asked_settings(profile), True
+            live.effort_option = None
+            meta = reports.meta(_prompt_meta(profile, live.session))
             if mcp_servers and not _declares_http_mcp(capabilities):
                 # ACP: a client sends an HTTP MCP server only to an agent that
                 # declares it. No server, and its key goes.
@@ -1932,7 +2104,7 @@ class AcpRunner:
                         cwd=connection.cwd,
                         session_id=session.acp_session_id,
                         mcp_servers=mcp_servers,
-                        **_prompt_meta(profile),
+                        **meta,
                     )
                 except RequestError as exc:
                     if not await _conversation_gone(
@@ -1953,13 +2125,15 @@ class AcpRunner:
                     else live.session.mode
                 )
                 acp_session_id = session.acp_session_id
+                self._read_options(live, loaded.config_options if loaded else None)
             else:
                 created = await client.new_session(
                     cwd=connection.cwd,
                     mcp_servers=mcp_servers,
-                    **_prompt_meta(profile),
+                    **meta,
                 )
                 acp_session_id = created.session_id
+                self._read_options(live, created.config_options)
                 live.prompt_pending = bool(
                     profile.prompt and profile.prompt_method == "first_prompt"
                 )
@@ -1970,6 +2144,10 @@ class AcpRunner:
                         session_id=acp_session_id, mode_id=profile.mode
                     )
                     mode = profile.mode
+            if profile.effort is not None:
+                await self._set_effort(live, profile.effort)
+            live.settings_held = False
+            self._tell_settings(live)
             live.ready = True
             self._watch(live, connection)
             if live.credential is not None and live.credential.is_login:
@@ -4193,6 +4371,9 @@ class AcpRunner:
                 state=SessionState.TAKEN_OVER.value,
             )
             live.tui = hub
+            # The person works in the TUI, which reports nothing here.
+            live.settings = asked_settings(profile)
+            self._tell_settings(live)
             now = self.clock.now()
             self._status(
                 live,
@@ -4313,7 +4494,7 @@ class AcpRunner:
                 cwd=connection.cwd,
                 session_id=acp_session_id,
                 mcp_servers=[],
-                **_prompt_meta(profile),
+                **_prompt_meta(profile, live.session),
             )
             await _updates_handled(client, acp_session_id)
             return list(updates)
@@ -4674,12 +4855,23 @@ def _declares_http_mcp(capabilities: Any) -> bool:
     return bool(mcp is not None and getattr(mcp, "http", False))
 
 
-def _prompt_meta(profile: Profile) -> dict[str, Any]:
+def _with_effort(profile: Profile, effort: str) -> Profile:
+    """The session's copy with a resume's effort; empty: the profile's own, as
+    a start with none."""
+    return replace(profile, effort=effort or profile.own_effort)
+
+
+def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:
     """The ``_meta`` of ``session/new`` and ``session/load``: the profile's
-    ``meta`` (its program's ``tools_meta``, for a work agent), and for a program
+    ``meta`` (its program's ``tools_meta``, for a work agent) or its
+    ``task_meta`` (for a session with the Work tools), and for a program
     whose prompt method is ``acp_meta``, ``systemPrompt`` with ``append``, so
     the agent keeps its own system prompt and adds the profile's."""
-    meta = json.loads(json.dumps(profile.meta)) if profile.meta else {}
+    has_task_tools = not session.machine_id and any(
+        tool in WORK_TOOLS for tool in session_tools(session, profile)
+    )
+    given = profile.task_meta if has_task_tools else profile.meta
+    meta = json.loads(json.dumps(given)) if given else {}
     if profile.prompt and profile.prompt_method == "acp_meta":
         meta["systemPrompt"] = {"append": profile.prompt}
     return meta

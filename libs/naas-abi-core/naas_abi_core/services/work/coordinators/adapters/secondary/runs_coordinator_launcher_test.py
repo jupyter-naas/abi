@@ -98,10 +98,11 @@ async def test_a_resumed_coordinator_gets_no_brief():
     first = await launcher.launch(FRESH)
 
     await launcher.launch(
-        CoordinatorLaunch("r2", PLACE, "claude", resume=first.session_id)
+        CoordinatorLaunch("r2", PLACE, "claude", effort="max", resume=first.session_id)
     )
 
     assert runs.resumed == [(first.session_id, "")]
+    assert runs.resumed_efforts == ["max"]  # its recipe's now
     assert len(runs.started) == 1
 
 

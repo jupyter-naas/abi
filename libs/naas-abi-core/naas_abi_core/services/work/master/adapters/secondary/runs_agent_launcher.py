@@ -88,7 +88,10 @@ class RunsAgentLauncher:
         try:
             if launch.resume is not None:
                 try:
-                    started = await self._runs.resume(launch.resume, "")
+                    # Its settings' effort may have changed since: it is given again.
+                    started = await self._runs.resume(
+                        launch.resume, "", effort=launch.effort or ""
+                    )
                 except SessionGone:
                     started = await self._runs.start(
                         await self._start(dataclasses.replace(launch, resume=None))

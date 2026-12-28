@@ -8,8 +8,9 @@ from datetime import timedelta
 
 import pytest
 
+from naas_abi_core.services.work.runs.domain import service as run_service
 from naas_abi_core.services.work.runs.domain.briefs import round_head, since_round
-from naas_abi_core.services.work.runs.domain.models import ForgeInfo
+from naas_abi_core.services.work.runs.domain.models import ForgeInfo, RunRefused
 from naas_abi_core.services.work.runs.domain.service_test import (
     BRANCH,
     NO_REVIEWERS,
@@ -239,3 +240,122 @@ async def test_the_next_reviewer_reads_what_changed_since_the_round_s_head():
     resumed = dict(w.sessions.resumed)
     assert first_review is not None
     assert since_round(HEAD) in resumed[reviewer.session_id]
+
+
+# A build moves its task on only once the forge has its work
+
+CLONE_HEAD = "c1" * 20
+
+
+async def at_work(heads, project=None):
+    """A build at work on its branch, and what asks whether it may move on."""
+    w = await setup(
+        task(stage="ready"),
+        workflow=NO_REVIEWERS,
+        project=project or dataclasses.replace(WEB, forge=ForgeInfo(REPOSITORY)),
+        heads=heads,
+    )
+    await moved(w, "in_progress")
+    [build] = await all_sessions(w)
+    return w, build
+
+
+async def test_a_build_whose_branch_is_not_on_the_forge_does_not_move_on():
+    w, build = await at_work(Heads(found=None))
+    work = await w.service.work_to_push(12, build.session_id, "review")
+    assert (work.repository, work.branch) == (REPOSITORY, BRANCH)
+
+    with pytest.raises(RunRefused) as refused:
+        await w.service.check_pushed(work, CLONE_HEAD)
+
+    assert f"{REPOSITORY} has no branch {BRANCH}" in str(refused.value)
+    assert f"`git push -u origin HEAD:{BRANCH}`" in str(refused.value)
+    assert "then move the task again" in str(refused.value)
+    # Also when its clone can't be read: the forge lacks the branch anyway.
+    with pytest.raises(RunRefused):
+        await w.service.check_pushed(work, None)
+    assert 12 not in w.tasks.written
+
+
+async def test_a_build_with_a_commit_the_forge_lacks_does_not_move_on():
+    heads = Heads(held=False)
+    w, build = await at_work(heads)
+    work = await w.service.work_to_push(12, build.session_id, "review")
+
+    with pytest.raises(RunRefused, match=f"does not have {CLONE_HEAD[:12]}"):
+        await w.service.check_pushed(work, CLONE_HEAD)
+    heads.held = True  # it pushed
+    await w.service.check_pushed(work, CLONE_HEAD)
+
+    assert heads.checked == [(REPOSITORY, BRANCH, CLONE_HEAD)] * 2
+    assert 12 not in w.tasks.written
+
+
+async def test_what_can_t_be_read_stops_no_move_and_a_note_says_so_once():
+    heads = Heads(fails=ConnectionError("no answer from 10.0.0.1"))
+    w, build = await at_work(heads)
+    work = await w.service.work_to_push(12, build.session_id, "review")
+
+    await w.service.check_pushed(work, CLONE_HEAD)
+    await w.service.check_pushed(work, CLONE_HEAD)
+
+    [note] = w.tasks.written[12]
+    assert note.author == "work" and BRANCH in note.body
+    assert "the forge could not be read" in note.body
+    assert "10.0.0.1" not in note.body
+    heads.fails = None
+    await w.service.check_pushed(work, None)  # the clone was not read
+    assert "checkout could not be read" in w.tasks.written[12][-1].body
+
+
+async def test_the_right_to_list_is_asked_only_for_a_branch_the_list_lacks():
+    heads = Heads()
+    w, build = await at_work(heads)
+    work = await w.service.work_to_push(12, build.session_id, "review")
+    asked = []
+
+    def down():
+        asked.append(1)
+        raise ConnectionError("no answer from 10.0.0.1")
+
+    await w.service.check_pushed(work, CLONE_HEAD, down)
+    assert asked == [] and 12 not in w.tasks.written
+
+    heads.found = None
+    await w.service.check_pushed(work, CLONE_HEAD, down)  # not read: decides nothing
+    assert asked == [1]
+    [note] = w.tasks.written[12]
+    assert "the right to list it could not be read" in note.body
+    assert "10.0.0.1" not in note.body
+
+    with pytest.raises(RunRefused, match="has no branch"):
+        await w.service.check_pushed(work, CLONE_HEAD, lambda: True)
+
+
+async def test_a_forge_that_does_not_answer_stops_no_move(monkeypatch):
+    class Silent(Heads):
+        async def head(self, repository, branch):
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(run_service, "ROUND_HEAD_SECONDS", 0.05)
+    w, build = await at_work(Silent())
+    work = await w.service.work_to_push(12, build.session_id, "review")
+
+    await w.service.check_pushed(work, CLONE_HEAD)
+
+    assert len(w.tasks.written[12]) == 1
+
+
+async def test_only_a_build_that_moves_on_from_its_column_has_work_to_push():
+    w, build = await at_work(Heads())
+    ask = w.service.work_to_push
+
+    assert await ask(12, build.session_id, "review") is not None
+    assert await ask(12, build.session_id, None) is not None  # an approval
+    assert await ask(12, "ses_of_no_run", "review") is None
+    assert await ask(12, build.session_id, "done") is None  # no edge of agents
+    w.tasks.put_in("review")
+    assert await ask(12, build.session_id, "security") is None  # it left already
+
+    w, build = await at_work(Heads(), project=WEB)  # no repository
+    assert await w.service.work_to_push(12, build.session_id, "review") is None

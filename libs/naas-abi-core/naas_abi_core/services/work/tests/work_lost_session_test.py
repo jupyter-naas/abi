@@ -8,17 +8,26 @@ session starts by itself, and she is told what was lost. A session whose sandbox
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import time
 from typing import Any
 
 import pytest
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentValue,
     EventKind,
     ModelNotOfferedError,
     SessionState,
 )
-from naas_abi_core.services.agent_session.tests.support import Sandboxes
+from naas_abi_core.services.agent_session.McpKeyPorts import (
+    COORDINATOR,
+    MASTER,
+    session_tools,
+)
+from naas_abi_core.services.agent_session.tests import own_logins
+from naas_abi_core.services.agent_session.tests.support import Sandboxes, program_of
 from naas_abi_core.services.work.coordinators.domain import coordinators as domain
 from naas_abi_core.services.work.coordinators.domain.models import (
     Opener,
@@ -33,17 +42,39 @@ from naas_abi_core.services.work.tests.work_coordinators_test import (
     World,
     wait_for,
 )
-from naas_abi_core.services.work.tests.work_needs_you_test import _project, _switch
+from naas_abi_core.services.work.tests.work_needs_you_test import _project
+from naas_abi_core.services.work.WorkPorts import CoordinatorRecipe
 
 QUIET_WORK_AGENTS = True
 world = coordinators.world  # the fixture
 LATER = "2026-12-28T11:00:00+00:00"
+TOOLS = {"claudeCode": {"options": {"allowedTools": ["mcp__abi__coordinator_status"]}}}
+
+
+@pytest.fixture
+def reporting(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The world's work agents have the tools of their kind, which their program allows, and report their effort as
+    Claude Code does."""
+    quiet = coordinators.QUIET
+    group = MASTER if kind == "master" else COORDINATOR
+    monkeypatch.setattr(
+        coordinators,
+        "QUIET",
+        dataclasses.replace(
+            quiet, tools=(group,), env={**quiet.env, "FAKE_ACP_AS": "claude-code"}
+        ),
+    )
+    monkeypatch.setattr(
+        own_logins,
+        "program_of",
+        lambda profile, **changes: program_of(profile, tools_meta=TOOLS, **changes),
+    )
 
 
 class Agent:
     """Mia's work agent of one kind, with what she does to start it and what she then reads."""
 
-    def __init__(self, world: World, kind: str) -> None:
+    def __init__(self, world: World, kind: str, effort: str | None = None) -> None:
         self.world, self.kind = world, kind
         project = _project(world)
         self.mia = world.people["mia"].id
@@ -54,11 +85,15 @@ class Agent:
         if kind == "master":
 
             async def home() -> Any:
-                return await self.org.master_agent.configure(MasterSettings(project.id))
+                return await self.org.master_agent.configure(
+                    MasterSettings(project.id, effort=effort)
+                )
 
             world.on_loop(home)
             return
-        _switch(world, "mia", self.name)
+        with world.as_("mia"):
+            recipe = CoordinatorRecipe("claude", effort=effort)
+            assert world.work.configure_coordinator(self.name, True, recipe).enabled
         if kind == "thread":
 
             async def opened() -> Any:
@@ -225,6 +260,63 @@ def test_a_lost_session_gives_one_fresh_session_and_says_what_was_lost(
             ),
             what="her message in the fresh session",
         )
+
+
+@pytest.mark.parametrize("kind", ["coordinator", "thread", "master"])
+def test_a_fresh_session_after_a_loss_starts_with_the_effort_and_the_tools_of_a_first_start(
+    kind, reporting, world, tmp_path, monkeypatch
+):
+    for module in (domain, master_domain):
+        monkeypatch.setattr(module, "RETRY_FIRST", 0.5)
+    agent = Agent(world, kind, effort="max")
+
+    def given(session_id: str) -> tuple[Any, ...]:
+        """What the session's agent works with, and what its program got: as the service keeps it, and as it says."""
+        agent.idle(session_id)
+        with world.as_("mia"):
+            world.agent.prompt(session_id, "meta")
+
+        def said() -> Any:
+            return next(
+                (
+                    json.loads(e.data["text"])["meta"]
+                    for e in world.agent.store.read_events(session_id, limit=1000)
+                    if e.kind is EventKind.TEXT and '{"meta"' in e.data["text"]
+                ),
+                None,
+            )
+
+        meta = wait_for(said, what="what its program got")
+        agent.idle(session_id)
+        session = world.agent.store.get_session(session_id)
+        assert session.agent_settings and session.profile
+        return (
+            session.agent_settings.effort,
+            session_tools(session, session.profile),
+            session.profile.own_effort,
+            meta,
+        )
+
+    agent.acts("Look at the board")
+    old = wait_for(agent.session, what="its first session")
+    first = given(old)
+    assert first[0] == AgentValue("max", used="max", option="max")
+    assert first[1] == (MASTER if kind == "master" else COORDINATOR,)
+    assert "mcp__abi__coordinator_status" in json.dumps(first[-1])
+
+    agent.idle_stop(old)
+    record = world.agent.store.get_session(old)
+    folder = tmp_path / "agents" / record.owner / old / "sessions"
+    (folder / f"{record.acp_session_id}.jsonl").unlink()
+    agent.acts("Are you there?")
+
+    def fresh() -> str | None:
+        agent.look()
+        return None if (sid := agent.session()) == old else sid
+
+    new = wait_for(fresh, what="a fresh session")
+    assert agent.errors(old) == ["conversation_lost"]
+    assert given(new) == first
 
 
 def test_a_master_whose_resume_the_offer_refuses_does_not_stay_live(world):

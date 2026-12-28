@@ -45,6 +45,7 @@ import {
   type SendAnswer,
 } from './request-cards';
 import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
+import { effortLabel, modelLabel } from '@/lib/agent-sessions/settings';
 
 const markdownComponents: Components = {
   a: ({ href, children }) => (
@@ -352,6 +353,13 @@ function Item({ item, view, readOnly, currentUserId, onAnswer, accessRights = nu
           <SquareTerminal size={12} aria-hidden="true" />
           {giveBackLine(item)}
         </p>
+      );
+    case 'settings':
+      return (
+        <div className="agent-session-chip-row">
+          {item.model && <Badge variant="outline">{t('model', { model: modelLabel(item.model) })}</Badge>}
+          {item.effort && <Badge variant="outline">{t('effort', { effort: effortLabel(item.effort) })}</Badge>}
+        </div>
       );
     case 'mode':
       return (

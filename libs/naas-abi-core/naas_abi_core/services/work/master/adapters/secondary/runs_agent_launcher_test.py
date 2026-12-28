@@ -114,9 +114,14 @@ async def test_a_resumed_master_picks_its_conversation_up_without_a_brief():
     first = await launcher.launch(FRESH)
     await launcher.stop(first.session_id)
 
-    await launcher.launch(MasterLaunch("r2", 4, "claude", resume=first.session_id))
+    for effort in (None, "low"):
+        await launcher.launch(
+            MasterLaunch("r2", 4, "claude", effort=effort, resume=first.session_id)
+        )
 
-    assert runs.resumed == [(first.session_id, "")] and len(runs.started) == 1
+    assert runs.resumed == [(first.session_id, "")] * 2 and len(runs.started) == 1
+    # Its settings' effort now: none (its profile's own), then another one.
+    assert runs.resumed_efforts == ["", "low"]
 
 
 async def test_a_coordinator_s_master_is_told_whom_it_works_for_and_why():

@@ -292,7 +292,7 @@ async def _titled(names: WorkspaceNames, sessions: list[Session]) -> list[dict[s
 
 
 def session_json(session: Session) -> dict[str, Any]:
-    agent = session.agent
+    agent, settings = session.agent, session.agent_settings
     return {
         "id": session.id,
         "owner": session.owner,
@@ -309,6 +309,9 @@ def session_json(session: Session) -> dict[str, Any]:
             "protocol_version": agent.protocol_version,
             "load_session": agent.load_session,
         },
+        # The program, the model and the effort its agent works with, as the
+        # ``agent_settings`` event gives them (None: not known).
+        "settings": None if settings is None else settings.told(),
         "current_turn_id": session.current_turn_id,
         "open_requests": [
             {"request_id": request_id, "kind": kind} for request_id, kind in session.open_requests
@@ -388,6 +391,8 @@ class StartRequest(BaseModel):
     branch: str | None = Field(default=None, min_length=1, max_length=200)
     # What the agent runs on: "organisation" or one of the caller's login ids.
     credential: str | None = Field(default=None, min_length=1, max_length=128)
+    # The effort of its agent (a level of the program); none: its profile's.
+    effort: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 class ResumeRequest(BaseModel):
@@ -469,6 +474,7 @@ async def start_session(
                 repository=body.repository,
                 branch=body.branch,
                 credential=body.credential,
+                effort=body.effort,
             )
 
     return session_json(await _call(start))

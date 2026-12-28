@@ -25,6 +25,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
+import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
+import { authFetch } from '@/stores/auth';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useCoordinators } from '@/components/work/coordinators/use-coordinators';
 import { CoordinatorList } from '@/components/work/coordinators/coordinator-list';
@@ -53,6 +55,7 @@ export default function WorkCoordinatorsRoute() {
   const router = useRouter();
   const params = useSearchParams();
   const search = params?.toString() ?? '';
+  const sessionsApi = useMemo(() => createAgentSessionsApi(authFetch), []);
   const query = useMemo(() => parsePanelQuery(search), [search]);
   const shared = useWorkspaceWork();
   const state = useCoordinators(shared);
@@ -127,6 +130,7 @@ export default function WorkCoordinatorsRoute() {
                 <CoordinatorList
                   workspaceId={workspaceId}
                   api={api}
+                  sessionsApi={sessionsApi}
                   coordinators={coordinators}
                   profiles={profiles}
                   providers={providers}
@@ -192,6 +196,7 @@ export default function WorkCoordinatorsRoute() {
             <MasterPanel
               workspaceId={workspaceId}
               api={api}
+              sessionsApi={sessionsApi}
               master={state.master}
               error={state.masterError}
               requests={state.masterRequests}

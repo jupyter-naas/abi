@@ -9,15 +9,23 @@ import asyncio
 import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, ClassVar
 
 import pytest
 
-from naas_abi_core.engine.call_context import CallContext, use_call_context, user
+from naas_abi_core.engine.call_context import (
+    ANONYMOUS_PRINCIPAL,
+    CallContext,
+    current_call_context,
+    use_call_context,
+    user,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     encode_event,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    CapacityError,
     EventKind,
     ServiceNotRunningError,
     Session,
@@ -33,6 +41,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Phase,
+    Recipient,
     SessionFailed,
     SessionGone,
     SessionStart,
@@ -250,6 +259,30 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
     assert len(sessions.starts) == 1
 
 
+def test_a_run_starts_with_its_recipe_s_effort():
+    sessions = StartedSessions()
+    _start(_runs(sessions), _spec(preset=AgentPreset("claude", effort="high")))
+    _start(_runs(sessions), _spec(run_id="r2", preset=AgentPreset("claude")))
+
+    assert [s["effort"] for s in sessions.starts] == ["high", None]
+
+
+@pytest.mark.anyio
+async def test_a_resume_gives_the_effort_only_when_it_names_one():
+    class Resuming:
+        given: ClassVar[list[dict[str, Any]]] = []
+
+        def resume(self, session_id: str, **options: Any) -> SessionState:
+            self.given.append(options)
+            return SessionState.STARTING
+
+    adapter = AgentSessionRuns(Resuming(), lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        for effort in (None, "", "low"):
+            await adapter.resume("s1", "", effort=effort)
+    assert Resuming.given == [{}, {"effort": ""}, {"effort": "low"}]
+
+
 class Refusing:
     """An agent session service whose `resume` refuses as it is told; a read (the account's) gives `read`, or raises
     it when it is an error."""
@@ -259,7 +292,7 @@ class Refusing:
         self.read = read
         self.reads: list[str] = []
 
-    def resume(self, session_id: str) -> None:
+    def resume(self, session_id: str, *, effort: str | None = None) -> None:
         raise self.error
 
     def get(self, session_id: str) -> Any:
@@ -373,3 +406,74 @@ def test_a_profile_a_start_can_t_read_records_no_keys_and_starts_all_the_same():
     started = _start(_runs(sessions), _spec())
     assert started.secret_keys is None
     assert len(sessions.starts) == 1
+
+
+def _recipient(runs: AgentSessionRuns, person: str | None = "u-1") -> Recipient:
+    context = CallContext(principal=user(person) if person else ANONYMOUS_PRINCIPAL)
+    with use_call_context(context):
+        return asyncio.run(runs.recipient(_spec()))
+
+
+class Slots(Read):
+    """A profile with two filled slots, read in the project's container only."""
+
+    def get_profile(self, profile_id: str, *, workspace_id: str) -> Any:
+        assert current_call_context().container == "c/ws-1/3"
+        super().get_profile(profile_id, workspace_id=workspace_id)
+        secrets = {"a": "ORG_KEY", "b": "", "c": "GH_TOKEN", "d": "ORG_KEY"}
+        return SimpleNamespace(
+            profile=SimpleNamespace(spec=SimpleNamespace(secrets=secrets))
+        )
+
+
+def _checked(sessions: Any, usable: Any = None) -> AgentSessionRuns:
+    return AgentSessionRuns(
+        sessions, lambda workspace, project: f"c/{workspace}/{project}", usable=usable
+    )
+
+
+def test_the_recipient_of_a_start_is_its_caller_with_the_keys_they_may_use_in_the_project():
+    asked: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def usable(person: str, container: str, keys: Any) -> tuple[str, ...]:
+        asked.append((person, container, tuple(keys)))
+        return ("GH_TOKEN",)
+
+    sessions = Slots()
+    assert _recipient(_checked(sessions, usable)) == Recipient("u-1", ("GH_TOKEN",))
+    assert asked == [("u-1", "c/ws-1/3", ("ORG_KEY", "GH_TOKEN"))]
+    assert sessions.starts == []
+
+
+def test_with_nothing_to_check_the_keys_each_filled_slot_counts():
+    assert _recipient(_checked(Slots())) == Recipient("u-1", ("ORG_KEY", "GH_TOKEN"))
+
+
+def test_keys_that_can_t_be_read_or_checked_are_not_known_and_the_person_is():
+    def fails(*asked: Any) -> Any:
+        raise TimeoutError("no answer")
+
+    assert _recipient(_checked(Read(fails=True))) == Recipient("u-1", None)
+    assert _recipient(_checked(Slots(), fails)) == Recipient("u-1", None)
+
+
+def test_a_call_for_no_person_has_no_recipient():
+    assert _recipient(_checked(Slots()), person=None) == Recipient(None, None)
+
+
+def test_only_a_refusal_of_the_service_says_that_no_agent_was_started():
+    """`SessionFailed` records that no key was given: no other error of a start may come out as one."""
+    for error, refused in (
+        (CapacityError("4 live agents already"), True),
+        (ServiceNotRunningError("not started"), True),
+        (TimeoutError("no answer"), False),
+        (RuntimeError("agent_session NATS RPC failed (INTERNAL)"), False),
+    ):
+
+        class Failing(StartedSessions):
+            def start(self, _error: Exception = error, **asked: Any) -> Any:
+                raise _error
+
+        with pytest.raises(Exception) as raised:
+            _start(_runs(Failing()), _spec())
+        assert isinstance(raised.value, SessionFailed) is refused, error

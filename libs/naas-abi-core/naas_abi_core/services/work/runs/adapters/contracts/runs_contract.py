@@ -54,6 +54,13 @@ class RunsContract:
         assert again.session_id == first.session_id
         assert other.session_id != first.session_id
 
+    async def test_whom_a_start_is_for_is_told_before_it_and_starts_nothing(self, runs):
+        to = await runs.recipient(spec())
+
+        assert to.person and to.secret_keys is not None
+        started = await runs.start(spec())
+        assert await runs.state(started.session_id) is not None
+
     async def test_a_stopped_session_is_closed_and_a_second_stop_does_nothing(
         self, runs
     ):

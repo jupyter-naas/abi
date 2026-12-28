@@ -317,14 +317,25 @@ def test_a_member_lands_nothing_without_land_task(world):
     task = world.built_task(project, repository, stage="qa")
     with world.h.as_(world.people["member"]):
         assert world.work.get_landing(task.id).task_id == task.id
-        for write in (
-            lambda: world.work.land_task(task.id),
-            lambda: world.work.land_task(task.id, reopen=True),
-            lambda: world.work.discard_landing(task.id),
-            lambda: world.work.open_pull_request(task.id),
+        land = (
+            f"You may not land #{task.id} (work:LandTask): a workspace administrator can land it, or retry this "
+            "landing."
+        )
+        for write, says in (
+            (lambda: world.work.land_task(task.id), land),
+            (lambda: world.work.land_task(task.id, reopen=True), land),
+            (
+                lambda: world.work.discard_landing(task.id),
+                f"You may not discard the work of #{task.id} (work:LandTask): a workspace administrator can discard it.",
+            ),
+            (
+                lambda: world.work.open_pull_request(task.id),
+                f"You may not open the pull request of #{task.id} (work:LandTask): a workspace administrator can open it.",
+            ),
         ):
-            with pytest.raises(PermissionDeniedError):
+            with pytest.raises(PermissionDeniedError) as refused:
                 write()
+            assert str(refused.value) == says
 
 
 def test_without_merge_on_the_repository_the_task_does_not_land_and_says_why(world):

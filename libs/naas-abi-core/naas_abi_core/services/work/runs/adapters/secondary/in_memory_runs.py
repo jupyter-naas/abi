@@ -5,6 +5,7 @@ import itertools
 from dataclasses import dataclass, field
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     SessionBlocked,
     SessionFailed,
     SessionFailure,
@@ -32,6 +33,7 @@ class InMemoryRuns:
         self.taken_sessions: set[str] = set()
         self.started: list[SessionStart] = []
         self.resumed: list[tuple[str, str]] = []
+        self.resumed_efforts: list[str | None] = []  # of each resume, in order
         self.prompted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
@@ -40,7 +42,7 @@ class InMemoryRuns:
         self.still_open: set[str] = set()
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
-        self.failures: dict[str, SessionFailed] = {}
+        self.failures: dict[str, Exception] = {}
         # Why a session failed or stopped, as the agent session service says it (`fail_session`, `stop_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
@@ -49,6 +51,8 @@ class InMemoryRuns:
         self.start_state: SessionState | None = None
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
+        # Whom the next sessions start for, and the secrets they could get (`recipient`).
+        self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
         self._by_run: dict[str, str] = {}
 
@@ -78,9 +82,9 @@ class InMemoryRuns:
         if code is not None:
             self.reasons[session_id] = SessionFailure(reason, code, sandbox)
 
-    def fail(self, operation: str, error: SessionFailed | str) -> None:
+    def fail(self, operation: str, error: Exception | str) -> None:
         self.failures[operation] = (
-            error if isinstance(error, SessionFailed) else SessionFailed(error)
+            SessionFailed(error) if isinstance(error, str) else error
         )
 
     def _raise(self, operation: str) -> None:
@@ -104,6 +108,10 @@ class InMemoryRuns:
         self._by_run[spec.run_id] = session_id
         self.started.append(spec)
         return self._started(self.sessions[session_id], spec)
+
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        self._raise("recipient")
+        return self.starts_for
 
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:
@@ -129,7 +137,11 @@ class InMemoryRuns:
         )
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
@@ -144,6 +156,7 @@ class InMemoryRuns:
         if prompt:
             session.prompts.append(prompt)
         self.resumed.append((session_id, prompt))
+        self.resumed_efforts.append(effort)
         return SessionStarted(session_id, session.state is SessionState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:

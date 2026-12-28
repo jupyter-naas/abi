@@ -4,13 +4,16 @@ rights. The task is the one linked to the session, in the project of the session
 names; the board refuses what an agent may not do (a gate of `you`, a task of another project)."""
 
 import base64
+import dataclasses
 import hashlib
+import json
 import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
 
+from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
@@ -21,6 +24,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     IAMHarness,
     statement,
 )
+from naas_abi_core.services.work import WorkService as work_service
 from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -28,8 +32,10 @@ from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
+    WorkConflict,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
 )
 from naas_abi_core.services.work.WorkService import NO_LINKED_TASK, WorkService
 
@@ -500,3 +506,325 @@ def test_landing_the_secrets_and_unknown_operations_are_refused(
 ):
     with h.as_(people["admin"]), pytest.raises(WorkInvalid):
         call(work, board, op)
+
+
+def test_a_change_is_checked_with_the_keys_scope_and_what_follows_runs_without_it(
+    h, work, people, board, monkeypatch
+):
+    """The key of one session holds no right to start another: the next column's agent starts as the owner, once the
+    narrowed call was allowed the move. A read keeps the narrowing."""
+    b = board
+    seen = {}
+    ops = work._in(WS, _agent_ops)
+    handle = ops.handle
+
+    async def handling(session, op, args, **given):
+        seen[op] = current_call_context()
+        return await handle(session, op, args, **given)
+
+    monkeypatch.setattr(ops, "handle", handling)
+
+    def narrowed(*actions):
+        return dataclasses.replace(
+            current_call_context(),
+            scope=({"effect": "Allow", "actions": list(actions), "resources": ["*"]},),
+            token_id="t-1",
+        )
+
+    with h.as_(people["member"]):
+        reads = narrowed("nexus:UseFeature", "work:GetTask")
+        moves = narrowed("nexus:UseFeature", "work:MoveTask")
+        with use_call_context(reads):
+            call(work, b, "show")
+            # The scope decides first: this key may only read.
+            with pytest.raises(PermissionDeniedError):
+                call(work, b, "move", stage="review")
+        assert "move" not in seen
+        with use_call_context(moves):
+            assert call(work, b, "move", stage="review")["moved"] is True
+    assert seen["show"].scope == reads.scope
+    assert seen["move"].scope is None and seen["move"].token_id is None
+    assert seen["move"].user == seen["show"].user == moves.user
+    assert seen["move"].principal == moves.principal
+
+
+@pytest.mark.parametrize("op, args", [("move", {"stage": "review"}), ("approve", {})])
+def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
+    h, work, people, board, monkeypatch, op, args
+):
+    """A member moves tasks and may not land one (`LandTask` is an administrator's): their agent may not either."""
+    b = board
+    asked = []
+
+    async def lands(_work, task, _workflow, target):
+        asked.append((task.id, target))
+        return (None, None)  # it lands, in no repository whose merge right to ask
+
+    monkeypatch.setattr(work_service, "_lands_on_entering", lands)
+    with h.as_(people["admin"]):
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        definition = json.loads(json.dumps(standard.definition))
+        for edge in definition["edges"]:
+            if edge["from"] == "in_progress" and edge["to"] == "review":
+                edge["approves"] = True
+        work.update_workflow(WS, standard.id, definition, standard.version)
+
+    with h.as_(people["member"]), pytest.raises(PermissionDeniedError) as refused:
+        call(work, b, op, **args)
+
+    assert isinstance(refused.value, WorkRefused)
+    assert refused.value.action == "work:LandTask"
+    assert str(refused.value) == (
+        f"You may not land #{b.task.id} (work:LandTask): a workspace administrator can land it, or retry this landing."
+    )
+    assert asked == [(b.task.id, "review")]
+    with h.as_(people["admin"]):
+        assert work.get_task(b.task.id).task.stage == "in_progress"
+        assert call(work, b, op, **args)["stage"] == "review"
+
+
+@pytest.fixture
+def landing(h, work, people, monkeypatch):
+    """Two agents of Review vote, and agents may move Review to the column that lands. Each task lands in `places`, the
+    last one again and again. `asked` holds each place a move was about to land in."""
+    with h.as_(people["admin"]):
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        definition = json.loads(json.dumps(standard.definition))
+        review = next(c for c in definition["columns"] if c["id"] == "review")
+        docs = json.loads(json.dumps(review["agents"][0]))
+        review["agents"].append({**docs, "id": "docs", "name": "Docs"})
+        done = next(c["id"] for c in definition["columns"] if c.get("lands"))
+        edges = definition["edges"]
+        ahead = next(e for e in edges if (e["from"], e["to"]) == ("review", "security"))
+        definition["edges"] = [
+            e
+            for e in edges
+            if (e["from"], e["to"]) not in (("review", done), ("review", "qa"))
+        ] + [{**ahead, "to": to, "by": "agents"} for to in (done, "qa")]
+        work.update_workflow(WS, standard.id, definition, standard.version)
+
+    world = SimpleNamespace(done=done, places=[(None, None)], asked=[])
+
+    async def lands(_work, _task, workflow, target):
+        if target != workflow.landing:
+            return None
+        at = min(len(world.asked), len(world.places) - 1)
+        world.asked.append(world.places[at])
+        return world.places[at]
+
+    monkeypatch.setattr(work_service, "_lands_on_entering", lands)
+
+    async def itself(w):
+        return w
+
+    board = work._in(WS, itself).board
+    sessions = board._sessions
+
+    class Live:
+        def __getattr__(self, name):
+            return getattr(sessions, name)
+
+        async def started(self, _task):
+            return {"review": True, "docs": True}
+
+    monkeypatch.setattr(board, "_sessions", Live())
+    return world
+
+
+def in_review(h, work, people, board):
+    with h.as_(people["admin"]):
+        task = work.create_task(board.project.id, NewTask("Votes", stage="review"))
+    link(work, task.id, "ses_a", "review", "review")
+    link(work, task.id, "ses_b", "review", "docs")
+    return task
+
+
+def test_the_vote_that_ends_a_dispute_lands_only_for_an_owner_who_may_land(
+    h, work, people, board, landing
+):
+    """While agents disagree the task is held, so nothing lands it: the vote that ends the dispute does."""
+    task = in_review(h, work, people, board)
+
+    def vote(session, stage):
+        return call(work, board, "move", session=session, stage=stage)
+
+    def stage():
+        with h.as_(people["admin"]):
+            return work.get_task(task.id).task.stage
+
+    with h.as_(people["member"]):
+        vote("ses_a", "security")
+        assert vote("ses_b", "qa")["moved"] is False  # a dispute
+        # A vote for the column that lands, which leaves the task where it is, is a member's agent's too.
+        assert vote("ses_b", landing.done)["moved"] is False
+        assert landing.asked == []
+        with pytest.raises(PermissionDeniedError) as refused:
+            vote("ses_a", landing.done)
+    assert refused.value.action == "work:LandTask"
+    assert landing.asked == [(None, None)]
+    assert stage() == "review"
+
+    # The refused vote was not kept: the agents may still agree on another column.
+    with h.as_(people["member"]):
+        ballot = call(work, board, "show", session="ses_a")["ballot"]
+        votes = {v["agent"]: v["to"] for v in ballot["votes"]}
+        assert votes == {"review": "security", "docs": landing.done}
+
+    with h.as_(people["admin"]):
+        assert vote("ses_a", landing.done)["stage"] == landing.done
+
+
+def test_a_vote_that_comes_between_the_checks_and_the_move_lands_nothing_for_a_member(
+    h, work, people, board, landing, monkeypatch
+):
+    """The move itself asks for the right to land: what changed just before it counts."""
+    task = in_review(h, work, people, board)
+    ops = work._in(WS, _agent_ops)
+    handle = ops.handle
+    tries = []
+
+    async def agreed_meanwhile(session, op, args, **given):
+        tries.append(op)
+        if len(tries) == 1:  # the other agent's vote, once this call passed its checks
+            await handle("ses_b", "move", {"stage": landing.done})
+        return await handle(session, op, args, **given)
+
+    with h.as_(people["member"]):
+        call(work, board, "move", session="ses_a", stage="security")
+        call(work, board, "move", session="ses_b", stage="qa")
+        monkeypatch.setattr(ops, "handle", agreed_meanwhile)
+        with pytest.raises(PermissionDeniedError) as refused:
+            call(work, board, "move", session="ses_a", stage=landing.done)
+
+    assert refused.value.action == "work:LandTask"
+    with h.as_(people["admin"]):
+        assert work.get_task(task.id).task.stage == "review"
+
+
+def test_a_move_lands_only_in_the_place_its_owner_was_checked_for(
+    h, work, people, board, landing, monkeypatch
+):
+    """The project's repository changes between the check and the move: the right to merge is asked for the new one."""
+    first, second = ("acme/web", 1), ("acme/api", 2)
+    merges = []
+    refused_in = {"acme/api"}
+
+    def may_merge(repository, number):
+        merges.append((repository, number))
+        if repository in refused_in:
+            raise PermissionDeniedError("source_control:Merge", repository)
+
+    monkeypatch.setattr(work, "_require_merge", may_merge)
+    landing.places = [first, second]
+    task = in_review(h, work, people, board)
+    with h.as_(people["admin"]):
+        call(work, board, "move", session="ses_b", stage=landing.done)
+        with pytest.raises(PermissionDeniedError) as refused:
+            call(work, board, "move", session="ses_a", stage=landing.done)
+        assert refused.value.action == "source_control:Merge"
+        assert merges == [first, second]
+        assert work.get_task(task.id).task.stage == "review"
+
+        # A place that never settles ends the call, with nothing moved.
+        refused_in.clear()
+        landing.places = [("acme/web", n) for n in range(20)]
+        with pytest.raises(WorkConflict, match="try again"):
+            call(work, board, "move", session="ses_a", stage=landing.done)
+        assert work.get_task(task.id).task.stage == "review"
+
+        landing.places = [first]
+        moved = call(work, board, "move", session="ses_a", stage=landing.done)
+        assert moved["stage"] == landing.done
+
+
+def test_a_call_before_its_run_links_the_session_waits_for_the_link(
+    h, work, people, board, monkeypatch
+):
+    """The agent of a run has its brief before its session is linked to the task."""
+    b = board
+    reads = []
+
+    async def itself(w):
+        return w
+
+    here = work._in(WS, itself)
+
+    async def starting(project_id, session_id):
+        reads.append((project_id, session_id))
+        if len(reads) == 2:
+            await here.board.link_agent(
+                b.task.id, AgentLink("ses_new"), "in_progress", as_agent="build"
+            )
+        return True
+
+    monkeypatch.setattr(here.runs, "may_be_starting", starting)
+    with h.as_(people["member"]):
+        assert call(work, b, "show", session="ses_new")["id"] == b.task.id
+        assert reads == [(b.project.id, "ses_new")] * 2
+        # A run that never links it: the call gives up.
+        monkeypatch.setattr(work_service, "LINK_SECONDS", 0.3)
+        with pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+            call(work, b, "show", session="ses_never")
+
+
+def test_the_wait_for_the_link_reads_less_and_less_often(
+    h, work, people, board, monkeypatch
+):
+    """A session of no task waits too while another run starts: it must not read the store all the time."""
+    clock, pauses = [0.0], []
+
+    def sleep(seconds):
+        pauses.append(seconds)
+        clock[0] += seconds
+
+    async def itself(w):
+        return w
+
+    async def starting(_project_id, _session_id):
+        return True
+
+    monkeypatch.setattr(work._in(WS, itself).runs, "may_be_starting", starting)
+    monkeypatch.setattr(
+        work_service,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep),
+    )
+    with h.as_(people["member"]), pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+        call(work, board, "show", session="ses_nobody")
+
+    assert pauses[:4] == [0.1, 0.2, 0.4, 0.8] and max(pauses) == 2.0
+    assert len(pauses) < 12 and sum(pauses) >= work_service.LINK_SECONDS
+
+
+def test_a_link_made_between_the_two_reads_is_found(
+    h, work, people, board, monkeypatch
+):
+    b = board
+
+    async def itself(w):
+        return w
+
+    here = work._in(WS, itself)
+
+    async def just_linked(_project_id, _session_id):
+        await here.board.link_agent(
+            b.task.id, AgentLink("ses_new"), "in_progress", as_agent="build"
+        )
+        return False
+
+    monkeypatch.setattr(here.runs, "may_be_starting", just_linked)
+    with h.as_(people["member"]):
+        assert call(work, b, "show", session="ses_new")["id"] == b.task.id
+
+
+def test_a_session_of_no_run_is_refused_at_once(h, work, people, board, monkeypatch):
+    def never(_seconds):
+        raise AssertionError("it waited")
+
+    monkeypatch.setattr(work_service.time, "sleep", never)
+    with h.as_(people["member"]), pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+        call(work, board, "show", session="ses_nobody")
+
+
+async def _agent_ops(work):
+    return work.agent_ops
