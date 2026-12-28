@@ -5,7 +5,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from naas_abi_core.services.work.board.domain.board import TaskBoard
+from naas_abi_core.services.work.board.domain.board import Entering, TaskBoard
 from naas_abi_core.services.work.board.domain.comes_after import after_json, links_seen
 from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.files import (
@@ -98,9 +98,15 @@ class AgentTaskOps:
         self._task_secrets = task_secrets
 
     async def handle(
-        self, session_id: str, op: str, args: dict[str, Any]
+        self,
+        session_id: str,
+        op: str,
+        args: dict[str, Any],
+        *,
+        entering: Entering | None = None,
     ) -> dict[str, Any]:
-        """Runs `op` for the agent session `session_id`, whose task is the one linked to it."""
+        """Runs `op` for the agent session `session_id`, whose task is the one linked to it. `entering` is asked before
+        a move or an approval takes the task into another column (see `TaskBoard.agent_take`)."""
         agent = AgentLink(session_id)
         taken: dict[str, Any] = {}
         match op:
@@ -183,7 +189,7 @@ class AgentTaskOps:
                     heads(offered, args["head"])
                 try:
                     taken = await self._taken(
-                        await self._board.agent_take(agent, stage)
+                        await self._board.agent_take(agent, stage, entering)
                     )
                 except BaseException:
                     if heads is not None and offered is not None:
@@ -214,7 +220,9 @@ class AgentTaskOps:
             case "note_at":
                 await self._note_at(agent, args.get("comment"))
             case "approve":
-                taken = await self._taken(await self._board.agent_take(agent))
+                taken = await self._taken(
+                    await self._board.agent_take(agent, entering=entering)
+                )
             case "land":
                 task = await self._board.task_for_agent(agent)
                 check_agent_land(await self._board.workflow_of(task), task.stage)
@@ -260,7 +268,7 @@ class AgentTaskOps:
             ):
                 raise InvalidTask(
                     f"#{task.id} has no checkout yet: its build hasn't started, so there are no changes to comment on. "
-                    "`work task note` without --at adds a note."
+                    "`task_note` without `at` adds a note."
                 )
         # Every field the comment stores: a file named after a secret's value would otherwise get past the guard.
         await self._no_secret(
@@ -305,12 +313,12 @@ class AgentTaskOps:
             named = [w for w in workflows if w.id == int(wanted)]
         if not named:
             raise InvalidTask(
-                f"There is no workflow called {wanted!r}: `work task workflow` lists them."
+                f"There is no workflow called {wanted!r}: `task_workflow` lists them."
             )
         if len(named) > 1:
             ids = ", ".join(str(w.id) for w in named)
             raise InvalidTask(
-                f"More than one workflow is called {wanted!r}: run `work task workflow {named[0].id}` with the number of the one you mean ({ids})."
+                f"More than one workflow is called {wanted!r}: run `task_workflow` with the number of the one you mean ({ids})."
             )
         return named[0].id
 
@@ -445,10 +453,12 @@ class AgentTaskOps:
         await self._no_secret(agent, "plan", plan)
         workflow = await self._board.workflow_of(task)
         if not (column := workflow.column(task.stage)) or not column.split:
-            raise InvalidTask(
-                f"Only a {split_columns(workflow).lower()} agent splits its task: #{task.id} is in {workflow.label(task.stage)}. "
-                "Ask me to add subtasks from its panel instead."
+            who = (
+                f"Only a {columns.lower()} agent splits its task: #{task.id} is in {workflow.label(task.stage)}."
+                if (columns := split_columns(workflow))
+                else f"#{task.id} can't be split: its workflow has no column where an agent splits a task."
             )
+            raise InvalidTask(f"{who} Ask me to add subtasks from its panel instead.")
         drafts = parse_plan(plan)
         subtasks = await self._board.subtasks(task.id)
         work = await self._of(subtasks, await self._board.workflows_of(subtasks))
@@ -552,9 +562,7 @@ class AgentTaskOps:
         """Another task of the agent's project, read-only."""
         own = await self._board.task_of_agent(agent)
         if not isinstance(task_id, int) or isinstance(task_id, bool):
-            raise InvalidTask(
-                f"show takes a task number, like `work task show {own.id}`."
-            )
+            raise InvalidTask(f"show takes a task number, like {own.id}.")
         try:
             other = await self._board.task(task_id)
         except TaskError:

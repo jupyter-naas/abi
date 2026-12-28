@@ -1,4 +1,4 @@
-"""The work agents' tools over MCP: one tool for each operation of the table (`operations.OPERATIONS`) that agents call
+"""The agents' work tools over MCP: one tool for each operation of the table (`operations.OPERATIONS`) that agents call
 on ABI's MCP route, with its name, its text and the JSON schema of its arguments.
 
 A tool's name is its operation's with `_` for `.` and `-` (`coordinator.master-ask` is `coordinator_master_ask`):
@@ -9,8 +9,12 @@ again and says what is wrong.
 
 Each tool is in a **group**, the word a profile's `tools` names to give its agent the group (`coordinator`, `master`).
 A session gets a group's tools only while the work service finds it the session of a live coordinator, thread or
-Master; else each call answers that it is not one. The groups `task` and `secret` (a run's agents) come later on the
-same mechanism.
+Master; else each call answers that it is not one.
+
+The group `task` (`TASK_TOOLS`) is a run's agent's: the operations on the task linked to its session. No profile names
+it: every session in a `work:project` has it. The route runs its calls itself (`WorkService.agent_task`, and the
+session's sandbox for `task_files` and `task_attach`), so these tools are not in `TOOLS`, which the host calls.
+Landing a task has no tool, and `secret.*` has none yet: no brief of a run names them.
 
 Domain code: no ABI service is imported here."""
 
@@ -27,6 +31,8 @@ from naas_abi_core.services.work.runs.domain.operations import OPERATIONS
 COORDINATOR = "coordinator"
 MASTER = "master"
 GROUPS = (COORDINATOR, MASTER)
+# The group of the tools of a run's agent (`TASK_TOOLS`): no profile names it.
+RUN_TASK = "task"
 # What MCP and the model APIs take as a tool's name.
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # A tool's name in a text (a brief): its group, `_`, then its verb.
@@ -60,7 +66,7 @@ class AgentTool:
         return {**given, **self.fixed}
 
 
-# The longest text an argument holds.
+# The longest text an argument holds, unless its schema has a `maxLength`.
 MAX_TEXT = 32_000
 _TYPES: dict[str, Any] = {
     "string": lambda v: isinstance(v, str),
@@ -73,7 +79,8 @@ _TYPES: dict[str, Any] = {
 
 def _check(schema: Mapping[str, Any], value: Any, where: str) -> None:
     """The part of JSON Schema the tables use: `type`, `enum`, `minimum`, `maximum`, `items`, `minItems`, `maxItems`,
-    `properties`, `required` and `additionalProperties: false`; a text holds at most `MAX_TEXT` characters."""
+    `properties`, `required` and `additionalProperties: false`; a text holds at most `maxLength` characters, or
+    `MAX_TEXT` with none."""
     kinds = schema.get("type")
     if kinds is not None:
         kinds = [kinds] if isinstance(kinds, str) else list(kinds)
@@ -81,8 +88,10 @@ def _check(schema: Mapping[str, Any], value: Any, where: str) -> None:
             raise ValueError(f"{where}: {' or '.join(kinds)}")
     if "enum" in schema and value not in schema["enum"]:
         raise ValueError(f"{where}: one of {', '.join(map(str, schema['enum']))}")
-    if isinstance(value, str) and len(value) > MAX_TEXT:
-        raise ValueError(f"{where}: at most {MAX_TEXT} characters")
+    if isinstance(value, str) and len(value) > (
+        most := schema.get("maxLength", MAX_TEXT)
+    ):
+        raise ValueError(f"{where}: at most {most} characters")
     if isinstance(value, int) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
             raise ValueError(f"{where}: at least {schema['minimum']}")
@@ -470,6 +479,132 @@ def _tools() -> dict[str, AgentTool]:
 
 
 TOOLS: dict[str, AgentTool] = _tools()
+
+
+# The longest text a task tool takes: a plan's. The board has its own limit for each text, and says it.
+MAX_TASK_TEXT = 200_000
+# The most files of one `task_attach`.
+MAX_ATTACHED = 20
+
+
+def _long_text(description: str) -> dict[str, Any]:
+    return {**_text(description), "maxLength": MAX_TASK_TEXT}
+
+
+# The arguments of a run's agent, by verb: (required, properties).
+_TASK: dict[str, tuple[tuple[str, ...], dict[str, dict[str, Any]]]] = {
+    "show": (
+        (),
+        {
+            "id": _number(
+                "Another task of this project, by its number (#44 is 44). None: your own task."
+            )
+        },
+    ),
+    "note": (
+        ("text",),
+        {
+            "text": _long_text("The note (Markdown)."),
+            "task": _number(
+                "The number of a task of your task's family (its parent or a sibling), to write the note there. "
+                "None: your own task."
+            ),
+            "at": _text(
+                "Pins the note to code lines of your checkout, as they are now: `<path>:<line>` or "
+                "`<path>:<line>-<end>`, the path from the repository's root. The note names the commit your "
+                "checkout is on, so commit these lines first. On your own task only."
+            ),
+        },
+    ),
+    "move": (
+        ("stage",),
+        {
+            "stage": _text(
+                "The column to move the task to, by its id, like `review`: `task_show` lists the moves."
+            )
+        },
+    ),
+    "approve": ((), {}),
+    "describe": (
+        ("text",),
+        {"text": _long_text("The whole new description (Markdown).")},
+    ),
+    "summary": (
+        ("text",),
+        {"text": _long_text("The whole new summary (Markdown).")},
+    ),
+    "family": ((), {}),
+    "files": ((), {}),
+    "attach": (
+        ("paths",),
+        {
+            "paths": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "maxItems": MAX_ATTACHED,
+                "description": "The files, each by its absolute path in your sandbox.",
+            }
+        },
+    ),
+    "new": (
+        ("text",),
+        {
+            "text": _long_text(
+                "`=== <title>` on the first line, then the description (Markdown)."
+            )
+        },
+    ),
+    "subtask": (
+        ("text",),
+        {
+            "text": _long_text(
+                "`=== <title>` on the first line, then the description (Markdown)."
+            ),
+            "after": _numbers(
+                "The numbers of the siblings it comes after: it starts once they landed.",
+                10,
+            ),
+        },
+    ),
+    "split": (
+        ("plan",),
+        {
+            "plan": _long_text(
+                "One section per subtask: `=== <title>`, then `after: 1, 3` (the positions in the plan of the "
+                "subtasks it comes after) if any, then its description (Markdown)."
+            )
+        },
+    ),
+    "workflow": (
+        (),
+        {
+            "name": _name_or_id(
+                "The workflow to put the task on, by its name or number. None: list them."
+            )
+        },
+    ),
+}
+_TASK_READS = frozenset({"show", "family", "files"})
+
+
+def _task_tools() -> dict[str, AgentTool]:
+    tools: dict[str, AgentTool] = {}
+    for verb, (required, properties) in _TASK.items():
+        operation = f"{RUN_TASK}.{verb}"
+        tools[tool_name(operation)] = AgentTool(
+            tool_name(operation),
+            operation,
+            RUN_TASK,
+            verb,
+            OPERATIONS[operation],
+            _schema(required, **properties),
+            reads=verb in _TASK_READS,
+        )
+    return tools
+
+
+TASK_TOOLS: dict[str, AgentTool] = _task_tools()
 
 
 def group_tools(group: str) -> list[AgentTool]:

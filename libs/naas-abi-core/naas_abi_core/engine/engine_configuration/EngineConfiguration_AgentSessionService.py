@@ -99,6 +99,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration_GenericLoader
     GenericLoader,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import AgentTransport
+from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS
 from naas_abi_core.services.agent_session.ProfilePorts import (
     LoginSource,
     ProfileSpec,
@@ -268,6 +269,9 @@ class AgentProgramConfiguration(BaseModel):
     # (``coordinator``, ``master``) call ABI's MCP tools with no permission
     # request (``ProfilePorts.Program.tools_meta``).
     tools_meta: dict[str, Any] = Field(default_factory=dict)
+    # The same for the agent of a work's run, for the Work tools of its own task
+    # only (``ProfilePorts.Program.task_tools_meta``).
+    task_tools_meta: dict[str, Any] = Field(default_factory=dict)
     name: str = ""
 
     def program(self) -> Program:
@@ -306,6 +310,7 @@ class AgentProgramConfiguration(BaseModel):
             terminal=tuple(self.terminal),
             terminal_env=dict(self.terminal_env),
             tools_meta=dict(self.tools_meta),
+            task_tools_meta=dict(self.task_tools_meta),
             name=self.name or self.id,
         )
 
@@ -442,6 +447,13 @@ CLAUDE_CODE: dict[str, Any] = {
     # Claude Agent SDK, whose allowed tools skip the request: ``mcp__abi`` names
     # every tool of the server ``abi``.
     "tools_meta": {"claudeCode": {"options": {"allowedTools": ["mcp__abi"]}}},
+    # The agent of a work's run calls the tools of its own task with no request,
+    # and nothing else of the server ``abi`` (its profile may have ``ask_agent``).
+    "task_tools_meta": {
+        "claudeCode": {
+            "options": {"allowedTools": [f"mcp__abi__{tool}" for tool in WORK_TOOLS]}
+        }
+    },
 }
 OPENCODE: dict[str, Any] = {
     "id": "opencode",

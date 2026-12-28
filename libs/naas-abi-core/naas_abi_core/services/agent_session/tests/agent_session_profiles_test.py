@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,9 +17,16 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.engine.engine_configuration.EngineConfiguration_AgentSessionService import (
+    CLAUDE_CODE,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
     CredentialDeliveryInMemoryAdapter,
     CredentialDeliveryLocalAdapter,
+)
+from naas_abi_core.services.agent_session.adapters.secondary.profile_codec import (
+    launch_profile_from_data,
+    launch_profile_to_data,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     OfferCheckStaticAdapter,
@@ -37,6 +45,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.AgentSessionRunner import _prompt_meta
+from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionOfferRefused,
     AgentSessionProfileCreated,
@@ -379,6 +389,46 @@ def test_a_work_agent_s_profile_gets_its_program_s_tools_meta(tmp_path: Path):
         service.stop_runner()
 
 
+WORKSPACE = "abi:nexus:organization/o/nexus:workspace/ws-1"
+PROJECT = f"{WORKSPACE}/work:project/7"
+
+
+@pytest.mark.parametrize(
+    "container, tools, machine_id, given",
+    [
+        (PROJECT, ("ask_agent",), None, "task"),
+        (PROJECT, (), None, "task"),
+        (WORKSPACE, ("ask_agent",), None, None),
+        (PROJECT, ("coordinator",), None, "work"),
+        (PROJECT, ("ask_agent",), "m-1", None),  # a machine gets no ABI tool
+    ],
+)
+def test_a_run_s_session_gets_the_task_tools_meta_of_its_program(
+    container: str, tools: tuple[str, ...], machine_id: str | None, given: str | None
+):
+    """The Work tools of the session's own task are allowed one by one: a
+    profile with ``ask_agent`` never gets the whole server. The stored copy of
+    the profile keeps the setting."""
+    program = program_of(
+        FAKE, tools_meta={"of": "work"}, task_tools_meta={"of": "task"}
+    )
+    catalog = ProfileCatalog(
+        programs=[program], builtins=[("p", spec_of(FAKE, tools=tools))]
+    )
+    profile = launch_profile_from_data(
+        launch_profile_to_data(catalog.resolve("p", "ws-1"))
+    )
+    assert profile is not None
+    session: Any = SimpleNamespace(container=container, machine_id=machine_id)
+    assert _prompt_meta(profile, session) == ({"of": given} if given else {})
+
+
+def test_claude_code_allows_the_task_tools_and_no_other_tool_of_abi():
+    allowed = CLAUDE_CODE["task_tools_meta"]["claudeCode"]["options"]["allowedTools"]
+    assert allowed == [f"mcp__abi__{tool}" for tool in WORK_TOOLS]
+    assert "mcp__abi" not in allowed
+
+
 @pytest.mark.parametrize(
     "meta",
     [
@@ -390,6 +440,8 @@ def test_a_work_agent_s_profile_gets_its_program_s_tools_meta(tmp_path: Path):
 def test_a_program_s_tools_meta_holds_no_secret(meta: Any):
     with pytest.raises(ValueError, match="tools_meta"):
         check_program(program_of(FAKE, tools_meta=meta))
+    with pytest.raises(ValueError, match="task_tools_meta"):
+        check_program(program_of(FAKE, task_tools_meta=meta))
 
 
 @pytest.mark.parametrize("key", RESERVED_META_KEYS)

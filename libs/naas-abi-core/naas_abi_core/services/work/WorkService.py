@@ -57,9 +57,11 @@ import dataclasses
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, TypeVar
+from functools import partial
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
 from naas_abi_core.engine.call_context import (
     CallContext,
@@ -143,6 +145,7 @@ from naas_abi_core.services.work.workflows.domain import models as workflow_mode
 from naas_abi_core.services.work.WorkPorts import (
     CLEARABLE_SCHEDULE_FIELDS,
     MAX_BOARD_TASK_IDS,
+    AgentClone,
     Board,
     Event,
     File,
@@ -193,6 +196,7 @@ if TYPE_CHECKING:
         SessionEventStream,
     )
     from naas_abi_core.services.iam.IAMPorts import IIAMService
+    from naas_abi_core.services.work.board.domain.agent_ops import AgentTaskOps
     from naas_abi_core.services.work.host.organisation import OrganisationBinding
 
 log = logging.getLogger(__name__)
@@ -233,6 +237,14 @@ MAX_PREVIEW = 20
 # Why a coordinator stops when its person may no longer have it act for them.
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 NO_ROLE = "its person has no role in its workspace or organisation any more"
+
+
+# What `LandTask` lets a person do, in the words of its refusal: what they may not do, and what an administrator can.
+_LAND_ACTS = {
+    "land": ("land", "land it, or retry this landing"),
+    "discard": ("discard the work of", "discard it"),
+    "pull_request": ("open the pull request of", "open it"),
+}
 
 
 class WorkService(CoordinatorOperations, ServiceBase):
@@ -1862,7 +1874,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def land_task(self, task_id: int, reopen: bool = False) -> Landing:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         repository, number = self._in(
             workspace, lambda work: _landing_target(work, card)
         )
@@ -1883,7 +1895,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def discard_landing(self, task_id: int) -> Landing:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace, "discard")
         discarding = self._in(
             workspace, lambda work: _served(work.landing).discard(task_id)
         )
@@ -1894,7 +1906,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def open_pull_request(self, task_id: int) -> TaskLanding:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace, "pull_request")
         self._in(workspace, lambda work: _served(work.pulls).retry(task_id))
         self._record(
             "open_pull_request", workspace, project=card.project_id, task=task_id
@@ -1911,8 +1923,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
         its repository."""
         if lands is None:
             return
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         self._require_merge(*lands)
+
+    def _require_land(
+        self, card: board_models.Task, workspace: str, act: str = "land"
+    ) -> None:
+        """`LandTask` on the task, an administrator's: a refusal says in words who can do `act`, one of `_LAND_ACTS`."""
+        try:
+            self._require_task("LandTask", card, workspace)
+        except PermissionDeniedError as denied:
+            what, who = _LAND_ACTS[act]
+            raise WorkRefused(
+                f"You may not {what} #{card.id} (work:LandTask): a workspace administrator can {who}.",
+                action=denied.action,
+                resource=denied.resource,
+            ) from denied
 
     def _require_merge(self, repository: str | None, number: int | None) -> None:
         """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): else the
@@ -2335,7 +2361,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
     # The operations of a run's agent on its own task
 
     def agent_task(
-        self, session_id: str, container: str, op: str, args: dict[str, Any]
+        self,
+        session_id: str,
+        container: str,
+        op: str,
+        args: dict[str, Any],
+        clone: AgentClone | None = None,
     ) -> dict[str, Any]:
         """One operation of `AgentTaskOps` for the agent of the session `session_id`, on the task linked to it, as the
         session's owner (the call's caller). `container` is the session's container, as the `agent_session` service
@@ -2346,7 +2377,17 @@ class WorkService(CoordinatorOperations, ServiceBase):
         id of another project), `create_task`, `add_subtask` and `split` on a new task of the project (`split` also
         `UpdateTask` on its own task). `land` and the secret operations are refused. The board's refusals come back as
         `WorkInvalid` or `WorkNotFound`, with its words. Each change is recorded (`agent_<op>`), with the target of
-        `note_to` and the tasks that a create, an add or a split made."""
+        `note_to` and the tasks that a create, an add or a split made.
+
+        The checks here use the call's context, narrowed by the session key's scope. A change then runs as the same
+        person without that scope: what follows from it on the board (the next column's agents start, a landing) is
+        the work service's, as after that person's own move, and a key of one session holds no right to start
+        another one. The person's own rights still decide each of these: a move into the column that lands needs their
+        `LandTask`, and their right to merge into the repository, as their own move there does. The board asks it while
+        it makes the move (`_agent_change`): a vote, or an approval that a hold keeps in place, needs neither.
+
+        `clone`: the clone in the session's sandbox. With it, a build that moves its task on is refused while the
+        forge lacks its work (`_require_pushed`)."""
         _session_id(session_id)
         if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
             refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
@@ -2395,13 +2436,18 @@ class WorkService(CoordinatorOperations, ServiceBase):
             else:
                 self._require_task(action, card, workspace)
 
-        async def operate(work: WorkspaceWork) -> dict[str, Any]:
-            if work.agent_ops is None:
-                raise WorkUnavailable("This work service runs no operations of agents.")
-            return await work.agent_ops.handle(session_id, op, dict(args))
-
-        done = self._in(workspace, operate)
-        if not reads and op not in AGENT_TASK_STAGED:
+        changes = not reads and op not in AGENT_TASK_STAGED
+        if changes:
+            if op in ("move", "approve") and clone is not None:
+                stage = args.get("stage") if op == "move" else None
+                self._require_pushed(session_id, card.id, stage, clone, workspace)
+            done = self._agent_change(session_id, op, args, card, workspace)
+        else:
+            done = self._in(
+                workspace,
+                lambda work: _agent_ops_of(work).handle(session_id, op, dict(args)),
+            )
+        if changes:
             self._record(
                 f"agent_{op}",
                 workspace,
@@ -2411,6 +2457,97 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 **_agent_task_targets(op, args, done),
             )
         return _plain_json(done)
+
+    def _require_pushed(
+        self,
+        session_id: str,
+        task_id: int,
+        stage: Any,
+        clone: AgentClone,
+        workspace: str,
+    ) -> None:
+        """A build's work is on the forge before its agent moves the task on: `WorkInvalid` says what to push. Read as
+        the session's owner without the key's scope, which holds no right on the forge. A clone or a forge that can't
+        be read stops nothing (`RunService.check_pushed`)."""
+        if stage is not None and not isinstance(stage, str):
+            return  # the board refuses it
+        with _past_the_key():
+            work = self._in(
+                workspace, lambda w: w.runs.work_to_push(task_id, session_id, stage)
+            )
+            if work is None or work.repository != clone.repository:
+                return  # nothing to push, or the project changed its repository since: this clone can't push there
+            head: str | None = None
+            try:
+                head = clone.head()  # in the caller's thread: it reads the sandbox
+            except Exception:  # not read: the check says so on the task
+                log.warning(
+                    "work: the clone of session %s was not read",
+                    session_id,
+                    exc_info=True,
+                )
+            listed = partial(self._may_list, work.repository, work.branch)
+            self._in(workspace, lambda w: w.runs.check_pushed(work, head, listed))
+
+    def _may_list(self, repository: str, branch: str) -> bool:
+        """Whether the caller sees `branch` in the list of the repository's branches, once it is there
+        (`source_control:ListBranches`): the list hides one they may not see and says nothing."""
+        iam = self._iam()
+        if iam is None:
+            return True
+        from naas_abi_core.services.source_control.iam_catalog import (
+            CATALOG as SOURCE_CONTROL,
+        )
+        from naas_abi_core.services.source_control.SourceControlService import (
+            repo_key,
+        )
+
+        name = ServiceGuard.of(SOURCE_CONTROL, self).name(
+            "branch", [repo_key(repository), branch]
+        )
+        return iam.authorize("source_control:ListBranches", name).allowed
+
+    def _agent_change(
+        self,
+        session_id: str,
+        op: str,
+        args: dict[str, Any],
+        card: board_models.Task,
+        workspace: str,
+    ) -> dict[str, Any]:
+        """An agent's change on its task, as the session's owner without the key's scope. A move into the column that
+        lands lands the task as that person: they need what `_require_landing` asks for their own move. Only the board
+        knows whether a move lands it, once it counted the votes under its lock. So it stops there, with nothing
+        changed, and says where the task would land; the right is asked for that place, and the move is made again. It
+        goes through only when it lands there: what changed in between (a hold, a vote, the workflow, the landing or its
+        repository) is asked for in its turn."""
+        allowed: set[_LandsIn] = set()
+
+        async def operate(work: WorkspaceWork) -> dict[str, Any] | _Lands:
+            async def entering(
+                task: board_models.Task, workflow: board_models.Workflow, target: str
+            ) -> None:
+                place = await _lands_on_entering(work, task, workflow, target)
+                if place is not None and place not in allowed:
+                    raise _Lands(place)
+
+            try:
+                return await _agent_ops_of(work).handle(
+                    session_id, op, dict(args), entering=entering
+                )
+            except _Lands as lands:
+                return lands
+
+        with _past_the_key():
+            for _ in range(LANDING_CHECKS):
+                done = self._in(workspace, operate)
+                if not isinstance(done, _Lands):
+                    return done
+                self._require_landing(done.place, card, workspace)
+                allowed.add(done.place)
+        raise WorkConflict(
+            f"Where #{card.id} lands changed while it was moved: try again."
+        )
 
     def _session_project(self, container: str) -> tuple[int, str]:
         """The project of a session's container (the `work:project` that is it or holds it) and its workspace, once
@@ -2433,15 +2570,67 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def _linked_task(
         self, session_id: str, project_id: int, workspace: str
     ) -> board_models.Task:
-        """The task linked to the session, in the project of its container."""
+        """The task linked to the session, in the project of its container. A run's agent reads its brief, and can call,
+        a moment before the run links its session: while a run of the project may be starting it, the link is read
+        again, for `LINK_SECONDS` at most, less and less often: a session of no task waits too while another run
+        starts. A session whose run works on without its link is refused at once. A session that ended by itself and
+        came back (its person answered after an idle stop) gets its task again here, if no report did it; one that may
+        not is told why (`RunService.why_no_task`), when its owner may read that task."""
 
-        async def linked(work: WorkspaceWork) -> board_models.Task | None:
-            return await work.board.linked_task(board_models.AgentLink(session_id))
+        async def linked(
+            work: WorkspaceWork,
+        ) -> tuple[board_models.Task | None, bool]:
+            agent = board_models.AgentLink(session_id)
+            if (task := await work.board.linked_task(agent)) is not None:
+                return task, False
+            await work.runs.bring_back(session_id)
+            if (task := await work.board.linked_task(agent)) is not None:
+                return task, False
+            if await work.runs.may_be_starting(project_id, session_id):
+                return None, True
+            # Its run may have linked it between the two reads.
+            return await work.board.linked_task(agent), False
 
-        task = self._in(workspace, linked)
+        until = time.monotonic() + LINK_SECONDS
+        pause = LINK_POLL_SECONDS
+        while True:
+            task, starting = self._in(workspace, linked)
+            if task is not None or not starting or time.monotonic() >= until:
+                break
+            time.sleep(pause)
+            pause = min(2 * pause, LINK_POLL_MAX_SECONDS)
+        if task is None:
+            task = self._unlinked_task(session_id, project_id, workspace)
         if task is None or task.project_id != project_id:
             raise WorkNotFound(NO_LINKED_TASK)
         return task
+
+    def _unlinked_task(
+        self, session_id: str, project_id: int, workspace: str
+    ) -> board_models.Task | None:
+        """The task of a session with no link, when its run goes on after all. `WorkNotFound` with the reason for one
+        that lost its task, if its owner may still read it; None for any other."""
+
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[board_models.Task | None, tuple[int, str] | None]:
+            why = await work.runs.why_no_task(project_id, session_id)
+            if why is not None:
+                return None, why
+            return await work.board.linked_task(
+                board_models.AgentLink(session_id)
+            ), None
+
+        task, lost = self._in(workspace, read)
+        if lost is None:
+            return task
+        task_id, why = lost
+        try:
+            card, place = self._task_place(task_id)
+            self._require_task("GetTask", card, place)
+        except (WorkNotFound, PermissionDeniedError):
+            return None
+        raise WorkNotFound(why)
 
     def _require_work_feature(self, workspace: str) -> None:
         """The caller may use the `work` feature in the workspace (`nexus:UseFeature` on its switch), as the Work
@@ -3113,9 +3302,48 @@ AGENT_TASK_STAGED = frozenset({"upload_start", "upload_chunk"})
 # The operations of `AgentTaskOps` that agents do not get here: landing, and the project's secrets.
 AGENT_TASK_REFUSED = frozenset({"land", "secrets", "secret_values"})
 NO_LINKED_TASK = "No task is linked to this agent."
+# How long an agent's first call waits for its run to link its session, and the pause before it reads the link again:
+# the first one, doubled each time up to the longest.
+LINK_SECONDS = 10.0
+LINK_POLL_SECONDS = 0.1
+LINK_POLL_MAX_SECONDS = 2.0
+# How often an agent's move is made again when it would land the task in another place than the one just checked.
+LANDING_CHECKS = 3
 USE_FEATURE = "nexus:UseFeature"
 WORK_FEATURE = "work"
 WORK_FEATURE_NOT_USABLE = "You may not use Work in this workspace"
+
+
+# Where a task lands: its repository, and its pull request there (`landing_rules.lands_on_entering`).
+_LandsIn: TypeAlias = tuple[str | None, int | None]
+
+
+class _Lands(Exception):
+    """An agent's move would land its task in `place`, and nobody checked yet that its owner may: nothing changed."""
+
+    def __init__(self, place: _LandsIn) -> None:
+        super().__init__(place)
+        self.place = place
+
+
+def _agent_ops_of(work: WorkspaceWork) -> AgentTaskOps:
+    if work.agent_ops is None:
+        raise WorkUnavailable("This work service runs no operations of agents.")
+    return work.agent_ops
+
+
+def _past_the_key() -> contextlib.AbstractContextManager[Any]:
+    """The call's own principal and person, without the narrowing of the token that made the call."""
+    return use_call_context(
+        dataclasses.replace(
+            current_call_context(),
+            audience=None,
+            token_id=None,
+            token_issued_at=None,
+            scope=None,
+            delegated_token=None,
+        )
+    )
 
 
 def _agent_task_targets(

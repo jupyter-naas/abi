@@ -139,6 +139,21 @@ THREAD_ONLY = {"coordinator_follow", "coordinator_unfollow", "coordinator_wrap_u
 MASTER_TOOLS = {t.name for t in group_tools(MASTER)}
 # The fake agent's word in the build's first prompt: it asks its person a permission.
 ASKS = "permission"
+# The profile of a run's agent with the Work tools: that of the provider ``opencode`` here.
+BUILDER = "builder"
+
+
+class Audit:
+    """The event service as the work service uses it: what it emitted, in order."""
+
+    def __init__(self) -> None:
+        self.emitted: list[Any] = []
+
+    def emit(self, event: Any) -> None:
+        self.emitted.append(event)
+
+    def of(self, operation: str) -> list[Any]:
+        return [event for event in self.emitted if event.operation == operation]
 
 
 class LocalBus:
@@ -163,7 +178,9 @@ def _profiles() -> ProfileCatalog:
     """``run`` on the fake agent, which acts only on ``permission`` (its brief also
     says "ask": one request per turn); ``coordinator`` and ``master`` on the same
     agent, which acts only on ``meta`` (it echoes the briefs and the wakes, so a
-    test's calls are the only ones) and gives ABI's tools no permission request. A
+    test's calls are the only ones) and gives ABI's tools no permission request;
+    ``builder`` is ``run`` with no tool of its own, so its agent has the Work tools
+    of its task. A
     coordinator and a Master run on their person's own login, so the work agent's
     program takes one."""
     program = replace(FAKE_PROGRAM, tools_meta=ALLOW_ABI)
@@ -187,6 +204,7 @@ def _profiles() -> ProfileCatalog:
                 "run",
                 replace(FAKE_SPEC, program="fake-run", name="Run", tools=(COORDINATOR, ASK)),
             ),
+            (BUILDER, replace(FAKE_SPEC, program="fake-run", name="Builder")),
         ],
         store=ProfileStoreDocumentAdapter(),
     )
@@ -201,6 +219,7 @@ class World:
     delivery: CredentialDeliveryInMemoryAdapter
     history: InMemoryHistory
     notifications: NotificationService
+    audit: Audit
 
     @property
     def mcp_url(self) -> str:
@@ -370,7 +389,8 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
         for name in PEOPLE:  # each person's own login, for their coordinators and Master
             with _as_person(nexus, name):
                 add_login(agent)
-        work, history = _served_work(nexus, root, tmp_path, agent, bus, notifications)
+        audit = Audit()
+        work, history = _served_work(nexus, root, tmp_path, agent, bus, notifications, audit)
         served = Served(_app(agent, work))
         agent.mcp_url = agent.runner.mcp_url = served.url + MCP_PATH
         try:
@@ -379,7 +399,7 @@ def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iter
                 work.host.start()
                 wait_for(lambda: work.host.serving, what="the work lease")
                 try:
-                    yield World(nexus, agent, work, served, delivery, history, notifications)
+                    yield World(nexus, agent, work, served, delivery, history, notifications, audit)
                 finally:
                     work.host.stop()
                     agent.stop_runner()
@@ -394,6 +414,7 @@ def _served_work(
     agent: AgentSessionService,
     bus: LocalBus,
     notifications: NotificationService,
+    audit: Audit,
 ) -> tuple[WorkService, InMemoryHistory]:
     """The core work service (not started): its runs, coordinators, threads and
     Masters on ``agent``'s sessions."""
@@ -401,7 +422,7 @@ def _served_work(
     objects = ObjectStorageService(ObjectStorageSecondaryAdapterFS(str(tmp_path / "objects")))
     history = InMemoryHistory()
     holder: list[WorkService] = []
-    profiles = {"claude": "run"}
+    profiles = {"claude": "run", "opencode": BUILDER}
     runs = AgentSessionRuns(agent, lambda w, p: holder[0]._project_container(w, p), profiles)
     host = WorkHost(
         store,
@@ -418,7 +439,9 @@ def _served_work(
         master_profile="master",
     )
     holder.append(work)
-    work.set_services(IEngine.Services(iam=nexus.iam, notification=notifications))
+    work.set_services(
+        IEngine.Services(iam=nexus.iam, notification=notifications, events=audit)  # type: ignore[arg-type]
+    )
     host.bind_organisations(work.organisation_binding(agent, runs))
     AgentSessionRunEvents(bus).follow(host.session_reported)
     return work, history
@@ -533,6 +556,11 @@ def _coordinator(world: World, who: str = "mia", project: Any = None) -> tuple[A
 
 def _asking(work: WorkService) -> None:
     """The build agent's recipe says ``permission``: its first turn asks its person."""
+    _build_recipe(work, prompt=ASKS)
+
+
+def _build_recipe(work: WorkService, **changes: str) -> None:
+    """Changes the build agent's recipe in the default workflow of ``ws-1``."""
     with as_service_account("engine"):
         standard = next(w for w in work.list_workflows(WS) if w.default)
         definition = dict(standard.definition)
@@ -540,7 +568,7 @@ def _asking(work: WorkService) -> None:
         for column in columns:
             for agent in column.get("agents", []):
                 if agent["id"] == "build":
-                    agent["recipe"] = {**agent["recipe"], "prompt": ASKS}
+                    agent["recipe"] = {**agent["recipe"], **changes}
         definition["columns"] = columns
         work.update_workflow(WS, standard.id, definition, standard.version)
 
@@ -798,6 +826,73 @@ def test_a_run_session_gets_no_coordinator_tool(world: World):
     assert world.tools(session) == {ASK}
     refused = world.call(session, "coordinator_status")
     assert refused.is_error and "isn't a live coordinator" in _text(refused)
+
+
+def test_what_a_runs_agent_proposes_its_persons_coordinator_settles(world: World):
+    """The whole way of a proposal, each agent with its own session key: with the project's
+    coordinator on, ``task_new`` makes a proposal and no task; the coordinator files one, makes
+    one a subtask and folds one. Each act has its event, by ids, as the person's whose agents
+    they are, and never a word of theirs."""
+    _build_recipe(world.work, provider="opencode")
+    project, _key, coordinator = _coordinator(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix the login", stage="ready"))
+        world.work.move_task(task.id, "in_progress")
+        builder = wait_for(
+            lambda: next((r.session_id for r in world.work.get_task(task.id).runs), None),
+            what="the build's session",
+        )
+    assert "task_new" in world.tools(builder) and "task_new" not in world.tools(coordinator)
+
+    titles = ("Clean the CSS", "Test the logout", "Rename a flag")
+    proposals = []
+    for title in titles:
+        called = world.call(builder, "task_new", text=f"=== {title}\nSeen on the way.")
+        assert not called.is_error, _text(called)
+        made = called.structured_content
+        assert "task" not in made, made
+        proposals.append(made["proposal"]["id"])
+    with world.as_("mia"):
+        assert [t.id for t in world.work.board(WS, project.id).tasks] == [task.id]
+    listed = _data(world.call(coordinator, "coordinator_proposals"))
+    assert all(title in json.dumps(listed) for title in titles)
+
+    filed, subtask, folded = proposals
+    why = "It is worth it."
+    _data(world.call(coordinator, "coordinator_file", proposal=filed, reason=why))
+    _data(
+        world.call(coordinator, "coordinator_subtask", proposal=subtask, parent=task.id, reason=why)
+    )
+    _data(world.call(coordinator, "coordinator_fold", proposal=folded, task=task.id, reason=why))
+
+    mia = world.user_id("mia")
+    with world.as_("mia"):
+        tasks = {t.title: t.id for t in world.work.board(WS, project.id).tasks}
+    assert set(tasks) == {"Fix the login", "Clean the CSS", "Test the logout"}
+    proposed = world.audit.of("agent_create_task")
+    assert [(type(e).__name__, e.task_id, e.proposal_id, e.made) for e in proposed] == [
+        ("WorkTaskProposed", str(task.id), str(number), None) for number in proposals
+    ]
+    [file_event] = world.audit.of("proposal_file")
+    assert (type(file_event).__name__, file_event.task_id, file_event.proposal_id) == (
+        "WorkTaskCreated",
+        str(tasks["Clean the CSS"]),
+        str(filed),
+    )
+    [subtask_event] = world.audit.of("proposal_subtask")
+    assert (type(subtask_event).__name__, subtask_event.task_id, subtask_event.other_task_id) == (
+        "WorkTaskCreated",
+        str(tasks["Test the logout"]),
+        str(task.id),
+    )
+    notes = world.audit.of("proposal_note")
+    # The folded one, and the note on their origin for each of the three.
+    assert [(type(e).__name__, e.task_id) for e in notes] == [("WorkNoteAdded", str(task.id))] * 4
+    events = [*proposed, file_event, subtask_event, *notes]
+    assert {e.user for e in events} == {mia}
+    assert file_event.person == subtask_event.person == mia
+    for text in (*titles, "Seen on the way", why):
+        assert text not in repr(world.audit.emitted)
 
 
 def test_after_the_stop_the_key_gets_401(world: World):
