@@ -33,6 +33,7 @@ from queue import Queue
 from typing import BinaryIO
 
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.engine.nats_auth import TokenSource
 from naas_abi_core.engine.nats_rpc import NatsRPCClient
 from naas_abi_core.proto.common.v1 import common_pb2
@@ -366,9 +367,14 @@ class ObjectStorageSecondaryAdapterNATSClient(NatsRPCClient, IObjectStorageAdapt
 
 
 class _RemoteReader(io.RawIOBase):
+    """The bytes of one transfer. Each read is the call of who opened it, as the
+    host asks: a service that opens its own storage as the engine
+    (``own_storage``) gives the stream to code that runs as its caller."""
+
     def __init__(self, client, id, transfer=None):
         super().__init__()
         self.client, self.id, self.transfer = client, id, transfer
+        self.opener = current_call_context()
         self.sequence = 0
         self.buffer = bytearray()
         self.done = False
@@ -380,12 +386,13 @@ class _RemoteReader(io.RawIOBase):
         if self.closed:
             raise ValueError("Stream is closed")
         while not self.buffer and not self.done:
-            response = self.client._transfer_call(
-                "read",
-                transfer_pb.ReadRequest(id=self.id, sequence=self.sequence),
-                transfer_pb.ReadResponse,
-                self.transfer,
-            )
+            with use_call_context(self.opener):
+                response = self.client._transfer_call(
+                    "read",
+                    transfer_pb.ReadRequest(id=self.id, sequence=self.sequence),
+                    transfer_pb.ReadResponse,
+                    self.transfer,
+                )
             if response.sequence != self.sequence:
                 raise ValueError("Transfer sequence mismatch")
             if response.done:
