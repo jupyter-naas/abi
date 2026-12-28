@@ -27,10 +27,13 @@ def test_presets_are_validated_against_what_each_agent_supports():
         "claude", "opus", "max"
     )
     assert validate_preset("codex", "", None) == AgentPreset("codex", None, None)
+    assert validate_preset("codex", "", "ultra").effort == "ultra"
+    assert validate_preset("opencode", "x/y", "xhigh").effort == "xhigh"
     for provider, model, effort, reason in [
         ("gemini", None, None, "provider"),
         ("claude", None, "extreme", "effort"),
-        ("opencode", "x/y", "high", "effort"),
+        ("opencode", "x/y", "ultra", "effort"),
+        ("codex", None, "minimal", "effort"),
         ("cursor", None, "high", "model"),
         ("claude", "opus; rm -rf /", None, "model"),
     ]:

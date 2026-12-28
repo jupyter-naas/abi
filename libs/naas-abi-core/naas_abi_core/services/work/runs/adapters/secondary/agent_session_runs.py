@@ -175,6 +175,7 @@ class AgentSessionRuns:
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    effort=spec.preset.effort or None,
                     **clone,
                 )
                 keys = self._secret_keys(session, profile, workspace_id)
@@ -224,14 +225,24 @@ class AgentSessionRuns:
         )
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         try:
-            if prompt:
+            chosen = {} if effort is None else {"effort": effort}
+            if prompt and not chosen:
                 # A prompt starts a stopped session's agent again first.
                 await self.prompt(session_id, prompt)
                 return SessionStarted(session_id)
-            state = await _as_caller(lambda: self._sessions.resume(session_id))
+            state = await _as_caller(
+                lambda: self._sessions.resume(session_id, **chosen)
+            )
+            if prompt:
+                await self.prompt(session_id, prompt)
+                return SessionStarted(session_id)
         except SessionFailed as failed:
             # Closed or failed: the service answered, and this session never runs again.
             if isinstance(failed.__cause__, SessionClosedError):
