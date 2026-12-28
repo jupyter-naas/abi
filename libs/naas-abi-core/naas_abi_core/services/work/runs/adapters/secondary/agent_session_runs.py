@@ -34,8 +34,8 @@ workspace's offer is checked by the `agent_session` service.
 
 **The recipient.** `recipient(spec)` says, before a start, whose session it makes and the keys it could give them: the
 filled slots of the profile the start names, read as that person where the start reads it, that they may `Use` in the
-project's container (`usable`, the check of the delivery). Names only. The start may give fewer (a person's own login
-replaces the organisation's key), never others.
+project's container (`usable`, the check of the delivery). Names only. The start may give fewer: a person's own login
+replaces the organisation's key.
 
 **States.** `stopped` (no live agent: it stopped when idle, or the engine restarted) and `closed` are an ended session
 to the stage engine (`SessionState.CLOSED`); a resume starts its agent again.
