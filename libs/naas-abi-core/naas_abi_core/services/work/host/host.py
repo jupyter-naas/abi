@@ -739,11 +739,16 @@ class WorkHost:
         if not self.serving:
             return False
         followed = self._following.get(session_id)
-        if followed is None and self._following_soon:
+        if followed is None:
             # Its request may open before the start that follows it returns (a busy loop): wait for the starts in
-            # flight, under the agent sessions' own limit.
-            await asyncio.wait(set(self._following_soon), timeout=FOLLOW_SECONDS)
-            followed = self._following.get(session_id)
+            # flight, under the agent sessions' own limit. So may that of an agent that comes back after its session
+            # ended: its run goes on now.
+            soon: set[asyncio.Future[None]] = set(self._following_soon)
+            if self._away(session_id):
+                soon.add(self._background(self._back_again(session_id)))
+            if soon:
+                await asyncio.wait(soon, timeout=FOLLOW_SECONDS)
+                followed = self._following.get(session_id)
         if followed is None:
             return False
         workspace, task_id = followed
@@ -1039,10 +1044,7 @@ class WorkHost:
             and not any(
                 org.knows(session_id) for org in list(self._organisations.values())
             )
-            # A run's session that ended by itself, and may go on.
-            and not any(
-                session_id in work.runs.away for work in list(self._workspaces.values())
-            )
+            and not self._away(session_id)
         ):
             return
         with as_service_account("engine"):
@@ -1095,6 +1097,12 @@ class WorkHost:
             log.exception(
                 "work host: the report of agent session %s failed", session_id
             )
+
+    def _away(self, session_id: str) -> bool:
+        """Whether it is a run's session that ended by itself, and may go on."""
+        return any(
+            session_id in work.runs.away for work in list(self._workspaces.values())
+        )
 
     async def _back_again(self, session_id: str) -> None:
         """The report of a run's session that ended by itself: when it runs again, its run goes on, and the host

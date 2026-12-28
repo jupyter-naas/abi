@@ -31,6 +31,7 @@ from naas_abi_core.services.work.tests.work_runs_test import (  # noqa: F401 - t
     world,
 )
 from naas_abi_core.services.work.WorkPorts import (
+    WorkError,
     WorkNotFound,
     WorkUnavailable,
 )
@@ -276,6 +277,63 @@ def test_a_task_that_left_its_column_and_came_back_is_a_new_stay(
     finally:
         del runs._tasks.task
     assert lost is not None and "and came back while you were stopped" in lost[1]
+
+
+def test_a_builder_whose_task_got_a_subtask_gets_nothing_back(world: World, project):
+    """As a new start of it is refused: the subtask builds first, and the old agent moves nothing on."""
+    task_id, session_id = _away(world, project)
+
+    async def add() -> Any:
+        board = (await world.work.host.workspace(WS)).board
+        return await board.add_subtask(task_id, "A part")
+
+    with world.as_("mia"):
+        world.work.host.run(add)
+        with pytest.raises(WorkError, match="is split into subtasks"):
+            world.work.start_run(task_id, "build")
+    _answers(world, session_id)
+    wait_for(lambda: world.state(session_id) == "idle", what="the agent up again")
+    world.work.host.run_settled()
+
+    for op, args in (("note", {"body": "x"}), ("move", {"stage": "review"})):
+        with pytest.raises(WorkNotFound, match="can't go on with .* split into"):
+            _tool(world, session_id, op, **args)
+    assert world.run_of(task_id).status == "exited" and _linked(world, task_id) == ()
+    with world.as_("mia"):
+        assert world.work.get_task(task_id).task.stage == "in_progress"
+
+
+def test_a_link_that_fails_once_does_not_keep_the_task_from_its_agent(
+    world: World, project
+):
+    task_id, session_id = _away(world, project)
+    tasks = _runs_of(world)._tasks
+    link = tasks.link_agent
+    failed: list[int] = []
+
+    async def once(*args: Any) -> Any:
+        if not failed:
+            failed.append(1)
+            raise ConnectionError("the store did not answer")
+        return await link(*args)
+
+    tasks.link_agent = once
+    try:
+        # The bus loses every report, so only the agent's calls bring its task back.
+        world.bus.drop_from_now()
+        _answers(world, session_id)
+        wait_for(lambda: world.state(session_id) == "idle", what="the agent up again")
+        world.work.host.run_settled()
+        with pytest.raises(Exception, match="did not answer"):
+            _tool(world, session_id, "show")
+        world.work.host.run_settled()
+        assert world.run_of(task_id).status == "exited"
+
+        assert _tool(world, session_id, "show")["id"] == task_id
+    finally:
+        del tasks.link_agent
+    world.work.host.run_settled()
+    _goes_on(world, task_id, session_id)
 
 
 def test_a_session_state_that_can_t_be_read_decides_nothing(

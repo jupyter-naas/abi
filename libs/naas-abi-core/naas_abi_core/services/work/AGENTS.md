@@ -422,18 +422,24 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   whose runs ended, and only after a read of every project: a session started or resumed during the read stays
   followed, and so does one started or resumed since the last read (`WorkHost._fresh`) that no run of its task
   names yet, once: a start writes the run's session after it returns, so a read in between does not find it.
+  Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
 - **A session that comes back.** An agent that ends its turn on a question to its person stops at the idle limit of the
   `agent_session` service: its run is `exited` and its task has no agent. The person's answer starts the same session
   again, with its conversation, and its run goes on (`RunService._come_back`): live again, linked for the stay it was
   asked for, and followed by the host (`on_back`). Only while the task is in that stay of that column (the rule of
-  `check_agent_writes`), and while no other agent took its place: one linked by hand, a live run of the same agent of
-  the workflow, or a later one that had a session (`_why_not_back`). A run that was stopped, by a person or by the
-  service, never comes back this way. `RunService.away` keeps the ended sessions that may come back: a run's end adds
-  one, and each follow-up puts it right from the runs it reads, with no read of those sessions. The host takes the
-  reports of these sessions too. When the report is lost, a later one or the agent's first tool call does it
-  (`bring_back`). It is done under the task's lock, so a start of another agent and a return never both win. A state
-  that can't be read decides nothing: the call says to try again.
-  Forgotten, it would lose its waits (its request's wait, taken for its coordinator, would reach no one).
+  `check_agent_writes`), on a workflow that has this agent there, and while no other agent took its place: one linked
+  by hand since, a live run of the same agent, or a later one that had a session (`_why_not_back`). And only when a
+  start or a resume of it would not be refused now (`_refused_now`, the same checks): not a builder while a subtask
+  has to land or a starts-after link holds the task, not a landing agent unless the landing failed, not a helper when
+  the result is elsewhere. Both are asked again once it is linked: a change made meanwhile stops the live runs, and may
+  have missed this one. A run that was stopped, by a person or by the service, never comes back this way.
+  `RunService.away` keeps the ended sessions that may come back: a run's end adds one, and each follow-up puts it right
+  from the runs it reads, with no read of those sessions. The host takes the reports of these sessions too, and a
+  request of one brings its run back before the host says who takes its wait (`WorkHost._takes`). When the report is
+  lost, a later one or the agent's first tool call does it (`bring_back`). It is done under the task's lock, so a start
+  of another agent and a return never both win. A state that can't be read decides nothing: the call says to try again.
+  A return that an error or a cancel interrupts is undone in the background, and one that can't be undone is gone on
+  with by the next report, sweep or tool call (`_half_back`): a run never stays live with no agent on its task.
 - **The events of a run** are its session's while the run had it: `Work.run_events(task_id, run_id, after_seq)`
   checks `work:GetTask` as the caller and reads them as the `work` account (`WorkHost.session_events`,
   `AgentSessionRuns.events`), from the run's last start or resume (`Run.asked_at`, on the wire `TaskRun.asked_at`)
@@ -560,8 +566,8 @@ composed (the host tests that need none).
   refused at once. A session that ended by itself and came back has its task again (see "A session that comes back"),
   at this call when no report did it. One that may not is told why in words, and what its person can do
   (`RunService.why_no_task`: its task left the column, came back to it, landed or is archived, another agent took its
-  place, its run was stopped), when its owner may still read that task; else the words are those of a session with no
-  task. With the call's context
+  place, its run was stopped, or a start of it would be refused now), when its owner may still read that task; else the
+  words are those of a session with no task. With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`

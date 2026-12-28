@@ -265,6 +265,9 @@ class RunService:
         # The sessions that ended by themselves (an idle stop) and may go on with their run, with their task: whoever
         # follows the sessions reports a change of one of them too (`report`).
         self.away: dict[str, int] = {}
+        # The runs whose return was interrupted (a write failed, the call was cancelled), by id, each as it had ended:
+        # maybe live with no agent on the task. The next report or tool call goes on with it, or it ends again.
+        self._half_back: dict[str, Run] = {}
         self._on_back: Callable[[int, str], None] = lambda task_id, session_id: None
 
     def on_change(self, listener: Callable[[], None]) -> None:
@@ -429,23 +432,22 @@ class RunService:
             if agent.helps
             else None
         )
-        if agent.role is Role.BUILDS and (
-            waiting := await self._subtasks_waiting(task)
-        ):
+        if agent.role is Role.BUILDS:
+            await self._check_build(task)
+        return _Checked(
+            task, project, agent, column, recipe, recipe.preset, sessions, failed, qa
+        )
+
+    async def _check_build(self, task: TaskInfo) -> None:
+        """Refuses the builder of a task whose subtasks have not all landed, or whose new branch has no name."""
+        if waiting := await self._subtasks_waiting(task):
             total = len(task.subtasks)
             raise RunRefused(
                 f"#{task.id} is split into subtasks: its builder starts once they have all landed "
                 f"({total - len(waiting)} of {total} so far)."
             )
-        if (
-            agent.role is Role.BUILDS
-            and task.new_branch
-            and not _on_family_branch(task)
-        ):
+        if task.new_branch and not _on_family_branch(task):
             _check_named(task)
-        return _Checked(
-            task, project, agent, column, recipe, recipe.preset, sessions, failed, qa
-        )
 
     async def _cut_from(
         self, run: Run, project: ProjectInfo, spec: SessionStart
@@ -2296,11 +2298,14 @@ class RunService:
         again goes on with its run (`_come_back`). The same report twice gives the same result. A run that starts or
         resumes takes its state from that call's answer, not from a report."""
         run = await self._live_in(task_id, session_id)
-        if run is None:
-            if not state.ended:
-                await self._come_back(task_id, session_id, state)
+        if run is not None and (
+            run.id in self._stopping or run.status is RunStatus.STARTING
+        ):
             return
-        if run.id in self._stopping or run.status is RunStatus.STARTING:
+        if not state.ended and (run is None or run.id in self._half_back):
+            await self._come_back(task_id, session_id, state)
+            return
+        if run is None:
             return
         if state.ended:
             await self._exited(run, state)
@@ -2383,7 +2388,9 @@ class RunService:
         tasks: Mapping[int, TaskInfo],
         grouped: Mapping[int, list[Run]],
     ) -> None:
-        """`away`, for one project, from a read of its runs: a session that ended meanwhile (not in `known`) stays."""
+        """`away`, for one project, from a read of its runs: a session that ended meanwhile (not in `known`) stays. One
+        whose agent could not start just now (a subtask to land, `_refused_now`) stays too: its next report then finds
+        what changed since, and `_come_back` decides."""
         may = {
             run.session_id: task_id
             for task_id, runs in grouped.items()
@@ -2403,8 +2410,10 @@ class RunService:
     ) -> None:
         """Its person answered in a session that had ended by itself: its agent goes on, with its conversation, so its
         run is live again and its task has it again, for the stay it was started for. Not when that stay is over or
-        another agent took its place (`_why_not_back`): the session then goes on with no task. Its person prompted it,
-        so a hold on the task does not matter here: the board keeps a held task where it is."""
+        another agent took its place (`_why_not_back`), nor when a start or a resume of it would be refused now
+        (`_refused_now`): the session then goes on with no task. Its person prompted it, so a hold on the task does
+        not matter here: the board keeps a held task where it is. Interrupted, by an error or a cancel, it is undone,
+        or done by the next report or tool call, whichever comes first (`_half_back`)."""
         async with self._task_lock(task_id):
             try:
                 task = await self._tasks.task(task_id)
@@ -2412,13 +2421,18 @@ class RunService:
                 self.away.pop(session_id, None)
                 return
             sessions = await self._sessions_of(task)
-            ended = next((r for r in sessions if r.session_id == session_id), None)
-            if ended is None or ended.live:
+            run = next((r for r in sessions if r.session_id == session_id), None)
+            if run is None or (run.live and run.id not in self._half_back):
                 return
+            ended = self._as_ended(run)
             if _why_not_back(ended, task, sessions) is not None:
                 self.away.pop(session_id, None)
+            if await self._why_not_now(ended, task, sessions) is not None:
+                if run.live:
+                    await self._end_again(ended)
                 return
             self._linking.add(ended.id)
+            self._half_back[ended.id] = ended
             try:
                 back = await self._update(
                     ended.id,
@@ -2435,22 +2449,32 @@ class RunService:
                             stop_due=None,
                         )
                         if r.status is RunStatus.EXITED
-                        else r
+                        else _as_reported(r, session_id, state)
                     ),
                 )
-                if not back.live:
+                if not back.live or not await self._link_back(back, ended):
+                    await self._end_again(ended)
                     return
-                if not await self._link_back(back):
-                    await self._update(back.id, lambda r: _back_to(r, ended))
-                    return
+            except BaseException:  # a cancel too: the call's own limit
+                self._spawn(self._undo_return(ended))
+                raise
             finally:
                 self._linking.discard(ended.id)
+            self._half_back.pop(ended.id, None)
             self.away.pop(session_id, None)
         self._on_back(task_id, session_id)
 
-    async def _link_back(self, run: Run) -> bool:
-        """Links a run's session to its task again, for the stay it was asked for. False when the task left that stay
-        meanwhile, is off its board, or the session has another task by now."""
+    def _as_ended(self, run: Run) -> Run:
+        """The run as it had ended, also while a return of it is half done. One that ended since has no such return."""
+        if run.live:
+            return self._half_back.get(run.id, run)
+        self._half_back.pop(run.id, None)
+        return run
+
+    async def _link_back(self, run: Run, ended: Run) -> bool:
+        """Links a run's session to its task again, for the stay it was asked for. False when it may not go on after
+        all: the task changed while the run came back (what then stops the live runs may have missed this one), is off
+        its board, or the session has another task by now."""
         assert run.session_id is not None
         try:
             await self._tasks.link_agent(
@@ -2460,10 +2484,69 @@ class RunService:
         except (LookupError, ValueError) as refused:
             log.info("could not link %s back to its task: %s", run.id, refused)
             return False
-        if _same_stay(run, task):
-            return True
-        await self._unlink(run)
-        return False
+        return (
+            await self._why_not_now(ended, task, await self._sessions_of(task)) is None
+        )
+
+    async def _end_again(self, ended: Run) -> None:
+        """A run that does not come back after all: its task has no agent of it, and it is as it had ended."""
+        await self._unlink(ended)
+        try:
+            await self._update(
+                ended.id,
+                lambda r: (
+                    _back_to(r, ended)
+                    if r.live and r.session_id == ended.session_id
+                    else r
+                ),
+            )
+        except RunNotFound:
+            pass  # deleted with its task
+        self._half_back.pop(ended.id, None)
+
+    async def _undo_return(self, ended: Run) -> None:
+        """A return of the run was interrupted: it ends again, unless a later report or call brought it back. When that
+        fails too, the next report or call goes on with it."""
+        async with self._task_lock(ended.task_id):
+            if ended.id not in self._half_back:
+                return
+            try:
+                await self._end_again(ended)
+            except Exception:
+                log.warning(
+                    "the interrupted return of %s was not undone",
+                    ended.id,
+                    exc_info=True,
+                )
+
+    async def _why_not_now(
+        self, ended: Run, task: TaskInfo, sessions: list[Run]
+    ) -> str | None:
+        """Why an agent whose run ended may not go on with its task now, in words for the agent; None when it may."""
+        if (why := _why_not_back(ended, task, sessions)) is not None:
+            return why
+        if (refused := await self._refused_now(ended, task, sessions)) is not None:
+            return f"You stopped, and you can't go on with #{task.id} now: {lower_first(refused)} Tell your person."
+        return None
+
+    async def _refused_now(
+        self, ended: Run, task: TaskInfo, sessions: list[Run]
+    ) -> str | None:
+        """What a start or a resume of the run's agent would be refused for now, for what its task waits for or has: the
+        same checks (`_checked_start`, `_check_resume`). None when it would not be."""
+        agent = task.workflow.agent(ended.agent)
+        try:
+            _check_not_waiting(task, ended.column)
+            if ended.role is Role.BUILDS:
+                await self._check_build(task)
+            if ended.role is Role.LANDS:
+                await self._failed_landing(task, sessions)
+            if agent is not None and agent.helps:
+                project = await self._projects.project(task.project_id)
+                await self._qa_again(ended, task, sessions, project)
+        except RunRefused as refused:
+            return str(refused)
+        return None
 
     async def bring_back(self, session_id: str) -> None:
         """A live agent session asks for its task and has none: if its run may go on, it does now, also when no report
@@ -2492,9 +2575,12 @@ class RunService:
         except LookupError:
             return None
         sessions = await self._sessions_of(task)
-        if run.live or not any(r.id == run.id for r in sessions):
+        if run.live and run.id not in self._half_back:
             return None
-        if (why := _why_not_back(run, task, sessions)) is not None:
+        if not any(r.id == run.id for r in sessions):
+            return None
+        ended = self._as_ended(run)
+        if (why := await self._why_not_now(ended, task, sessions)) is not None:
             return task.id, why
         await self.report(task.id, session_id)
         return None
@@ -2571,6 +2657,17 @@ class RunService:
             self._spawn(self._end_sessions(task_id, await self._why_gone(task_id)))
 
     # Where the result is
+
+    async def _qa_again(
+        self, ended: Run, task: TaskInfo, sessions: list[Run], project: ProjectInfo
+    ) -> _QaPlace:
+        """Where the task's result is, for a helper that goes on. Raises RunRefused when it is not where it checked it."""
+        place = await self._qa_place(task, sessions, ended.column, project)
+        if ended.branch != place.branch:
+            raise RunRefused(
+                f"This {task.workflow.label(ended.column)} session checked the result somewhere else: start a new one where it is now."
+            )
+        return place
 
     async def _qa_place(
         self, task: TaskInfo, sessions: list[Run], column: str, project: ProjectInfo
@@ -2664,13 +2761,9 @@ class RunService:
         """A helper resumes only where the task's result is now: a parent that got a build of its own since, or a
         build on another branch, gets a new one. What it is told: where the result is, and the notes written and the
         files attached since it stopped. Raises RunRefused."""
-        place = await self._qa_place(
-            task, await self._sessions_of(task), ended.column, project
+        place = await self._qa_again(
+            ended, task, await self._sessions_of(task), project
         )
-        if ended.branch != place.branch:
-            raise RunRefused(
-                f"This {task.workflow.label(ended.column)} session checked the result somewhere else: start a new one where it is now."
-            )
         notes, files = await self._since(task.id, ended.ended_at)
         secrets = await self._secrets_since(ended, ended.ended_at)
         here, flow = task.workflow.label(ended.column), columns_of(task.workflow)
@@ -2968,8 +3061,9 @@ def _same_stay(run: Run, task: TaskInfo) -> bool:
 
 
 def _why_not_back(run: Run, task: TaskInfo, sessions: Sequence[Run]) -> str | None:
-    """Why an agent whose run ended may not go on with its task, in words for the agent; None when it may: its session
-    ended by itself, its task is still in the same stay, and no other agent took its place. `sessions`: the task's."""
+    """Why an agent whose run ended has no task any more, in words for the agent; None when it has: its session ended by
+    itself, its task is still in the same stay on a workflow with this agent, and no other agent took its place.
+    `sessions`: the task's."""
     start = "Tell your person: to go on, they start an agent on the task."
     label = task.workflow.label
     if task.archived:
@@ -2986,12 +3080,24 @@ def _why_not_back(run: Run, task: TaskInfo, sessions: Sequence[Run]) -> str | No
             f"#{task.id} left {label(run.column)} and came back while you were stopped: you no longer work on it. "
             f"{start}"
         )
+    if run.agent and run.agent not in {
+        agent.id for agent in task.workflow.agents_in(task.stage)
+    }:
+        return (
+            f"#{task.id} follows {task.workflow.name or 'no workflow'} now, which has no {run.agent!r} agent in "
+            f"{label(task.stage)}: you no longer work on it. {start}"
+        )
     if run.status is not RunStatus.EXITED:
         return f"Your run on #{task.id} was stopped: you no longer work on it. {start}"
     if any(
         other.id != run.id
         and (
-            (other.live and other.origin is Origin.LINKED)
+            # One linked by hand before this run worked beside it.
+            (
+                other.live
+                and other.origin is Origin.LINKED
+                and _asked(other) > _asked(run)
+            )
             or (
                 other.agent == run.agent
                 and (other.live or (other.session_id and _asked(other) > _asked(run)))
