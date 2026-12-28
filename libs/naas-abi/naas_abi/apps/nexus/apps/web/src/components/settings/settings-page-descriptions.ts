@@ -11,6 +11,7 @@ const dm = (path: string): Message => msg(`access.kit.pageDescriptions.${path}` 
 /** A workspace's pages, by link (`/settings/<page>`). */
 export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, Message> = {
   '/settings/general': dm('workspace.general'),
+  '/settings/announcements': dm('workspace.announcements'),
   '/settings/users': dm('workspace.users'),
   '/settings/groups': dm('workspace.groups'),
   '/settings/analytics': dm('workspace.analytics'),
@@ -37,6 +38,7 @@ export const WORKSPACE_PAGE_DESCRIPTIONS: Record<string, Message> = {
 export const ORGANIZATION_PAGE_DESCRIPTIONS: Record<string, Message> = {
   general: dm('organization.general'),
   branding: dm('organization.branding'),
+  announcements: dm('organization.announcements'),
   workspaces: dm('organization.workspaces'),
   users: dm('organization.users'),
   groups: dm('organization.groups'),
@@ -69,6 +71,7 @@ export const PLATFORM_PAGE_DESCRIPTIONS: Record<string, Message> = {
   general: dm('platform.general'),
   theme: dm('platform.theme'),
   language: dm('platform.language'),
+  announcements: dm('platform.announcements'),
   organizations: dm('platform.organizations'),
   users: dm('platform.users'),
   workflows: dm('platform.workflows'),

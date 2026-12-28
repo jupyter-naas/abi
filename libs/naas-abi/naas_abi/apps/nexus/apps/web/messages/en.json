@@ -363,6 +363,19 @@
       "privateNoteWhat": "{what}: nothing of it is shown in a view.",
       "stopFailed": "Could not stop the view."
     },
+    "announcements": {
+      "label": "Announcement",
+      "types": {
+        "info": "Information",
+        "warning": "Warning",
+        "critical": "Critical"
+      },
+      "details": "Details",
+      "next": "Next announcement",
+      "position": "{position} of {total}",
+      "close": "Close this announcement",
+      "closeFailed": "Could not close the announcement."
+    },
     "sidebar": {
       "office": {
         "archived": "Archived",
@@ -1328,6 +1341,7 @@
       },
       "items": {
         "general": "General",
+        "announcements": "Announcements",
         "users": "Users",
         "groups": "Groups",
         "analytics": "Analytics",
@@ -7997,6 +8011,7 @@
         "sections": {
           "general": "General",
           "branding": "Branding",
+          "announcements": "Announcements",
           "workspaces": "Workspaces",
           "users": "Users",
           "groups": "Groups",
@@ -10208,6 +10223,7 @@
           "general": "General",
           "theme": "Theme",
           "language": "Language",
+          "announcements": "Announcements",
           "organizations": "Organizations",
           "users": "Users",
           "groups": "Groups",
@@ -11008,6 +11024,45 @@
           "requests": "Requests"
         }
       }
+    },
+    "announcements": {
+      "title": "Announcements",
+      "subtitle": {
+        "platform": "A banner at the top of every page, for everyone signed in.",
+        "organization": "A banner at the top of the organization’s pages, for its people.",
+        "workspace": "A banner at the top of the workspace’s pages, for its people."
+      },
+      "new": "New announcement",
+      "search": "Search announcements",
+      "empty": "No announcements yet",
+      "emptyHint": "Planned maintenance, a new feature, an incident: tell everyone at once.",
+      "starts": "Starts",
+      "ends": "Ends",
+      "author": "Author",
+      "publish": "Publish",
+      "withdraw": "Withdraw",
+      "states": {
+        "draft": "Draft",
+        "scheduled": "Scheduled",
+        "live": "Live",
+        "ended": "Ended",
+        "withdrawn": "Withdrawn"
+      },
+      "loadFailed": "Could not load the announcements.",
+      "saveFailed": "Could not save the announcement.",
+      "dialog": {
+        "editTitle": "Edit announcement",
+        "titlePlaceholder": "Your title",
+        "message": "Message",
+        "messageHint": "Shown in Details. **bold**, *italic*, [link](https://example.com).",
+        "startsHint": "Empty: as soon as it is published.",
+        "closableHint": "Each person can close it.",
+        "staysHint": "Stays until it ends or is withdrawn: nobody can close it.",
+        "saveDraft": "Save draft",
+        "endMissing": "Choose when it ends.",
+        "endBeforeStart": "It must end after it starts.",
+        "endPast": "Its end is past: choose a later one."
+      }
     }
   },
   "admin": {},
@@ -11517,6 +11572,7 @@
       "pageDescriptions": {
         "workspace": {
           "general": "Name, slug, group and wallpaper of this workspace",
+          "announcements": "A banner for the people of this workspace",
           "users": "The members of this workspace and their role",
           "groups": "Groups of people, to give rights to many at once",
           "analytics": "How members use this workspace",
@@ -11541,6 +11597,7 @@
         "organization": {
           "general": "Name and identity of the organization",
           "branding": "Logos and colours of the organization",
+          "announcements": "A banner for the people of the organization",
           "workspaces": "The workspaces of this organization",
           "users": "The members of the organization and their role",
           "groups": "Groups of people, to give rights to many at once",
@@ -11568,6 +11625,7 @@
           "general": "Name and identity every organization shares",
           "theme": "Every component of the design kit, in its states",
           "language": "Every text of Nexus, in every language",
+          "announcements": "A banner for everyone on the platform",
           "organizations": "Every organization on the platform",
           "users": "Every account, and what each holds at every level",
           "workflows": "Every workflow and pipeline of the modules, read only",

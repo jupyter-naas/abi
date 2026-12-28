@@ -352,7 +352,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   if (isMobile) {
     return (
       <div
-        className="flex h-[calc(100dvh-var(--view-banner-height,0px))] w-screen flex-col overflow-hidden bg-background"
+        className="flex h-[calc(100dvh-var(--top-banners-height,0px))] w-screen flex-col overflow-hidden bg-background"
         // The bars clear the top and the home indicator; the sides, a landscape notch.
         style={{ ...themeStyles, ...PHONE_SIDE_INSETS }}
         data-org-branded="true"
@@ -433,7 +433,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
 
   return (
     <div
-      className="flex h-[calc(100vh-var(--view-banner-height,0px))] w-screen overflow-hidden bg-background"
+      className="flex h-[calc(100vh-var(--top-banners-height,0px))] w-screen overflow-hidden bg-background"
       style={themeStyles}
       data-org-branded="true"
     >

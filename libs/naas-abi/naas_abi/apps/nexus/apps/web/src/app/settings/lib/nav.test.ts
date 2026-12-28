@@ -36,7 +36,13 @@ const IAM_ACTIONS = [
   'iam:ListManifests',
   'iam:Explain',
 ];
-const NEXUS_ACTIONS = ['nexus:ReadSystem', 'nexus:ListUsers', 'nexus:ListDrives', 'nexus:UpdatePlatformLanguages'];
+const NEXUS_ACTIONS = [
+  'nexus:ReadSystem',
+  'nexus:ListUsers',
+  'nexus:ListDrives',
+  'nexus:UpdatePlatformLanguages',
+  'nexus:ManagePlatformAnnouncements',
+];
 const none = (): PlatformActions =>
   Object.fromEntries([...IAM_ACTIONS, ...NEXUS_ACTIONS].map((action) => [action, false]));
 
@@ -69,6 +75,7 @@ describe('platformSettingsGroups', () => {
       ['General', '/settings/general'],
       ['Theme', '/settings/theme'],
       ['Language', '/settings/language'],
+      ['Announcements', '/settings/announcements'],
       ['Organizations', '/settings/organizations'],
       ['Users', '/settings/users'],
       ['Groups', '/settings/access/groups'],
@@ -162,7 +169,7 @@ describe('platformSettingsGroups', () => {
     ]);
   });
 
-  it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, nexus:UpdatePlatformLanguages for Language, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
+  it('needs nexus:ListUsers or iam:ListAttachments for Users, nexus:ListDrives for Drives, nexus:UpdatePlatformLanguages for Language, nexus:ManagePlatformAnnouncements for Announcements, its own IAM actions for each Access page, nexus:ReadSystem for the rest', () => {
     const access: Record<string, string[]> = {
       'access-policies': ['iam:ListPolicies', 'iam:CreatePolicy', 'iam:ListAttachments'],
       'access-groups': ['iam:ListGroups'],
@@ -173,6 +180,7 @@ describe('platformSettingsGroups', () => {
     const single: Record<string, string> = {
       drives: 'nexus:ListDrives',
       language: 'nexus:UpdatePlatformLanguages',
+      announcements: 'nexus:ManagePlatformAnnouncements',
       models: 'iam:ListPolicies',
     };
     for (const item of platformSettingsGroups.flatMap((group) => group.items)) {
@@ -194,8 +202,8 @@ describe('what the caller sees', () => {
     // 48: Live traffic became the Live mode of Traces (#1872), the Event store Activity's Types (#1871);
     // Datasets and Vectors moved from Access to the Features group (#1911); 51: Agents, Apps and
     // Orchestrations joined it (#1982); 50: Access › Audit is Activity's Administration filter (#1862); 51: Analytics (#2192);
-    // 52: Language (#2193).
-    expect(ids(platformAdmin)).toHaveLength(52);
+    // 52: Language (#2193); 53: Announcements (#2366).
+    expect(ids(platformAdmin)).toHaveLength(53);
     expect(ids(platformAdmin)).toContain('users');
     expect(ids(platformAdmin)).toContain('drives');
     expect(visiblePlatformSettingsGroups(platformAdmin).map((group) => group.label)).toEqual(GROUPS);

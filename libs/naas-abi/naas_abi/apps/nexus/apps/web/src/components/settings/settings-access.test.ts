@@ -139,6 +139,7 @@ const ALL_PLATFORM = [
   'nexus:ListUsers',
   'nexus:ListDrives',
   'nexus:UpdatePlatformLanguages',
+  'nexus:ManagePlatformAnnouncements',
   ...IAM_ALL,
 ];
 // At an organization or a workspace IAM answers its platform-only actions false.
@@ -184,6 +185,7 @@ describe('who sees what in Settings', () => {
       'General',
       'Theme',
       'Language',
+      'Announcements',
       'Organizations',
       'Users',
       'Groups',
@@ -200,7 +202,7 @@ describe('who sees what in Settings', () => {
 
     const organization = await seenBy(root, seen.opens.Organization);
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Groups', 'Knowledge graph'],
+      Organization: ['General', 'Branding', 'Announcements', 'Workspaces', 'Users', 'Groups', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });
@@ -238,7 +240,7 @@ describe('who sees what in Settings', () => {
     const organization = await seenBy(olivia, seen.opens.Organization);
     expect(organization.level).toBe('Organization');
     expect(organization.column).toEqual({
-      Organization: ['General', 'Branding', 'Workspaces', 'Users', 'Knowledge graph'],
+      Organization: ['General', 'Branding', 'Announcements', 'Workspaces', 'Users', 'Knowledge graph'],
       Access: ['Policies', 'Features', 'Core Services', 'Modules'],
       Features: FEATURE_PAGES_COLUMN,
     });

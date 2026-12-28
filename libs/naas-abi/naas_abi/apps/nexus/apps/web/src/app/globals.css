@@ -978,12 +978,41 @@ aside.glass :focus-visible {
   font-weight: 500;
 }
 
-/* A view ("View as") shows a banner above every shell: the page starts below it, and the shells,
-   which are as tall as the window, give it their height (`--view-banner-height`). */
+/* Banners. A view ("View as") and an announcement each show one above every shell, the view's on
+   top. The page starts below them, and what is as tall as the window gives them their height:
+   `--top-banners-height`, one height for whatever is at the top. The first banner also covers a
+   phone's notch, which the shells' top bars then no longer clear (`--shell-top-inset`). */
 html[data-view-as] {
-  --view-banner-height: 2.25rem;
+  --view-banner-height: calc(2.25rem + env(safe-area-inset-top, 0px));
 }
 
-html[data-view-as] body {
-  padding-top: var(--view-banner-height);
+html[data-announcement] {
+  --announcement-banner-inset: env(safe-area-inset-top, 0px);
+  --announcement-banner-height: calc(2.25rem + env(safe-area-inset-top, 0px));
+}
+
+html[data-view-as][data-announcement] {
+  --announcement-banner-inset: 0px;
+  --announcement-banner-height: 2.25rem;
+}
+
+html[data-view-as],
+html[data-announcement] {
+  --top-banners-height: calc(var(--view-banner-height, 0px) + var(--announcement-banner-height, 0px));
+  --shell-top-inset: 0px;
+}
+
+html[data-view-as] body,
+html[data-announcement] body {
+  padding-top: var(--top-banners-height);
+}
+
+html[data-view-as] .h-screen,
+html[data-announcement] .h-screen {
+  height: calc(100vh - var(--top-banners-height));
+}
+
+html[data-view-as] .min-h-screen,
+html[data-announcement] .min-h-screen {
+  min-height: calc(100vh - var(--top-banners-height));
 }
