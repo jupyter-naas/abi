@@ -10,6 +10,9 @@ import pytest
 from naas_abi_core.services.work.coordinators.adapters.secondary.in_memory_conversation_log import (
     InMemoryConversationLog,
 )
+from naas_abi_core.services.work.coordinators.adapters.secondary.runs_coordinator_launcher import (
+    RunsCoordinatorLauncher,
+)
 from naas_abi_core.services.work.coordinators.domain.conversations import Conversations
 from naas_abi_core.services.work.coordinators.domain.coordinators_test import (
     LIVE,
@@ -20,6 +23,7 @@ from naas_abi_core.services.work.coordinators.domain.coordinators_test import (
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
     ChatKey,
+    CoordinatorNotFound,
     CoordinatorSession,
     EntryKind,
     LostSession,
@@ -27,7 +31,10 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     Opener,
     StartRefused,
 )
-from naas_abi_core.services.work.runs.domain.models import SessionState
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
+    InMemoryRuns,
+)
+from naas_abi_core.services.work.runs.domain.models import SessionFailed, SessionState
 
 pytestmark = pytest.mark.anyio
 
@@ -130,6 +137,12 @@ class Chat:
         if self.thread is None:
             return (await self.coordinators.state(WEB)).failed_to_start
         return self.coordinators.thread_runs()[self.thread].failed
+
+    def holds(self, items: int) -> None:
+        """What it still has to do: the waits it holds, messages with no reply."""
+        self.parts.items.counts = {WEB: items}
+        if self.thread is not None:
+            self.parts.items.threads = {self.thread: items}
 
     async def waiting(self) -> list[str]:
         return [r.text for r in await self.parts.reasons.pending(WEB, self.thread)]
@@ -457,6 +470,128 @@ async def test_a_reason_that_comes_during_the_wait_of_a_start_refused_goes_in_af
     await chat.after(30)
 
     assert chat.launches == [OLD, OLD] and (await chat.saved()).live
+
+
+async def test_a_turn_cut_by_an_error_goes_on_with_what_it_holds(chat):
+    """What woke it went in, so nothing waits in the queue; the wait it was about is still its to settle."""
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.wake("a wait on #3")
+    assert await chat.waiting() == []
+    chat.holds(1)
+    await chat.stops(error="The agent stopped (exit status 1)")
+    assert not await chat.handed_to_person()
+    [go_on] = await chat.waiting()
+    assert "You still hold 1 item " in go_on
+
+    await chat.restarts()  # saved with what waits: an engine restart changes nothing
+    await chat.after(30)
+    assert chat.launches == [OLD, OLD]
+    assert briefs(chat.parts) == ["a wait on #3", go_on]
+    # It ended that turn, still holding it (a wait on someone else, say): no start of its own any more.
+    await chat.idle(OLD)
+    assert await chat.waiting() == [] and await chat.error() is None
+
+
+async def test_an_agent_that_breaks_again_on_what_it_holds_hands_it_to_its_person(chat):
+    """No loop: one start by itself, then its waits go on to its person, and its state says why."""
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    chat.holds(2)
+    await chat.wake("a wait on #3")
+    await chat.stops(error="The agent stopped (exit status 1)")
+    await chat.after(30)
+    assert chat.launches == [OLD, OLD]
+    await chat.stops(error="The agent stopped (exit status 1)")
+
+    assert await chat.handed_to_person()
+    assert "It stopped again on what it holds" in (await chat.error() or "")
+    for _ in range(5):
+        await chat.after(600)
+    assert chat.launches == [OLD, OLD] and await chat.waiting() == []
+
+    # Its person's message starts it, on the same conversation.
+    await chat.wake("From Ada: try now", message=True, again=True)
+    assert chat.launches == [OLD, OLD, OLD]
+
+
+async def test_a_loss_after_the_prompt_went_in_tells_the_fresh_one_what_it_holds(chat):
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.wake("a wait on #3")
+    chat.holds(1)
+    await chat.loses()
+    await chat.after(30)
+
+    assert chat.launches == [OLD, None]
+    assert ["You still hold 1 item " in text for text in await chat.waiting()] == [True]
+
+
+async def test_a_count_of_what_it_holds_that_fails_decides_nothing(chat):
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.wake("a wait on #3")
+    count, count_thread = chat.parts.items.count, chat.parts.items.count_thread
+
+    async def fails(*args):
+        raise RuntimeError("no store")
+
+    chat.parts.items.count = chat.parts.items.count_thread = fails
+    await chat.stops(error=GATEWAY)
+    await chat.after(30)
+    assert (await chat.saved()).live and await chat.error() is None
+
+    chat.parts.items.count, chat.parts.items.count_thread = count, count_thread
+    chat.holds(1)
+    await chat.after(30)
+    assert "in 30 seconds" in (await chat.error() or "")
+    assert len(await chat.waiting()) == 1
+
+
+async def test_a_clean_stop_with_items_held_sleeps_on(chat):
+    """The service stops an idle agent whose coordinator holds a wait: no start each time it is idle."""
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.wake("a wait on #3")
+    chat.holds(1)
+    await chat.stops()
+    for _ in range(5):
+        await chat.after(600)
+
+    assert chat.launches == [OLD]
+
+
+async def test_one_whose_place_is_gone_during_the_wait_owes_nothing_any_more(
+    chat, caplog
+):
+    await chat.wake()
+    await chat.stops(error=GATEWAY)
+    place = chat.parts.places.place
+
+    async def gone(key):
+        raise CoordinatorNotFound(f"There is no project {key.id}.")
+
+    chat.parts.places.place = gone
+    for _ in range(20):
+        await chat.after(60)
+
+    assert not (await chat.saved()).owed and await chat.waiting() == []
+    assert chat.launches == [OLD]
+    assert [r for r in caplog.records if r.exc_info] == []
+    chat.parts.places.place = place
+
+
+async def test_a_refusal_of_the_runs_launcher_is_said_once(chat):
+    """`RunsCoordinatorLauncher` says "It couldn't start: ..." itself."""
+    await chat.wake()
+    await chat.loses()
+
+    class Refusing(InMemoryRuns):
+        async def start(self, spec):
+            raise SessionFailed("no answer")
+
+    asked = RunsCoordinatorLauncher(Refusing(), chat.parts.clock)
+    chat.parts.launcher.launch = asked.launch
+    await chat.after(30)
+
+    assert await chat.error() == (
+        "It couldn't start: no answer. It tries again in 1 minute, or when you write to it or wake it."
+    )
 
 
 async def test_its_waits_stay_with_it_while_it_goes_on_by_itself(chat):

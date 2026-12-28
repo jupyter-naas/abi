@@ -50,6 +50,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from naas_abi_core.services.work.coordinators.domain.models import (
+    COULD_NOT_START,
     MAX_MINUTES,
     MAX_OPEN_THREADS_SETTING,
     MAX_REASON,
@@ -104,14 +105,30 @@ NOT_YOURS = "Only its person switches a coordinator on or off, or sets its profi
 NOT_YOURS_TO_STOP = "Only its person stops a coordinator."
 ANYONE = "anyone"  # a person in a key that only names a place, which is the same for everyone
 LASTING = (
-    "It couldn't start: {why} It starts again once that changes (your logins, its profile), when you write to it or "
+    COULD_NOT_START
+    + "{why} It starts again once that changes (your logins, its profile), when you write to it or "
     "wake it, and it checks again by itself every 30 minutes."
 )
-RETRY = "It couldn't start: {why} It tries again in {wait}, or when you write to it or wake it."
+RETRY = (
+    COULD_NOT_START
+    + "{why} It tries again in {wait}, or when you write to it or wake it."
+)
 # Its session stopped on an error that is no loss: the next start picks the same conversation up again.
 STOPPED = (
     "It stopped: {why} Its conversation is kept. It picks it up again in {wait} if something waits for it, or when you "
     "write to it or wake it."
+)
+# It stopped on an error again while it went on with what it holds: nothing by itself any more, so its waits go on to
+# its person.
+STOPPED_AGAIN = (
+    "It stopped again on what it holds: {why} Its conversation is kept. It picks it up again when you write to it or "
+    "wake it."
+)
+# What goes in after a stop on an error or a loss, when the prompt it cut had left the queue.
+GO_ON = (
+    "Your agent session stopped on an error, maybe in the middle of a turn, and runs again. You still hold {items} "
+    "(waits on you, messages with no reply yet, proposals): read `coordinator_status` and `coordinator_log`, check "
+    "what is done already, and go on."
 )
 # A lasting refusal is checked again this often, by one start by itself: a change this process is not told of.
 LASTING_RECHECK = 30 * 60.0
@@ -150,6 +167,9 @@ class _Runtime:
     lasting: bool = False
     failures: int = 0  # starts that failed in a row: each waits longer before the next start by itself
     retry_at: float = 0.0  # in the clock's time: nothing starts it by itself before
+    # It was told to go on with what it holds (`GO_ON`), and ended no turn since: a stop on an error now is the second
+    # one, and it is not told so again.
+    going_on: bool = False
     # The session a start resumes, as it is saved once the service answers: its agent may start and list its tools
     # before that answer comes back, and it is this coordinator's from the start (`live_sessions`).
     resuming: CoordinatorSession | None = None
@@ -649,6 +669,7 @@ class Coordinators:
                 raise
             if again:
                 _clear_failures(runtime)  # its person's own act: it tries at once
+                runtime.going_on = False
             if not runtime.starting and not (
                 session is not None and (session.live or session.launching)
             ):
@@ -901,7 +922,7 @@ class Coordinators:
                     if gone
                     else str(error)
                     if isinstance(error, StartRefused)
-                    else f"It couldn't start: {error}"
+                    else f"{COULD_NOT_START}{error}"
                 )
                 if not gone:
                     # A wake of the work service waits before it starts it again. A start that was owed (after a loss
@@ -909,7 +930,8 @@ class Coordinators:
                     wait = self._failed_once(runtime)
                     if kept is not None and kept.owed:
                         runtime.error = RETRY.format(
-                            why=_sentence(str(error)), wait=_duration(wait)
+                            why=_sentence(str(error).removeprefix(COULD_NOT_START)),
+                            wait=_duration(wait),
                         )
             self._changed()
             if gone:
@@ -1031,7 +1053,9 @@ class Coordinators:
                     if not self._runtime(chat).launching:
                         await self._relaunch(chat)
                     continue
-                if session.live and not await self._has_place(chat.coordinator):
+                if (session.live or session.owed) and not await self._has_place(
+                    chat.coordinator
+                ):
                     log.info(
                         "%s has no project or workspace any more: stopping it",
                         session.label,
@@ -1119,11 +1143,7 @@ class Coordinators:
             if session is None or not session.live:
                 return
             try:
-                items = await (
-                    self._items.count(key)
-                    if chat.thread is None
-                    else self._items.count_thread(key, chat.thread)
-                )
+                items = await self._held_items(chat)
                 busy = bool(await self._reasons.pending(key, chat.thread)) or items > 0
             except Exception:
                 log.exception("could not count what %s has to do", session.label)
@@ -1386,17 +1406,21 @@ class Coordinators:
                 runtime.sent_at, runtime.brief_pending = None, False
                 runtime.service_stopped = True
                 why = _sentence(seen.error)
+                owed = await self._go_on(chat, runtime) or seen.lasting
                 if seen.lasting:
                     runtime.lasting = True
                     runtime.retry_at = self._clock() + LASTING_RECHECK
                     runtime.error = LASTING.format(why=why)
+                elif not owed:
+                    self._failed_once(runtime)
+                    runtime.error = STOPPED_AGAIN.format(why=why)
                 else:
                     # What it holds stays with it: it goes on by itself, and a wait reaches its person at the
                     # waits' own timeout at the latest.
                     runtime.error = runtime.stopped = STOPPED.format(
                         why=why, wait=_duration(self._failed_once(runtime))
                     )
-                await self._save(replace(current, live=False, owed=True))
+                await self._save(replace(current, live=False, owed=owed))
                 log.info("%s stopped: %s", current.label, runtime.error)
                 self._changed()
                 return
@@ -1406,6 +1430,12 @@ class Coordinators:
                     # Its agent really started: the next failure waits the least again. Not one still starting,
                     # which may fail yet: the wait after each failure grows.
                     _clear_failures(runtime)
+                if (
+                    seen.ready
+                    and runtime.sent_at is not None
+                    and seen.since >= runtime.sent_at
+                ):
+                    runtime.going_on = False  # it ended a turn
                 if not seen.ended:
                     return
             runtime.sent_at, runtime.brief_pending = None, False
@@ -1414,12 +1444,41 @@ class Coordinators:
             self._spawn(self._revive(chat))  # with reasons waiting, it starts again
         self._changed()
 
+    async def _go_on(self, chat: ChatKey, runtime: _Runtime) -> bool:
+        """Under its lock, as its session stopped on an error or lost its conversation. The prompt that the stop cut
+        left the queue, so with none waiting, what it still holds (`OpenItems`) becomes a reason, and it goes on by
+        itself. Once: False when it stopped again before it ended a turn, so an agent that breaks on what it holds makes
+        no loop. A count that fails raises: nothing is decided, and the next look reads again."""
+        key, thread = chat.coordinator, chat.thread
+        if await self._reasons.pending(key, thread) or not await self._wanted(chat):
+            return True
+        items = await self._held_items(chat)
+        if not items:
+            return True
+        if runtime.going_on:
+            return False
+        await self._reasons.add(
+            key, GO_ON.format(items=f"{items} item{'s' if items != 1 else ''}"), thread
+        )
+        runtime.going_on = True
+        return True
+
+    async def _held_items(self, chat: ChatKey) -> int:
+        """What it still has to do."""
+        if chat.thread is None:
+            return await self._items.count(chat.coordinator)
+        return await self._items.count_thread(chat.coordinator, chat.thread)
+
     async def _lost(
         self, current: CoordinatorSession, runtime: _Runtime, seen: SeenAgent
     ) -> None:
         """Under its lock: its agent no longer has its conversation, which no resume brings back. The session is
         forgotten, so the next start is a fresh one, and its person is told. That start waits as after any failure, so
         a loss that repeats never makes a fast loop. Its state shows no refusal: what it holds stays with it."""
+        runtime.going_on = (
+            False  # a fresh one: what the last one broke on is told to it once
+        )
+        await self._go_on(current.chat, runtime)
         if seen.replaced and current.session_id:
             # Its sandbox is gone with its files: nothing is lost with the empty one. Closed before it is forgotten,
             # as `end` does: its launcher reads whose session it is.

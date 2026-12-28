@@ -119,8 +119,10 @@ async def test_the_panel_says_what_was_lost_and_keeps_saying_it_while_the_fresh_
     await panel.after(30)
     state = await panel.state()
 
-    assert state.live and state.notice == before.notice
-    assert state.notice is not None and "send your last message again" in state.notice
+    assert state.live and state.notice is not None and before.notice is not None
+    assert "A fresh conversation starts by itself" in before.notice
+    assert "A fresh conversation took its place" in state.notice
+    assert "send your last message again" in state.notice
     # Only a sandbox known to be another one is said to be gone; a kept session is named, for its person to close.
     assert ("is gone" in state.notice) is replaced
     assert ("was not deleted" in state.notice) is not replaced
@@ -136,6 +138,15 @@ async def test_the_panel_says_what_was_lost_and_keeps_saying_it_while_the_fresh_
     await panel.agent.start(by=ADA)
     await panel.agent.settled()
     assert (await panel.state()).notice is None
+
+
+async def test_while_the_fresh_one_starts_the_panel_says_so(panel):
+    await panel.loses()
+    panel.parts.launcher.starts_as = AgentState.STARTING
+    await panel.after(30)
+
+    notice = (await panel.state()).notice or ""
+    assert "A fresh conversation starts now" in notice and "by itself" not in notice
 
 
 async def test_new_drops_what_the_panel_says_and_starts_one_conversation(panel):
@@ -186,7 +197,8 @@ async def test_a_fresh_start_that_fails_waits_longer_each_time_and_not_without_e
     await panel.restarts()
     for _ in range(3):
         await panel.after(3600)
-    assert len(panel.launches) == starts and (await panel.state()).notice
+    assert len(panel.launches) == starts
+    assert "Press Start" in ((await panel.state()).notice or "")
 
 
 async def test_a_fresh_start_the_service_refuses_is_tried_again(panel):
@@ -318,8 +330,11 @@ async def test_a_master_ended_during_the_wait_starts_no_more(panel, how):
     for _ in range(3):
         await panel.after(3600)
     assert panel.launches == [OLD]
-    # Its person still reads what was lost, and their Start is the fresh one.
-    assert (await panel.state()).notice
+    # Its person still reads what was lost, with no promise of a start by itself: their Start is the fresh one.
+    state = await panel.state()
+    assert state.notice is not None and "by itself" not in state.notice
+    assert "Press Start, then send your last message again" in state.notice
+    assert state.error is None
     await panel.agent.start(by=ADA)
     await panel.agent.settled()
     assert panel.launches == [OLD, None] and (await panel.state()).notice

@@ -42,6 +42,9 @@ class InvalidRequest(CoordinatorError, ValueError):
     pass
 
 
+COULD_NOT_START = "It couldn't start: "  # how a refused or failed start is said
+
+
 class CoordinatorNotFound(CoordinatorError, LookupError):
     """No project, workspace or organisation of that id."""
 

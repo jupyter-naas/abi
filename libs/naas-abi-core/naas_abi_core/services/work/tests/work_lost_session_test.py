@@ -277,3 +277,33 @@ def test_an_idle_stop_after_a_refused_prompt_is_no_stop_on_an_error(world):
     state = world.on_loop(lambda: agent.org.coordinators.state(agent.key))
     assert (state.live, state.error, state.failed_to_start) == (False, None, False)
     assert agent.told() == []
+
+
+@pytest.mark.parametrize("kind", ["coordinator", "thread"])
+def test_an_agent_that_exits_goes_on_with_the_message_it_did_not_answer(
+    world, monkeypatch, kind
+):
+    """Mia's message went in, and its agent exits before it replied: it starts again by itself, on the same
+    conversation, and is told what it still holds."""
+    monkeypatch.setattr(domain, "RETRY_FIRST", 0.5)
+    agent = Agent(world, kind)
+    agent.acts("Look at the board")
+    session = wait_for(agent.session, what="its first session")
+
+    def prompted(text: str) -> bool:
+        return any(
+            text in str(e.data)
+            for e in world.agent.store.read_events(session, limit=1000)
+            if e.kind is EventKind.USER_MESSAGE
+        )
+
+    wait_for(lambda: agent.look() or prompted("Look at the board"), what="her message")
+    agent.idle(session)
+    runner = world.agent.runner
+    connection: Any = runner._lives[session].connection
+    runner._loop.call_soon_threadsafe(connection.task.cancel)
+    wait_for(lambda: agent.errors(session), what="the exit of its agent")
+
+    wait_for(lambda: agent.look() or prompted("You still hold "), what="go on")
+    assert agent.session() == session and agent.told() == []
+    assert agent.errors(session) == ["agent_exit"]

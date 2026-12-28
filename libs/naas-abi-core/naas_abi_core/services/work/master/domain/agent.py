@@ -95,18 +95,27 @@ STOPPED = "It stopped: {why} Its conversation is kept: Start picks it up again."
 # The fresh start owed after a loss that failed: it is tried again by itself.
 RETRY_OWED = "{why} It tries again in {wait}, or when you press Start."
 # A second loss before its person closed the session of the first one: what the notice adds.
-EARLIER_KEPT = " The old session of an earlier loss was not deleted either: close it too once you no longer need its files."
-# What the panel says of a lost conversation. Only a sandbox known to be another one is said to be gone.
+EARLIER_KEPT = (
+    " The old session of an earlier loss was not deleted: close it too, if you did not yet, once you no longer need its "
+    "files."
+)
+# What the panel says of a lost conversation. Only a sandbox known to be another one is said to be gone. What comes next
+# is said after it (`_notice`), as it is now.
 LOST_REPLACED = (
     "Your Master lost its conversation: the sandbox of its agent session is gone, and a new, empty one took its place. "
-    "Files that were not pushed went with the old sandbox. A fresh conversation starts by itself: send your last "
-    "message again."
+    "Files that were not pushed went with the old sandbox."
 )
 LOST_KEPT = (
-    "Your Master lost its conversation: its agent no longer finds it in the sandbox of its agent session. A fresh "
-    "conversation starts by itself: send your last message again. The old sandbox was not deleted, and files that were "
-    "not pushed may still be in it: close the old session once you no longer need them."
+    "Your Master lost its conversation: its agent no longer finds it in the sandbox of its agent session. The "
+    "old sandbox was not deleted, and files that were not pushed may still be in it: close the old session once you no "
+    "longer need them."
 )
+FRESH_OWED = " A fresh conversation starts by itself: send your last message again."
+FRESH_HELD = " Press Start, then send your last message again."
+FRESH_STARTING = (
+    " A fresh conversation starts now: send your last message again once it runs."
+)
+FRESH_STARTED = " A fresh conversation took its place: send your last message again."
 
 
 @dataclass
@@ -306,7 +315,7 @@ class MasterAgent:
             effort=shown.effort if shown else settings.effort,
             resumes=resumes,
             error=runtime.error,
-            notice=session.notice if session is not None else None,
+            notice=_notice(session, runtime.starting) if session is not None else None,
             kept_session_ids=session.kept_sessions if session is not None else (),
         ), settings
 
@@ -1197,6 +1206,19 @@ class MasterAgent:
                 listener()
             except Exception:
                 log.exception("a Master listener failed")
+
+
+def _notice(session: MasterSession, starting: bool) -> str | None:
+    """What the panel says of a loss: what was lost, and what comes next as it is now, never a start that does not
+    come."""
+    if session.notice is None or session.after_loss is None:
+        return session.notice
+    if session.after_loss is AfterLoss.RAN:
+        return session.notice + FRESH_STARTED
+    if session.live or starting:
+        return session.notice + FRESH_STARTING
+    owed = session.after_loss is AfterLoss.OWED
+    return session.notice + (FRESH_OWED if owed else FRESH_HELD)
 
 
 def _held(session: MasterSession) -> MasterSession:

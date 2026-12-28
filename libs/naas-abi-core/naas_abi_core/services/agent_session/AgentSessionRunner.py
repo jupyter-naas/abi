@@ -198,7 +198,6 @@ CALL_TIMEOUT = 3 * CLOSE_TIMEOUT
 RENEW_RETRY_SECONDS = 60.0
 RENEW_RETRY_MAX_SECONDS = 1800.0
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
-# The status detail of a session whose machine went offline under its agent.
 # A TUI starts at this size; the first tab with the keyboard sets its own.
 TERMINAL_SIZE = TerminalSize(80, 24)
 # An ACP session id that goes into the TUI's command line.

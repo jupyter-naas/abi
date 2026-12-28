@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 
 from naas_abi_core.services.work.coordinators.domain.models import (
+    COULD_NOT_START,
     CoordinatorLaunch,
     Kind,
     Launched,
@@ -87,7 +88,7 @@ class RunsCoordinatorLauncher:
                 f"It couldn't resume its conversation: {gone}"
             ) from None
         except SessionFailed as failed:
-            raise StartRefused(f"It couldn't start: {failed}") from None
+            raise StartRefused(f"{COULD_NOT_START}{failed}") from None
         self.reported(
             started.session_id,
             SessionState.WAITING if started.waiting else SessionState.RUNNING,

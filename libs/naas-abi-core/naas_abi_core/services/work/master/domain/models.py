@@ -232,7 +232,7 @@ class MasterSession:
     # The admin it runs for, as its start named them: a start that a restart cut is asked again for them, and only
     # they pick its conversation up again.
     by: Actor | None = None
-    # A person's own Master that lost its conversation: what its panel says of it, kept with the fresh conversation that
+    # A person's own Master that lost its conversation: what was lost, as its panel says it, kept with the fresh conversation that
     # took its place, until New or the next Start after that one ran. `kept_sessions`: the lost sessions whose sandbox
     # may still hold files, oldest first, for its person to close. `after_loss`: where its fresh conversation is.
     notice: str | None = None
