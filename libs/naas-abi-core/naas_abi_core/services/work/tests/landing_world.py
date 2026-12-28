@@ -581,6 +581,8 @@ def built(
     branch = changes.branch
     assert branch and changes.nothing == "unpushed"
     assert world.sandboxes.clones[session_id] == (repository, branch, (MAIN,))
+    # Its reviewers clone the branch from the forge: its brief asks it to push.
+    assert "`git push -u origin HEAD`" in world.told(session_id)
     world.forge.clean(repository, branch)
     head = world.push(repository, branch, FIRST, "Check the password")
     try:

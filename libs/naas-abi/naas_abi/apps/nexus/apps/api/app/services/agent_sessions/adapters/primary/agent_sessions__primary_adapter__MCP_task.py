@@ -14,7 +14,8 @@ use the session's sandbox, through the ``agent_session`` service:
 * ``task_attach`` reads each path from the sandbox, then uploads the files, which
   the work service attaches all at once or not at all;
 * ``task_note`` with ``at`` reads the lines it pins from the session's clone, and
-  the commit the clone is on.
+  the commit the clone is on: lines not committed yet are not in that commit, so
+  the tool's text asks for a commit first.
 
 An answer is the operation's JSON, and a short text that says what happened. The
 text of a tool that reads holds the JSON too, for a client that reads only text.
@@ -36,6 +37,7 @@ from typing import IO, Any
 from urllib.parse import unquote, urlparse
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    FileReadError,
     FileTooBigError,
     FileWriteError,
     InvalidContentError,
@@ -61,6 +63,9 @@ MAX_CODE_BYTES = 5 * 1024 * 1024
 MAX_REF_BYTES = 1024
 # A file on its way to the sandbox stays in memory up to this size.
 SPOOL_BYTES = 1024 * 1024
+# The type of a file that ``mimetypes`` reads as a compressed one (``r.csv.gz`` is
+# ``text/csv`` with the encoding ``gzip``): the bytes attached are the archive's.
+_COMPRESSED = {"gzip": "application/gzip"}
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _BRANCH_REF = re.compile(r"refs/heads/[^\s\x00-\x1f\x7f]{1,240}")
 
@@ -272,7 +277,7 @@ class Tools:
             declared = [
                 {
                     "name": file.name,
-                    "content_type": mimetypes.guess_type(file.name)[0] or DEFAULT_CONTENT_TYPE,
+                    "content_type": _content_type(file.name),
                     "size": file.size,
                     "sha256": file.sha256,
                 }
@@ -297,7 +302,7 @@ class Tools:
         several of them, the agent must know which one."""
         try:
             return self.sessions.read_file(self.session.id, path, max_bytes=max_bytes)
-        except (InvalidContentError, FileTooBigError) as exc:
+        except (InvalidContentError, FileReadError, FileTooBigError) as exc:
             raise WorkInvalid(f"{path[:200]!r}: {exc}. Nothing was attached.") from None
 
     def _pinned(self, at: str) -> dict[str, Any]:
@@ -312,7 +317,7 @@ class Tools:
         clone = f"{CLONES}/{repository_folder(self.session.repository)}"
         try:
             text = self._text(f"{clone}/{path}", MAX_CODE_BYTES)
-        except (InvalidContentError, FileTooBigError) as exc:
+        except (InvalidContentError, FileReadError, FileTooBigError) as exc:
             raise WorkInvalid(f"{path}: {exc}") from None
         lines = text.replace("\r\n", "\n").split("\n")
         if lines[-1] == "":  # the line break that ends the last line
@@ -370,13 +375,22 @@ def _chunks(data: IO[bytes]) -> Iterator[bytes]:
         yield chunk
 
 
+def _content_type(name: str) -> str:
+    """The type of a file by its name, of the bytes it holds."""
+    guessed, encoding = mimetypes.guess_type(name)
+    if encoding:
+        return _COMPRESSED.get(encoding, DEFAULT_CONTENT_TYPE)
+    return guessed or DEFAULT_CONTENT_TYPE
+
+
 def _count(items: list[Any], what: str) -> str:
     return f"{len(items)} {what}{'s' if len(items) != 1 else ''}"
 
 
 def _taken(done: dict[str, Any]) -> Answer:
     """What a move or an approval did: the task moved, a vote counted, an
-    approval recorded on a held task, or nothing."""
+    approval recorded on a held task, or nothing. A hold that keeps the task where
+    it is gives its reason."""
     task, here = f"#{done['id']}", done["label"]
     vote = done.get("vote")
     if done["moved"]:
@@ -389,8 +403,8 @@ def _taken(done: dict[str, Any]) -> Answer:
         said += f" until {', '.join(waiting)} voted too." if waiting else "."
     elif done.get("approval"):
         said = f"Your approval of {task} is recorded. It stays in {here}."
-        if done.get("held"):
-            said += f" It is held: {done['held']}"
     else:
         said = f"{task} stays in {here}."
+    if not done["moved"] and done.get("held"):
+        said += f" It is held: {done['held']}"
     return Answer(done, said)

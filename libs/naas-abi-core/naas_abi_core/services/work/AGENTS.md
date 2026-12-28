@@ -456,7 +456,12 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   It reports the base it asked for (`SessionStarted.base`, or `family_base` for a subtask, and `made_from`), as
   `InMemoryRuns` does, and a repeat of the start gives the same report. The agent commits and pushes the branch from
   its sandbox, with the git credential of the repository's forge (`coding_environment/AGENTS.md`, "Git on each
-  forge"). A project with no repository, or a run with no branch, starts with no clone. `SessionStart.setup` is not
+  forge"). Each session has a sandbox and a clone of its own, so the next agents see only what was pushed: a build's
+  brief, and what a build is told when its task comes back, ask for the push before the move (`briefs.PUSH_ASK`). A
+  reviewer or a helper that resumes first brings its clone to the pushed branch (`Changes.fetched`), and the briefs
+  compare with `origin/<base>`, since a clone has most branches only so. `Stay.clone`, `Changes.clone` and
+  `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
+  with no clone, and its briefs ask for no push. `SessionStart.setup` is not
   run yet.
 
 **The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
@@ -534,9 +539,10 @@ composed (the host tests that need none).
   `agent_session` service, never a value the agent gives: the `work:project` that is it or holds it, which must be the
   stored project's IAM container. The task is the one linked to the session (`TaskBoard.linked_task`, the board's
   `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." A run's agent has its brief a
-  moment before its run links its session: while a run of the project may be starting it (`RunService.may_be_starting`),
-  the link is read again, for 10 s at most (`LINK_SECONDS`), less and less often (0.1 s, then twice as long each
-  time, up to 2 s). With the call's context
+  moment before its run links its session: while a run of the project may be starting or resuming it
+  (`RunService.may_be_starting`), the link is read again, for 10 s at most (`LINK_SECONDS`), less and less often (0.1 s,
+  then twice as long each time, up to 2 s). A run that works on without its link never gets it back: its session is
+  refused at once. With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
@@ -763,7 +769,8 @@ agent session still works in its sandbox". With no binding, the engine keeps its
 **Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
 `work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
 else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
-Nexus), never after. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+Nexus), never after. Both refusals say in words who can do it: `LandTask` is an administrator's, so a member whose task
+is ready asks one to land it. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
 is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
@@ -1099,7 +1106,7 @@ Runs are read by task or by project: no read takes every run of the platform.
   tools and their arguments are one table, `runs/domain/agent_tools.py`: `TOOLS` (the coordinators' and the Masters'),
   and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). So a run's
   brief names only operations with a tool (a test reads every one). Landing has none: a landing agent whose way is clear
-  writes a note and stops, and a person lands the task again with Retry. `secret.run` and `secret.list` have none for a
+  writes a note and stops, and a person who may land it (`LandTask`) lands the task again with Retry. `secret.run` and `secret.list` have none for a
   run's agent yet: its brief lists the project's secrets by name and says to ask. The board's refusals to an agent name
   the tools too. The grant of a secret to one sandbox is the `agent_session` service's.
 

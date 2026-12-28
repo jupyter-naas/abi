@@ -94,6 +94,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.ProfileStoreDocumen
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    FileReadError,
     FileTooBigError,
     FileWriteError,
     InvalidContentError,
@@ -106,7 +107,7 @@ from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecon
     ObjectStorageSecondaryAdapterFS,
 )
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
-from naas_abi_core.services.work.board.domain.files import MAX_CHUNK
+from naas_abi_core.services.work.board.domain.files import DEFAULT_CONTENT_TYPE, MAX_CHUNK
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -653,6 +654,47 @@ def test_task_attach_attaches_all_or_nothing(world: World):
     assert "/etc/hostname" in outside
     assert "absolute path" in relative
     assert world.detail(task)["files"] == []
+
+
+@pytest.mark.parametrize(
+    "name, content_type",
+    [
+        ("r.csv", "text/csv"),
+        ("r.csv.gz", "application/gzip"),
+        ("r.tar.bz2", DEFAULT_CONTENT_TYPE),
+        ("r", DEFAULT_CONTENT_TYPE),
+    ],
+)
+def test_the_type_of_a_file_is_the_one_of_its_bytes(name: str, content_type: str):
+    assert task_tools._content_type(name) == content_type
+
+
+def test_a_read_that_fails_names_the_file_and_says_nothing_was_attached():
+    def fails(*_args: Any, **_kwargs: Any) -> Any:
+        raise FileReadError("The sandbox did not give the file in time")
+
+    session: Any = SimpleNamespace(id="s-1", container="c", repository="acme/web")
+    ops = Ops()
+    tools = task_tools.Tools(session=session, sessions=SimpleNamespace(read_file=fails), work=ops)
+
+    with pytest.raises(WorkInvalid) as attach:
+        tools.call("task_attach", {"paths": ["/sandbox/r.csv"]})
+    with pytest.raises(WorkInvalid, match="src/a.py: The sandbox did not give"):
+        tools.call("task_note", {"text": "Wrong.", "at": "src/a.py:1"})
+
+    assert str(attach.value) == (
+        "'/sandbox/r.csv': The sandbox did not give the file in time. Nothing was attached."
+    )
+    assert ops.calls == []
+
+
+@pytest.mark.parametrize("more", [{}, {"approval": True}, {"vote": {"waiting": ["Security"]}}])
+def test_a_hold_that_keeps_the_task_gives_its_reason(more: dict[str, Any]):
+    done = {"id": 12, "label": "QA", "moved": False, "held": "Sent back 3 times.", **more}
+
+    assert task_tools._taken(done).said.endswith(" It is held: Sent back 3 times.")
+    assert "held" not in task_tools._taken({**done, "held": None}).said
+    assert "held" not in task_tools._taken({**done, "moved": True}).said
 
 
 # -- what is refused --------------------------------------------------------------------------------

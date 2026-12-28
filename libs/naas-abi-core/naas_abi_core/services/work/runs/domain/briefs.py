@@ -331,34 +331,61 @@ def _notes(notes: Sequence[NoteInfo]) -> str:
 class Changes:
     """What reviewers read: a task's branch in its checkout, in the task's sandbox, or the changes a build in the
     project's shared checkout left uncommitted. A parent's family branch, with no build of its own, holds its
-    subtasks' work."""
+    subtasks' work. With `clone` (the project has a repository), the reviewer has a clone of its own, made from the
+    branch as its builder pushed it."""
 
     branch: str | None = None
     base: str | None = None
     family: bool = False
     # The remote branch of `base` the branch was cut from instead: what the changes are compared with.
     remote: str | None = None
+    clone: bool = False
 
     def how_to_see(self) -> str:
         if self.branch is None:
             return "The builder worked directly in this checkout and left its changes uncommitted: see them with `git diff` and `git status`."
+        cut, ref = _cut_from(self.branch, self.base, self.remote, self.clone)
+        if self.clone:
+            if self.family:
+                return (
+                    f"This checkout is your own clone, on the task's family branch {self.branch}, where each of its "
+                    f"subtasks landed, cut from {cut}: see the whole job with `git diff {ref}...HEAD` and "
+                    f"`git log {ref}..HEAD`."
+                )
+            return (
+                f"This checkout is your own clone, on branch {self.branch} as its builder pushed it, cut from {cut}: see "
+                f"the changes with `git diff {ref}...HEAD` and `git log {ref}..HEAD`. No commit there means that the "
+                "builder did not push its work."
+            )
         if self.family:
-            base, ref = _cut_from(self.branch, self.base, self.remote)
             return (
                 f"This checkout is the task's own, on its family branch {self.branch}, where each of its subtasks "
-                f"landed, cut from {base}: see the whole job with `git diff {ref}...HEAD` and `git log {ref}..HEAD`."
+                f"landed, cut from {cut}: see the whole job with `git diff {ref}...HEAD` and `git log {ref}..HEAD`."
             )
         where = f"This checkout is the builder's, on branch {self.branch}"
-        cut, ref = _cut_from(self.branch, self.base, self.remote)
         return f"{where}, cut from {cut}: see the changes with `git diff {ref}...HEAD` and `git log {ref}..HEAD`."
+
+    def fetched(self) -> str:
+        """What an agent resumed on the changes does first: its clone is as it left it, and the builder pushed since.
+        Empty for a checkout that the builder shares."""
+        if self.branch is None or not self.clone:
+            return ""
+        return (
+            "First bring your clone to the branch as it was pushed: `git fetch origin`, then "
+            f"`git reset --hard origin/{self.branch}`. If origin has no such branch, its builder did not push it."
+        )
 
 
 def _cut_from(
-    branch: str, base: str | None, remote: str | None = None
+    branch: str, base: str | None, remote: str | None = None, clone: bool = False
 ) -> tuple[str, str]:
     """What a task's branch or a family branch was cut from, in a sentence and in git commands: the remote branch of its
     base when it was cut from that, since the local one may be behind it. Without a recorded base, the branch remembers
-    it: never prose or `None` inside a command."""
+    it: never prose or `None` inside a command. A `clone` has every branch of its repository as `origin/<name>`, most of
+    them only so, and was cut from the repository's default branch when no base is recorded."""
+    if clone:
+        ref = remote or (f"origin/{base}" if base else DEFAULT_REF)
+        return (ref if ref != DEFAULT_REF else "the repository's default branch"), ref
     if base and remote:
         return (
             f"{remote} ({base}'s remote branch; the local {base} may be behind it)",
@@ -372,6 +399,10 @@ def _cut_from(
     )
 
 
+# A clone's name for the default branch of its repository.
+DEFAULT_REF = "origin/HEAD"
+
+
 def since_round(head: str | None) -> str:
     """For a reviewer resumed on a task that came back: what changed since the task was last sent back, which it reads
     first. Nothing when that round's head wasn't recorded."""
@@ -381,6 +412,15 @@ def since_round(head: str | None) -> str:
         f" Read what is new first: `git diff {head}..HEAD` is the branch as it was when the task was last sent back, up to "
         "now. If the branch was rebased since, that commit is no longer on it: read the whole diff instead."
     )
+
+
+# What a builder of a project with a repository does with its work: the next agents and the landing have clones of their
+# own, made from the branch on the forge.
+PUSH_ASK = (
+    "Commit your work on this branch, then push the branch (`git push -u origin HEAD`) before you move the task: its "
+    "reviewers and its landing read the branch as you pushed it, never this checkout. After a rebase, push it with "
+    "`--force-with-lease`."
+)
 
 
 def round_head(head: str | None) -> str:
@@ -515,13 +555,13 @@ def build_brief(
     head: str | None = None,
 ) -> str:
     """`family` is what a subtask, or a parent, is told about the rest of its family. `head`: the head of its branch
-    when the task was last sent back (`round_head`)."""
+    when the task was last sent back (`round_head`). `stay.clone`: its project has a repository, so it pushes."""
     description = task.description.strip() or "(no description: ask me what to do)"
     return f"""You're working on task #{task.task_id} "{task.title}" for {_where(task)}. This checkout, in the task's own sandbox, is on branch {branch}.{_flow(task, stay)}
 
 {description}{_attached(task)}{_secrets(task)}{_context(family)}{_then(notes)}
 
-Commit your work on this branch.{round_head(head)}{_context(late_subtasks(stay))}
+{PUSH_ASK if stay.clone else "Commit your work on this branch."}{round_head(head)}{_context(late_subtasks(stay))}
 
 {_summary_ask(task)}{_new_tasks(Role.BUILDS)}{_prompt(prompt)}
 
@@ -658,6 +698,8 @@ class Family:
     lands_on: str | None = None
     # The remote branch of `lands_on` the family branch was cut from: what the whole job is compared with.
     remote: str | None = None
+    # Its project has a repository: each agent session has a clone of its own (`Changes.clone`).
+    clone: bool = False
 
 
 def links_context(linked: Sequence[LinkInfo], before: Sequence[LinkInfo]) -> str:
@@ -792,7 +834,7 @@ def subtask_context(family: Family, task_id: int) -> str:
         how = (
             f"The work service builds the subtasks side by side, each in its own sandbox, on a branch cut from {family.branch}, "
             f"#{family.parent_id}'s family branch, and lands each one there by itself once it is approved: compare a subtask's "
-            f"work with it (`git diff {family.branch}...HEAD`). Nothing reaches {_job(family)} one subtask at a time: the "
+            f"work with it (`git diff {'origin/' if family.clone else ''}{family.branch}...HEAD`). Nothing reaches {_job(family)} one subtask at a time: the "
             f"whole job lands there through #{family.parent_id}, after its final review."
         )
     else:
@@ -800,6 +842,11 @@ def subtask_context(family: Family, task_id: int) -> str:
             f"The work service builds the subtasks side by side, each in its own sandbox, and lands each one on {_onto(family)} by "
             "itself once it is approved."
         )
+    in_flight = (
+        "once its builder pushed it, `git fetch origin` and `git log origin/<its branch>` show a sibling's work in flight"
+        if family.clone
+        else "since the branches share this repository, `git log <its branch>` shows a sibling's work in flight"
+    )
     return f"""This task is one subtask of #{family.parent_id} "{family.title}". {how} A subtask starts once the ones it comes after have landed. #{family.parent_id}'s description, the whole job:
 
 {_quoted(family.description)}
@@ -807,7 +854,7 @@ def subtask_context(family: Family, task_id: int) -> str:
 The subtasks of #{family.parent_id}:
 {siblings}{before}
 
-Do this subtask only: the others have builders of their own. `task.family` lists them with their branches, `task.show <id>` prints one with its description and notes, and since the branches share this repository, `git log <its branch>` shows a sibling's work in flight.
+Do this subtask only: the others have builders of their own. `task.family` lists them with their branches, `task.show <id>` prints one with its description and notes, and {in_flight}.
 
 To hand something over to a sibling or to #{family.parent_id} (what its work must cover, a constraint you found, something to keep for the whole job), add a note to that task with `task.note --task <id>`, the note as its text. Its sessions read it in their next brief, or with `task.show <id>`, marked as coming from #{task_id}. It moves nothing there and counts toward none of its checks.
 
@@ -835,10 +882,15 @@ def parent_context(family: Family, building: bool = False) -> str:
         else ""
     )
     if family.branch:
+        ref = (
+            _cut_from(family.branch, family.lands_on, family.remote, clone=True)[1]
+            if family.clone
+            else family.lands_on or "<that branch>"
+        )
         landed = (
             f"#{family.parent_id} was split into subtasks, each built, reviewed and landed by itself on {family.branch}, its "
             f"family branch: this branch, which lands on {_job(family)} as a whole once it is approved. The whole job is "
-            f"`git diff {family.lands_on or '<that branch>'}...HEAD`."
+            f"`git diff {ref}...HEAD`."
         )
     else:
         landed = (
@@ -852,12 +904,20 @@ def parent_context(family: Family, building: bool = False) -> str:
 def _ranges(family: Family) -> str:
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
     if family.branch:
-        # The whole job on its family branch, in the parent's own checkout.
-        job, ref = _cut_from(family.branch, family.lands_on, family.remote)
-        return f"""This checkout is #{family.parent_id}'s own, in its sandbox, on its family branch {family.branch}, cut from {job}, where it lands as a whole once approved. Every subtask landed on {family.branch}: see the whole job with `git diff {ref}...HEAD` and `git log --stat {ref}..HEAD`. Each subtask's work landed as a range of commits: read each with `git log --stat <range>` and `git diff <range>`. `task.show <id>` prints a subtask with its description and notes.
+        # The whole job on its family branch, in the parent's own checkout, or in the reviewer's clone.
+        job, ref = _cut_from(
+            family.branch, family.lands_on, family.remote, family.clone
+        )
+        checkout = (
+            f"your own clone, on #{family.parent_id}'s family branch"
+            if family.clone
+            else f"#{family.parent_id}'s own, in its sandbox, on its family branch"
+        )
+        lands_from = "" if family.clone else ": the whole job lands from it"
+        return f"""This checkout is {checkout} {family.branch}, cut from {job}, where it lands as a whole once approved. Every subtask landed on {family.branch}: see the whole job with `git diff {ref}...HEAD` and `git log --stat {ref}..HEAD`. Each subtask's work landed as a range of commits: read each with `git log --stat <range>` and `git diff <range>`. `task.show <id>` prints a subtask with its description and notes.
 {work}
 
-You may run the project's tests and checks here. Leave the checkout as you found it (`git status` shows nothing): the whole job lands from it."""
+You may run the project's tests and checks here. Leave the checkout as you found it (`git status` shows nothing){lands_from}."""
     on = f"on {family.base}" if family.base else "on the branch it has checked out"
     return f"""This checkout is the project's shared checkout, {on}. Each subtask's work landed as a range of commits: read each with `git log --stat <range>` and `git diff <range>`. `task.show <id>` prints a subtask with its description and notes.
 {work}"""
@@ -868,10 +928,10 @@ def final_again(family: Family) -> str:
     what its builder says it did, and on a family branch, the whole job."""
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
     if family.branch:
-        ref = _cut_from(family.branch, family.lands_on, family.remote)[1]
+        ref = _cut_from(family.branch, family.lands_on, family.remote, family.clone)[1]
         named = (
             ""
-            if family.lands_on
+            if family.lands_on or family.clone
             else f", where <that branch> is what `git config branch.{family.branch}.work-base` prints"
         )
         return f"Read the whole job again, in this checkout (`git diff {ref}...HEAD`{named}), and every subtask's work:\n{work}"

@@ -27,6 +27,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Column,
     Edge,
     FileInfo,
+    ForgeInfo,
     InstructionLayer,
     InstructionLevel,
     LandingStatus,
@@ -2128,7 +2129,8 @@ async def test_git_refusing_a_landing_starts_the_done_agent_on_the_task_s_branch
     )
     assert (
         f"Landing it failed: {PUSH_REJECTED}" in spec.brief
-        and "I land the task again with Retry." in spec.brief
+        and "I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+        in spec.brief
     )
     assert spec.brief.index("Never touch main.") < spec.brief.index(INSTRUCTIONS)
     lander = phase_of(w, "landing")
@@ -3413,3 +3415,64 @@ async def test_the_parent_s_landing_agent_works_on_its_family_branch_with_no_bui
         "work/31-big-job",
         "main",
     )
+
+
+# A project with a repository: each session has a clone, made from what is on the forge
+
+ON_FORGE = dataclasses.replace(WEB, default_branch="main", forge=ForgeInfo("acme/web"))
+PUSH = "`git push -u origin HEAD`"
+FETCH = (
+    "`git fetch origin`, then `git reset --hard origin/work/12-fix-the-login-redirect`"
+)
+
+
+@pytest.mark.parametrize("project, pushes", [(ON_FORGE, True), (WEB, False)])
+async def test_a_build_pushes_its_branch_and_the_next_agents_fetch_it(project, pushes):
+    """Each session has its own sandbox and clone: what a build does not push, no other agent sees. A project with no
+    repository has no clone, so nobody pushes or fetches."""
+    w = await setup(task(stage="ready"), project=project)
+    await built(w)
+    build = phase_of(w, "build")
+    assert (PUSH in brief_of(w, build)) is pushes
+    await moved(w, "review")
+    review = phase_of(w, "review")
+    assert ("your own clone" in brief_of(w, review)) is pushes
+    assert FETCH not in brief_of(w, review)  # its clone is new
+    at_rest(w, review)
+
+    await moved(w, "in_progress", since=T0)
+    at_rest(w, phase_of(w, "build"))
+    await moved(w, "review", since=T0)
+
+    [(builder, back), (reviewer, again)] = w.sessions.resumed
+    assert (builder, reviewer) == (build.session_id, review.session_id)
+    assert (PUSH in back) is pushes
+    assert (FETCH in again) is pushes
+    if pushes:
+        assert again.index(FETCH) < again.index("Read its changes again")
+
+
+async def test_a_session_may_be_starting_only_until_its_run_links_it():
+    """A call of a session waits for its link while a run starts or resumes; a run that works on without its link never
+    gets it back, so nothing waits for it."""
+    w = await setup(task(stage="ready"))
+    seen = []
+    start, link = w.sessions.start, w.tasks.link_agent
+
+    async def starting(spec):
+        seen.append(await w.service.may_be_starting(WEB.id, "ses_any"))
+        return await start(spec)
+
+    async def linking(task_id, session_id, *rest):
+        # The run knows its session already: another one is not it.
+        seen.append(await w.service.may_be_starting(WEB.id, session_id))
+        seen.append(await w.service.may_be_starting(WEB.id, "ses_any"))
+        return await link(task_id, session_id, *rest)
+
+    w.sessions.start, w.tasks.link_agent = starting, linking
+    await built(w)
+
+    assert seen == [True, True, False]
+    build = phase_of(w, "build")
+    assert build.live and build.session_id
+    assert not await w.service.may_be_starting(WEB.id, build.session_id)

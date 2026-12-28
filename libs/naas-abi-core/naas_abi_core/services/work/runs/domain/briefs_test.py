@@ -172,7 +172,7 @@ ENDINGS = {
     "final review": RULE_TO_MOVE,
     "final security": RULE_TO_APPROVE,
     "qa": "`task.show` prints the task and its notes at any time. Start by bringing the app up, listening on 127.0.0.1 only, if it has one, then tell me what you'd check and wait for me.",
-    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry.",
+    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it.",
 }
 
 
@@ -459,7 +459,7 @@ def test_join_brief_carries_the_latest_notes():
             "done",
             (
                 "write what you found for the builder, then send it back:\n\n    task.note <your findings, as its text>\n"
-                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
+                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
             ),
         ),
     ],
@@ -586,7 +586,7 @@ def test_the_landing_agent_sends_work_back_waits_for_me_or_lands_again():
     )
     assert "then stop: the task waits in Done for me." in brief
     assert (
-        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
         in brief
     )
     assert brief.index("task.move in_progress") < brief.index("When the way is clear")
@@ -622,7 +622,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         and "merges it, then removes the branch" in brief
     )
     assert (
-        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
         in brief
     )
 
@@ -680,7 +680,7 @@ def test_a_resumed_landing_agent_hears_why_landing_failed_again_and_what_was_wri
     assert "I pulled main in the shared checkout." in note
     assert (
         "Check git again before you decide." in note
-        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry."
+        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
         in note
     )
     assert "Notes" not in landing_note(12, PUSH_REJECTED)
@@ -3620,3 +3620,70 @@ def test_the_brief_names_the_person_as_the_chat_marks_their_messages():
     assert f'"{from_sender(marked, "")[:-2]}"' in told
     assert "x" * (MAX_AUTHOR + 1) not in told
     assert me(" \n ") == ""
+
+
+# A project with a repository: each agent has a clone of its own
+
+CLONED = Changes("work/12-x", "main", clone=True)
+
+
+def test_a_builder_with_a_clone_pushes_its_branch_before_the_move():
+    brief = build_brief(TASK, "work/12-x", dataclasses.replace(BUILDING, clone=True))
+
+    assert "then push the branch (`git push -u origin HEAD`) before you move" in brief
+    assert "Commit and push your work first: your session ends" in brief
+    assert brief.index("git push -u origin HEAD") < brief.index("task.move review")
+
+
+def test_a_builder_of_a_project_with_no_repository_is_asked_for_no_push():
+    brief = build_brief(TASK, "work/12-x", BUILDING)
+
+    assert "Commit your work on this branch." in brief and "git push" not in brief
+
+
+def test_a_reviewer_with_a_clone_reads_the_branch_as_it_was_pushed():
+    assert CLONED.how_to_see() == (
+        "This checkout is your own clone, on branch work/12-x as its builder pushed it, cut from origin/main: see the "
+        "changes with `git diff origin/main...HEAD` and `git log origin/main..HEAD`. No commit there means that the "
+        "builder did not push its work."
+    )
+    # A base that only the remote has: a clone knows it as `origin/<name>` only.
+    assert "`git diff origin/develop...HEAD`" in (
+        Changes("work/12-x", "develop", clone=True).how_to_see()
+    )
+    assert "`git diff origin/HEAD...HEAD`" in (
+        Changes("work/12-x", None, clone=True).how_to_see()
+    )
+
+
+def test_a_resumed_reviewer_with_a_clone_brings_it_to_the_pushed_branch():
+    assert "`git fetch origin`, then `git reset --hard origin/work/12-x`" in (
+        CLONED.fetched()
+    )
+    assert Changes("work/12-x", "main").fetched() == ""
+    assert Changes(None, clone=True).fetched() == ""
+
+
+def test_the_briefs_of_a_family_with_clones_name_the_remote_s_branches():
+    cloned = dataclasses.replace(ON_FAMILY, clone=True)
+    whole = dataclasses.replace(FINAL_REVIEW, branch=True, clone=True)
+    final = final_review_brief(TASK, cloned, whole, [], "")
+    subtask = subtask_context(cloned, 33)
+    parent = parent_context(cloned, building=True)
+
+    assert (
+        f"your own clone, on #31's family branch {FAMILY}, cut from origin/main"
+        in final
+    )
+    assert "`git diff origin/main...HEAD`" in final
+    assert "lands from it" not in final
+    assert "starts a builder on it in its own sandbox" in final
+    assert "`git diff origin/main...HEAD`" in final_again(cloned)
+    assert f"`git diff origin/{FAMILY}...HEAD`" in subtask
+    assert "`git fetch origin` and `git log origin/<its branch>`" in subtask
+    assert "The whole job is `git diff origin/main...HEAD`." in parent
+    family = Changes(FAMILY, "main", family=True, clone=True).how_to_see()
+    assert "your own clone, on the task's family branch" in family
+    unknown = dataclasses.replace(cloned, lands_on=None)
+    for text in (final_again(unknown), parent_context(unknown)):
+        assert "git diff origin/HEAD...HEAD" in text and "<that branch>" not in text

@@ -511,7 +511,8 @@ _TASK: dict[str, tuple[tuple[str, ...], dict[str, dict[str, Any]]]] = {
             ),
             "at": _text(
                 "Pins the note to code lines of your checkout, as they are now: `<path>:<line>` or "
-                "`<path>:<line>-<end>`, the path from the repository's root. On your own task only."
+                "`<path>:<line>-<end>`, the path from the repository's root. The note names the commit your "
+                "checkout is on, so commit these lines first. On your own task only."
             ),
         },
     ),

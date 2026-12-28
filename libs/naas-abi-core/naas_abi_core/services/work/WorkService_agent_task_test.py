@@ -35,6 +35,7 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
     WorkInvalid,
     WorkNotFound,
+    WorkRefused,
 )
 from naas_abi_core.services.work.WorkService import NO_LINKED_TASK, WorkService
 
@@ -571,7 +572,11 @@ def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
     with h.as_(people["member"]), pytest.raises(PermissionDeniedError) as refused:
         call(work, b, op, **args)
 
+    assert isinstance(refused.value, WorkRefused)
     assert refused.value.action == "work:LandTask"
+    assert str(refused.value) == (
+        f"You may not land #{b.task.id} (work:LandTask): ask an administrator of its workspace to land it."
+    )
     assert asked == [(b.task.id, "review")]
     with h.as_(people["admin"]):
         assert work.get_task(b.task.id).task.stage == "in_progress"
@@ -789,6 +794,27 @@ def test_the_wait_for_the_link_reads_less_and_less_often(
 
     assert pauses[:4] == [0.1, 0.2, 0.4, 0.8] and max(pauses) == 2.0
     assert len(pauses) < 12 and sum(pauses) >= work_service.LINK_SECONDS
+
+
+def test_a_link_made_between_the_two_reads_is_found(
+    h, work, people, board, monkeypatch
+):
+    b = board
+
+    async def itself(w):
+        return w
+
+    here = work._in(WS, itself)
+
+    async def just_linked(_project_id, _session_id):
+        await here.board.link_agent(
+            b.task.id, AgentLink("ses_new"), "in_progress", as_agent="build"
+        )
+        return False
+
+    monkeypatch.setattr(here.runs, "may_be_starting", just_linked)
+    with h.as_(people["member"]):
+        assert call(work, b, "show", session="ses_new")["id"] == b.task.id
 
 
 def test_a_session_of_no_run_is_refused_at_once(h, work, people, board, monkeypatch):

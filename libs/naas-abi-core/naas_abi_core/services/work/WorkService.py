@@ -1864,7 +1864,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def land_task(self, task_id: int, reopen: bool = False) -> Landing:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         repository, number = self._in(
             workspace, lambda work: _landing_target(work, card)
         )
@@ -1885,7 +1885,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def discard_landing(self, task_id: int) -> Landing:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         discarding = self._in(
             workspace, lambda work: _served(work.landing).discard(task_id)
         )
@@ -1896,7 +1896,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def open_pull_request(self, task_id: int) -> TaskLanding:
         card, workspace = self._task_place(task_id)
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         self._in(workspace, lambda work: _served(work.pulls).retry(task_id))
         self._record(
             "open_pull_request", workspace, project=card.project_id, task=task_id
@@ -1913,8 +1913,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
         its repository."""
         if lands is None:
             return
-        self._require_task("LandTask", card, workspace)
+        self._require_land(card, workspace)
         self._require_merge(*lands)
+
+    def _require_land(self, card: board_models.Task, workspace: str) -> None:
+        """`LandTask` on the task, an administrator's: a refusal says in words who can land it."""
+        try:
+            self._require_task("LandTask", card, workspace)
+        except PermissionDeniedError as denied:
+            raise WorkRefused(
+                f"You may not land #{card.id} (work:LandTask): ask an administrator of its workspace to land it.",
+                action=denied.action,
+                resource=denied.resource,
+            ) from denied
 
     def _require_merge(self, repository: str | None, number: int | None) -> None:
         """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): else the
@@ -2489,7 +2500,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         """The task linked to the session, in the project of its container. A run's agent reads its brief, and can call,
         a moment before the run links its session: while a run of the project may be starting it, the link is read
         again, for `LINK_SECONDS` at most, less and less often: a session of no task waits too while another run
-        starts."""
+        starts. A session whose run works on without its link is refused at once."""
 
         async def linked(
             work: WorkspaceWork,
@@ -2497,7 +2508,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
             agent = board_models.AgentLink(session_id)
             if (task := await work.board.linked_task(agent)) is not None:
                 return task, False
-            return None, await work.runs.may_be_starting(project_id, session_id)
+            if await work.runs.may_be_starting(project_id, session_id):
+                return None, True
+            # Its run may have linked it between the two reads.
+            return await work.board.linked_task(agent), False
 
         until = time.monotonic() + LINK_SECONDS
         pause = LINK_POLL_SECONDS

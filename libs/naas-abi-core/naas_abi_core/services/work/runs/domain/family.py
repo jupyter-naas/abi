@@ -17,9 +17,11 @@ async def family_of(
     runs: RunRepository,
     landings: LandingRepository | None,
     default_branch: str | None = None,
+    clone: bool = False,
 ) -> Family | None:
     """The family of a parent or of one of its subtasks; None for a task with neither. Without `landings`, nothing has
-    landed. `default_branch`: its project's, where the whole job lands with no branch chosen for the parent."""
+    landed. `default_branch`: its project's, where the whole job lands with no branch chosen for the parent. `clone`:
+    its project has a repository (`Family.clone`)."""
     try:
         parent = task if task.parent_id is None else await tasks.task(task.parent_id)
     except LookupError:
@@ -69,6 +71,7 @@ async def family_of(
         parent.family_branch,
         lands_on,
         parent.base_remote if parent.base and parent.family_branch else None,
+        clone,
     )
 
 

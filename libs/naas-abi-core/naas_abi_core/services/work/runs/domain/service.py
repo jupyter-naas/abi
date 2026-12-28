@@ -30,6 +30,7 @@ from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.branches import branch_name
 from naas_abi_core.services.work.runs.domain.briefs import (
     NEW_FINDINGS,
+    PUSH_ASK,
     Changes,
     FailedLanding,
     Family,
@@ -185,6 +186,7 @@ class _QaPlace:
         False  # a parent's subtasks, landed on the branch the whole job lands on
     )
     base_remote: str | None = None
+    fetched: str = ""  # what a resumed helper does first, with a clone of its own
 
 
 class RunService:
@@ -245,6 +247,8 @@ class RunService:
         # One read and change of a session's state at a time (`report`), with how many wait for it.
         self._reading: dict[str, tuple[asyncio.Lock, int]] = {}
         self._reminding: set[str] = set()
+        # Runs that know their session, which the board doesn't link to their task yet (`_went_live`).
+        self._linking: set[str] = set()
         self._leaving: dict[
             tuple[int, str], int
         ] = {}  # a task's column whose sessions stop as the task left it
@@ -400,7 +404,11 @@ class RunService:
             else None
         )
         # Where a helper checks the result, worked out once: refused early, with the reason.
-        qa = await self._qa_place(task, sessions, column.id) if agent.helps else None
+        qa = (
+            await self._qa_place(task, sessions, column.id, _clones(project))
+            if agent.helps
+            else None
+        )
         if agent.role is Role.BUILDS and (
             waiting := await self._subtasks_waiting(task)
         ):
@@ -691,14 +699,16 @@ class RunService:
             task.workflow_open,
         )
         notes = await self._tasks.notes(task.id)
-        family = await self._family(task, project.default_branch)
+        family = await self._family(task, project)
         context = _context(family, task)
+        clone = _clones(project)
         agent = task.workflow.agent(run.agent)
         stay = Stay(
             task.workflow,
             run.column,
             subtask=task.parent_id is not None,
             agent_id=run.agent,
+            clone=clone,
         )
         branch: str | None = None
         base: str | None = None
@@ -768,7 +778,9 @@ class RunService:
                 )
             else:
                 # Its subtasks were deleted once they landed: the whole job is still on its family branch.
-                changes = Changes(own, task.base, family=True, remote=task.base_remote)
+                changes = Changes(
+                    own, task.base, family=True, remote=task.base_remote, clone=clone
+                )
                 brief = review_brief(
                     brief_of,
                     changes,
@@ -797,6 +809,7 @@ class RunService:
                 latest.branch if latest else None,
                 latest.base if latest else None,
                 remote=remote,
+                clone=clone,
             )
             here = dataclasses.replace(stay, branch=changes.branch is not None)
             brief = review_brief(
@@ -916,21 +929,27 @@ class RunService:
                     )
                     await self._reject_base(run.id, str(refusal))
                     return False
-        live = await self._update(
-            run.id,
-            lambda r: dataclasses.replace(
-                r,
-                status=RunStatus.NEEDS_YOU if started.waiting else RunStatus.RUNNING,
-                session_id=started.session_id,
-                base=base,
-                base_remote=base_remote,
-                asked_at=asked,
-                secret_keys=started.secret_keys
-                if started.secret_keys is not None
-                else r.secret_keys,
-            ),
-        )
-        await self._went_live(live, asked, in_column)
+        self._linking.add(run.id)
+        try:
+            live = await self._update(
+                run.id,
+                lambda r: dataclasses.replace(
+                    r,
+                    status=RunStatus.NEEDS_YOU
+                    if started.waiting
+                    else RunStatus.RUNNING,
+                    session_id=started.session_id,
+                    base=base,
+                    base_remote=base_remote,
+                    asked_at=asked,
+                    secret_keys=started.secret_keys
+                    if started.secret_keys is not None
+                    else r.secret_keys,
+                ),
+            )
+            await self._went_live(live, asked, in_column)
+        finally:
+            self._linking.discard(run.id)
         await self._catch_up(live)
         return True
 
@@ -1540,17 +1559,23 @@ class RunService:
                 ),
             )
             return False
-        live = await self._update(
-            run.id,
-            lambda r: dataclasses.replace(
-                r,
-                status=RunStatus.NEEDS_YOU if resumed.waiting else RunStatus.RUNNING,
-                session_id=resumed.session_id,
-                ended_at=None,
-                asked_at=asked,
-            ),
-        )
-        await self._went_live(live, asked, in_column)
+        self._linking.add(run.id)
+        try:
+            live = await self._update(
+                run.id,
+                lambda r: dataclasses.replace(
+                    r,
+                    status=RunStatus.NEEDS_YOU
+                    if resumed.waiting
+                    else RunStatus.RUNNING,
+                    session_id=resumed.session_id,
+                    ended_at=None,
+                    asked_at=asked,
+                ),
+            )
+            await self._went_live(live, asked, in_column)
+        finally:
+            self._linking.discard(run.id)
         await self._catch_up(live)
         return True
 
@@ -2059,9 +2084,12 @@ class RunService:
         if latest.role not in (Role.BUILDS, Role.REVIEWS):
             return ""
         task = await self._tasks.task(latest.task_id)
+        project = await self._projects.project(task.project_id)
+        clone = latest.branch is not None and _clones(project)
         if latest.role is Role.BUILDS:
             head = await self._round_head(task, latest.branch)
-            return f"{summary_again(task.summary)}{round_head(head)}"
+            push = f"{PUSH_ASK} " if clone else ""
+            return f"{push}{summary_again(task.summary)}{round_head(head)}"
         if (agent := task.workflow.agent(latest.agent)) is not None and agent.helps:
             return ""
         # A parent's final review: its subtasks' work, on its family branch until it has a build of its own, or before
@@ -2073,19 +2101,21 @@ class RunService:
         family = None
         if task.subtasks and (latest.branch is None or whole):
             # Where the whole job lands, with no branch chosen for it: the project's default.
-            project = await self._projects.project(task.project_id)
-            family = await self._family(task, project.default_branch)
+            family = await self._family(task, project)
         findings = f"{NEW_FINDINGS} {ending_rule(Stay(task.workflow, latest.column, agent_id=latest.agent))}"
         since = since_round(await self._round_head(task, latest.branch))
-        if family is not None:
-            return f"{final_again(family)}{since}{claimed(task.summary)}\n\n{findings}"
         changes = Changes(
             latest.branch,
             latest.base,
             family=whole,
             remote=remote_for(latest.base, latest, task),
+            clone=clone,
         )
-        return f"Read its changes again: {lower_first(changes.how_to_see())}{since}{claimed(task.summary)}\n\n{findings}"
+        # Its clone is as it left it: the builder pushed since.
+        first = f"{fetched} " if (fetched := changes.fetched()) else ""
+        if family is not None:
+            return f"{first}{final_again(family)}{since}{claimed(task.summary)}\n\n{findings}"
+        return f"{first}Read its changes again: {lower_first(changes.how_to_see())}{since}{claimed(task.summary)}\n\n{findings}"
 
     async def _each(
         self, task_id: int, notes: Mapping[str, Callable[[Run], Awaitable[str]]]
@@ -2381,11 +2411,11 @@ class RunService:
     # Where the result is
 
     async def _qa_place(
-        self, task: TaskInfo, sessions: list[Run], column: str
+        self, task: TaskInfo, sessions: list[Run], column: str, clone: bool
     ) -> _QaPlace:
         """Where the task's result is, for a helper of `column`: its latest build's branch, or, for a parent without a
-        build of its own, its family branch; before family branches, the base its subtasks landed on. Raises RunRefused
-        with why there is none."""
+        build of its own, its family branch; before family branches, the base its subtasks landed on. `clone`: the
+        helper has a clone of the project's repository. Raises RunRefused with why there is none."""
         if task.stage != column:
             raise RunRefused(
                 f"Move the task to {task.workflow.label(column)} first: its helper checks the result there."
@@ -2404,8 +2434,14 @@ class RunService:
             opened = _opened(task, sessions)
             base = (opened.base if opened else None) or task.base
             remote = remote_for(base, opened, task)
-            where = Changes(own, base, family=True, remote=remote).how_to_see()
-            return _QaPlace(where, branch=own, base=base, base_remote=remote)
+            changes = Changes(own, base, family=True, remote=remote, clone=clone)
+            return _QaPlace(
+                changes.how_to_see(),
+                branch=own,
+                base=base,
+                base_remote=remote,
+                fetched=changes.fetched(),
+            )
         if build is None and task.subtasks:
             family = await self._family(task)
             if family is None or unlanded(family):
@@ -2425,8 +2461,14 @@ class RunService:
         ):
             raise RunRefused("Its work was discarded: there is nothing left to check.")
         remote = remote_for(build.base, build, task)
-        where = Changes(build.branch, build.base, remote=remote).how_to_see()
-        return _QaPlace(where, branch=build.branch, base=build.base, base_remote=remote)
+        changes = Changes(build.branch, build.base, remote=remote, clone=clone)
+        return _QaPlace(
+            changes.how_to_see(),
+            branch=build.branch,
+            base=build.base,
+            base_remote=remote,
+            fetched=changes.fetched(),
+        )
 
     async def changes_place(self, task_id: int) -> ChangesPlace:
         """Where the task's changes are. Raises LookupError for an unknown task, NoChanges when there are none."""
@@ -2449,7 +2491,9 @@ class RunService:
         """A helper resumes only where the task's result is now: a parent that got a build of its own since, or a
         build on another branch, gets a new one. What it is told: where the result is, and the notes written and the
         files attached since it stopped. Raises RunRefused."""
-        place = await self._qa_place(task, await self._sessions_of(task), ended.column)
+        place = await self._qa_place(
+            task, await self._sessions_of(task), ended.column, _clones(project)
+        )
         if ended.branch != place.branch:
             raise RunRefused(
                 f"This {task.workflow.label(ended.column)} session checked the result somewhere else: start a new one where it is now."
@@ -2460,9 +2504,8 @@ class RunService:
         pull = pull_request_text(
             await self._pulls.get(task.id) if self._pulls else None
         )
-        return qa_resume_note(
-            task.id, here, place.where, notes, files, secrets, flow, pull
-        )
+        where = f"{place.fetched} {place.where}".lstrip()
+        return qa_resume_note(task.id, here, where, notes, files, secrets, flow, pull)
 
     async def rebase(self, task_ids: Iterable[int], old: str, new: str) -> None:
         """The tasks' work lands on `new` instead of `old` now: their sessions cut from, or working from, `old` say
@@ -2482,14 +2525,19 @@ class RunService:
     # Families
 
     async def _family(
-        self, task: TaskInfo, default_branch: str | None = None
+        self, task: TaskInfo, project: ProjectInfo | None = None
     ) -> Family | None:
-        """`default_branch`: the project's, for where the whole job lands with no branch chosen for it, which only
-        briefs read: whoever only asks what hasn't landed needs no project."""
+        """`project`: the task's, for where the whole job lands with no branch chosen for it and whether its agents
+        have clones, which only briefs read: whoever only asks what hasn't landed needs none."""
         if task.parent_id is None and not task.subtasks:
             return None
         return await family_of(
-            task, self._tasks, self._runs, self._landings, default_branch
+            task,
+            self._tasks,
+            self._runs,
+            self._landings,
+            project.default_branch if project else None,
+            project is not None and _clones(project),
         )
 
     async def _subtasks_waiting(self, task: TaskInfo) -> list:
@@ -2515,10 +2563,12 @@ class RunService:
         return await self._sessions_of(task)
 
     async def may_be_starting(self, project_id: int, session_id: str) -> bool:
-        """Whether the agent session may be one a run of the project just started: its agent has its brief before the
-        run knows its session and links it to the task (`_went_live`)."""
+        """Whether the agent session may be one a run of the project is starting or resuming: its agent has its brief
+        before the run knows its session and links it to the task (`_went_live`). A run that works on without its link
+        (it was unlinked by hand, or the task has another agent) is not starting: nothing links it later."""
         return any(
             run.session_id in (None, session_id)
+            and (run.status is RunStatus.STARTING or run.id in self._linking)
             for run in await self._runs.live_of_project(project_id)
         )
 
@@ -2576,6 +2626,11 @@ class RunService:
 
 def _label_of(task: TaskInfo) -> str:
     return f"#{task.id} {task.title[:40]}"
+
+
+def _clones(project: ProjectInfo) -> bool:
+    """Whether a session on a branch of the project's tasks gets a clone of its repository: none without one."""
+    return project.forge is not None
 
 
 def _context(family: Family | None, task: TaskInfo, building: bool = False) -> str:
