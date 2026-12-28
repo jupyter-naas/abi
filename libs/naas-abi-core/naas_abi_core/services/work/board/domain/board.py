@@ -1138,7 +1138,7 @@ class TaskBoard:
                 what = "tasks or proposals" if self._proposals is not None else "tasks"
                 raise InvalidTask(
                     f"#{origin.id} has made {made} {what} already, the most one task makes: put the work in a note on "
-                    "your task instead (`work task note`)."
+                    "your task instead (`task_note`)."
                 )
             who = f"#{origin.id}'s {_actor(origin_workflow, origin, agent)}"
             if self._proposals is not None:
@@ -2673,19 +2673,30 @@ class TaskBoard:
         recorded signed by its voter. Voting for different columns holds the task until you step in. The agent that
         lands never votes, nor does one in a column without voting agents (one you linked there, or one whose agent
         was removed since it started): their moves go at once."""
+        return await self._take(agent, await self._agent_pick(stage))
+
+    async def agent_enters(
+        self, agent: AgentLink, stage: str | None = None
+    ) -> str | None:
+        """The column `agent_take` would move the agent's task into, once every vote of its column is in; None when
+        the task stays where it is all the same (`stays_held`). Raises as `agent_take` for an edge no agent takes."""
+        task = await self.task_of_agent(agent)
+        workflow = await self.workflow_of(task)
+        edge = (await self._agent_pick(stage))(workflow, task.stage)
+        return None if stays_held(task, workflow, edge) else edge.target
+
+    async def _agent_pick(self, stage: str | None) -> Callable[[Workflow, str], Edge]:
+        """What chooses the edge of an agent's move to `stage`, or of its approval without one."""
         if stage is None:
-            return await self._take(agent, approving_edge)
+            return approving_edge
         standard, family = (
             await self._workflows.standard(),
             await self._workflows.standard_family(),
         )
-        return await self._take(
-            agent,
-            lambda workflow, column: agent_edge(
-                workflow,
-                column,
-                onward(workflow, stage, standard if workflow.id in family else None),
-            ),
+        return lambda workflow, column: agent_edge(
+            workflow,
+            column,
+            onward(workflow, stage, standard if workflow.id in family else None),
         )
 
     async def _take(
@@ -2882,7 +2893,7 @@ class TaskBoard:
         if own.parent_id is None:
             raise InvalidTask(
                 f"#{own.id} isn't a subtask: only a subtask's sessions add notes to another task, to its siblings and its "
-                "parent. `work task note` without --task adds one to your own task."
+                "parent. `task_note` without `task` adds one to your own task."
             )
         try:
             target = await self.task(task_id)
@@ -2896,7 +2907,7 @@ class TaskBoard:
         if target.id != own.parent_id and target.parent_id != own.parent_id:
             raise InvalidTask(
                 f"#{target.id} isn't in #{own.id}'s family: a subtask's sessions add notes only to its siblings and its "
-                f"parent, #{own.parent_id}. `work task family` lists them."
+                f"parent, #{own.parent_id}. `task_family` lists them."
             )
         if target.archived:
             raise InvalidTask(
@@ -3451,7 +3462,7 @@ class TaskBoard:
                 check_agent_writes(parent, by, workflow)
                 if (column := workflow.column(parent.stage)) and column.split:
                     raise InvalidTask(
-                        f"In {column.label}, give the whole plan to `work task split`: it keeps the subtasks that have started and replaces the others."
+                        f"In {column.label}, give the whole plan to `task_split`: it keeps the subtasks that have started and replaces the others."
                     )
             elif (
                 named is not None

@@ -10,6 +10,7 @@ from naas_abi_core.services.work.runs.domain.briefs import (
     FROM_COORDINATOR,
     NEW_TASKS,
     NOTES_FIRST,
+    OPERATIONS_ARE_TOOLS,
     SCREENSHOTS,
     Changes,
     CoordinatorCommand,
@@ -1429,7 +1430,7 @@ ATTACHED = (
 WITH_FILES = dataclasses.replace(TASK, files=ATTACHED)
 FILES_SECTION = (
     "Files attached to this task:\n- spec.pdf, 1.2 MB, attached by me\n- shot.png, 180 KB, attached by review\n\n"
-    "Run `task.files`: it downloads them into .work/attachments/12/ in the task's sandbox and prints where each one is. Read them."
+    "Run `task.files`: it puts them into this sandbox and says where each one is. Read them."
 )
 
 
@@ -2392,11 +2393,12 @@ def test_reviewers_are_told_how_to_pin_a_finding_to_code_and_others_are_not():
 
     assert pin in review_brief(TASK, ON_BRANCH, REVIEWING, [], prompt="")
     assert pin in review_brief(TASK, ON_BRANCH, SECURING, [], prompt="")
-    assert "`--old`" in review_brief(TASK, ON_BRANCH, REVIEWING, [], prompt="")
     assert pin not in build_brief(TASK, "work/12-x", BUILDING)
-    assert "task.note --at <path>:<line>[-<end>] [--old]" in join_brief(
+    assert "task.note --at <path>:<line>[-<end>] <text>" in join_brief(
         TASK, at("review")
     )
+    # No tool reads the lines a task removed: a reviewer quotes them.
+    assert not any("--old" in brief for brief in _every_brief(TASK).values())
 
 
 def test_every_brief_says_once_where_work_outside_the_task_goes():
@@ -2408,6 +2410,12 @@ def test_every_brief_says_once_where_work_outside_the_task_goes():
     assert "`task.new`" in NEW_TASKS and "Incoming" in NEW_TASKS
     assert max(len(new_tasks(role)) for role in (*Role, None)) < 450
     assert "task.new <text>" in join_brief(TASK, at("done"))
+
+
+def test_every_brief_says_once_that_its_operations_are_tools():
+    for kind, brief in _every_brief(TASK).items():
+        assert brief.count(OPERATIONS_ARE_TOOLS) == 1, kind
+    assert "`task_move`" in OPERATIONS_ARE_TOOLS and "`abi`" in OPERATIONS_ARE_TOOLS
 
 
 def test_only_a_builder_is_told_a_fix_stays_a_fix():

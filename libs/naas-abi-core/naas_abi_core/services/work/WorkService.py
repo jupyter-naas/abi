@@ -57,6 +57,7 @@ import dataclasses
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -2339,7 +2340,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
         id of another project), `create_task`, `add_subtask` and `split` on a new task of the project (`split` also
         `UpdateTask` on its own task). `land` and the secret operations are refused. The board's refusals come back as
         `WorkInvalid` or `WorkNotFound`, with its words. Each change is recorded (`agent_<op>`), with the target of
-        `note_to` and the tasks that a create, an add or a split made."""
+        `note_to` and the tasks that a create, an add or a split made.
+
+        The checks here use the call's context, narrowed by the session key's scope. A change then runs as the same
+        person without that scope: what follows from it on the board (the next column's agents start, a landing) is
+        the work service's, as after that person's own move, and a key of one session holds no right to start
+        another one. The person's own rights still decide each of these: a move into the column that lands needs their
+        `LandTask`, and their right to merge into the repository, as their own move there does."""
         _session_id(session_id)
         if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
             refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
@@ -2393,8 +2400,14 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 raise WorkUnavailable("This work service runs no operations of agents.")
             return await work.agent_ops.handle(session_id, op, dict(args))
 
-        done = self._in(workspace, operate)
-        if not reads and op not in AGENT_TASK_STAGED:
+        if op in ("move", "approve"):
+            stage = args.get("stage") if op == "move" else None
+            if op == "approve" or isinstance(stage, str):
+                self._require_agent_landing(session_id, stage, card, workspace)
+        changes = not reads and op not in AGENT_TASK_STAGED
+        with _past_the_key() if changes else contextlib.nullcontext():
+            done = self._in(workspace, operate)
+        if changes:
             self._record(
                 f"agent_{op}",
                 workspace,
@@ -2404,6 +2417,32 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 **_agent_task_targets(op, args, done),
             )
         return _plain_json(done)
+
+    def _require_agent_landing(
+        self,
+        session_id: str,
+        stage: str | None,
+        card: board_models.Task,
+        workspace: str,
+    ) -> None:
+        """An agent's move (its approval without `stage`) into the column that lands lands the task as the session's
+        owner: they need what `_require_landing` asks for their own move. A move the board refuses raises here."""
+
+        async def landing(
+            work: WorkspaceWork,
+        ) -> tuple[str | None, int | None] | None:
+            agent = board_models.AgentLink(session_id)
+            target = await work.board.agent_enters(agent, stage)
+            if target is None:
+                return None
+            task = await work.board.task_of_agent(agent)
+            workflow = await work.board.workflow_of(task)
+            return await _lands_on_entering(work, task, workflow, target)
+
+        lands = self._in(workspace, landing)
+        # The person's right, not the key's: a session's key holds none to land.
+        with _past_the_key():
+            self._require_landing(lands, card, workspace)
 
     def _session_project(self, container: str) -> tuple[int, str]:
         """The project of a session's container (the `work:project` that is it or holds it) and its workspace, once
@@ -2426,12 +2465,24 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def _linked_task(
         self, session_id: str, project_id: int, workspace: str
     ) -> board_models.Task:
-        """The task linked to the session, in the project of its container."""
+        """The task linked to the session, in the project of its container. A run's agent reads its brief, and can call,
+        a moment before the run links its session: while a run of the project may be starting it, the link is read
+        again, for `LINK_SECONDS` at most."""
 
-        async def linked(work: WorkspaceWork) -> board_models.Task | None:
-            return await work.board.linked_task(board_models.AgentLink(session_id))
+        async def linked(
+            work: WorkspaceWork,
+        ) -> tuple[board_models.Task | None, bool]:
+            agent = board_models.AgentLink(session_id)
+            if (task := await work.board.linked_task(agent)) is not None:
+                return task, False
+            return None, await work.runs.may_be_starting(project_id, session_id)
 
-        task = self._in(workspace, linked)
+        until = time.monotonic() + LINK_SECONDS
+        while True:
+            task, starting = self._in(workspace, linked)
+            if task is not None or not starting or time.monotonic() >= until:
+                break
+            time.sleep(LINK_POLL_SECONDS)
         if task is None or task.project_id != project_id:
             raise WorkNotFound(NO_LINKED_TASK)
         return task
@@ -3089,9 +3140,26 @@ AGENT_TASK_STAGED = frozenset({"upload_start", "upload_chunk"})
 # The operations of `AgentTaskOps` that agents do not get here: landing, and the project's secrets.
 AGENT_TASK_REFUSED = frozenset({"land", "secrets", "secret_values"})
 NO_LINKED_TASK = "No task is linked to this agent."
+# How long an agent's first call waits for its run to link its session, and how often it reads the link again.
+LINK_SECONDS = 10.0
+LINK_POLL_SECONDS = 0.1
 USE_FEATURE = "nexus:UseFeature"
 WORK_FEATURE = "work"
 WORK_FEATURE_NOT_USABLE = "You may not use Work in this workspace"
+
+
+def _past_the_key() -> contextlib.AbstractContextManager[Any]:
+    """The call's own principal and person, without the narrowing of the token that made the call."""
+    return use_call_context(
+        dataclasses.replace(
+            current_call_context(),
+            audience=None,
+            token_id=None,
+            token_issued_at=None,
+            scope=None,
+            delegated_token=None,
+        )
+    )
 
 
 def _agent_task_targets(

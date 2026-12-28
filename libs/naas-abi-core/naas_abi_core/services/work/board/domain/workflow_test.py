@@ -295,7 +295,7 @@ def test_approving_is_refused_where_more_than_one_edge_approves():
 
     with pytest.raises(
         InvalidTask,
-        match=r"^Security approves on more than one move, to qa or done: run `work task move <column>`",
+        match=r"^Security approves on more than one move, to qa or done: run `task_move`",
     ):
         approving_edge(two, "security")
 
@@ -409,7 +409,7 @@ def test_sending_work_back_takes_findings_from_this_visit(stage, author):
     label = {"review": "Review", "security": "Security", "qa": "QA"}[stage]
     assert str(refusal.value) == (
         f"Write your findings before sending the task back: you haven't added a note since it entered {label}. Add one "
-        "saying what needs changing with `work task note`, then run `work task move in_progress` again."
+        "saying what needs changing with `task_note`, then run `task_move` to in_progress again."
     )
 
 
@@ -440,7 +440,7 @@ def test_a_forward_edge_with_a_note_asks_for_one_before_moving_on():
 
     assert str(refusal.value) == (
         "Write a note before moving the task on: you haven't added one since it entered Review. Add one with "
-        "`work task note`, then run `work task move security` again."
+        "`task_note`, then run `task_move` to security again."
     )
 
 

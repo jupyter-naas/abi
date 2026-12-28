@@ -518,7 +518,9 @@ composed (the host tests that need none).
   calls it with the session of the key, as the session's owner. `container` is the session's container from the
   `agent_session` service, never a value the agent gives: the `work:project` that is it or holds it, which must be the
   stored project's IAM container. The task is the one linked to the session (`TaskBoard.linked_task`, the board's
-  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." With the call's context
+  `AgentLink`), in that project; else `WorkNotFound` "No task is linked to this agent." A run's agent has its brief a
+  moment before its run links its session: while a run of the project may be starting it (`RunService.may_be_starting`),
+  the link is read again, for 10 s at most (`LINK_SECONDS`). With the call's context
   (the owner, narrowed by the key's scope), the owner's `nexus:UseFeature` on `<workspace>/nexus:feature/work` is
   checked first, before the link is read. Then the owner's action (`AGENT_TASK_ACTIONS`): `GetTask` for `show`,
   `family`, `files`, `file` and the `workflow` list (`show` with `id`: on that task); `AddNote` for `note`, `note_at`
@@ -529,7 +531,12 @@ composed (the host tests that need none).
   gives an agent the edges of agents only, so a gate of `you` stays a person's); `AddFile` for the uploads;
   `CreateTask` on `<project>/work:task/-` for `create_task`, `add_subtask` and `split` (`split` also `UpdateTask` on its
   own task). `land`, `secrets` and `secret_values` are refused (landing and the secrets of agents come later), as is
-  an unknown operation. The board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
+  an unknown operation. A change that these checks let through then runs as the same person without the key's scope:
+  what follows from it (the next column's agents start, a landing) is what follows from that person's own move, and a
+  key of one session holds no right to start another. So a `move` or an `approve` into the column that lands needs the
+  owner's `LandTask` and their right to merge into the repository, asked before the board moves the task
+  (`TaskBoard.agent_enters` gives the column), as for their own move there: a member's agent does not land. The
+  board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
   recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
   `create_task`, `add_subtask` and `split` made (`made`; a proposal's id as `proposal`), never a read nor a staged part
   of an upload. The writes go through the board, so the
@@ -1067,8 +1074,11 @@ Runs are read by task or by project: no read takes every run of the platform.
   `Pull*` errors. A change of branch gives the board each refusal as `RetargetRefused` (InvalidTask on the board). A
   task that has a pull request lands through the repository on its record, whatever became of the project's.
 - **Briefs name operations, not commands.** Each operation an agent is told to run is a name of `runs/domain/
-  operations.py` (`task.move`, `coordinator.escalate`…), a placeholder until the agent tools over MCP exist. A brief
-  names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
+  operations.py` (`task.move`, `coordinator.escalate`…), which the agent has as a tool of the MCP server `abi`: its
+  name with `_` for `.` and `-` (`task_move`). A fresh run brief says so once (`briefs.OPERATIONS_ARE_TOOLS`). The
+  tools and their arguments are one table, `runs/domain/agent_tools.py`: `TOOLS` (the coordinators' and the Masters'),
+  and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). `task.land` and
+  the secret operations have no tool yet. The board's refusals to an agent name the tools too. A brief names a secret by its name only: the grant of a secret to one sandbox is the `agent_session` service's.
 
 ## Landing on `source_control`
 

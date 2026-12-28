@@ -67,7 +67,9 @@ It declares ``loadSession`` and HTTP MCP servers (``mcpCapabilities.http``).
 Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
 ``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
 ``FAKE_ACP_WORDS`` (comma-separated) limits the words it acts on to those: a
-work agent's brief, full of words, is then echoed.
+work agent's brief, full of words, is then echoed. With ``call`` among them, the
+lines ``call <tool> <JSON object>`` of any prompt are run, wherever they are: a
+column's recipe can say what its agent calls.
 
 **TUI mode** (a terminal takeover's own TUI)::
 
@@ -314,7 +316,7 @@ class FakeAcpAgent:
         self._prompts[session_id] = list(prompt)
         text = " ".join(getattr(block, "text", "") for block in prompt).strip()
         await self._send(session_id, UserMessageChunk(content=_text(text)))
-        if text.split(maxsplit=1)[:1] == ["call"]:
+        if text.split(maxsplit=1)[:1] == ["call"] or self._told_to_call(text):
             if await self._calls(session_id, cancelled, text) == "cancelled":
                 return PromptResponse(stop_reason="cancelled")
             return PromptResponse(stop_reason="end_turn")
@@ -590,6 +592,12 @@ class FakeAcpAgent:
     async def _do_meta(self, session_id: str, cancelled: asyncio.Event) -> None:
         """Say the ``_meta`` of this session's new or load."""
         await self._say(session_id, json.dumps({"meta": self._meta.get(session_id)}))
+
+    def _told_to_call(self, text: str) -> bool:
+        """``FAKE_ACP_WORDS`` names ``call``, and a line of the prompt is one."""
+        return "call" in (self._words or ()) and any(
+            line.split(maxsplit=1)[:1] == ["call"] for line in text.splitlines()
+        )
 
     async def _calls(
         self, session_id: str, cancelled: asyncio.Event, text: str

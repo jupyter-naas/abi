@@ -2,7 +2,8 @@
 coordinators and the Master are told when they start.
 
 Operations are named as in `operations.OPERATIONS`: the agent's tools, written like a command line with no program
-(`task.move review`). An operation that takes a text says so.
+(`task.move review`). An operation that takes a text says so. Each brief of a run's agent says once that they are tools
+of the MCP server `abi` (`OPERATIONS_ARE_TOOLS`).
 """
 
 import re
@@ -160,8 +161,8 @@ def _attached(task: TaskBrief) -> str:
     if not task.files:
         return ""
     return (
-        f"\n\nFiles attached to this task:\n{_listed(task.files)}\n\nRun `task.files`: it downloads them into "
-        f".work/attachments/{task.task_id}/ in the task's sandbox and prints where each one is. Read them."
+        f"\n\nFiles attached to this task:\n{_listed(task.files)}\n\nRun `task.files`: it puts them "
+        "into this sandbox and says where each one is. Read them."
     )
 
 
@@ -445,8 +446,17 @@ FROM_COORDINATOR = (
 )
 
 
+# Every fresh brief of a run's agent: how it runs the operations the brief names. A model API refuses a dot in a tool's
+# name, so `task.move` is the tool `task_move` (`agent_tools.tool_name`).
+OPERATIONS_ARE_TOOLS = (
+    "The operations named here are tools of the MCP server `abi`, not shell commands: `task.move` is its tool "
+    "`task_move`. What follows a name is the tool's arguments: `task.note --task 12` with a text is `task_note` with "
+    "`task` 12 and the `text`."
+)
+
+
 def _new_tasks(role: Role | None) -> str:
-    return f"\n\n{new_tasks(role)}\n\n{FROM_COORDINATOR}"
+    return f"\n\n{new_tasks(role)}\n\n{FROM_COORDINATOR}\n\n{OPERATIONS_ARE_TOOLS}"
 
 
 def scoping_brief(task: TaskBrief, stay: Stay, prompt: str = "") -> str:
@@ -1460,7 +1470,7 @@ These operations always act on the task linked to this agent session:
     task.describe <text>       # replaces its description (Markdown)
     task.summary <text>        # replaces its summary: what was done, how to check it, what's left
     task.note <text>           # adds a note for whoever works on it next
-    task.note --at <path>:<line>[-<end>] [--old] <text>   # the same, pinned to code lines
+    task.note --at <path>:<line>[-<end>] <text>   # the same, pinned to code lines
     task.attach <file>…        # attaches files you made, which I download from its panel
     task.new <text>            # adds a task for work outside this one to the project's Incoming: `=== <title>`, then its description
     task.move <stage>          # moves it, as the workflow allows

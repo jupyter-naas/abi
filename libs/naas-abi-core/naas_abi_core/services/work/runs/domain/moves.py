@@ -201,7 +201,7 @@ def pinning(stay: Stay) -> str:
         return ""
     return (
         "To pin a finding to code, write it with `task.note --at <path>:<line>[-<end>]` instead (the path starts at "
-        "the repository's root; add `--old` for lines the task removed): the builder reads it as `path:line` with the code "
+        "the repository's root; quote lines the task removed in the text): the builder reads it as `path:line` with the code "
         "quoted, and it counts as this round's findings like any note."
     )
 

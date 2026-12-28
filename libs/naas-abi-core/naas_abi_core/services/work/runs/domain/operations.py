@@ -3,8 +3,10 @@
 The coordinators' and the Master's operations are MCP tools on ABI's MCP route (`agent_tools.py`): a tool's name is
 its operation's with `_` for `.` and `-` (`coordinator.master-ask` is `coordinator_master_ask`), its description the
 operation's text here, and a brief names it so, with its arguments by name: `coordinator_show(task)`. A run's agents'
-operations (`task.*`, `secret.*`) are still named `group.verb`, then their arguments, like a command line with no
-program: `task.move review`; one that takes a text says so: "`task.note` with the note as its text". Each name a brief
+operations (`task.*`) are tools of the same route (`task.move` is `task_move`), and their briefs keep the names
+`group.verb`, then their arguments, like a command line with no program: `task.move review`; one that takes a text says
+so: "`task.note` with the note as its text". Each of those briefs says once how a name reads as a tool
+(`briefs.OPERATIONS_ARE_TOOLS`). `task.land` and `secret.*` have no tool yet. Each name a brief
 uses is in `OPERATIONS` (a test reads every brief), so that the tools can be checked against one list.
 
 Not here: the Master's SQL console, which is not part of the work service (its actions are `work` API calls).
@@ -14,13 +16,14 @@ import re
 
 OPERATIONS: dict[str, str] = {
     # A task's agents, on the task their session is linked to.
-    "task.show": "Prints the task, its notes and where its agent may move it; with an id, another task of the project.",
-    "task.note": "Adds a note, its text given, for whoever works on the task next; `--at <path>:<line>` pins it to code.",
+    "task.show": "Prints the task, its notes and where its agent may move it; with an `id`, another task of the project.",
+    "task.note": "Adds a note, its text given, for whoever works on the task next; `at` (`<path>:<line>`) pins it to code "
+    "lines, `task` writes it on a task of the family.",
     "task.move": "Moves the task to a column, as its workflow lets the agent.",
     "task.approve": "Approves the task on its column's approving edge: the work service moves it on.",
     "task.family": "Lists the task's parent and subtasks, with their stage, branch and landed work.",
-    "task.files": "Downloads the files attached to the task into its sandbox, and prints where each one is.",
-    "task.attach": "Attaches files the agent made to the task.",
+    "task.files": "Puts the files attached to the task into its sandbox, and says where each one is.",
+    "task.attach": "Attaches files the agent made to the task, by their paths in its sandbox.",
     "task.summary": "Replaces the task's summary with its text: what was done, how to check it, what's left.",
     "task.describe": "Replaces the task's description with its text (Markdown).",
     "task.new": "Adds a task for work outside this one, its text `=== <title>` then its description.",

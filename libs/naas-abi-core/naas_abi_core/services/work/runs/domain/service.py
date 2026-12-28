@@ -2514,6 +2514,14 @@ class RunService:
             return await self._runs.of_task(task_id)
         return await self._sessions_of(task)
 
+    async def may_be_starting(self, project_id: int, session_id: str) -> bool:
+        """Whether the agent session may be one a run of the project just started: its agent has its brief before the
+        run knows its session and links it to the task (`_went_live`)."""
+        return any(
+            run.session_id in (None, session_id)
+            for run in await self._runs.live_of_project(project_id)
+        )
+
     async def _live_in(self, task_id: int, session_id: str) -> Run | None:
         """The task's live run of an agent session."""
         return next(

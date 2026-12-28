@@ -260,7 +260,7 @@ class AgentTaskOps:
             ):
                 raise InvalidTask(
                     f"#{task.id} has no checkout yet: its build hasn't started, so there are no changes to comment on. "
-                    "`work task note` without --at adds a note."
+                    "`task_note` without `at` adds a note."
                 )
         # Every field the comment stores: a file named after a secret's value would otherwise get past the guard.
         await self._no_secret(
@@ -305,12 +305,12 @@ class AgentTaskOps:
             named = [w for w in workflows if w.id == int(wanted)]
         if not named:
             raise InvalidTask(
-                f"There is no workflow called {wanted!r}: `work task workflow` lists them."
+                f"There is no workflow called {wanted!r}: `task_workflow` lists them."
             )
         if len(named) > 1:
             ids = ", ".join(str(w.id) for w in named)
             raise InvalidTask(
-                f"More than one workflow is called {wanted!r}: run `work task workflow {named[0].id}` with the number of the one you mean ({ids})."
+                f"More than one workflow is called {wanted!r}: run `task_workflow` with the number of the one you mean ({ids})."
             )
         return named[0].id
 
@@ -552,9 +552,7 @@ class AgentTaskOps:
         """Another task of the agent's project, read-only."""
         own = await self._board.task_of_agent(agent)
         if not isinstance(task_id, int) or isinstance(task_id, bool):
-            raise InvalidTask(
-                f"show takes a task number, like `work task show {own.id}`."
-            )
+            raise InvalidTask(f"show takes a task number, like {own.id}.")
         try:
             other = await self._board.task(task_id)
         except TaskError:

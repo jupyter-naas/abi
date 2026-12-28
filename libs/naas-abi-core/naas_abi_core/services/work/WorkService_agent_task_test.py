@@ -4,13 +4,16 @@ rights. The task is the one linked to the session, in the project of the session
 names; the board refuses what an agent may not do (a gate of `you`, a task of another project)."""
 
 import base64
+import dataclasses
 import hashlib
+import json
 import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
 
+from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
@@ -21,6 +24,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     IAMHarness,
     statement,
 )
+from naas_abi_core.services.work import WorkService as work_service
 from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -433,3 +437,117 @@ def test_landing_the_secrets_and_unknown_operations_are_refused(
 ):
     with h.as_(people["admin"]), pytest.raises(WorkInvalid):
         call(work, board, op)
+
+
+def test_a_change_is_checked_with_the_keys_scope_and_what_follows_runs_without_it(
+    h, work, people, board, monkeypatch
+):
+    """The key of one session holds no right to start another: the next column's agent starts as the owner, once the
+    narrowed call was allowed the move. A read keeps the narrowing."""
+    b = board
+    seen = {}
+    ops = work._in(WS, _agent_ops)
+    handle = ops.handle
+
+    async def handling(session, op, args):
+        seen[op] = current_call_context()
+        return await handle(session, op, args)
+
+    monkeypatch.setattr(ops, "handle", handling)
+
+    def narrowed(*actions):
+        return dataclasses.replace(
+            current_call_context(),
+            scope=({"effect": "Allow", "actions": list(actions), "resources": ["*"]},),
+            token_id="t-1",
+        )
+
+    with h.as_(people["member"]):
+        reads = narrowed("nexus:UseFeature", "work:GetTask")
+        moves = narrowed("nexus:UseFeature", "work:MoveTask")
+        with use_call_context(reads):
+            call(work, b, "show")
+            # The scope decides first: this key may only read.
+            with pytest.raises(PermissionDeniedError):
+                call(work, b, "move", stage="review")
+        assert "move" not in seen
+        with use_call_context(moves):
+            assert call(work, b, "move", stage="review")["moved"] is True
+    assert seen["show"].scope == reads.scope
+    assert seen["move"].scope is None and seen["move"].token_id is None
+    assert seen["move"].user == seen["show"].user == moves.user
+    assert seen["move"].principal == moves.principal
+
+
+@pytest.mark.parametrize("op, args", [("move", {"stage": "review"}), ("approve", {})])
+def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
+    h, work, people, board, monkeypatch, op, args
+):
+    """A member moves tasks and may not land one (`LandTask` is an administrator's): their agent may not either."""
+    b = board
+    asked = []
+
+    async def lands(_work, task, _workflow, target):
+        asked.append((task.id, target))
+        return (None, None)  # it lands, in no repository whose merge right to ask
+
+    monkeypatch.setattr(work_service, "_lands_on_entering", lands)
+    with h.as_(people["admin"]):
+        standard = next(w for w in work.list_workflows(WS) if w.default)
+        definition = json.loads(json.dumps(standard.definition))
+        for edge in definition["edges"]:
+            if edge["from"] == "in_progress" and edge["to"] == "review":
+                edge["approves"] = True
+        work.update_workflow(WS, standard.id, definition, standard.version)
+
+    with h.as_(people["member"]), pytest.raises(PermissionDeniedError) as refused:
+        call(work, b, op, **args)
+
+    assert refused.value.action == "work:LandTask"
+    assert asked == [(b.task.id, "review")]
+    with h.as_(people["admin"]):
+        assert work.get_task(b.task.id).task.stage == "in_progress"
+        assert call(work, b, op, **args)["stage"] == "review"
+
+
+def test_a_call_before_its_run_links_the_session_waits_for_the_link(
+    h, work, people, board, monkeypatch
+):
+    """The agent of a run has its brief before its session is linked to the task."""
+    b = board
+    reads = []
+
+    async def itself(w):
+        return w
+
+    here = work._in(WS, itself)
+
+    async def starting(project_id, session_id):
+        reads.append((project_id, session_id))
+        if len(reads) == 2:
+            await here.board.link_agent(
+                b.task.id, AgentLink("ses_new"), "in_progress", as_agent="build"
+            )
+        return True
+
+    monkeypatch.setattr(here.runs, "may_be_starting", starting)
+    with h.as_(people["member"]):
+        assert call(work, b, "show", session="ses_new")["id"] == b.task.id
+        assert reads == [(b.project.id, "ses_new")] * 2
+        # A run that never links it: the call gives up.
+        monkeypatch.setattr(work_service, "LINK_SECONDS", 0.3)
+        with pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+            call(work, b, "show", session="ses_never")
+
+
+def test_a_session_of_no_run_is_refused_at_once(h, work, people, board, monkeypatch):
+    def never(_seconds):
+        raise AssertionError("it waited")
+
+    monkeypatch.setattr(work_service.time, "sleep", never)
+    with h.as_(people["member"]), pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
+        call(work, board, "show", session="ses_nobody")
+
+
+async def _agent_ops(work):
+    return work.agent_ops

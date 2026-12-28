@@ -1786,6 +1786,9 @@ work service acts on the task linked to the session only, in the session's
 project, as the session's owner and narrowed by the key's scope (its
 `AGENTS.md`, "The call for agents"). `task_files` puts the task's files into
 the sandbox (`AddFile`) and `task_attach` reads a file from it (`ReadFile`).
+The route carries them out (Nexus's `AGENTS.md`, "ABI's MCP route"). A change
+is checked with the key's scope, then runs as the owner without it: the move
+that starts the next column's agents needs no wider key.
 
 ### Work tools
 
@@ -2865,7 +2868,10 @@ cancel of the turn stops the call), `files` (one line for each
 calls ABI's tools instead: each line `call <tool> <JSON arguments>` calls
 the tool on the server `abi` and answers with its result (or its error).
 `FAKE_ACP_WORDS` (a profile's `env`, words separated by commas) limits the
-words it acts on: a work agent's brief names many of them. Modes: `auto`
+words it acts on: a work agent's brief names many of them. With `call` among
+them, the `call` lines of any prompt are run, wherever they are in it: a
+column's recipe can say what its agent does (`call task_move
+{"stage": "review"}`). Modes: `auto`
 (first) and `default`. The in-memory transport runs it as a coroutine
 (`serve`).
 
