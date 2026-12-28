@@ -7,10 +7,12 @@
  */
 import { useCallback } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { boardQueryString, parseBoardQuery, type TaskMap } from '@/lib/work/board-model';
 import { TaskPanel } from './task-panel';
 
 export function BoardSidePanel({ order, tasks }: { order: readonly number[]; tasks?: TaskMap | null }) {
+  const t = useTranslations('work.task');
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -32,7 +34,7 @@ export function BoardSidePanel({ order, tasks }: { order: readonly number[]; tas
   }, [go, query.task]);
   if (query.task === null) return null;
   return (
-    <aside className="work-board-aside" aria-label={`Task #${query.task}`}>
+    <aside className="work-board-aside" aria-label={t('taskNumber', { id: query.task })}>
       <TaskPanel key={query.task} taskId={query.task} size="side" order={order} tasks={tasks} onClose={close} onOpen={go} />
     </aside>
   );

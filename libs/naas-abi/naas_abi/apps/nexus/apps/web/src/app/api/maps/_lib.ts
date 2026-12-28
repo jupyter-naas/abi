@@ -1,11 +1,7 @@
+import { getTranslations } from 'next-intl/server';
 import { NextResponse } from 'next/server';
 
-import {
-  buildMapsFeedPayload,
-  isMapsFeatureCollection,
-} from '@/app/workspace/[workspaceId]/maps/lib/maps-pin-geojson';
-
-export { nexusInternalApiBase } from '@/lib/internal-api';
+import { buildMapsFeedPayload } from '@/app/workspace/[workspaceId]/maps/lib/maps-pin-geojson';
 
 /** Maps-owned upstream identity (NWS and similar require a contactable UA). */
 export const MAPS_USER_AGENT =
@@ -28,6 +24,14 @@ export function mapsJson(
     },
   });
 }
+
+/** The `maps` catalog in the request's language, for the messages the proxies send back. */
+export async function mapsText() {
+  return getTranslations('maps');
+}
+
+export type MapsText = Awaited<ReturnType<typeof mapsText>>;
+export type MapsTextKey = Parameters<Awaited<ReturnType<typeof mapsText>>>[0];
 
 export async function mapsUpstreamGet(
   url: string,
@@ -52,30 +56,5 @@ export function mapsPinResponse(
   meta: Record<string, unknown> = {},
   init?: { status?: number; cacheSeconds?: number },
 ): NextResponse {
-  return mapsJson(buildMapsFeedPayload(pins, meta), init);
-}
-
-/** Merge upstream feed JSON into a Maps GeoJSON FeatureCollection response. */
-export function mapsFeedResponse(
-  body: unknown,
-  init?: { status?: number; cacheSeconds?: number },
-): NextResponse {
-  if (isMapsFeatureCollection(body)) {
-    const record = body as Record<string, unknown>;
-    const count =
-      typeof record.count === 'number'
-        ? record.count
-        : body.features.length;
-    return mapsJson({ ...record, count }, init);
-  }
-  const record =
-    body && typeof body === 'object'
-      ? (body as Record<string, unknown>)
-      : {};
-  const pins = Array.isArray(record.pins)
-    ? (record.pins as Array<Record<string, unknown>>)
-    : [];
-  const meta = { ...record };
-  delete meta.pins;
   return mapsJson(buildMapsFeedPayload(pins, meta), init);
 }

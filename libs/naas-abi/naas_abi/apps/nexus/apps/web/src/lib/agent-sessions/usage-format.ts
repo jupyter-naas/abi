@@ -1,4 +1,5 @@
 /** The texts of a session's usage: the context's token counts and the cost. */
+import { formatter } from '@/i18n/format';
 
 /** 1200 → "1.2k", 3000000 → "3M". */
 export function compactCount(n: number): string {
@@ -13,10 +14,9 @@ export function compactCount(n: number): string {
  */
 export function formatCost(amount: number, currency: string | null | undefined): string {
   const code = currency?.trim() || 'USD';
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: code, maximumFractionDigits: 4 }).format(amount);
-  } catch {
-    const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(amount);
-    return `${number} ${code}`;
+  // The formatter reports a code it does not know and gives the bare number: ask first.
+  if (/^[A-Za-z]{3}$/.test(code)) {
+    return formatter().number(amount, { style: 'currency', currency: code, maximumFractionDigits: 4 });
   }
+  return `${formatter().number(amount, { maximumFractionDigits: 4 })} ${code}`;
 }

@@ -121,8 +121,8 @@ def migrate_memory(
 
     From LangGraph's PostgreSQL tables or from document schema 1, into the same
     namespace and agent id. A dry run unless --apply. Idempotent: run it again
-    to copy what is missing. Stop the engines (API, Dagster) first, then start
-    them on the new version.
+    to copy what is missing. Stop the engine (API) first, then start it on
+    the new version.
     """
     from naas_abi_core.services.agent.CheckpointMigration import migrate_checkpoints
     from naas_abi_core.services.agent.DocumentCheckpointSaver import (

@@ -1,7 +1,11 @@
 'use client';
 
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import { useMessages } from 'next-intl';
+import type { AbstractIntlMessages } from 'next-intl';
+import { IntlScopeProvider } from '@/i18n/client-provider';
+import { useIsomorphicLayoutEffect } from '@/hooks/use-isomorphic-layout-effect';
 
 /**
  * Pages declare their topnav content by rendering `<Header title=... />`.
@@ -34,14 +38,18 @@ export function TopNavProvider({ children }: { children: ReactNode }) {
 }
 
 // Register before paint so a route change swaps content in the same frame as
-// the page, instead of flashing the previous page's bar. useEffect on the
-// server, where layout effects do not run.
-const useRegisterEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+// the page, instead of flashing the previous page's bar.
+const useRegisterEffect = useIsomorphicLayoutEffect;
 
 export function useRegisterTopNav(entry: Omit<TopNavEntry, 'pathname'>): void {
   const register = useContext(TopNavRegisterContext);
   const pathname = usePathname();
-  const { title, subtitle, nav, actions } = entry;
+  const messages = useMessages() as AbstractIntlMessages;
+  const { title, subtitle } = entry;
+  // `TopNav` paints this content outside the page's tree, where the page's namespaces (a menu bar's
+  // labels) are not provided: carry them with it.
+  const nav = entry.nav ? <IntlScopeProvider messages={messages}>{entry.nav}</IntlScopeProvider> : entry.nav;
+  const actions = entry.actions ? <IntlScopeProvider messages={messages}>{entry.actions}</IntlScopeProvider> : entry.actions;
 
   useRegisterEffect(() => {
     register({ title, subtitle, nav, actions, pathname });

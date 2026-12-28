@@ -15,6 +15,18 @@ from pydantic import BaseModel, Field
 
 cache = CacheFactory.CacheFS_find_storage(subpath="openai")
 
+DEFAULT_MODEL = "gpt-6.2-sol"
+DEFAULT_TEMPERATURE = 0.3
+
+# Reasoning models (o-series, GPT-5 and later) reject `temperature` while they
+# reason, so only the families known to accept it receive it.
+TEMPERATURE_MODEL_PREFIXES = ("gpt-3.5", "gpt-4", "chatgpt-4o")
+
+
+def _accepts_temperature(model: str) -> bool:
+    # A fine-tuned model is named "ft:<base model>:...".
+    return model.removeprefix("ft:").startswith(TEMPERATURE_MODEL_PREFIXES)
+
 
 @dataclass
 class OpenAIIntegrationConfiguration(IntegrationConfiguration):
@@ -94,8 +106,8 @@ class OpenAIIntegration(Integration):
         prompt: str | None = None,
         system_prompt: str = "You are a helpful assistant.",
         messages: list[dict[str, str]] | None = None,
-        model: str = "o3-mini",
-        temperature: float = 0.3,
+        model: str = DEFAULT_MODEL,
+        temperature: float = DEFAULT_TEMPERATURE,
     ) -> dict:
         """Create a chat completion using OpenAI's API.
 
@@ -103,8 +115,9 @@ class OpenAIIntegration(Integration):
             prompt (Optional[str]): Prompt to use, defaults to None
             system_prompt (str): System prompt to use, defaults to "You are a helpful assistant."
             messages (List[Dict[str, str]]): List of message dictionaries with role and content
-            model (Optional[str]): Model ID to use, defaults to o3-mini
-            temperature (float): Sampling temperature between 0 and 2, defaults to 0.3
+            model (Optional[str]): Model ID to use, defaults to gpt-6.2-sol
+            temperature (float): Sampling temperature between 0 and 2, defaults to 0.3.
+                Not sent to reasoning models, which reject it.
 
         Returns:
             Dict: API response containing the completion
@@ -118,7 +131,7 @@ class OpenAIIntegration(Integration):
             ]
 
         # Create completion with proper error handling
-        if model.startswith("o"):
+        if not _accepts_temperature(model):
             completion = self.__openai.chat.completions.create(
                 messages=messages,  # type: ignore
                 model=model,
@@ -139,7 +152,7 @@ class OpenAIIntegration(Integration):
                 self.__configuration.datastore_path, "completions", model
             )
             self.__storage_utils.save_json(
-                dict(completion), output_dir, f"{model}_{temperature}.json"
+                completion.model_dump(), output_dir, f"{model}_{temperature}.json"
             )
             content = completion.choices[0].message.content
             return {"content": content}
@@ -159,8 +172,11 @@ def as_tools(configuration: OpenAIIntegrationConfiguration):
     class CreateChatCompletionSchema(BaseModel):
         prompt: str = Field(description="The prompt to use")
         system_prompt: str = Field(description="The system prompt to use")
-        model: str = Field(description="The model to use")
-        temperature: float = Field(description="The temperature to use")
+        model: str = Field(default=DEFAULT_MODEL, description="The model to use")
+        temperature: float = Field(
+            default=DEFAULT_TEMPERATURE,
+            description="The temperature to use (ignored by reasoning models)",
+        )
 
     return [
         StructuredTool(

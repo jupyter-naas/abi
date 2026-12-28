@@ -4,14 +4,12 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import { createOfferApi, type OfferApi, type OfferState } from '@/lib/access-model/workspace-offer';
 import { SearchSourcesOffer } from './search-sources-offer';
 import { sourceBulkChanges, sourceNote, sourceRows } from './search-sources-offer-model';
+import { testText } from '@/i18n/testing';
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+/** A `Text` in English, as `useText()` shows it. */
+const text = testText();
+
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const SCOPE = 'abi:nexus:organization/acme';
 
@@ -74,13 +72,13 @@ describe('the search sources of an offer above a workspace (#1913)', () => {
 
   it('lists every source, features then web engines, and who closes one above', () => {
     const rows = sourceRows(BEFORE);
-    expect(rows[0].group).toBe('Workspace');
+    expect(rows[0].group).toBe('feature');
     expect(rows.at(-1)?.id).toBe('web.duckduckgo');
     const chat = rows.find((row) => row.id === 'chat')!;
     const wiki = rows.find((row) => row.id === 'web.wikipedia')!;
     expect(chat.offered && chat.editable && chat.closedBy === null).toBe(true);
     expect(wiki.offered || wiki.editable).toBe(false);
-    expect(sourceNote(wiki)).toBe('Not offered by Platform access: open it there first.');
+    expect(text(sourceNote(wiki)!)).toBe('Not offered by Platform access: open it there first.');
     // A batch never opens what is closed above.
     expect(sourceBulkChanges(rows, ['chat', 'web.wikipedia'], true)).toEqual({});
     expect(sourceBulkChanges(rows, ['chat', 'web.wikipedia'], false)).toEqual({ chat: false });

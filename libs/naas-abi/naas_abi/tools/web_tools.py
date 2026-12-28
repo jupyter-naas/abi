@@ -36,6 +36,9 @@ _TRUNCATED_URL_MESSAGE = (
     "Stop fetching. If a document is open, fill it with one "
     "fill_document_slots call, then reply."
 )
+# What ddgs raises when every engine answered empty (``DDGS._search``): no results.
+_DDGS_NO_RESULTS = "No results found."
+
 _FETCH_AFTER_WRITE_MESSAGE = (
     "A document write already ran this turn. Stop and reply. "
     "Do not call web_fetch or web_search again."
@@ -150,15 +153,19 @@ def _ddgs_search(query: str, max_results: int) -> list[dict]:
     Raises RuntimeError when the dependency is missing or the backend fails.
     Callers must not treat that as empty results.
     """
-    last_error: Exception | None = None
+    # The search's own failure (rate limit, timeout), when ddgs is installed: a retry
+    # may clear it, so it is reported as such, never as a missing package.
+    search_error: Exception | None = None
     try:
         from ddgs import DDGS
 
         return list(DDGS().text(query, max_results=max_results)) or []
-    except ImportError as exc:
-        last_error = exc
+    except ImportError:
+        pass
     except Exception as exc:  # noqa: BLE001  # re-raised as RuntimeError below
-        last_error = exc
+        if str(exc) == _DDGS_NO_RESULTS:
+            return []
+        search_error = exc
     try:
         import warnings
 
@@ -168,14 +175,16 @@ def _ddgs_search(query: str, max_results: int) -> list[dict]:
 
             return list(DDGS2().text(query, max_results=max_results)) or []
     except ImportError as exc:
+        if search_error is not None:
+            raise RuntimeError(
+                f"web_search failed: {search_error}. The search engine may be "
+                "busy: try again, or rephrase the query."
+            ) from search_error
         raise RuntimeError(
             "web_search requires the 'ddgs' package. Install with: uv add ddgs"
         ) from exc
     except Exception as exc:
         raise RuntimeError(f"web_search failed: {exc}") from exc
-    if last_error is not None:
-        raise RuntimeError(f"web_search failed: {last_error}") from last_error
-    return []
 
 
 def _html_to_text(html: str) -> str:

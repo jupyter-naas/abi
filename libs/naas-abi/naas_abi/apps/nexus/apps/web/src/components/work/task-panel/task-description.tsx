@@ -5,6 +5,7 @@
  * the edit started from; a stale save shows the saved text, and keep mine or take theirs.
  */
 import { Check, Pencil } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -15,6 +16,8 @@ import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
 
 export function TaskDescription({ panel, edit }: { panel: PanelState; edit: TextEdit }) {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('work.description');
   const { task, definition, allowed } = panel;
   const canEdit = may(allowed, 'UpdateTask');
   return (
@@ -22,12 +25,12 @@ export function TaskDescription({ panel, edit }: { panel: PanelState; edit: Text
       <section className="work-panel-section" aria-labelledby="work-panel-description">
         <div className="work-panel-section-head">
           <h2 id="work-panel-description" className="work-panel-section-title">
-            Description
+            {tCommon('description')}
           </h2>
           {canEdit && !edit.editing && (
-            <Button size="sm" variant="ghost" onClick={edit.start} data-testid="work-description-edit" title="Edit (E)">
+            <Button size="sm" variant="ghost" onClick={edit.start} data-testid="work-description-edit" title={t('editKey')}>
               <Pencil size={12} aria-hidden="true" />
-              Edit
+              {tCommon('edit')}
             </Button>
           )}
         </div>
@@ -40,7 +43,7 @@ export function TaskDescription({ panel, edit }: { panel: PanelState; edit: Text
             }}
           >
             <Textarea
-              aria-label="Description (Markdown)"
+              aria-label={t('field')}
               autoFocus
               rows={10}
               value={edit.draft}
@@ -70,24 +73,24 @@ export function TaskDescription({ panel, edit }: { panel: PanelState; edit: Text
             <div className="work-panel-actions">
               <Button type="submit" size="sm" disabled={edit.saving || edit.stale !== null} data-testid="work-description-save">
                 {edit.saving ? <Spinner size={12} /> : <Check size={12} aria-hidden="true" />}
-                Save
+                {tCommon('save')}
               </Button>
               <Button size="sm" variant="ghost" onClick={edit.cancel}>
-                Cancel
+                {tCommon('cancel')}
               </Button>
-              <span className="work-panel-hint">Markdown. Ctrl+Enter saves.</span>
+              <span className="work-panel-hint">{t('hint')}</span>
             </div>
           </form>
         ) : task.description ? (
           <Markdown text={task.description} />
         ) : (
-          <p className="work-panel-none">No description.</p>
+          <p className="work-panel-none">{t('none')}</p>
         )}
       </section>
       {task.summary && (
         <section className="work-panel-section" aria-labelledby="work-panel-summary">
           <h2 id="work-panel-summary" className="work-panel-section-title">
-            Summary
+            {t('summary')}
           </h2>
           <Markdown text={task.summary} />
         </section>

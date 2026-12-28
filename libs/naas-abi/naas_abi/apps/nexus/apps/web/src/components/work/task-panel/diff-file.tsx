@@ -9,6 +9,7 @@
  */
 import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, MessageSquarePlus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
@@ -58,6 +59,7 @@ export function fileElementId(index: number): string {
 }
 
 export function DiffFile(props: DiffFileProps) {
+  const t = useTranslations('work.diff');
   const { file, index, hunks } = props;
   const without = fileWithoutDiff(file);
   const big = rowCount(hunks) > FOLD_ROWS;
@@ -69,7 +71,7 @@ export function DiffFile(props: DiffFileProps) {
           type="button"
           className="work-diff-fold"
           aria-expanded={open}
-          aria-label={open ? `Fold ${file.path}` : `Show ${file.path}`}
+          aria-label={open ? t('fold', { path: file.path }) : t('show', { path: file.path })}
           onClick={() => setOpen((o) => !o)}
         >
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
@@ -98,9 +100,9 @@ export function DiffFile(props: DiffFileProps) {
         ))}
       {!open && big && (
         <p className="work-diff-without">
-          This diff has {rowCount(hunks)} lines.{' '}
+          {t('lines', { count: rowCount(hunks) })}{' '}
           <Button variant="link" size="sm" onClick={() => setOpen(true)}>
-            Show it
+            {t('showIt')}
           </Button>
         </p>
       )}
@@ -121,11 +123,13 @@ function DiffTable({
   earlier,
   onRemoveDraft,
 }: DiffFileProps) {
+  const t = useTranslations('work.diff');
+  const tCommon = useTranslations('common');
   const path = file.path;
   const mine = selection && selection.path === path ? selection : null;
   const anchor = mine ? anchorOf(hunks, mine) : null;
   return (
-    <div className="work-diff" role="table" aria-label={`Diff of ${path}`}>
+    <div className="work-diff" role="table" aria-label={t('of', { path })}>
       {hunks.map((hunk, h) => (
         <Fragment key={h}>
           <div className="work-diff-hunk" role="row">
@@ -158,7 +162,7 @@ function DiffTable({
                   </span>
                 </div>
                 {rowEarlier.map((comment, i) => (
-                  <Inline key={`e${i}`} kind="earlier" label={`Round ${comment.round} · ${anchorLabel(comment)}`}>
+                  <Inline key={`e${i}`} kind="earlier" label={t('earlier', { round: comment.round, place: anchorLabel(comment) })}>
                     <Markdown text={comment.body} />
                   </Inline>
                 ))}
@@ -166,7 +170,7 @@ function DiffTable({
                   <Inline
                     key={comment.id}
                     kind="draft"
-                    label={`Draft · ${anchorLabel(comment)}`}
+                    label={t('draft', { place: anchorLabel(comment) })}
                     onRemove={() => onRemoveDraft(comment.id)}
                   >
                     <Markdown text={comment.body} />
@@ -179,7 +183,7 @@ function DiffTable({
                         <p className="work-diff-refusal" data-testid="work-comment-refusal">
                           {anchor.refusal}{' '}
                           <Button variant="link" size="sm" onClick={onCancel}>
-                            Cancel
+                            {tCommon('cancel')}
                           </Button>
                         </p>
                       ) : (
@@ -212,6 +216,7 @@ function Gutter({
   enabled: boolean;
   onSelect: (point: LinePoint, extend: boolean) => void;
 }) {
+  const t = useTranslations('work.diff');
   const line = lineOn(row, side);
   if (line === null || !enabled) {
     return (
@@ -225,8 +230,8 @@ function Gutter({
       <button
         type="button"
         className="work-diff-number-button"
-        title={`Comment on line ${line} (${side === 'new' ? 'new' : 'old'}). Shift-click another line for a range.`}
-        aria-label={`Line ${line}, ${side} side: comment`}
+        title={t('commentLine', { line, side })}
+        aria-label={t('lineSide', { line, side })}
         data-testid={`work-diff-line-${side}`}
         onClick={(event) => onSelect({ path, side, hunk, line }, event.shiftKey)}
       >
@@ -247,13 +252,14 @@ function Inline({
   children: ReactNode;
   onRemove?: () => void;
 }) {
+  const t = useTranslations('work.diff');
   return (
     <div className={`work-diff-inline work-diff-inline-${kind}`} role="row" data-testid={`work-diff-${kind}`}>
       <div role="cell">
         <p className="work-diff-inline-label">
           {label}
           {onRemove && (
-            <button type="button" className="work-diff-inline-remove" aria-label={`Remove the draft on ${label}`} onClick={onRemove}>
+            <button type="button" className="work-diff-inline-remove" aria-label={t('removeDraft', { place: label })} onClick={onRemove}>
               <X size={12} aria-hidden="true" />
             </button>
           )}
@@ -265,6 +271,8 @@ function Inline({
 }
 
 function Composer({ label, onCancel, onComment }: { label: string; onCancel: () => void; onComment: (body: string) => void }) {
+  const t = useTranslations('work.diff');
+  const tCommon = useTranslations('common');
   const [text, setText] = useState('');
   const body = text.trim();
   const add = () => {
@@ -278,10 +286,10 @@ function Composer({ label, onCancel, onComment }: { label: string; onCancel: () 
         add();
       }}
     >
-      <p className="work-diff-inline-label">Comment on {label}</p>
+      <p className="work-diff-inline-label">{t('commentOn', { place: label })}</p>
       <Textarea
-        aria-label={`Comment on ${label} (Markdown)`}
-        placeholder="Write a comment (Markdown, Ctrl+Enter adds it)"
+        aria-label={t('commentOnMarkdown', { place: label })}
+        placeholder={t('write')}
         rows={3}
         autoFocus
         value={text}
@@ -299,15 +307,15 @@ function Composer({ label, onCancel, onComment }: { label: string; onCancel: () 
         data-testid="work-comment-draft"
       />
       {body.length > MAX_COMMENT_CHARS && (
-        <p className="work-diff-refusal">A comment has at most {MAX_COMMENT_CHARS} characters.</p>
+        <p className="work-diff-refusal">{t('atMost', { max: MAX_COMMENT_CHARS })}</p>
       )}
       <div className="work-diff-composer-actions">
         <Button type="submit" size="sm" disabled={!body || body.length > MAX_COMMENT_CHARS} data-testid="work-comment-add">
           <MessageSquarePlus size={12} aria-hidden="true" />
-          Add comment
+          {t('add')}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
+          {tCommon('cancel')}
         </Button>
       </div>
     </form>

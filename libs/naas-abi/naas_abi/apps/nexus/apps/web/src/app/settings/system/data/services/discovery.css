@@ -24,7 +24,7 @@
   flex: none;
   width: 44px;
   padding-top: 3px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);

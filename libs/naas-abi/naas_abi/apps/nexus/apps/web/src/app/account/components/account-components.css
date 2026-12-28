@@ -94,7 +94,7 @@
 .account-toggle-knob {
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 20px;
   height: 20px;
   border-radius: var(--org-border-radius, 0px);

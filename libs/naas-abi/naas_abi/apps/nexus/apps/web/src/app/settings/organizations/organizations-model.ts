@@ -3,6 +3,8 @@
  * sort, slugs, the delete confirmation, the API's words for a refusal).
  */
 
+import { msg, type Text } from '@/i18n/message';
+
 /** Platform Settings › Organizations (no React: the middleware reads it too). */
 export const PLATFORM_ORGANIZATIONS_PATH = '/settings/organizations';
 
@@ -22,13 +24,14 @@ export interface PlatformOrganization {
 
 export type OrganizationColumnId = 'name' | 'id' | 'legal_name' | 'location' | 'website' | 'created';
 
-export const ORGANIZATION_COLUMNS: { id: OrganizationColumnId; label: string }[] = [
-  { id: 'name', label: 'Organization' },
-  { id: 'id', label: 'ID' },
-  { id: 'legal_name', label: 'Legal name' },
-  { id: 'location', label: 'Location' },
-  { id: 'website', label: 'Website' },
-  { id: 'created', label: 'Created' },
+/** The table's columns, by id: the page names each (`settings.platform.organizations.columns`). */
+export const ORGANIZATION_COLUMNS: { id: OrganizationColumnId }[] = [
+  { id: 'name' },
+  { id: 'id' },
+  { id: 'legal_name' },
+  { id: 'location' },
+  { id: 'website' },
+  { id: 'created' },
 ];
 
 /** "Paris, France", what is known of it, or "". */
@@ -90,11 +93,6 @@ export function sortOrganizationsBy(
   });
 }
 
-/** "1 organization", "3 organizations". */
-export function organizationCount(n: number): string {
-  return `${n} ${n === 1 ? 'organization' : 'organizations'}`;
-}
-
 /** A slug suggested from a name: lowercase ASCII words joined by dashes. */
 export function slugFromName(name: string): string {
   return name
@@ -111,18 +109,18 @@ export function deleteConfirmed(organization: PlatformOrganization, typed: strin
   return typed.trim() === organization.name.trim() && organization.name.trim() !== '';
 }
 
-/** What the API said about a refusal: its `detail` when it is text, else the status. */
-export function errorText(status: number, body: unknown): string {
+/** What the API said about a refusal: its `detail` when it is text (as received), else the status. */
+export function errorText(status: number, body: unknown): Text {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === 'string' && detail) return detail;
   if (Array.isArray(detail) && detail.length > 0) {
     const first = detail[0] as { msg?: unknown };
     if (typeof first?.msg === 'string') return first.msg;
   }
-  if (status === 403) return 'You may not do this.';
-  if (status === 404) return 'Organization not found.';
-  if (status === 0) return 'The API did not answer.';
-  return `The API answered ${status}.`;
+  if (status === 403) return msg('settings.platform.api.forbidden');
+  if (status === 404) return msg('settings.platform.organizations.notFound');
+  if (status === 0) return msg('settings.platform.api.noAnswer');
+  return msg('settings.platform.api.answered', { status });
 }
 
 /** The organizations sorted by name, then id. */
@@ -138,16 +136,16 @@ export function organizationCellValues(org: PlatformOrganization, column: Organi
   return text ? [text] : [];
 }
 
-/** The columns of the CSV / Excel export of the visible rows. */
-export const ORGANIZATION_EXPORT_HEADERS = [
-  'Name',
-  'Slug',
-  'ID',
-  'Legal name',
-  'City',
-  'Country',
-  'Website',
-  'Created',
+/** The columns of the CSV / Excel export of the visible rows, by id: the page names each. */
+export const ORGANIZATION_EXPORT_COLUMNS = [
+  'name',
+  'slug',
+  'id',
+  'legalName',
+  'city',
+  'country',
+  'website',
+  'created',
 ] as const;
 
 export function organizationExportRow(org: PlatformOrganization): string[] {

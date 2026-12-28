@@ -1,6 +1,7 @@
 'use client';
 
 /** The richest rendering available for an entry: structured view, then JSON, code or text. */
+import { useTranslations } from 'next-intl';
 import { Eye, Lock } from 'lucide-react';
 import { detectLanguage, formatBytes, parseJson } from '../data-model';
 import type { ResourceDetail } from '../data-types';
@@ -84,6 +85,7 @@ export function TextPreview({ text, name, mediaType }: { text: string; name: str
 }
 
 export function Preview({ detail, ctx = {} }: { detail: ResourceDetail; ctx?: PreviewContext }) {
+  const t = useTranslations('settings.platform.system.data.viewers.preview');
   const structured = StructuredView({ detail, ctx });
   const content = detail.content;
   const mediaType = detail.entry.attributes.media_type;
@@ -95,15 +97,15 @@ export function Preview({ detail, ctx = {} }: { detail: ResourceDetail; ctx?: Pr
       body = (
         <EmptyState
           icon={<Lock size={22} strokeWidth={1.5} />}
-          title="Value hidden"
+          title={t('valueHidden')}
           action={
             ctx.reveal && (
               <Button variant="secondary" size="sm" onClick={ctx.reveal} disabled={ctx.revealing}>
-                <Eye size={14} aria-hidden="true" /> {ctx.revealing ? 'Revealing…' : 'Reveal'}
+                <Eye size={14} aria-hidden="true" /> {ctx.revealing ? t('revealing') : t('reveal')}
               </Button>
             )
           }
-          description="Revealing shows the value for 30 seconds and records it in the audit log."
+          description={t('revealText', { seconds: 30 })}
         />
       );
     } else if (content.encoding === 'binary') {
@@ -119,14 +121,17 @@ export function Preview({ detail, ctx = {} }: { detail: ResourceDetail; ctx?: Pr
       body = <TextPreview text={content.text ?? ''} name={detail.entry.name} mediaType={mediaType} />;
     }
   }
-  if (!body) return <EmptyState icon={<Eye size={22} strokeWidth={1.5} />} title="Nothing to preview" />;
+  if (!body) return <EmptyState icon={<Eye size={22} strokeWidth={1.5} />} title={t('nothing')} />;
   return (
     <div className="data-preview">
       {content?.truncated && (
         <Notice tone="info">
-          Showing the first {formatBytes((content.text ?? '').length)}
-          {content.size !== null ? ` of ${formatBytes(content.size)}` : ''}.{' '}
-          {canDownload ? 'Download for the whole value.' : ''}
+          {t('truncated', {
+            shown: formatBytes((content.text ?? '').length),
+            size: content.size !== null ? formatBytes(content.size) : '',
+            hasSize: content.size !== null ? 'true' : 'false',
+            download: canDownload ? 'true' : 'false',
+          })}
         </Notice>
       )}
       {body}

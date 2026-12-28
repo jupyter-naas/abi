@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { CheckCircle2, ChevronRight, Presentation } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { authFetch } from '@/stores/auth';
 import { SLIDES_DECK_UPDATED_EVENT } from '@/stores/slides';
 import { createPersistedOpenState } from '@/lib/persisted-open-state';
+import { parseDate, type Formatter } from '@/i18n/format';
 
 type DeckVersionResponse = { version: string; commit_count: number };
 type DeckCommit = {
@@ -25,14 +27,10 @@ const HISTORY_LIMIT = 20;
 
 const openState = createPersistedOpenState('nexus.chat.presentationInfoOpenBySlug');
 
-function formatCommitTimestamp(date: string | null): string | null {
-  if (!date) return null;
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const time = `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
-  const day = `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
-  return `${time} ${day}`;
+function formatCommitTimestamp(date: string | null, format: Formatter): string | null {
+  const parsed = parseDate(date);
+  if (!parsed) return null;
+  return format.dateTime(parsed, { dateStyle: 'short', timeStyle: 'medium' });
 }
 
 /**
@@ -54,6 +52,8 @@ export function PresentationInfoBlock({
   title: string;
   workspaceId: string | null | undefined;
 }) {
+  const t = useTranslations('chat.versionInfo');
+  const format = useFormatter();
   const [version, setVersion] = useState<string | null>(null);
   const [commits, setCommits] = useState<DeckCommit[]>([]);
   const [open, setOpen] = useState(() => openState.load(slug));
@@ -150,7 +150,7 @@ export function PresentationInfoBlock({
         {version && (
           <span
             className="chat-composer-header-toggle-label chat-composer-info-version-tag"
-            title={VERSION_VALIDATED ? 'Version validated' : 'Version not validated'}
+            title={VERSION_VALIDATED ? t('validated') : t('notValidated')}
           >
             <CheckCircle2 size={10} className="shrink-0 text-emerald-500" />
             v{version}
@@ -158,10 +158,10 @@ export function PresentationInfoBlock({
         )}
       </button>
       {open && commits.length > 0 && (
-        <ul className="chat-slides-composer-list chat-composer-header-list" aria-label="Version history">
+        <ul className="chat-slides-composer-list chat-composer-header-list" aria-label={t('history')}>
           {commits.map((commit) => {
             const message = commit.message.split('\n')[0] || commit.message;
-            const timestamp = formatCommitTimestamp(commit.date);
+            const timestamp = formatCommitTimestamp(commit.date, format);
             const hint = [timestamp, commit.author, `v${commit.version}`]
               .filter(Boolean)
               .join(' · ');

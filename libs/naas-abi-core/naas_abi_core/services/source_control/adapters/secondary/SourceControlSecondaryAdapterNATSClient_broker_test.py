@@ -30,6 +30,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
@@ -200,3 +201,14 @@ class TestLandingOnANamedForgeOverNATS(GenericSourceControlSecondaryAdapterTest)
         assert repo.forge == "other"
         assert named.list_branches(repo_id="landing/scratch")
         return "other:landing/scratch"
+
+
+class TestConditionalWritesOverNATS(ConditionalWriteContract):
+    """``expected_head`` crosses the wire, and the refusal comes back as
+    ``HeadMovedError`` with the branch's head (``UpsertFilesResponse.error_detail``)."""
+
+    @pytest.fixture
+    def writable(self, remote):
+        client, _ = remote
+        client.ensure_repo(owner="alice", name="proj")
+        return client, "alice/proj", "main"

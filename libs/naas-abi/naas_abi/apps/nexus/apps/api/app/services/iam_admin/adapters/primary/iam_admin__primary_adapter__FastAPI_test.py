@@ -243,6 +243,14 @@ def test_access_says_who_changes_the_platforms_colors(world):
     assert scoped["nexus:UpdatePlatformColors"] is False
 
 
+def test_access_says_who_changes_the_languages(world):
+    """Platform Settings > Language shows for ``nexus:UpdatePlatformLanguages``, as Colors."""
+    assert get(world, "/access").json()["actions"]["nexus:UpdatePlatformLanguages"] is True
+    for user in ("admin", "owner", "lister", "stranger"):
+        actions = get(world, "/access", user).json()["actions"]
+        assert actions["nexus:UpdatePlatformLanguages"] is False, user
+
+
 PLATFORM_ONLY = (
     "iam:ListPrincipals",
     "iam:CreateServiceAccount",
@@ -741,7 +749,8 @@ def test_a_service_accounts_keys_are_shown_once(world):
 
     listed = get(world, f"/service-accounts/{account['id']}/keys")
     assert value not in listed.text and "value" not in listed.json()["items"][0]
-    assert get(world, "/service-accounts").json()["items"][-1]["active_keys"] == 1
+    accounts = {a["id"]: a for a in get(world, "/service-accounts").json()["items"]}
+    assert accounts[account["id"]]["active_keys"] == 1
 
     rotated = post(world, f"/service-accounts/{account['id']}/keys/{key['id']}/rotate")
     assert rotated.status_code == 200
@@ -1659,6 +1668,26 @@ def _grantable(world, user: str, scope: str) -> dict[str, list[str]]:
     return {a["action"]: a["resources"] for c in found.json()["catalogs"] for a in c["actions"]}
 
 
+# What every person holds on their own work coordinators and Master, whatever their role
+# (``roles.PERSONAL_PLACED``): each names the person (``${principal.id}``), so given to
+# another it is theirs on their own, never the giver's.
+_OWN_COORDINATORS = "work:coordinator/${principal.id}/*"
+_OWN_ORGANISATION = "work:coordinator/${principal.id}/organisation%3A*"
+_OWN_MASTER = "work:master/${principal.id}"
+
+
+def _in_and_below(*names: str) -> list[str]:
+    return [f"{at}/{name}" for name in names for at in ("${scope}", "${scope}/*")]
+
+
+OWN_WORK = {
+    "work:ApproveRequest": _in_and_below(_OWN_COORDINATORS, _OWN_MASTER),
+    "work:GetCoordinator": _in_and_below(_OWN_ORGANISATION, _OWN_MASTER),
+    "work:TalkToCoordinator": _in_and_below(_OWN_ORGANISATION, _OWN_MASTER),
+    "work:ConfigureCoordinator": _in_and_below(_OWN_ORGANISATION),
+}
+
+
 def test_what_the_caller_may_grant(world):
     ws1 = workspace_container("org-1", "ws-1")
     root = _grantable(world, "root", ws1)
@@ -1676,9 +1705,10 @@ def test_what_the_caller_may_grant(world):
     # Written for every container: at the workspace, its policies and those of the
     # containers inside it.
     assert _grantable(world, "lister", ws1) == {
-        "iam:ListPolicies": ["${scope}/iam:policy/*", "${scope}/*/iam:policy/*"]
+        "iam:ListPolicies": ["${scope}/iam:policy/*", "${scope}/*/iam:policy/*"],
+        **OWN_WORK,
     }
-    assert _grantable(world, "stranger", ws1) == {}
+    assert _grantable(world, "stranger", ws1) == OWN_WORK
     assert get(world, "/grantable?scope=nonsense", "admin").status_code == 422
 
 

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { CountBadge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { bellView } from '@/lib/notifications/inbox-model';
@@ -18,6 +19,7 @@ export const INBOX_PATH = '/inbox';
  * ``phone`` goes to the inbox page.
  */
 export function NotificationBell({ placement }: { placement: 'desktop' | 'phone' }) {
+  const t = useTranslations('shell.notifications');
   const router = useRouter();
   const on = useNotificationsStore(selectNotificationsOn);
   const counts = useNotificationsStore((state) => state.counts);
@@ -47,7 +49,7 @@ export function NotificationBell({ placement }: { placement: 'desktop' | 'phone'
         {view.count || view.dot ? <CountBadge count={view.count} /> : null}
       </button>
       {!phone ? (
-        <Dialog open={open} side="right" size="md" title="Notifications" onClose={() => setOpen(false)}>
+        <Dialog open={open} side="end" size="md" title={t('title')} onClose={() => setOpen(false)}>
           <Inbox onOpen={() => setOpen(false)} />
         </Dialog>
       ) : null}

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { msg, UserError } from '@/i18n/message';
 import { persist } from 'zustand/middleware';
 import { toast } from '@/components/ui/toast';
 import { createDeferredStorage } from '@/lib/deferred-storage';
@@ -42,26 +43,6 @@ export interface IntentMapping {
   type: IntentMappingType;  // What to map to
   target: string;           // Tool ID, Agent ID, or text response (depending on type)
 }
-
-// Available tools that agents can use
-export const AVAILABLE_TOOLS: Omit<AgentTool, 'enabled'>[] = [
-  // Knowledge tools
-  { id: 'search_knowledge', name: 'Search Knowledge Graph', description: 'Query entities and relationships in the knowledge graph', category: 'knowledge' },
-  { id: 'search_files', name: 'Search Files', description: 'Search through uploaded files and documents', category: 'knowledge' },
-  { id: 'search_web', name: 'Web Search', description: 'Search the web for real-time information', category: 'knowledge' },
-  { id: 'read_ontology', name: 'Read Ontology', description: 'Access ontology definitions and schemas', category: 'knowledge' },
-  
-  // Action tools
-  { id: 'create_entity', name: 'Create Entity', description: 'Create new entities in the knowledge graph', category: 'actions' },
-  { id: 'update_entity', name: 'Update Entity', description: 'Modify existing entities', category: 'actions' },
-  { id: 'create_file', name: 'Create File', description: 'Create new files in the workspace', category: 'actions' },
-  { id: 'execute_code', name: 'Execute Code', description: 'Run code in a sandboxed environment', category: 'actions' },
-  
-  // Integration tools
-  { id: 'send_email', name: 'Send Email', description: 'Send emails on behalf of the user', category: 'integrations' },
-  { id: 'calendar_access', name: 'Calendar Access', description: 'Read and create calendar events', category: 'integrations' },
-  { id: 'api_calls', name: 'API Calls', description: 'Make HTTP requests to external APIs', category: 'integrations' },
-];
 
 export interface Agent {
   id: string;
@@ -177,7 +158,7 @@ export async function readAgentRoster(
     .getState()
     .fetchAgents(workspaceId, false, { reread: !hasFreshResource(AGENT_ROSTER, { workspaceId }) });
   const response = await readRosterResponse(workspaceId);
-  if (!response.ok) throw new Error(`Failed to load agents (HTTP ${response.status})`);
+  if (!response.ok) throw new UserError(msg('chat.agents.loadFailed', { status: response.status }));
   const data: unknown = await response.json();
   return Array.isArray(data) ? data : [];
 }
@@ -237,15 +218,9 @@ interface AgentsState {
   fetchAgents: (workspaceId: string, force?: boolean, options?: { reread?: boolean }) => Promise<void>;
   addCustomType: (name: string) => string | null;
   setAgentTypeOverride: (agentId: string, type: string | null) => void;
-
-  // Auto-create agents from enabled providers
-  syncAgentsFromProviders: (enabledProviderIds: string[], providerNames: Record<string, string>) => void;
 }
 
 const generateId = () => Math.random().toString(36).substring(2, 15);
-
-// Default tools for each agent type
-const DEFAULT_TOOLS = ['search_knowledge', 'search_files', 'read_ontology'];
 
 const normalizeIntentType = (value: unknown): IntentMappingType => {
   if (typeof value !== 'string') return 'text';
@@ -599,7 +574,7 @@ export const useAgentsStore = create<AgentsState>()(
           if (!response.ok) {
             console.error('Failed to set default agent on server');
             set({ agents: previousState });
-            toast.error('Failed to set default agent');
+            toast.error(msg('chat.agents.setDefaultFailed'));
             return;
           }
 
@@ -610,7 +585,7 @@ export const useAgentsStore = create<AgentsState>()(
         } catch (error) {
           console.error('Failed to set default agent on server:', error);
           set({ agents: previousState });
-          toast.error('Failed to set default agent', String(error));
+          toast.error(msg('chat.agents.setDefaultFailed'), String(error));
         }
       },
 
@@ -660,50 +635,6 @@ export const useAgentsStore = create<AgentsState>()(
         const direct = agents.find((a) => a.id === id);
         if (direct) return direct;
         return agents.find((a) => a.isDefault) ?? agents[0];
-      },
-
-      syncAgentsFromProviders: (enabledProviderIds, providerNames) => {
-        set((state) => {
-          // Get existing auto-created agents (non-default, with providerId that starts with the provider id)
-          const existingAutoAgents = state.agents.filter(
-            (a) => !a.isDefault && a.providerId && enabledProviderIds.includes(a.providerId)
-          );
-          const existingProviderIds = new Set(existingAutoAgents.map((a) => a.providerId));
-
-          // Create agents for new enabled providers
-          const newAgents: Agent[] = [];
-          for (const providerId of enabledProviderIds) {
-            if (!existingProviderIds.has(providerId)) {
-              const providerName = providerNames[providerId] || providerId;
-              newAgents.push({
-                id: `agent-${providerId}`,
-                name: providerName.replace('Cloudflare - ', '').replace('Ollama - ', ''),
-                description: `Auto-created agent for ${providerName}`,
-                icon: 'sparkles',
-                systemPrompt: 'You are a helpful AI assistant.',
-                providerId: providerId,
-                provider: null,
-                modelId: null,
-                logoUrl: null,
-                tools: DEFAULT_TOOLS,
-                capabilities: { ...DEFAULT_CAPABILITIES },
-                intentMappings: [],
-                isDefault: false,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              });
-            }
-          }
-
-          // Keep default agents and agents with still-enabled providers
-          const keptAgents = state.agents.filter(
-            (a) => a.isDefault || !a.providerId || enabledProviderIds.includes(a.providerId)
-          );
-
-          return {
-            agents: [...keptAgents, ...newAgents],
-          };
-        });
       },
     }),
     {

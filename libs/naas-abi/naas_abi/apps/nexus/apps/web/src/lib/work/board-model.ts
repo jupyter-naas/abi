@@ -7,6 +7,7 @@
  * brings never replaces the newer one. A write's answer has `allowed: null`: the merged task
  * keeps the `allowed` of the copy kept.
  */
+import { msg, translate } from '@/i18n/message';
 import type { Project, Run, Task, TaskState, Workflow, WorkflowColumn, WorkflowDefinition } from './types';
 
 // -- the query ---------------------------------------------------------------------
@@ -319,7 +320,7 @@ export function needsYou(
   if (task.archived_at !== null) return null;
   const { state, allowed, waiting } = facts;
   if (waiting && (task.agents ?? []).some((session) => waiting.has(session))) {
-    return { kind: 'answer', text: 'Its agent waits for your answer.' };
+    return { kind: 'answer', text: translate(msg('work.needs.answer')) };
   }
   if (state?.held) {
     // A person lifts a hold by moving the task or by starting one of its agents.
@@ -331,15 +332,15 @@ export function needsYou(
   if (live.length > 0) return null;
   if (state?.after_hold === 'starts') return null;
   if (column.agents.length > 0 && column.agents.every((agent) => agent.start === 'by_hand')) {
-    return mayDo(allowed, 'StartRun') ? { kind: 'by_hand', text: `Start its agent in ${column.label}.` } : null;
+    return mayDo(allowed, 'StartRun') ? { kind: 'by_hand', text: translate(msg('work.needs.byHand', { column: column.label })) } : null;
   }
   if (column.incoming) return null;
   const gates = definition.edges.filter((edge) => edge.from === column.id && edge.by === 'you');
   if (gates.some((edge) => crossesGate(definition, column.id, edge.to)) && mayDo(allowed, 'ApproveStage')) {
-    return { kind: 'approve', text: `Approve it in ${column.label}.` };
+    return { kind: 'approve', text: translate(msg('work.needs.approve', { column: column.label })) };
   }
   const yours = gates.some((edge) => !crossesGate(definition, column.id, edge.to)) || column.agents.length === 0;
-  if (yours && mayDo(allowed, 'MoveTask')) return { kind: 'gate', text: `Waiting for you in ${column.label}.` };
+  if (yours && mayDo(allowed, 'MoveTask')) return { kind: 'gate', text: translate(msg('work.needs.gate', { column: column.label })) };
   return null;
 }
 
@@ -527,7 +528,11 @@ export function columnDrop(
   if (columnKeyOf(task, workflow) === column.key) return null;
   const stage = workflow ? column.ids.get(workflow.id) : undefined;
   if (stage === undefined) {
-    return { refused: `#${task.id} follows ${workflow?.name || 'a workflow'}, which has no ${column.label} column.` };
+    return { refused: translate(
+        workflow?.name
+          ? msg('work.board.noSuchColumn', { id: task.id, workflow: workflow.name, column: column.label })
+          : msg('work.board.noSuchColumnUnnamed', { id: task.id, column: column.label }),
+      ) };
   }
   return { stage };
 }
@@ -622,17 +627,17 @@ export type RunTone = 'info' | 'warning' | 'destructive' | 'neutral';
 export function runMark(status: string): { label: string; tone: RunTone } {
   switch (status) {
     case 'starting':
-      return { label: 'starting', tone: 'info' };
+      return { label: translate(msg('work.runs.mark.starting')), tone: 'info' };
     case 'running':
-      return { label: 'running', tone: 'info' };
+      return { label: translate(msg('work.runs.mark.running')), tone: 'info' };
     case 'needs_you':
-      return { label: 'waits for an answer', tone: 'warning' };
+      return { label: translate(msg('work.runs.mark.needsYou')), tone: 'warning' };
     case 'failed':
-      return { label: 'failed', tone: 'destructive' };
+      return { label: translate(msg('work.runs.mark.failed')), tone: 'destructive' };
     case 'stopped':
-      return { label: 'stopped', tone: 'neutral' };
+      return { label: translate(msg('work.runs.mark.stopped')), tone: 'neutral' };
     case 'exited':
-      return { label: 'ended', tone: 'neutral' };
+      return { label: translate(msg('work.runs.mark.exited')), tone: 'neutral' };
     default:
       return { label: status, tone: 'neutral' };
   }
@@ -644,7 +649,7 @@ export function agentLabel(definition: WorkflowDefinition | null | undefined, ag
     const found = column.agents.find((agent) => agent.id === agentId);
     if (found) return found.label || found.id;
   }
-  return agentId || 'Agent';
+  return agentId || translate(msg('work.author.agent'));
 }
 
 // -- the List view -----------------------------------------------------------------------

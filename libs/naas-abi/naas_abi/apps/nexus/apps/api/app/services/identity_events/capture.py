@@ -160,7 +160,7 @@ def build_identity_event(
     def write(key: str, iri_list: list[Any]) -> dict[str, list[str]]:
         return {key: [str(i) for i in iri_list]}
 
-    record_key = verb(("creates", "updates", "deletes"))
+    record_id = verb(("creates", "updates", "deletes"))
 
     if kind == "user":
         user_id = values["id"]
@@ -169,12 +169,12 @@ def build_identity_event(
         # deletion, not an update of it (#1868).
         retired = changes.get("deleted_at")
         if op == "update" and retired is not None and retired[0] is None and retired[1]:
-            name, record_key = "DeleteUser", "deletes"
+            name, record_id = "DeleteUser", "deletes"
         return EVENT_CLASSES[name](
             label=EVENT_CLASSES[name]._name,
             target_user_id=user_id,
             created_for=[str(iris.person_iri(user_id))],
-            **write(record_key, [iris.user_account_iri(user_id)]),
+            **write(record_id, [iris.user_account_iri(user_id)]),
             **common,
         )
 
@@ -183,7 +183,7 @@ def build_identity_event(
         return EVENT_CLASSES[name](
             label=EVENT_CLASSES[name]._name,
             target_organization_id=values["id"],
-            **write(record_key, [iris.organization_profile_iri(values["id"])]),
+            **write(record_id, [iris.organization_profile_iri(values["id"])]),
             **common,
         )
 
@@ -220,7 +220,7 @@ def build_identity_event(
             membership_role=role,
             created_for=[str(iris.person_iri(user_id))],
             **target,
-            **write(record_key, [membership]),
+            **write(record_id, [membership]),
             **extra,
             **common,
         )
@@ -236,7 +236,7 @@ def build_identity_event(
             label=EVENT_CLASSES[name]._name,
             target_workspace_id=values["id"],
             **organization,
-            **write(record_key, [iris.workspace_iri(values["id"])]),
+            **write(record_id, [iris.workspace_iri(values["id"])]),
             **common,
         )
 
@@ -249,8 +249,8 @@ def build_identity_event(
             )
         else:
             name, record = "ConfigureWorkspaceAgent", iris.workspace_agent_iri(values["id"])
-        links = write(record_key, [record])
-        if record_key != "updates":
+        links = write(record_id, [record])
+        if record_id != "updates":
             links.update(write("updates", [iris.workspace_iri(workspace_id)]))
         else:
             links["updates"].append(str(iris.workspace_iri(workspace_id)))

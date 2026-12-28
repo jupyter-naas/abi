@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -19,7 +20,10 @@ import {
   runsSummary,
   workspaceTasks,
 } from './task-panel';
-import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './testing';
+import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './work.testkit';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const MB = 1024 * 1024;
 

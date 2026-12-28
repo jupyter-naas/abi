@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { SearchBox } from '@/components/ui/search-box';
 import { cn } from '@/lib/utils';
 import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
 import {
@@ -54,6 +57,9 @@ function FilterDropdown({
   onSelectAll: () => void;
   onClearAll: () => void;
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tc = useTranslations('common');
+  const text = useText();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const ref = useDismissOnOutside(open, () => setOpen(false));
@@ -76,15 +82,15 @@ function FilterDropdown({
           open && 'bg-workspace-accent-10 border-workspace-accent text-workspace-accent',
         )}
       >
-        <span>{summary}</span>
+        <span>{text(summary)}</span>
         <ChevronDown size={11} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 max-h-80 w-72 overflow-y-auto rounded-lg border bg-background p-1.5 shadow-lg">
+        <div className="absolute start-0 top-full z-30 mt-1 max-h-80 w-72 overflow-y-auto rounded-lg border bg-background p-1.5 shadow-lg">
           <ul className="space-y-0.5">
             {groups.length === 0 && (
-              <li className="px-1.5 py-2 text-[11px] text-muted-foreground">Nothing to filter</li>
+              <li className="px-1.5 py-2 text-[11px] text-muted-foreground">{t('nothingToFilter')}</li>
             )}
             {groups.map((group) => {
               const def = BFO_BUCKET_BY_TYPE[group.bucket] ?? BFO_BUCKET_BY_TYPE.Unknown;
@@ -104,8 +110,8 @@ function FilterDropdown({
                         className="inline-block h-2 w-2 flex-shrink-0 rounded-sm"
                         style={{ background: def.color, border: `1px solid ${def.border}` }}
                       />
-                      <span className="truncate">{group.label}</span>
-                      <span className="ml-auto flex-shrink-0 tabular-nums text-muted-foreground">
+                      <span dir="auto" className="truncate own-direction">{group.label}</span>
+                      <span className="ms-auto flex-shrink-0 tabular-nums text-muted-foreground">
                         {group.instances.length}
                       </span>
                     </label>
@@ -113,7 +119,7 @@ function FilterDropdown({
                       type="button"
                       disabled={group.instances.length === 0}
                       aria-expanded={isExpanded}
-                      aria-label={`Show ${group.label} instances`}
+                      aria-label={t('showInstances', { type: group.label })}
                       onClick={() =>
                         setExpanded((prev) => {
                           const next = new Set(prev);
@@ -128,7 +134,7 @@ function FilterDropdown({
                     </button>
                   </div>
                   {isExpanded && (
-                    <ul className="ml-4 space-y-0.5 border-l pl-2">
+                    <ul className="ms-4 space-y-0.5 border-s ps-2">
                       {group.instances.map((instance) => (
                         <li key={instance.id}>
                           <label
@@ -144,12 +150,12 @@ function FilterDropdown({
                               onChange={() => onToggleInstance(instance.id)}
                               className="h-3 w-3"
                             />
-                            <span className="truncate">{instance.label}</span>
+                            <span dir="auto" className="truncate own-direction">{instance.label}</span>
                           </label>
                         </li>
                       ))}
                       {group.instances.length === 0 && (
-                        <li className="px-1.5 py-0.5 text-[11px] text-muted-foreground">No instances</li>
+                        <li className="px-1.5 py-0.5 text-[11px] text-muted-foreground">{t('noInstances')}</li>
                       )}
                     </ul>
                   )}
@@ -163,14 +169,14 @@ function FilterDropdown({
               onClick={onSelectAll}
               className="flex-1 rounded px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
             >
-              Select all
+              {tc('selectAll')}
             </button>
             <button
               type="button"
               onClick={onClearAll}
               className="flex-1 rounded px-2 py-1 text-[11px] hover:bg-workspace-accent-10 hover:text-workspace-accent"
             >
-              Clear all
+              {t('clearAll')}
             </button>
           </div>
         </div>
@@ -201,6 +207,8 @@ export function TemporalSlicer({
   /** Over the canvas's bottom, or above the canvas, in the flow (`top`). */
   placement?: 'top' | 'bottom';
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tc = useTranslations('common');
   const edge = placement === 'top' ? 'relative flex-shrink-0' : 'pointer-events-auto absolute inset-x-3 bottom-3';
   const bounds = useMemo(() => {
     if (!range) return null;
@@ -212,8 +220,8 @@ export function TemporalSlicer({
   if (!bounds) {
     return (
       <div className={`${edge} z-20 flex items-center gap-2 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
-        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Temporal</span>
-        <span className="text-[11px] text-muted-foreground">No range</span>
+        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('temporal')}</span>
+        <span className="text-[11px] text-muted-foreground">{t('noRange')}</span>
       </div>
     );
   }
@@ -227,56 +235,59 @@ export function TemporalSlicer({
   return (
     <div className={`${edge} z-20 flex items-center gap-3 rounded-lg border bg-background/90 px-3 py-2 backdrop-blur`}>
       <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
-        Temporal
+        {t('temporal')}
       </span>
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(startValue).toISOString())}
-      </span>
+      {/* A time range: earliest on the left in every language (#2241, D4). */}
+      <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-3">
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(startValue).toISOString())}
+        </span>
 
-      <div className="relative h-4 min-w-0 flex-1">
-        <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
-        <span
-          className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
-          style={{ left: `${pct(startValue)}%`, right: `${100 - pct(endValue)}%` }}
-        />
-        <input
-          type="range"
-          aria-label="Range start"
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={startValue}
-          onChange={(e) => {
-            const next = Math.min(Number(e.target.value), endValue);
-            onChange(new Date(next).toISOString(), end);
-          }}
-          className="range-dual"
-        />
-        <input
-          type="range"
-          aria-label="Range end"
-          min={bounds.min}
-          max={bounds.max}
-          step={1000}
-          value={endValue}
-          onChange={(e) => {
-            const next = Math.max(Number(e.target.value), startValue);
-            onChange(start, new Date(next).toISOString());
-          }}
-          className="range-dual"
-        />
+        <div className="relative h-4 min-w-0 flex-1">
+          <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
+          <span
+            className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-workspace-accent"
+            style={{ insetInlineStart: `${pct(startValue)}%`, insetInlineEnd: `${100 - pct(endValue)}%` }}
+          />
+          <input
+            type="range"
+            aria-label={t('rangeStart')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={startValue}
+            onChange={(e) => {
+              const next = Math.min(Number(e.target.value), endValue);
+              onChange(new Date(next).toISOString(), end);
+            }}
+            className="range-dual"
+          />
+          <input
+            type="range"
+            aria-label={t('rangeEnd')}
+            min={bounds.min}
+            max={bounds.max}
+            step={1000}
+            value={endValue}
+            onChange={(e) => {
+              const next = Math.max(Number(e.target.value), startValue);
+              onChange(start, new Date(next).toISOString());
+            }}
+            className="range-dual"
+          />
+        </div>
+
+        <span dir="auto" className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
+          {formatRangeBound(new Date(endValue).toISOString())}
+        </span>
       </div>
-
-      <span className="flex-shrink-0 font-mono text-[9px] leading-tight text-muted-foreground">
-        {formatRangeBound(new Date(endValue).toISOString())}
-      </span>
       <button
         type="button"
         disabled={!sliced}
         onClick={() => onChange(null, null)}
         className="flex-shrink-0 rounded border px-1.5 py-0.5 text-[10px] hover:bg-workspace-accent-10 hover:text-workspace-accent disabled:opacity-40"
       >
-        Reset
+        {tc('reset')}
       </button>
     </div>
   );
@@ -299,6 +310,8 @@ export function EventGraphToolbar({
   onPickProcess: (uri: string) => void;
   layout: string;
 }) {
+  const t = useTranslations('settings.platform.system.events');
+  const tCommon = useTranslations('common');
   const [suggestOpen, setSuggestOpen] = useState(false);
   const searchRef = useDismissOnOutside(suggestOpen, () => setSuggestOpen(false));
 
@@ -321,35 +334,31 @@ export function EventGraphToolbar({
   return (
     <div
       className={cn(
-        'pointer-events-auto absolute left-3 top-3 z-20 flex gap-2 rounded-lg border bg-background/90 p-2 backdrop-blur',
+        'pointer-events-auto absolute start-3 top-3 z-20 flex gap-2 rounded-lg border bg-background/90 p-2 backdrop-blur',
         layout === 'column' ? 'flex-col items-start' : 'flex-wrap items-center',
       )}
     >
       <div ref={searchRef} className="relative">
-        <label className="flex items-center gap-1.5">
-          <Search size={12} className="text-muted-foreground" />
-          <input
-            type="search"
-            value={searchValue}
-            onChange={(e) => {
-              onSearchChange(e.target.value);
-              setSuggestOpen(true);
-            }}
-            onFocus={() => setSuggestOpen(true)}
-            placeholder="Search processes…"
-            autoComplete="off"
-            className="w-52 rounded border bg-transparent px-2 py-1 text-[11px]"
-          />
-        </label>
+        <SearchBox
+          size="sm"
+          className="w-52"
+          value={searchValue}
+          onChange={(value) => {
+            onSearchChange(value);
+            setSuggestOpen(true);
+          }}
+          onFocus={() => setSuggestOpen(true)}
+          placeholder={t('searchProcesses')}
+        />
         {suggestOpen && (
-          <ul className="absolute left-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
+          <ul className="absolute start-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border bg-background p-1 shadow-lg">
             {suggestions === null && (
               <li className="px-2 py-1.5 text-[11px] text-muted-foreground">
-                Type at least {SEARCH_MIN_CHARS} characters to search
+                {t('typeAtLeast', { count: SEARCH_MIN_CHARS })}
               </li>
             )}
             {suggestions?.length === 0 && (
-              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">No matches</li>
+              <li className="px-2 py-1.5 text-[11px] text-muted-foreground">{t('noMatches')}</li>
             )}
             {suggestions?.map((instance) => (
               <li key={instance.id}>
@@ -359,7 +368,7 @@ export function EventGraphToolbar({
                     onPickProcess(instance.id);
                     setSuggestOpen(false);
                   }}
-                  className="flex w-full flex-col items-start rounded px-2 py-1 text-left hover:bg-workspace-accent-10"
+                  className="flex w-full flex-col items-start rounded px-2 py-1 text-start hover:bg-workspace-accent-10"
                 >
                   <span className="text-[11px] font-medium">{instance.label}</span>
                   <span className="font-mono text-[9px] text-muted-foreground">{instance.type}</span>
@@ -371,7 +380,7 @@ export function EventGraphToolbar({
       </div>
 
       <FilterDropdown
-        title="Processes"
+        title={tCommon('processes')}
         groups={model.processGroups}
         instances={model.processInstances}
         hiddenTypes={filters.hiddenProcessTypes}
@@ -388,7 +397,7 @@ export function EventGraphToolbar({
       />
 
       <FilterDropdown
-        title="Classes"
+        title={tCommon('classes')}
         groups={model.classGroups}
         instances={model.classInstances}
         hiddenTypes={filters.hiddenClassTypes}

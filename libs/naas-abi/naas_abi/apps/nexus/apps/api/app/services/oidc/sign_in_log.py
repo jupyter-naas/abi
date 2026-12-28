@@ -17,6 +17,10 @@ What Nexus records itself, as the identity service's event types
 A revocation of every token (sign out everywhere) is IAM's ``iam:TokenRevocation``,
 published by ``IAMService.revoke_tokens``: Nexus records nothing more.
 
+- ``nexus:OpenSession``: Nexus opened a session for a person after a sign-in
+  (#2136): the provider, the user and the method, never the session's id or secret.
+  With ``identity:SignOut`` it is what Account Usage reads as signing in and out.
+
 Never a token, a secret, an email or an error's message: ids, the provider, the
 method, the outcome and the refusal's code.
 
@@ -34,6 +38,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.identity_events.session import OpenSession
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.event.EventService import stamp
@@ -154,6 +159,11 @@ def record(event: Any) -> None:
         current().record(event)
     except Exception as exc:  # noqa: BLE001 - best effort (#1941)
         logger.warning(f"A sign-in record was not queued: {exc}")
+
+
+def session_opened(provider: str | None, user_id: str) -> OpenSession:
+    """A person's Nexus session opened after a successful sign-in."""
+    return OpenSession(provider=provider, user_id=user_id, method=METHOD_CODE)
 
 
 def sign_in_refused(provider: str | None, reason: str, *, user_id: str | None = None) -> SignIn:

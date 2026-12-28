@@ -2,6 +2,7 @@
 gives its last ones, and never stops the others'."""
 
 from dataclasses import dataclass
+from datetime import UTC
 
 import pytest
 
@@ -293,7 +294,175 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
         ("coordinator_retry_landing", {"task": 44}),
         ("coordinator_reopen_pull", {"task": 44}),
         ("coordinator_new_task", {"project": 7, "task": 46}),
-        ("coordinator_link", {"task": 44, "other": 44}),
+        ("coordinator_link", {"task": 44, "other": 44, "kind": "lands"}),
         ("coordinator_unlink", {"task": 44, "other": 44}),
     ]
     assert "secret" not in repr(audited)
+
+
+class ProposalBoard:
+    """The board's side of a settled proposal: what it wrote."""
+
+    def __init__(self) -> None:
+        self.wrote: list[str] = []
+
+    async def file(self, proposal, author, note):
+        self.wrote.append("file")
+        return 46, "Incoming"
+
+    async def subtask(self, proposal, parent_id, note):
+        self.wrote.append("subtask")
+        return 47
+
+    async def note(self, task_id, author, body):
+        self.wrote.append("note")
+
+
+async def test_each_write_of_a_settled_proposal_is_audited_by_its_ids(monkeypatch):
+    """A coordinator's settled proposal records `proposal_<write>` with its ids and the person whose agent proposed
+    it: never the proposal's title, description or the note's text."""
+    from datetime import datetime
+
+    from naas_abi_core.services.work.coordinators.domain.proposal_models import (
+        Proposal,
+    )
+
+    board = ProposalBoard()
+    monkeypatch.setattr(organisation_adapters, "_joined", lambda *a: board)
+    audited: list[tuple[str, dict]] = []
+
+    def audit(operation, ids):
+        audited.append((operation, ids))
+
+    tasks = organisation_adapters.OrganisationProposalTasks(
+        TaskScope(),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    proposal = Proposal(
+        id=3,
+        project_id=7,
+        origin_id=44,
+        by="s-44",
+        title="A secret title",
+        description="A secret body",
+        at=datetime(2026, 1, 1, tzinfo=UTC),
+        person="usr_mia",
+    )
+    assert await tasks.file(proposal, "coordinator", "A secret note") == (
+        46,
+        "Incoming",
+    )
+    assert await tasks.subtask(proposal, 44, "A secret note") == 47
+    await tasks.note(44, "coordinator", "A secret note")
+    # A task that is gone: refused, nothing written, nothing audited.
+    with pytest.raises(organisation_adapters.ProposalRefused):
+        await tasks.note(99, "coordinator", "A secret note")
+    assert board.wrote == ["file", "subtask", "note"]
+    assert audited == [
+        (
+            "proposal_file",
+            {"project": 7, "task": 46, "proposal": 3, "person": "usr_mia"},
+        ),
+        (
+            "proposal_subtask",
+            {"project": 7, "task": 47, "other": 44, "proposal": 3, "person": "usr_mia"},
+        ),
+        ("proposal_note", {"task": 44}),
+    ]
+    assert "secret" not in repr(audited)
+
+
+def test_the_events_of_a_settled_proposal_are_those_of_its_actions():
+    from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import (
+        OPERATION_EVENTS,
+        work_event,
+    )
+
+    for write, event in (
+        ("proposal_file", "WorkTaskCreated"),
+        ("proposal_subtask", "WorkTaskCreated"),
+        ("proposal_note", "WorkNoteAdded"),
+    ):
+        assert OPERATION_EVENTS[write].__name__ == event
+    made = work_event(
+        "proposal_file",
+        {
+            "workspace": "w",
+            "project": 7,
+            "task": 46,
+            "proposal": 3,
+            "person": "usr_mia",
+        },
+        "usr_mia",
+    )
+    assert made is not None
+    assert (made.task_id, made.proposal_id, made.person) == ("46", "3", "usr_mia")
+
+
+async def test_a_coordinator_s_link_that_changes_nothing_is_not_audited(monkeypatch):
+    """A link already there, or an unlink of no link: the board says False, and no event is written."""
+
+    class Unchanged(Recording):
+        async def link(self, task_id, other_id, lands, who):
+            self.ran.append("link")
+            return False
+
+        async def unlink(self, task_id, other_id, who):
+            self.ran.append("unlink")
+            return False
+
+    inner = Unchanged()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    audited: list[tuple[str, dict]] = []
+    agents = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights(),
+        audit=lambda operation, ids: audited.append((operation, ids)),  # type: ignore[arg-type]
+    )
+    assert await agents.link(44, 44, False, "usr_mia") is False
+    assert await agents.unlink(44, 44, "usr_mia") is False
+    assert inner.ran == ["link", "unlink"]
+    assert audited == []
+    inner2 = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner2)
+    await agents.link(44, 44, False, "usr_mia")
+    assert audited == [
+        ("coordinator_link", {"task": 44, "other": 44, "kind": "starts"})
+    ]
+
+
+async def test_a_cancel_after_a_coordinator_s_write_never_loses_its_event(monkeypatch):
+    """The write is made: a cancel while its event is written cancels the call, and the event is still written."""
+    import asyncio
+    import threading
+
+    inner = Recording()
+    monkeypatch.setattr(organisation_adapters, "task_agents", lambda *a: inner)
+    started, release = threading.Event(), threading.Event()
+    audited: list[str] = []
+
+    def audit(operation, ids):
+        started.set()
+        release.wait(10)
+        audited.append(operation)
+
+    agents = organisation_adapters.CheckedTaskAgents(
+        TaskScope(),
+        None,
+        Rights(),
+        audit=audit,  # type: ignore[arg-type]
+    )
+    call = asyncio.ensure_future(agents.note(44, "usr_mia", "A note"))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    release.set()
+    for _ in range(500):
+        if audited:
+            break
+        await asyncio.sleep(0.01)
+    assert inner.ran == ["note"]
+    assert audited == ["coordinator_note"]

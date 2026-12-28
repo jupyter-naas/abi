@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { notFound, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { organizationAnalyticsPath } from '@/lib/analytics-redirect';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -16,6 +17,7 @@ function currentPath(): string | null {
  * told. The persisted workspaces are read first, then the API's.
  */
 export default function AnalyticsRedirectPage() {
+  const t = useTranslations('analytics');
   const router = useRouter();
   // undefined: still resolving; null: no organization (404).
   const [target, setTarget] = useState<string | null | undefined>(undefined);
@@ -50,7 +52,7 @@ export default function AnalyticsRedirectPage() {
   if (target === null) notFound();
   return (
     <div className="flex h-screen items-center justify-center bg-background">
-      <p className="text-muted-foreground">Redirecting…</p>
+      <p className="text-muted-foreground">{t('redirecting')}</p>
     </div>
   );
 }

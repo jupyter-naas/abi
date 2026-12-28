@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { inlineStep, isRtlElement } from '@/i18n/bidi';
+import { UserError } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
 import { toast } from '@/components/ui/toast';
@@ -13,17 +16,22 @@ import {
   addWidget,
   availableWidgetKinds,
   canDropWidget,
+  cellsUnder,
+  clampToDesk,
   deskCells,
+  deskPitch,
+  deskRows,
   dropWidget,
   fetchHomeWidgets,
+  nearestCell,
   placeIcons,
   placeWidgets,
   removeWidget,
   saveHomeWidgets,
   updateWidget,
   visibleWidgets,
-  widgetKind,
   widgetSpan,
+  type DeskBox,
   type HomeWidget,
   type HomeWidgetConfig,
   type HomeWidgetSize,
@@ -32,7 +40,8 @@ import {
 import { cn } from '@/lib/utils';
 import { HomeWidgetConfigDialog } from './home-widget-config-dialog';
 import { HomeWidgetView, type HomeWidgetData } from './home-widget-views';
-import { CHAT_LAUNCHER_INSET, CORNER_BUTTON_CLASS, CORNER_GAP } from '@/components/shell/chat-launcher';
+import { CHAT_LAUNCHER_INSET, CORNER_BUTTON_CLASS, CORNER_GAP, useChatLauncherShown } from '@/components/shell/chat-launcher';
+import { useWorkspaceStore } from '@/stores/workspace';
 
 /** Phone: two columns, a small widget one cell, a medium or large one the row. */
 const MOBILE_SIZE_CLASS: Record<HomeWidgetSize, string> = {
@@ -60,12 +69,20 @@ interface Press {
   /** Pointer offset inside the card, in px. */
   dx: number;
   dy: number;
+  /** Rows the card may move over: the visible page, or the desk when it is taller. */
+  rows: number;
+  /** Cells under the floating corner buttons: no widget goes there. */
+  blocked: DeskBox[];
 }
 
 interface Drag {
   id: string;
-  left: number;
+  /** From the start of the desk's line, in px (see fromLineStart). */
+  start: number;
   top: number;
+  /** Rows the card may move over, and the cells it may not land on (see Press). */
+  rows: number;
+  blocked: DeskBox[];
 }
 
 /**
@@ -102,8 +119,12 @@ export function HomeWidgets({
   const [saving, setSaving] = useState(false);
   const [configuring, setConfiguring] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  const t = useTranslations('home.widgets');
+  const tc = useTranslations('common');
+  const kindLabel = (type: HomeWidget['type']) => t(`kinds.${type}.label`);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [columns, setColumns] = useState(10);
+  /** Columns of the desk, and their pitch: the cells stretch so the columns fill its width. */
+  const [{ columns, pitch }, setGrid] = useState({ columns: 10, pitch: DESK_PITCH });
   const layer = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const dragged = useRef(false);
@@ -134,7 +155,10 @@ export function HomeWidgets({
   useEffect(() => {
     const element = layer.current;
     if (!element || isMobile) return;
-    const measure = () => setColumns(deskCells(element.clientWidth - 2 * DESK_PADDING));
+    const measure = () => {
+      const width = element.clientWidth - 2 * DESK_PADDING;
+      setGrid({ columns: deskCells(width), pitch: deskPitch(width) });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -146,6 +170,15 @@ export function HomeWidgets({
   const shown = useMemo(() => visibleWidgets(current, canUse), [current, canUse]);
   const placed = useMemo(() => placeWidgets(shown, columns), [shown, columns]);
   const iconCells = useMemo(() => placeIcons(icons.length, placed, columns), [icons.length, placed, columns]);
+  /** Rows the desk draws: its content, and four free rows to drop on in the edit mode. */
+  const rows = useMemo(() => {
+    const bottom = Math.max(
+      ...placed.map((w) => w.y + widgetSpan(w.size).h),
+      ...iconCells.map((c) => c.y + 1),
+      0,
+    );
+    return bottom + (editing ? 4 : 0);
+  }, [placed, iconCells, editing]);
   const configured = configuring ? current.find((widget) => widget.id === configuring) ?? null : null;
 
   /** Every widget with the cell it shows, so the desk stays as arranged once saved. */
@@ -168,10 +201,10 @@ export function HomeWidgets({
         setSaved(await saveHomeWidgets(workspaceId, layout));
       } catch (error) {
         setSaved(before);
-        toast({ tone: 'error', title: 'Widget not saved', detail: error instanceof Error ? error.message : undefined });
+        toast({ tone: 'error', title: t('notSaved'), detail: error instanceof UserError ? error.text : error instanceof Error ? error.message : undefined });
       }
     },
-    [saved, withCells, workspaceId],
+    [saved, withCells, workspaceId, t],
   );
 
   const apply = useCallback(
@@ -193,11 +226,11 @@ export function HomeWidgets({
       setSaved(await saveHomeWidgets(workspaceId, withCells(draft)));
       onEditingChange(false);
     } catch (error) {
-      toast({ tone: 'error', title: 'Widgets not saved', detail: error instanceof Error ? error.message : undefined });
+      toast({ tone: 'error', title: t('allNotSaved'), detail: error instanceof UserError ? error.text : error instanceof Error ? error.message : undefined });
     } finally {
       setSaving(false);
     }
-  }, [draft, onEditingChange, withCells, workspaceId]);
+  }, [draft, onEditingChange, withCells, workspaceId, t]);
 
   const add = (type: HomeWidget['type']) => {
     const kind = kinds.find((k) => k.type === type);
@@ -209,26 +242,61 @@ export function HomeWidgets({
 
   // --- Dragging (admins; a press that moves is a drag, else a click) -----------------
 
+  /**
+   * How far a span of the screen (from `left` to `right`, in px) starts from the start of the
+   * desk's line: its left edge left to right, its right edge right to left. A widget's `x` counts
+   * columns from the start of the line, as the icons fill it, so a desk arranged in one direction
+   * shows mirrored in the other. (A right-to-left scroll offset is negative.)
+   */
+  const fromLineStart = (element: HTMLElement, box: DOMRect, left: number, right: number) => {
+    const offset = isRtlElement(element) ? box.right - right - element.scrollLeft : left - box.left + element.scrollLeft;
+    return offset - DESK_PADDING;
+  };
+
   const gridPoint = (event: PointerEvent) => {
     const element = layer.current!;
     const box = element.getBoundingClientRect();
     return {
-      x: event.clientX - box.left + element.scrollLeft - DESK_PADDING,
+      x: fromLineStart(element, box, event.clientX, event.clientX),
       y: event.clientY - box.top + element.scrollTop - DESK_PADDING,
     };
+  };
+
+  /** The cells the floating corner buttons (Add widgets, chat) cover, where they stand now. */
+  const cornerCells = (): DeskBox[] => {
+    const element = layer.current;
+    if (!element) return [];
+    const box = element.getBoundingClientRect();
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-desk-corner]'));
+    return buttons.flatMap((button) => {
+      const rect = button.getBoundingClientRect();
+      const cells = cellsUnder(
+        fromLineStart(element, box, rect.left, rect.right),
+        rect.top - box.top + element.scrollTop - DESK_PADDING,
+        rect.width,
+        rect.height,
+        pitch,
+      );
+      return cells ? [cells] : [];
+    });
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>, widget: PlacedWidget) => {
     if (!canEdit || isMobile || event.button !== 0) return;
     if ((event.target as HTMLElement).closest('[data-widget-control]')) return;
     const point = gridPoint(event);
+    const element = layer.current!;
+    const style = getComputedStyle(element);
+    const frame = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     press.current = {
       id: widget.id,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      dx: point.x - widget.x * DESK_PITCH,
-      dy: point.y - widget.y * DESK_PITCH,
+      dx: point.x - widget.x * pitch,
+      dy: point.y - widget.y * pitch,
+      rows: Math.max(deskRows(frame, pitch), rows),
+      blocked: cornerCells(),
     };
     dragged.current = false;
   };
@@ -241,18 +309,22 @@ export function HomeWidgets({
       event.currentTarget.setPointerCapture(started.pointerId);
       dragged.current = true;
     }
+    const widget = placed.find((w) => w.id === started.id);
+    if (!widget) return;
     const point = gridPoint(event);
-    setDrag({ id: started.id, left: point.x - started.dx, top: point.y - started.dy });
+    // The card stops at the edges of the desk: it never leaves the page.
+    const spot = clampToDesk(point.x - started.dx, point.y - started.dy, widget.size, columns, started.rows, pitch);
+    setDrag({ id: started.id, ...spot, rows: started.rows, blocked: started.blocked });
   };
 
-  const target = drag ? { x: Math.round(drag.left / DESK_PITCH), y: Math.round(drag.top / DESK_PITCH) } : null;
-  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns) : false;
+  const target = drag ? nearestCell(drag.start, drag.top, pitch) : null;
+  const targetOk = drag && target ? canDropWidget(current, drag.id, target.x, target.y, columns, drag.blocked) : false;
 
   const onPointerUp = () => {
     if (drag && target && targetOk) {
-      const { id } = drag;
+      const { id, blocked } = drag;
       const { x, y } = target;
-      apply((widgets) => dropWidget(widgets, id, x, y, columns));
+      apply((widgets) => dropWidget(widgets, id, x, y, columns, blocked));
     }
     press.current = null;
     setDrag(null);
@@ -260,21 +332,22 @@ export function HomeWidgets({
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>, widget: PlacedWidget) => {
     if (!canEdit || !event.altKey) return;
-    const step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+    // Alt + an arrow moves the widget one cell; along the line, toward the arrow in either direction.
+    const along = inlineStep(event.key, event.currentTarget);
+    const step = along ? [along, 0] : { ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!step) return;
     event.preventDefault();
-    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns));
+    const blocked = cornerCells();
+    apply((widgets) => dropWidget(widgets, widget.id, widget.x + step[0], widget.y + step[1], columns, blocked));
   };
 
   // --- A widget's controls: edit (size, title, content) and remove, asked first ------------
 
   const askRemove = async (widget: HomeWidget) => {
     const ok = await confirm({
-      title: `Remove the ${widgetKind(widget.type)?.label.toLowerCase() ?? 'widget'} widget?`,
-      description: editing
-        ? 'It leaves the desk when you click Done.'
-        : 'It leaves the Home of everyone in this workspace.',
-      confirmLabel: 'Remove',
+      title: t('removeTitle', { kind: kindLabel(widget.type).toLowerCase() }),
+      description: editing ? t('removeWhenDone') : t('removeForEveryone'),
+      confirmLabel: tc('remove'),
     });
     if (ok) apply((widgets) => removeWidget(widgets, widget.id));
   };
@@ -288,7 +361,7 @@ export function HomeWidgets({
       <div
         data-widget-control
         className={cn(
-          'absolute right-2 top-2 z-10 flex gap-1 transition-opacity',
+          'absolute end-2 top-2 z-10 flex gap-1 transition-opacity',
           editing
             ? 'opacity-100'
             : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 [@media(hover:none)]:opacity-100',
@@ -296,8 +369,8 @@ export function HomeWidgets({
       >
         <button
           type="button"
-          aria-label={`Edit ${widgetKind(widget.type)?.label}`}
-          title="Edit"
+          aria-label={t('editKind', { kind: kindLabel(widget.type) })}
+          title={tc('edit')}
           data-testid={`home-widget-edit-${widget.id}`}
           onClick={() => setConfiguring(widget.id)}
           className={squareButton}
@@ -306,8 +379,8 @@ export function HomeWidgets({
         </button>
         <button
           type="button"
-          aria-label={`Remove ${widgetKind(widget.type)?.label}`}
-          title="Remove"
+          aria-label={t('removeKind', { kind: kindLabel(widget.type) })}
+          title={tc('remove')}
           data-testid={`home-widget-remove-${widget.id}`}
           onClick={() => void askRemove(widget)}
           className={cn(squareButton, 'hover:bg-red-600/90')}
@@ -331,7 +404,7 @@ export function HomeWidgets({
 
   const gallery = editing ? (
     <section
-      aria-label="Widget gallery"
+      aria-label={t('gallery')}
       data-testid="home-widgets-gallery"
       className={cn(
         'bg-black/55 p-3 text-white shadow-2xl backdrop-blur-xl',
@@ -339,13 +412,13 @@ export function HomeWidgets({
       )}
     >
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">Add a widget</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-white/60">{t('addOne')}</span>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={cancel} disabled={saving}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button size="sm" onClick={() => void done()} disabled={saving} data-testid="home-widgets-done">
-            {saving ? 'Saving…' : 'Done'}
+            {saving ? tc('saving') : tc('done')}
           </Button>
         </div>
       </div>
@@ -357,12 +430,12 @@ export function HomeWidgets({
               disabled={draft.length >= MAX_HOME_WIDGETS}
               data-testid={`home-widgets-gallery-${kind.type}`}
               onClick={() => add(kind.type)}
-              className="flex w-full items-start gap-2 px-2 py-1.5 text-left hover:bg-white/10 disabled:opacity-50"
+              className="flex w-full items-start gap-2 px-2 py-1.5 text-start hover:bg-white/10 disabled:opacity-50"
             >
               <Plus size={14} className="mt-0.5 shrink-0 text-white/70" />
               <span className="min-w-0">
-                <span className="block text-[13px] font-medium">{kind.label}</span>
-                <span className="block truncate text-[12px] text-white/65">{kind.description}</span>
+                <span className="block text-[13px] font-medium">{kindLabel(kind.type)}</span>
+                <span className="block truncate text-[12px] text-white/65">{t(`kinds.${kind.type}.description`)}</span>
               </span>
             </button>
           </li>
@@ -371,24 +444,8 @@ export function HomeWidgets({
     </section>
   ) : null;
 
-  // Always there for whoever edits the widgets; on a computer it sits left of the chat
-  // launcher, at its height.
   const addButton =
-    canEdit && !editing ? (
-      <button
-        type="button"
-        onClick={() => onEditingChange(true)}
-        className={cn(
-          'flex items-center gap-1.5',
-          CORNER_BUTTON_CLASS,
-          isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
-        )}
-        style={isMobile ? undefined : { right: CHAT_LAUNCHER_INSET, bottom: CORNER_GAP }}
-        data-testid="home-widgets-add"
-      >
-        <Plus size={14} /> Add widgets
-      </button>
-    ) : null;
+    canEdit && !editing ? <AddWidgetsButton isMobile={isMobile} onClick={() => onEditingChange(true)} /> : null;
 
   // Phone: the widgets stack in order above the icons.
   if (isMobile) {
@@ -421,12 +478,6 @@ export function HomeWidgets({
     );
   }
 
-  const bottom = Math.max(
-    ...placed.map((w) => w.y + widgetSpan(w.size).h),
-    ...iconCells.map((c) => c.y + 1),
-    0,
-  );
-  const rows = bottom + (editing || drag ? 4 : 0);
   const draggedWidget = drag ? placed.find((w) => w.id === drag.id) : undefined;
 
   return (
@@ -436,15 +487,15 @@ export function HomeWidgets({
         data-testid="home-desk"
         className={cn('absolute inset-0 overflow-auto p-8', editing && 'pb-56')}
       >
-        <div className="relative" style={{ width: columns * DESK_PITCH - DESK_GAP, height: Math.max(0, rows * DESK_PITCH - DESK_GAP) }}>
+        <div className="relative" style={{ width: columns * pitch - DESK_GAP, height: Math.max(0, Math.max(rows, drag?.rows ?? 0) * pitch - DESK_GAP) }}>
           {icons.map((icon, index) => (
             <div
               key={icon.key}
-              className="absolute flex justify-center transition-[left,top] duration-150"
+              className="absolute flex justify-center transition-[inset-inline-start,top] duration-150"
               style={{
-                left: iconCells[index].x * DESK_PITCH,
-                top: iconCells[index].y * DESK_PITCH,
-                width: DESK_PITCH - DESK_GAP,
+                insetInlineStart: iconCells[index].x * pitch,
+                top: iconCells[index].y * pitch,
+                width: pitch - DESK_GAP,
               }}
             >
               {icon.node}
@@ -458,14 +509,14 @@ export function HomeWidgets({
                 targetOk ? 'border-white/80 bg-white/10' : 'border-red-400/80 bg-red-500/10',
               )}
               style={{
-                left: target.x * DESK_PITCH,
-                top: target.y * DESK_PITCH,
-                width: widgetSpan(draggedWidget.size).w * DESK_PITCH - DESK_GAP,
-                height: widgetSpan(draggedWidget.size).h * DESK_PITCH - DESK_GAP,
+                insetInlineStart: target.x * pitch,
+                top: target.y * pitch,
+                width: widgetSpan(draggedWidget.size).w * pitch - DESK_GAP,
+                height: widgetSpan(draggedWidget.size).h * pitch - DESK_GAP,
               }}
             />
           )}
-          <div aria-label="Widgets" data-testid="home-widgets">
+          <div aria-label={t('label')} data-testid="home-widgets">
             {placed.map((widget) => {
               const { w, h } = widgetSpan(widget.size);
               const dragging = drag?.id === widget.id;
@@ -490,20 +541,20 @@ export function HomeWidgets({
                     }
                   }}
                   onKeyDown={(event) => onKey(event, widget)}
-                  aria-label={canEdit ? `${widgetKind(widget.type)?.label}: drag it, or Alt and the arrow keys` : undefined}
+                  aria-label={canEdit ? t('dragHint', { kind: kindLabel(widget.type) }) : undefined}
                   className={cn(
                     cardClass,
                     'absolute',
                     canEdit && 'touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
                     editing && 'cursor-grab select-none outline-1 outline-white/30',
                     dragging && 'z-20 cursor-grabbing select-none opacity-90 shadow-2xl',
-                    !dragging && 'transition-[left,top,width,height] duration-150',
+                    !dragging && 'transition-[inset-inline-start,top,width,height] duration-150',
                   )}
                   style={{
-                    left: dragging ? drag.left : widget.x * DESK_PITCH,
-                    top: dragging ? drag.top : widget.y * DESK_PITCH,
-                    width: w * DESK_PITCH - DESK_GAP,
-                    height: h * DESK_PITCH - DESK_GAP,
+                    insetInlineStart: dragging ? drag.start : widget.x * pitch,
+                    top: dragging ? drag.top : widget.y * pitch,
+                    width: w * pitch - DESK_GAP,
+                    height: h * pitch - DESK_GAP,
                   }}
                 >
                   <HomeWidgetView widget={widget} data={{ ...data, interactive: !editing }} />
@@ -519,5 +570,35 @@ export function HomeWidgets({
       {configDialog}
       {confirmDialog}
     </>
+  );
+}
+
+/**
+ * Home's Add widgets button, for whoever edits the widgets, unless they hid it (Home › View; on
+ * a phone it stays, with no View menu to bring it back). On a computer it sits before the chat
+ * launcher, at its height, and takes the corner when the launcher is not there (the pane is
+ * open, or the person hid it). Its own component, so the pane and the preference re-render the
+ * button only, not the desk.
+ */
+function AddWidgetsButton({ isMobile, onClick }: { isMobile: boolean; onClick: () => void }) {
+  const t = useTranslations('home.widgets');
+  const visible = useWorkspaceStore((s) => s.homeAddWidgetsVisible);
+  const chatLauncherShown = useChatLauncherShown();
+  if (!visible && !isMobile) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'flex items-center gap-1.5',
+        CORNER_BUTTON_CLASS,
+        isMobile ? 'mx-6 mt-4 h-9 self-end px-3 text-[12px] font-medium' : 'absolute z-40 h-11 px-4 text-[13px] font-medium',
+      )}
+      style={isMobile ? undefined : { insetInlineEnd: chatLauncherShown ? CHAT_LAUNCHER_INSET : CORNER_GAP, bottom: CORNER_GAP }}
+      data-testid="home-widgets-add"
+      data-desk-corner
+    >
+      <Plus size={14} /> {t('add')}
+    </button>
   );
 }

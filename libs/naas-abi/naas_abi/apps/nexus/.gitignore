@@ -56,3 +56,7 @@ coverage
 
 # Uploaded workspace logos
 apps/api/uploads/
+
+# Playwright (e2e/, the responsive checks' session in test-results/.auth)
+test-results
+playwright-report

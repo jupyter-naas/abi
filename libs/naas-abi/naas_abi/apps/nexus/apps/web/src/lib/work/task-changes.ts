@@ -4,6 +4,7 @@
  * a draft in the browser, where the comments of earlier rounds go, and the round choice. No
  * React; the tab reads it.
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import { columnOf } from './board-model';
 import { TASK_COLLECTIONS } from './changes';
 import type {
@@ -93,25 +94,27 @@ export function rowCount(hunks: readonly Hunk[]): number {
 
 /** What a file shows in place of a diff: null when it has one. */
 export function fileWithoutDiff(file: ChangedFile): string | null {
-  if (file.too_large) return 'This file is too large to show.';
-  if (file.binary) return 'This is a binary file.';
-  if (file.patch === null) return 'The forge gives no diff for this file (a binary file, or one too large).';
-  if (file.patch.trim() === '') return 'No line changed (its mode, or its name only).';
+  if (file.too_large) return translate(msg('work.changes.tooLarge'));
+  if (file.binary) return translate(msg('work.changes.binary'));
+  if (file.patch === null) return translate(msg('work.changes.noDiff'));
+  if (file.patch.trim() === '') return translate(msg('work.changes.noLine'));
   return null;
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  added: 'Added',
-  modified: 'Changed',
-  changed: 'Changed',
-  removed: 'Removed',
-  deleted: 'Removed',
-  renamed: 'Renamed',
-  copied: 'Copied',
+const STATUS_LABELS: Record<string, Message> = {
+  added: msg('work.changes.status.added'),
+  modified: msg('work.changes.status.changed'),
+  changed: msg('work.changes.status.changed'),
+  removed: msg('work.changes.status.removed'),
+  deleted: msg('work.changes.status.removed'),
+  renamed: msg('work.changes.status.renamed'),
+  copied: msg('work.changes.status.copied'),
 };
 
 export function fileStatusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? (status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Changed');
+  const label = STATUS_LABELS[status];
+  if (label) return translate(label);
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : translate(msg('work.changes.status.changed'));
 }
 
 /** The additions and deletions of all the files. */
@@ -206,17 +209,17 @@ export interface Anchor {
  */
 export function anchorOf(hunks: readonly Hunk[], selection: LineSelection): Anchor | { refusal: string } {
   const size = selection.end - selection.start + 1;
-  if (size > MAX_COMMENT_LINES) return { refusal: `A comment covers at most ${MAX_COMMENT_LINES} lines: this range has ${size}.` };
+  if (size > MAX_COMMENT_LINES) return { refusal: translate(msg('work.changes.comment.tooManyLines', { max: MAX_COMMENT_LINES, count: size })) };
   const hunk = hunks[selection.hunk];
-  if (!hunk) return { refusal: 'These lines are not in the diff now.' };
+  if (!hunk) return { refusal: translate(msg('work.changes.comment.notInDiff')) };
   const texts = new Map<number, string>();
   for (const row of hunk.rows) {
     const line = lineOn(row, selection.side);
     if (line !== null && line >= selection.start && line <= selection.end) texts.set(line, row.text);
   }
-  if (texts.size !== size) return { refusal: 'Some of these lines are not in the diff: select lines of one side of one part of it.' };
+  if (texts.size !== size) return { refusal: translate(msg('work.changes.comment.someNotInDiff')) };
   const text = Array.from({ length: size }, (_, i) => texts.get(selection.start + i) ?? '').join('\n');
-  if (text.length > MAX_COMMENT_CHARS) return { refusal: `These lines hold more than ${MAX_COMMENT_CHARS} characters: select fewer.` };
+  if (text.length > MAX_COMMENT_CHARS) return { refusal: translate(msg('work.changes.comment.tooLong', { max: MAX_COMMENT_CHARS })) };
   return { path: selection.path, side: selection.side, line: selection.start, end_line: selection.end, text };
 }
 
@@ -224,7 +227,7 @@ export function anchorOf(hunks: readonly Hunk[], selection: LineSelection): Anch
 export function anchorLabel(comment: Pick<LineComment, 'path' | 'side' | 'line' | 'end_line'>): string {
   const end = comment.end_line ?? comment.line;
   const lines = end > comment.line ? `${comment.line}-${end}` : `${comment.line}`;
-  return `${comment.path}:${lines}${comment.side === 'old' ? ' (old)' : ''}`;
+  return `${comment.path}:${lines}${comment.side === 'old' ? ` ${translate(msg('work.changes.renamedOld'))}` : ''}`;
 }
 
 // -- where comments show in the diff -------------------------------------------------------
@@ -387,14 +390,14 @@ export function draftsInOrder<C extends LineComment>(comments: readonly C[]): C[
 
 /** Why the drafts cannot be sent, or null: there must be a text or a comment, each comment with a text. */
 export function sendRefusal(drafts: Drafts): string | null {
-  if (!hasDrafts(drafts)) return 'Write a note or a comment on a line first.';
+  if (!hasDrafts(drafts)) return translate(msg('work.changes.round.empty'));
   if (drafts.comments.length > MAX_COMMENTS) {
-    return `A round holds at most ${MAX_COMMENTS} comments: this one has ${drafts.comments.length}.`;
+    return translate(msg('work.changes.round.tooMany', { max: MAX_COMMENTS, count: drafts.comments.length }));
   }
   const empty = drafts.comments.find((c) => !c.body.trim());
-  if (empty) return `The comment on ${anchorLabel(empty)} has no text.`;
+  if (empty) return translate(msg('work.changes.round.noText', { place: anchorLabel(empty) }));
   const long = drafts.comments.find((c) => c.body.length > MAX_COMMENT_CHARS);
-  if (long) return `The comment on ${anchorLabel(long)} is longer than ${MAX_COMMENT_CHARS} characters.`;
+  if (long) return translate(msg('work.changes.round.tooLong', { place: anchorLabel(long), max: MAX_COMMENT_CHARS }));
   return null;
 }
 
@@ -462,8 +465,8 @@ export function roundChoices(rounds: readonly Round[]): RoundChoice[] {
   const since = [...rounds]
     .filter((round) => round.head !== null)
     .sort((a, b) => b.number - a.number)
-    .map((round) => ({ since: round.number, label: `Since round ${round.number}` }));
-  return [{ since: null, label: 'All changes' }, ...since];
+    .map((round) => ({ since: round.number, label: translate(msg('work.changes.round.since', { number: round.number })) }));
+  return [{ since: null, label: translate(msg('work.changes.round.all')) }, ...since];
 }
 
 /** The chosen round, kept only while the rounds still offer it. */

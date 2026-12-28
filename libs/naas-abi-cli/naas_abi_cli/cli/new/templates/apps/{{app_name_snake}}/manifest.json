@@ -3,6 +3,7 @@
     "description": "{{ app_title }} app shipped by the {{ module_name_snake }} module.",
     "category": "marketplace",
     "url": "html:index.html",
+    "open_in": "embed",
     "icon_emoji": "✨",
     "version": "1.0.0",
     "author": "naas.ai",

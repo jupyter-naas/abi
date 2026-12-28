@@ -3,6 +3,7 @@
  * does (`BoardKeyActions`); a key with nothing to do in a view is not registered there, so the
  * dialog lists only the keys that act.
  */
+import { msg, translate } from '@/i18n/message';
 import type { Shortcut } from '@/lib/work/shortcuts';
 import type { BoardView } from '@/lib/work/board-model';
 
@@ -28,37 +29,36 @@ export interface BoardKeyActions {
   escape: () => void;
 }
 
-const GROUP = 'Board';
-
 export function boardShortcuts(actions: BoardKeyActions, view: BoardView): Shortcut[] {
+  const group = translate(msg('common.board'));
   const keys: Shortcut[] = [
-    { keys: ['j', 'ArrowDown'], label: 'Next task', group: GROUP, run: () => actions.step(1) },
-    { keys: ['k', 'ArrowUp'], label: 'Previous task', group: GROUP, run: () => actions.step(-1) },
+    { keys: ['j', 'ArrowDown'], label: translate(msg('work.board.keys.nextTask')), group, run: () => actions.step(1) },
+    { keys: ['k', 'ArrowUp'], label: translate(msg('work.board.keys.previousTask')), group, run: () => actions.step(-1) },
   ];
   if (view === 'columns') {
     keys.push(
-      { keys: ['h', 'ArrowLeft'], label: 'Previous column', group: GROUP, run: () => actions.column(-1) },
-      { keys: ['l', 'ArrowRight'], label: 'Next column', group: GROUP, run: () => actions.column(1) },
+      { keys: ['h', 'ArrowLeft'], label: translate(msg('work.board.keys.previousColumn')), group, run: () => actions.column(-1) },
+      { keys: ['l', 'ArrowRight'], label: translate(msg('work.board.keys.nextColumn')), group, run: () => actions.column(1) },
     );
   }
   keys.push(
-    { keys: ['Enter'], label: 'Open in the side panel', group: GROUP, run: actions.open },
-    { keys: ['Shift+Enter'], label: 'Open at full size', group: GROUP, run: actions.openFull },
+    { keys: ['Enter'], label: translate(msg('work.board.keys.openSide')), group, run: actions.open },
+    { keys: ['Shift+Enter'], label: translate(msg('work.board.keys.openFull')), group, run: actions.openFull },
   );
-  if (actions.newTask) keys.push({ keys: ['n'], label: 'New task', group: GROUP, run: actions.newTask });
+  if (actions.newTask) keys.push({ keys: ['n'], label: translate(msg('work.board.keys.newTask')), group, run: actions.newTask });
   keys.push(
-    { keys: ['m'], label: 'Move to…', group: GROUP, run: actions.move },
-    { keys: ['Alt+ArrowUp'], label: 'Up in its column', group: GROUP, run: () => actions.rank(-1) },
-    { keys: ['Alt+ArrowDown'], label: 'Down in its column', group: GROUP, run: () => actions.rank(1) },
-    { keys: ['a'], label: 'Archive (in a final column)', group: GROUP, run: actions.archive },
+    { keys: ['m'], label: translate(msg('work.board.keys.moveTo')), group, run: actions.move },
+    { keys: ['Alt+ArrowUp'], label: translate(msg('work.board.keys.up')), group, run: () => actions.rank(-1) },
+    { keys: ['Alt+ArrowDown'], label: translate(msg('work.board.keys.down')), group, run: () => actions.rank(1) },
+    { keys: ['a'], label: translate(msg('work.board.keys.archive')), group, run: actions.archive },
   );
-  if (view === 'list') keys.push({ keys: ['o'], label: 'Fold or unfold subtasks', group: GROUP, run: actions.fold });
+  if (view === 'list') keys.push({ keys: ['o'], label: translate(msg('work.board.keys.fold')), group, run: actions.fold });
   keys.push(
-    { keys: ['/'], label: 'Search', group: GROUP, run: actions.search },
-    { keys: ['f'], label: 'Needs you', group: GROUP, run: actions.toggleNeeds },
-    { keys: ['d'], label: 'Hide or show Done', group: GROUP, run: actions.toggleDone },
-    { keys: ['v'], label: 'Next view', group: GROUP, run: actions.nextView },
-    { keys: ['Escape'], label: 'Close the panel, or clear', group: GROUP, run: actions.escape },
+    { keys: ['/'], label: translate(msg('common.search')), group, run: actions.search },
+    { keys: ['f'], label: translate(msg('work.board.keys.needsYou')), group, run: actions.toggleNeeds },
+    { keys: ['d'], label: translate(msg('work.board.keys.toggleDone')), group, run: actions.toggleDone },
+    { keys: ['v'], label: translate(msg('work.board.keys.nextView')), group, run: actions.nextView },
+    { keys: ['Escape'], label: translate(msg('work.board.keys.close')), group, run: actions.escape },
   );
   return keys;
 }

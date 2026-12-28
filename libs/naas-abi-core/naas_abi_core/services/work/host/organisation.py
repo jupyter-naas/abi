@@ -908,7 +908,7 @@ def compose_organisation(
         proposal_store,
         coordinators,
         conversations,
-        OrganisationProposalTasks(scope),
+        OrganisationProposalTasks(scope, audit=binding.audit),
         clock=clock,
         every=timings.proposals_every,
         rights=action_rights,

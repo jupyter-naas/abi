@@ -6,11 +6,6 @@ import type { AppItem } from '@/stores/apps';
 import { appsForHomeDesk } from './home-desk-apps';
 import type { DeskSurfaceId } from './home-desk';
 
-const SURFACE_LABELS: Record<DeskSurfaceId, string> = {
-  chat: 'Chat',
-  files: 'Files',
-};
-
 export type HomeFileMenuRow =
   | {
       kind: 'item';
@@ -32,6 +27,8 @@ export function buildHomeFileMenuRows(params: {
   workspaceId: string;
   isMobile: boolean;
   surfaces: DeskSurfaceId[];
+  /** A surface's name in the page's language (the rail's: `useNavText().label`). */
+  surfaceLabel: (section: DeskSurfaceId) => string;
   apps: AppItem[];
   starredItems: StarredItem[];
   onOpenSurface: (section: DeskSurfaceId) => void;
@@ -42,6 +39,7 @@ export function buildHomeFileMenuRows(params: {
     workspaceId,
     isMobile,
     surfaces,
+    surfaceLabel,
     apps,
     starredItems,
     onOpenSurface,
@@ -55,7 +53,7 @@ export function buildHomeFileMenuRows(params: {
     rows.push({
       kind: 'item',
       id: `surface-${section}`,
-      label: SURFACE_LABELS[section],
+      label: surfaceLabel(section),
       href: getWorkspacePath(workspaceId, `/${section}`),
       navigate: () => onOpenSurface(section),
     });

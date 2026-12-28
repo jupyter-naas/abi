@@ -303,21 +303,20 @@ def test_a_covered_eq_takes_the_form_of_the_index_keys(compiler):
         assert (clause, params) == (before, plain)
 
 
-def test_a_covered_order_puts_the_bounded_text_before_the_full_text(compiler):
+def test_an_order_puts_the_bounded_text_before_the_full_text(compiler):
     parts, placeholders, values = compiler.order_keys(
-        ("rank", "asc"), COLUMN, [3, 0, "r1", "t1"]
+        ("rank", "asc"), [3, 0, "r1", "t1"]
     )
-    plain = compiler.order_keys(("rank", "asc"), None, [3, 0, "r1", "t1"])
+    rank, numeric, text = compiler.sort_parts("rank")
     if compiler.pg:
-        rank, numeric, text = compiler.sort_parts("rank")
         assert parts == [rank, numeric, f"left({text}, 256)", text, 'id COLLATE "C"']
         assert values == [3, "0", "r1", "r1", "t1"]
         assert placeholders[2] == "left(%s, 256)"
     else:
-        assert (parts, placeholders, values) == plain
-    assert compiler.order_keys(None, COLUMN, ["t1"]) == compiler.order_keys(
-        None, None, ["t1"]
-    )
+        assert parts == [rank, numeric, text, "id COLLATE BINARY"]
+        assert values == [3, "0", "r1", "t1"]
+        assert placeholders == ["?"] * 4
+    assert compiler.order_keys(None, ["t1"])[1:] == ([compiler.p], ["t1"])
 
 
 def test_a_range_on_text_bounds_the_index_prefix_on_postgresql_only(compiler):

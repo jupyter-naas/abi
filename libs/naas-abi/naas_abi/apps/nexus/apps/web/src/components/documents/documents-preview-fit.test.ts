@@ -29,6 +29,7 @@ import {
   DOCUMENTS_PAGE_WIDTH,
   DOCUMENTS_PAGE_MIN_HEIGHT,
   DOCUMENTS_PREVIEW_GUTTER_PX,
+  DOCUMENTS_READ_MAX_WIDTH,
   SLIDES_STAGE_HEIGHT,
 } from './documents-preview-fit';
 import { SLIDES_PDF_FROM_DOM_SCRIPT_ID } from './documents-pptx-from-dom';
@@ -201,6 +202,32 @@ describe('prepareSectionsPreviewHtml', () => {
     expect(SLIDES_PDF_EXPORT_ACK_MS).toBeGreaterThan(0);
     const twice = prepareSectionsPreviewHtml(once);
     expect(twice).toBe(once);
+  });
+
+  it('reads on a phone as one column at the screen width: no A4 sheet, no pagination (#2114)', () => {
+    const src = '<!doctype html><html><head><style>.document { width: 816px; }</style></head><body><main class="document"><section class="page"><h1>T</h1></section></main></body></html>';
+    const read = prepareSectionsPreviewHtml(src, { read: true });
+    const fitStart = read.indexOf(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`);
+    const css = read.slice(fitStart, read.indexOf('</style>', fitStart));
+    expect(css).toContain('width: auto !important');
+    expect(css).toContain(`max-width: ${DOCUMENTS_READ_MAX_WIDTH}px !important`);
+    expect(css).toContain('text-size-adjust: 100%');
+    // A template's 100vh body never holds the column at the frame's height.
+    expect(css).toMatch(/html, body \{[^}]*min-height: 0 !important/);
+    expect(css).toContain('body.document-has-menubar .document,\n  .document {');
+    expect(css).not.toContain(`${DOCUMENTS_PAGE_WIDTH}px`);
+    expect(css).not.toContain('.letter-page');
+    // The bridge skips the paginator and measures the column, with no sheet as a floor.
+    expect(read).toContain('var READ = true;');
+    expect(read).toContain('if (!READ) paginateDocument();');
+    expect(read).toContain('if (READ) return Math.max(1, Math.ceil(');
+    // Read stays read: the computer's A4 rules are never added on top.
+    expect(read.match(new RegExp(`id="${SLIDES_PREVIEW_FIT_STYLE_ID}"`, 'g'))).toHaveLength(1);
+    expect(prepareSectionsPreviewHtml(read, { read: true })).toBe(read);
+    // A computer keeps its paginated A4 sheets.
+    const page = prepareSectionsPreviewHtml(src);
+    expect(page).toContain('var READ = false;');
+    expect(page).toContain(`width: ${DOCUMENTS_PAGE_WIDTH}px !important`);
   });
 
   it('strips the seed viewport-fit scaler and inlines a small hero', () => {

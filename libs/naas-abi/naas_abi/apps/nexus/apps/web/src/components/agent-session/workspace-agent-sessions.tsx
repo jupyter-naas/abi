@@ -11,6 +11,7 @@
  * are read again at once.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { msg, translate } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
@@ -135,7 +136,7 @@ export function WorkspaceAgentSessionsProvider({
           });
         },
         (err: unknown) => {
-          if (!signal.aborted) setError(err instanceof Error ? err.message : 'The sessions could not be read');
+          if (!signal.aborted) setError(err instanceof Error ? err.message : translate(msg('agentSessions.listFailed')));
         },
       ),
     POLL_MS,
@@ -178,7 +179,7 @@ export function WorkspaceAgentSessionsProvider({
         moreRead.current = null;
         setLoadingMore(false);
         setFailedCursor(from);
-        setError(err instanceof Error ? err.message : 'The sessions could not be read');
+        setError(err instanceof Error ? err.message : translate(msg('agentSessions.listFailed')));
       },
     );
   }, [api, workspaceId]);

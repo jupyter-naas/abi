@@ -87,6 +87,14 @@ from naas_abi_core.services.agent.ontologies.modules.AgentEventOntology import (
 )
 from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
+from naas_abi_core.services.model_registry.model_errors import (
+    MODEL_ERROR,
+    MODEL_ERROR_SENTENCES,
+    MODEL_RATE_LIMITED,
+    describe_model_error,
+    is_provider_failure,
+    model_error_sentence,
+)
 from sse_starlette.sse import EventSourceResponse
 
 from .tools.default_tools import default_tools
@@ -165,6 +173,9 @@ def _surface_refusal(response: AIMessage) -> AIMessage:
 
 def _friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    sentence = model_error_sentence(exc)
+    if sentence is not None:
+        return sentence
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -182,7 +193,7 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         or "rate limited" in lowered
         or "temporarily rate-limited" in lowered
     ):
-        return "This model is rate limited. Pick another model in the agent menu and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_RATE_LIMITED]
     if (
         "contextwindowexceeded" in lowered.replace(" ", "")
         or "context window" in lowered
@@ -191,8 +202,8 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         if slides_turn_active():
             return (
                 "This deck is too large to load in one read. "
-                "Use list_slides_sections and write_slides_sections; "
-                "do not read_file the whole deck.html."
+                "Use read_deck for its outline and read_slide for one slide; "
+                "do not read_file its files."
             )
         if documents_turn_active():
             return (
@@ -222,8 +233,8 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         or "provider returned error" in lowered
         or (len(text) > 160 and ("{" in text or "'error'" in text or '"error"' in text))
     ):
-        return "The model provider failed. Pick another model and try again."
-    return text or "The model provider failed. Pick another model and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_ERROR]
+    return text or MODEL_ERROR_SENTENCES[MODEL_ERROR]
 
 
 # Documents/Slides ChatOpenAI registrations often use timeout=120 and
@@ -1438,7 +1449,9 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 - If the input is already well-formatted, make minimal changes."""
                 )
             ),
-            HumanMessage(content=(f"Initial content:\n{response.content}")),
+            HumanMessage(
+                content=(f"Initial content:\n{self._content_to_text(response.content)}")
+            ),
         ]
 
         try:
@@ -1450,19 +1463,17 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 f"Markdown pretty display response: {formatted_response.content}"
             )
 
-            formatted = formatted_response.content
-            if (
-                not isinstance(formatted, str)
-                or not formatted.strip()
-                or getattr(formatted_response, "tool_calls", None)
-            ):
+            # A list of blocks from the Responses API and Bedrock Converse.
+            formatted = self._content_to_text(formatted_response.content)
+            if not formatted.strip() or getattr(formatted_response, "tool_calls", None):
                 return response
 
             response.content = formatted.strip()
             return response
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                f"Markdown pretty display failed for agent '{self._name}': {e}"
+                f"Markdown pretty display failed for agent '{self._name}': "
+                f"{describe_model_error(e)}"
             )
             return response
 
@@ -1768,8 +1779,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         if not extracted or cleaned.strip():
             return message
         if not all(
-            str(call.get("name") or "").startswith("transfer_to_")
-            for call in extracted
+            str(call.get("name") or "").startswith("transfer_to_") for call in extracted
         ):
             return message
 
@@ -2147,7 +2157,11 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
             else:
                 response = chat_model.invoke(messages)
         except Exception as e:  # noqa: BLE001
-            logger.error(f"Model invocation failed for agent '{self._name}': {e}")
+            # Never the text: a provider's can hold credentials or the prompt.
+            logger.error(
+                f"Model invocation failed for agent '{self._name}': "
+                f"{describe_model_error(e)}"
+            )
             return Command(
                 goto="__end__",
                 update={
@@ -3286,9 +3300,16 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
                 # raise `KeyError` from inside the logging call and mask the real
                 # failure. `logger.opt(exception=True)` attaches the traceback
                 # without touching the message.
-                logger.opt(exception=True).error(
-                    f"Agent invoke thread error for '{self._name}': {e}"
-                )
+                if is_provider_failure(e):
+                    # A provider's failure: its text and traceback stay out.
+                    logger.error(
+                        f"Agent invoke thread error for '{self._name}': "
+                        f"{describe_model_error(e)}"
+                    )
+                else:
+                    logger.opt(exception=True).error(
+                        f"Agent invoke thread error for '{self._name}': {e}"
+                    )
                 final_state = _friendly_model_invoke_error(e)
             self._event_queue.put(FinalStateEvent(payload=final_state))
 

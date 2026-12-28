@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import { OfficeCreateLoader } from './office-create-loader';

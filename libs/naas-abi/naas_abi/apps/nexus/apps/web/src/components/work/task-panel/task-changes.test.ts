@@ -31,7 +31,7 @@ import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { draftsKey } from '@/lib/work/task-changes';
 import { CHANGES_READ_DELAY_MS } from './use-changes';
 import type { Project, Round, Task, TaskDetail, TaskDiff, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
-import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeNote, fakeTask, fakeWorkflow } from '@/lib/work/testing';
+import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeNote, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { TaskPanel } from './task-panel';
 
 const PROJECT: Project = {

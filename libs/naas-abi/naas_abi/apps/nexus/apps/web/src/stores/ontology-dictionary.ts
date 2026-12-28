@@ -5,6 +5,14 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import type { DictionaryLink, DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import type { OntologyDeclaration } from '@/lib/ontology-dashboard';
+import { msg, translate, type MessageValues } from '@/i18n/message';
+
+/**
+ * The store's failures, in the page's language: the shell's sidebar, the Ontology and Search pages
+ * show `error` and a refresh's message as text, so they are written when they happen.
+ */
+const failure = (key: 'refreshFailed' | 'loadFailedStatus' | 'invalidResponse' | 'metadataUnavailable' | 'loadFailed', values?: MessageValues) =>
+  translate(msg(`shell.sidebar.ontology.dictionaryStore.${key}`, values));
 
 type DictionaryState = {
   workspaceId: string | null;
@@ -43,7 +51,7 @@ export const useOntologyDictionaryStore = create<DictionaryState>((set, get) => 
     const response = await authFetch(`${getApiUrl()}/api/ontology/bfo-bucket/refresh?${query}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ iri }),
     });
-    if (!response.ok) throw new Error(`Could not refresh the BFO bucket (${response.status}).`);
+    if (!response.ok) throw new Error(failure('refreshFailed', { status: response.status }));
     const bucket: string | null = (await response.json()).bfoBucket ?? null;
     if (get().workspaceId === workspaceId) set({ terms: withBfoBucket(get().terms, iri, bucket) });
     return bucket;
@@ -60,14 +68,14 @@ export const useOntologyDictionaryStore = create<DictionaryState>((set, get) => 
     try {
       const query = new URLSearchParams({ workspace_id: workspaceId, ...(fresh ? { fresh: 'true' } : {}) });
       const response = await authFetch(`${getApiUrl()}/api/ontology/dictionary?${query}`);
-      if (!response.ok) throw new Error(`Could not load the workspace dictionary (${response.status}).`);
+      if (!response.ok) throw new Error(failure('loadFailedStatus', { status: response.status }));
       const data = await response.json();
-      if (!Array.isArray(data.items)) throw new Error('The dictionary response is invalid.');
-      if (!Array.isArray(data.ontologies) || data.items.some((term: DictionaryTerm) => !term.metadata)) throw new Error('Ontology metadata is unavailable. Refresh after the API has updated.');
+      if (!Array.isArray(data.items)) throw new Error(failure('invalidResponse'));
+      if (!Array.isArray(data.ontologies) || data.items.some((term: DictionaryTerm) => !term.metadata)) throw new Error(failure('metadataUnavailable'));
       if (request === generation) set({ terms: data.items, ontologies: data.ontologies, fileCount: data.file_count,
         loadedFileCount: data.loaded_file_count, errors: data.errors || [], loading: false });
     } catch (err) {
-      if (request === generation) set({ loading: false, error: err instanceof Error ? err.message : 'Could not load the workspace dictionary.' });
+      if (request === generation) set({ loading: false, error: err instanceof Error ? err.message : failure('loadFailed') });
     }
   },
 }));

@@ -1,3 +1,4 @@
+import { msg } from '@/i18n/message';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {classTerms,explorerQuery,explorerRequest,explorerScope,explorerScopeHasMultipleGraphs,explorerShowsGraphHint,graphMode,groupComposerViews,groupSearchHitsByClass,instanceGraphsHint,mergeInstanceHits,openGraphResource,toggleValue,graphModule} from './graph-explorer';
@@ -9,7 +10,7 @@ test('an instance in several graphs is one row, its graphs counted', () => {
     {uri:'urn:Acme',label:'Acme',graph_uri:'urn:g2'},
   ]);
   assert.deepEqual(rows.map((row) => [row.uri, row.graph_uri, row.graph_uris]), [['urn:Acme','urn:g1',['urn:g1','urn:g2']], ['urn:Bob','urn:g1',['urn:g1']]]);
-  assert.deepEqual(instanceGraphsHint(['urn:g1','urn:g2'], {'urn:g1':'Sales'}), {text:'2 graphs', title:'Sales\nurn:g2'});
+  assert.deepEqual(instanceGraphsHint(['urn:g1','urn:g2'], {'urn:g1':'Sales'}), {text:msg('common.graphCount',{count:2}), title:'Sales\nurn:g2'});
   assert.deepEqual(instanceGraphsHint(['urn:g1'], {'urn:g1':'Sales'}), {text:'Sales', title:'Sales'});
   const groups = groupSearchHitsByClass([
     {uri:'urn:Acme',label:'Acme',kind:'individual',class_uri:'urn:Org',class_label:'Org',graph_uri:'urn:g1',instance_count:0},
@@ -111,7 +112,7 @@ test('a graph\'s page keeps the graph and class selection; old Network and Detai
   assert.equal(explorerScope('view=unrecognized').dashboard, true);
 });
 
-test('a workspace reads its own Explorer routes, the platform the admin ones', () => {
+test('a workspace and an organization read their own Explorer routes, the platform the admin ones', () => {
   assert.deepEqual(explorerRequest({ scope: 'workspace', workspaceId: 'ws-1' }, 'overview', { graph_uris: ['urn:g'] }), {
     endpoint: 'explorer/overview',
     body: { workspace_id: 'ws-1', graph_uris: ['urn:g'] },
@@ -119,6 +120,10 @@ test('a workspace reads its own Explorer routes, the platform the admin ones', (
   assert.deepEqual(explorerRequest({ scope: 'platform' }, 'instances', { graph_uris: [], limit: 50 }), {
     endpoint: 'admin/explorer/instances',
     body: { graph_uris: [], limit: 50 },
+  });
+  assert.deepEqual(explorerRequest({ scope: 'organization', orgId: 'org 1' }, 'catalog', { graph_uris: [] }), {
+    endpoint: 'organizations/org%201/explorer/catalog',
+    body: { graph_uris: [] },
   });
 });
 

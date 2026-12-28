@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import {
   downloadConversationTranscript,
@@ -24,6 +25,8 @@ interface ChatExportButtonProps {
  * Uses the same client transcript helpers as the right AI pane.
  */
 export function ChatExportButton({ className, conversationId }: ChatExportButtonProps) {
+  const t = useTranslations('chat.exportMenu');
+  const tc = useTranslations('common');
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -83,8 +86,8 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
           'text-muted-foreground hover:bg-muted hover:text-foreground',
           open && 'bg-muted text-foreground'
         )}
-        title="More"
-        aria-label="More chat actions"
+        title={tc('more')}
+        aria-label={t('moreActions')}
         aria-expanded={open}
         aria-haspopup="menu"
       >
@@ -94,8 +97,8 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
       {open && (
         <div
           role="menu"
-          aria-label="Chat actions"
-          className="absolute right-0 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
+          aria-label={t('actions')}
+          className="absolute end-0 top-full z-40 mt-1 w-52 rounded-md border border-border bg-popover py-1 shadow-lg"
         >
           <button
             type="button"
@@ -103,13 +106,13 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
             disabled={!canExport}
             onClick={() => handleExport('md')}
             className={cn(
-              'flex w-full px-3 py-2 text-left text-xs transition-colors',
+              'flex w-full px-3 py-2 text-start text-xs transition-colors',
               canExport
                 ? 'text-foreground hover:bg-muted'
                 : 'cursor-not-allowed text-muted-foreground'
             )}
           >
-            Export transcript
+            {t('transcript')}
           </button>
           <button
             type="button"
@@ -117,13 +120,13 @@ export function ChatExportButton({ className, conversationId }: ChatExportButton
             disabled={!canExport}
             onClick={() => handleExport('txt')}
             className={cn(
-              'flex w-full px-3 py-2 text-left text-xs transition-colors',
+              'flex w-full px-3 py-2 text-start text-xs transition-colors',
               canExport
                 ? 'text-foreground hover:bg-muted'
                 : 'cursor-not-allowed text-muted-foreground'
             )}
           >
-            Export as text
+            {t('text')}
           </button>
         </div>
       )}

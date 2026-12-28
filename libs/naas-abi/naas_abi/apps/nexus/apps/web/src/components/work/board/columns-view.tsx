@@ -13,6 +13,7 @@ import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react'
 import { DndContext, DragOverlay, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { dropMove, type BoardColumn } from '@/lib/work/board-model';
@@ -112,6 +113,7 @@ const ColumnView = memo(function ColumnView({
   lifted,
   ...props
 }: BoardViewProps & { column: BoardColumn; lifted: Task | null }) {
+  const tr = useTranslations('work.card');
   const { setNodeRef, isOver } = useDroppable({ id: columnDropKey(column.key) });
   const [limit, setLimit] = useState(CARDS_PER_COLUMN);
   const selectedAt = props.selected === null ? -1 : column.tasks.findIndex((task) => task.id === props.selected);
@@ -128,7 +130,7 @@ const ColumnView = memo(function ColumnView({
   return (
     <section
       className={cn('work-column', refuses && 'work-column-refuses')}
-      aria-label={`${column.label}, ${column.tasks.length} ${column.tasks.length === 1 ? 'task' : 'tasks'}`}
+      aria-label={tr('columnTasks', { column: column.label, count: column.tasks.length })}
       data-column={column.key}
     >
       <header className="work-column-header">
@@ -149,11 +151,11 @@ const ColumnView = memo(function ColumnView({
             />
           ))}
         </SortableContext>
-        {column.tasks.length === 0 && <li className="work-column-empty">No task</li>}
+        {column.tasks.length === 0 && <li className="work-column-empty">{tr('noTask')}</li>}
       </ul>
       {more > 0 && (
         <Button variant="ghost" size="sm" className="work-column-more" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
-          Show {Math.min(more, CARDS_PER_COLUMN)} more of {more}
+          {tr('showMore', { count: Math.min(more, CARDS_PER_COLUMN), more })}
         </Button>
       )}
     </section>
@@ -175,6 +177,7 @@ const SortableCard = memo(function SortableCard({
   onSelect: (taskId: number) => void;
   onOpen: (taskId: number) => void;
 }) {
+  const tr = useTranslations('work.card');
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: taskKey(task.id),
     disabled: !movable,
@@ -190,7 +193,7 @@ const SortableCard = memo(function SortableCard({
         // One card is in the Tab order: the selected one (j / k move it).
         tabIndex={selected ? 0 : -1}
         aria-pressed={selected}
-        aria-roledescription={movable ? 'draggable task' : 'task'}
+        aria-roledescription={movable ? tr('draggable') : tr('task')}
         aria-label={`#${task.id} ${task.title}${info.needs ? `. ${info.needs.text}` : ''}`}
         className={cn('work-card', selected && 'work-card-selected')}
         data-work-card=""

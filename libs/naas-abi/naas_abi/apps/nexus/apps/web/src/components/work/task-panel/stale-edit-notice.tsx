@@ -6,6 +6,7 @@
  * keep mine (save it over theirs) or take theirs (drop the draft).
  */
 import { AlertTriangle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { timeAgo } from '@/lib/notifications/inbox-model';
@@ -36,30 +37,30 @@ export function StaleEditNotice({
   onKeepMine: () => void;
   onTakeTheirs: () => void;
 }) {
+  const t = useTranslations('work.stale');
   const edit = lastEditOf(stale.read.history, field);
-  const who = edit ? authorLabel(edit, definition) : 'Someone';
+  const who = edit ? authorLabel(edit, definition) : t('someone');
   const when = edit ? ` ${timeAgo(edit.at)}` : '';
   const theirs = stale.stored[field];
   return (
     <Notice tone="warning" icon={<AlertTriangle size={14} aria-hidden="true" />} className="work-panel-stale">
       <p>
-        <strong>{who}</strong> changed the {field}
-        {when}, after you started to edit it. Nothing was saved: your text is still here.
+        {t.rich('changed', { who, field, when, b: (chunks) => <strong>{chunks}</strong> })}
       </p>
       <div className="work-panel-stale-theirs" data-testid="work-stale-theirs">
-        <p className="work-panel-stale-label">The saved {field}:</p>
+        <p className="work-panel-stale-label">{t('saved', { field })}</p>
         {field === 'description' ? (
-          theirs ? <Markdown text={theirs} /> : <p className="work-panel-none">No description.</p>
+          theirs ? <Markdown text={theirs} /> : <p className="work-panel-none">{t('noDescription')}</p>
         ) : (
           <p>{theirs}</p>
         )}
       </div>
       <div className="work-panel-stale-actions">
         <Button size="sm" variant="secondary" disabled={saving} onClick={onKeepMine} data-testid="work-stale-keep">
-          Keep mine
+          {t('keepMine')}
         </Button>
         <Button size="sm" variant="ghost" disabled={saving} onClick={onTakeTheirs} data-testid="work-stale-take">
-          Take theirs
+          {t('takeTheirs')}
         </Button>
       </div>
     </Notice>

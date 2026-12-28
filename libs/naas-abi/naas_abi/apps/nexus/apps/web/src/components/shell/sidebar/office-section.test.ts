@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { testText } from '@/i18n/testing';
 import { DOCUMENTS_SECTION } from './documents-section';
 import { officeDetailEmptyCopy } from './office-section';
 import { SHEETS_SECTION } from './sheets-section';
@@ -9,6 +10,7 @@ import { SLIDES_SECTION } from './slides-section';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => readFileSync(join(here, file), 'utf8');
+const english = testText();
 
 describe('OfficeSection', () => {
   const src = read('office-section.tsx');
@@ -54,16 +56,16 @@ describe.each([
   },
 ])('$tree sidebar views', ({ config, file, tree, detail, detailId, detailComponent, prefix, empty }) => {
   it(`shows ${tree} and ${detail} under the title`, () => {
-    expect(config.views.tree.label).toBe(tree);
-    expect(config.views.detail.label).toBe(detail);
+    expect(english(config.views.tree.label)).toBe(tree);
+    expect(english(config.views.detail.label)).toBe(detail);
     expect(config.views.detail.id).toBe(detailId);
     expect(config.kind.testIdPrefix).toBe(prefix);
     expect(read(file)).toContain(detailComponent);
   });
 
   it('does not treat a leftover selected slug as a loading detail view', () => {
-    expect(officeDetailEmptyCopy(config.views.detail, false)).toBe(empty[0]);
-    expect(officeDetailEmptyCopy(config.views.detail, true)).toBe(empty[1]);
+    expect(english(officeDetailEmptyCopy(config.views.detail, false))).toBe(empty[0]);
+    expect(english(officeDetailEmptyCopy(config.views.detail, true))).toBe(empty[1]);
   });
 });
 

@@ -27,7 +27,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     AccessDeniedError,
     BranchNameConflictError,
     BranchNotFoundError,
+    Commit,
     FileWrite,
+    HeadMovedError,
     MergeBlockedError,
     MergeConflictError,
     ProposalHeadChangedError,
@@ -1088,6 +1090,49 @@ def test_upsert_files_gives_up_after_3_attempts() -> None:
             branch="dev",
         )
     assert session.count("PATCH", "/repos/o/r/git/refs/heads/dev") == 3
+
+
+def _conditional_write(session: FakeSession, expected_head: str) -> Commit:
+    return _adapter(session).upsert_files(
+        repo_id="o/r",
+        files=[FileWrite(path="a", content="a")],
+        message="m",
+        branch="dev",
+        expected_head=expected_head,
+    )
+
+
+def test_a_conditional_write_commits_on_the_head_it_expects() -> None:
+    session = _tree_routes(FakeSession(), existing=set())
+    session.on("PATCH", "/repos/o/r/git/refs/heads/dev", FakeResponse(200, {}))
+    assert _conditional_write(session, BASE).sha == HEAD
+    made = session.find("POST", "/repos/o/r/git/commits")["json"]
+    assert made["parents"] == [BASE]
+    assert session.find("PATCH", "/repos/o/r/git/refs/heads/dev")["json"] == {
+        "sha": HEAD,
+        "force": False,
+    }
+
+
+def test_a_conditional_write_on_an_old_head_sends_nothing() -> None:
+    session = _tree_routes(FakeSession(), existing=set())
+    with pytest.raises(HeadMovedError) as error:
+        _conditional_write(session, "0" * 40)
+    assert error.value.head == BASE
+    assert {call["method"] for call in session.calls} == {"GET"}
+
+
+def test_a_conditional_write_that_loses_the_race_is_not_tried_again() -> None:
+    session = _tree_routes(FakeSession(), existing=set())
+    session.on(
+        "PATCH",
+        "/repos/o/r/git/refs/heads/dev",
+        FakeResponse(422, {"message": "Update is not a fast forward"}),
+        FakeResponse(200, {}),
+    )
+    with pytest.raises(HeadMovedError):
+        _conditional_write(session, BASE)
+    assert session.count("PATCH", "/repos/o/r/git/refs/heads/dev") == 1
 
 
 def test_upsert_files_with_only_missing_deletes_changes_nothing() -> None:

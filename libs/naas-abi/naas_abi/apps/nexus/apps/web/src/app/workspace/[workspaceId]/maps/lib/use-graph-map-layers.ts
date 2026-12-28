@@ -1,5 +1,6 @@
 "use client";
 import {useEffect, useState} from 'react';
+import {msg, translate} from '@/i18n/message';
 import {getApiUrl} from '@/lib/config';
 import { authCredentials, getAuthHeader, selectSession, useAuthStore } from '@/stores/auth';
 import {useWorkspaceStore} from '@/stores/workspace';
@@ -24,11 +25,12 @@ function loadGraphLayers(workspaceId: string, token: string): Promise<GraphMapDa
   const promise = fetch(`${getApiUrl()}/api/maps/layers?workspace_id=${encodeURIComponent(workspaceId)}`, {headers: getAuthHeader(), credentials: authCredentials(), cache: 'no-store'})
     .then(async res => {
       if (res.status === 404) return {layers: []};
-      if (!res.ok) throw new Error('Unable to load graph map layers');
+      // `error` is a string (the sidebar and Settings › Maps show it), in the page's language.
+      if (!res.ok) throw new Error(translate(msg('shell.sidebar.maps.errors.loadGraphLayers')));
       return res.json();
     })
     .then(data => {
-      const ids = new Set(MAPS_DATASETS.map(d => d.id));
+      const ids = new Set<string>(MAPS_DATASETS.map(d => d.id));
       return (Array.isArray(data.layers) ? data.layers : []).filter((d: GraphMapDataset) => d && typeof d.id === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(d.id) && typeof d.title === 'string' && typeof d.graphUri === 'string' && !ids.has(d.id));
     });
   const entry = {at: Date.now(), promise};

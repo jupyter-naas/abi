@@ -87,7 +87,8 @@ def event_ontology_files() -> list[Path]:
     return sorted(_SERVICES.glob("*/ontologies/modules/*EventOntology.ttl"))
 
 
-def _text(value: str) -> str:
+def text_literal(value: str) -> str:
+    """``value`` as an English Turtle literal (``"..."@en``)."""
     return Literal(value, lang="en").n3()
 
 
@@ -103,11 +104,11 @@ def _action_type(catalog: ActionCatalog, spec: ActionSpec) -> str:
     lines = [
         f"<{action_iri(catalog.service, spec.name)}> a owl:Class ;",
         "    rdfs:subClassOf abi:ActionType ;",
-        f"    rdfs:label {_text(catalog.qualified(spec.name))} ;",
-        f"    skos:definition {_text(_definition(catalog, spec))} ;",
+        f"    rdfs:label {text_literal(catalog.qualified(spec.name))} ;",
+        f"    skos:definition {text_literal(_definition(catalog, spec))} ;",
     ]
     if spec.description:
-        lines.append(f"    rdfs:comment {_text(spec.description)} ;")
+        lines.append(f"    rdfs:comment {text_literal(spec.description)} ;")
     lines += [
         f"    abi:iamAction {Literal(catalog.qualified(spec.name)).n3()} ;",
         f"    abi:actionLevel {Literal(spec.level).n3()} .",
@@ -131,8 +132,8 @@ def render_action_types(
 @prefix abi: <{ABI}> .
 
 <{file.ontology}> a owl:Ontology ;
-  dc:title {_text(file.title)} ;
-  dc:description {_text(file.description)} ;
+  dc:title {text_literal(file.title)} ;
+  dc:description {text_literal(file.description)} ;
   dc:license <https://creativecommons.org/licenses/by/4.0/> ;
   owl:imports <{ACTION_ONTOLOGY}> ;
   abi:pythonPackage {Literal(file.python_package).n3()} ;

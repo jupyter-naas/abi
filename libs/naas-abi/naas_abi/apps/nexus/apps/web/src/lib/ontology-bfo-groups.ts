@@ -53,6 +53,9 @@ export function referencedClasses(terms: DictionaryTerm[], allTerms: DictionaryT
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The bucket of a class that reaches no BFO root. */
+const UNKNOWN_BUCKET = 'Unknown';
+
 /** Display order of the BFO 7 Buckets view: the process first, then what frames and fills it. */
 export const BFO_GROUP_ORDER = [
   'Process', 'Temporal Region', 'Material Entity', 'Site', 'GDC', 'Quality', 'Realizable', 'Entity', 'Unknown',
@@ -73,7 +76,8 @@ export function groupClassesByBfoBucket(terms: DictionaryTerm[], allTerms: Dicti
   for (const term of [...terms, ...referenced]) {
     if (term.type !== 'entity') continue;
     const iri = resolve(term.id);
-    const type = iri ? BFO_BUCKET_DEFS.find(def => def.uri === iri)?.type ?? 'Unknown' : 'Unknown';
+    // The bucket's type is its key (`BFO_BUCKET_BY_TYPE`), not a label: the views name it.
+    const type = (iri && BFO_BUCKET_DEFS.find(def => def.uri === iri)?.type) || UNKNOWN_BUCKET;
     byType.set(type, [...(byType.get(type) || []), term]);
   }
   return BFO_GROUP_ORDER.map(type => {

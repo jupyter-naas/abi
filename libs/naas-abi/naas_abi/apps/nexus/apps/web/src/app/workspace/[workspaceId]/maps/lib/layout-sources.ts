@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import { getApiUrl } from '@/lib/config';
 import { getAuthHeader, hasSession } from '@/stores/auth';
 import { fetchFeed as aisPins } from '../components/maps-ais';
@@ -15,11 +16,10 @@ import { fetchPins as temperaturePins } from '../components/maps-temperature';
 import { fetchPins as tropicalStormsPins } from '../components/maps-tropical-storms';
 import { fetchPins as volcanoesPins } from '../components/maps-volcanoes';
 import { fetchPins as wildfirePins } from '../components/maps-wildfires';
-import { mapsCustomFeedUrl } from './datasets';
 import type { LayoutEntry } from './layouts';
 import { getImportedMapLayer } from './maps-imported-layers';
 import { feedLayersApi, layoutsApi } from './layouts-api';
-import { fetchMapsFeedPins, normalizeFeedLoad, type MapsFeedResult } from './maps-feed';
+import { fetchApiFeedPins, fetchMapsFeedPins, normalizeFeedLoad, type MapsFeedResult } from './maps-feed';
 import { sharedFeedLoad } from './shared-feed-loads';
 import type { MapsFeedView } from './maps-view';
 
@@ -48,7 +48,7 @@ const BUILTIN_FETCHERS: Record<string, Fetcher> = {
 };
 
 function authHeader(): HeadersInit {
-  if (!hasSession()) throw new Error('Not authenticated');
+  if (!hasSession()) throw new UserError(msg('maps.errors.notAuthenticated'));
   return getAuthHeader();
 }
 
@@ -60,14 +60,14 @@ export function layoutPinSource(
   if (entry.kind === 'imported') {
     return async () => {
       const layer = getImportedMapLayer(workspaceId, entry.id);
-      if (!layer) throw new Error(`Imported layer ${entry.id} not found in this browser`);
+      if (!layer) throw new UserError(msg('maps.errors.importedLayerNotFound'));
       return normalizeFeedLoad(layer.featureCollection);
     };
   }
   const feedId = entry.feedId ?? entry.id;
   if (entry.kind === 'feed') {
-    // API feed: the authed proxy reads the feed's feed_url from the API.
-    return (signal) => fetchMapsFeedPins(mapsCustomFeedUrl(feedId, workspaceId), signal, authHeader());
+    const url = layoutsApi.apiFeedUrl(workspaceId, entry.feedUrl);
+    return url ? (signal) => fetchApiFeedPins(url, signal, authHeader()) : null;
   }
   if (entry.kind === 'stored') {
     // The layer's object, every feature: layers sharing it reuse one request and

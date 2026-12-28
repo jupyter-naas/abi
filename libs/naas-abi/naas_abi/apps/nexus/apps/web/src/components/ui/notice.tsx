@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from './button';
@@ -51,13 +52,14 @@ export function LoadError({
   onRetry: () => void;
   className?: string;
 }) {
+  const t = useTranslations('common');
   return (
     <Notice
       tone="error"
       className={className}
       action={
         <Button size="sm" variant="secondary" onClick={onRetry} data-action="retry">
-          <RefreshCw size={14} aria-hidden="true" /> Try again
+          <RefreshCw size={14} aria-hidden="true" /> {t('tryAgain')}
         </Button>
       }
     >

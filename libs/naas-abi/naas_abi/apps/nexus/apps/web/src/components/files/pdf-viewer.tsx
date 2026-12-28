@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
+import { useTranslations } from 'next-intl';
 
 type SnippetModule = typeof import('@embedpdf/snippet');
 
@@ -29,15 +30,16 @@ export function stabilizePdfViewerScrollbars(instance: Element | null | undefine
 export function PdfViewer({ src, className }: PdfViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<Element | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<boolean>(false);
   const { resolvedTheme } = useTheme();
+  const t = useTranslations('files.preview');
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !src) return;
 
     let cancelled = false;
-    setLoadError(null);
+    setLoadError(false);
 
     (async () => {
       try {
@@ -60,9 +62,9 @@ export function PdfViewer({ src, className }: PdfViewerProps) {
           instance.style.inset = '0';
           instance.style.display = 'block';
         }
-      } catch (err) {
+      } catch {
         if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : 'Failed to load PDF viewer');
+          setLoadError(true);
         }
       }
     })();
@@ -85,7 +87,7 @@ export function PdfViewer({ src, className }: PdfViewerProps) {
       />
       {loadError && (
         <div className="absolute inset-0 flex items-center justify-center p-6 text-sm text-destructive">
-          {loadError}
+          {t('pdfFailed')}
         </div>
       )}
     </div>

@@ -74,4 +74,4 @@ python app.py agent prune-memory --keep-last 20
 ## Caveats
 - The function `list()` shadows Python’s built-in `list` name within this module.
 - `migrate-memory` requires a PostgreSQL URL when `--from postgres`; otherwise it raises a `click.UsageError`.
-- `prune-memory` should be run while threads are idle; the docstring recommends stopping engines (API, Dagster) before migrating or pruning.
+- `prune-memory` should be run while threads are idle; the docstring recommends stopping the engine (API) before migrating or pruning.

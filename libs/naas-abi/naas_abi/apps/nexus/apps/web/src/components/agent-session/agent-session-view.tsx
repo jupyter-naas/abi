@@ -21,6 +21,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowDown, MoreHorizontal, Paperclip, Send, Square, SquareTerminal, Undo2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, type Message } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -76,15 +78,16 @@ const CAN_TAKE_OVER: readonly SessionState[] = ['idle', 'stopped', 'waiting', 'r
 const ENDED: readonly SessionState[] = ['closed', 'failed'];
 
 function UsageMeter({ used, size, cost }: { used: number; size: number; cost: { amount: number; currency: string } | null }) {
+  const t = useTranslations('agentSessions.view');
   const ratio = size > 0 ? Math.min(1, used / size) : 0;
   const percent = Math.round(ratio * 100);
   const costText = cost ? formatCost(cost.amount, cost.currency) : null;
   return (
-    <span className="agent-session-usage" title={`Context: ${used.toLocaleString('en-US')} of ${size.toLocaleString('en-US')} tokens (${percent}%)`}>
+    <span className="agent-session-usage" title={t('contextTitle', { used, size, percent })}>
       <span
         className="agent-session-usage-bar"
         role="meter"
-        aria-label="Context used"
+        aria-label={t('contextUsed')}
         aria-valuemin={0}
         aria-valuemax={size}
         aria-valuenow={used}
@@ -124,6 +127,8 @@ export function AgentSessionView({
   /** Another stream of its events (a work run's): read only, and the session is not read. */
   events?: SessionEventSource;
 }) {
+  const t = useTranslations('agentSessions.view');
+  const tCommon = useTranslations('common');
   const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange, events);
   const viewOnly = readOnly || events !== undefined;
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
@@ -203,12 +208,12 @@ export function AgentSessionView({
 
   // -- actions ------------------------------------------------------------------------
   const report = useCallback(
-    (err: unknown, fallback: string) => {
+    (err: unknown, fallback: Message) => {
       if (isApiError(err, 'turn_running')) {
-        toast({ tone: 'error', title: 'A turn runs already', detail: 'Wait for it to end, or stop it.' });
+        toast({ tone: 'error', title: t('turnRuns'), detail: t('turnRunsDetail') });
         void refresh();
       } else if (isApiError(err, 'capacity')) {
-        toast({ tone: 'error', title: 'No free agent slot. Try again later.' });
+        toast({ tone: 'error', title: t('noSlot') });
       } else if (isApiError(err)) {
         toast({ tone: 'error', title: fallback, detail: err.message });
       } else {
@@ -226,10 +231,10 @@ export function AgentSessionView({
       } catch (err) {
         if (isApiError(err, 'request_not_open')) {
           // Answered or closed already: its answer event shows soon.
-          toast({ tone: 'info', title: 'This request is answered already' });
+          toast({ tone: 'info', title: t('answeredAlready') });
           return true;
         }
-        report(err, 'The answer was not sent');
+        report(err, msg('agentSessions.view.answerNotSent'));
         return false;
       }
     },
@@ -281,10 +286,10 @@ export function AgentSessionView({
         if (isApiError(err, 'conflict')) {
           // Answered by someone else, or closed (the sandbox does not hold the connection any
           // more): its answer event says which, when the session gets one.
-          toast({ tone: 'info', title: 'This request is not open any more' });
+          toast({ tone: 'info', title: t('notOpen') });
           return 'not_open';
         }
-        report(err, 'The answer was not sent');
+        report(err, msg('agentSessions.view.answerNotSent'));
         return 'failed';
       }
     },
@@ -296,19 +301,19 @@ export function AgentSessionView({
     (list: File[]) => {
       if (list.length === 0) return;
       if (filesBlocked.current) {
-        toast({ tone: 'error', title: 'Add files when the agent waits for your message' });
+        toast({ tone: 'error', title: t('addWhenWaits') });
         return;
       }
       const { accepted, tooBig, tooMany } = admit(list, filesNow.current);
       if (tooBig.length > 0) {
         toast({
           tone: 'error',
-          title: tooBig.length === 1 ? 'This file is too big' : 'These files are too big',
-          detail: `A file has at most ${formatBytes(MAX_FILE_BYTES)}: ${tooBig.join(', ')}`,
+          title: t('tooBig', { count: tooBig.length }),
+          detail: t('tooBigDetail', { size: formatBytes(MAX_FILE_BYTES), names: tooBig.join(', ') }),
         });
       }
       if (tooMany.length > 0) {
-        toast({ tone: 'error', title: `A message has at most ${MAX_PROMPT_FILES} files`, detail: tooMany.join(', ') });
+        toast({ tone: 'error', title: t('tooMany', { max: MAX_PROMPT_FILES }), detail: tooMany.join(', ') });
       }
       const added = accepted.map((file) => ({ file, attachment: newAttachment(file) }));
       if (added.length === 0) return;
@@ -320,7 +325,7 @@ export function AgentSessionView({
             dispatchFiles({
               type: 'failed',
               id: attachment.id,
-              error: isApiError(err) ? err.message : 'The file was not added',
+              error: isApiError(err) ? err.message : t('fileNotAdded'),
             }),
         );
       }
@@ -343,7 +348,7 @@ export function AgentSessionView({
       setFollowing(true);
     } catch (err) {
       if (isApiError(err, 'invalid')) setPromptError(err.message);
-      else report(err, 'The message was not sent');
+      else report(err, msg('agentSessions.view.messageNotSent'));
     } finally {
       setSending(false);
     }
@@ -354,7 +359,7 @@ export function AgentSessionView({
     try {
       await api.cancel(sessionId);
     } catch (err) {
-      report(err, 'The turn was not stopped');
+      report(err, msg('agentSessions.view.turnNotStopped'));
     } finally {
       setStopping(false);
     }
@@ -364,7 +369,7 @@ export function AgentSessionView({
     try {
       await api.resume(sessionId);
     } catch (err) {
-      report(err, 'The session did not resume');
+      report(err, msg('agentSessions.view.notResumed'));
     }
   };
 
@@ -375,7 +380,7 @@ export function AgentSessionView({
       setConfirmClose(false);
       void refresh();
     } catch (err) {
-      report(err, 'The session was not closed');
+      report(err, msg('agentSessions.view.notClosed'));
     } finally {
       setClosing(false);
     }
@@ -395,7 +400,7 @@ export function AgentSessionView({
         setConfirmTakeOver(true);
       } else {
         setConfirmTakeOver(false);
-        report(err, 'The terminal did not start');
+        report(err, msg('agentSessions.view.terminalNotStarted'));
       }
     } finally {
       setTakingOver(false);
@@ -413,7 +418,7 @@ export function AgentSessionView({
       await api.giveBack(sessionId);
       void refresh();
     } catch (err) {
-      report(err, 'The terminal was not given back');
+      report(err, msg('agentSessions.view.terminalNotGivenBack'));
     } finally {
       setGivingBack(false);
     }
@@ -444,9 +449,9 @@ export function AgentSessionView({
 
   const menu = useMemo<MenuEntry[]>(
     () => [
-      { id: 'resume', label: 'Resume', disabled: state !== 'stopped', onSelect: () => void resume() },
+      { id: 'resume', label: t('resume'), disabled: state !== 'stopped', onSelect: () => void resume() },
       { kind: 'separator', id: 'sep' },
-      { id: 'close', label: 'Close the session', destructive: true, disabled: state === 'closed', keepOpen: false, onSelect: () => setConfirmClose(true) },
+      { id: 'close', label: t('closeSession'), destructive: true, disabled: state === 'closed', keepOpen: false, onSelect: () => setConfirmClose(true) },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state],
@@ -457,12 +462,12 @@ export function AgentSessionView({
     return (
       <EmptyState
         className="agent-session-missing"
-        title="This session was not found"
-        description="It does not exist, or it is not yours."
+        title={t('notFound')}
+        description={t('notFoundDetail')}
         action={
           listHref ? (
             <Link href={listHref} className="agent-session-link">
-              Back to the sessions
+              {t('backToSessions')}
             </Link>
           ) : undefined
         }
@@ -472,7 +477,7 @@ export function AgentSessionView({
   if (error?.kind === 'forbidden') {
     return (
       <div className="agent-session-missing">
-        <Notice tone="error">You may not open this session.</Notice>
+        <Notice tone="error">{t('forbidden')}</Notice>
       </div>
     );
   }
@@ -484,7 +489,7 @@ export function AgentSessionView({
     );
   }
   if (!session && !events)
-    return <Loading label={follow === 'reconnecting' ? 'The session could not be read. Trying again…' : 'Loading the session…'} />;
+    return <Loading label={follow === 'reconnecting' ? t('tryingAgain') : t('loading')} />;
 
   const profile = session ? profileName?.(session.profile_id) || session.profile_id : '';
   const title = session ? session.title || profile : (events?.title ?? '');
@@ -531,7 +536,7 @@ export function AgentSessionView({
               data-testid="agent-session-placement"
               data-direct={view.placement.direct ? '' : undefined}
               data-refused={view.placement.directRefused.length ? '' : undefined}
-              title={`Machine ${view.placement.machineId}`}
+              title={t('machine', { id: view.placement.machineId })}
             >
               {placementText(view.placement, machineName)}
             </p>
@@ -546,8 +551,8 @@ export function AgentSessionView({
             </Badge>
           )}
           {follow === 'reconnecting' && (
-            <Badge variant="warning" title="The connection dropped: it connects again">
-              Reconnecting…
+            <Badge variant="warning" title={t('reconnectingHint')}>
+              {t('reconnecting')}
             </Badge>
           )}
           {canTakeOver && (
@@ -556,11 +561,11 @@ export function AgentSessionView({
               variant="secondary"
               onClick={startTakeOver}
               disabled={takingOver}
-              title="Work in the agent's own terminal, in the same session"
+              title={t('takeOverHint')}
               data-testid="agent-session-take-over"
             >
               {takingOver ? <Spinner size={12} /> : <SquareTerminal size={12} aria-hidden="true" />}
-              Take over
+              {t('takeOver')}
             </Button>
           )}
           {!viewOnly && takenOver && (
@@ -569,17 +574,17 @@ export function AgentSessionView({
               variant="secondary"
               onClick={() => void giveBack()}
               disabled={givingBack}
-              title="Stop the terminal and give the session back to the agent"
+              title={t('giveBackHint')}
               data-testid="agent-session-give-back"
             >
               {givingBack ? <Spinner size={12} /> : <Undo2 size={12} aria-hidden="true" />}
-              Give back
+              {t('giveBack')}
             </Button>
           )}
           {canStop && (
             <Button size="sm" variant="secondary" onClick={() => void stop()} disabled={stopping} data-testid="agent-session-stop">
               {stopping ? <Spinner size={12} /> : <Square size={12} aria-hidden="true" />}
-              Stop
+              {t('stop')}
             </Button>
           )}
           {!viewOnly && (
@@ -588,7 +593,7 @@ export function AgentSessionView({
               items={menu}
               testId="agent-session-menu"
               trigger={
-                <Button size="icon" variant="ghost" aria-label="More actions">
+                <Button size="icon" variant="ghost" aria-label={tCommon('moreActions')}>
                   <MoreHorizontal size={16} aria-hidden="true" />
                 </Button>
               }
@@ -615,7 +620,7 @@ export function AgentSessionView({
       <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
         <div className="agent-session-timeline">
           {view.turns.length === 0 && state === 'starting' && (
-            <p className="agent-session-status-line">The agent starts…</p>
+            <p className="agent-session-status-line">{t('starts')}</p>
           )}
           <SessionTimeline
             view={view}
@@ -630,7 +635,7 @@ export function AgentSessionView({
       {newBelow && (
         <div className="agent-session-new-events">
           <Button size="sm" variant="secondary" onClick={toBottom}>
-            New events <ArrowDown size={12} aria-hidden="true" />
+            {t('newEvents')}{' '} <ArrowDown size={12} aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -640,8 +645,8 @@ export function AgentSessionView({
           {ended ? (
             <Notice tone={state === 'failed' ? 'error' : 'info'}>
               {state === 'failed'
-                ? 'The session failed to start. It is read only: start a new session.'
-                : 'The session is closed. It is read only: start a new session.'}
+                ? t('failedNote')
+                : t('closedNote')}
             </Notice>
           ) : (
             <>
@@ -652,12 +657,12 @@ export function AgentSessionView({
               )}
               {takenOver && (
                 <p className="agent-session-note" data-testid="agent-session-taken-over-note">
-                  You work in the terminal above. Give it back to write to the agent here.
+                  {t('terminalNote')}
                 </p>
               )}
               {open.length > 0 && (
                 <p className="agent-session-note">
-                  The agent waits for your answer above ({open.length} {open.length === 1 ? 'request' : 'requests'}).
+                  {t('waitsForAnswer', { count: open.length })}
                 </p>
               )}
               <form
@@ -684,7 +689,7 @@ export function AgentSessionView({
                 }}
               >
                 {files.length > 0 && (
-                  <div className="agent-session-files agent-session-composer-files" aria-label="Files to send" data-testid="agent-session-composer-files">
+                  <div className="agent-session-files agent-session-composer-files" aria-label={t('filesToSend')} data-testid="agent-session-composer-files">
                     {files.map((file) => (
                       <FileChip
                         key={file.id}
@@ -698,15 +703,15 @@ export function AgentSessionView({
                     ))}
                   </div>
                 )}
-                <Field label={<span className="sr-only">Message</span>} error={promptError ?? undefined} className="agent-session-composer-field">
+                <Field label={<span className="sr-only">{t('message')}</span>} error={promptError ?? undefined} className="agent-session-composer-field">
                   <Textarea
-                    aria-label="Message to the agent"
+                    aria-label={t('messageToAgent')}
                     placeholder={
                       takenOver
-                        ? 'The session is in the terminal'
+                        ? t('inTerminal')
                         : composerOff
-                          ? 'The agent is working…'
-                          : 'Write to the agent (Ctrl+Enter sends)'
+                          ? t('working')
+                          : t('writeToAgent')
                     }
                     value={text}
                     rows={3}
@@ -743,8 +748,8 @@ export function AgentSessionView({
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label="Add files"
-                    title="Add files (or paste, or drop them here)"
+                    aria-label={t('addFiles')}
+                    title={t('addFilesHint')}
                     disabled={composerOff || sending}
                     onClick={() => picker.current?.click()}
                     data-testid="agent-session-attach"
@@ -754,12 +759,12 @@ export function AgentSessionView({
                   {canStop ? (
                     <Button variant="secondary" onClick={() => void stop()} disabled={stopping}>
                       {stopping ? <Spinner size={14} /> : <Square size={14} aria-hidden="true" />}
-                      Stop
+                      {t('stop')}
                     </Button>
                   ) : (
                     <Button type="submit" disabled={composerOff || sending || !canSend(text, files)} data-testid="agent-session-send">
                       {sending ? <Spinner size={14} /> : <Send size={14} aria-hidden="true" />}
-                      Send
+                      {t('send')}
                     </Button>
                   )}
                 </div>
@@ -771,19 +776,19 @@ export function AgentSessionView({
 
       <ConfirmDialog
         open={confirmTakeOver}
-        title="Take over during a turn?"
-        description="The running turn is cancelled. Then the agent's own terminal starts in the same session."
-        confirmLabel="Cancel the turn and take over"
-        cancelLabel="Keep the turn"
+        title={t('confirmTakeOver.title')}
+        description={t('confirmTakeOver.detail')}
+        confirmLabel={t('confirmTakeOver.confirm')}
+        cancelLabel={t('confirmTakeOver.keep')}
         busy={takingOver}
         onConfirm={() => void takeOver(true)}
         onCancel={() => setConfirmTakeOver(false)}
       />
       <ConfirmDialog
         open={confirmClose}
-        title="Close this session?"
-        description="The agent stops and the session becomes read only. You cannot open it again."
-        confirmLabel="Close"
+        title={t('confirmClose.title')}
+        description={t('confirmClose.detail')}
+        confirmLabel={tCommon('close')}
         busy={closing}
         onConfirm={() => void close()}
         onCancel={() => setConfirmClose(false)}

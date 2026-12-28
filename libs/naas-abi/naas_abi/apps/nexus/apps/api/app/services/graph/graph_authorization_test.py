@@ -10,6 +10,7 @@ What one workspace is given of another's graphs is its offer's
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,6 +21,10 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import g
 from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
     load_workspace_scope,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import (
+    GraphServiceUnavailableError,
+)
+from naas_abi.apps.nexus.apps.api.app.services.graph.paths import PathSearch
 from naas_abi.apps.nexus.apps.api.app.services.graph.testing import knowledge_team
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.workspaces.adapters.secondary import (
@@ -214,6 +219,48 @@ async def test_a_user_in_two_workspaces_sees_one_workspaces_graphs_at_a_time(wor
     with pytest.raises(GraphAccessError):
         with world.acting("both"):
             await service.get_graph("ws-1", second.uri)
+
+
+@pytest.mark.asyncio
+async def test_a_path_never_goes_through_a_graph_the_workspace_does_not_read(world, team) -> None:
+    team.grant("both", "member", workspace_container("org-1", "ws-1"))
+    team.grant("both", "member", workspace_container("org-1", "ws-2"))
+    first = await world.create("both", "ws-1", "One")
+    second = await world.create("both", "ws-2", "Two")
+    a, b, z = (URIRef(f"urn:{name}") for name in "abz")
+    with world.acting("both"):
+        for iri, triple in ((first.uri, (a, P, b)), (second.uri, (b, P, z))):
+            graph = Graph()
+            graph.add(triple)
+            world.store.insert(graph, URIRef(iri))
+        service = await world.service("both", "ws-1")
+        search = PathSearch(source=str(a), target=str(z))
+        found = await service.explorer_paths("ws-1", [first.uri], search)
+        assert (found["paths"], found["limits"]) == ([], [])
+        # They may read both graphs, but not the second one from this workspace.
+        with pytest.raises(GraphAccessError):
+            await service.explorer_paths("ws-1", [first.uri, second.uri], search)
+        near = PathSearch(source=str(a), target=str(b))
+        found = await service.explorer_paths("ws-1", [first.uri], near)
+        assert [path["nodes"] for path in found["paths"]] == [[str(a), str(b)]]
+
+
+@pytest.mark.asyncio
+async def test_a_path_search_answers_when_the_store_hangs(world) -> None:
+    created = await world.create("member", "ws-1")
+    service = await world.service("member", "ws-1")
+    release = threading.Event()
+    module = "naas_abi.apps.nexus.apps.api.app.services.graph.service"
+    with (
+        world.acting("member"),
+        patch(f"{module}.PATHS_GRACE_SECONDS", 0),
+        patch(f"{module}.find_paths", side_effect=lambda *_: release.wait(30)),
+        pytest.raises(GraphServiceUnavailableError),
+    ):
+        await service.explorer_paths(
+            "ws-1", [created.uri], PathSearch("urn:a", "urn:z", timeout_seconds=0.05)
+        )
+    release.set()
 
 
 @pytest.mark.asyncio

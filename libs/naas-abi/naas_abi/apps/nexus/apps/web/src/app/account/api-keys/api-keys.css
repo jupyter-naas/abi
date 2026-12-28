@@ -143,7 +143,7 @@
 
 /* Status and revoke confirmation */
 .account-api-keys-status {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
@@ -250,7 +250,6 @@ pre.account-api-keys-usage-code {
 
 .account-api-keys-table-head-row {
   border-bottom: 1px solid var(--border-hex);
-  text-align: left;
   font-size: var(--font-size-sm);
   line-height: var(--line-height-sm);
   color: var(--muted-foreground-hex);
@@ -258,11 +257,13 @@ pre.account-api-keys-usage-code {
 
 .account-api-keys-table-head-cell {
   padding: var(--space-4);
+  /* On the cell itself: a header cell centres when it only inherits `start`. */
+  text-align: start;
   font-weight: var(--font-weight-medium);
 }
 
 .account-api-keys-table-head-cell-actions {
-  text-align: right;
+  text-align: end;
 }
 
 .account-api-keys-table-row {
@@ -289,7 +290,7 @@ pre.account-api-keys-usage-code {
 }
 
 .account-api-keys-table-cell-actions {
-  text-align: right;
+  text-align: end;
 }
 
 .account-api-keys-key-row {

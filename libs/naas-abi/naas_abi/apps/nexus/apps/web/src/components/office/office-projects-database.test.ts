@@ -3,8 +3,17 @@ import {
   OFFICE_STATUS,
   officeProjectGroups,
   officeProjectRecords,
+  officeProjectsSchema,
   officeProjectViews,
+  type OfficeDatabaseLabels,
 } from './office-projects-database';
+
+const labels: OfficeDatabaseLabels = {
+  properties: { title: 'Title', template: 'Template', status: 'Status', updated: 'Updated' },
+  status: { active: 'Active', archived: 'Archived' },
+  views: { gallery: 'Gallery', table: 'Table', list: 'List', archived: 'Archived' },
+};
+const schema = officeProjectsSchema(labels);
 
 const projects = [
   { slug: 'budget', title: 'Budget 2027', template_id: 'finance', updated_at: '2026-11-30T10:00:00Z' },
@@ -29,11 +38,11 @@ describe('officeProjectRecords', () => {
 });
 
 describe('the default views', () => {
-  const options = officeProjectViews('sheets');
+  const options = officeProjectViews('sheets', labels);
   const views = options.defaultViews().map((view, i) => ({ ...view, id: String(i) }));
   const records = officeProjectRecords(projects, templates);
   const slugs = (index: number, search = '') =>
-    officeProjectGroups(records, views[index], search).flatMap((g) => g.records.map((r) => r.slug));
+    officeProjectGroups(schema, records, views[index], search).flatMap((g) => g.records.map((r) => r.slug));
 
   it('are Gallery and Table of the active projects, last changed first, then Archived', () => {
     expect(views.map((v) => [v.name, v.type])).toEqual([
@@ -50,8 +59,19 @@ describe('the default views', () => {
     expect(slugs(0, 'budget')).toEqual(['budget']);
   });
 
+  it('read the status in the page\'s words, and rewrite the English ones views saved before', () => {
+    const french = { ...labels, status: { active: 'Actif', archived: 'Archivé' } };
+    const options = officeProjectViews('sheets', french);
+    const saved = [{ ...views[2] }];
+    const [upgraded] = options.upgrade?.(saved, 1) ?? [];
+    expect(upgraded?.filters[0]?.value).toBe('Archivé');
+    const frenchViews = options.defaultViews().map((view, i) => ({ ...view, id: String(i) }));
+    const frenchSchema = officeProjectsSchema(french);
+    expect(officeProjectGroups(frenchSchema, records, frenchViews[2], '').flatMap((g) => g.records.map((r) => r.slug))).toEqual(['old']);
+  });
+
   it('are saved per kind', () => {
     expect(options.storagePrefix).toBe('nexus.sheets.projects.views.v1');
-    expect(officeProjectViews('slides').storagePrefix).toBe('nexus.slides.projects.views.v1');
+    expect(officeProjectViews('slides', labels).storagePrefix).toBe('nexus.slides.projects.views.v1');
   });
 });

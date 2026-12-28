@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { organizationChoices } from './organization-choices';
 
+/** The page's "No organization", in its language. */
+const NONE = 'No organization';
+
 describe('organizationChoices', () => {
   it('lists the organizations A to Z by name', () => {
     const choices = organizationChoices(
@@ -8,7 +11,8 @@ describe('organizationChoices', () => {
         { id: 'org-b', name: 'Beta' },
         { id: 'org-a', name: 'Alpha' },
       ],
-      { organizationId: 'org-b' }
+      { organizationId: 'org-b' },
+      NONE
     );
     expect(choices).toEqual([
       { id: 'org-a', label: 'Alpha' },
@@ -17,7 +21,7 @@ describe('organizationChoices', () => {
   });
 
   it("keeps the workspace's own organization when the list lacks it, named as the workspace knows it", () => {
-    const choices = organizationChoices([], { organizationId: 'org-x', organizationName: 'Xeno' });
+    const choices = organizationChoices([], { organizationId: 'org-x', organizationName: 'Xeno' }, NONE);
     expect(choices).toEqual([{ id: 'org-x', label: 'Xeno' }]);
   });
 
@@ -27,13 +31,14 @@ describe('organizationChoices', () => {
         { id: 'org-1', name: '', slug: 'one' },
         { id: 'org-2', name: null, slug: null },
       ],
-      { organizationId: 'org-1' }
+      { organizationId: 'org-1' },
+      NONE
     );
     expect(choices.map((c) => c.label)).toEqual(['one', 'org-2']);
   });
 
   it('offers "No organization" for a workspace in none', () => {
-    const choices = organizationChoices([{ id: 'org-a', name: 'Alpha' }], {});
+    const choices = organizationChoices([{ id: 'org-a', name: 'Alpha' }], {}, NONE);
     expect(choices[0]).toEqual({ id: '', label: 'No organization' });
   });
 });

@@ -17,7 +17,7 @@
   grid-template-columns: 1fr;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 768px) {
   .account-appearance-theme-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -33,7 +33,7 @@
   border: 1px solid var(--border-hex);
   border-radius: var(--org-border-radius, 0px);
   background-color: var(--card-hex);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -51,7 +51,7 @@
 .account-appearance-theme-option-check {
   position: absolute;
   top: var(--space-3);
-  right: var(--space-3);
+  inset-inline-end: var(--space-3);
   color: var(--color-primary);
 }
 

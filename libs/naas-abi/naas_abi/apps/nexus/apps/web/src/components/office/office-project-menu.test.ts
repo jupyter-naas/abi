@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import { OFFICE_KINDS } from './office-kinds';
 import { OfficeProjectMenu, officeProjectMenuItems } from './office-project-menu';
 
+const menuLabels = { rename: 'Rename', archive: 'Archive', restore: 'Restore' };
+
 describe('officeProjectMenuItems', () => {
   it('uses the chat strings Rename and Archive, nothing else', () => {
-    const items = officeProjectMenuItems({ onRename: () => {}, onArchive: () => {} });
+    const items = officeProjectMenuItems({ onRename: () => {}, onArchive: () => {}, labels: menuLabels });
     const labels = items.map((item) => ('label' in item ? item.label : null));
     expect(labels).toEqual(['Rename', 'Archive']);
     expect(labels).not.toContain('Delete');
@@ -16,7 +18,7 @@ describe('officeProjectMenuItems', () => {
   it('runs the matching handler on select', () => {
     const onRename = vi.fn();
     const onArchive = vi.fn();
-    for (const item of officeProjectMenuItems({ onRename, onArchive })) {
+    for (const item of officeProjectMenuItems({ onRename, onArchive, labels: menuLabels })) {
       if (!item.kind || item.kind === 'item') item.onSelect?.();
     }
     expect(onRename).toHaveBeenCalledOnce();

@@ -217,6 +217,15 @@ describe('Workspace settings › Search', () => {
     expect(API.save.mock.calls[0][1]).toMatchObject({ id: 'topic-01', plural_label: 'Projects' });
   });
 
+  it('reads in French: the groups, the types and the features of the search', async () => {
+    mounted = await mount(SearchSettingsPage, {}, { locale: 'fr' });
+    await mounted.flush();
+    const text = mounted.host.textContent ?? '';
+    expect(text).toContain(`${total} entrées`);
+    expect(text).toContain('Personnalisé');
+    expect(mounted.host.querySelector('input[placeholder="Rechercher des sujets, des fonctionnalités et des moteurs..."]')).not.toBeNull();
+  });
+
   it('sends a former ?topic= link to the topic’s page', async () => {
     NAV.topic = 'topic-02';
     try {

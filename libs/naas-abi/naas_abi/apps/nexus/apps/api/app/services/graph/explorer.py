@@ -17,12 +17,17 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
     sparql_string_literal,
 )
+from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
+from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions as TripleStoreErrors
 
 logger = logging.getLogger(__name__)
 
 # Fuseki rejects very large VALUES blocks (HTTP 400); hierarchy is best-effort only.
 _CATALOG_ENRICH_CLASS_LIMIT = 250
 _CATALOG_LABEL_BATCH = 80
+# A graph that does not exist, or that the caller does not read.
+_NOT_THERE = (TripleStoreErrors.GraphNotFoundError, PermissionDeniedError, ResourceNotFoundError)
 
 PREFIXES = """
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -152,36 +157,57 @@ def _catalog_class_counts(store: QueryStore, graphs: list[str]) -> dict[str, dic
     return _catalog_class_counts_per_graph(store, graphs)
 
 
+def _defining_graphs(graphs: list[str], schema_uri: str) -> list[str]:
+    """Where the classes of ``graphs`` are defined: the schema graph, and the platform's
+    graphs among them, which define their own terms (an organization's admin reads that
+    one and not the schema graph, #2235)."""
+    return [schema_uri, *(graph for graph in graphs if is_platform_graph(graph))]
+
+
 def _enrich_catalog_classes(
     store: QueryStore,
     classes: dict[str, dict[str, Any]],
     graphs: list[str],
     schema_uri: str,
-) -> None:
+) -> bool:
+    """Label ``classes``, link them to their superclasses and describe them. False when a
+    label or the hierarchy could not be read: they are then of no known name or bucket."""
     ranked = sorted(
         classes.values(),
         key=lambda c: (-int(c["count"]), c["label"].lower(), c["uri"]),
     )[:_CATALOG_ENRICH_CLASS_LIMIT]
     if not ranked:
-        return
+        return True
     class_values = " ".join(map(sparql_iri, (c["uri"] for c in ranked)))
-    schema_scope = values([schema_uri])
+    defining = _defining_graphs(graphs, schema_uri)
     # Up the hierarchy through superclasses and equivalent classes alike (either way
     # round): `abi:Quality owl:equivalentClass bfo:BFO_0000019` is how many reach BFO.
     step = "(rdfs:subClassOf|owl:equivalentClass|^owl:equivalentClass)"
-    for row in _try_rows(
-        store,
-        f"""
+    hierarchy: list[dict[str, Any]] = []
+    complete = True
+    # One graph at a time: over two, the store walks the path from every class of both and
+    # runs out of time. The same by ``VALUES ?g``, even over one.
+    for graph in defining:
+        try:
+            hierarchy += rows(
+                store,
+                f"""
           SELECT DISTINCT ?child ?kind ?parent WHERE {{
-            VALUES ?cls {{ {class_values} }} {schema_scope}
-            GRAPH ?g {{ ?cls {step}* ?child .
+            VALUES ?cls {{ {class_values} }}
+            GRAPH {sparql_iri(graph)} {{ ?cls {step}* ?child .
               {{ ?child rdfs:subClassOf ?parent . BIND("sub" AS ?kind) }}
               UNION {{ ?child owl:equivalentClass ?parent . BIND("eq" AS ?kind) }}
               UNION {{ ?parent owl:equivalentClass ?child . BIND("eq" AS ?kind) }}
               FILTER(isIRI(?child) && isIRI(?parent) && ?child != ?parent) }}
           }}
         """,
-    ):
+            )
+        except _NOT_THERE:
+            continue
+        except Exception as exc:  # noqa: BLE001 - the page still lists the classes
+            logger.warning("The hierarchy of the classes of %s was not read: %r", graph, exc)
+            complete = False
+    for row in hierarchy:
         child, parent = str(row["child"]), str(row["parent"])
         for uri in (child, parent):
             classes.setdefault(
@@ -197,19 +223,25 @@ def _enrich_catalog_classes(
     for offset in range(0, len(uris), _CATALOG_LABEL_BATCH):
         batch = uris[offset : offset + _CATALOG_LABEL_BATCH]
         label_values = " ".join(map(sparql_iri, batch))
-        for row in _try_rows(
-            store,
-            f"""
+        try:
+            labels = rows(
+                store,
+                f"""
           SELECT ?cls (MIN(STR(?rawLabel)) AS ?label) WHERE {{
             VALUES ?cls {{ {label_values} }} {label_scope}
             GRAPH ?g {{ ?cls rdfs:label ?rawLabel . FILTER(isLiteral(?rawLabel)) }}
           }} GROUP BY ?cls
         """,
-        ):
+            )
+        except Exception as exc:  # noqa: BLE001 - the page still lists the classes
+            logger.warning("The labels of the graphs' classes were not read: %r", exc)
+            labels, complete = [], False
+        for row in labels:
             classes[str(row["cls"])]["label"] = str(row["label"])
     # Their description, where the schema graph gives one: what a class picker shows.
-    for uri, description in term_definitions(store, uris, schema_uri).items():
+    for uri, description in term_definitions(store, uris, *defining).items():
         classes[uri]["description"] = description
+    return complete
 
 
 _DEFINITION_PREDICATES = (
@@ -219,12 +251,12 @@ _DEFINITION_PREDICATES = (
 )
 
 
-def term_definitions(store: QueryStore, iris: list[str], schema_uri: str) -> dict[str, str]:
-    """``{IRI: definition}`` for the terms the schema graph defines: their
+def term_definitions(store: QueryStore, iris: list[str], *schema_uris: str) -> dict[str, str]:
+    """``{IRI: definition}`` for the terms the schema graphs define: their
     ``skos:definition``, else IAO's definition, else their ``rdfs:comment``. A term it
     does not define is left out; a failed read defines none."""
     found: dict[str, tuple[int, str]] = {}
-    schema = values([schema_uri])
+    schema = values(list(schema_uris))
     predicates = " ".join(map(sparql_iri, _DEFINITION_PREDICATES))
     unique = sorted(set(iris))
     for offset in range(0, len(unique), _CATALOG_LABEL_BATCH):
@@ -297,6 +329,7 @@ def catalog(
     ``class_counts`` (class URI -> instances) lets the caller supply counts from
     per-graph snapshots instead of scanning every selected graph again here.
     ``classes`` (a previous answer's, kept by the caller) skips the store entirely.
+    ``complete`` is False when the classes are not to be kept: a label or their hierarchy was not read.
     """
     graph_catalog = {
         g.uri: {
@@ -314,12 +347,14 @@ def catalog(
             "graphs": list(graph_catalog.values()),
             "selected_graphs": [],
             "classes": [],
+            "complete": True,
         }
     if classes is not None:
         return {
             "graphs": list(graph_catalog.values()),
             "selected_graphs": graphs,
             "classes": classes,
+            "complete": True,
         }
     if class_counts is None:
         found = _catalog_class_counts(store, graphs)
@@ -328,12 +363,12 @@ def catalog(
             uri: {"uri": uri, "label": local_name(uri), "count": count, "parents": []}
             for uri, count in class_counts.items()
         }
-    if found:
-        _enrich_catalog_classes(store, found, graphs, schema_uri)
+    complete = _enrich_catalog_classes(store, found, graphs, schema_uri)
     return {
         "graphs": list(graph_catalog.values()),
         "selected_graphs": graphs,
         "classes": sorted(found.values(), key=lambda c: (c["label"].lower(), c["uri"])),
+        "complete": complete,
     }
 
 
@@ -911,6 +946,14 @@ def _instance_search_filter(search: str) -> str:
                 FILTER(CONTAINS(LCASE(STR(?searchLabel)), {needle})) }})"""
 
 
+# A page of individuals is A-Z, as the term index's, those named by a date (instants) after
+# the others. The labels are joined outside the
+# selection: inside it, 100,000 individuals took over a minute instead of half a second.
+_NAME = "(MIN(LCASE(COALESCE(STR(?label), STR(?s)))) AS ?name)"
+_LABEL = '?s rdfs:label ?label . FILTER(STR(?label) != "")'
+_DATED = 'REGEX(?name, "^[0-9]{4}-[0-9]{2}-[0-9]{2}")'
+
+
 def _instance_pairs_one_graph(
     store: QueryStore,
     graph_uri: str,
@@ -936,11 +979,14 @@ def _instance_pairs_one_graph(
     batch = rows(
         store,
         f"""
-      SELECT DISTINCT ?s WHERE {{
-        GRAPH {sparql_iri(graph_uri)} {{
-          {class_filter} {INSTANCE} {search_filter}
-        }}
-      }} ORDER BY ?s LIMIT {limit} OFFSET {offset}
+      SELECT ?s {_NAME} WHERE {{
+        {{ SELECT DISTINCT ?s WHERE {{
+          GRAPH {sparql_iri(graph_uri)} {{
+            {class_filter} {INSTANCE} {search_filter}
+          }}
+        }} }}
+        OPTIONAL {{ GRAPH {sparql_iri(graph_uri)} {{ {_LABEL} }} }}
+      }} GROUP BY ?s ORDER BY {_DATED} ?name ?s LIMIT {limit} OFFSET {offset}
     """,
     )
     return [(graph_uri, str(row["s"])) for row in batch]
@@ -984,12 +1030,15 @@ def _instance_page_pairs(
     batch = rows(
         store,
         f"""
-      SELECT DISTINCT ?g ?s WHERE {{
-        VALUES ?g {{ {named} }}
-        GRAPH ?g {{
-          {class_filter} {INSTANCE} {search_filter}
-        }}
-      }} ORDER BY ?s ?g LIMIT {need} OFFSET {offset}
+      SELECT ?g ?s {_NAME} WHERE {{
+        {{ SELECT DISTINCT ?g ?s WHERE {{
+          VALUES ?g {{ {named} }}
+          GRAPH ?g {{
+            {class_filter} {INSTANCE} {search_filter}
+          }}
+        }} }}
+        OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
+      }} GROUP BY ?g ?s ORDER BY {_DATED} ?name ?s ?g LIMIT {need} OFFSET {offset}
     """,
     )
     pairs = [(str(row["g"]), str(row["s"])) for row in batch]
@@ -1155,6 +1204,9 @@ def network(
                 {{ ?seed ?p ?o . BIND(?seed AS ?s) }}
                 UNION {{ ?s ?p ?seed . BIND(?seed AS ?o) }}
                 FILTER(isIRI(?s) && isIRI(?o) && ?p != rdf:type)
+                # Between instances: a graph may define the classes its instances name.
+                FILTER NOT EXISTS {{ ?s a owl:Class }}
+                FILTER NOT EXISTS {{ ?o a owl:Class }}
             }}
         }} ORDER BY ?g ?s ?p ?o LIMIT {relation_limit + 1}
     """,
@@ -1166,8 +1218,13 @@ def network(
         (str(row["g"]), str(row[side])) for row in relations for side in ("s", "o")
     } - seed_keys
     resources = describe_resources(store, sorted(neighbors))
-    names = predicate_labels(store, {str(row["p"]) for row in relations}, graphs, schema_uri)
-    result["neighbors"] = list(resources.values())
+    names = term_labels(
+        store,
+        {str(row["p"]) for row in relations} | _classes_of(resources),
+        graphs,
+        schema_uri,
+    )
+    result["neighbors"] = _with_class_labels(resources, names)
     result["relations"] = [
         {
             "graph_uri": str(row["g"]),
@@ -1231,11 +1288,24 @@ def describe_resources(
     return resources
 
 
-def predicate_labels(
-    store: QueryStore, predicates: Iterable[str], graphs: list[str], schema_uri: str
+def _classes_of(resources: dict[tuple[str, str], dict[str, str]]) -> set[str]:
+    return {item["class_uri"] for item in resources.values() if item["class_uri"]}
+
+
+def _with_class_labels(
+    resources: dict[tuple[str, str], dict[str, str]], names: dict[str, str]
+) -> list[dict[str, str]]:
+    """The described ``resources``, their class named as a page of instances names it."""
+    for item in resources.values():
+        item["class_label"] = names.get(item["class_uri"], item["class_label"])
+    return list(resources.values())
+
+
+def term_labels(
+    store: QueryStore, terms: Iterable[str], graphs: list[str], schema_uri: str
 ) -> dict[str, str]:
-    """The `rdfs:label` of each predicate found in the graphs or the schema graph."""
-    wanted = sorted(set(predicates))
+    """The `rdfs:label` of each predicate or class found in the graphs or the schema graph."""
+    wanted = sorted(set(terms))
     if not wanted:
         return {}
     return {
@@ -1322,12 +1392,18 @@ def neighbors(
     )
     result["has_more"] = len(page) > limit
     page = page[:limit]
-    names = predicate_labels(
+    described = describe_resources(
+        store, sorted({(str(row["graph"]), str(row["other"])) for row in page})
+    )
+    names = term_labels(
         store,
-        {str(row["p"]) for row in distribution} | {str(row["p"]) for row in page},
+        {str(row["p"]) for row in distribution}
+        | {str(row["p"]) for row in page}
+        | _classes_of(described),
         graphs,
         schema_uri,
     )
+    _with_class_labels(described, names)
     result["distribution"] = [
         {
             "direction": str(row["dir"]),
@@ -1342,9 +1418,6 @@ def neighbors(
         for item in result["distribution"]
         if (direction == "any" or item["direction"] == direction)
         and (not predicate or item["predicate"] == predicate)
-    )
-    described = describe_resources(
-        store, sorted({(str(row["graph"]), str(row["other"])) for row in page})
     )
     seen: set[str] = set()
     for row in page:

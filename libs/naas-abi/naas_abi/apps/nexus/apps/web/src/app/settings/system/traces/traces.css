@@ -56,8 +56,8 @@
   flex-direction: column;
   justify-content: space-between;
   width: 56px;
-  font-size: 10px;
-  text-align: right;
+  font-size: var(--font-size-micro);
+  text-align: end;
   color: var(--muted-foreground-hex);
 }
 
@@ -183,7 +183,7 @@
 
 .trace-service-chip-sm {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
 }
 
 .trace-service-dot {
@@ -263,7 +263,7 @@
 }
 
 .trace-stats dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -311,7 +311,7 @@
   width: 420px;
   min-height: 0;
   overflow: auto;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
   background-color: var(--card-hex);
 }
 
@@ -407,7 +407,7 @@
 
 .trace-head-label {
   padding: 6px 12px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -417,16 +417,17 @@
 .trace-ruler {
   position: relative;
   height: 28px;
-  margin-right: 64px;
+  margin-inline-end: 64px;
 }
 
 .trace-tick {
   position: absolute;
   top: 0;
   bottom: 0;
-  padding: 7px 0 0 4px;
-  border-left: 1px solid var(--border-hex);
-  font-size: 10px;
+  padding-block: 7px 0;
+  padding-inline: 4px 0;
+  border-inline-start: 1px solid var(--border-hex);
+  font-size: var(--font-size-micro);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -462,8 +463,8 @@
   gap: 6px;
   min-width: 0;
   height: 100%;
-  padding-right: 8px;
-  border-right: 1px solid var(--border-hex);
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--border-hex);
   font-size: var(--font-size-xs);
 }
 
@@ -483,6 +484,16 @@
   color: var(--muted-foreground-hex);
   background: none;
   cursor: pointer;
+}
+
+/* Service and span names, counts: left to right in every language (#2241, D3). */
+.trace-service,
+.trace-name,
+.trace-hidden-count,
+.trace-group-count,
+.trace-result-name {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .trace-service {
@@ -515,7 +526,7 @@
   flex: none;
   padding: 0 5px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   color: var(--muted-foreground-hex);
   background-color: var(--muted-bg-hex);
 }
@@ -523,7 +534,7 @@
 .trace-lane {
   position: relative;
   height: 100%;
-  margin-right: 64px;
+  margin-inline-end: 64px;
 }
 
 .trace-bar {
@@ -538,7 +549,7 @@
 .trace-bar-children {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   background-color: #00000026;
   pointer-events: none;
@@ -555,7 +566,7 @@
 .trace-bar-label {
   position: absolute;
   top: 50%;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -583,7 +594,7 @@
   flex: none;
   padding: 0 6px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   color: var(--foreground-hex);
@@ -595,7 +606,7 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-variant-numeric: tabular-nums;
   color: #EF4444;
 }
@@ -626,7 +637,7 @@
 .trace-group-stats {
   min-width: 0;
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -695,7 +706,7 @@
 
 .span-facts dt,
 .span-ids dt {
-  font-size: 10px;
+  font-size: var(--font-size-micro);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground-hex);
@@ -783,7 +794,7 @@
 
 .span-event-time {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
@@ -803,7 +814,7 @@
   .trace-side {
     position: absolute;
     top: 0;
-    right: 0;
+    inset-inline-end: 0;
     bottom: 0;
     z-index: 5;
     max-width: calc(100% - 48px);

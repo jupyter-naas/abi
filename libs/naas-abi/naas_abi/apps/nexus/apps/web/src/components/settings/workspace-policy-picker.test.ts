@@ -24,13 +24,7 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(NAV.search),
   useRouter: () => ({ push: (to: string) => NAV.pushed.push(to), replace: () => undefined, prefetch: () => undefined }),
 }));
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 vi.mock('@/hooks/use-workspace-resources', () => ({ reloadWorkspaceResources: vi.fn() }));
 // The organization and workspace pickers atop the column are checked on their own.
 vi.mock('./settings-scope-switcher', () => ({ SettingsScopeSwitcher: () => null }));

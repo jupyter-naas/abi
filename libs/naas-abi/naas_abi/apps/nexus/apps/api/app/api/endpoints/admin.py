@@ -1006,6 +1006,16 @@ def _activity_log() -> Any | None:
     return engine.services.activity_log
 
 
+# A read of the request log that gave up: a 504, which the page answers with a shorter frame.
+REQUEST_LOG_TIMEOUT_DETAIL = "The activity log took too long to read: choose a shorter frame"
+
+
+def _requests_unreadable(exc: Exception) -> HTTPException:
+    if isinstance(exc, TimeoutError):
+        return HTTPException(status_code=504, detail=REQUEST_LOG_TIMEOUT_DETAIL)
+    return HTTPException(status_code=503, detail="The activity log cannot be read")
+
+
 def _request_frame(since: str | None, until: str | None) -> Any:
     from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import (
         InvalidFrameError,
@@ -1031,28 +1041,18 @@ async def admin_requests_summary(
     (``activity_log.requests.summarize_requests``): requests, errors (5xx), error rate, p95,
     actors, the requests per status class along a timeline, and the actors, most requests
     first, named when the identity graph knows them. At most ``MAX_SUMMARY_REQUESTS`` are
-    read (``truncated`` then says the figures are partial)."""
+    summed (``truncated`` then says the figures are partial)."""
     from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
-        MAX_SUMMARY_REQUESTS,
-        read_requests,
         summarize_requests,
     )
 
     frame = _request_frame(since, until)
     log = _activity_log()
-    if log is None:
-        return summarize_requests([], frame)
     try:
-        # One more than the limit: the summary then knows it is partial.
-        summary = await asyncio.to_thread(
-            lambda: summarize_requests(
-                read_requests(log, frame, actor=actor or None, limit=MAX_SUMMARY_REQUESTS + 1),
-                frame,
-            )
-        )
+        summary = await asyncio.to_thread(summarize_requests, log, frame, actor=actor or None)
     except Exception as exc:
         logger.exception("admin requests summary: query failed")
-        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+        raise _requests_unreadable(exc) from exc
     await _name_actors(summary["top_actors"])
     return summary
 
@@ -1094,7 +1094,7 @@ async def admin_requests_recent(
         )
     except Exception as exc:
         logger.exception("admin requests recent: query failed")
-        raise HTTPException(status_code=503, detail="The activity log cannot be read") from exc
+        raise _requests_unreadable(exc) from exc
     await _name_requests(rows)
     return {"requests": rows, "next": following}
 

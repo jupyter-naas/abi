@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Lock } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 
@@ -8,11 +9,12 @@ import { EmptyState } from '@/components/ui/empty-state';
  * URL: nothing of them is shown. The menus and the dock offer no link here on the same rule.
  */
 export function SettingsNoAccess({ of }: { of: 'workspace' | 'organization' }) {
+  const t = useTranslations('settings.workspace.shared.noAccess');
   return (
     <EmptyState framed
       icon={<Lock size={40} className="opacity-40" />}
-      title="You have no access to these settings"
-      description={`Your role and policies give you nothing to manage in this ${of}'s settings. Its owners and admins manage them.`}
+      title={t('title')}
+      description={t('description', { of })}
     />
   );
 }

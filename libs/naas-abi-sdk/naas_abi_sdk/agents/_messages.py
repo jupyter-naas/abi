@@ -22,6 +22,13 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from naas_abi_sdk.agents._model_errors import (
+    MODEL_ERROR,
+    MODEL_ERROR_SENTENCES,
+    MODEL_RATE_LIMITED,
+    model_error_sentence,
+)
+
 logger = logging.getLogger("naas_abi_sdk.agents")
 
 
@@ -36,6 +43,9 @@ def validate_name(name: str) -> str:
 
 def friendly_model_invoke_error(exc: BaseException) -> str:
     """One-line human error. Never dump raw provider JSON into the chat bubble."""
+    sentence = model_error_sentence(exc)
+    if sentence is not None:
+        return sentence
     text = str(exc or "").strip()
     lowered = text.lower()
     if "recursion limit" in lowered:
@@ -49,7 +59,7 @@ def friendly_model_invoke_error(exc: BaseException) -> str:
         or "rate limited" in lowered
         or "temporarily rate-limited" in lowered
     ):
-        return "This model is rate limited. Pick another model in the agent menu and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_RATE_LIMITED]
     if (
         "contextwindowexceeded" in lowered.replace(" ", "")
         or "context window" in lowered
@@ -66,8 +76,8 @@ def friendly_model_invoke_error(exc: BaseException) -> str:
         or "provider returned error" in lowered
         or (len(text) > 160 and ("{" in text or "'error'" in text or '"error"' in text))
     ):
-        return "The model provider failed. Pick another model and try again."
-    return text or "The model provider failed. Pick another model and try again."
+        return MODEL_ERROR_SENTENCES[MODEL_ERROR]
+    return text or MODEL_ERROR_SENTENCES[MODEL_ERROR]
 
 
 _MAX_TOOL_RESULT_CHARS = 8_000

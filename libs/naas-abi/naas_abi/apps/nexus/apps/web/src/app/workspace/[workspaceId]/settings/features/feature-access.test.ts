@@ -9,13 +9,7 @@ import { FeatureAccess } from './feature-access';
 const reloadWorkspaceResources = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@/hooks/use-workspace-resources', () => ({ reloadWorkspaceResources }));
 
-vi.mock('next/link', async () => {
-  const { createElement } = await import('react');
-  return {
-    default: ({ href, children, ...rest }: { href: string; children: unknown }) =>
-      createElement('a', { href, ...rest }, children as never),
-  };
-});
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 const SCOPE = 'abi:nexus:organization/acme/nexus:workspace/ws1';
 const CHAT_FILES = { id: 'pol_cf', name: 'Chat + Files', owner_scope: SCOPE, effect: 'Allow' as const, attached: true };

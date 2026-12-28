@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
@@ -30,6 +31,8 @@ export function SaveViewDialog({
   onCancel,
   onSave,
 }: SaveViewDialogProps) {
+  const t = useTranslations('graph.explore.saveViewDialog')
+  const tc = useTranslations('common')
   const [name, setName] = useState(initialName)
   const [path, setPath] = useState(initialPath)
   const [description, setDescription] = useState(initialDescription)
@@ -40,48 +43,48 @@ export function SaveViewDialog({
 
   return (
     <Dialog
-      title="Save view"
+      title={t('title')}
       onClose={onCancel}
       onSubmit={save}
       data-testid="save-view-dialog"
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button onClick={save} disabled={!ready} data-testid="save-view-confirm">
             {saving && <Spinner size={12} />}
-            Save
+            {tc('save')}
           </Button>
         </>
       }
     >
-      <Field label="Name" htmlFor="save-view-name">
+      <Field label={tc('name')} htmlFor="save-view-name">
         <Input
           id="save-view-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Solitude × Sport extractions"
+          placeholder={t('namePlaceholder')}
           data-testid="save-view-name"
           data-autofocus
         />
       </Field>
-      <Field label="Description" hint="Optional — what question does this view answer?" htmlFor="save-view-description">
+      <Field label={tc('description')} hint={t('descriptionHint')} htmlFor="save-view-description">
         <Textarea
           id="save-view-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="e.g. Which extractions link a Solitude disposition to a Sport process?"
+          placeholder={t('descriptionPlaceholder')}
           data-testid="save-view-description"
           rows={3}
         />
       </Field>
-      <Field label="Folder" hint="Optional, e.g. Research/PHASES" htmlFor="save-view-path">
+      <Field label={tc('folder')} hint={t('folderHint')} htmlFor="save-view-path">
         <Input
           id="save-view-path"
           value={path}
           onChange={(e) => setPath(e.target.value)}
-          placeholder="Research/PHASES"
+          placeholder={t('folderPlaceholder')}
           list="explore-folder-suggestions"
           data-testid="save-view-path"
         />

@@ -3,6 +3,7 @@
 /** Settings › Files: every kind of files the people of the workspace open (``WorkspaceFiles``), on
  *  "<W> access" or the policy picked atop the page (`?policy=`). */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
 import { useParams, useSearchParams } from 'next/navigation';
 import { WORKSPACE_PAGE_DESCRIPTIONS } from '@/components/settings/settings-page-descriptions';
 import { policyOfSearch } from '@/components/settings/settings-policy';
@@ -29,8 +30,9 @@ function Files() {
 }
 
 export default function FilesSettingsPage() {
+  const t = useTranslations('settings.workspace.files');
   return (
-    <Suspense fallback={<Loading label="Loading files…" />}>
+    <Suspense fallback={<Loading label={t('loading')} />}>
       <Files />
     </Suspense>
   );

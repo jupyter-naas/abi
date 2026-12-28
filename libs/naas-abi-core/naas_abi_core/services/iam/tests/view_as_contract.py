@@ -523,20 +523,31 @@ def run_an_unproven_grant_is_refused(iam, as_user) -> None:
     """The budget rules of "Grant only what you hold": past the budget a grant is
     not proven and the view is refused."""
     from naas_abi_core.services.iam import grants
+    from naas_abi_core.services.iam.tests.iam_harness import forget_proofs
 
     c = cast(iam)
     allowed(as_user, c.carol, c.dave)
+    # A pattern with a wildcard to search: one name is decided without a search.
+    with as_service_account("engine"):
+        some = iam.create_policy(
+            "Some features",
+            document(
+                statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/*s"])
+            ),
+            scope=ALPHA,
+        )
+        iam.attach_policy(some.id, c.eve.id, ALPHA)
     saved = grants.CALL_BUDGET
     grants.CALL_BUDGET = 0
-    grants._covered.cache_clear()  # a proof made before costs nothing now
+    forget_proofs()  # a proof made before costs nothing now
     try:
-        found = verdict(as_user, c.carol, c.zed)
+        found = verdict(as_user, c.carol, c.eve)
         assert not found.allowed
         assert found.code == "holds_more", found.reason
         assert "too long" in (found.reason or ""), found.reason
     finally:
         grants.CALL_BUDGET = saved
-        grants._covered.cache_clear()
+        forget_proofs()
 
 
 # -- what the roles give ------------------------------------------------------------------

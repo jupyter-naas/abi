@@ -12,6 +12,8 @@
 import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Folder, Pencil, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
@@ -37,25 +39,27 @@ type NameDialog = { mode: 'create' } | { mode: 'rename'; project: Project };
 /** The words for a refused project write. */
 export function projectWriteError(error: unknown): { field: string | null; text: string } {
   if (isWorkError(error, 'conflict')) {
-    return { field: null, text: 'Someone changed this project first. The list is read again: try again.' };
+    return { field: null, text: translate(msg('work.projects.errors.conflict')) };
   }
   if (isWorkError(error, 'invalid')) return { field: error.field ?? error.element, text: error.message };
-  if (isWorkError(error, 'forbidden')) return { field: null, text: 'You may not change this project.' };
-  if (isWorkError(error, 'not_found')) return { field: null, text: 'This project is gone.' };
+  if (isWorkError(error, 'forbidden')) return { field: null, text: translate(msg('work.projects.errors.forbidden')) };
+  if (isWorkError(error, 'not_found')) return { field: null, text: translate(msg('work.projects.errors.gone')) };
   return { field: null, text: errorMessage(error) };
 }
 
 export default function WorkProjectsRoute() {
+  const t = useTranslations('work.projects');
+  const tWork = useTranslations('work');
   const shared = useWorkspaceWork();
   const [dialog, setDialog] = useState<NameDialog | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
   useShortcuts([
     ...(shared?.canCreateProject
-      ? [{ keys: ['n'], label: 'New project', group: 'Projects', run: () => setDialog({ mode: 'create' }) }]
+      ? [{ keys: ['n'], label: t('new'), group: t('title'), run: () => setDialog({ mode: 'create' }) }]
       : []),
-    { keys: ['j'], label: 'Next project', group: 'Projects', run: () => moveRowFocus(list.current, 1, document.activeElement) },
-    { keys: ['k'], label: 'Previous project', group: 'Projects', run: () => moveRowFocus(list.current, -1, document.activeElement) },
+    { keys: ['j'], label: t('next'), group: t('title'), run: () => moveRowFocus(list.current, 1, document.activeElement) },
+    { keys: ['k'], label: t('previous'), group: t('title'), run: () => moveRowFocus(list.current, -1, document.activeElement) },
   ]);
 
   if (!shared) return null;
@@ -63,37 +67,37 @@ export default function WorkProjectsRoute() {
 
   return (
     <div className="work-page" data-testid="work-projects">
-      <Header title="Work" subtitle="Projects" />
+      <Header title={tWork('board.title')} subtitle={t('title')} />
       <PageHeader
         className="work-page-header"
-        title="Projects"
+        title={t('title')}
         badge={projects ? String(projects.length) : undefined}
-        description="A project holds tasks. Its workflow says the columns its new tasks move through."
+        description={t('description')}
         actions={
           canCreateProject ? (
             <Button onClick={() => setDialog({ mode: 'create' })} data-testid="work-new-project">
               <Plus size={14} aria-hidden="true" />
-              New project
+              {t('new')}
             </Button>
           ) : undefined
         }
       />
       <div className="work-page-body">
         {error && <Notice tone="error">{error}</Notice>}
-        {projects === null && !error && <Loading label="Loading projects…" />}
+        {projects === null && !error && <Loading label={t('loading')} />}
         {projects !== null && projects.length === 0 && (
           <EmptyState
             framed
             icon={<Folder size={28} aria-hidden="true" />}
-            title="No project yet"
-            description={canCreateProject ? 'Make one to give its tasks a workflow.' : 'An admin of this workspace makes them.'}
+            title={t('empty')}
+            description={canCreateProject ? t('emptyCreate') : t('emptyAsk')}
             action={
-              canCreateProject ? <Button onClick={() => setDialog({ mode: 'create' })}>New project</Button> : undefined
+              canCreateProject ? <Button onClick={() => setDialog({ mode: 'create' })}>{t('new')}</Button> : undefined
             }
           />
         )}
         {projects !== null && projects.length > 0 && (
-          <ul ref={list} className="work-projects-list" aria-label="Projects">
+          <ul ref={list} className="work-projects-list" aria-label={t('title')}>
             {projects.map((project) => (
               <ProjectRow
                 key={project.id}
@@ -122,12 +126,14 @@ function ProjectRow({
   workflows: Workflow[] | null;
   onRename: () => void;
 }) {
+  const t = useTranslations('work.projects');
+  const tCommon = useTranslations('common');
   const selectId = useId();
   const [saving, setSaving] = useState(false);
   const canUpdate = may(project.allowed, 'UpdateProject');
   const fallback = workflows?.find((w) => w.default) ?? null;
   const current = workflows?.find((w) => w.id === project.workflow_id) ?? null;
-  const workflowName = current?.name ?? (fallback ? `${fallback.name} (the default)` : '—');
+  const workflowName = current?.name ?? (fallback ? t('default', { name: fallback.name }) : '—');
 
   const pickWorkflow = async (value: string) => {
     const workflowId = Number(value);
@@ -136,10 +142,10 @@ function ProjectRow({
     try {
       const updated = await shared.api.updateProject(project.id, { workflow_id: workflowId });
       shared.noteProject(updated);
-      toast.success('Workflow changed', `The new tasks of ${updated.name} follow it.`);
+      toast.success(t('workflowChanged'), t('workflowChangedDetail', { name: updated.name }));
     } catch (err) {
       if (isWorkError(err, 'conflict') || isWorkError(err, 'not_found')) shared.reload();
-      toast.error('The workflow did not change', projectWriteError(err).text);
+      toast.error(t('workflowNotChanged'), projectWriteError(err).text);
     } finally {
       setSaving(false);
     }
@@ -151,7 +157,7 @@ function ProjectRow({
         href={workPath(shared.workspaceId, { project: project.id })}
         className="work-projects-name"
         data-work-row=""
-        title={`Open the board of ${project.name}`}
+        title={t('openBoard', { name: project.name })}
       >
         <Folder size={14} aria-hidden="true" />
         <span className="work-projects-name-text">{project.name}</span>
@@ -160,7 +166,7 @@ function ProjectRow({
         {canUpdate && workflows && workflows.length > 0 ? (
           <>
             <label htmlFor={selectId} className="work-projects-workflow-label">
-              Workflow
+              {t('workflow')}
             </label>
             <Select
               id={selectId}
@@ -172,22 +178,21 @@ function ProjectRow({
               {project.workflow_id === null && <option value="">{workflowName}</option>}
               {workflows.map((workflow) => (
                 <option key={workflow.id} value={String(workflow.id)}>
-                  {workflow.name}
-                  {workflow.default ? ' (the default)' : ''}
+                  {workflow.default ? t('default', { name: workflow.name }) : workflow.name}
                 </option>
               ))}
             </Select>
           </>
         ) : (
           <span className="work-projects-workflow-text">
-            <span className="work-projects-workflow-label">Workflow</span> {workflowName}
+            <span className="work-projects-workflow-label">{t('workflow')}</span> {workflowName}
           </span>
         )}
       </div>
       {canUpdate && (
         <Button variant="ghost" size="sm" onClick={onRename} data-testid="work-project-rename">
           <Pencil size={14} aria-hidden="true" />
-          Rename
+          {tCommon('rename')}
         </Button>
       )}
     </li>
@@ -203,6 +208,8 @@ function ProjectNameDialog({
   dialog: NameDialog;
   onClose: () => void;
 }) {
+  const t = useTranslations('work.projects');
+  const tCommon = useTranslations('common');
   const inputId = useId();
   const [name, setName] = useState(dialog.mode === 'rename' ? dialog.project.name : '');
   const [saving, setSaving] = useState(false);
@@ -220,7 +227,7 @@ function ProjectNameDialog({
         ? await shared.api.createProject(shared.workspaceId, { name: trimmed })
         : await shared.api.updateProject(dialog.project.id, { name: trimmed });
       shared.noteProject(saved);
-      toast.success(creating ? 'Project made' : 'Project renamed', saved.name);
+      toast.success(creating ? t('made') : t('renamed'), saved.name);
       onClose();
     } catch (err) {
       if (isWorkError(err, 'conflict') || isWorkError(err, 'not_found')) shared.reload();
@@ -232,7 +239,7 @@ function ProjectNameDialog({
   const nameError = problem && (problem.field === 'name' || problem.field === null) ? problem.text : null;
   return (
     <Dialog
-      title={creating ? 'New project' : 'Rename the project'}
+      title={creating ? t('new') : t('renameTitle')}
       icon={<Folder size={18} aria-hidden="true" />}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -242,10 +249,10 @@ function ProjectNameDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={!trimmed || unchanged || saving}>
-            {creating ? 'Make the project' : 'Rename'}
+            {creating ? t('make') : tCommon('rename')}
           </Button>
         </>
       }
@@ -256,7 +263,7 @@ function ProjectNameDialog({
           void submit();
         }}
       >
-        <Field label="Name" htmlFor={inputId} error={nameError}>
+        <Field label={tCommon('name')} htmlFor={inputId} error={nameError}>
           <Input
             id={inputId}
             value={name}

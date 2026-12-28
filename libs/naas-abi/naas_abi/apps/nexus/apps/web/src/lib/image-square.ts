@@ -1,4 +1,5 @@
 import { getApiUrl } from '@/lib/config';
+import { msg, translate } from '@/i18n/message';
 import { ICON_PREFIX } from '@/lib/ontology-icon-library';
 
 export const LOGO_URL_PREDICATE = 'http://ontology.naas.ai/nexus/logo_url';
@@ -45,11 +46,12 @@ export async function uploadObjectImage(workspaceId: string, file: File): Promis
   );
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not upload the image.');
+    // ImageSquare shows the error's message: the API's as received, else ours in the page's language.
+    throw new Error(typeof data.detail === 'string' ? data.detail : translate(msg('ui.imageUpload.failed')));
   }
   const data: { url?: string } = await response.json();
   if (typeof data.url !== 'string' || !isImageHref(data.url)) {
-    throw new Error('The uploaded image could not be read.');
+    throw new Error(translate(msg('ui.imageUpload.unreadable')));
   }
   return data.url;
 }

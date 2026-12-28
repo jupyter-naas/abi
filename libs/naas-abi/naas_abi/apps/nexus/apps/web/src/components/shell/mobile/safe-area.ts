@@ -14,6 +14,3 @@ export const PHONE_TOP_INSET: CSSProperties = { paddingTop: 'env(safe-area-inset
 
 /** Clears the home indicator. */
 export const PHONE_BOTTOM_INSET: CSSProperties = { paddingBottom: 'env(safe-area-inset-bottom, 0px)' };
-
-/** A bottom sheet: the home indicator and, in landscape, the notch. */
-export const PHONE_SHEET_INSETS: CSSProperties = { ...PHONE_SIDE_INSETS, ...PHONE_BOTTOM_INSET };

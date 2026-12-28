@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     EVERY_ONTOLOGY,
+    PLATFORM_ONTOLOGY_REF,
     is_created_ontology,
     normalize_ontology_ref,
     ontology_matches_seed,
@@ -153,6 +154,8 @@ async def ontology_entries(ontologies: Any) -> list[dict]:
             # ``workspace`` for an ontology created in a workspace (``is_created_ontology``).
             "source": getattr(item, "source", None),
             "available": True,
+            # The platform ontology: every workspace reads it, no editor switches it (#2234).
+            "platform": ontology_matches_seed(item.path, item.module_name, [PLATFORM_ONTOLOGY_REF]),
         }
         for item, identifier in zip(items, identifiers, strict=True)
     ]

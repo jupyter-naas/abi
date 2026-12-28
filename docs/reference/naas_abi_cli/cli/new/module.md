@@ -23,7 +23,7 @@ Creates a new ABI module scaffold on disk.
     - `--in-engine` cannot be combined with `--remote` or `--standalone` (raises `click.UsageError`).
 
 ### Functions
-- `new_module(module_name: str, module_path: str = ".", quiet: bool = False, kind: Literal["remote","in-engine"] | None = None, standalone: bool = False, abi_ref: str | None = None, orchestration: bool | None = None)`
+- `new_module(module_name: str, module_path: str = ".", quiet: bool = False, kind: Literal["remote","in-engine"] | None = None, standalone: bool = False, abi_ref: str | None = None)`
   - Normalizes `module_name` to **kebab-case**.
   - Auto-selects module kind when `kind is None`:
     - **in-engine** if inside a project, not standalone, and the project has no NATS configured (`not project.nats_anywhere()`).
@@ -44,7 +44,6 @@ Creates a new ABI module scaffold on disk.
       - `new_pipeline(..., "<module>/pipelines", ...)`
       - `new_workflow(..., "<module>/workflows", ...)`
       - `new_app(..., "<module>/apps", ...)`
-      - Orchestration handling (see below).
     - Prints config.yaml enablement instructions unless `quiet=True`.
 - `_empty_destination(path: str) -> None`
   - Ensures `path` exists and is empty.
@@ -58,7 +57,7 @@ Creates a new ABI module scaffold on disk.
 
 - **Project detection**
   - Uses `find_project(Path(os.getcwd()))` to detect an ABI project.
-  - Uses `project.nats_anywhere()` to decide defaults (remote vs in-engine, orchestration default).
+  - Uses `project.nats_anywhere()` to decide defaults (remote vs in-engine).
 
 - **Templates**
   - In-engine modules copy templates from:
@@ -68,7 +67,7 @@ Creates a new ABI module scaffold on disk.
   - `click` (CLI)
   - `naas_abi_cli` (template path resolution)
   - `Copier` (template copier utility)
-  - Component generators: `new_agent`, `new_integration`, `new_pipeline`, `new_workflow`, `new_orchestration`, `new_app`
+  - Component generators: `new_agent`, `new_integration`, `new_pipeline`, `new_workflow`, `new_app`
   - Remote module helpers: `create_in_project`, `create_standalone`, `default_abi_git_ref`, `default_package_dir`, `find_project`
 
 ## Usage
@@ -92,9 +91,6 @@ naas-abi-cli new module my-module . --standalone
 
 ## Caveats
 - Destination folder must be empty; otherwise the process exits via `sys.exit(1)`.
-- Orchestrations directory behavior for in-engine modules:
-  - If `orchestration is None`: it defaults to `True` when outside a project or when the project has no NATS; otherwise `False`.
-  - When `False`, the generated `orchestrations/` folder is deleted (`shutil.rmtree(...)`).
 - Printed enablement instructions compute a Python import namespace relative to either:
   - `project.src` when creating in the project with `module_path == "."`, or
   - the current working directory otherwise.

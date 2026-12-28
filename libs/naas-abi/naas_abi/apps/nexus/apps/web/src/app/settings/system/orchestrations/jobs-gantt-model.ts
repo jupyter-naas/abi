@@ -4,14 +4,15 @@
  */
 import { isActive } from './jobs-model';
 import type { JobView, RunSummary } from './jobs-types';
+import { formatter } from '@/i18n/format';
 
-/** The windows the timeline shows, in hours; 24 by default. */
-export const GANTT_WINDOWS: { value: GanttWindow; label: string }[] = [
-  { value: '1', label: '1 h' },
-  { value: '6', label: '6 h' },
-  { value: '12', label: '12 h' },
-  { value: '24', label: '24 h' },
-  { value: '48', label: '48 h' },
+/** The windows the timeline shows, in hours; 24 by default (each named `orchestrations.gantt.hours`). */
+export const GANTT_WINDOWS: { value: GanttWindow }[] = [
+  { value: '1' },
+  { value: '6' },
+  { value: '12' },
+  { value: '24' },
+  { value: '48' },
 ];
 export type GanttWindow = '1' | '6' | '12' | '24' | '48';
 export const DEFAULT_GANTT_WINDOW: GanttWindow = '24';
@@ -157,7 +158,7 @@ export function runsWithin(runs: RunSummary[], start: number, end: number): RunS
 
 /** "14:00": a full hour (a window of a day or more names its days in a row above). */
 export function markLabel(at: number, _hours?: number, timeZone?: string): string {
-  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
+  return formatter().dateTime(new Date(at), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
 }
 
 /** Where a frame moved `offset` windows back from now ends (0: now; a later frame is not shown). */
@@ -238,7 +239,7 @@ export const DAYS_FROM_HOURS = 24;
 export function ganttDays(axis: GanttAxis, timeZone?: string): GanttDay[] {
   const span = axis.end - axis.start;
   const label = (at: number) =>
-    new Date(at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone });
+    formatter().dateTime(new Date(at), { weekday: 'short', day: 'numeric', month: 'short', timeZone });
   // Where each day starts: the axis' start, then each midnight on it.
   const starts = [axis.start];
   for (let at = Math.ceil(axis.start / QUARTER) * QUARTER; at < axis.end; at += QUARTER) {

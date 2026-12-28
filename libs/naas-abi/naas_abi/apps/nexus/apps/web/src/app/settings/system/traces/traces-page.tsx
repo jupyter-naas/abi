@@ -9,14 +9,14 @@
  */
 import './traces.css';
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useTranslations } from 'next-intl';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Radio, Search, Waypoints } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { SystemTraffic } from '../system-traffic';
 import {
-  SYSTEM_VIEWS,
   TRACES_MODES,
   systemTracePath,
   tracesModeOf,
@@ -30,7 +30,6 @@ const MODE_ICONS: Record<TracesMode, React.ReactNode> = {
   live: <Radio size={14} aria-hidden="true" />,
 };
 
-const MODES: TabItem<TracesMode>[] = TRACES_MODES.map((mode) => ({ ...mode, icon: MODE_ICONS[mode.id] }));
 
 /** `?view=` for `mode`, the rest of the query kept; Live drops the open trace and span. */
 export function tracesModeQuery(params: URLSearchParams, mode: TracesMode): string {
@@ -50,7 +49,11 @@ export function TracesPage({ api, nonce = 0 }: { api?: TracesApi; nonce?: number
   const pathname = usePathname();
   const params = useSearchParams();
   const mode = tracesModeOf(params.get('view'));
-  const meta = SYSTEM_VIEWS.find((view) => view.id === 'traces');
+  const t = useTranslations('settings.platform.system');
+  const modes: TabItem<TracesMode>[] = useMemo(
+    () => TRACES_MODES.map((m) => ({ id: m.id, label: t(`tracesModes.${m.id}`), icon: MODE_ICONS[m.id] })),
+    [t],
+  );
 
   const openMode = useCallback(
     (next: TracesMode) => {
@@ -73,12 +76,12 @@ export function TracesPage({ api, nonce = 0 }: { api?: TracesApi; nonce?: number
               <Waypoints size={18} />
             </span>
           }
-          title={meta?.label ?? 'Traces'}
-          description={meta?.description}
+          title={t('views.traces.title')}
+          description={t('views.traces.description')}
         />
-        <Tabs items={MODES} value={mode} onChange={openMode} label="Traces modes" className="mt-3" />
+        <Tabs items={modes} value={mode} onChange={openMode} label={t('tracesPage.modesLabel')} className="mt-3" />
       </div>
-      <div className="traces-page-panel" role="tabpanel" aria-label={mode === 'live' ? 'Live' : 'Search'}>
+      <div className="traces-page-panel" role="tabpanel" aria-label={t(`tracesModes.${mode}`)}>
         {mode === 'live' ? (
           <div className="traces-page-live">
             <SystemTraffic onOpenTrace={openTrace} />

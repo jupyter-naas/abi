@@ -266,3 +266,237 @@ class ConfinedQueryContract:
             QueryDataset(False, (), (readable,)),
         ) as result:
             assert sorted(str(o) for _, _, o in result.triples) == [str(readable)]
+
+
+class FaithfulWriteContract:
+    """``insert`` and ``remove`` store and remove exactly the triples they are
+    given, blank nodes included, in the graph they are given (the default graph
+    when it is ``None``), at any size (#1745). Mixed into an adapter's generic
+    test.
+
+    The tests on a refused request patch ``requests.post``: they are for the
+    adapters that send SPARQL Update over HTTP with ``requests``."""
+
+    PREFIXES = """
+        @prefix owl: <http://www.w3.org/2002/07/owl#> .
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+    """
+
+    def _structures(self, marker: str, members: int = 3) -> Graph:
+        """An OWL restriction, a union (an RDF list) and a nested blank node."""
+        ex = f"http://test.example.org/{marker}/"
+        union = " ".join(f"<{ex}Member{n}>" for n in range(members))
+        g = Graph()
+        g.parse(
+            data=f"""{self.PREFIXES}
+            <{ex}Person> rdfs:subClassOf [
+                a owl:Restriction ;
+                owl:onProperty <{ex}hasName> ;
+                owl:someValuesFrom xsd:string
+            ] .
+            <{ex}Party> owl:equivalentClass [ a owl:Class ; owl:unionOf ( {union} ) ] .
+            <{ex}alice> <{ex}address> [ <{ex}street> "1 Main St" ;
+                                        <{ex}geo> [ <{ex}lat> 48.85 ] ] .
+            <{ex}alice> <{ex}name> "Alice" .
+            """,
+            format="turtle",
+        )
+        return g
+
+    @staticmethod
+    def _stored(adapter, graph_name: URIRef | None) -> Graph:
+        stored = Graph()
+        with adapter.export(graph_name) as triples:
+            for triple in triples:
+                stored.add(triple)
+        return stored
+
+    @staticmethod
+    def _count(adapter, graph_name: URIRef | None) -> int:
+        pattern = "?s ?p ?o"
+        if graph_name is not None:
+            pattern = f"GRAPH <{graph_name}> {{ {pattern} }}"
+        rows = list(adapter.query(f"SELECT (COUNT(*) AS ?n) WHERE {{ {pattern} }}"))
+        return int(rows[0][0])
+
+    @staticmethod
+    def _refuse_updates_over(monkeypatch, limit: int) -> list[str]:
+        """A server (or the proxy before it) that answers 413 to a SPARQL Update
+        body over ``limit`` bytes. Returns the URLs of the requests let through."""
+        import requests
+
+        post = requests.post
+        sent: list[str] = []
+
+        def refusing(url, *args, **kwargs):
+            headers = kwargs.get("headers") or {}
+            body = kwargs.get("data") or b""
+            if (
+                headers.get("Content-Type") == "application/sparql-update"
+                and len(body) > limit
+            ):
+                refused = requests.Response()
+                refused.status_code = 413
+                refused.reason = "Payload Too Large"
+                refused.url = url
+                refused._content = b"request entity too large"
+                return refused
+            response = post(url, *args, **kwargs)
+            sent.append(response.url)
+            return response
+
+        monkeypatch.setattr(requests, "post", refusing)
+        return sent
+
+    @pytest.mark.parametrize("named", [True, False], ids=["named", "default"])
+    def test_blank_node_structures_round_trip(self, adapter, named: bool):
+        from rdflib.compare import isomorphic
+
+        marker = uuid.uuid4().hex
+        graph_name = (
+            URIRef(f"http://test.example.org/bnodes/{marker}") if named else None
+        )
+        g = self._structures(marker)
+
+        adapter.insert(g, graph_name)
+        try:
+            assert isomorphic(self._stored(adapter, graph_name), g)
+        finally:
+            adapter.remove(g, graph_name)
+        assert self._count(adapter, graph_name) == 0
+
+    def test_removing_blank_node_structures_leaves_other_ones(self, adapter):
+        from rdflib.compare import isomorphic
+
+        marker = uuid.uuid4().hex
+        graph_name = URIRef(f"http://test.example.org/bnodes/{marker}")
+        kept, removed = self._structures(marker), self._structures(marker + "-gone")
+        adapter.insert(kept + removed, graph_name)
+        try:
+            adapter.remove(removed, graph_name)
+            assert isomorphic(self._stored(adapter, graph_name), kept)
+        finally:
+            adapter.remove(kept, graph_name)
+        assert self._count(adapter, graph_name) == 0
+
+    @pytest.mark.parametrize("named", [True, False], ids=["named", "default"])
+    def test_more_than_100_000_triples_are_all_stored_then_all_removed(
+        self, adapter, named: bool
+    ):
+        marker = uuid.uuid4().hex
+        graph_name = (
+            URIRef(f"http://test.example.org/large/{marker}") if named else None
+        )
+        ex = f"http://test.example.org/{marker}/"
+        g = self._structures(marker)
+        kind = URIRef(ex + "Entity")
+        for n in range(100_001):
+            g.add((URIRef(f"{ex}e{n}"), URIRef(ex + "kind"), kind))
+
+        adapter.insert(g, graph_name)
+        try:
+            assert self._count(adapter, graph_name) == len(g)
+        finally:
+            adapter.remove(g, graph_name)
+        assert self._count(adapter, graph_name) == 0
+
+    def test_inserts_refused_as_too_large_still_land_in_the_named_graph(
+        self, adapter, monkeypatch
+    ):
+        from rdflib.compare import isomorphic
+
+        marker = uuid.uuid4().hex
+        graph_name = URIRef(f"http://test.example.org/refused/{marker}")
+        ex = f"http://test.example.org/{marker}/"
+        # A union of 200 classes is one blank-node structure far over the limit.
+        g = self._structures(marker, members=200)
+        for n in range(100):
+            g.add((URIRef(f"{ex}e{n}"), URIRef(ex + "n"), Literal(n)))
+        sent = self._refuse_updates_over(monkeypatch, limit=2_000)
+
+        adapter.insert(g, graph_name)
+        monkeypatch.undo()
+        try:
+            assert isomorphic(self._stored(adapter, graph_name), g)
+            assert self._count(adapter, None) == 0  # nothing in the default graph
+            assert sent  # smaller requests went through
+        finally:
+            adapter.remove(g, graph_name)
+        assert self._count(adapter, graph_name) == 0
+
+    def test_removes_refused_as_too_large_still_remove_and_never_insert(
+        self, adapter, monkeypatch
+    ):
+        marker = uuid.uuid4().hex
+        graph_name = URIRef(f"http://test.example.org/refused/{marker}")
+        ex = f"http://test.example.org/{marker}/"
+        g = self._structures(marker)
+        for n in range(100):
+            g.add((URIRef(f"{ex}e{n}"), URIRef(ex + "n"), Literal(n)))
+        adapter.insert(g, graph_name)
+        self._refuse_updates_over(monkeypatch, limit=2_000)
+
+        adapter.remove(g, graph_name)
+        monkeypatch.undo()
+
+        assert self._count(adapter, graph_name) == 0
+        assert self._count(adapter, None) == 0
+
+    def test_a_triple_store_snapshot_round_trips_onto_this_adapter(
+        self, adapter, tmp_path
+    ):
+        """The snapshot of #1738, taken from this adapter and restored onto it,
+        gives back every graph as it was: blank nodes, literals, graph names."""
+        from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (
+            ObjectStorageSecondaryAdapterFS,
+        )
+        from naas_abi_core.services.object_storage.ObjectStorageService import (
+            ObjectStorageService,
+        )
+        from naas_abi_core.services.triple_store.TripleStoreService import (
+            TripleStoreService,
+        )
+        from naas_abi_core.services.triple_store_snapshot.adapters.secondary.SnapshotCodecNQuadsGzip import (
+            SnapshotCodecNQuadsGzip,
+        )
+        from naas_abi_core.services.triple_store_snapshot.TripleStoreSnapshotService import (
+            TripleStoreSnapshotService,
+        )
+        from rdflib.compare import isomorphic
+        from rdflib.namespace import RDFS, XSD
+
+        marker = uuid.uuid4().hex
+        ex = f"http://test.example.org/{marker}/"
+        graph_name = URIRef(f"http://test.example.org/snapshot/{marker}")
+        g = self._structures(marker)
+        deal = URIRef(ex + "deal")
+        g.add((deal, RDFS.label, Literal("Acme renewal", lang="en")))
+        g.add((deal, RDFS.label, Literal("Renouvellement Acme", lang="fr")))
+        g.add((deal, URIRef(ex + "amount"), Literal("1250.50", datatype=XSD.decimal)))
+        g.add((deal, URIRef(ex + "note"), Literal('multi\nline "quoted"')))
+        store = TripleStoreService(adapter)
+        store.insert(g, graph_name)
+        try:
+            before = {name: self._stored(adapter, name) for name in store.list_graphs()}
+            snapshots = TripleStoreSnapshotService(
+                store,
+                ObjectStorageService(
+                    ObjectStorageSecondaryAdapterFS(str(tmp_path / "storage"))
+                ),
+                SnapshotCodecNQuadsGzip(),
+                batch_size=7,
+            )
+            manifest = snapshots.take_snapshot()
+            store.clear_graph(graph_name)
+
+            snapshots.restore(manifest.id)
+
+            # As the store held them: it may write a literal in its canonical
+            # form ("1250.50" as "1250.5").
+            assert len(before[graph_name]) == len(g)
+            for name, triples in before.items():
+                assert isomorphic(self._stored(adapter, name), triples), name
+        finally:
+            adapter.remove(g, graph_name)
+        assert self._count(adapter, graph_name) == 0

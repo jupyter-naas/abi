@@ -1,5 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { errorFromBody } from './api';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const invalid = (loc: unknown[], msg = 'Field required') => errorFromBody(422, { detail: [{ loc, msg, type: 'missing' }] });
 

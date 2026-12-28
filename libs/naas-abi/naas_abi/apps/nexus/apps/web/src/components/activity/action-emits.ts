@@ -6,6 +6,7 @@
  * (Activity › Types has the counts).
  * Without React.
  */
+import { msg, type Message } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import type { Fetch, Result } from '@/app/settings/system/data/data-api';
 import { ACTIVITY_PATH } from '@/app/settings/system/system-tabs';
@@ -65,16 +66,14 @@ export interface EmitsIndex {
   /** The types it emits, by label. */
   of(action: string): EmittedType[];
   /** What is said of an action that emits no type of its own. */
-  without(action: string): string;
+  without(action: string): Message;
 }
 
 /** IAM records an allowed write or admin action (`ActionPerformed`), never an allowed read nor a
  *  heartbeat's runs. */
-export function withoutEvents(level: string | undefined, heartbeat = false): string {
-  if (heartbeat) return 'No event: a heartbeat, only its refusals are recorded (ActionDenied)';
-  return level === 'write' || level === 'admin'
-    ? 'No event of its own: IAM records it as ActionPerformed'
-    : 'No event: an allowed read is not recorded';
+export function withoutEvents(level: string | undefined, heartbeat = false): Message {
+  if (heartbeat) return msg('activity.emits.heartbeat');
+  return level === 'write' || level === 'admin' ? msg('activity.emits.performed') : msg('activity.emits.read');
 }
 
 export function emitsIndex(answer: ActionEmits): EmitsIndex {
@@ -111,6 +110,6 @@ export function activityTypeHref(eventType: string): string {
 }
 
 /** A chip's tip: where it leads. */
-export function emittedTitle(type: EmittedType): string {
-  return `${type.label}: open its events in Activity.`;
+export function emittedTitle(type: EmittedType): Message {
+  return msg('activity.emits.chipTitle', { type: type.label });
 }

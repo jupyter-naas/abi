@@ -47,7 +47,7 @@ export interface WorkspaceMapLayout {
   order: number;
   /** Defaults to sparql when absent (older API responses). */
   feed_type?: LayoutFeedType;
-  /** geojson_url: Nexus API path the web proxy fetches with the member's token. */
+  /** geojson_url: Nexus API path the page reads with the member's session. */
   feed_url?: string;
   /** Sidebar group label; feeds sharing it form one group. */
   group?: string;
@@ -134,6 +134,8 @@ export interface LayoutEntry extends MapsDataset {
   feedTitle?: string;
   feedLogoUrl?: string;
   feedColor?: string;
+  /** Of an API feed: the Nexus API path of its pins. */
+  feedUrl?: string;
   /** Feature types kept from the feed (pin classLabel); empty = all. */
   classLabels?: string[];
   /** Stored feeds: the layer's object storage key. */
@@ -141,6 +143,9 @@ export interface LayoutEntry extends MapsDataset {
   /** The layer has its own icon: drawn instead of the feed's logo on pins. */
   ownIcon?: boolean;
 }
+
+/** Kinds of layer that get a description of their kind when they have none of their own. */
+export type FallbackDescriptionKind = 'stored' | 'feed' | 'workspace' | 'imported';
 
 export function buildLayoutEntries(
   builtins: MapsDataset[],
@@ -155,9 +160,12 @@ export function buildLayoutEntries(
     feedLayers?: readonly WorkspaceFeedLayer[];
     /** Object URLs of stored feed logos (`logo_path`), by feed id, once loaded. */
     logoUrls?: Readonly<Record<string, string>>;
+    /** The description of a layer that has none, by its kind, in the page's language. */
+    kindDescription?: (kind: FallbackDescriptionKind) => string;
   } = {},
 ): LayoutEntry[] {
   const colors = _options.colors ?? {};
+  const kindDescription = _options.kindDescription ?? (() => '');
   const taken = new Set<string>([ALL_LAYERS_ID]);
   const entries: LayoutEntry[] = [];
   const add = (entry: LayoutEntry) => {
@@ -205,7 +213,7 @@ export function buildLayoutEntries(
       description:
         layer.description
         || feed.description
-        || (stored ? 'Stored layer' : apiFeed ? 'Feed layer' : 'Workspace layer (SPARQL)'),
+        || kindDescription(stored ? 'stored' : apiFeed ? 'feed' : 'workspace'),
       icon: layer.icon || feed.icon || 'MapPin',
       group: layoutGroup(feed),
       order: layer.order,
@@ -222,6 +230,7 @@ export function buildLayoutEntries(
       feedTitle: feed.title,
       feedLogoUrl: feedLogo,
       feedColor: feed.color,
+      feedUrl: feed.feed_url,
       classLabels: layer.class_labels,
       storagePath: stored ? layer.storage_path || undefined : undefined,
       ownIcon: Boolean(layer.icon),
@@ -231,7 +240,7 @@ export function buildLayoutEntries(
     add({
       id: layer.id,
       title: layer.title,
-      description: layer.description || 'Imported GeoJSON (this browser)',
+      description: layer.description || kindDescription('imported'),
       icon: layer.icon || 'Layers',
       group: layer.group.trim() || DEFAULT_LAYER_GROUP,
       order: layer.order,

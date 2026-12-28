@@ -6,10 +6,16 @@ import {
   orgFeaturePage,
   orgSectionRedirect,
   orgSettingsAccess,
-  orgSettingsNavForRole,
+  orgSettingsNavForRole as navForRole,
+  type OrgSettingsSlug,
 } from './nav';
+import { testTranslator } from '@/i18n/testing';
 import { orgSettingsRedirect } from './redirects';
 
+const t = testTranslator('en');
+const label = (slug: OrgSettingsSlug) => t(`settings.organization.nav.sections.${slug}`);
+const orgSettingsNavForRole = (role: string | null, options: Omit<Parameters<typeof navForRole>[1], 'label'> = {}) =>
+  navForRole(role, { ...options, label });
 const iam = (...actions: string[]) => ({ actions: Object.fromEntries(actions.map((a) => [a, true])) });
 const POLICIES = iam('iam:ListPolicies');
 const BOTH = iam('iam:ListPolicies', 'iam:ListGroups');
@@ -67,6 +73,7 @@ describe('org settings nav', () => {
       'workspaces',
       'users',
       'groups',
+      'knowledge-graph',
       'policies',
       'features',
       'core-services',
@@ -164,6 +171,7 @@ describe('org settings nav › Analytics', () => {
       'users',
       'groups',
       'analytics',
+      'knowledge-graph',
       'policies',
       'features',
       'core-services',
@@ -244,5 +252,12 @@ describe('orgSettingsRedirect', () => {
   it('leaves Modules, a page again (Access › Modules), where it is', () => {
     expect(orgSettingsRedirect('/organizations/org-1/settings/modules')).toBeNull();
     expect(orgSettingsRedirect('/organizations/org-1/settings/constructor')).toBeNull();
+  });
+});
+
+describe('org settings nav › Knowledge graph (#2235)', () => {
+  it("opens the organization's graph to its owners and admins, and to no one else", () => {
+    for (const role of ['owner', 'admin']) expect(slugs(role)).toContain('knowledge-graph');
+    for (const role of ['member', null]) expect(slugs(role, BOTH)).not.toContain('knowledge-graph');
   });
 });

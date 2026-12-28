@@ -1,3 +1,6 @@
+import { msg } from '@/i18n/message';
+import { officeApiError } from '@/components/office/office-page';
+import { officeConflict } from '@/lib/office-revision';
 import { authFetch } from '@/stores/auth';
 import { sheetsApiErrorMessage } from '@/lib/create-sheets-project';
 
@@ -14,6 +17,8 @@ export type TabMutationResult = {
   section_count: number;
   ids?: Array<string | null>;
   html?: string;
+  /** The revision of `html`. */
+  commit_sha?: string;
   sheets?: SheetTabItem[];
 };
 
@@ -79,6 +84,7 @@ export const clampSlideIndex = clampTabIndex;
 async function postTabMutation(
   workspaceId: string,
   slug: string,
+  base: string,
   action: 'insert' | 'delete' | 'duplicate' | 'reorder',
   body: Record<string, unknown>,
 ): Promise<TabMutationResult> {
@@ -87,16 +93,14 @@ async function postTabMutation(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workspace_id: workspaceId, ...body }),
+      body: JSON.stringify({ workspace_id: workspaceId, base, ...body }),
     },
   );
   const payload = (await res.json().catch(() => ({}))) as TabMutationResult & {
     detail?: unknown;
   };
   if (!res.ok) {
-    throw new Error(
-      sheetsApiErrorMessage(payload.detail, `Sheet tab ${action} failed (${res.status})`),
-    );
+    throw officeConflict(res.status, payload.detail) ?? officeApiError(sheetsApiErrorMessage(payload.detail, ''), msg('documents.office.page.changeFailed', { status: res.status }));
   }
   return payload;
 }
@@ -116,10 +120,11 @@ function mapMutationTabs(result: TabMutationResult): TabMutationResult {
 export function insertWorkbookTab(
   workspaceId: string,
   slug: string,
+  base: string,
   afterIndex: number,
   title = '',
 ): Promise<TabMutationResult> {
-  return postTabMutation(workspaceId, slug, 'insert', {
+  return postTabMutation(workspaceId, slug, base, 'insert', {
     after_index: afterIndex,
     layout: 'content',
     title: title || 'Sheet',
@@ -129,26 +134,29 @@ export function insertWorkbookTab(
 export function deleteWorkbookTab(
   workspaceId: string,
   slug: string,
+  base: string,
   index: number,
 ): Promise<TabMutationResult> {
-  return postTabMutation(workspaceId, slug, 'delete', { index }).then(mapMutationTabs);
+  return postTabMutation(workspaceId, slug, base, 'delete', { index }).then(mapMutationTabs);
 }
 
 export function duplicateWorkbookTab(
   workspaceId: string,
   slug: string,
+  base: string,
   index: number,
 ): Promise<TabMutationResult> {
-  return postTabMutation(workspaceId, slug, 'duplicate', { index }).then(mapMutationTabs);
+  return postTabMutation(workspaceId, slug, base, 'duplicate', { index }).then(mapMutationTabs);
 }
 
 export function reorderWorkbookTabs(
   workspaceId: string,
   slug: string,
+  base: string,
   fromIndex: number,
   toIndex: number,
 ): Promise<TabMutationResult> {
-  return postTabMutation(workspaceId, slug, 'reorder', {
+  return postTabMutation(workspaceId, slug, base, 'reorder', {
     from_index: fromIndex,
     to_index: toIndex,
   }).then(mapMutationTabs);
@@ -158,11 +166,12 @@ export function reorderWorkbookTabs(
 export function insertSlide(
   workspaceId: string,
   slug: string,
+  base: string,
   afterIndex: number,
   _layout: unknown,
   title = '',
 ): Promise<TabMutationResult> {
-  return insertWorkbookTab(workspaceId, slug, afterIndex, title);
+  return insertWorkbookTab(workspaceId, slug, base, afterIndex, title);
 }
 
 /** @deprecated */

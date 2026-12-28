@@ -4,7 +4,7 @@ A layout is the server record behind one Maps layer: its metadata (title, group,
 icon, logo, color, order, default basemap) and how its pins are fetched. The
 sidebar group is a plain label on the feed (``group``), not a record of its own. The
 feed itself stays where it was: a SPARQL query run on the workspace graphs, or
-a GeoJSON/pins endpoint on the Nexus API that the web proxy calls.
+a GeoJSON/pins endpoint on the Nexus API that the page reads.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ class MapsLayout:
     order: int = 100
     feed_type: str = FEED_SPARQL
     # FEED_GEOJSON_URL: path on the Nexus API ("/api/..."), never an absolute URL,
-    # because the web proxy forwards the caller's Bearer token to it.
+    # because the page sends the member's session to it.
     feed_url: str = ""
     # Sidebar group label; feeds sharing a label (case-insensitive) form one group.
     group: str = DEFAULT_GROUP

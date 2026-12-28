@@ -536,7 +536,7 @@ def test_each_change_of_an_account_is_recorded_by_iam_never_a_key(world):
     world.iam.events = events
     account = world.make(world.alice)
     with as_service_account(roles.WORK_ACCOUNT):
-        world.iam.set_agent_account_reach(account.id, [world.p3])
+        world.iam.set_agent_account_reach(account.id, [world.p3, world.p4])
         world.iam.suspend_agent_account(account.id)
         world.iam.suspend_agent_account(account.id)  # no change: no record
         world.iam.delete_agent_account(account.id)
@@ -554,6 +554,27 @@ def test_each_change_of_an_account_is_recorded_by_iam_never_a_key(world):
         assert event.target_service == "iam"
         assert account.name in (event.detail or "")
     assert events.emitted[0].detail.endswith("reach of 1 container(s)")
+
+
+def test_an_account_opened_again_with_no_change_records_nothing(world):
+    """Work opens an account each time it needs it: an active account with the same reach changes nothing, and
+    records nothing; a reach that changes, or an account made active again, is recorded."""
+    events = _Events()
+    world.iam.events = events
+    account = world.make(world.alice)
+    with as_service_account(roles.WORK_ACCOUNT):
+        name = world.name(world.alice, "project:3")
+        world.iam.create_agent_account(name, reach=[world.p3])  # the same: nothing
+        world.iam.set_agent_account_reach(account.id, [world.p3])  # the same: nothing
+        world.iam.create_agent_account(name, reach=[world.p4])  # another reach
+        world.iam.suspend_agent_account(account.id)
+        world.iam.create_agent_account(name, reach=[world.p4])  # active again
+    assert [e.operation for e in events.emitted] == [
+        "create_agent_account",
+        "create_agent_account",
+        "suspend_agent_account",
+        "create_agent_account",
+    ]
 
 
 def test_a_refused_change_of_an_account_records_nothing(world):

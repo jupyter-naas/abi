@@ -19,12 +19,13 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
     GitTokenContract,
 )
 
 
-class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest):
+class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract):
     @pytest.fixture
     def adapter_class(self):
         return InMemoryAdapter
@@ -37,6 +38,11 @@ class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest):
     def scratch_repo(self, adapter):
         repo = adapter.ensure_repo(owner="landing", name="scratch")
         return f"{repo.owner}/{repo.name}"
+
+    @pytest.fixture
+    def writable(self):
+        adapter = InMemoryAdapter()
+        return adapter, _repo(adapter), "main"
 
 
 class TestInMemoryGitTokens(GitTokenContract):

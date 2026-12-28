@@ -4,20 +4,14 @@
  * and the inspector draw from the API's answers.
  */
 import type { PlatformEvent } from '@/app/settings/system/events/bfo-event-projection';
+import { msg, type Message } from '@/i18n/message';
 import { facetParams, facetsOfParams, type EventFacets } from './activity-facets';
 import type { ActivityScope, EventSummary } from './activity-types';
 
 export type ActivityView = 'overview' | 'events' | 'types';
 
-export const ACTIVITY_TABS: { id: ActivityView; label: string; description: string }[] = [
-  { id: 'overview', label: 'Overview', description: 'What happened in a frame of time: its events, actors and errors, by service' },
-  {
-    id: 'events',
-    label: 'Events',
-    description: 'The event log, newest first, as a table, a list or a graph: open an event for its fields, payload, graph and trace',
-  },
-  { id: 'types', label: 'Types', description: 'Every event type, with its service, how many are stored and the last one' },
-];
+/** The tabs, in order; their names and descriptions are `activity.tabs.<id>` in the catalog. */
+export const ACTIVITY_TABS: { id: ActivityView }[] = [{ id: 'overview' }, { id: 'events' }, { id: 'types' }];
 
 export type FrameWindow = '1' | '6' | '12' | '24' | '48';
 
@@ -111,8 +105,8 @@ export function frameBounds(window: FrameWindow, offset: number, now: number): {
 }
 
 /** How the figures name their frame: "in the last 24 h", or "in this 24 h frame" once moved back. */
-export function framePeriod(window: FrameWindow, offset: number): string {
-  return offset === 0 ? `in the last ${window} h` : `in this ${window} h frame`;
+export function framePeriod(window: FrameWindow, offset: number): Message {
+  return msg('activity.framePeriod', { window: Number(window), moved: offset === 0 ? 'false' : 'true' });
 }
 
 const ABI = 'http://ontology.naas.ai/abi/';
@@ -260,7 +254,3 @@ export function seriesIndex(services: string[], service: string): number {
   return (index < 0 ? services.length : index) % SERIES_COLOURS;
 }
 
-/** "N event types", for the page's badge. */
-export function typesBadge(count: number): string {
-  return `${count.toLocaleString('en-US')} event ${count === 1 ? 'type' : 'types'}`;
-}

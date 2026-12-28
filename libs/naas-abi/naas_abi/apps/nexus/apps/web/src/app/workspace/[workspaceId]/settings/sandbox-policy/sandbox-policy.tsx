@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -62,22 +64,22 @@ function decidedAt(request: AccessRequestRecord): string {
 function when(at: string | null): string {
   if (!at) return '';
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? '' : dateTime(formatter(), date);
 }
 
 function OrganizationRules({ floor, effective }: { floor: SandboxPolicy | null; effective: EffectivePolicy | null }) {
+  const t = useTranslations('settings.sandboxPolicy');
   if (!floor) {
     const rules = (effective?.rules ?? []).filter((rule) => rule.source === 'organization');
     return (
       <div className="sandbox-policy-sections">
         <p className="sandbox-policy-detail">
-          You cannot read the organization's sandbox policy. Its blocks and its boundary still apply: an entry that they
-          refuse shows under Inactive entries, and a save says why.
+          {t('floor.unreadable')}
         </p>
         <div>
-          <h4>Allowed by the organization</h4>
+          <h4>{t('floor.allowed')}</h4>
           {rules.length === 0 ? (
-            <p className="sandbox-policy-list-empty">None.</p>
+            <p className="sandbox-policy-list-empty">{t('none')}</p>
           ) : (
             <ul className="sandbox-policy-list-rows">
               {rules.map((rule) => (
@@ -95,29 +97,28 @@ function OrganizationRules({ floor, effective }: { floor: SandboxPolicy | null; 
   return (
     <div className="sandbox-policy-sections" data-testid="sandbox-policy-floor">
       <div>
-        <h4>Blocked hosts</h4>
-        <PatternListEditor entries={floor.blocked} onChange={none} readOnly emptyText="None." addLabel="" />
+        <h4>{t('blocked')}</h4>
+        <PatternListEditor entries={floor.blocked} onChange={none} readOnly emptyText={t('none')} addLabel="" />
       </div>
       <div>
-        <h4>Boundary</h4>
+        <h4>{t('boundary')}</h4>
         <PatternListEditor
           entries={floor.may_allow}
           onChange={none}
           readOnly
-          emptyText="No boundary: the workspace may allow any host that is not blocked."
+          emptyText={t('floor.noBoundary')}
           addLabel=""
         />
       </div>
       <div>
-        <h4>Allowed hosts</h4>
-        <AllowedListEditor entries={floor.allowed} onChange={none} readOnly emptyText="None." />
+        <h4>{t('allowed')}</h4>
+        <AllowedListEditor entries={floor.allowed} onChange={none} readOnly emptyText={t('none')} />
       </div>
       <p className="sandbox-policy-detail">
-        Access requests: {floor.access_requests ? 'on (an agent may ask for another host)' : 'off (the sandbox refuses at once)'}
+        {t('floor.accessRequests', { allowed: String(floor.access_requests) })}
       </p>
       <p className="sandbox-policy-detail">
-        Direct mode on enrolled machines:{' '}
-        {floor.direct_on_machines ? 'allowed (an agent may run as its user, with no sandbox)' : 'off (every agent on a machine runs in its sandbox)'}
+        {t('floor.directMode', { allowed: String(floor.direct_on_machines) })}
       </p>
     </div>
   );
@@ -134,6 +135,7 @@ function PendingRequest({
   busy: string | null;
   onAnswer: (request: AccessRequestRecord, decision: 'approve' | 'reject', scope?: AccessScope) => void;
 }) {
+  const t = useTranslations('settings.sandboxPolicy');
   const sending = busy?.startsWith(`${request.id}:`) ? busy.slice(request.id.length + 1) : null;
   return (
     <li className="sandbox-policy-request" data-request-id={request.id}>
@@ -143,12 +145,12 @@ function PendingRequest({
         <span className="sandbox-policy-detail">{when(request.created_at)}</span>
       </div>
       <p className="sandbox-policy-detail">
-        Process: <code>{request.binary || 'not named'}</code>
+        {t('requests.process')}{' '} <code>{request.binary || t('requests.processNotNamed')}</code>
       </p>
       <div className="sandbox-policy-actions">
         <Button size="sm" disabled={busy !== null} onClick={() => onAnswer(request, 'approve', 'sandbox')}>
           {sending === 'sandbox' && <Spinner size={12} />}
-          Allow in this sandbox
+          {t('requests.allowSandbox')}
         </Button>
         {canWiden && (
           <Button
@@ -158,12 +160,12 @@ function PendingRequest({
             onClick={() => onAnswer(request, 'approve', 'workspace')}
           >
             {sending === 'workspace' && <Spinner size={12} />}
-            Allow in this workspace
+            {t('requests.allowWorkspace')}
           </Button>
         )}
         <Button size="sm" variant="destructive-ghost" disabled={busy !== null} onClick={() => onAnswer(request, 'reject')}>
           {sending === 'reject' && <Spinner size={12} />}
-          Reject
+          {t('requests.reject')}
         </Button>
       </div>
     </li>
@@ -179,6 +181,8 @@ export function WorkspaceSandboxPolicy({
   organizationId: string | null;
   api: SandboxPolicyApi;
 }) {
+  const t = useTranslations('settings.sandboxPolicy');
+  const tCommon = useTranslations('common');
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const [status, setStatus] = useState<Status>('loading');
   const [read, setRead] = useState<PolicyRead | null>(null);
@@ -257,7 +261,7 @@ export function WorkspaceSandboxPolicy({
       setPending((shown) => [...shown, ...next.items.filter((r) => !shown.some((s) => s.id === r.id))]);
       setPendingCursor(next.cursor);
     } catch (err) {
-      toast({ tone: 'error', title: 'More requests could not be read', detail: isApiError(err) ? err.message : undefined });
+      toast({ tone: 'error', title: t('requests.moreFailed'), detail: isApiError(err) ? err.message : undefined });
     } finally {
       setLoadingMore(false);
     }
@@ -299,8 +303,8 @@ export function WorkspaceSandboxPolicy({
           scope: scope ?? 'sandbox',
         });
       } catch (err) {
-        if (isApiError(err, 'conflict')) toast({ tone: 'info', title: 'This request is not open any more' });
-        else toast({ tone: 'error', title: 'The answer was not sent', detail: isApiError(err) ? err.message : undefined });
+        if (isApiError(err, 'conflict')) toast({ tone: 'info', title: t('requests.notOpen') });
+        else toast({ tone: 'error', title: t('requests.answerFailed'), detail: isApiError(err) ? err.message : undefined });
         return;
       }
       toast({ tone: 'success', title: `${hostPortLabel(answered.host, answered.port)}: ${decisionLabel(answered)}` });
@@ -320,8 +324,8 @@ export function WorkspaceSandboxPolicy({
         } catch {
           toast({
             tone: 'error',
-            title: 'The host is allowed, but the policy was not read again',
-            detail: 'Reload the page before you save: a save now would be refused.',
+            title: t('requests.policyNotReread'),
+            detail: t('requests.reloadFirst'),
           });
         }
         await loadEffective().catch(() => undefined);
@@ -334,17 +338,17 @@ export function WorkspaceSandboxPolicy({
 
   const header = (
     <SettingsPageHeader
-      title="Sandbox policy"
-      description="The hosts that the agents' sandboxes in this workspace may reach. The organization's blocks win over every entry here."
+      title={t('title')}
+      description={t('workspace.description')}
       actions={
         editable ? (
           <>
             <Button variant="secondary" size="sm" disabled={!changed || saving} onClick={() => read && setDraft(draftOf(read.policy))}>
-              Discard
+              {t('discard')}
             </Button>
             <Button size="sm" disabled={!changed || saving} onClick={() => void save()} data-testid="sandbox-policy-save">
               {saving && <Spinner size={12} />}
-              Save
+              {tCommon('save')}
             </Button>
           </>
         ) : undefined
@@ -352,7 +356,7 @@ export function WorkspaceSandboxPolicy({
     />
   );
 
-  if (status === 'loading') return <Loading label="Loading the sandbox policy…" />;
+  if (status === 'loading') return <Loading label={t('loading')} />;
   if (status !== 'ready' || !read || !draft) {
     return (
       <div className="sandbox-policy-page">
@@ -361,11 +365,11 @@ export function WorkspaceSandboxPolicy({
           <EmptyState
             framed
             icon={<ShieldCheck size={24} aria-hidden="true" />}
-            title="Agent sessions are not offered in this workspace"
+            title={t('workspace.notOffered')}
           />
         ) : (
           <Notice tone="error">
-            {status === 'forbidden' ? 'You may not read the sandbox policy of this workspace.' : 'The sandbox policy could not be read.'}
+            {status === 'forbidden' ? t('workspace.forbidden') : t('unreadable')}
           </Notice>
         )}
       </div>
@@ -377,17 +381,17 @@ export function WorkspaceSandboxPolicy({
   return (
     <div className="sandbox-policy-page" data-testid="workspace-sandbox-policy">
       {header}
-      {!editable && <Notice>You can read this policy. Only the workspace's admins change it.</Notice>}
+      {!editable && <Notice>{t('workspace.readOnly')}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
 
       {approver && (
         <Card
-          title="Pending access requests"
-          description="An agent's sandbox denied these connections. Allow the host in that sandbox only, or in every sandbox of this workspace."
+          title={t('requests.title')}
+          description={t('requests.description')}
           flush
         >
           {pending.length === 0 ? (
-            <p className="sandbox-policy-list-empty p-4">No request waits for an answer.</p>
+            <p className="sandbox-policy-list-empty p-4">{t('requests.empty')}</p>
           ) : (
             <>
               <ul data-testid="sandbox-policy-pending">
@@ -411,7 +415,7 @@ export function WorkspaceSandboxPolicy({
                     data-testid="sandbox-policy-pending-more"
                   >
                     {loadingMore && <Spinner size={12} />}
-                    Show more
+                    {tCommon('showMore')}
                   </Button>
                 </div>
               )}
@@ -420,30 +424,30 @@ export function WorkspaceSandboxPolicy({
         </Card>
       )}
 
-      <Card title="Allowed hosts" description="Every sandbox of this workspace reaches them, unless a level blocks them.">
+      <Card title={t('allowed')} description={t('workspace.allowedHint')}>
         <AllowedListEditor
           testId="sandbox-policy-allowed"
           entries={draft.allowed}
           onChange={(allowed) => setDraft({ ...draft, allowed })}
           readOnly={!editable}
-          emptyText="No host is allowed in this workspace."
+          emptyText={t('workspace.allowedEmpty')}
         />
       </Card>
 
-      <Card title="Blocked hosts" description="No sandbox of this workspace reaches them.">
+      <Card title={t('blocked')} description={t('workspace.blockedHint')}>
         <PatternListEditor
           testId="sandbox-policy-blocked"
           entries={draft.blocked}
           onChange={(blocked) => setDraft({ ...draft, blocked })}
           readOnly={!editable}
-          emptyText="No host is blocked in this workspace."
-          addLabel="Block a host"
+          emptyText={t('workspace.blockedEmpty')}
+          addLabel={t('blockHost')}
         />
       </Card>
 
-      <Card title="Inactive entries" description="Allowed entries that a block or the organization's boundary leaves out, and why.">
+      <Card title={t('inactive.title')} description={t('inactive.description')}>
         {inactive.length === 0 ? (
-          <p className="sandbox-policy-list-empty">No entry is inactive.</p>
+          <p className="sandbox-policy-list-empty">{t('inactive.empty')}</p>
         ) : (
           <ul className="sandbox-policy-list-rows" data-testid="sandbox-policy-inactive">
             {inactive.map((item) => (
@@ -460,25 +464,25 @@ export function WorkspaceSandboxPolicy({
         )}
       </Card>
 
-      <Card title="The organization's rules" description="They apply to every sandbox of this workspace. Read only.">
+      <Card title={t('floor.title')} description={t('floor.description')}>
         <OrganizationRules floor={floor} effective={effective} />
       </Card>
 
       {approver && (
-        <Card title="Recent decisions" flush>
+        <Card title={t('decisions.title')} flush>
           {recent.length === 0 ? (
-            <p className="sandbox-policy-list-empty p-4">No request was answered yet.</p>
+            <p className="sandbox-policy-list-empty p-4">{t('decisions.empty')}</p>
           ) : (
             <ul data-testid="sandbox-policy-recent">
               {recent.map((request) => {
-                const who = request.state === 'refused' ? '' : answeredBy(request.decided_by, currentUserId);
+                const who = request.state === 'refused' ? null : answeredBy(request.decided_by, currentUserId);
                 return (
                   <li key={request.id} className="sandbox-policy-request" data-request-id={request.id}>
                     <div className="sandbox-policy-request-head">
                       <span className="sandbox-policy-list-host">{hostPortLabel(request.host, request.port)}</span>
                       <Badge variant={request.state === 'approved' ? 'success' : 'neutral'}>{decisionLabel(request)}</Badge>
                       <span className="sandbox-policy-detail">
-                        {[who, when(request.decided_at ?? request.updated_at)].filter(Boolean).join(' · ')}
+                        {[who && t('decisions.by', { who }), when(request.decided_at ?? request.updated_at)].filter(Boolean).join(' · ')}
                       </span>
                     </div>
                     {request.reason && <p className="sandbox-policy-detail">{request.reason}</p>}

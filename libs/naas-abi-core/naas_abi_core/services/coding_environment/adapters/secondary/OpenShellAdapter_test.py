@@ -441,12 +441,17 @@ def test_revoke_detaches_and_deletes_a_credential_and_does_no_harm_twice(gateway
     grant = adapter.grant_credential(
         workspace_id=status.id, profile="abi-claude-code", value=SECRET_VALUE, label="K"
     )
-    adapter.revoke_credential(workspace_id=status.id, provider=grant.provider)
+    assert adapter.revoke_credential(workspace_id=status.id, provider=grant.provider)
     workspace, sandbox = status.id.split(".")
     assert state.attached[(workspace, sandbox)] == []
     assert (workspace, grant.provider) not in state.providers
-    adapter.revoke_credential(workspace_id=status.id, provider=grant.provider)
-    adapter.revoke_credential(workspace_id="not-an-id", provider=grant.provider)
+    # Done again, or on no sandbox: nothing was there.
+    assert not adapter.revoke_credential(
+        workspace_id=status.id, provider=grant.provider
+    )
+    assert not adapter.revoke_credential(
+        workspace_id="not-an-id", provider=grant.provider
+    )
 
 
 def test_delete_removes_the_sandbox_and_its_providers_and_does_no_harm_twice(gateway):

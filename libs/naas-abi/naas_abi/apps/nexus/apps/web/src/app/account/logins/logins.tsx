@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import {
   CLAUDE_CODE_TOKEN,
   LOGINS_NOT_OFFERED,
@@ -28,11 +30,13 @@ import './logins.css';
 // The page reads the logins again this often: the usage moves while one works.
 const REFRESH_MS = 60_000;
 
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof LoginsError || error instanceof Error ? error.message : fallback;
+function messageOf(error: unknown, fallback: Message): string {
+  return error instanceof LoginsError || error instanceof Error ? error.message : translate(fallback);
 }
 
 export default function LoginsPage() {
+  const t = useTranslations('account.logins');
+  const tCommon = useTranslations('common');
   const [list, setList] = useState<LoginList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The platform does not offer own logins: nothing to add, nothing to load again.
@@ -58,7 +62,7 @@ export default function LoginsPage() {
         setAdding(false);
         setNotOffered(true);
       }
-      setLoadError(messageOf(failure, 'Could not load your logins.'));
+      setLoadError(messageOf(failure, msg('account.logins.errors.load')));
     }
   }, []);
 
@@ -75,7 +79,7 @@ export default function LoginsPage() {
         : current,
     );
 
-  const act = async (id: string, fallback: string, run: () => Promise<void>) => {
+  const act = async (id: string, fallback: Message, run: () => Promise<void>) => {
     setError(null);
     setBusyId(id);
     try {
@@ -101,7 +105,7 @@ export default function LoginsPage() {
       setAdding(false);
       await load();
     } catch (failure) {
-      setError(messageOf(failure, 'Could not add the login.'));
+      setError(messageOf(failure, msg('account.logins.errors.add')));
     } finally {
       setAddBusy(false);
     }
@@ -116,7 +120,7 @@ export default function LoginsPage() {
         current ? { ...current, orders: { ...current.orders, [order.kind]: order.entries } } : current,
       );
     } catch (failure) {
-      setError(messageOf(failure, 'Could not change the order.'));
+      setError(messageOf(failure, msg('account.logins.errors.order')));
     } finally {
       setOrderBusy(false);
     }
@@ -127,8 +131,8 @@ export default function LoginsPage() {
   return (
     <div className="account-api-keys-page">
       <AccountPageHeader
-        title="Logins"
-        subtitle="Your own Claude subscription, for your agent sessions"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           notOffered ? undefined : (
             <button
@@ -137,7 +141,7 @@ export default function LoginsPage() {
               className="account-api-keys-create-button"
             >
               <Plus size={16} />
-              Add a login
+              {t('add')}
             </button>
           )
         }
@@ -166,13 +170,13 @@ export default function LoginsPage() {
             </p>
             {!notOffered && (
               <button onClick={() => void load()} className="account-api-keys-create-form-cancel">
-                Try again
+                {tCommon('tryAgain')}
               </button>
             )}
           </div>
         ) : list === null ? (
           <div className="account-api-keys-empty" aria-busy="true">
-            <p className="account-api-keys-empty-text">Loading your logins…</p>
+            <p className="account-api-keys-empty-text">{t('loading')}</p>
           </div>
         ) : (
           <LoginsTable
@@ -185,26 +189,26 @@ export default function LoginsPage() {
             onAskRemove={setConfirmingId}
             onCancelRemove={() => setConfirmingId(null)}
             onRemove={(id) =>
-              void act(id, 'Could not remove the login.', async () => {
+              void act(id, msg('account.logins.errors.remove'), async () => {
                 await removeLogin(id);
                 setConfirmingId(null);
                 await load();
               })
             }
             onRefresh={(id) =>
-              void act(id, 'Could not read the usage.', async () => {
+              void act(id, msg('account.logins.errors.usage'), async () => {
                 put(await refreshLoginUsage(id));
                 setNow(Date.now());
               })
             }
             onRename={(id, name) =>
-              void act(id, 'Could not rename the login.', async () => {
+              void act(id, msg('account.logins.errors.rename'), async () => {
                 put(await renameLogin(id, name));
                 setEditing(null);
               })
             }
             onReplace={(id, token) =>
-              void act(id, 'Could not replace the token.', async () => {
+              void act(id, msg('account.logins.errors.replace'), async () => {
                 put(await replaceToken(id, token));
                 setEditing(null);
               })
@@ -224,10 +228,9 @@ export default function LoginsPage() {
       )}
 
       <div className="account-api-keys-usage">
-        <h3 className="account-api-keys-usage-title">About logins</h3>
+        <h3 className="account-api-keys-usage-title">{t('about.title')}</h3>
         <p className="account-api-keys-usage-description">
-          A login is your own subscription. Its token is checked once, then sealed: nobody sees it
-          again, you included. Replace it when it stops working, and remove it to delete it.
+          {t('about.text')}
         </p>
       </div>
     </div>

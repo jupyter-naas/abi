@@ -10,6 +10,9 @@
  */
 import { useState } from 'react';
 import { ExternalLink, GitMerge, GitPullRequest, RotateCcw, Trash2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
+import { msg, translate, type Message } from '@/i18n/message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -48,6 +51,8 @@ const BADGE: Record<CardTone, 'neutral' | 'info' | 'success' | 'warning' | 'dest
 type Action = 'land' | 'retry' | 'reopen' | 'discard' | 'openAgain';
 
 export function PullRequestCard({ panel, landing }: { panel: PanelState; landing: Read<TaskLandingState> }) {
+  const t = useTranslations('work.landing');
+  const tCommon = useTranslations('common');
   const { api, task, detail, definition, allowed } = panel;
   const { confirm, dialog } = useConfirm();
   const [busy, setBusy] = useState<Action | null>(null);
@@ -59,9 +64,9 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
     if (busy) return;
     if (action === 'discard') {
       const sure = await confirm({
-        title: 'Discard the work of this task?',
-        description: 'Its branch is deleted and its pull request is closed. Nothing lands. You cannot undo this.',
-        confirmLabel: 'Discard',
+        title: t('discard.title'),
+        description: t('discard.detail'),
+        confirmLabel: t('discard.confirm'),
       });
       if (!sure) return;
     }
@@ -72,12 +77,12 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
       else if (action === 'reopen') await api.land(task.id, true);
       else if (action === 'discard') await api.discardLanding(task.id);
       else await api.openPullRequest(task.id);
-      toast({ tone: 'success', title: STARTED[action] });
+      toast({ tone: 'success', title: translate(STARTED[action]) });
       landing.reload();
       panel.done();
     } catch (error) {
-      setRefused(`${REFUSED[action]}: ${errorMessage(error)}`);
-      panel.report(error, REFUSED[action]);
+      setRefused(`${translate(REFUSED[action])}: ${errorMessage(error)}`);
+      panel.report(error, translate(REFUSED[action]));
       landing.reload();
     } finally {
       setBusy(null);
@@ -114,9 +119,9 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
               pullTitle(pull)
             )
           ) : pull || state.opening ? (
-            'Pull request'
+            t('pull.name')
           ) : (
-            'Landing'
+            t('landing')
           )}
         </h3>
         {pull && pull.number !== null && (
@@ -126,36 +131,36 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
         )}
         {state.opening && (
           <span className="work-pr-card-busy">
-            <Spinner size={12} /> Opening
+            <Spinner size={12} /> {' '}{t('opening')}
           </span>
         )}
       </div>
 
       {nothingYet && (
         <p className="work-pr-card-line" data-testid="work-landing-none">
-          It has not landed yet, and has no pull request.
+          {t('nothingYet')}
         </p>
       )}
       {pull && pull.number === null && pull.reason && (
         <p className={pull.failed ? 'work-pr-card-error' : 'work-pr-card-line'} data-testid="work-pr-reason">
-          {pull.failed ? `It did not open: ${pull.reason}` : pull.reason}
+          {pull.failed ? t('notOpened', { reason: pull.reason }) : pull.reason}
         </p>
       )}
       {pull && pull.number !== null && (
         <dl className="work-pr-card-facts">
           {pull.head && pull.base && (
             <>
-              <dt>Branch</dt>
+              <dt>{t('branch')}</dt>
               <dd>
-                <code>{pull.head}</code> into <code>{pull.base}</code>
+                {t.rich('into', { head: pull.head, base: pull.base, code: (chunks) => <code>{chunks}</code> })}
               </dd>
             </>
           )}
-          <dt>Head</dt>
-          <dd data-testid="work-pr-head">{pull.head_commit ? <code>{shortSha(pull.head_commit)}</code> : 'Not known'}</dd>
+          <dt>{t('head')}</dt>
+          <dd data-testid="work-pr-head">{pull.head_commit ? <code>{shortSha(pull.head_commit)}</code> : t('pull.unknown')}</dd>
           {pull.state === 'open' && (
             <>
-              <dt>Merge</dt>
+              <dt>{t('merge')}</dt>
               <dd>
                 <Badge variant={BADGE[mergeableWords(pull.mergeable).tone]} data-testid="work-pr-mergeable">
                   {mergeableWords(pull.mergeable).label}
@@ -163,12 +168,12 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
               </dd>
             </>
           )}
-          <dt>Checks</dt>
+          <dt>{t('checks.title')}</dt>
           <dd data-testid="work-pr-checks">{checksSummary(pull.checks)}</dd>
         </dl>
       )}
       {pull && pull.checks.length > 0 && (
-        <ul className="work-pr-checks" aria-label="Checks">
+        <ul className="work-pr-checks" aria-label={t('checks.title')}>
           {checksInOrder(pull.checks).map((check, index) => {
             const words = checkWords(check.state);
             const checkLink = safeLink(check.link);
@@ -191,8 +196,8 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
       {pull && pull.held_reason && <p className="work-pr-card-line">{pull.held_reason}</p>}
       {pull && pull.read_at && (
         <p className="work-pr-card-meta">
-          Read from the forge{' '}
-          <time dateTime={pull.read_at} title={new Date(pull.read_at).toLocaleString()}>
+          {t('readFrom')}{' '}
+          <time dateTime={pull.read_at} title={dateTime(formatter(), pull.read_at)}>
             {timeAgo(pull.read_at)}
           </time>
         </p>
@@ -200,10 +205,10 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
 
       {(result || state.starting) && (
         <div className="work-pr-card-landing" data-testid="work-landing">
-          <span className="work-pr-card-label">Landing</span>
+          <span className="work-pr-card-label">{t('landing')}</span>
           {state.starting && !result ? (
             <span className="work-pr-card-busy">
-              <Spinner size={12} /> Starting
+              <Spinner size={12} /> {' '}{t('starting')}
             </span>
           ) : (
             words && (
@@ -214,7 +219,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
           )}
           {result?.status === 'landed' && result.commit && (
             <span className="work-pr-card-line">
-              as <code>{shortSha(result.commit)}</code>
+              {t.rich('asCommit', { commit: shortSha(result.commit), code: (chunks) => <code>{chunks}</code> })}
             </span>
           )}
           {result?.waiting && <p className="work-pr-card-line">{result.waiting}</p>}
@@ -232,25 +237,25 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
           {buttons.land && (
             <Button size="sm" onClick={() => void act('land')} disabled={busy !== null} data-testid="work-land">
               {busy === 'land' ? <Spinner size={12} /> : <GitMerge size={12} aria-hidden="true" />}
-              Land
+              {t('land')}
             </Button>
           )}
           {buttons.retry && (
             <Button size="sm" onClick={() => void act('retry')} disabled={busy !== null} data-testid="work-land-retry">
               {busy === 'retry' ? <Spinner size={12} /> : <RotateCcw size={12} aria-hidden="true" />}
-              Retry
+              {tCommon('retry')}
             </Button>
           )}
           {buttons.reopen && (
             <Button size="sm" onClick={() => void act('reopen')} disabled={busy !== null} data-testid="work-land-reopen">
               {busy === 'reopen' ? <Spinner size={12} /> : <RotateCcw size={12} aria-hidden="true" />}
-              Reopen and retry
+              {t('reopen')}
             </Button>
           )}
           {buttons.openAgain && (
             <Button size="sm" variant="secondary" onClick={() => void act('openAgain')} disabled={busy !== null} data-testid="work-pr-retry">
               {busy === 'openAgain' ? <Spinner size={12} /> : <RotateCcw size={12} aria-hidden="true" />}
-              Retry
+              {tCommon('retry')}
             </Button>
           )}
           {buttons.discard && (
@@ -262,7 +267,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
               data-testid="work-land-discard"
             >
               {busy === 'discard' ? <Spinner size={12} /> : <Trash2 size={12} aria-hidden="true" />}
-              Discard
+              {t('discard.confirm')}
             </Button>
           )}
         </div>
@@ -277,18 +282,18 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
   );
 }
 
-const STARTED: Record<Action, string> = {
-  land: 'The landing started',
-  retry: 'The landing started again',
-  reopen: 'The pull request opens again, then the task lands',
-  discard: 'Its work is being discarded',
-  openAgain: 'The pull request opens again',
+const STARTED: Record<Action, Message> = {
+  land: msg('work.landing.started.land'),
+  retry: msg('work.landing.started.retry'),
+  reopen: msg('work.landing.started.reopen'),
+  discard: msg('work.landing.started.discard'),
+  openAgain: msg('work.landing.started.openAgain'),
 };
 
-const REFUSED: Record<Action, string> = {
-  land: 'The task did not land',
-  retry: 'The task did not land',
-  reopen: 'The pull request was not reopened',
-  discard: 'Its work was not discarded',
-  openAgain: 'The pull request did not open',
+const REFUSED: Record<Action, Message> = {
+  land: msg('work.landing.refused.land'),
+  retry: msg('work.landing.refused.land'),
+  reopen: msg('work.landing.refused.reopen'),
+  discard: msg('work.landing.refused.discard'),
+  openAgain: msg('work.landing.refused.openAgain'),
 };

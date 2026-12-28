@@ -1,7 +1,7 @@
 /* Term detail in the dictionary pane — instance layout like Access › Policies. */
 
 .ontology-term-page-panel {
-  padding: 16px 20px 24px;
+  padding: var(--space-4) 20px var(--space-6);
 }
 
 .ontology-term-page .ontology-term-avatar .image-square {

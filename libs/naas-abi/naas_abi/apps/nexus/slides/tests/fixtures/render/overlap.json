@@ -1,0 +1,43 @@
+{
+  "about": "A deploy's layout whose body box starts inside the lead's.",
+  "layouts": {
+    "crowded": {
+      "layout.yaml": "id: crowded\nname: One column\ndescription: A title, a lead and one column of text.\nrole: content\npptx_layout: Title and Content\ntabs: true\nslots:\n  title:\n    kind: title\n    required: true\n    capacity: 95\n    box: {x: 48, y: 72, w: 983, h: 88}\n    pptx: {type: title, idx: 0}\n  lead:\n    kind: lead\n    description: The sentence that introduces the slide\n    capacity: 133\n    box: {x: 48, y: 176, w: 781, h: 64}\n    pptx: {type: body, idx: 13}\n  body:\n    kind: text\n    required: true\n    capacity: 543\n    box: {x: 48, y: 216, w: 781, h: 352}\n    pptx: {type: body, idx: 1}\n  source:\n    kind: caption\n    description: Where the figures or facts come from\n    capacity: 137\n    box: {x: 48, y: 628, w: 983, h: 20}\n    pptx: {type: body, idx: 14}\n",
+      "slide.html": "{#- One column of text, at a reading width. -#}\n{{ slot(\"title\", \"title\") }}\n{{ slot(\"lead\", \"lead\") }}\n{{ slot(\"body\", \"text\") }}\n{{ slot(\"source\", \"caption\") }}\n"
+    }
+  },
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "crowded",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "lead": "A strong quarter, led by renewals.",
+          "body": "Nine customers in ten renewed."
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "overlap",
+      "message": "slide s2, slot lead: overlaps slot body by 24 px; pick a layout where they do not meet",
+      "slide": "s2",
+      "slot": "lead",
+      "item": null,
+      "limit": 0,
+      "actual": 24
+    }
+  ]
+}

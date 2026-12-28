@@ -1,34 +1,38 @@
 import { describe, expect, it } from 'vitest';
+import { testTranslator } from '@/i18n/testing';
+import { ACCOUNT_SECTIONS, accountSettingsNav } from './nav';
 
-import { accountSettingsNav, accountSettingsNavFor, accountSettingsNavVisible } from './nav';
-
+const t = testTranslator('en');
+const label = (id: (typeof ACCOUNT_SECTIONS)[number]['id']) => t(`shell.accountNav.${id}`);
 const labels = (items: { label: string }[]) => items.map((item) => item.label);
 
 describe('Account menu', () => {
   it('lists every account page there is', () => {
-    expect(accountSettingsNav.map((item) => item.href)).toEqual([
-      '/account/profile',
-      '/account/appearance',
-      '/account/api-keys',
-      '/account/notifications',
-      '/account/machines',
-      '/account/logins',
+    const nav = accountSettingsNav(label, { notifications: true, machines: true, logins: true });
+    expect(nav.map((item) => [item.href, item.label])).toEqual([
+      ['/account/profile', 'Profile'],
+      ['/account/appearance', 'Appearance'],
+      ['/account/api-keys', 'API Keys'],
+      ['/account/usage', 'Usage'],
+      ['/account/notifications', 'Notifications'],
+      ['/account/machines', 'Machines'],
+      ['/account/logins', 'Logins'],
     ]);
   });
 });
 
-describe('accountSettingsNavFor', () => {
-  const base = ['Profile', 'Appearance', 'API Keys'];
+describe('the pages of a feature', () => {
+  const base = ['Profile', 'Appearance', 'API Keys', 'Usage'];
 
   it('lists Notifications only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor())).toEqual(base);
-    expect(labels(accountSettingsNavFor({ notifications: false }))).toEqual(base);
-    expect(labels(accountSettingsNavFor({ notifications: true }))).toEqual([...base, 'Notifications']);
+    expect(labels(accountSettingsNav(label))).toEqual(base);
+    expect(labels(accountSettingsNav(label, { notifications: false }))).toEqual(base);
+    expect(labels(accountSettingsNav(label, { notifications: true }))).toEqual([...base, 'Notifications']);
   });
 
   it('lists Machines only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor({ machines: true }))).toEqual([...base, 'Machines']);
-    expect(labels(accountSettingsNavFor({ notifications: true, machines: true }))).toEqual([
+    expect(labels(accountSettingsNav(label, { machines: true }))).toEqual([...base, 'Machines']);
+    expect(labels(accountSettingsNav(label, { notifications: true, machines: true }))).toEqual([
       ...base,
       'Notifications',
       'Machines',
@@ -36,15 +40,11 @@ describe('accountSettingsNavFor', () => {
   });
 
   it('lists Logins only when the platform offers it', () => {
-    expect(labels(accountSettingsNavFor({ logins: true }))).toEqual([...base, 'Logins']);
-    expect(labels(accountSettingsNavFor({ machines: true, logins: true }))).toEqual([
+    expect(labels(accountSettingsNav(label, { logins: true }))).toEqual([...base, 'Logins']);
+    expect(labels(accountSettingsNav(label, { machines: true, logins: true }))).toEqual([
       ...base,
       'Machines',
       'Logins',
     ]);
-  });
-
-  it('keeps the static list as the default, with no feature', () => {
-    expect(accountSettingsNavVisible).toEqual(accountSettingsNavFor());
   });
 });

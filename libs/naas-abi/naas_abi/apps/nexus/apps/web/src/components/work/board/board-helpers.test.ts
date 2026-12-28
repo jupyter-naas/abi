@@ -1,8 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import type { Task, TaskState, WorkflowDefinition } from '@/lib/work/types';
 import { inGroups, mergeNamedStates, mergeStates, replaceNamedTasks } from '../use-board';
 import { moveChoices } from './move-dialog';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const task = (id: number, project_id = 1, version = 1) => ({ id, project_id, version }) as Task;
 const state = (task_id: number, held: string | null = null): TaskState => ({ task_id, held, after: [], after_hold: null, runs: [] });

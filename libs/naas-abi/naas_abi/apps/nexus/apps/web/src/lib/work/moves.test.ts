@@ -1,9 +1,13 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 
 import { WorkApiError } from './api';
 import type { TaskMap } from './board-model';
 import { addMove, applyPending, moveRefusal, planMove, runMove, settleMove, type MoveDeps, type PendingMove, type PendingMoves } from './moves';
 import type { Task, TaskDetail, TaskEvent, WorkflowDefinition } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function task(id: number, extra: Partial<Task> = {}): Task {
   return {

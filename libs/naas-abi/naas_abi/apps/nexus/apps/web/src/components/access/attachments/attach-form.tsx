@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { AttachablePolicy, PrincipalKind } from '@/lib/iam-admin/types';
 import { isPlatformAccess, isServiceAccountPolicy } from '../builtins';
@@ -48,6 +49,8 @@ export function AttachForm({
   principalKind?: PrincipalKind;
   onAttached: () => void;
 }) {
+  const t = useTranslations('access.attachments.form');
+  const tc = useTranslations('common');
   const [policies, setPolicies] = useState<AttachablePolicy[] | null>(null);
   const [policyId, setPolicyId] = useState('');
   const [principalId, setPrincipalId] = useState('');
@@ -99,40 +102,40 @@ export function AttachForm({
   return (
     <form
       className="access-att-form"
-      aria-label="Attach a policy"
+      aria-label={t('aria')}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
       <label className="access-att-field">
-        <span>Policy</span>
+        <span>{tc('policy')}</span>
         <select
           className="access-att-input"
-          aria-label="Policy to attach"
+          aria-label={t('policyAria')}
           value={chosen}
           disabled={!offered.length}
           onChange={(event) => setPolicyId(event.target.value)}
         >
-          {offered.length > 0 && <option value="">Choose a policy</option>}
+          {offered.length > 0 && <option value="">{t('choose')}</option>}
           {offered.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} ({p.id})
             </option>
           ))}
-          {policies !== null && offered.length === 0 && <option value="">No policy can be attached here</option>}
+          {policies !== null && offered.length === 0 && <option value="">{t('none')}</option>}
         </select>
       </label>
       {!fixed && (
         <label className="access-att-field">
-          <span>To</span>
+          <span>{t('to')}</span>
           <input
             type="text"
             className="access-att-input"
-            aria-label="Principal to attach to"
+            aria-label={t('principalAria')}
             list={listId}
             autoComplete="off"
-            placeholder="A person, a group or a service account id"
+            placeholder={t('principalPlaceholder')}
             value={principalId}
             onChange={(event) => setPrincipalId(event.target.value)}
           />
@@ -146,7 +149,7 @@ export function AttachForm({
         </label>
       )}
       <button type="submit" className="access-att-button access-att-button-primary" disabled={busy || !chosen || !target}>
-        Attach policy
+        {t('submit')}
       </button>
       {error && (
         <p className="access-att-error" role="alert">

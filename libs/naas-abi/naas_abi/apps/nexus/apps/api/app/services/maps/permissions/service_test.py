@@ -90,7 +90,7 @@ def test_deployment_layers_everywhere_until_restricted(access, layouts) -> None:
 
     for ws in ("ws-fr", "ws-valeo"):
         assert _ids(layouts, ws) == ["forvis-mazars-facilities", "valeo-facilities"]
-    # Already seeded elsewhere: filtered out, and unreachable by id (feed proxy).
+    # Already seeded elsewhere: filtered out, and unreachable by id.
     assert _ids(layouts, "ws-other") == ["forvis-mazars-facilities"]
     assert _ids(layouts, "ws-new") == ["forvis-mazars-facilities"]
     with pytest.raises(MapsLayoutNotFoundError):

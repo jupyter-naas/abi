@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { columnOrder, neighbours, readBoardOrder, rememberBoardOrder } from './board-order';
-import { FAKE_DEFINITION, fakeTask } from './testing';
+import { FAKE_DEFINITION, fakeTask } from './work.testkit';
 
 function memory() {
   const items = new Map<string, string>();

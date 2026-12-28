@@ -1,5 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { compactCount, formatCost } from './usage-format';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 describe('compactCount', () => {
   it('makes large counts short', () => {

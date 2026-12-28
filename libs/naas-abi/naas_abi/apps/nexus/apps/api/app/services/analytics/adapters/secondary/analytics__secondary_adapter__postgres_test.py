@@ -118,9 +118,6 @@ async def _count(db: AsyncSession, model) -> int:
     return (await db.execute(select(func.count()).select_from(model))).scalar_one()
 
 
-# -- writes ------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_an_event_is_applied_once_however_often_it_is_handed_over(db) -> None:
     port = AnalyticsSecondaryAdapterPostgresEvents(db)

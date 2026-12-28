@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -40,12 +40,14 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.analytics.port import (
+    AccountUsageQueryPort,
     AnalyticsEventPort,
     AnalyticsQueryPort,
     AnalyticsScope,
     ChatAggregate,
     ChatTopAggregate,
     ConversationAggregate,
+    OrganizationRecord,
     OverviewAggregate,
     PageAggregate,
     PeriodWindow,
@@ -60,6 +62,7 @@ from sqlalchemy import (
     case,
     delete,
     distinct,
+    false,
     func,
     literal,
     or_,
@@ -450,6 +453,38 @@ def _per_slot(rows: Iterable[Any], window: PeriodWindow) -> tuple[int, ...]:
     return tuple(found[i] for i in range(len(window.slots)))
 
 
+class AccountUsageSecondaryAdapterPostgres(AccountUsageQueryPort):
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def usage_page_views(
+        self, user_id: str, window: PeriodWindow, raw_since: datetime
+    ) -> list[tuple[str, int]]:
+        h = AnalyticsHourlyModel
+        e = AnalyticsEventModel
+        old = await self.db.execute(
+            select(h.page_path, func.sum(h.count))
+            .where(
+                h.user_id == user_id,
+                h.event_name == PAGE_VIEWED,
+                h.bucket_hour >= window.start,
+                h.bucket_hour < min(window.end, raw_since),
+            )
+            .group_by(h.page_path)
+        )
+        recent = await self.db.execute(
+            select(e.page_path, func.count())
+            .where(
+                e.user_id == user_id,
+                e.event_name == PAGE_VIEWED,
+                e.timestamp >= max(window.start, raw_since),
+                e.timestamp < window.end,
+            )
+            .group_by(e.page_path)
+        )
+        return [(path, int(count)) for path, count in [*old.all(), *recent.all()]]
+
+
 class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
@@ -470,6 +505,26 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             .order_by(WorkspaceModel.id)
         )
         return list(rows.scalars().all())
+
+    async def organizations(self) -> list[OrganizationRecord]:
+        workspaces: dict[str, list[str]] = defaultdict(list)
+        for org_id, wid in (
+            await self.db.execute(
+                select(WorkspaceModel.organization_id, WorkspaceModel.id)
+                .where(WorkspaceModel.organization_id.is_not(None))
+                .order_by(WorkspaceModel.id)
+            )
+        ).all():
+            workspaces[org_id].append(wid)
+        rows = await self.db.execute(
+            select(
+                OrganizationModel.id, OrganizationModel.name, OrganizationModel.timezone
+            ).order_by(OrganizationModel.id)
+        )
+        return [
+            OrganizationRecord(org_id, name, timezone or "", tuple(workspaces.get(org_id, ())))
+            for org_id, name, timezone in rows.all()
+        ]
 
     async def workspace_organization(self, workspace_id: str) -> tuple[bool, str | None]:
         row = (
@@ -511,18 +566,34 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     # -- scope predicates ------------------------------------------------------
 
-    @staticmethod
-    def _in_scope(model: Any, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
-        where = model.workspace_id.in_(scope.workspace_ids)
-        if scope.organization_pages:
-            # The organization's own pages: its organization, no workspace.
-            where = or_(where, model.workspace_id == "")
-        found = [where, model.user_id.in_(scope.member_ids)]
-        if scope.kind == "organization" and scope.organization_id:
-            # Events recorded while a workspace belonged to another organization
-            # stay that organization's.
-            found.append(model.organization_id == scope.organization_id)
-        return found
+    @classmethod
+    def _any_part(
+        cls,
+        scope: AnalyticsScope,
+        predicate: Callable[[AnalyticsScope], list[ColumnElement[bool]]],
+    ) -> list[ColumnElement[bool]]:
+        """``predicate`` of each organization or workspace ``scope`` is made of, any of
+        which may hold: a row counts on the platform exactly when it counts in one of its
+        organizations."""
+        return [
+            or_(false(), *(and_(*predicate(part)) for part in scope.parts if not cls._empty(part)))
+        ]
+
+    @classmethod
+    def _in_scope(cls, model: Any, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+        def one(part: AnalyticsScope) -> list[ColumnElement[bool]]:
+            found: list[ColumnElement[bool]] = []
+            if part.kind == "organization" and part.organization_id:
+                # Events recorded while a workspace belonged to another organization
+                # stay that organization's.
+                found.append(model.organization_id == part.organization_id)
+            where = model.workspace_id.in_(part.workspace_ids)
+            if part.organization_pages:
+                # The organization's own pages: its organization, no workspace.
+                where = or_(where, model.workspace_id == "")
+            return [*found, where, model.user_id.in_(part.member_ids)]
+
+        return cls._any_part(scope, one)
 
     def _hourly(self, scope: AnalyticsScope, window: PeriodWindow) -> list[ColumnElement[bool]]:
         h = AnalyticsHourlyModel
@@ -694,6 +765,21 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             for sid, uid, wid, begin, end, views, events, device, browser in rows.all()
         ]
 
+    @classmethod
+    def _titles_where(cls, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+        t = AnalyticsPageModel
+
+        def one(part: AnalyticsScope) -> list[ColumnElement[bool]]:
+            where = t.workspace_id.in_(part.workspace_ids)
+            if part.organization_pages:
+                where = or_(where, t.workspace_id == "")
+            if not part.organization_id:
+                return [where]
+            # A title sent from one organization never shows in another's.
+            return [t.organization_id == part.organization_id, where]
+
+        return cls._any_part(scope, one)
+
     async def pages(self, scope: AnalyticsScope, window: PeriodWindow) -> list[PageAggregate]:
         if self._empty(scope):
             return []
@@ -718,16 +804,9 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
             .subquery()
         )
         t = AnalyticsPageModel
-        in_workspaces = t.workspace_id.in_(scope.workspace_ids)
-        title_where = [
-            or_(in_workspaces, t.workspace_id == "") if scope.organization_pages else in_workspaces
-        ]
-        if scope.organization_id:
-            # A title sent from one organization never shows in another's.
-            title_where.append(t.organization_id == scope.organization_id)
         titles = (
             select(t.page_path.label("page_path"), func.max(t.page_title).label("title"))
-            .where(*title_where)
+            .where(*self._titles_where(scope))
             .group_by(t.page_path)
             .subquery()
         )
@@ -822,10 +901,13 @@ class AnalyticsSecondaryAdapterPostgresQueries(AnalyticsQueryPort):
 
     # -- chats -----------------------------------------------------------------
 
-    @staticmethod
-    def _conversations_where(scope: AnalyticsScope) -> list[ColumnElement[bool]]:
+    @classmethod
+    def _conversations_where(cls, scope: AnalyticsScope) -> list[ColumnElement[bool]]:
         c = ConversationModel
-        return [c.workspace_id.in_(scope.workspace_ids), c.user_id.in_(scope.member_ids)]
+        return cls._any_part(
+            scope,
+            lambda part: [c.workspace_id.in_(part.workspace_ids), c.user_id.in_(part.member_ids)],
+        )
 
     async def _message_counts(self, conversation_ids: list[str]) -> dict[str, int]:
         if not conversation_ids:

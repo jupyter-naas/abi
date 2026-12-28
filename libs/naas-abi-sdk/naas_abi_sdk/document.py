@@ -87,6 +87,11 @@ class DocumentClient:
             "abi.svc.document.v1.batch", self._scoped(request), pb.BatchResponse
         )
 
+    async def aggregate(self, request: pb.AggregateRequest) -> pb.AggregateResponse:
+        return await self._transport.call(
+            "abi.svc.document.v1.aggregate", self._scoped(request), pb.AggregateResponse
+        )
+
     @property
     def namespace(self) -> str | None:
         return self._namespace

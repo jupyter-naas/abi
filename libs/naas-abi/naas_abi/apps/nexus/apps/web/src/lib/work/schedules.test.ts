@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -21,8 +22,11 @@ import {
   upsertSchedule,
   workflowOfDraft,
 } from './schedules';
-import { FAKE_DEFINITION, fakeSchedule, fakeWorkflow } from './testing';
+import { FAKE_DEFINITION, fakeSchedule, fakeWorkflow } from './work.testkit';
 import type { Project } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const project = (id: number, name: string, workflow_id: number | null = null): Project => ({
   id,

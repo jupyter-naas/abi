@@ -1,12 +1,15 @@
-/* The top of an instance's page: identity at the left, actions at the right. */
+/* The top of an instance's page: identity at the left, actions at the right. When both do not
+   fit (20rem for the identity), the actions wrap under it, as the kit's PageHeader does. */
 .access-instance-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
 }
 
 .access-instance-identity {
+  flex: 1 1 20rem;
   min-width: 0;
   gap: var(--space-4);
 }
@@ -42,6 +45,18 @@
   gap: var(--space-2);
 }
 
+.access-instance-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+/* A phone (MEDIA.mobile): the actions take their own row, under who it is. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .access-instance-actions {
+    flex-basis: 100%;
+  }
+}
+
 /* Its name, and beside it what it is (a badge, its text padded inside). */
 .access-instance-title {
   display: flex;
@@ -51,7 +66,7 @@
 }
 
 .access-instance-title .platform-users-badge {
-  margin-left: 0;
+  margin-inline-start: 0;
   padding: 1px 6px;
 }
 
@@ -136,7 +151,7 @@
 .graph-individual-field-definition {
   margin: 0 0 var(--space-1, 4px);
   padding: var(--space-2, 8px) var(--space-3, 12px);
-  border-left: 2px solid hsl(var(--primary) / 0.5);
+  border-inline-start: 2px solid hsl(var(--primary) / 0.5);
   background: hsl(var(--primary) / 0.04);
   font-size: var(--font-size-sm);
   line-height: 1.5;
@@ -196,7 +211,7 @@
   justify-content: space-between;
   gap: var(--space-2, 8px);
   padding: 6px 10px;
-  text-align: left;
+  text-align: start;
 }
 
 .graph-individual-instance-option:hover,

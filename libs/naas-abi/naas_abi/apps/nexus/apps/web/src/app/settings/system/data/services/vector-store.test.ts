@@ -5,6 +5,7 @@ import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { vectorStoreView } from './vector-store';
 import { parseSample, textExcerpt, validateVectorDocument } from './vector-store-model';
+import { en } from '../data-text.testkit';
 
 const collection = (attributes: Record<string, string>): ResourceEntry => ({
   id: 'chunks',
@@ -55,12 +56,12 @@ describe('vector store model', () => {
     expect(validateVectorDocument('{"metadata": {"text": "keep the stored vector"}}')).toBeNull();
     // An older download's nested payload: the server merges it into the metadata.
     expect(validateVectorDocument('{"vector": [0.1, 2], "payload": {"text": "x"}}')).toBeNull();
-    expect(validateVectorDocument('{"vector": []}')).toMatch(/non-empty/);
-    expect(validateVectorDocument('{"vector": [1, "a"]}')).toMatch(/item 1/);
-    expect(validateVectorDocument('{"vectors": [1]}')).toMatch(/Unknown fields: vectors/);
-    expect(validateVectorDocument('{"payload": [1]}')).toMatch(/JSON object/);
-    expect(validateVectorDocument('{"vector": [1], "distance_metric": "manhattan"}')).toMatch(/distance_metric/);
-    expect(validateVectorDocument('[')).toMatch(/Not valid JSON/);
+    expect(en(validateVectorDocument('{"vector": []}'))).toMatch(/non-empty/);
+    expect(en(validateVectorDocument('{"vector": [1, "a"]}'))).toMatch(/item 1/);
+    expect(en(validateVectorDocument('{"vectors": [1]}'))).toMatch(/Unknown fields: vectors/);
+    expect(en(validateVectorDocument('{"payload": [1]}'))).toMatch(/JSON object/);
+    expect(en(validateVectorDocument('{"vector": [1], "distance_metric": "manhattan"}'))).toMatch(/distance_metric/);
+    expect(en(validateVectorDocument('['))).toMatch(/Not valid JSON/);
   });
 });
 
@@ -82,7 +83,7 @@ describe('vector store view', () => {
     expect(mounted.host.textContent).toContain('1,200');
     expect(mounted.host.textContent).toContain('1536');
     expect(mounted.host.textContent).toContain('cosine');
-    expect(vectorStoreView.deleteWarning!(entry)).toContain('1,200 vectors');
+    expect(en(vectorStoreView.deleteWarning!(entry))).toContain('1,200 vectors');
   });
 
   it('says a collection is empty only when it is', async () => {
@@ -114,7 +115,7 @@ describe('vector store view', () => {
     expect(mounted.host.querySelector('.data-vector-excerpt')?.textContent).toContain('text');
     expect(mounted.host.textContent).toContain('1536');
     expect(mounted.host.textContent).toContain('handbook.pdf');
-    expect(vectorStoreView.facts!(detail).map((f) => f.label)).toEqual(['Dimension', 'Norm', 'Fields']);
+    expect(vectorStoreView.facts!(detail).map((f) => en(f.label))).toEqual(['Dimension', 'Norm', 'Fields']);
     expect(vectorStoreView.preview!({ ...detail, view: null }, {})).toBeNull();
   });
 
@@ -123,6 +124,6 @@ describe('vector store view', () => {
     expect(editor.language('chunks/doc-1')).toBe('json');
     expect(editor.validate!('{"vector": [0.5], "metadata": {"text": "x"}}')).toBeNull();
     expect(JSON.parse(editor.template!('chunks'))).toEqual({ vector: [], metadata: { text: '' } });
-    expect(vectorStoreView.nounFor!(vector(), 1).one).toBe('vector');
+    expect(en(vectorStoreView.nounFor!(vector(), 1).one)).toBe('vector');
   });
 });

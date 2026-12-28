@@ -1,15 +1,15 @@
 'use client';
 
 import {
-  forwardRef,
   useCallback,
   useEffect,
-  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { resolveSlidesPreviewAssets } from '@/components/office/office-assets';
 import {
@@ -19,18 +19,26 @@ import {
   prepareSlidesPreviewHtml,
   slidesPreviewIndexFromScroll,
   slidesPreviewScrollTop,
-  SLIDES_PDF_EXPORT_ACK_MS,
+  slidesPreviewStep,
   SLIDES_PREVIEW_IMAGES_READY_TIMEOUT_MS,
   SLIDES_PREVIEW_MESSAGE_SOURCE,
   SLIDES_STAGE_HEIGHT,
   SLIDES_STAGE_WIDTH,
-  type SlidesPreviewFromParentMessage,
-  type SlidesTextEdit,
 } from './slides-preview-fit';
+import {
+  isSlotBridgeMessage,
+  type SlotEditState,
+  type SlotTarget,
+  type SlotViolationMark,
+} from './slides-slot-bridge';
 
-export interface SlidesPreviewFrameHandle {
-  exportPptx: () => Promise<void>;
-  exportPdf: () => Promise<void>;
+/** Room around the slides of the editor's preview, in screen pixels. */
+const SLOTS_MARGIN = 24;
+
+/** The stacked deck's height: `count` slides, a step apart, no gap after the last. */
+function deckHeight(count: number, step: number): number {
+  const gap = step - SLIDES_STAGE_HEIGHT;
+  return Math.max(1, count) * step - gap;
 }
 
 export interface SlidesPreviewFrameProps {
@@ -41,8 +49,19 @@ export interface SlidesPreviewFrameProps {
   title?: string;
   selectedIndex?: number;
   onSelectedIndexChange?: (index: number) => void;
-  manualEdit?: boolean;
-  onManualEditCommit?: (edits: SlidesTextEdit[]) => void;
+  /** A phone's reading view: the slides apart, one under the other. `footer` follows them. */
+  read?: boolean;
+  footer?: ReactNode;
+  /**
+   * A deck on layouts in the editor (#2207): its slots are typed in place, the slides apart.
+   * `slotEdit` says what is editable and how much fits; `report` places the violations of a
+   * refused save at their boxes; `focus` puts the caret in a box once the render is in.
+   */
+  slotEdit?: SlotEditState | null;
+  report?: SlotViolationMark[];
+  focus?: SlotTarget | null;
+  onSlotCommit?: (target: SlotTarget, value: string | string[]) => void;
+  onSlotSelect?: (target: SlotTarget | null, editing: boolean) => void;
 }
 
 /**
@@ -51,39 +70,51 @@ export interface SlidesPreviewFrameProps {
  * that scale (PowerPoint Normal view). Filmstrip click jumps scroll; host
  * scroll updates the selected index.
  *
- * Sandbox omits allow-same-origin. Height, PPTX, PDF, and Manual edit use
- * the postMessage bridge. allow-modals is required so File, Print / Save as
- * PDF can open the browser print dialog. Viewport-fit is stripped in
- * prepareSlidesPreviewHtml so the parent contain-scale is the only scale.
+ * Sandbox omits allow-same-origin. Height and image readiness use the
+ * postMessage bridge; exports are made on the server (#2208). Viewport-fit is
+ * stripped in prepareSlidesPreviewHtml so the parent contain-scale is the only
+ * scale.
  *
  * Relative ``assets/`` paths 404 inside srcDoc. The parent fetches the slides
  * asset route with Bearer auth and inlines data-URLs before setting srcDoc.
  *
  * The iframe stays transparent (and a spinner shows) until the in-frame
  * bridge reports every ``<img>`` has loaded/errored, or the ready timeout.
+ *
+ * ``read`` (a phone) keeps the contain-fit, so a phone held upright shows the slides at
+ * the screen's width and one held sideways shows one slide at a time, and spaces them.
  */
-export const SlidesPreviewFrame = forwardRef<
-  SlidesPreviewFrameHandle,
-  SlidesPreviewFrameProps
->(function SlidesPreviewFrame(
-  {
+export function SlidesPreviewFrame({
     html,
     workspaceId = '',
     slug = '',
     className,
-    title = 'Slides preview',
+    title,
     selectedIndex = 0,
     onSelectedIndexChange,
-    manualEdit = false,
-    onManualEditCommit,
-  },
-  ref,
-) {
+    read = false,
+    footer,
+    slotEdit = null,
+    report,
+    focus = null,
+    onSlotCommit,
+    onSlotSelect,
+}: SlidesPreviewFrameProps) {
+  const t = useTranslations('slides.preview');
+  const frameTitle = title ?? t('title');
+  const slots = Boolean(slotEdit);
+  const step = slidesPreviewStep(read || slots);
+  const margin = slots ? SLOTS_MARGIN : 0;
+  const slotEditRef = useRef(slotEdit);
+  const reportRef = useRef(report);
+  const onSlotCommitRef = useRef(onSlotCommit);
+  const onSlotSelectRef = useRef(onSlotSelect);
+  slotEditRef.current = slotEdit;
+  reportRef.current = report;
+  onSlotCommitRef.current = onSlotCommit;
+  onSlotSelectRef.current = onSlotSelect;
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const manualEditRef = useRef(manualEdit);
-  const onManualEditCommitRef = useRef(onManualEditCommit);
-  const acceptEditsUntilRef = useRef(0);
   const slideCountRef = useRef(1);
   const [scale, setScale] = useState(1);
   const [docHeight, setDocHeight] = useState(SLIDES_STAGE_HEIGHT);
@@ -91,29 +122,23 @@ export const SlidesPreviewFrame = forwardRef<
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [imagesReady, setImagesReady] = useState(false);
 
-  manualEditRef.current = manualEdit;
-  onManualEditCommitRef.current = onManualEditCommit;
-
-  const stageHeightForCount = (count: number) =>
-    Math.max(1, count) * SLIDES_STAGE_HEIGHT;
-
   useEffect(() => {
     let cancelled = false;
     setImagesReady(false);
     const count = Math.max(1, countSlideSections(html));
     slideCountRef.current = count;
-    setDocHeight(stageHeightForCount(count));
+    setDocHeight(deckHeight(count, step));
     void resolveSlidesPreviewAssets(html, workspaceId, slug).then((resolved) => {
       if (cancelled) return;
       const nextCount = Math.max(1, countSlideSections(resolved));
       slideCountRef.current = nextCount;
-      setDocHeight(stageHeightForCount(nextCount));
-      setPreviewHtml(prepareSlidesPreviewHtml(resolved));
+      setDocHeight(deckHeight(nextCount, step));
+      setPreviewHtml(prepareSlidesPreviewHtml(resolved, { read, slots }));
     });
     return () => {
       cancelled = true;
     };
-  }, [html, workspaceId, slug]);
+  }, [html, workspaceId, slug, read, slots, step]);
 
   useEffect(() => {
     if (imagesReady) return;
@@ -124,21 +149,13 @@ export const SlidesPreviewFrame = forwardRef<
     return () => window.clearTimeout(timer);
   }, [previewHtml, imagesReady]);
 
-  const exportWaiters = useRef<
-    Array<{
-      resolve: () => void;
-      reject: (error: Error) => void;
-      timer: number;
-    }>
-  >([]);
-
   const measureHost = useCallback(() => {
     const host = hostRef.current;
     if (!host) return;
     const { width, height } = host.getBoundingClientRect();
     setHostHeight(height);
-    setScale(computeSlidesPreviewScale(width, height));
-  }, []);
+    setScale(computeSlidesPreviewScale(width - 2 * margin, height - 2 * margin));
+  }, [margin]);
 
   useLayoutEffect(() => {
     measureHost();
@@ -152,21 +169,22 @@ export const SlidesPreviewFrame = forwardRef<
     return () => ro.disconnect();
   }, [measureHost]);
 
-  const postManualEdit = useCallback((enabled: boolean) => {
+  const postSlots = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
-    if (!enabled) acceptEditsUntilRef.current = Date.now() + 1500;
-    const msg: SlidesPreviewFromParentMessage = {
-      source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-      type: 'set-manual-edit',
-      enabled,
-    };
-    win.postMessage(msg, '*');
+    const state = slotEditRef.current;
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'set-slot-edit', ...(state ?? { enabled: false }) }, '*');
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'set-report', violations: reportRef.current ?? [] }, '*');
   }, []);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframeRef.current?.contentWindow) return;
+      if (isSlotBridgeMessage(event.data)) {
+        if (event.data.type === 'slot-commit') onSlotCommitRef.current?.(event.data.target, event.data.value);
+        else onSlotSelectRef.current?.(event.data.target, event.data.editing);
+        return;
+      }
       if (!isSlidesPreviewMessage(event.data)) return;
       if (
         event.data.type === 'metrics' ||
@@ -175,53 +193,35 @@ export const SlidesPreviewFrame = forwardRef<
       ) {
         if (typeof event.data.height === 'number' && event.data.height > 0) {
           setDocHeight(
-            Math.max(event.data.height, stageHeightForCount(slideCountRef.current)),
+            Math.max(event.data.height, deckHeight(slideCountRef.current, step)),
           );
         }
         if (event.data.type === 'images-ready') setImagesReady(true);
-        if (event.data.type === 'ready' && manualEditRef.current) {
-          postManualEdit(true);
-        }
-        return;
-      }
-      if (event.data.type === 'edit-commit') {
-        if (!manualEditRef.current && Date.now() > acceptEditsUntilRef.current) return;
-        onManualEditCommitRef.current?.(event.data.edits);
-        return;
-      }
-      if (
-        event.data.type === 'export-pptx-result' ||
-        event.data.type === 'export-pdf-result'
-      ) {
-        const waiters = exportWaiters.current.splice(0);
-        waiters.forEach((w) => window.clearTimeout(w.timer));
-        if (event.data.ok) {
-          waiters.forEach((w) => w.resolve());
-        } else {
-          const fallback =
-            event.data.type === 'export-pdf-result'
-              ? 'PDF export failed'
-              : 'PPTX export failed';
-          const err = new Error(event.data.error || fallback);
-          waiters.forEach((w) => w.reject(err));
-        }
+        if (event.data.type === 'ready' && slotEditRef.current) postSlots();
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postManualEdit]);
+  }, [postSlots, step]);
+
+  // What is editable, and the report, follow the page; the render stays as it is.
+  useEffect(() => {
+    if (!previewHtml || !slots) return;
+    postSlots();
+  }, [slotEdit, report, previewHtml, slots, postSlots]);
 
   useEffect(() => {
-    if (!previewHtml || !imagesReady) return;
-    postManualEdit(manualEdit);
-  }, [manualEdit, previewHtml, imagesReady, postManualEdit]);
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !focus || !imagesReady) return;
+    win.postMessage({ source: SLIDES_PREVIEW_MESSAGE_SOURCE, type: 'focus-slot', target: focus }, '*');
+  }, [focus, imagesReady, previewHtml]);
 
   const ignoreScrollRef = useRef(false);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const target = slidesPreviewScrollTop(selectedIndex, scale);
+    const target = slidesPreviewScrollTop(selectedIndex, scale, step);
     ignoreScrollRef.current = true;
     if (Math.abs(host.scrollTop - target) >= SLIDES_STAGE_HEIGHT * scale * 0.25) {
       host.scrollTo({ top: target });
@@ -230,79 +230,26 @@ export const SlidesPreviewFrame = forwardRef<
       ignoreScrollRef.current = false;
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [selectedIndex, scale, previewHtml]);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      exportPptx: () =>
-        new Promise<void>((resolve, reject) => {
-          const win = iframeRef.current?.contentWindow;
-          if (!win) {
-            reject(new Error('Preview is not ready for PPTX export.'));
-            return;
-          }
-          const waiter = {
-            resolve,
-            reject,
-            timer: window.setTimeout(() => {
-              const idx = exportWaiters.current.indexOf(waiter);
-              if (idx >= 0) {
-                exportWaiters.current.splice(idx, 1);
-                reject(new Error('PPTX export timed out'));
-              }
-            }, 15000),
-          };
-          exportWaiters.current.push(waiter);
-          const msg: SlidesPreviewFromParentMessage = {
-            source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-            type: 'export-pptx',
-          };
-          win.postMessage(msg, '*');
-        }),
-      exportPdf: () =>
-        new Promise<void>((resolve, reject) => {
-          const win = iframeRef.current?.contentWindow;
-          if (!win) {
-            reject(new Error('Preview is not ready for PDF export.'));
-            return;
-          }
-          const waiter = {
-            resolve,
-            reject,
-            timer: window.setTimeout(() => {
-              const idx = exportWaiters.current.indexOf(waiter);
-              if (idx >= 0) {
-                exportWaiters.current.splice(idx, 1);
-                reject(new Error('PDF export timed out'));
-              }
-            }, SLIDES_PDF_EXPORT_ACK_MS),
-          };
-          exportWaiters.current.push(waiter);
-          const msg: SlidesPreviewFromParentMessage = {
-            source: SLIDES_PREVIEW_MESSAGE_SOURCE,
-            type: 'export-pdf',
-          };
-          win.postMessage(msg, '*');
-        }),
-    }),
-    [],
-  );
+  }, [selectedIndex, scale, previewHtml, step]);
 
   const scaledW = SLIDES_STAGE_WIDTH * scale;
   const scaledH = docHeight * scale;
-  const fitsInHost = hostHeight > 0 && scaledH <= hostHeight + 0.5;
-  const topPad = fitsInHost ? Math.max(0, (hostHeight - scaledH) / 2) : 0;
+  const fitsInHost = hostHeight > 0 && scaledH + 2 * margin <= hostHeight + 0.5;
+  const topPad = fitsInHost ? Math.max(0, (hostHeight - scaledH) / 2) : margin;
+  // A phone's swipe rests on a slide: one at a time when the phone is held sideways.
+  const slideTops = read
+    ? Array.from({ length: Math.round((docHeight + step - SLIDES_STAGE_HEIGHT) / step) }, (_, i) => i * step * scale)
+    : [];
 
   return (
     <div
       ref={hostRef}
-      className={cn('absolute inset-0 overflow-auto bg-muted', className)}
+      className={cn('absolute inset-0 overflow-auto bg-muted', read && 'snap-y snap-proximity', className)}
       onScroll={() => {
         if (!onSelectedIndexChange || ignoreScrollRef.current) return;
         const host = hostRef.current;
         if (!host) return;
-        const next = slidesPreviewIndexFromScroll(host.scrollTop, scale);
+        const next = slidesPreviewIndexFromScroll(host.scrollTop, scale, step);
         if (next !== selectedIndex) onSelectedIndexChange(next);
       }}
     >
@@ -312,13 +259,17 @@ export const SlidesPreviewFrame = forwardRef<
           width: scaledW,
           height: scaledH,
           marginTop: topPad,
+          marginBottom: margin,
         }}
       >
+        {slideTops.map((top, i) => (
+          <div key={i} aria-hidden="true" className="absolute start-0 w-px snap-start" style={{ top, height: SLIDES_STAGE_HEIGHT * scale }} />
+        ))}
         {previewHtml ? (
           <iframe
             ref={iframeRef}
-            title={title}
-            sandbox="allow-scripts allow-downloads allow-modals"
+            title={frameTitle}
+            sandbox="allow-scripts"
             srcDoc={previewHtml}
             className={cn(
               'block border-0 transition-opacity duration-150',
@@ -338,10 +289,11 @@ export const SlidesPreviewFrame = forwardRef<
             aria-hidden="true"
           >
             <Loader2 size={16} className="animate-spin" />
-            Loading slides…
+            {t('loading')}
           </div>
         )}
       </div>
+      {read && imagesReady ? footer : null}
     </div>
   );
-});
+}

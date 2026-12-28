@@ -1,6 +1,7 @@
 'use client';
 
 import { useParams, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useOrganizationStore } from '@/stores/organization';
 import { CreateUserForm } from '@/components/people/create-user-form';
 import { createdMessage } from '@/lib/people';
@@ -16,6 +17,8 @@ export default function OrgCreateUserPage() {
   const params = useParams();
   const router = useRouter();
   const orgId = params.orgId as string;
+  const t = useTranslations('settings.organization.userNew');
+  const tc = useTranslations('common');
   const organization = useOrganizationStore((s) => s.organizations.find((o) => o.id === orgId));
   const usersPath = orgSettingsSectionPath(orgId, 'users');
 
@@ -23,8 +26,8 @@ export default function OrgCreateUserPage() {
     <CreateUserForm
       organization={{ fixed: { id: orgId, name: organization?.name ?? '' } }}
       organizationRoute
-      subtitle="Add someone to this organization. They are created at once and invited until they first sign in; an email that already has an account is linked to it. Their account is created at the identity provider if it does not exist yet."
-      back={{ href: usersPath, label: 'Users' }}
+      subtitle={t('subtitle')}
+      back={{ href: usersPath, label: tc('users') }}
       onCancel={() => router.push(usersPath)}
       onForbidden={() => router.replace(usersPath)}
       onCreated={(created) => {
@@ -33,7 +36,7 @@ export default function OrgCreateUserPage() {
           router.push(`${usersPath}/${encodeURIComponent(created.user.id)}`);
           return;
         }
-        return createdMessage(created, organization?.name || 'the organization');
+        return createdMessage(created, organization?.name || t('theOrganization'));
       }}
     />
   );

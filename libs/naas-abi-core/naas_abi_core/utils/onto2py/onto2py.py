@@ -1744,35 +1744,12 @@ def onto2py(ttl_file: str | io.TextIOBase, overwrite: bool = False) -> str:
     # Cheap pre-scan for owl:imports — avoids the rdflib parse on the common
     # case (no imports) so the cache short-circuit below can still skip all
     # heavy work when the TTL hasn't changed.
-    importer_path = Path(ttl_file_path) if ttl_file_path else None
-    import_records: list[tuple[str, str]] = []
-    for imported_iri in _quick_extract_owl_imports(content):
-        try:
-            resolved = _resolve_owl_import(imported_iri, importer_path)
-        except Exception as exc:
-            raise ValueError(
-                f"Failed to resolve owl:imports {imported_iri!r} from "
-                f"{ttl_file_path}: {exc}"
-            ) from exc
-        if resolved is None:
-            print(
-                f"⚠️  onto2py: could not resolve owl:imports <{imported_iri}> "
-                f"from {ttl_file_path}; skipping"
-            )
-            continue
-        import_records.append(resolved)
+    import_records = _import_records(content, ttl_file_path)
 
     # Cache check: hash includes the importer's content AND every imported
     # TTL's content, so any upstream ontology change busts the cache.
     if ttl_file_path is not None and not overwrite:
-        hasher = hashlib.sha256()
-        hasher.update(content.encode("utf-8"))
-        for import_content, _py_module in sorted(import_records):
-            hasher.update(b"\x00")
-            hasher.update(import_content.encode("utf-8"))
-        hasher.update(b"\x00")
-        hasher.update(_CACHE_KEY_VERSION.encode("utf-8"))
-        combined_hash = hasher.hexdigest()
+        combined_hash = _source_hash(content, import_records)
         cached_code = _read_cached_python(ttl_file_path, combined_hash)
         if cached_code is not None:
             return cached_code
@@ -1833,14 +1810,7 @@ def onto2py(ttl_file: str | io.TextIOBase, overwrite: bool = False) -> str:
         # Embed the combined source hash (importer + all owl:imports content +
         # generator version) so future calls short-circuit only when every
         # input AND the generator's output format are unchanged.
-        marker_hasher = hashlib.sha256()
-        marker_hasher.update(content.encode("utf-8"))
-        for import_content, _py_module in sorted(import_records):
-            marker_hasher.update(b"\x00")
-            marker_hasher.update(import_content.encode("utf-8"))
-        marker_hasher.update(b"\x00")
-        marker_hasher.update(_CACHE_KEY_VERSION.encode("utf-8"))
-        ttl_hash = marker_hasher.hexdigest()
+        ttl_hash = _source_hash(content, import_records)
         python_code_with_marker = (
             f"{_CACHE_MARKER_PREFIX}{ttl_hash}\n{python_code}"
         )
@@ -1866,6 +1836,52 @@ def onto2py(ttl_file: str | io.TextIOBase, overwrite: bool = False) -> str:
         create_class_files(ttl_file_path, classes, py_file, overwrite)
 
     return python_code
+
+
+def _import_records(content: str, ttl_file_path: str | None) -> list[tuple[str, str]]:
+    """The content and Python module of each ``owl:imports`` of ``content`` that
+    resolves; an unresolved one is skipped with a warning."""
+    importer_path = Path(ttl_file_path) if ttl_file_path else None
+    import_records: list[tuple[str, str]] = []
+    for imported_iri in _quick_extract_owl_imports(content):
+        try:
+            resolved = _resolve_owl_import(imported_iri, importer_path)
+        except Exception as exc:
+            raise ValueError(
+                f"Failed to resolve owl:imports {imported_iri!r} from "
+                f"{ttl_file_path}: {exc}"
+            ) from exc
+        if resolved is None:
+            print(
+                f"⚠️  onto2py: could not resolve owl:imports <{imported_iri}> "
+                f"from {ttl_file_path}; skipping"
+            )
+            continue
+        import_records.append(resolved)
+    return import_records
+
+
+def _source_hash(content: str, import_records: list[tuple[str, str]]) -> str:
+    """The hash a generated .py carries (``_CACHE_MARKER_PREFIX``): the importer's
+    content, every imported TTL's content and the generator's version."""
+    hasher = hashlib.sha256()
+    hasher.update(content.encode("utf-8"))
+    for import_content, _py_module in sorted(import_records):
+        hasher.update(b"\x00")
+        hasher.update(import_content.encode("utf-8"))
+    hasher.update(b"\x00")
+    hasher.update(_CACHE_KEY_VERSION.encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def is_stale(ttl_file_path: str) -> bool:
+    """Whether the .py next to ``ttl_file_path`` was not generated from it as it is
+    now (the TTL, an ontology it imports, or the generator changed since), or is
+    missing. Reads only: nothing is generated or written."""
+    with open(ttl_file_path, "r") as f:
+        content = f.read()
+    expected = _source_hash(content, _import_records(content, ttl_file_path))
+    return _read_cached_python(ttl_file_path, expected) is None
 
 
 def _read_cached_python(ttl_file_path: str, ttl_hash: str) -> str | None:
@@ -2390,26 +2406,25 @@ class {class_info.name}(_{class_info.name}):
         )
 
 
-def _find_ruff() -> str | None:
-    """Locate the ruff binary, preferring the one `make check` gates with.
+def _find_ruff() -> list[str] | None:
+    """Locate the ruff command, preferring the version the project chose.
 
-    The gate lints with `$RUFF` (default `uvx ruff`). A venv-pinned ruff can be
-    older and miss default rules the gate enforces, so generated files would
-    pass here and fail there; the local binaries are only a fallback.
+    `$RUFF` wins, then the ruff installed next to the running Python. Without
+    either, `uvx ruff` (the latest release), then a ruff on PATH, which can be
+    any version.
     """
     candidates = [
-        os.environ.get("RUFF", "").strip(),
-        "uvx ruff",
-        "ruff",
-        str(Path(sys.executable).parent / "ruff"),
+        os.environ.get("RUFF", "").split(),
+        [str(Path(sys.executable).parent / "ruff")],
+        ["uvx", "ruff"],
+        ["ruff"],
     ]
     for candidate in candidates:
         if not candidate:
             continue
-        parts = candidate.split()
         try:
             result = subprocess.run(
-                [*parts, "--version"],
+                [*candidate, "--version"],
                 capture_output=True,
                 text=True,
                 # uvx may have to fetch ruff on first use
@@ -2445,14 +2460,13 @@ def _run_ruff(paths: list[str]) -> None:
             "Install ruff (or make it importable via uvx) to lint generated output."
         )
         return
-    ruff_parts = ruff.split()
     for args in (
         ["check", "--fix", "--extend-select", "I"],
         ["format"],
     ):
         try:
             result = subprocess.run(
-                [*ruff_parts, *args, *paths],
+                [*ruff, *args, *paths],
                 capture_output=True,
                 text=True,
                 timeout=30,

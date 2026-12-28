@@ -95,7 +95,7 @@ describe('Organization › Sandbox policy', () => {
     await mounted.click(box());
     expect(box().checked).toBe(true);
     // What it gives the agent, before the save.
-    expect(mounted.host.textContent).toContain("the agent has the user's files and logins on that machine");
+    expect(mounted.host.textContent).toContain("the agent has the user’s files and logins on that machine");
     await mounted.click(field(mounted, 'sandbox-policy-save'));
     await mounted.flush();
     expect(api.saveOrganization).toHaveBeenLastCalledWith('o1', expect.objectContaining({ direct_on_machines: true, if_version: 2 }));
@@ -150,6 +150,6 @@ describe('Organization › Sandbox policy', () => {
     await mounted.flush();
     expect(mounted.host.querySelector('[data-testid="sandbox-policy-save"]')).toBeNull();
     expect(mounted.host.querySelector('form')).toBeNull();
-    expect(mounted.host.textContent).toContain("Only the organization's admins change it.");
+    expect(mounted.host.textContent).toContain("Only the organization’s admins change it.");
   });
 });

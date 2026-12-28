@@ -10,6 +10,7 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     use_call_context,
 )
+from naas_abi_core.services.iam import grants
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
 from naas_abi_core.services.iam.IAMService import IAMService
@@ -208,3 +209,10 @@ class IAMHarness:
     def allowed(self, action: str, resource: str, record=None, **kwargs) -> bool:
         with self.as_(record, **kwargs):
             return self.iam.authorize(action, resource).allowed
+
+
+def forget_proofs() -> None:
+    """Empty every cache of ``grants``: a proof made before spends no budget."""
+    for value in vars(grants).values():
+        if hasattr(value, "cache_clear"):
+            value.cache_clear()

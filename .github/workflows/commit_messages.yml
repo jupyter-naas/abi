@@ -1,0 +1,30 @@
+name: Commit messages
+
+# No AI tool is credited in the history: not as author, committer or co-author,
+# not in a "generated with" footer, not by a link to an agent session. The pull
+# request's title and description are checked too, since a squash merge builds
+# its message from them. `edited` runs the check again when they change.
+on:
+  pull_request:
+    branches: [ main, master ]
+    types: [ opened, synchronize, reopened, edited ]
+
+permissions:
+  contents: read
+
+jobs:
+  commit-messages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: No AI tool credited in the commits or the pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_commit_messages.py --pr "$BASE_SHA..$HEAD_SHA"

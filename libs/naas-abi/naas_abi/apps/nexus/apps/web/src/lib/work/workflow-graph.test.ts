@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import type { Recipe, Workflow, WorkflowColumn } from './types';
@@ -31,6 +32,9 @@ import {
   updateEdge,
   type WorkflowGraph,
 } from './workflow-graph';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const RECIPE: Recipe = { provider: 'claude-code', model: null, effort: null, prompt: '' };
 const LIMITS = { columns: 6, agents_per_column: 2 };

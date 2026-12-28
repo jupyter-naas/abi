@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import {
   MachinesError,
@@ -10,6 +11,9 @@ import {
   removeMachine,
   timeLeft,
 } from './machines';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });

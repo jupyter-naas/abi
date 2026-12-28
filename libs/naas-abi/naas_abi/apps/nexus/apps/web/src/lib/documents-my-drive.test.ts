@@ -1,3 +1,4 @@
+import { msg } from '@/i18n/message';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authFetch = vi.fn();
@@ -27,13 +28,14 @@ describe('My Files sections paths', () => {
 
 describe('myDriveCopyErrorMessage', () => {
   it('hides storage internals', () => {
-    expect(myDriveCopyErrorMessage('MinIO endpoint refused', 502)).toBe(
-      'My Files is unavailable.',
+    expect(myDriveCopyErrorMessage('MinIO endpoint refused', 502)).toEqual(
+      msg('documents.office.myFiles.unavailable'),
     );
-    expect(myDriveCopyErrorMessage('could not connect to s3 bucket abi', 400)).toBe(
-      'Could not copy to My Files.',
+    expect(myDriveCopyErrorMessage('could not connect to s3 bucket abi', 400)).toEqual(
+      msg('documents.office.myFiles.copyFailed'),
     );
-    expect(myDriveCopyErrorMessage('nope', 413)).toBe('Document is too large for My Files.');
+    expect(myDriveCopyErrorMessage('Name taken', 400)).toBe('Name taken');
+    expect(myDriveCopyErrorMessage('nope', 413)).toEqual(msg('documents.office.myFiles.tooLarge', { noun: 'document' }));
   });
 });
 

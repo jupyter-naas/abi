@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { authFetch } from '@/stores/auth';
 import { DOCUMENTS_UPDATED_EVENT } from '@/stores/documents';
@@ -29,6 +30,7 @@ export function DocumentsFilesBlock({
   path: string;
   workspaceId: string | null | undefined;
 }) {
+  const t = useTranslations('chat.composerBlocks');
   const [open, setOpen] = useState(() => openState.load(slug));
   const [tree, setTree] = useState<DocumentsProjectTree | null>(null);
   const [changedPaths, setChangedPaths] = useState<Set<string> | null>(null);
@@ -136,10 +138,10 @@ export function DocumentsFilesBlock({
           size={12}
           className={cn('chat-composer-header-toggle-chevron shrink-0', open && 'is-open')}
         />
-        <span className="chat-composer-header-toggle-label">{changedFiles.length} Files</span>
+        <span className="chat-composer-header-toggle-label">{t('files', { count: changedFiles.length })}</span>
       </button>
       {open && (
-        <ul className="chat-slides-composer-list chat-composer-header-list" aria-label="Changed document files">
+        <ul className="chat-slides-composer-list chat-composer-header-list" aria-label={t('changedDocumentFiles')}>
           {changedFiles.map((file) => (
             <li
               key={file.path}

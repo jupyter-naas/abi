@@ -563,9 +563,10 @@ MCP_TRANSPORT=http python -m naas_abi_core.apps.mcp.mcp_server
 
 ### Dagster (legacy)
 
-`naas_abi_core.apps.dagster` runs Dagster orchestrations (`abi new orchestration`) for a
-project without NATS. It is legacy, installed with the `dagster` extra, and removed in the
-next major. In NATS mode, schedule with module jobs (`@job`) and durable workflows
+`naas_abi_core.apps.dagster` runs Dagster orchestrations for a project without NATS. It is
+legacy, installed with the `dagster` extra, and removed in the next major. The CLI and its
+compose stacks no longer start it: run `dagster dev -m naas_abi_core.apps.dagster.dagster`
+yourself until the project is on NATS. In NATS mode, schedule with module jobs (`@job`) and durable workflows
 (`@workflow`, or `job = JobSettings(...)` on a remote module's class).
 
 ## Configuration

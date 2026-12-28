@@ -2389,6 +2389,7 @@ class IAMService(IIAMService, PolicySource):
         if record is not None and not self._agent_made(record, account):
             self._rename_agent_name_holder(record)
             record = None
+        changed = record is None
         if record is None:
             record = self.store.create_principal(
                 PrincipalRecord(
@@ -2400,11 +2401,14 @@ class IAMService(IIAMService, PolicySource):
             )
         elif record.status == "deleted":
             raise IAMConflictError(f"The account {name} is deleted")
-        self._write_agent_policy(account, record, reach)
+        changed = self._write_agent_policy(account, record, reach) or changed
         if record.status != "active":
             record = self.store.update_principal(replace(record, status="active"))
+            changed = True
         self._changed()
-        self._emit_agent_account("create_agent_account", record, len(reach))
+        # An account already active with the same reach: opened again, nothing changed.
+        if changed:
+            self._emit_agent_account("create_agent_account", record, len(reach))
         return record
 
     def set_agent_account_reach(
@@ -2416,9 +2420,10 @@ class IAMService(IIAMService, PolicySource):
         if record.status == "deleted":
             raise IAMConflictError(f"The account {record.name} is deleted")
         reach = self._agent_reach(account, reach)
-        self._write_agent_policy(account, record, reach)
+        changed = self._write_agent_policy(account, record, reach)
         self._changed()
-        self._emit_agent_account("set_agent_account_reach", record, len(reach))
+        if changed:
+            self._emit_agent_account("set_agent_account_reach", record, len(reach))
         return record
 
     def suspend_agent_account(self, account_id: str) -> PrincipalRecord:
@@ -2536,11 +2541,17 @@ class IAMService(IIAMService, PolicySource):
         account: agent_accounts.AgentAccount,
         record: PrincipalRecord,
         reach: tuple[str, ...],
-    ) -> None:
+    ) -> bool:
+        """Write the account's managed policy on ``reach``, and attach it. True when
+        this changed it: a new policy, another document, or a new attachment."""
         policy = agent_accounts.policy(account, record.id, reach, self._registry)
+        before = self._find_policy(policy.id)
+        changed = before is None or before.document != policy.document
         self.store.put_managed_policy(policy)
         if self._find_attachment(policy.id, record.id, None) is None:
             self.store.attach(Attachment(new_id("att"), policy.id, record.id))
+            changed = True
+        return changed
 
     def _get_principal(self, principal_id: str) -> PrincipalRecord:
         return self.store.get_principal(principal_id)
@@ -6259,8 +6270,10 @@ class IAMService(IIAMService, PolicySource):
 
         A module id names one module of the platform, whose namespaces it
         names: refused when the core reserves it, when an engine module has it
-        (its jobs' account ``job/<module_id>``), or when an older account of
-        another project holds it. A deleted account holds nothing."""
+        (its jobs' account ``job/<module_id>`` holds ``builtin.job``, which the
+        serving engine drops when the module leaves its configuration), or when
+        an older account of another project holds it. A deleted account holds
+        nothing."""
         parsed = modules.parse_account(account.name)
         if parsed is None or account.kind != "service_account":
             return None
@@ -6270,7 +6283,11 @@ class IAMService(IIAMService, PolicySource):
         engine_module = self.store.find_service_account(
             roles.job_account_name(module_id)
         )
-        if engine_module is not None and engine_module.status != "deleted":
+        if (
+            engine_module is not None
+            and engine_module.status != "deleted"
+            and self._find_attachment(roles.JOB, engine_module.id, None) is not None
+        ):
             return f"Module id {module_id!r} is an engine module's"
         holder = self._module_id_holder(module_id)
         if holder is not None and holder.id != account.id:
@@ -7268,8 +7285,8 @@ def _check_placement(placement: Placement) -> None:
 
 def _refuse_reserved_topics(document: PolicyDocument) -> None:
     """A manifest naming a bus topic under a platform root (``abi``, ``evt``,
-    ``_INBOX``, ``triple_store``, ``agent_session``, ``$...``) would reach those
-    subjects through the broker; one
+    ``_INBOX``, ``triple_store``, ``agent_session``, ``nexus``, ``$...``) would
+    reach those subjects through the broker; one
     naming a variable its module variables do not fill (``${principal.id}``)
     would be granted it as written. ``document`` has its module variables bound."""
     errors = [

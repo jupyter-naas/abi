@@ -208,6 +208,23 @@ async def test_terms_search_in_the_given_graphs_only_classes_first(stores) -> No
     assert await terms.graphs() == {G + "a"}
 
 
+async def test_the_names_that_are_dates_come_after_the_others(stores) -> None:
+    _, _, terms = stores
+    names = ["2026-12-23T21:21:29", "zoe", "3M", "Ada", "2025-01-01", "left-at-9 o'clock"]
+    await terms.index(
+        G + "a", [GraphTerm(G + "a", f"{G}a/{i}", INDIVIDUAL, n) for i, n in enumerate(names)]
+    )
+    found = await terms.search(TermQuery("", frozenset({G + "a"})))
+    assert [t.label for t in found] == [
+        "3M",
+        "Ada",
+        "left-at-9 o'clock",
+        "zoe",
+        "2025-01-01",
+        "2026-12-23T21:21:29",
+    ]
+
+
 async def test_a_term_too_long_for_its_columns_is_cut_or_left_out(stores) -> None:
     """A graph's data is anyone's: a label of kilobytes (a literal used as a label) is cut
     to its column; an IRI longer than its column cannot be keyed, so the term is left out."""

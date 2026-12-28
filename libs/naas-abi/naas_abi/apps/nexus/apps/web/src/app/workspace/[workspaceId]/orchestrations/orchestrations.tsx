@@ -6,21 +6,23 @@
  * run's panel. The same page as Platform Settings › Orchestrations, over the workspace's API.
  */
 import { Suspense } from 'react';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Loading } from '@/components/ui/spinner';
 import { JobsTab } from '@/app/settings/system/orchestrations/jobs';
 import { useOrchestrationsOverview } from '@/components/orchestrations/workspace-orchestrations';
 
-const DESCRIPTION = "The jobs and workflows of this workspace's modules: their schedules, runs and failures";
-
 function WorkspaceOrchestrationsPage() {
+  const t = useTranslations('orchestrations');
+  const nav = useNavText();
   const shared = useOrchestrationsOverview();
-  if (!shared) return <Loading label="Loading orchestrations…" />;
+  if (!shared) return <Loading label={t('loading')} />;
   return (
     <JobsTab
       key={shared.workspaceId}
       api={shared.api}
-      title="Orchestrations"
-      description={DESCRIPTION}
+      title={nav.label('orchestrations')}
+      description={t('description')}
       failures={shared.failures}
       onFailuresSeen={shared.markSeen}
       onStarted={shared.reload}

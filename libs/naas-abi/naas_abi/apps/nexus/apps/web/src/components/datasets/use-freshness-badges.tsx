@@ -7,6 +7,7 @@
  */
 import { useCallback, type ReactNode } from 'react';
 import { useNow } from '@/app/settings/system/data/data-ui';
+import { useText } from '@/i18n/message';
 import { FreshnessBadge, NamespaceFreshnessBadge } from './dataset-freshness-badge';
 import { freshness, namespaceFreshness, namespaceFreshnessLabel } from './dataset-freshness';
 import type { NamespaceLineage } from './dataset-lineage-model';
@@ -21,6 +22,7 @@ export function useFreshnessBadges(
   namespaceFreshnessText: (namespace: string, tables: DatasetInfo[]) => string | null;
   tableBadges: (table: DatasetInfo) => ReactNode;
 } {
+  const text = useText();
   const ticking = useNow(60_000);
   const now = fixedNow ?? ticking;
   const namespaceBadges = useCallback(
@@ -31,9 +33,11 @@ export function useFreshnessBadges(
     [lineageFor, now],
   );
   const namespaceFreshnessText = useCallback(
-    (namespace: string, tables: DatasetInfo[]) =>
-      namespaceFreshnessLabel(namespaceFreshness(tables, lineageFor(namespace).intervalsMs, now))?.label ?? null,
-    [lineageFor, now],
+    (namespace: string, tables: DatasetInfo[]) => {
+      const label = namespaceFreshnessLabel(namespaceFreshness(tables, lineageFor(namespace).intervalsMs, now))?.label;
+      return label ? text(label) : null;
+    },
+    [lineageFor, now, text],
   );
   const tableBadges = useCallback(
     (table: DatasetInfo) => {

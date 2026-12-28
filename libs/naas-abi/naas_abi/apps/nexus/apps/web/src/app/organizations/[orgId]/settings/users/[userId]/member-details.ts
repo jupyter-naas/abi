@@ -1,4 +1,5 @@
 import { type Level } from '@/lib/people';
+import { msg, type Message } from '@/i18n/message';
 
 /** One member, as `GET /api/organizations/{org}/members/{user}` returns it. */
 export interface MemberAccount {
@@ -111,21 +112,25 @@ export async function saveMemberChanges({
   profile: (() => Promise<unknown>) | null;
   access: (() => Promise<unknown>) | null;
   refreshed: () => Promise<unknown>;
-}): Promise<string | null> {
-  const reason = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+}): Promise<Message | null> {
+  // The API's reason (D6), else the message's own.
+  const reason = (err: unknown) =>
+    err instanceof Error && err.message ? { given: 'yes', reason: err.message } : { given: 'no', reason: '' };
   if (profile) {
     try {
       await profile();
     } catch (err) {
-      return `The profile was not saved: ${reason(err, 'Failed to save')}`;
+      return msg('settings.organization.userProfile.saveFailed.profile', reason(err));
     }
   }
   if (access) {
     try {
       await access();
     } catch (err) {
-      const what = profile ? 'The profile was saved, but their access was not changed' : 'Their access was not changed';
-      return `${what}: ${reason(err, 'Failed to change it')}`;
+      return msg('settings.organization.userProfile.saveFailed.access', {
+        saved: profile ? 'profile' : 'none',
+        ...reason(err),
+      });
     }
     await refreshed();
   }

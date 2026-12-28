@@ -8,6 +8,7 @@
  */
 import { useId, useMemo, useState } from 'react';
 import { SquarePlus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -43,6 +44,8 @@ export function NewTaskDialog({
   onCreated: (task: Task) => void;
   onClose: () => void;
 }) {
+  const t = useTranslations('work.newTask');
+  const tCommon = useTranslations('common');
   const ids = { project: useId(), title: useId(), description: useId() };
   const first = projects.find((p) => p.id === project) ?? projects[0] ?? null;
   const [projectId, setProjectId] = useState<number | null>(first?.id ?? null);
@@ -74,7 +77,7 @@ export function NewTaskDialog({
 
   return (
     <Dialog
-      title="New task"
+      title={t('title')}
       icon={<SquarePlus size={18} aria-hidden="true" />}
       size="lg"
       onClose={onClose}
@@ -83,22 +86,22 @@ export function NewTaskDialog({
       data-testid="work-new-task-dialog"
       footer={
         <>
-          <span className="work-dialog-hint">⌘/Ctrl+Enter to create</span>
+          <span className="work-dialog-hint">{t('create')}</span>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={!ready} data-testid="work-new-task-create">
             {busy ? <Spinner size={14} /> : null}
-            Create
+            {tCommon('create')}
           </Button>
         </>
       }
     >
       {projects.length === 0 ? (
-        <Notice tone="info">You may not make a task in any project of this workspace.</Notice>
+        <Notice tone="info">{t('mayNot')}</Notice>
       ) : (
         <>
-          <Field label="Project" htmlFor={ids.project}>
+          <Field label={t('project')} htmlFor={ids.project}>
             <Select
               id={ids.project}
               value={projectId ?? ''}
@@ -112,7 +115,7 @@ export function NewTaskDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Title" htmlFor={ids.title} error={error?.field === 'title' ? error.text : undefined}>
+          <Field label={tCommon('title')} htmlFor={ids.title} error={error?.field === 'title' ? error.text : undefined}>
             <Input
               id={ids.title}
               value={title}
@@ -124,15 +127,15 @@ export function NewTaskDialog({
                   void submit();
                 }
               }}
-              placeholder="What to do"
+              placeholder={t('titlePlaceholder')}
               disabled={busy}
               data-autofocus
             />
           </Field>
           <Field
-            label="Description"
+            label={tCommon('description')}
             htmlFor={ids.description}
-            hint="Markdown."
+            hint={t('markdown')}
             error={error?.field === 'description' ? error.text : undefined}
           >
             <Textarea
@@ -140,7 +143,7 @@ export function NewTaskDialog({
               value={description}
               rows={8}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="What it is about, what done means"
+              placeholder={t('descriptionPlaceholder')}
               disabled={busy}
             />
           </Field>

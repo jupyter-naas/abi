@@ -1,0 +1,44 @@
+# What scripts/regression.py runs, by the files a pull request changes, on the
+# base branch and on the pull request merged into it. Commands of one check run in
+# order, without a shell; checks run side by side.
+groups:
+  - name: nexus-web
+    paths:
+      - libs/naas-abi/naas_abi/apps/nexus/package.json
+      - libs/naas-abi/naas_abi/apps/nexus/pnpm-lock.yaml
+      - libs/naas-abi/naas_abi/apps/nexus/apps/web/package.json
+    directory: libs/naas-abi/naas_abi/apps/nexus/apps/web
+    setup:
+      - corepack pnpm@8.15.0 install --frozen-lockfile --prefer-offline
+    checks:
+      # One check: both write .next.
+      typecheck and build:
+        - corepack pnpm@8.15.0 typecheck
+        - corepack pnpm@8.15.0 build
+      lint: [corepack pnpm@8.15.0 lint]
+      tests 1/4: [corepack pnpm@8.15.0 exec vitest run --shard=1/4 --maxWorkers=2]
+      tests 2/4: [corepack pnpm@8.15.0 exec vitest run --shard=2/4 --maxWorkers=2]
+      tests 3/4: [corepack pnpm@8.15.0 exec vitest run --shard=3/4 --maxWorkers=2]
+      tests 4/4: [corepack pnpm@8.15.0 exec vitest run --shard=4/4 --maxWorkers=2]
+
+  # No pull request check builds this image.
+  - name: nexus-web-image
+    paths:
+      - libs/naas-abi/naas_abi/apps/nexus/Dockerfile*
+    directory: libs/naas-abi/naas_abi/apps/nexus
+    checks:
+      build: [docker build --quiet --file Dockerfile.release .]
+
+  # The suites no pull request check runs, on the root lock.
+  - name: python
+    paths: [uv.lock, pyproject.toml]
+    directory: .
+    setup:
+      - uv sync --frozen --all-extras
+    checks:
+      nexus api:
+        - uv run --frozen pytest -q -c /dev/null -o asyncio_mode=auto --import-mode=importlib -m "not integration" --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api libs/naas-abi/naas_abi/apps/nexus/apps/api
+      core:
+        - uv run --frozen pytest -q -c /dev/null -o asyncio_mode=auto --import-mode=importlib -m "not integration" --rootdir libs/naas-abi-core libs/naas-abi-core
+      marketplace:
+        - uv run --frozen pytest -q -c /dev/null -o asyncio_mode=auto --import-mode=importlib -m "not integration" --rootdir libs/naas-abi-marketplace libs/naas-abi-marketplace

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { badgeVariant, mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { codingEnvironmentView } from './coding-environment';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -70,7 +71,7 @@ describe('coding environment view', () => {
 
     expect(host.textContent).toContain('v-7');
     expect(host.textContent).toContain('Read-only');
-    expect(codingEnvironmentView.nounFor!(template, 1).one).toBe('template');
+    expect(en(codingEnvironmentView.nounFor!(template, 1).one)).toBe('template');
   });
 
   it('previews an environment with its owner and lifecycle fields', async () => {
@@ -89,6 +90,6 @@ describe('coding environment view', () => {
     expect(host.textContent).toContain('Owner');
     expect(host.textContent).toContain('ws-1');
     expect(host.textContent).toContain('Created');
-    expect(codingEnvironmentView.deleteWarning!(environment)).toContain('not pushed');
+    expect(en(codingEnvironmentView.deleteWarning!(environment))).toContain('not pushed');
   });
 });

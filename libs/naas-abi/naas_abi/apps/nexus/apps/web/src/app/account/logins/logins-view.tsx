@@ -1,5 +1,7 @@
 import { ArrowDown, ArrowUp, KeyRound, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import type { FormEvent } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, useText } from '@/i18n/message';
 import {
   type Acknowledgement,
   type Login,
@@ -15,16 +17,18 @@ import {
 } from '@/lib/agent-logins';
 
 export const SETUP_INSTRUCTION =
-  'Run `claude setup-token` on your own computer, then paste the token here.';
-export const NO_USAGE = 'Usage not available for this token';
+  msg('account.logins.setupInstruction');
+export const NO_USAGE = msg('account.logins.noUsage');
 
 /** The usage of a login: each window with its reset, extra usage, the reading's age. */
 export function LoginUsage({ login, now }: { login: Login; now?: number }) {
+  const t = useTranslations('account.logins');
+  const text = useText();
   if (!login.usage_available) {
-    return <span className="account-logins-muted">{NO_USAGE}</span>;
+    return <span className="account-logins-muted">{text(NO_USAGE)}</span>;
   }
   if (!login.usage) {
-    return <span className="account-logins-muted">Not read yet</span>;
+    return <span className="account-logins-muted">{t('notRead')}</span>;
   }
   const extra = extraUsageLabel(login.usage.extra_usage);
   return (
@@ -86,11 +90,13 @@ export function LoginsTable({
   onReplace,
   now,
 }: LoginsTableProps) {
+  const t = useTranslations('account.logins');
+  const tCommon = useTranslations('common');
   if (logins.length === 0) {
     return (
       <div className="account-api-keys-empty">
         <KeyRound size={32} className="account-api-keys-empty-icon" />
-        <p className="account-api-keys-empty-text">No logins yet</p>
+        <p className="account-api-keys-empty-text">{t('empty')}</p>
       </div>
     );
   }
@@ -98,11 +104,11 @@ export function LoginsTable({
     <table className="account-api-keys-table">
       <thead>
         <tr className="account-api-keys-table-head-row">
-          <th className="account-api-keys-table-head-cell">Name</th>
-          <th className="account-api-keys-table-head-cell">State</th>
-          <th className="account-api-keys-table-head-cell">Usage</th>
+          <th className="account-api-keys-table-head-cell">{tCommon('name')}</th>
+          <th className="account-api-keys-table-head-cell">{t('columns.state')}</th>
+          <th className="account-api-keys-table-head-cell">{t('columns.usage')}</th>
           <th className="account-api-keys-table-head-cell account-api-keys-table-head-cell-actions">
-            Actions
+            {tCommon('actions')}
           </th>
         </tr>
       </thead>
@@ -124,21 +130,21 @@ export function LoginsTable({
                   >
                     <input
                       name="name"
-                      aria-label="New name"
+                      aria-label={t('newName')}
                       defaultValue={login.name}
                       maxLength={MAX_LOGIN_NAME}
                       required
                       className="account-api-keys-create-form-input"
                     />
                     <button type="submit" disabled={busy} className="account-api-keys-confirm-yes">
-                      Save
+                      {tCommon('save')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onEdit(null)}
                       className="account-api-keys-create-form-cancel"
                     >
-                      Cancel
+                      {tCommon('cancel')}
                     </button>
                   </form>
                 ) : (
@@ -157,14 +163,14 @@ export function LoginsTable({
               <td className="account-api-keys-table-cell account-api-keys-table-cell-actions">
                 {confirmingId === login.id ? (
                   <span className="account-api-keys-confirm">
-                    Remove this login? Its token is deleted.
+                    {t('removeConfirm')}
                     <button
                       type="button"
                       onClick={() => onRemove(login.id)}
                       disabled={busy}
                       className="account-api-keys-confirm-yes"
                     >
-                      {busy ? 'Removing…' : 'Remove'}
+                      {busy ? t('removing') : tCommon('remove')}
                     </button>
                     <button
                       type="button"
@@ -172,7 +178,7 @@ export function LoginsTable({
                       disabled={busy}
                       className="account-api-keys-create-form-cancel"
                     >
-                      Keep
+                      {t('keep')}
                     </button>
                   </span>
                 ) : replacing ? (
@@ -190,21 +196,21 @@ export function LoginsTable({
                       name="token"
                       type="password"
                       autoComplete="off"
-                      aria-label="New token"
-                      placeholder="New token"
+                      aria-label={t('newToken')}
+                      placeholder={t('newToken')}
                       maxLength={MAX_TOKEN + 2}
                       required
                       className="account-api-keys-create-form-input"
                     />
                     <button type="submit" disabled={busy} className="account-api-keys-confirm-yes">
-                      {busy ? 'Checking…' : 'Replace'}
+                      {busy ? t('checking') : t('replace')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onEdit(null)}
                       className="account-api-keys-create-form-cancel"
                     >
-                      Cancel
+                      {tCommon('cancel')}
                     </button>
                   </form>
                 ) : (
@@ -214,7 +220,7 @@ export function LoginsTable({
                       onClick={() => onRefresh(login.id)}
                       disabled={busy || !login.usage_available}
                       className="account-api-keys-icon-button"
-                      aria-label={`Read the usage of ${login.name} again`}
+                      aria-label={t('readUsage', { name: login.name })}
                     >
                       <RefreshCw size={16} />
                     </button>
@@ -222,7 +228,7 @@ export function LoginsTable({
                       type="button"
                       onClick={() => onEdit({ id: login.id, what: 'rename' })}
                       className="account-api-keys-icon-button"
-                      aria-label={`Rename ${login.name}`}
+                      aria-label={t('rename', { name: login.name })}
                     >
                       <Pencil size={16} />
                     </button>
@@ -231,13 +237,13 @@ export function LoginsTable({
                       onClick={() => onEdit({ id: login.id, what: 'replace' })}
                       className="account-api-keys-create-form-cancel"
                     >
-                      Replace token
+                      {t('replaceToken')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onAskRemove(login.id)}
                       className="account-api-keys-icon-button account-api-keys-icon-button-delete"
-                      aria-label={`Remove ${login.name}`}
+                      aria-label={t('remove', { name: login.name })}
                     >
                       <Trash2 size={16} />
                     </button>
@@ -262,17 +268,18 @@ type OrderPanelProps = {
 
 /** The order in which sessions use the logins of one kind, and the organisation's key. */
 export function OrderPanel({ entries, logins, busy, onMove, onOrganisation }: OrderPanelProps) {
+  const t = useTranslations('account.logins');
   const names = new Map(logins.map((login) => [login.id, login.name]));
   const withOrganisation = entries.includes(ORGANISATION);
   return (
-    <section className="account-logins-order" aria-label="Order">
-      <h3 className="account-api-keys-usage-title">Order</h3>
+    <section className="account-logins-order" aria-label={t('order.title')}>
+      <h3 className="account-api-keys-usage-title">{t('order.title')}</h3>
       <p className="account-api-keys-usage-description">
-        A session uses the first login that is ready, then the next.
+        {t('order.hint')}
       </p>
       <ol className="account-logins-order-list">
         {entries.map((entry, index) => {
-          const name = entry === ORGANISATION ? 'Organisation key' : (names.get(entry) ?? entry);
+          const name = entry === ORGANISATION ? t('order.organisationKey') : (names.get(entry) ?? entry);
           return (
             <li key={entry} className="account-logins-order-item">
               <span>{name}</span>
@@ -281,7 +288,7 @@ export function OrderPanel({ entries, logins, busy, onMove, onOrganisation }: Or
                 onClick={() => onMove(index, -1)}
                 disabled={busy || index === 0}
                 className="account-api-keys-icon-button"
-                aria-label={`Move ${name} up`}
+                aria-label={t('order.up', { name })}
               >
                 <ArrowUp size={14} />
               </button>
@@ -290,7 +297,7 @@ export function OrderPanel({ entries, logins, busy, onMove, onOrganisation }: Or
                 onClick={() => onMove(index, 1)}
                 disabled={busy || index === entries.length - 1}
                 className="account-api-keys-icon-button"
-                aria-label={`Move ${name} down`}
+                aria-label={t('order.down', { name })}
               >
                 <ArrowDown size={14} />
               </button>
@@ -304,7 +311,7 @@ export function OrderPanel({ entries, logins, busy, onMove, onOrganisation }: Or
         disabled={busy}
         className="account-api-keys-create-form-cancel"
       >
-        {withOrganisation ? 'Remove "Organisation key"' : 'Add "Organisation key"'}
+        {withOrganisation ? t('order.removeOrganisationKey') : t('order.addOrganisationKey')}
       </button>
     </section>
   );
@@ -319,10 +326,12 @@ type AddLoginFormProps = {
 
 /** The add form: the instruction, a name, the token (never kept), the text to confirm. */
 export function AddLoginForm({ acknowledgement, busy, onAdd, onCancel }: AddLoginFormProps) {
+  const t = useTranslations('account.logins');
+  const tCommon = useTranslations('common');
   return (
     <form
       className="account-api-keys-secret account-logins-add"
-      aria-label="Add a login"
+      aria-label={t('form.title')}
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
@@ -331,20 +340,20 @@ export function AddLoginForm({ acknowledgement, busy, onAdd, onCancel }: AddLogi
         form.reset(); // the token leaves the page at once
       }}
     >
-      <h3 className="account-api-keys-secret-title">Add a Claude subscription</h3>
-      <p className="account-api-keys-usage-description">{SETUP_INSTRUCTION}</p>
+      <h3 className="account-api-keys-secret-title">{t('form.subscription')}</h3>
+      <p className="account-api-keys-usage-description">{translate(SETUP_INSTRUCTION)}</p>
       <label className="account-logins-label">
-        Name
+        {tCommon('name')}
         <input
           name="name"
           maxLength={MAX_LOGIN_NAME}
           required
-          placeholder="Work"
+          placeholder={t('form.namePlaceholder')}
           className="account-api-keys-create-form-input"
         />
       </label>
       <label className="account-logins-label">
-        Token
+        {t('form.token')}
         <input
           name="token"
           type="password"
@@ -357,14 +366,14 @@ export function AddLoginForm({ acknowledgement, busy, onAdd, onCancel }: AddLogi
       </label>
       <p className="account-logins-ack-text">{acknowledgement.text}</p>
       <label className="account-logins-ack">
-        <input name="acknowledged" type="checkbox" required />I have read and accept this text.
+        <input name="acknowledged" type="checkbox" required />{t('form.acknowledge')}
       </label>
       <span className="account-logins-actions">
         <button type="submit" disabled={busy} className="account-api-keys-confirm-yes">
-          {busy ? 'Checking the token…' : 'Add'}
+          {busy ? t('form.checking') : tCommon('add')}
         </button>
         <button type="button" onClick={onCancel} className="account-api-keys-create-form-cancel">
-          Cancel
+          {tCommon('cancel')}
         </button>
       </span>
     </form>

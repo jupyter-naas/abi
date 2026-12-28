@@ -37,10 +37,16 @@ import logging
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from typing import NamedTuple
+from urllib.parse import quote
 
 import rdflib
 import requests
 from naas_abi_core.services.triple_store.adaptors.secondary.base import sparql_stream
+from naas_abi_core.services.triple_store.adaptors.secondary.base.sparql_batches import (
+    blank_node_units,
+    byte_batches,
+)
 from naas_abi_core.services.triple_store.resolve import (
     abi_dev_oxigraph_token_for,
     resolve_local_http_url,
@@ -52,6 +58,7 @@ from naas_abi_core.services.triple_store.TripleStorePorts import (
     QueryDataset,
     QueryStream,
     Triple,
+    checked_iri,
     dataset_parameters,
     graph_export_query,
     iri_n3,
@@ -78,6 +85,67 @@ _UPDATE_KEYWORDS = (
 
 def _is_update(query: str) -> bool:
     return query.strip().upper().startswith(_UPDATE_KEYWORDS)
+
+
+# Bytes per SPARQL Update request: under the 1 MiB that a proxy often accepts
+# by default (nginx's client_max_body_size).
+DEFAULT_CHUNK_SIZE = 1_000_000
+
+
+class _Unit(NamedTuple):
+    """Triples sent whole in one request (one triple, or a blank-node
+    structure), their SPARQL text and its size in bytes. ``operation``: the
+    text is an update operation of its own, not statements of a DATA block."""
+
+    triples: list[Triple]
+    text: str
+    size: int
+    operation: bool = False
+
+
+def _unit_size(unit: _Unit) -> int:
+    return unit.size
+
+
+def _has_blank_node(triple: Triple) -> bool:
+    return any(isinstance(term, BNode) for term in triple)
+
+
+def _statements(triples: list[Triple]) -> str:
+    return "".join(f"{s.n3()} {p.n3()} {o.n3()} .\n" for s, p, o in triples)
+
+
+def _in_graph(pattern: str, graph_name: URIRef | None) -> str:
+    """``pattern`` in ``graph_name``, or as it is for the default graph."""
+    if graph_name is None:
+        return pattern
+    return f"GRAPH {iri_n3(graph_name)} {{\n{pattern}}}\n"
+
+
+def _insert_data(statements: str, graph_name: URIRef | None) -> str:
+    return f"INSERT DATA {{\n{_in_graph(statements, graph_name)}}}"
+
+
+def _delete_data(statements: str, graph_name: URIRef | None) -> str:
+    return f"DELETE DATA {{\n{_in_graph(statements, graph_name)}}}"
+
+
+def _delete_where(triples: list[Triple], graph_name: URIRef | None) -> str:
+    """Delete one blank-node structure: a variable for each of its blank nodes,
+    bound to blank nodes only."""
+    variables: dict[BNode, str] = {}
+
+    def term(node) -> str:
+        if isinstance(node, BNode):
+            return variables.setdefault(node, f"?b{len(variables)}")
+        return node.n3()
+
+    pattern = "".join(f"{term(s)} {term(p)} {term(o)} .\n" for s, p, o in triples)
+    blank = " && ".join(f"isBlank({variable})" for variable in variables.values())
+    return (
+        f"DELETE {{\n{_in_graph(pattern, graph_name)}}}\n"
+        f"WHERE {{\n{_in_graph(pattern, graph_name)}FILTER({blank})\n}}"
+    )
 
 
 class Oxigraph(ITripleStorePort):
@@ -134,6 +202,7 @@ class Oxigraph(ITripleStorePort):
         oxigraph_url: str = _DEFAULT_OXIGRAPH_URL,
         timeout: int = 60,
         token: str | None = None,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
     ):
         """
         Initialize Oxigraph adapter.
@@ -150,6 +219,8 @@ class Oxigraph(ITripleStorePort):
                 sets to its SPARQL server's per-run token, then, when the URL
                 is the local ``abi dev`` server's (loopback, at its port), to
                 that server's token.
+            chunk_size (int): Maximum size in bytes of one SPARQL Update
+                request of ``insert`` and ``remove``. Defaults to 1,000,000.
 
         Raises:
             requests.exceptions.ConnectionError: If Oxigraph is not accessible
@@ -167,6 +238,7 @@ class Oxigraph(ITripleStorePort):
         self.update_endpoint = f"{self.oxigraph_url}/update"
         self.store_endpoint = f"{self.oxigraph_url}/store"
         self.timeout = timeout
+        self.chunk_size = chunk_size
         # The local `abi dev` server's own token, when this URL is that server.
         token = (
             token
@@ -201,161 +273,137 @@ class Oxigraph(ITripleStorePort):
             logger.error(f"Failed to connect to Oxigraph at {self.oxigraph_url}: {e}")
             raise
 
-    def __remove_blank_nodes(self, triples: Graph) -> Graph:
+    # --- writes ---------------------------------------------------------------
+    # A write is cut into SPARQL Update requests of at most ``chunk_size`` bytes
+    # (``base/sparql_batches.py``), each blank-node structure whole in one request,
+    # since a store gives fresh blank nodes to each request.
+
+    def insert(self, triples: Graph, graph_name: URIRef | None):
         """
-        Sanitize a graph by removing blank nodes.
+        Insert RDF triples into Oxigraph, blank nodes included.
 
-        Args:
-            triples (Graph): RDFLib Graph to sanitize
-        """
-        clean_graph = Graph()
-        for s, p, o in triples:
-            if (
-                not isinstance(s, BNode)
-                and not isinstance(p, BNode)
-                and not isinstance(o, BNode)
-            ):
-                clean_graph.add((s, p, o))
-
-        for prefix, namespace in triples.namespaces():
-            clean_graph.bind(prefix, namespace)
-
-        return clean_graph
-
-    def __insert_large_graph(self, triples: Graph):
-        """
-        Insert a large graph into Oxigraph.
+        The triples go into ``graph_name``, or the default graph when it is
+        ``None``, as ``INSERT DATA`` requests of at most ``chunk_size`` bytes.
+        The triples that share a blank node always go in the same request. A
+        request the server (or a proxy before it) refuses as too large (413) is
+        split in two; a single blank-node structure still too large is posted
+        as N-Triples to the Graph Store Protocol endpoint, into the same graph.
 
         Args:
             triples (Graph): RDFLib Graph containing triples to insert
-        """
-        serialized = self.__remove_blank_nodes(triples).serialize(format="ntriples")
-        response = requests.post(
-            f"{self.store_endpoint}?default",
-            headers={**self._auth, "Content-Type": "application/n-triples"},
-            data=serialized.encode("utf-8"),
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        logger.debug(f"Inserted {len(triples)} triples into Oxigraph")
-
-    def __remove_large_graph(self, triples: Graph):
-        """
-        Remove a large graph from Oxigraph.
-
-        Args:
-            triples (Graph): RDFLib Graph containing triples to remove
-        """
-        # Serialize as N-Triples
-        serialized = self.__remove_blank_nodes(triples).serialize(format="ntriples")
-        # Use the store endpoint with DELETE method to remove all these triples
-        response = requests.delete(
-            f"{self.store_endpoint}?default",
-            headers={**self._auth, "Content-Type": "application/n-triples"},
-            data=serialized,
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        logger.debug(
-            f"Removed {len(triples)} triples from Oxigraph via store endpoint (large remove)"
-        )
-
-    def insert(self, triples: Graph, graph_name: URIRef):
-        """
-        Insert RDF triples into Oxigraph.
-
-        This method converts an RDFLib Graph into SPARQL INSERT DATA queries
-        and sends them to Oxigraph via the update endpoint. Batching is
-        performed based on the serialized UTF-8 byte size of the SPARQL
-        payload, targeting batches up to `chunk_size` bytes.
-
-        Args:
-            triples (Graph): RDFLib Graph containing triples to insert
-            chunk_size (int): Maximum payload size per request in bytes. Defaults to 1,000,000
+            graph_name (URIRef | None): The named graph, ``None`` for the default graph
 
         Raises:
             requests.exceptions.HTTPError: If the insert operation fails
             requests.exceptions.Timeout: If the request times out
         """
-        if len(triples) == 0:
+        wrapper = _insert_data("", graph_name)  # validates the graph name first
+        units = [
+            _Unit(unit, text, len(text.encode("utf-8")))
+            for unit in blank_node_units(triples)
+            for text in [_statements(unit)]
+        ]
+        limit = self.chunk_size - len(wrapper.encode("utf-8"))
+        for batch in byte_batches(units, _unit_size, limit):
+            self._insert_batch(batch, graph_name)
+        logger.debug(f"Inserted {len(triples)} triples into Oxigraph")
+
+    def _insert_batch(self, batch: list["_Unit"], graph_name: URIRef | None) -> None:
+        response = self._update(
+            _insert_data("".join(unit.text for unit in batch), graph_name)
+        )
+        if response.status_code != 413:
+            response.raise_for_status()
             return
-        elif len(triples) > 100000:
-            if graph_name is not None:
-                raise NotImplementedError(
-                    "Named graph insert for large graphs is not supported in Oxigraph adapter"
-                )
-        else:
-            # Build INSERT DATA query
-            insert_query = f"INSERT DATA {{\n  GRAPH {iri_n3(graph_name)} {{\n"
+        if len(batch) > 1:
+            half = len(batch) // 2
+            self._insert_batch(batch[:half], graph_name)
+            self._insert_batch(batch[half:], graph_name)
+            return
+        self._load(batch[0].triples, graph_name)
 
-            for s, p, o in triples:
-                if isinstance(s, BNode) or isinstance(p, BNode) or isinstance(o, BNode):
-                    continue
-                insert_query += f"  {s.n3()} {p.n3()} {o.n3()} .\n"
+    def _load(self, triples: list[Triple], graph_name: URIRef | None) -> None:
+        """POST ``triples`` as one N-Triples document to the Graph Store Protocol
+        endpoint, into ``graph_name`` (``?graph=``) or the default graph
+        (``?default``). One document, so its blank nodes stay one structure."""
+        document = Graph()
+        for triple in triples:
+            document.add(triple)
+        target = (
+            "default"
+            if graph_name is None
+            else f"graph={quote(checked_iri(graph_name), safe='')}"
+        )
+        response = requests.post(
+            f"{self.store_endpoint}?{target}",
+            headers={**self._auth, "Content-Type": "application/n-triples"},
+            data=document.serialize(format="nt", encoding="utf-8"),
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
 
-            insert_query += "  }\n}"
-
-            response = requests.post(
-                self.update_endpoint,
-                headers={**self._auth, "Content-Type": "application/sparql-update"},
-                data=insert_query.encode("utf-8"),
-                timeout=self.timeout,
-            )
-
-            if response.status_code == 413:
-                self.__insert_large_graph(triples)
-            else:
-                response.raise_for_status()
-                logger.debug(f"Inserted {len(triples)} triples into Oxigraph")
-
-    def remove(self, triples: Graph, graph_name: URIRef):
+    def remove(self, triples: Graph, graph_name: URIRef | None):
         """
-        Remove RDF triples from Oxigraph.
+        Remove RDF triples from Oxigraph, blank nodes included.
 
-        This method constructs SPARQL DELETE DATA queries from the provided
-        graph and executes them against Oxigraph. For large graphs, it uses
-        the Oxigraph store endpoint with the DELETE method, similarly to how
-        insert handles large graphs.
+        The triples are removed from ``graph_name``, or the default graph when
+        it is ``None``, by SPARQL Update requests of at most ``chunk_size``
+        bytes: ``DELETE DATA`` for the triples without blank nodes, and for each
+        blank-node structure a ``DELETE ... WHERE`` with a variable for each
+        blank node (``DELETE DATA`` cannot name a stored blank node). A stored
+        structure is removed when all its triples match, and every copy of it
+        is removed. A request refused as too large (413) is split in two; one
+        structure still too large raises. A remove never inserts.
 
         Args:
             triples (Graph): RDFLib Graph containing triples to remove
-            chunk_size (int): Maximum payload size per request in bytes. Defaults to 1,000,000
+            graph_name (URIRef | None): The named graph, ``None`` for the default graph
 
         Raises:
             requests.exceptions.HTTPError: If the remove operation fails
         """
-        if len(triples) == 0:
+        wrapper = _delete_data("", graph_name)  # validates the graph name first
+        units = []
+        for unit in blank_node_units(triples):
+            if _has_blank_node(unit[0]):
+                text = _delete_where(unit, graph_name)
+                units.append(_Unit(unit, text, len(text.encode("utf-8")) + 3, True))
+            else:
+                text = _statements(unit)
+                units.append(_Unit(unit, text, len(text.encode("utf-8"))))
+        limit = self.chunk_size - len(wrapper.encode("utf-8")) - 3
+        for batch in byte_batches(units, _unit_size, limit):
+            self._remove_batch(batch, graph_name)
+        logger.debug(f"Removed {len(triples)} triples from Oxigraph")
+
+    def _remove_batch(self, batch: list["_Unit"], graph_name: URIRef | None) -> None:
+        ground = "".join(unit.text for unit in batch if not unit.operation)
+        operations = [_delete_data(ground, graph_name)] if ground else []
+        operations += [unit.text for unit in batch if unit.operation]
+        response = self._update(" ;\n".join(operations))
+        if response.status_code != 413:
+            response.raise_for_status()
             return
-        elif len(triples) > 100000:
-            if graph_name is not None:
-                raise NotImplementedError(
-                    "Named graph remove for large graphs is not supported in Oxigraph adapter"
-                )
-        else:
-            # Build DELETE DATA query
-            delete_query = f"DELETE DATA {{\n  GRAPH {iri_n3(graph_name)} {{\n"
+        if len(batch) > 1:
+            half = len(batch) // 2
+            self._remove_batch(batch[:half], graph_name)
+            self._remove_batch(batch[half:], graph_name)
+            return
+        raise requests.exceptions.HTTPError(
+            f"Oxigraph refused as too large (413) the removal of "
+            f"{len(batch[0].triples)} triple(s) that must go in one request "
+            "(they share blank nodes): raise the request size limit of the "
+            "server or of the proxy before it",
+            response=response,
+        )
 
-            for s, p, o in triples:
-                if isinstance(s, BNode) or isinstance(p, BNode) or isinstance(o, BNode):
-                    continue
-                delete_query += f"  {s.n3()} {p.n3()} {o.n3()} .\n"
-
-            if graph_name is None:
-                delete_query += "}"
-            else:
-                delete_query += "  }\n}"
-
-            response = requests.post(
-                self.update_endpoint,
-                headers={**self._auth, "Content-Type": "application/sparql-update"},
-                data=delete_query.encode("utf-8"),
-                timeout=self.timeout,
-            )
-            if response.status_code == 413:
-                self.__insert_large_graph(triples)
-            else:
-                response.raise_for_status()
-                logger.debug(f"Inserted {len(triples)} triples into Oxigraph")
+    def _update(self, update: str) -> requests.Response:
+        return requests.post(
+            self.update_endpoint,
+            headers={**self._auth, "Content-Type": "application/sparql-update"},
+            data=update.encode("utf-8"),
+            timeout=self.timeout,
+        )
 
     def get(self) -> Graph:
         """
@@ -373,7 +421,9 @@ class Oxigraph(ITripleStorePort):
             requests.exceptions.HTTPError: If the query fails
         """
         response = requests.get(
-            self.store_endpoint, headers={**self._auth, "Accept": "text/turtle"}, timeout=self.timeout
+            self.store_endpoint,
+            headers={**self._auth, "Accept": "text/turtle"},
+            timeout=self.timeout,
         )
 
         response.raise_for_status()
@@ -443,13 +493,7 @@ class Oxigraph(ITripleStorePort):
         is_update = _is_update(query)
 
         if is_update:
-            # SPARQL Update
-            response = requests.post(
-                self.update_endpoint,
-                headers={**self._auth, "Content-Type": "application/sparql-update"},
-                data=query.encode("utf-8"),
-                timeout=self.timeout,
-            )
+            response = self._update(query)
         else:
             # SPARQL Query
             response = requests.post(
@@ -750,7 +794,7 @@ if __name__ == "__main__":
 
         # Clean up
         print("- Removing test data...")
-        adapter.remove(test_graph, test_subject)
+        adapter.remove(test_graph, test_graph_name)
         print("  ✓ Remove successful")
 
         print("\n✓ All tests passed!")

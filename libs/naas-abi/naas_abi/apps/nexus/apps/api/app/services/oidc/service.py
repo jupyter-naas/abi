@@ -170,6 +170,8 @@ class SignedIn:
     user_id: str
     next_path: str
     expires_at: datetime
+    # The provider the person signed in through (the session's ``nexus:OpenSession``).
+    provider: str | None = None
 
 
 @dataclass(frozen=True)
@@ -358,6 +360,7 @@ class OidcSignInService:
             user_id=user.id,
             next_path=request.next_path,
             expires_at=expires_at,
+            provider=request.provider,
         )
 
     async def _nexus_user(

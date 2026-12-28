@@ -11,10 +11,13 @@ import './data.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as Tooltip from '@radix-ui/react-tooltip';
+import { useTranslations } from 'next-intl';
+import { translate, useText } from '@/i18n/message';
 import { servicePagePath } from '../../lib/service-pages';
 import { SystemFrame } from '../system-frame';
 import { createDataApi, type DataApi, type Failure } from './data-api';
-import { childId, decodeLocation, encodeLocation, plural } from './data-model';
+import { childId, decodeLocation, encodeLocation } from './data-model';
+import { dm } from './data-text';
 import type { ResourceEntry } from './data-types';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Notice } from '@/components/ui/notice';
@@ -73,11 +76,12 @@ type DataExplorerProps = {
 
 /** The service's page once its view's code is loaded (it loads on first open). */
 export function DataExplorer(props: DataExplorerProps) {
+  const t = useTranslations('settings.platform.system.data.explorer');
   const { view, failed } = useServiceView(props.service);
   if (failed) {
     return (
       <Notice tone="error" className="m-6">
-        This page could not be loaded. Reload to try again.
+        {t('loadFailed')}
       </Notice>
     );
   }
@@ -92,6 +96,9 @@ function ServiceExplorer({
   nonce = 0,
   save = saveBlob,
 }: DataExplorerProps & { view: ServiceView }) {
+  const t = useTranslations('settings.platform.system.data.explorer');
+  const tc = useTranslations('common');
+  const text = useText();
   const api = useMemo(() => injected ?? createDataApi(), [injected]);
   const router = useRouter();
   const pathname = usePathname();
@@ -124,9 +131,10 @@ function ServiceExplorer({
   );
   const noun = level.noun ?? view.noun;
   const createHere = view.canCreate?.(depth, x.parent) ?? true;
-  const createBlocked = typeof createHere === 'string' ? createHere : null;
+  const createBlocked = createHere === true || createHere === false ? null : createHere;
   const canCreate = Boolean(x.service?.capabilities.create) && createHere === true;
-  const parentLabel = x.path.length > 1 ? x.path[x.path.length - 1].label : view.label;
+  const viewLabel = text(view.label);
+  const parentLabel = x.path.length > 1 ? x.path[x.path.length - 1].label : viewLabel;
   const itemId = x.detail?.entry.id ?? null;
 
   // Keep the location in the URL so a refresh or a shared link lands in the same place.
@@ -139,8 +147,9 @@ function ServiceExplorer({
   }, [x.path, itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const notify = useCallback(
-    (failure: Failure) => toast({ tone: 'error', title: failure.source === 'audit' ? 'Audit log unavailable' : 'Something went wrong', detail: failure.reason }),
-    [],
+    (failure: Failure) =>
+      toast({ tone: 'error', title: failure.source === 'audit' ? t('auditUnavailable') : tc('somethingWentWrong'), detail: failure.reason }),
+    [t, tc],
   );
 
   const activate = (entry: ResourceEntry) => {
@@ -177,15 +186,15 @@ function ServiceExplorer({
     for (const file of files) {
       const name = view.dropName ? view.dropName(file) : file.name;
       if (!name) {
-        toast({ tone: 'error', title: `${file.name} was not uploaded`, detail: view.dropHint });
+        toast({ tone: 'error', title: t('notUploaded', { name: file.name }), detail: view.dropHint ? translate(view.dropHint) : undefined });
         continue;
       }
       const result = await x.write(childId(x.parent, name), file);
       if (result.ok) done += 1;
-      else if (result.status === 409) toast({ tone: 'error', title: `${file.name} already exists`, detail: 'Open it and use Edit to replace it.' });
+      else if (result.status === 409) toast({ tone: 'error', title: t('alreadyExists', { name: file.name }), detail: t('alreadyExistsHint') });
       else notify(result);
     }
-    if (done) toast({ tone: 'success', title: `Uploaded ${plural(done, 'file', 'files')}`, detail: `to ${parentLabel}` });
+    if (done) toast({ tone: 'success', title: t('uploaded', { count: done }), detail: t('uploadedTo', { parent: parentLabel }) });
   };
 
   // Keyboard: / search · j k ↑ ↓ move · Enter open · Esc close · ⌫ up · n new · e edit · d download · r refresh · ⌘⌫ delete
@@ -236,7 +245,7 @@ function ServiceExplorer({
   });
 
   const frame = (body: ReactNode) => (
-    <SystemFrame title={view.label} subtitle={view.description} flush>
+    <SystemFrame title={viewLabel} subtitle={text(view.description)} flush>
       {body}
     </SystemFrame>
   );
@@ -257,7 +266,7 @@ function ServiceExplorer({
         <EmptyState
           className="flex-1"
           icon={<view.icon size={22} strokeWidth={1.5} />}
-          title={x.service ? `${view.label} is off in this deployment` : `This deployment has no ${view.label.toLowerCase()} service`}
+          title={x.service ? t('serviceOff', { service: viewLabel }) : t('noService', { service: viewLabel.toLowerCase() })}
           description={x.service?.reason || null}
         />
       </div>,
@@ -269,7 +278,7 @@ function ServiceExplorer({
   return frame(
     <Tooltip.Provider>
       <div className="data-explorer">
-        <section className="data-main" data-service={x.service.name} aria-label={view.label}>
+        <section className="data-main" data-service={x.service.name} aria-label={viewLabel}>
           <ServiceHeader
             view={view}
             info={x.service}
@@ -283,14 +292,14 @@ function ServiceExplorer({
             onShortcuts={() => setShortcuts(true)}
           />
           <Toolbar
-            rootLabel={view.label}
+            rootLabel={viewLabel}
             path={x.path}
             onCrumb={x.open}
             onUp={x.up}
             search={x.search}
             onSearch={x.setSearch}
             searchRef={searchRef}
-            placeholder={x.service.capabilities.search ? `Search ${noun.many}` : `Filter ${noun.many}`}
+            placeholder={t(x.service.capabilities.search ? 'searchNoun' : 'filterNoun', { many: text(noun.many) })}
           />
           <Browser
             view={view}
@@ -358,7 +367,11 @@ function ServiceExplorer({
               const result = await x.write(id, body, confirm, options);
               if (result.ok) {
                 setEditor(null);
-                toast({ tone: 'success', title: editor.mode === 'edit' ? 'Saved' : `Created ${result.data.name}`, detail: 'Recorded in the audit log' });
+                toast({
+                  tone: 'success',
+                  title: editor.mode === 'edit' ? tc('saved') : t('created', { name: result.data.name }),
+                  detail: t('recorded'),
+                });
               }
               return result;
             }}
@@ -374,7 +387,13 @@ function ServiceExplorer({
               const result = await x.write(id, body);
               if (result.ok) {
                 setCreating(false);
-                toast({ tone: 'success', title: `${view.createLabel ?? 'Created'}: ${result.data.name}`, detail: 'Recorded in the audit log' });
+                toast({
+                  tone: 'success',
+                  title: view.createLabel
+                    ? t('createdWith', { label: text(view.createLabel), name: result.data.name })
+                    : t('created', { name: result.data.name }),
+                  detail: t('recorded'),
+                });
               }
               return result;
             }}
@@ -383,17 +402,20 @@ function ServiceExplorer({
         {deleting && (
           <DeleteDialog
             entry={deleting}
-            noun={(view.nounFor?.(deleting, depth) ?? (deleting.kind === 'container' ? { one: 'container', many: 'containers' } : view.noun)).one}
-            verb={view.deleteLabel}
-            warning={view.deleteWarning?.(deleting)}
+            noun={text(
+              (view.nounFor?.(deleting, depth) ??
+                (deleting.kind === 'container' ? { one: dm('nouns.container.one'), many: dm('nouns.container.many') } : view.noun)).one,
+            )}
+            verb={view.deleteVerb ?? 'delete'}
+            warning={view.deleteWarning ? text(view.deleteWarning(deleting)) : undefined}
             onClose={() => setDeleting(null)}
             onConfirm={async (typed) => {
               const result = await x.remove(deleting.id, typed);
               if (!result.ok) return result;
               toast({
                 tone: 'success',
-                title: `${view.deleteLabel ? `${view.deleteLabel}ed` : 'Deleted'} ${deleting.name}`,
-                detail: 'Recorded in the audit log',
+                title: t('deleted', { verb: view.deleteVerb ?? 'delete', name: deleting.name }),
+                detail: t('recorded'),
               });
               setDeleting(null);
               return null;

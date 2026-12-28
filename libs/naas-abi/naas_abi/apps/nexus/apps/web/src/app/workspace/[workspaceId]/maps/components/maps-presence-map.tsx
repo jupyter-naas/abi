@@ -1,8 +1,9 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useEffect, useRef } from 'react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
-import { attachMapsZoomControl, guardMapsLeafletZoomTeardown, observeMapsLeafletSize } from '../lib/leaflet-map';
+import { attachMapsControls, guardMapsLeafletZoomTeardown, observeMapsLeafletSize } from '../lib/leaflet-map';
 import { MAPS_TILE_LIGHT, MAPS_TILE_ATTR } from '../lib/leaflet-tiles';
 
 export interface PresencePin {
@@ -25,6 +26,7 @@ function pinColor(kind: PresencePin['kind']): string {
 }
 
 export function MapsPresenceMap({ pins }: MapsPresenceMapProps) {
+  const t = useTranslations('maps.presence.map');
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
@@ -43,7 +45,7 @@ export function MapsPresenceMap({ pins }: MapsPresenceMapProps) {
           attributionControl: true,
         });
         guardMapsLeafletZoomTeardown(map);
-        attachMapsZoomControl(L, map);
+        attachMapsControls(L, map);
         L.tileLayer(MAPS_TILE_LIGHT, {
           className: 'maps-basemap',
           attribution: MAPS_TILE_ATTR,
@@ -105,5 +107,5 @@ export function MapsPresenceMap({ pins }: MapsPresenceMapProps) {
     };
   }, []);
 
-  return <div ref={containerRef} className="maps-leaflet" aria-label="Presence map" />;
+  return <div ref={containerRef} className="maps-leaflet" aria-label={t('label')} />;
 }

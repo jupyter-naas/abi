@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Bot } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -46,6 +47,9 @@ import '../work.css';
 import './coordinators.css';
 
 export default function WorkCoordinatorsRoute() {
+  const t = useTranslations('work.coordinators.page');
+  const tWork = useTranslations('work');
+  const tCommon = useTranslations('common');
   const router = useRouter();
   const params = useSearchParams();
   const search = params?.toString() ?? '';
@@ -89,34 +93,34 @@ export default function WorkCoordinatorsRoute() {
   const unread = (coordinators ?? []).reduce((n, c) => n + c.unread, 0);
   const pendingMaster = (state.masterRequests ?? []).filter((r) => r.state === 'pending' && r.may_approve).length;
   const tabs: TabItem<PanelTab>[] = [
-    { id: 'mine', label: 'My coordinators', count: unread || undefined },
-    { id: 'approvals', label: 'Requests', count: mine.length + approvals.length || undefined },
-    { id: 'master', label: 'Master', count: pendingMaster || undefined },
-    ...(state.canEditSettings ? [{ id: 'settings' as const, label: 'Settings' }] : []),
+    { id: 'mine', label: t('tabs.mine'), count: unread || undefined },
+    { id: 'approvals', label: t('tabs.requests'), count: mine.length + approvals.length || undefined },
+    { id: 'master', label: t('tabs.master'), count: pendingMaster || undefined },
+    ...(state.canEditSettings ? [{ id: 'settings' as const, label: tCommon('settings') }] : []),
   ];
   const tab = query.tab === 'settings' && !state.canEditSettings ? 'mine' : query.tab;
 
   return (
     <div className="work-page" data-testid="work-coordinators">
-      <Header title="Work" subtitle="Coordinators" />
+      <Header title={tWork('board.title')} subtitle={t('title')} />
       <PageHeader
         className="work-page-header"
-        title="Coordinators"
-        description="Your coordinators follow your own tasks in this Business workspace and act for you, each with its own account. Only you see them."
+        title={t('title')}
+        description={t('description')}
       />
       <div className="work-page-body">
-        <Tabs label="Coordinators" items={tabs} value={tab} onChange={(id) => navigate({ tab: id })} />
+        <Tabs label={t('title')} items={tabs} value={tab} onChange={(id) => navigate({ tab: id })} />
         {tab === 'mine' && (
           <div className="work-coordinators-mine">
             <div className="work-coordinators-column">
               {state.coordinatorsError && <Notice tone="error">{state.coordinatorsError}</Notice>}
-              {coordinators === null && !state.coordinatorsError && <Loading label="Loading your coordinators…" />}
+              {coordinators === null && !state.coordinatorsError && <Loading label={t('loading')} />}
               {coordinators !== null && coordinators.length === 0 && (
                 <EmptyState
                   framed
                   icon={<Bot size={28} aria-hidden="true" />}
-                  title="No coordinator here"
-                  description="A coordinator comes with each project of this Business workspace."
+                  title={t('empty')}
+                  description={t('emptyHint')}
                 />
               )}
               {api && coordinators && coordinators.length > 0 && (
@@ -153,15 +157,15 @@ export default function WorkCoordinatorsRoute() {
         {tab === 'approvals' && api && (
           <div className="space-y-6">
             {state.requestsError && <Notice tone="error">{state.requestsError}</Notice>}
-            {state.requests === null && !state.requestsError && <Loading label="Loading the requests…" />}
+            {state.requests === null && !state.requestsError && <Loading label={t('loadingRequests')} />}
             {state.requests !== null && (
               <>
                 <RequestList
                   workspaceId={workspaceId}
                   api={api}
                   requests={mine}
-                  label="My coordinators’ requests"
-                  empty="Your coordinators ask you nothing now."
+                  label={t('myRequests')}
+                  empty={t('noRequest')}
                   focus={query.request}
                   projectNames={projectNames}
                   onSettled={() => state.reload({ requests: true, coordinators: true })}
@@ -170,14 +174,14 @@ export default function WorkCoordinatorsRoute() {
                   workspaceId={workspaceId}
                   api={api}
                   requests={approvals}
-                  label="Approvals for me"
-                  empty="No request waits for your approval."
+                  label={t('approvals')}
+                  empty={t('noApproval')}
                   focus={query.request}
                   projectNames={projectNames}
                   onSettled={() => state.reload({ requests: true })}
                 />
                 {query.request !== null && !(state.requests ?? []).some((r) => r.id === query.request) && (
-                  <Notice>Request {query.request} is settled, or it is not yours to answer.</Notice>
+                  <Notice>{t('requestSettled', { request: query.request })}</Notice>
                 )}
               </>
             )}
@@ -201,7 +205,7 @@ export default function WorkCoordinatorsRoute() {
             {query.masterRequest !== null &&
               state.masterRequests !== null &&
               !state.masterRequests.some((r) => r.id === query.masterRequest) && (
-                <Notice>Master request {query.masterRequest} is answered, or it is not yours to answer.</Notice>
+                <Notice>{t('masterSettled', { request: query.masterRequest })}</Notice>
               )}
           </>
         )}

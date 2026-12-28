@@ -85,8 +85,7 @@ describe('Account › Profile keeps unsaved edits', () => {
     // Save sends the user's version, then nothing is left to keep.
     const save = [...mounted.host.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes'))!;
     await mounted.click(save);
-    for (let i = 0; i < 20 && patches.length === 0; i += 1) await mounted.flush();
-    await mounted.flush();
+    await mounted.waitFor(() => expect(mounted!.host.querySelector('.account-profile-draft')).toBeNull());
     expect(patches[0]).toMatchObject({ bio: 'Analytical engines', job_title: 'Mathematician' });
     expect(mounted.host.textContent).not.toContain('Unsaved changes.');
     expect(mounted.host.textContent).not.toContain('Changed elsewhere');

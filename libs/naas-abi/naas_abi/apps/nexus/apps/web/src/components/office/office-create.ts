@@ -1,3 +1,5 @@
+import { msg, type Message } from '@/i18n/message';
+
 export type OfficeCreateKind = 'document' | 'deck';
 export type OfficeCreatePhase = 'creating' | 'opening';
 
@@ -24,7 +26,7 @@ export function officeCreateTemplateId(
 export function officeCreateStatus(
   kind: OfficeCreateKind,
   phase: OfficeCreatePhase,
-): string {
-  if (phase === 'creating') return 'Creating workspace…';
-  return kind === 'document' ? 'Opening document…' : 'Opening presentation…';
+): Message {
+  if (phase === 'creating') return msg('documents.office.create.creating');
+  return msg('documents.office.create.opening', { kind });
 }

@@ -16,7 +16,7 @@ CRUD + SPARQL facade over RDF named graphs. Publishes domain events on every mut
 | `resolve.py` | Resolve local `abi dev` HTTP service URLs for standalone scripts |
 | `oxigraph_server.py` | Minimal HTTP SPARQL server wrapping `pyoxigraph.Store` for `abi dev` no-docker runtime |
 | `adaptors/secondary/` | Concrete adapters |
-| `adaptors/secondary/base/` | Filesystem/ObjectStorage shared helper (`TripleStoreService__SecondaryAdaptor__FileBase`) |
+| `adaptors/secondary/base/` | Filesystem/ObjectStorage shared helper (`TripleStoreService__SecondaryAdaptor__FileBase`), SPARQL result streaming (`sparql_stream`), write batching for HTTP stores (`sparql_batches`: blank-node units, byte-size batches) |
 | `tests/triple_store__secondary_adapter__generic_test.py` | **Generic adapter contract tests** — reuse for new adapters |
 | `ontologies/` | RDF event classes (`TriplesInserted`, `TriplesRemoved`, `GraphCreated`, `GraphCleared`, `GraphDropped`, `SchemaLoaded`, `SchemaRemoved`) |
 | `iam_catalog.py` | IAM action catalog |
@@ -119,10 +119,36 @@ that parse: unchanged content is neither parsed nor checked. `source` is the `fi
 |---|---|
 | `AWSNeptune.py` | AWS Neptune (also `AWSNeptuneSSHTunnel`) |
 | `ApacheJenaTDB2.py` | Apache Jena Fuseki (TDB2) over HTTP |
-| `Oxigraph.py` | Oxigraph HTTP endpoint |
+| `Oxigraph.py` | Oxigraph HTTP endpoint (writes: see below) |
 | `TripleStoreService__SecondaryAdaptor__OxigraphEmbedded.py` | Oxigraph embedded in-process |
 | `TripleStoreService__SecondaryAdaptor__Filesystem.py` | Local RDF files |
 | `TripleStoreService__SecondaryAdaptor__ObjectStorage.py` | S3-compatible object storage |
+
+### Oxigraph HTTP writes (`Oxigraph.py`, #1745)
+
+`insert` and `remove` store and remove exactly the triples they are given, blank
+nodes included, in the graph they are given (the default graph when it is `None`),
+at any size:
+
+- Requests are SPARQL Update of at most `chunk_size` bytes (constructor argument,
+  default 1,000,000, under a proxy's usual 1 MiB). A store gives fresh blank nodes
+  to each request, so the triples that share a blank node, directly or through a
+  chain (an OWL restriction, an RDF list), form one unit sent whole in one request
+  (`base/sparql_batches.py`, the grouping the snapshot restore of #1738 uses).
+- `insert`: `INSERT DATA`. A request refused as too large (413) is split in two;
+  one unit still refused is posted as N-Triples to the Graph Store Protocol,
+  `POST /store?graph=<iri>` (`?default` without a graph name).
+- `remove`: `DELETE DATA` for the triples without blank nodes and, for each
+  blank-node unit, a `DELETE ... WHERE` with a variable per blank node, bound to
+  blank nodes only (`DELETE DATA` cannot name a stored blank node). It removes
+  every stored copy of the structure whose triples all match. A 413 splits the
+  request; one unit still refused raises `HTTPError`. A remove never inserts and
+  never uses the Graph Store Protocol: `DELETE /store?graph=<iri>` drops the
+  whole graph, whatever the body.
+- Tests: `FaithfulWriteContract` in the generic contract tests (blank-node
+  structures, 413 fallbacks, more than 100,000 triples, the snapshot round trip),
+  run against `oxigraph_server` (`Oxigraph_http_test.py`) and a real Oxigraph
+  (`Oxigraph_integration_test.py`, Testcontainers).
 
 ## Factory (`TripleStoreFactory.py`)
 
@@ -154,16 +180,16 @@ OXIGRAPH_TOKEN=<token> python -m naas_abi_core.services.triple_store.oxigraph_se
     --location <store_path> --bind 127.0.0.1:7878
 ```
 
-Endpoints: `GET`/`POST /query`, `POST /update`, `GET /store`, `POST /store?default` (bulk insert), `DELETE /store?default` (bulk delete).
+Endpoints: `GET`/`POST /query`, `POST /update`, `GET /store`, `POST /store?default` or `POST /store?graph=<iri>` (bulk insert, as the Graph Store Protocol), `DELETE /store?default` (bulk delete of the body's triples from the default graph, not the protocol's; `?graph=` is refused with a 400 rather than ignored).
 
 Who it answers (`create_app(path, token=..., hosts=...)`):
 - only a `Host` that is loopback or the bound address (421 otherwise), so a page
   that rebinds a name to loopback is refused;
 - with a token, only `Authorization: Bearer <token>` (401 otherwise; `/health`
-  excepted). `abi dev` starts it with a fresh token per run (kept while the api or
-  dagster that read it still runs, so restarting the server alone keeps them working),
-  keeps it owner-only in `.abi/dev/oxigraph.token`, and hands it to the api and
-  dagster as `OXIGRAPH_TOKEN`. The `Oxigraph` adapter sends that variable, else the
+  excepted). `abi dev` starts it with a fresh token per run (kept while the api
+  that read it still runs, so restarting the server alone keeps it working),
+  keeps it owner-only in `.abi/dev/oxigraph.token`, and hands it to the api
+  as `OXIGRAPH_TOKEN`. The `Oxigraph` adapter sends that variable, else the
   project's token file when its URL is the local `abi dev` server's (loopback, at
   that port; `resolve.abi_dev_oxigraph_token_for`), never to another server;
 - bodies only with their media type: `application/sparql-query`,
@@ -210,6 +236,12 @@ principals, in process and over NATS.
   thus leaves other modules' ontologies and the `internal:Schema` bookkeeping
   alone. A caller allowed every graph still has its updates parsed for this,
   unless it may load every schema.
+* The platform's own graphs (`http://ontology.naas.ai/graph/platform` and
+  `graph/platform/...`, #2235) are sealed for their writes (`iam_catalog.SEALS`):
+  only `api` (Nexus, which rebuilds them) and the engine (which restores snapshots),
+  for no user, insert into, remove from, create, clear or drop one. The platform admin
+  is refused too, and so is their update that reaches every graph. Reading one is
+  IAM's to give. A platform admin's requests are parsed for this, like a member's.
 * Actions (subject is the operation under `abi.svc.triple_store.v1.`):
 
 | Action | Level | Resource | Subject |

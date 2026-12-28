@@ -17,6 +17,12 @@ See ``AGENTS.md``, "Tokens":
 * the JWKS names the issuer, ``urn:abi:engine:<install id>``, next to the keys.
 
 Rotation is checked whenever a token is issued or the JWKS read: no timer.
+
+The wall clock may step back (an NTP correction) and the engines of one
+deployment may disagree by a few seconds: when no key is active by the clock,
+the newest one active within ``CLOCK_STEP_TOLERANCE`` keeps signing, and the
+JWKS publishes the keys made that far ahead, instead of a new key signing at
+once that verifiers do not know yet (#2058).
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from typing import Any
 
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import (
+    CLOCK_SKEW_SECONDS,
     MAX_TOKEN_SECONDS,
     IssuedToken,
     SigningKey,
@@ -52,6 +59,9 @@ SIGNING_KEY_SECRET = "iam/signing-keys/{kid}"
 # The JWK member naming when a retired key stopped signing and verifying live
 # tokens (epoch seconds). nats_auth.RETIRED_AT_MEMBER reads it.
 RETIRED_AT = "abi_retired_at"
+# How far behind the key's own schedule the clock may read and the key still
+# count as active: the skew verifiers tolerate on a token's times.
+CLOCK_STEP_TOLERANCE = timedelta(seconds=CLOCK_SKEW_SECONDS)
 
 
 def issuer_name(install_id: str) -> str:
@@ -204,7 +214,7 @@ class TokenIssuer:
         self._current_key(now)  # rotates when due, so the next key is published
         keys: list[dict[str, Any]] = []
         for record in self._store.list_signing_keys():
-            if record.created_at > now:
+            if record.created_at > now + CLOCK_STEP_TOLERANCE:
                 continue
             jwk = dict(record.public_jwk)
             if record.retires_at is not None:
@@ -219,26 +229,39 @@ class TokenIssuer:
     def _current_key(self, now: datetime) -> SigningKey:
         with self._lock:
             records = self._store.list_signing_keys()
-            usable = [
-                r
-                for r in records
-                if r.activates_at <= now
-                and (r.retires_at is None or now < r.retires_at)
-                and self._load(r.kid) is not None
-            ]
-            current = max(usable, key=lambda r: r.activates_at, default=None)
+            # Active by the clock; else, the clock having stepped back or
+            # lagging the engine that made the key, within the tolerance.
+            current = self._newest_usable(records, now, now) or self._newest_usable(
+                records, now, now + CLOCK_STEP_TOLERANCE
+            )
             if current is None:
                 # First boot, or the private halves are gone: sign at once.
                 current = self._create(now, now)
             self._retire_older(records, current)
             self._purge_retired(records, now)
             due = current.activates_at + self._rotation - PUBLISH_AHEAD
-            pending = [r for r in records if r.activates_at > now]
+            pending = [
+                r for r in records if r.activates_at > max(now, current.activates_at)
+            ]
             if now >= due and not pending:
                 self._create(now, max(now + PUBLISH_AHEAD, due + PUBLISH_AHEAD))
             key = self._load(current.kid)
             assert key is not None
             return key
+
+    def _newest_usable(
+        self, records: list[SigningKeyRecord], now: datetime, active_by: datetime
+    ) -> SigningKeyRecord | None:
+        """The newest key active by ``active_by``, not retired and whose
+        private half this process can read."""
+        usable = [
+            r
+            for r in records
+            if r.activates_at <= active_by
+            and (r.retires_at is None or now < r.retires_at)
+            and self._load(r.kid) is not None
+        ]
+        return max(usable, key=lambda r: r.activates_at, default=None)
 
     def _retire_older(
         self, records: list[SigningKeyRecord], current: SigningKeyRecord

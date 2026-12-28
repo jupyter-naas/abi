@@ -19,6 +19,7 @@
  * - Each read merges by version: an older copy never replaces a newer one.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { msg, translate } from '@/i18n/message';
 import { useWorkEvents, type WorkspaceWork } from '@/components/work/workspace-work';
 import { MAX_BOARD_TASK_IDS, errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
@@ -137,7 +138,7 @@ export function useSchedules(shared: WorkspaceWork | null): SchedulesState {
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(isWorkError(err, 'forbidden') ? 'You may not see the schedules of this workspace.' : errorMessage(err));
+        setError(isWorkError(err, 'forbidden') ? translate(msg('work.schedules.mayNotSee')) : errorMessage(err));
       },
     );
     return () => controller.abort();

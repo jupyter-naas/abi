@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { FileQuestion } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { EmptyState } from '@/components/ui/empty-state';
 import { TaskPanel } from '@/components/work/task-panel/task-panel';
@@ -17,6 +18,8 @@ import '../../work.css';
 import './task.css';
 
 export default function WorkTaskRoute() {
+  const t = useTranslations('work.task');
+  const tWork = useTranslations('work');
   const { taskId: raw } = useParams<{ taskId: string }>();
   const taskId = /^[1-9][0-9]{0,15}$/.test(raw ?? '') ? Number(raw) : null;
   const shared = useWorkspaceWork();
@@ -38,13 +41,13 @@ export default function WorkTaskRoute() {
   if (!shared) return null;
   return (
     <div className="work-page" data-testid="work-task">
-      <Header title="Work" subtitle={title} />
+      <Header title={tWork('board.title')} subtitle={title} />
       {taskId === null ? (
         <EmptyState
           className="work-task-gone"
           icon={<FileQuestion size={28} aria-hidden="true" />}
-          title="This task is not here"
-          description="It was deleted, or you may not see it."
+          title={t('notHere')}
+          description={t('notHereDetail')}
         />
       ) : (
         <TaskPanel key={taskId} taskId={taskId} size="full" onClose={back} onOpen={open} />

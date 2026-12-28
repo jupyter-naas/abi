@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "contrast",
+  "name": "Contrast",
+  "palette": {
+    "ink": "#f2f0eb",
+    "background": "#17191c",
+    "accents": ["#e3a34a", "#6fb3a8", "#d9776a", "#9d8fd6", "#c9c27a", "#8a939c"],
+    "hyperlink": "#e3a34a",
+    "followed_hyperlink": "#c9b08a"
+  },
+  "fonts": {"heading": "Times New Roman", "body": "Arial"},
+  "logos": {"light": null, "dark": null},
+  "type_scale": {
+    "title_pt": 28,
+    "title_max_lines": 2,
+    "lead_pt": 18,
+    "body_pt": 16,
+    "body_min_pt": 14,
+    "caption_pt": 11,
+    "footer_pt": 9,
+    "floor_pt": 10,
+    "line_height_pct": {"title": 110, "body": 130}
+  }
+}

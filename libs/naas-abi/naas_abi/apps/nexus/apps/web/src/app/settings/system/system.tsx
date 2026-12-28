@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { Loading } from '@/components/ui/spinner';
 import type { Loaded } from './system-api';
 import { useSharedJobFailures } from './orchestrations/failures';
@@ -42,13 +43,14 @@ const RequestsDashboard = dynamic(() => import('@/components/requests/requests-d
 const OWN_REFRESH: SystemView[] = ['events', 'requests', 'orchestrations', 'agents', 'traces'];
 const FLUSH: readonly SystemView[] = ['orchestrations', 'agents', 'traces', 'events', 'requests'];
 // Views that draw their own title: Orchestrations names the open job there, with a way back;
-// Traces puts its Search · Live tabs under its header; Activity its Overview · Events · Graph · Types
-// tabs above it, and the number of event types beside its title; Requests (#1873) its Overview ·
-// Requests · Actors tabs, and the number of requests of its frame.
+// each puts its tabs under it (#2322). Activity counts its event types beside its title, Requests
+// (#1873) the requests of its frame.
 const OWN_HEADER: readonly SystemView[] = ['orchestrations', 'traces', 'events', 'requests'];
 
 function Failed({ state }: { state: Extract<Loaded<unknown>, { ok: false }> }) {
-  return <SourceNote label={state.status === 403 ? 'Access' : 'This view'} reason={state.reason} />;
+  const t = useTranslations('settings.platform.system.failed');
+  const tc = useTranslations('common');
+  return <SourceNote label={state.status === 403 ? tc('access') : t('thisView')} reason={state.reason} />;
 }
 
 function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T) => React.ReactNode }) {
@@ -57,6 +59,7 @@ function View<T>({ state, render }: { state: Loaded<T> | null; render: (data: T)
 }
 
 function SystemViewBody({ view }: { view: SystemView }) {
+  const t = useTranslations('settings.platform.system.views');
   const [nonce, setNonce] = useState(0);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   const on = (v: SystemView) => ({ enabled: view === v, intervalMs: POLL_MS, nonce });
@@ -69,11 +72,13 @@ function SystemViewBody({ view }: { view: SystemView }) {
   // Runs that failed since the admin last looked (the shell polls them for the sidebar).
   const { failures, markSeen } = useSharedJobFailures();
   const meta = SYSTEM_VIEWS.find((v) => v.id === view) ?? SYSTEM_VIEWS[0];
+  const title = t(`${meta.id}.title`);
+  const description = t(`${meta.id}.description`);
 
   return (
     <SystemFrame
-      title={meta.label}
-      subtitle={meta.description}
+      title={title}
+      subtitle={description}
       actions={
         // Events streams; Jobs, Agents and Traces (whose Live mode streams) have their own refresh.
         OWN_REFRESH.includes(view) ? undefined : <SystemRefresh onClick={refresh} />
@@ -86,8 +91,8 @@ function SystemViewBody({ view }: { view: SystemView }) {
       {view === 'orchestrations' && (
         <JobsTab
           nonce={nonce}
-          title={meta.label}
-          description={meta.description}
+          title={title}
+          description={description}
           failures={failures}
           onFailuresSeen={markSeen}
         />

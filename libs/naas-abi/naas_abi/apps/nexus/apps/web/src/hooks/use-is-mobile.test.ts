@@ -97,4 +97,12 @@ describe('useIsMobile', () => {
     mounted = null;
     expect(listeners.size).toBe(0);
   });
+
+  it('is the desktop when matchMedia is missing', async () => {
+    // @ts-expect-error jsdom starts without matchMedia
+    delete window.matchMedia;
+    mounted = await mount(Probe, {});
+    expect(renders[0]).toBe(false);
+    expect(isMobileViewport()).toBe(false);
+  });
 });

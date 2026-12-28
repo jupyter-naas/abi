@@ -1,0 +1,7 @@
+{#- Cover on a picture: the picture covers the slide, the master's ink scrim over it,
+    then the title set large, the subtitle and the date in the background colour. -#}
+{{ slot("picture", "picture") }}
+{{ scrim() }}
+{{ slot("title", "display", anchor="bottom", tone="inverse", level=1) }}
+{{ slot("subtitle", "lead", tone="inverse") }}
+{{ slot("date", "caption", tone="inverse") }}

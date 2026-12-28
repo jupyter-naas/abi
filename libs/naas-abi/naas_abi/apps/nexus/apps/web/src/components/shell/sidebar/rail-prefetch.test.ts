@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubMatchMedia } from '@/lib/testing/match-media';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 const nav = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 let mounted: Mounted | null = null;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', NoResizeObserver);
+  stubMatchMedia();
   nav.prefetch.mockClear();
   warmed.calls = [];
   forgetFeaturePaths();

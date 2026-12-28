@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { natsServer } from './system-fixtures';
+import { natsServer } from './system-fixtures.testkit';
 import { mount, type Mounted } from './system-render';
 import { SystemOverview } from './system-overview';
 import type { Overview } from './system-types';
@@ -37,7 +37,7 @@ describe('SystemOverview', () => {
     const text = mounted.host.textContent ?? '';
 
     expect(text).toContain('13 / 15');
-    expect(text).toContain('12.3k');
+    expect(text).toContain('12.3K');
     expect(text).toContain('2 ready of 3');
     expect(text).toContain('2.14.7');
   });

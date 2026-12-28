@@ -2,6 +2,7 @@
 
 /** Explorer state and the calls behind it. Components render; this hook decides. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { msg, translate } from '@/i18n/message';
 import type { DataApi, Failure, Result, WriteOptions } from './data-api';
 import { ROOT_CRUMB, appendPage, filterEntries, openOnPath, type Crumb, type Location } from './data-model';
 import type { AuditEntry, ResourceDetail, ResourceEntry, ResourceServiceInfo } from './data-types';
@@ -235,7 +236,7 @@ export function useExplorer(api: DataApi, serviceName: string, initial: Location
   };
 
   const write = async (id: string, body: Blob | string, confirm?: string, options?: WriteOptions) => {
-    if (!service) return { ok: false, status: 0, reason: 'No service selected' } as Failure;
+    if (!service) return { ok: false, status: 0, reason: translate(msg('settings.platform.system.data.failure.noService')) } as Failure;
     const result = options
       ? await api.write(service.name, id, body, confirm, options)
       : await api.write(service.name, id, body, confirm);
@@ -248,7 +249,7 @@ export function useExplorer(api: DataApi, serviceName: string, initial: Location
   };
 
   const remove = async (id: string, confirm: string) => {
-    if (!service) return { ok: false, status: 0, reason: 'No service selected' } as Failure;
+    if (!service) return { ok: false, status: 0, reason: translate(msg('settings.platform.system.data.failure.noService')) } as Failure;
     const result = await api.remove(service.name, id, confirm);
     if (result.ok) {
       if (detail?.entry.id === id) closeItem();
@@ -292,10 +293,10 @@ export function useExplorer(api: DataApi, serviceName: string, initial: Location
     reveal,
     hide,
     download: (id: string) =>
-      service ? api.download(service.name, id) : Promise.resolve({ ok: false, status: 0, reason: 'No service' }),
+      service ? api.download(service.name, id) : Promise.resolve({ ok: false, status: 0, reason: translate(msg('settings.platform.system.data.failure.noService')) }),
     write,
     remove,
     history: (id: string) =>
-      service ? api.history(service.name, id) : Promise.resolve({ ok: false, status: 0, reason: 'No service' }),
+      service ? api.history(service.name, id) : Promise.resolve({ ok: false, status: 0, reason: translate(msg('settings.platform.system.data.failure.noService')) }),
   };
 }

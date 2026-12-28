@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import {
   LOGINS_NOT_OFFERED,
@@ -18,6 +19,9 @@ import {
   setLoginOrder,
   withOrganisation,
 } from './agent-logins';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });

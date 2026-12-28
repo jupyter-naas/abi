@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { errorText, msg, UserError, useText, type Message, type Text } from '@/i18n/message';
 import Link from 'next/link';
 import { Box, Check, Hash, Link2, Loader2, Network, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { ImageSquare } from '@/components/image-square';
@@ -17,6 +19,16 @@ import { ApiClassObjectProperty, RelationTargetPicker, SearchableOption, Searcha
 import { InstanceDetailNetwork } from '@/components/graph/detail-network';
 import { useConfirm } from '@/components/ui/dialogs';
 import './graph-object.css';
+
+/** What the API said (`detail`): shown as received (D6). */
+class ApiDetailError extends Error {}
+
+/** The text of a failure: the API's words, a catalog message, else the fallback. */
+function failure(error: unknown, fallback: Message): Text {
+  return error instanceof ApiDetailError ? error.message : errorText(error, fallback);
+}
+
+const SAVE_FAILED = msg('graph.instanceEditor.saveFailed');
 function propertyLabel(value: string) {
   return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, s => s.toUpperCase());
 }
@@ -120,6 +132,9 @@ export function IndividualDetailPanel({
   onPropertyDeleted: () => void;
   onIndividualDeleted: () => void;
 }) {
+  const t = useTranslations('graph.instanceEditor');
+  const tc = useTranslations('common');
+  const text = useText();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const loadIcons = useOntologyIconsStore(state => state.load);
   const saveIcon = useOntologyIconsStore(state => state.save);
@@ -138,7 +153,7 @@ export function IndividualDetailPanel({
   const [newPredicateUri, setNewPredicateUri] = useState('');
   const [newPropertyValue, setNewPropertyValue] = useState('');
   const [isAddingNew, setIsAddingNew] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<Text | null>(null);
   const [schemaObjectProperties, setSchemaObjectProperties] = useState<ApiClassObjectProperty[]>([]);
   const [schemaObjectPropertiesLoading, setSchemaObjectPropertiesLoading] = useState(false);
   const [editingRelationKey, setEditingRelationKey] = useState<string | null>(null);
@@ -149,16 +164,17 @@ export function IndividualDetailPanel({
   const [newRelationPredicateUri, setNewRelationPredicateUri] = useState('');
   const [newRelationTargetUri, setNewRelationTargetUri] = useState('');
   const [isAddingRelation, setIsAddingRelation] = useState(false);
-  const [relationAddError, setRelationAddError] = useState<string | null>(null);
+  const [relationAddError, setRelationAddError] = useState<Text | null>(null);
 
-  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<Text | null>(null);
   const mutate = async (url: string, options: RequestInit) => {
-    if (readOnly) throw new Error('This graph is read-only.');
+    if (readOnly) throw new UserError(msg('graph.instanceEditor.readOnly'));
     setMutationError(null);
     const response = await authFetch(url, options);
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
-      throw new Error(typeof payload?.detail === 'string' ? payload.detail : 'The change could not be saved. Please try again.');
+      if (typeof payload?.detail === 'string') throw new ApiDetailError(payload.detail);
+      throw new UserError(SAVE_FAILED);
     }
     return response;
   };
@@ -351,9 +367,9 @@ export function IndividualDetailPanel({
 
   const handleDeleteDataProperty = async (predicateUri: string, value: string, key: string) => {
     const ok = await confirm({
-      title: 'Delete data property?',
-      description: `Remove "${compactUri(predicateUri)}" = "${value}" from this instance.`,
-      confirmLabel: 'Delete',
+      title: t('deleteDataPropertyTitle'),
+      description: t('deleteDataPropertyBody', { property: compactUri(predicateUri), value }),
+      confirmLabel: tc('delete'),
     });
     if (!ok) return;
     setDeletingKeys((prev) => new Set(prev).add(key));
@@ -371,7 +387,7 @@ export function IndividualDetailPanel({
       });
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       setDeletingKeys((prev) => {
         const next = new Set(prev);
@@ -411,7 +427,7 @@ export function IndividualDetailPanel({
       setEditingValue('');
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       setSavingKeys((prev) => {
         const next = new Set(prev);
@@ -458,7 +474,7 @@ export function IndividualDetailPanel({
       setEditingTargetUri('');
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       setSavingKeys((prev) => {
         const next = new Set(prev);
@@ -499,7 +515,7 @@ export function IndividualDetailPanel({
         const message =
           typeof payload?.detail === 'string'
             ? payload.detail
-            : `Failed to add relation (${res.status})`;
+            : msg('graph.instanceEditor.addRelationFailed', { status: res.status });
         if (isMainForm) setRelationAddError(message);
         return;
       }
@@ -512,7 +528,7 @@ export function IndividualDetailPanel({
       }
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       if (isMainForm) {
         setIsAddingRelation(false);
@@ -562,9 +578,9 @@ export function IndividualDetailPanel({
     key: string
   ) => {
     const ok = await confirm({
-      title: 'Delete object property?',
-      description: `Remove "${predicate}" → "${targetLabel}" from this instance.`,
-      confirmLabel: 'Delete',
+      title: t('deleteObjectPropertyTitle'),
+      description: t('deleteObjectPropertyBody', { property: predicate, target: targetLabel }),
+      confirmLabel: tc('delete'),
     });
     if (!ok) return;
     setDeletingKeys((prev) => new Set(prev).add(key));
@@ -582,7 +598,7 @@ export function IndividualDetailPanel({
       });
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       setDeletingKeys((prev) => {
         const next = new Set(prev);
@@ -642,7 +658,7 @@ export function IndividualDetailPanel({
         const message =
           typeof payload?.detail === 'string'
             ? payload.detail
-            : `Failed to add property (${res.status})`;
+            : msg('graph.instanceEditor.addPropertyFailed', { status: res.status });
         if (isMainForm) setAddError(message);
         return;
       }
@@ -655,7 +671,7 @@ export function IndividualDetailPanel({
       }
       onPropertyDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       if (isMainForm) {
         setIsAddingNew(false);
@@ -671,9 +687,9 @@ export function IndividualDetailPanel({
 
   const handleDeleteIndividual = async () => {
     const ok = await confirm({
-      title: 'Delete instance?',
-      description: `This will permanently remove "${title}" and all its triples from the graph.`,
-      confirmLabel: 'Delete',
+      title: t('deleteInstanceTitle'),
+      description: t('deleteInstanceBody', { name: title }),
+      confirmLabel: tc('delete'),
     });
     if (!ok) return;
     setDeletingIndividual(true);
@@ -689,7 +705,7 @@ export function IndividualDetailPanel({
       });
       onIndividualDeleted();
     } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'The change could not be saved. Please try again.');
+      setMutationError(failure(error, SAVE_FAILED));
     } finally {
       setDeletingIndividual(false);
     }
@@ -744,7 +760,7 @@ export function IndividualDetailPanel({
   };
 
   const handleImageCommit = async (value: string | null) => {
-    if (!imageTarget) throw new Error('This instance has no identifier.');
+    if (!imageTarget) throw new UserError(msg('graph.instanceEditor.noIdentifier'));
     const href = value && isImageHref(value) ? value : null;
     if (!readOnly && href) {
       await persistLogoUrl(href);
@@ -756,7 +772,7 @@ export function IndividualDetailPanel({
   return (
     <article className="graph-object-editor">
       {confirmDialog}
-      {mutationError && <p role="alert" className="graph-object-error">{mutationError}</p>}
+      {mutationError && <p role="alert" className="graph-object-error">{text(mutationError)}</p>}
 
       <header className="graph-object-heading">
         <ImageSquare
@@ -765,7 +781,7 @@ export function IndividualDetailPanel({
           label={title}
           currentIcon={instanceOverride && isMaterialIconValue(instanceOverride) ? instanceOverride : null}
           disabled={!canEditIcons}
-          disabledReason="Your workspace role cannot change this image"
+          disabledReason={t('imageDisabled')}
           onCommit={imageTarget ? handleImageCommit : undefined}
           onUpload={(file) => uploadObjectImage(workspaceId, file)}
         />
@@ -785,7 +801,7 @@ export function IndividualDetailPanel({
             ) : (
               <Trash2 size={12} />
             )}
-            Remove
+            {tc('remove')}
           </button>}
         </div>
         <div className="graph-object-class">
@@ -799,20 +815,20 @@ export function IndividualDetailPanel({
       {loading ? (
         <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
           <Loader2 size={16} className="animate-spin" />
-          Loading properties…
+          {t('loadingProperties')}
         </div>
       ) : (
         <>
           <div className="mb-6">
             <h3 className="mb-3 flex items-center gap-2 font-medium">
               <Hash size={16} className="text-purple-500" />
-              Properties
+              {t('properties')}
               <span className="text-xs text-muted-foreground">({dataProperties.length})</span>
             </h3>
 
             {dataProperties.length === 0 ? (
               <p className="mb-3 rounded-lg border p-4 text-center text-sm text-muted-foreground">
-                No properties yet.
+                {t('noProperties')}
               </p>
             ) : (
               <div className="graph-object-rows">
@@ -862,7 +878,7 @@ export function IndividualDetailPanel({
                                   rowKey
                                 )
                               }
-                              title="Save"
+                              title={tc('save')}
                               className="flex h-6 w-6 items-center justify-center rounded text-green-600 transition-colors hover:bg-green-50 disabled:opacity-50 dark:hover:bg-green-900/20"
                             >
                               {isSaving ? (
@@ -877,7 +893,7 @@ export function IndividualDetailPanel({
                                 setEditingKey(null);
                                 setEditingValue('');
                               }}
-                              title="Cancel"
+                              title={tc('cancel')}
                               className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted"
                             >
                               <X size={12} />
@@ -896,7 +912,7 @@ export function IndividualDetailPanel({
                               setEditingKey(rowKey);
                               setEditingValue(dp.value);
                             }}
-                            title="Edit property"
+                            title={t('editProperty')}
                             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                           >
                             <Pencil size={12} />
@@ -911,7 +927,7 @@ export function IndividualDetailPanel({
                                 rowKey
                               )
                             }
-                            title="Remove this value"
+                            title={t('removeValue')}
                             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-900/20"
                           >
                             {isDeleting ? (
@@ -969,8 +985,8 @@ export function IndividualDetailPanel({
                           }}
                           placeholder={
                             selectedProperty
-                              ? `Value for ${selectedProperty.label}`
-                              : 'Property value'
+                              ? t('valueFor', { property: selectedProperty.label })
+                              : t('propertyValue')
                           }
                           className="w-full rounded border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-primary"
                         />
@@ -986,7 +1002,7 @@ export function IndividualDetailPanel({
                               draft.id
                             )
                           }
-                          title="Save property"
+                          title={t('saveProperty')}
                           className="flex h-6 w-6 items-center justify-center rounded text-green-600 transition-colors hover:bg-green-50 disabled:opacity-50 dark:hover:bg-green-900/20"
                         >
                           {isAdding ? (
@@ -999,7 +1015,7 @@ export function IndividualDetailPanel({
                           type="button"
                           disabled={isAdding}
                           onClick={() => removeDraftRow(draft.id)}
-                          title="Remove row"
+                          title={t('removeRow')}
                           className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-900/20"
                         >
                           <X size={12} />
@@ -1012,9 +1028,9 @@ export function IndividualDetailPanel({
             )}
 
             {!readOnly && <details className="graph-object-add">
-              <summary>Add property</summary>
+              <summary>{t('addProperty')}</summary>
               <div className="mb-3 flex items-center justify-between gap-2">
-                <span>New property</span>
+                <span>{t('newProperty')}</span>
                 {canAddProperties && (
                   <button
                     type="button"
@@ -1022,7 +1038,7 @@ export function IndividualDetailPanel({
                     className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <Plus size={12} />
-                    Another row
+                    {t('anotherRow')}
                   </button>
                 )}
               </div>
@@ -1030,13 +1046,13 @@ export function IndividualDetailPanel({
               {datatypePropertiesLoading ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 size={14} className="animate-spin" />
-                  Loading available properties…
+                  {t('loadingAvailableProperties')}
                 </div>
               ) : !canAddProperties ? (
                 <p className="text-sm text-muted-foreground">
                   {classUri
-                    ? 'No datatype properties found for this class.'
-                    : 'Assign a class to this instance to add data properties.'}
+                    ? t('noDatatypeProperties')
+                    : t('assignClassForProperties')}
                 </p>
               ) : (
                 <>
@@ -1069,7 +1085,7 @@ export function IndividualDetailPanel({
                               'main-add-form'
                             );
                         }}
-                        placeholder="Enter value"
+                        placeholder={t('enterValue')}
                         className="w-full rounded border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-primary"
                       />
                     </div>
@@ -1092,11 +1108,11 @@ export function IndividualDetailPanel({
                       ) : (
                         <Plus size={12} />
                       )}
-                      Add
+                      {tc('add')}
                     </button>
                   </div>
                   {addError && (
-                    <p className="mt-2 text-xs text-destructive">{addError}</p>
+                    <p className="mt-2 text-xs text-destructive">{text(addError)}</p>
                   )}
                 </>
               )}
@@ -1106,7 +1122,7 @@ export function IndividualDetailPanel({
           <div className="mb-6">
             <h3 className="mb-3 flex items-center gap-2 font-medium">
               <Network size={16} className="text-sky-500" />
-              Network
+              {tc('network')}
             </h3>
             <InstanceDetailNetwork
               layout="preview"
@@ -1119,7 +1135,7 @@ export function IndividualDetailPanel({
             />
             {objectProperties.length === 0 && (
               <p className="rounded-lg border p-4 text-center text-sm text-muted-foreground">
-                No network to display.
+                {t('noNetwork')}
               </p>
             )}
           </div>
@@ -1127,13 +1143,13 @@ export function IndividualDetailPanel({
           <div>
             <h3 className="mb-3 flex items-center gap-2 font-medium">
               <Link2 size={16} className="text-green-500" />
-              Connections
+              {t('connections')}
               <span className="text-xs text-muted-foreground">({objectProperties.length})</span>
             </h3>
 
             {objectProperties.length === 0 ? (
               <p className="mb-3 rounded-lg border p-4 text-center text-sm text-muted-foreground">
-                No connections yet.
+                {t('noConnections')}
               </p>
             ) : (
               <div className="graph-object-rows">
@@ -1153,9 +1169,9 @@ export function IndividualDetailPanel({
                           <SearchablePicker
                             value={editingPredicateUri}
                             options={relationPropertyPickerOptions}
-                            placeholder="Search relation..."
-                            searchPlaceholder="Search relation label..."
-                            emptyMessage="No matching relations"
+                            placeholder={t('searchRelation')}
+                            searchPlaceholder={t('searchRelationLabel')}
+                            emptyMessage={t('noMatchingRelations')}
                             onChange={(predicateUri) => {
                               setEditingPredicateUri(predicateUri);
                               if (predicateUri !== op.predicate_uri) {
@@ -1185,7 +1201,7 @@ export function IndividualDetailPanel({
                                   rowKey
                                 )
                               }
-                              title="Save relation"
+                              title={t('saveRelation')}
                               className="flex h-6 w-6 items-center justify-center rounded text-green-600 transition-colors hover:bg-green-50 disabled:opacity-50 dark:hover:bg-green-900/20"
                             >
                               {isSaving ? (
@@ -1201,7 +1217,7 @@ export function IndividualDetailPanel({
                                 setEditingPredicateUri('');
                                 setEditingTargetUri('');
                               }}
-                              title="Cancel"
+                              title={tc('cancel')}
                               className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted"
                             >
                               <X size={12} />
@@ -1233,7 +1249,7 @@ export function IndividualDetailPanel({
                                 setEditingPredicateUri(op.predicate_uri);
                                 setEditingTargetUri(op.targetId);
                               }}
-                              title="Edit relation"
+                              title={t('editRelation')}
                               className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                             >
                               <Pencil size={12} />
@@ -1250,7 +1266,7 @@ export function IndividualDetailPanel({
                                   rowKey
                                 )
                               }
-                              title="Remove relation"
+                              title={t('removeRelation')}
                               className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-900/20"
                             >
                               {isDeleting ? (
@@ -1281,9 +1297,9 @@ export function IndividualDetailPanel({
                       <SearchablePicker
                         value={draft.predicateUri}
                         options={relationPropertyPickerOptions}
-                        placeholder="Search relation..."
-                        searchPlaceholder="Search relation label..."
-                        emptyMessage="No matching relations"
+                        placeholder={t('searchRelation')}
+                        searchPlaceholder={t('searchRelationLabel')}
+                        emptyMessage={t('noMatchingRelations')}
                         onChange={(predicateUri) =>
                           updateRelationDraftRow(draft.id, { predicateUri })
                         }
@@ -1310,7 +1326,7 @@ export function IndividualDetailPanel({
                               draft.id
                             )
                           }
-                          title="Save relation"
+                          title={t('saveRelation')}
                           className="flex h-6 w-6 items-center justify-center rounded text-green-600 transition-colors hover:bg-green-50 disabled:opacity-50 dark:hover:bg-green-900/20"
                         >
                           {isAdding ? (
@@ -1323,7 +1339,7 @@ export function IndividualDetailPanel({
                           type="button"
                           disabled={isAdding}
                           onClick={() => removeRelationDraftRow(draft.id)}
-                          title="Remove row"
+                          title={t('removeRow')}
                           className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-900/20"
                         >
                           <X size={12} />
@@ -1336,9 +1352,9 @@ export function IndividualDetailPanel({
             )}
 
             {!readOnly && <details className="graph-object-add">
-              <summary>Add connection</summary>
+              <summary>{t('addConnection')}</summary>
               <div className="mb-3 flex items-center justify-between gap-2">
-                <span>New connection</span>
+                <span>{t('newConnection')}</span>
                 {canAddRelations && (
                   <button
                     type="button"
@@ -1346,7 +1362,7 @@ export function IndividualDetailPanel({
                     className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <Plus size={12} />
-                    Another row
+                    {t('anotherRow')}
                   </button>
                 )}
               </div>
@@ -1354,13 +1370,13 @@ export function IndividualDetailPanel({
               {schemaObjectPropertiesLoading ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 size={14} className="animate-spin" />
-                  Loading available relations…
+                  {t('loadingRelations')}
                 </div>
               ) : !canAddRelations ? (
                 <p className="text-sm text-muted-foreground">
                   {classUri
-                    ? 'No object properties found for this class.'
-                    : 'Assign a class to this instance to add relations.'}
+                    ? t('noObjectProperties')
+                    : t('assignClassForRelations')}
                 </p>
               ) : (
                 <>
@@ -1368,9 +1384,9 @@ export function IndividualDetailPanel({
                     <SearchablePicker
                       value={newRelationPredicateUri}
                       options={relationPropertyPickerOptions}
-                      placeholder="Search relation..."
-                      searchPlaceholder="Search relation label..."
-                      emptyMessage="No matching relations"
+                      placeholder={t('searchRelation')}
+                      searchPlaceholder={t('searchRelationLabel')}
+                      emptyMessage={t('noMatchingRelations')}
                       onChange={(predicateUri) => {
                         setNewRelationPredicateUri(predicateUri);
                         setNewRelationTargetUri('');
@@ -1408,11 +1424,11 @@ export function IndividualDetailPanel({
                       ) : (
                         <Plus size={12} />
                       )}
-                      Add
+                      {tc('add')}
                     </button>
                   </div>
                   {relationAddError && (
-                    <p className="mt-2 text-xs text-destructive">{relationAddError}</p>
+                    <p className="mt-2 text-xs text-destructive">{text(relationAddError)}</p>
                   )}
                 </>
               )}

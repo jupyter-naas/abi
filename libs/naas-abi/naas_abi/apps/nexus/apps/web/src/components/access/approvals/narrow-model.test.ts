@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { say } from '../text.testkit';
 import type { PolicyDocument } from '@/lib/iam-admin/types';
 import {
   initialChoice,
@@ -25,7 +26,7 @@ describe('narrow model', () => {
     const choice = initialChoice(document);
     expect(isUnchanged(document, choice)).toBe(true);
     expect(narrowed(document, choice)).toEqual(document);
-    expect(summaryText(summarize(document, choice))).toBe('Approved as submitted.');
+    expect(say(summaryText(summarize(document, choice)))).toBe('Approved as submitted.');
   });
 
   it('removes unchecked actions and resources, in submitted order', () => {
@@ -40,7 +41,7 @@ describe('narrow model', () => {
       actions: ['triple_store:Query'],
       resources: ['abi:triple_store:graph/a'],
     });
-    expect(summaryText(summarize(document, choice))).toBe(
+    expect(say(summaryText(summarize(document, choice)))).toBe(
       '1 of 3 actions removed, 1 of 3 resources removed',
     );
   });
@@ -62,7 +63,7 @@ describe('narrow model', () => {
       'Deny:triple_store:DropGraph',
     ]);
     expect(summarize(document, choice).statementsDropped).toBe(1);
-    expect(summaryText(summarize(document, choice))).toContain('1 statement dropped');
+    expect(say(summaryText(summarize(document, choice)))).toContain('1 statement dropped');
   });
 
   it('refuses a selection that grants nothing', () => {
@@ -70,8 +71,8 @@ describe('narrow model', () => {
     choice = toggleAction(choice, 0, 'triple_store:Query');
     choice = toggleAction(choice, 0, 'triple_store:ListGraphs');
     choice = toggleAction(choice, 2, 'event:Publish');
-    expect(problem(document, choice)).toMatch(/reject/);
-    expect(problem(document, initialChoice(document))).toBeNull();
+    expect(say(problem(document, choice))).toMatch(/reject/);
+    expect(say(problem(document, initialChoice(document)))).toBeNull();
   });
 
   it('can put a removed action back', () => {

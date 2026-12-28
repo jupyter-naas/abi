@@ -1,7 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { Login, LoginList } from '@/lib/agent-logins';
 import { BY_ORDER, credentialChoices, credentialToSend, runsOnText, usageWaitText } from './credential';
 import type { AgentProfile } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const PROFILE: AgentProfile = {
   id: 'claude-code',

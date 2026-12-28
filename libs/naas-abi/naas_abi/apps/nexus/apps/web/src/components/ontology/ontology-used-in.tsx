@@ -2,12 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { ontologyConnections, termConnections, isProcessTerm, type TermRef } from '@/lib/ontology-context';
 import { termRoute } from '@/lib/ontology-navigation';
 import './ontology-context.css';
 
 export function OntologyUsedIn({term, terms, basePath}: {term: DictionaryTerm; terms: DictionaryTerm[]; basePath?: string}) {
+  const t = useTranslations('shell.sidebar.ontology.entry.usedIn');
   const router = useRouter(); const params = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const connections = useMemo(() => ontologyConnections(terms), [terms]);
@@ -23,19 +25,19 @@ export function OntologyUsedIn({term, terms, basePath}: {term: DictionaryTerm; t
   }
   return <>
     <section className="ontology-context-used">
-    <h2>Used in <span>{references.length}</span></h2>
-    <p className="ontology-context-note">References in ontology definitions.</p>
-    {([['Processes', processes], ['Other definitions', others]] as const).map(([label, rows]) => rows.length > 0 && <div key={label} className="ontology-context-usage-group">
-      <h3>{label} <span>{rows.length}</span></h3>
+    <h2>{t('title')} <span>{references.length}</span></h2>
+    <p className="ontology-context-note">{t('note')}</p>
+    {([['processes', processes], ['others', others]] as const).map(([group, rows]) => rows.length > 0 && <div key={group} className="ontology-context-usage-group">
+      <h3>{t(`groups.${group}`)} <span>{rows.length}</span></h3>
       <ul>{(expanded ? rows : rows.slice(0, 5)).map(edge => <li key={edge.key}>
         <button type="button" onClick={() => open(edge.from)}>{edge.from.name}</button>
         <span> {edge.label} </span><span>{edge.to.name}</span>
-        {edge.kind === 'restriction' && <small>Class restriction</small>}
+        {edge.kind === 'restriction' && <small>{t('classRestriction')}</small>}
       </li>)}</ul>
     </div>)}
-    {!references.length && <p className="ontology-context-note">No incoming references found in the loaded ontology declarations.</p>}
-    {(processes.length > 5 || others.length > 5) && <button className="ontology-context-link" type="button" onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : 'Show all references'}</button>}
-    <p className="ontology-context-note">Question mappings and execution evidence are not connected yet.</p>
+    {!references.length && <p className="ontology-context-note">{t('empty')}</p>}
+    {(processes.length > 5 || others.length > 5) && <button className="ontology-context-link" type="button" onClick={() => setExpanded(!expanded)}>{expanded ? t('showFewer') : t('showAll')}</button>}
+    <p className="ontology-context-note">{t('notConnected')}</p>
   </section>
   </>;
 }

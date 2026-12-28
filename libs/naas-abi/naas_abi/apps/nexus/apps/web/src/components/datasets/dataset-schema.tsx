@@ -2,8 +2,9 @@
 
 /** A table's columns: the data browser's list (name, type badge, key and partition markers), and
  *  the table page's sortable, filterable table. */
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { KeyRound, Layers } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -24,10 +25,11 @@ export function DatasetSchemaList({
   primaryKey?: readonly string[];
   partitions?: readonly DatasetPartition[];
 }) {
+  const t = useTranslations('datasets.schema');
   const keys = new Set(primaryKey);
   const parts = new Map(partitions.map((p) => [p.column, p.transform]));
   return (
-    <ul className="datasets-schema" aria-label="Columns">
+    <ul className="datasets-schema" aria-label={t('columns')}>
       {columns.map((c) => {
         const transform = parts.get(c.name);
         return (
@@ -35,14 +37,14 @@ export function DatasetSchemaList({
             <span className="datasets-schema-name">{c.name}</span>
             {c.type && <span className={`datasets-schema-type datasets-schema-type-${c.type.toLowerCase()}`}>{c.type}</span>}
             {keys.has(c.name) && (
-              <span className="datasets-schema-marker" title="Primary key (advisory, used to match upserts)">
-                <KeyRound size={11} aria-hidden="true" /> key
+              <span className="datasets-schema-marker" title={t('primaryKeyHint')}>
+                <KeyRound size={11} aria-hidden="true" /> {t('keyMarker')}
               </span>
             )}
             {transform !== undefined && (
-              <span className="datasets-schema-marker" title="Partition column">
+              <span className="datasets-schema-marker" title={t('partitionHint')}>
                 <Layers size={11} aria-hidden="true" />
-                {transform === 'identity' ? 'partition' : `by ${transform}`}
+                {partitionText(t, transform)}
               </span>
             )}
           </li>
@@ -64,13 +66,18 @@ export interface SchemaRow {
   partition: string | null;
 }
 
-export const SCHEMA_COLUMNS: SettingsColumn<SchemaColumnId>[] = [
-  { id: 'position', label: '#', className: 'w-16' },
-  { id: 'name', label: 'Column' },
-  { id: 'type', label: 'Type' },
-  { id: 'key', label: 'Primary key' },
-  { id: 'partition', label: 'Partition' },
-];
+type SchemaT = ReturnType<typeof useTranslations<'datasets.schema'>>;
+
+/** The schema table's columns, named in the page's language. */
+export function schemaColumns(t: SchemaT): SettingsColumn<SchemaColumnId>[] {
+  return [
+    { id: 'position', label: '#', className: 'w-16' },
+    { id: 'name', label: t('column') },
+    { id: 'type', label: t('type') },
+    { id: 'key', label: t('primaryKey') },
+    { id: 'partition', label: t('partition') },
+  ];
+}
 
 export function schemaRows(
   columns: readonly DatasetColumn[],
@@ -88,11 +95,11 @@ export function schemaRows(
   }));
 }
 
-const partitionText = (transform: string | null): string =>
-  transform === null ? '' : transform === 'identity' ? 'partition' : `by ${transform}`;
+const partitionText = (t: SchemaT, transform: string | null): string =>
+  transform === null ? '' : transform === 'identity' ? t('partitionMarker') : t('partitionBy', { transform });
 
 /** What a column's funnel and its export read of a row. */
-export function schemaCellValues(row: SchemaRow, column: SchemaColumnId): string[] {
+export function schemaCellValues(t: SchemaT, row: SchemaRow, column: SchemaColumnId): string[] {
   switch (column) {
     case 'position':
       return [String(row.position)];
@@ -101,9 +108,9 @@ export function schemaCellValues(row: SchemaRow, column: SchemaColumnId): string
     case 'type':
       return row.type ? [row.type] : [];
     case 'key':
-      return [row.key ? 'Yes' : 'No'];
+      return [row.key ? t('yes') : t('no')];
     case 'partition':
-      return row.partition === null ? [] : [partitionText(row.partition)];
+      return row.partition === null ? [] : [partitionText(t, row.partition)];
   }
 }
 
@@ -120,14 +127,17 @@ export function DatasetSchemaTable({
   primaryKey?: readonly string[];
   partitions?: readonly DatasetPartition[];
 }) {
+  const t = useTranslations('datasets.schema');
   const rows = useMemo(() => schemaRows(columns, primaryKey, partitions), [columns, primaryKey, partitions]);
+  const tableColumns = useMemo(() => schemaColumns(t), [t]);
+  const cellValues = useCallback((row: SchemaRow, column: SchemaColumnId) => schemaCellValues(t, row, column), [t]);
   const table = useSettingsTable({
     rows,
-    columns: SCHEMA_COLUMNS,
-    cellValues: schemaCellValues,
+    columns: tableColumns,
+    cellValues,
     searchTexts: () => [],
     sortValue: (row: SchemaRow, column: SchemaColumnId) =>
-      column === 'position' ? row.position : schemaCellValues(row, column).join(', '),
+      column === 'position' ? row.position : cellValues(row, column).join(', '),
     initialSort: 'position',
     initialPageSize: 100,
   });
@@ -139,10 +149,10 @@ export function DatasetSchemaTable({
         </p>
       ) : null}
       <div className="org-settings-users-table-wrap">
-        <table className="org-settings-users-table" aria-label="Columns">
+        <table className="org-settings-users-table" aria-label={t('columns')}>
           <SettingsTableHead table={table} />
           <tbody>
-            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={SCHEMA_COLUMNS.length} noun="columns" />}
+            {table.shown.length === 0 && <SettingsTableNoMatch colSpan={tableColumns.length} noun={t('noun')} />}
             {table.paged.pageRows.map((row) => (
               <tr key={row.name} data-column={row.name}>
                 <td className="text-muted-foreground tabular-nums">{row.position}</td>
@@ -156,16 +166,16 @@ export function DatasetSchemaTable({
                 </td>
                 <td>
                   {row.key ? (
-                    <span className="datasets-schema-marker" title="Primary key (advisory, used to match upserts)">
-                      <KeyRound size={11} aria-hidden="true" /> key
+                    <span className="datasets-schema-marker" title={t('primaryKeyHint')}>
+                      <KeyRound size={11} aria-hidden="true" /> {t('keyMarker')}
                     </span>
                   ) : null}
                 </td>
                 <td>
                   {row.partition !== null ? (
-                    <span className="datasets-schema-marker" title="Partition column">
+                    <span className="datasets-schema-marker" title={t('partitionHint')}>
                       <Layers size={11} aria-hidden="true" />
-                      {partitionText(row.partition)}
+                      {partitionText(t, row.partition)}
                     </span>
                   ) : null}
                 </td>

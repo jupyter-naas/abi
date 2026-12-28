@@ -3,6 +3,7 @@
  * whose `kind` the page acts on (a 409 `TURN_RUNNING` reads the session again, a 503
  * `CAPACITY` says that no agent slot is free, ...).
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import type {
   AgentProfile,
   AgentSession,
@@ -69,13 +70,19 @@ export function errorKind(status: number, code: string | null): AgentSessionErro
   return 'other';
 }
 
-const FALLBACK_MESSAGE: Partial<Record<AgentSessionErrorKind, string>> = {
-  not_found: 'Not found',
-  forbidden: 'You may not do this',
-  too_big: 'The file is too big',
-  capacity: 'No free agent slot. Try again later.',
-  unavailable: 'The agent service is not available here',
+const FALLBACK_MESSAGE: Partial<Record<AgentSessionErrorKind, Message>> = {
+  not_found: msg('agentSessions.errors.notFound'),
+  forbidden: msg('agentSessions.errors.forbidden'),
+  too_big: msg('agentSessions.errors.tooBig'),
+  capacity: msg('agentSessions.errors.capacity'),
+  unavailable: msg('agentSessions.errors.unavailable'),
 };
+
+/** The page's words for a refusal the service gave no words for. */
+function fallbackMessage(kind: AgentSessionErrorKind): string | undefined {
+  const message = FALLBACK_MESSAGE[kind];
+  return message && translate(message);
+}
 
 /** The error of a refused answer: `{detail: {code, message}}`, `{detail: "..."}` or FastAPI's 422 list. */
 export function errorFromBody(status: number, body: unknown): AgentSessionApiError {
@@ -100,8 +107,8 @@ export function errorFromBody(status: number, body: unknown): AgentSessionApiErr
     message = typeof value.message === 'string' ? value.message : '';
   }
   const kind = errorKind(status, code);
-  if (kind === 'capacity') message = FALLBACK_MESSAGE.capacity ?? message;
-  return new AgentSessionApiError(kind, status, message || FALLBACK_MESSAGE[kind] || `HTTP ${status}`, code, field);
+  if (kind === 'capacity') message = fallbackMessage('capacity') ?? message;
+  return new AgentSessionApiError(kind, status, message || fallbackMessage(kind) || `HTTP ${status}`, code, field);
 }
 
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;

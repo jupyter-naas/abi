@@ -126,6 +126,7 @@ class SourceControlService(ServiceProxy):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         return await self._request(
             "upsert_files",
@@ -135,6 +136,7 @@ class SourceControlService(ServiceProxy):
             branch=branch,
             author_name=author_name,
             author_email=author_email,
+            expected_head=expected_head,
         )
 
     async def list_commits(

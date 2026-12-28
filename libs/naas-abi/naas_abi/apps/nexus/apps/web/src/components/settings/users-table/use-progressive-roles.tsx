@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
 import { readRoleChips, type RoleChip } from '@/components/people/role-chips';
 
 /** How many people's Role one request reads (the API's limit). */
@@ -19,7 +21,7 @@ export type ProgressiveRoles<R> = {
   loaded: number;
   total: number;
   done: boolean;
-  error: string | null;
+  error: Text | null;
 };
 
 /**
@@ -35,7 +37,7 @@ export function useProgressiveRoles<R>(
   generation: number = 0
 ): ProgressiveRoles<R> {
   const [found, setFound] = useState<Record<string, R[]>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
   const allRef = useRef(all);
   const pageRef = useRef<readonly (string | null | undefined)[]>([]);
   useEffect(() => {
@@ -67,7 +69,7 @@ export function useProgressiveRoles<R>(
           for (const principal of batch) got[principal] = answer[principal] ?? [];
           setFound({ ...got });
         } catch (e) {
-          if (live) setError(e instanceof Error ? e.message : 'Could not read their roles');
+          if (live) setError(e instanceof Error ? e.message : msg('settings.workspace.shared.roles.readFailed'));
           return;
         }
       }
@@ -94,17 +96,19 @@ export function useProgressiveRoles<R>(
 /** Beside a Users list's search, while its people's Role is read: a search or a filter on
  *  Role sees only those read so far. */
 export function RolesLoadingNote<R>({ roles }: { roles: ProgressiveRoles<R> }) {
+  const t = useTranslations('settings.workspace.shared.roles');
+  const text = useText();
   if (roles.error) {
     return (
       <p className="org-settings-users-filter-meta" role="alert" data-field="roles-loading">
-        Roles could not be read: {roles.error}
+        {t('couldNotRead', { error: text(roles.error) })}
       </p>
     );
   }
   if (roles.done || roles.total === 0) return null;
   return (
     <p className="org-settings-users-filter-meta" data-field="roles-loading">
-      Roles loading {roles.loaded}/{roles.total}: a search or filter on Role sees those read so far.
+      {t('loading', { loaded: roles.loaded, total: roles.total })}
     </p>
   );
 }
@@ -135,5 +139,6 @@ export function rolesBatchFrom(
 
 /** A Role cell while it is read. */
 export function RolesPending() {
-  return <span className="inline-block h-4 w-28 animate-pulse bg-muted" aria-label="Loading roles" data-roles-pending="" />;
+  const t = useTranslations('settings.workspace.shared.roles');
+  return <span className="inline-block h-4 w-28 animate-pulse bg-muted" aria-label={t('pending')} data-roles-pending="" />;
 }

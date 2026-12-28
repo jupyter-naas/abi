@@ -9,8 +9,10 @@
  * (`useModuleItems`): an organization's owners and admins see what its access allows (the API's
  * ceiling), the platform admin every item. A workspace's own agents are its own page's.
  */
+import type { Message } from '@/i18n/message';
 import { useMemo, type ReactNode } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { Bot, LayoutGrid, Network, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -27,14 +29,15 @@ import { UsersExportMenu } from '@/components/settings/users-table/users-table-a
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
 import { SelectAllCell, SelectRowCell, useRowSelection } from '@/components/settings/bulk-access';
 import { EnableBulkBar, EnabledCell, ModuleItemsStatus } from '@/components/settings/module-items';
-import { moduleItemKey } from '@/components/settings/module-items-model';
+import { moduleItemKey, type ModuleItem } from '@/components/settings/module-items-model';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { useModuleItems } from '@/components/settings/use-module-items';
 import { isNewOrganizationsTarget } from '@/lib/access-model/target';
 import type { OfferApi } from '@/lib/access-model/workspace-offer';
 import type { IamAdminApi } from '@/lib/iam-admin/api';
 import {
   MODULE_ITEMS_PAGES,
-  MODULE_ITEM_EXPORT_HEADERS,
+  MODULE_ITEM_EXPORT_COLUMNS,
   itemType,
   moduleItemCellValues,
   moduleItemColumns,
@@ -62,7 +65,7 @@ export function ModuleItemsPage({
   /** `org:<id>` or `new-organizations` (`lib/access-model/target`). */
   target: string;
   /** Under the title; a new organization's page says its own. */
-  description: string;
+  description: Message;
   /** A module's row in the level's Access › Modules. */
   modulesHref: (module: string) => string;
   /** Platform settings: the Organization picker (an organization, or New organizations). */
@@ -70,7 +73,13 @@ export function ModuleItemsPage({
   offerApi?: OfferApi;
   iamApi?: IamAdminApi;
 }) {
+  const t = useTranslations('settings.workspace.shared.moduleItemsPage');
+  const tc = useTranslations('common');
+  const settingsText = useWorkspaceSettingsText();
   const spec = MODULE_ITEMS_PAGES[page];
+  const title = settingsText.item(page);
+  const noun = t(`pages.${page}.noun`);
+  const plural = t(`pages.${page}.plural`);
   const Icon = PAGE_ICONS[page];
   const catalog = useModuleItems({
     workspaceId: target,
@@ -79,12 +88,22 @@ export function ModuleItemsPage({
     offerApi,
     iamApi,
   });
-  const columns = useMemo(() => moduleItemColumns(spec), [spec]);
+  const columns = useMemo(
+    () =>
+      moduleItemColumns(spec, (id) =>
+        id === 'name' ? t(`pages.${page}.nameLabel`) : id === 'module' ? tc('module') : tc(id)
+      ),
+    [spec, page, t, tc]
+  );
+  const enabledText = useMemo(
+    () => (item: ModuleItem) => (item.offered ? tc('enabled') : tc('disabled')),
+    [tc]
+  );
   const rows = useMemo(() => sortedModuleItems(catalog.items), [catalog.items]);
   const table = useSettingsTable({
     rows,
     columns,
-    cellValues: moduleItemCellValues,
+    cellValues: (item, column) => moduleItemCellValues(item, column, enabledText),
     searchTexts: moduleItemSearchTexts,
     initialSort: 'module',
   });
@@ -96,19 +115,18 @@ export function ModuleItemsPage({
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
-    downloadTableExport(MODULE_ITEM_EXPORT_HEADERS, shown.map(moduleItemExportRow), format, `${page}_${date}`, spec.title);
+    const headers = MODULE_ITEM_EXPORT_COLUMNS.map((id) =>
+      id === 'name' ? tc('name') : id === 'key' ? tc('key') : id === 'module' ? tc('module') : tc(id)
+    );
+    downloadTableExport(headers, shown.map((item) => moduleItemExportRow(item, enabledText)), format, `${page}_${date}`, title);
   };
 
   return (
     <div className="space-y-6" data-module-items-page={page}>
       <SettingsPageHeader
-        title={spec.title}
-        badge={catalog.ready ? `${rows.length} ${rows.length === 1 ? spec.noun : spec.plural}` : undefined}
-        description={
-          newOrganizations
-            ? `The ${spec.plural} a new organization starts offering its workspaces (a copy, made once)`
-            : description
-        }
+        title={title}
+        badge={catalog.ready ? t(`pages.${page}.count`, { count: rows.length }) : undefined}
+        description={newOrganizations ? t(`pages.${page}.newOrganizations`) : description}
         actions={<UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />}
       />
       {pickerPrefix ? (
@@ -120,24 +138,24 @@ export function ModuleItemsPage({
       <ModuleItemsStatus state={catalog} />
 
       {!catalog.ready ? (
-        <Loading label={`Loading ${spec.plural}…`} />
+        <Loading label={t(`pages.${page}.loading`)} />
       ) : rows.length === 0 ? (
         <EmptyState
           framed
           icon={<Icon size={40} className="opacity-40" />}
-          title={`No ${spec.plural}`}
-          description={`No module listed in Access › Modules brings ${spec.plural} here.`}
+          title={t(`pages.${page}.empty`)}
+          description={t(`pages.${page}.emptyDescription`)}
         />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder={`Search ${spec.plural}...`}
+            searchPlaceholder={t(`pages.${page}.search`)}
             // No count above the search: the badge says how many, the pager how many are shown.
             meta={<SettingsTableClear table={table} />}
           />
-          <EnableBulkBar state={catalog} selection={selection} noun={spec.noun} plural={spec.plural} />
+          <EnableBulkBar state={catalog} selection={selection} noun={noun} plural={plural} />
 
           <div className="org-settings-users-table-wrap">
             <table className="org-settings-users-table">
@@ -147,13 +165,13 @@ export function ModuleItemsPage({
                   <SelectAllCell
                     selection={selection}
                     keys={selectable}
-                    noun={spec.noun}
+                    noun={noun}
                     disabled={locked}
                   />
                 }
               />
               <tbody>
-                {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun={spec.plural} />}
+                {shown.length === 0 && <SettingsTableNoMatch colSpan={columns.length + 1} noun={plural} />}
                 {table.paged.pageRows.map((item) => {
                   const key = moduleItemKey(item);
                   const type = itemType(item.kind);
@@ -176,7 +194,7 @@ export function ModuleItemsPage({
                         <Link
                           href={modulesHref(item.module)}
                           data-module-link=""
-                          title={`What this policy allows of ${item.module}: Access › Modules`}
+                          title={t('moduleLink', { module: item.module })}
                           className="hover:text-primary hover:underline"
                         >
                           {item.module}

@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsUpstreamGet, mapsText } from '../_lib';
 import { mapsRoute } from '../_guard';
 
 export const runtime = 'nodejs';
@@ -62,9 +62,10 @@ async function handle() {
 
     return mapsPinResponse(pins, { source: 'nws' }, { cacheSeconds: 120 });
   } catch (err) {
+    const t = await mapsText();
     return mapsPinResponse(
       [],
-      { error: err instanceof Error ? err.message : 'NWS fetch failed' },
+      { error: err instanceof Error ? err.message : t('api.errors.nwsFailed') },
       { status: 502 },
     );
   }

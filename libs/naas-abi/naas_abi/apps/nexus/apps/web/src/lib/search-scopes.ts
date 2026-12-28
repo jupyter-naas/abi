@@ -10,6 +10,7 @@
  * Every scope can be switched on or off for the "All" view (sidebar toggles),
  * and opened on its own (`?scope=<id>`). Pure: no store, no fetch.
  */
+import { msg, type Message, type Text } from '@/i18n/message';
 import type { FeatureKey } from '@/lib/feature-access';
 import type { SearchTopic } from '@/lib/search-topics';
 
@@ -18,10 +19,11 @@ export type ScopeKind = 'feature' | 'topic' | 'web';
 export interface SearchScope {
   id: string;
   kind: ScopeKind;
-  label: string;
+  /** A message of the catalog (`access.searchSources`); a topic's own label, from the API. */
+  label: Text;
   /** Lucide icon name (see `components/search/topic-icon.tsx`). */
   icon: string;
-  description: string;
+  description: Text;
   /** Workspace feature flag that must be on for the scope to exist. */
   feature?: FeatureKey;
   /** Off by default in the "All" view (e.g. Web sends the query to third parties). */
@@ -64,26 +66,44 @@ export function formatHitCount(result: Pick<ScopeResult, 'hits' | 'hasMore' | 't
 export const ALL_SCOPE = 'all';
 export const WEB_SCOPE = 'web';
 
+/** The Nexus features the search can read: their ids are their feature keys. */
+type FeatureScopeId = Extract<
+  FeatureKey,
+  'chat' | 'apps' | 'slides' | 'documents' | 'sheets' | 'files' | 'datasets' | 'vectors' | 'ontology' | 'graph' | 'maps' | 'agents'
+>;
+
+const featureScope = (id: FeatureScopeId, icon: string): SearchScope => ({
+  id,
+  kind: 'feature',
+  feature: id,
+  icon,
+  label: msg(`access.searchSources.features.${id}.label`),
+  description: msg(`access.searchSources.features.${id}.description`),
+});
+
 /** Nexus features the search can read, in sidebar order (Agents, not on the sidebar, last). */
 export const FEATURE_SCOPES: readonly SearchScope[] = [
-  { id: 'chat', kind: 'feature', feature: 'chat', label: 'Chats', icon: 'MessageSquare', description: 'Conversation titles' },
-  { id: 'apps', kind: 'feature', feature: 'apps', label: 'Apps', icon: 'AppWindow', description: 'Apps in the workspace catalog' },
-  { id: 'slides', kind: 'feature', feature: 'slides', label: 'Slides', icon: 'Presentation', description: 'Presentation titles' },
-  { id: 'documents', kind: 'feature', feature: 'documents', label: 'Documents', icon: 'FileText', description: 'Document titles' },
-  { id: 'sheets', kind: 'feature', feature: 'sheets', label: 'Sheets', icon: 'Sheet', description: 'Workbook titles' },
-  { id: 'files', kind: 'feature', feature: 'files', label: 'Files', icon: 'Folder', description: 'File names in Workspace Files' },
-  { id: 'datasets', kind: 'feature', feature: 'datasets', label: 'Datasets', icon: 'Database', description: 'Dataset names and columns' },
-  { id: 'vectors', kind: 'feature', feature: 'vectors', label: 'Vectors', icon: 'Boxes', description: 'Vector collection names' },
-  { id: 'ontology', kind: 'feature', feature: 'ontology', label: 'Ontology', icon: 'BookOpen', description: 'Classes, properties and individuals of the workspace ontologies' },
-  { id: 'graph', kind: 'feature', feature: 'graph', label: 'Knowledge graph', icon: 'Network', description: 'Labels and definitions in the graphs this workspace can read' },
-  { id: 'maps', kind: 'feature', feature: 'maps', label: 'Maps', icon: 'MapPin', description: 'Map layers' },
-  { id: 'agents', kind: 'feature', feature: 'agents', label: 'Agents', icon: 'Bot', description: 'Agents available in the workspace' },
+  featureScope('chat', 'MessageSquare'),
+  featureScope('apps', 'AppWindow'),
+  featureScope('slides', 'Presentation'),
+  featureScope('documents', 'FileText'),
+  featureScope('sheets', 'Sheet'),
+  featureScope('files', 'Folder'),
+  featureScope('datasets', 'Database'),
+  featureScope('vectors', 'Boxes'),
+  featureScope('ontology', 'BookOpen'),
+  featureScope('graph', 'Network'),
+  featureScope('maps', 'MapPin'),
+  featureScope('agents', 'Bot'),
 ];
 
-/** Engines `/api/search/web` implements. Each can be switched off per workspace as "web.<id>". */
-export const WEB_ENGINES: readonly { id: string; label: string; icon: string; description: string }[] = [
-  { id: 'wikipedia', label: 'Wikipedia', icon: 'BookOpen', description: 'Wikipedia articles (free API)' },
-  { id: 'duckduckgo', label: 'DuckDuckGo', icon: 'Search', description: 'DuckDuckGo instant answers (free API)' },
+/**
+ * Engines `/api/search/web` implements. Each can be switched off per workspace as "web.<id>".
+ * Their labels are brand names, the same in every language.
+ */
+export const WEB_ENGINES: readonly { id: string; label: string; icon: string; description: Message }[] = [
+  { id: 'wikipedia', label: 'Wikipedia', icon: 'BookOpen', description: msg('access.searchSources.engines.wikipedia') },
+  { id: 'duckduckgo', label: 'DuckDuckGo', icon: 'Search', description: msg('access.searchSources.engines.duckduckgo') },
 ];
 export const WEB_ENGINE_IDS: readonly string[] = WEB_ENGINES.map(e => e.id);
 export const webEngineScopeId = (engineId: string) => `web.${engineId}`;
@@ -103,8 +123,8 @@ export function allowedWebEngines(disabled: readonly string[]): string[] {
 }
 
 export const WEB_SCOPE_DEF: SearchScope = {
-  id: WEB_SCOPE, kind: 'web', label: 'Web', icon: 'Globe', offByDefault: true,
-  description: 'Web engines and private sources — the query leaves Nexus',
+  id: WEB_SCOPE, kind: 'web', label: msg('access.searchSources.web.label'), icon: 'Globe', offByDefault: true,
+  description: msg('access.searchSources.web.description'),
 };
 
 /** Ids a custom topic may not take: they name features or views of the page. */
@@ -136,13 +156,14 @@ export function isScopeOn(scope: SearchScope, overrides: Record<string, boolean>
   return overrides[scope.id] ?? !scope.offByDefault;
 }
 
-export function scopeGroups(scopes: SearchScope[]): { id: ScopeKind; label: string; scopes: SearchScope[] }[] {
-  const groups: { id: ScopeKind; label: string }[] = [
-    { id: 'topic', label: 'Custom' },
-    { id: 'feature', label: 'Workspace' },
-    { id: 'web', label: 'Web' },
-  ];
-  return groups.map(g => ({ ...g, scopes: scopes.filter(s => s.kind === g.id) })).filter(g => g.scopes.length > 0);
+/** The name of a kind of scope, as the sidebar and Settings › Search group them. */
+export const scopeGroupLabel = (kind: ScopeKind): Message => msg(`access.searchSources.groups.${kind}`);
+
+export function scopeGroups(scopes: SearchScope[]): { id: ScopeKind; label: Message; scopes: SearchScope[] }[] {
+  const kinds: ScopeKind[] = ['topic', 'feature', 'web'];
+  return kinds
+    .map(id => ({ id, label: scopeGroupLabel(id), scopes: scopes.filter(s => s.kind === id) }))
+    .filter(g => g.scopes.length > 0);
 }
 
 // -- matching ------------------------------------------------------------------

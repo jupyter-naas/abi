@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
+from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
@@ -24,6 +26,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileContent,
     FileWrite,
     GitToken,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeResult,
@@ -58,10 +61,11 @@ class InMemoryAdapter(ISourceControlAdapter):
     frontend without a live Forgejo/Gitea. Repositories, branches, proposals,
     comments, reviews and branch protection all live in memory.
 
-    Files are one flat store for each repository (a read does not depend on
-    its ref). Commits form a graph (each records its parents and the paths it
-    changed), so diffs, a proposal's commits, its head and a merge follow the
-    branches. Repository tokens are random fakes, recorded until revoked.
+    One flat file tree per repository, shared by its branches; each commit
+    keeps the tree as it was, so a file reads back at a commit id. Commits form
+    a graph (each records its parents and the paths it changed), so diffs, a
+    proposal's commits, its head and a merge follow the branches. Repository
+    tokens are random fakes, recorded until revoked.
     """
 
     def __init__(self) -> None:
@@ -72,6 +76,8 @@ class InMemoryAdapter(ISourceControlAdapter):
         self._repo_tokens: dict[str, dict] = {}  # token -> repo_id, permission, end
         self._git_tokens: dict[str, dict[str, str]] = {}  # username -> name -> token
         self._counter = 0
+        # Conditional writes compare and commit under it.
+        self._write_lock = threading.Lock()
 
     def _next_id(self, prefix: str) -> str:
         self._counter += 1
@@ -81,6 +87,11 @@ class InMemoryAdapter(ISourceControlAdapter):
         """A commit id shaped like git's (40 hexadecimal digits)."""
         self._counter += 1
         return f"{self._counter:040x}"
+
+    @staticmethod
+    def _record(repo: dict, sha: str) -> None:
+        """Keep the tree as of commit ``sha`` (contents are shared, not copied)."""
+        repo.setdefault("trees", {})[sha] = dict(repo.get("files", {}))
 
     def _repo(self, repo_id: str) -> dict:
         if repo_id not in self._repos:
@@ -107,6 +118,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             "changes": dict(changes),
             "commit": commit,
         }
+        self._record(repo, sha)
         return commit
 
     @staticmethod
@@ -241,6 +253,8 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
                 "graph": graph,
             }
+            for branch in branches.values():
+                self._record(self._repos[repo_id], branch["commit_sha"])
         return self._to_repo(self._repos[repo_id])
 
     def create_repo(
@@ -269,7 +283,13 @@ class InMemoryAdapter(ISourceControlAdapter):
     def get_file(
         self, *, repo_id: str, path: str, ref: str | None = None
     ) -> FileContent:
-        files = self._repo(repo_id).get("files", {})
+        repo = self._repo(repo_id)
+        files = repo.get("files", {})
+        if ref and ref not in repo["branches"] and commit_ok(ref):
+            trees = repo.get("trees", {})
+            if ref not in trees:
+                raise RepoNotFoundError(f"{repo_id}@{ref}")
+            files = trees[ref]
         if path not in files:
             raise RepoNotFoundError(f"{repo_id}:{path}")
         stored = files[path]
@@ -321,6 +341,27 @@ class InMemoryAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
+    ) -> Commit:
+        with self._write_lock:
+            return self._upsert_files(
+                repo_id=repo_id,
+                files=files,
+                message=message,
+                branch=branch,
+                author_name=author_name,
+                expected_head=expected_head,
+            )
+
+    def _upsert_files(
+        self,
+        *,
+        repo_id: str,
+        files: Sequence[FileWrite],
+        message: str,
+        branch: str,
+        author_name: str | None,
+        expected_head: str | None,
     ) -> Commit:
         writes = [item for item in files if item.path]
         if not writes:
@@ -328,6 +369,12 @@ class InMemoryAdapter(ISourceControlAdapter):
         repo = self._repo(repo_id)
         if branch and branch not in repo["branches"]:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
+        if expected_head is not None:
+            head = repo["branches"].get(branch, {}).get("commit_sha")
+            if head != expected_head:
+                raise HeadMovedError(
+                    f"{repo_id}@{branch} is at {head}, not {expected_head}", head=head
+                )
         store = repo.setdefault("files", {})
         changes: dict[str, str] = {}
         for item in writes:
@@ -399,7 +446,10 @@ class InMemoryAdapter(ISourceControlAdapter):
             raise BranchNameConflictError(f"branch '{name}' already exists")
         # From the commit ``from_ref`` names; one it does not know gives the
         # branch a commit of its own, as before the commit graph.
-        sha = self._resolve(repo, from_ref) or self._next_sha()
+        sha = self._resolve(repo, from_ref)
+        if sha is None:
+            sha = self._next_sha()
+            self._record(repo, sha)
         repo["branches"][name] = {"name": name, "commit_sha": sha}
         return Branch(name=name, commit_sha=sha, protected=name in repo["protection"])
 
@@ -460,9 +510,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         )
 
     def _to_proposal(self, repo_id: str, record: dict) -> Proposal:
-        approvals = sum(
-            1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED
-        )
+        approvals = sum(1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED)
         return Proposal(
             id=record["id"],
             number=record["number"],
@@ -726,8 +774,8 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def revoke_git_token(
         self, *, user_id: str, name: str, external_id: str | None = None
-    ) -> None:
-        self._git_tokens.get(user_id, {}).pop(name, None)
+    ) -> bool:
+        return self._git_tokens.get(user_id, {}).pop(name, None) is not None
 
     def git_token_names(self, user_id: str) -> list[str]:
         """The names of the user's tokens that are not revoked (for tests)."""

@@ -267,12 +267,13 @@ def test_a_remote_model_call_is_one_trace_through_the_engine(broker, monkeypatch
     assert models["model chat chat"].parent.span_id == ok.context.span_id
     assert models["model chat broken"].parent.span_id == failed.context.span_id
     assert models["model chat chat"].attributes["abi.model.provider"] == "test"
-    # The real cause is on the engine span, in the caller's trace.
     assert failed.status.status_code is StatusCode.ERROR
     assert failed.attributes["abi.error_code"] == "MODEL_ERROR"
-    assert [e.attributes["exception.message"] for e in failed.events] == [
-        "private provider details"
-    ]
+    # The kind of failure is on the engine's model span, in the caller's trace;
+    # the provider's text is on no span.
+    broken_span = models["model chat broken"]
+    assert broken_span.attributes["abi.model.error_type"] == "RuntimeError"
+    assert not any("private provider details" in s.to_json() for s in finished)
     failed_client = clients[failed.parent.span_id]
     assert failed_client.status.status_code is StatusCode.ERROR
 

@@ -1,8 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 
 import { base64UrlToUint8Array, deviceLabel, deviceState, deviceStateText, isIOSDevice, sameKey, type DeviceInputs } from './push';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const UA = {
   iphone:

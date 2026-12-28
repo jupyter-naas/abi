@@ -1,95 +1,108 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { CONFLICT_SEVERITY_COLOR } from './conflict-sites';
 
-export function earthquakesFeedLegend(): ReactNode {
+function EarthquakesLegend() {
+  const t = useTranslations('maps.feedLegends');
   return (
     <div className="maps-legend__row">
       <span className="maps-legend__dot" style={{ background: '#ea580c' }} />
-      <span>M≥2.5 · past 24h · size ∝ magnitude</span>
+      <span>{t('earthquakes')}</span>
     </div>
   );
 }
 
-export function temperatureFeedLegend(): ReactNode {
+function TemperatureLegend() {
+  const t = useTranslations('maps.feedLegends');
   return (
     <>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#2563eb' }} />
-        <span>Cold (≤ 0)</span>
+        <span>{t('cold')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#4ade80' }} />
-        <span>Mild (10-18)</span>
+        <span>{t('mild')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#f97316' }} />
-        <span>Warm (26-32)</span>
+        <span>{t('warm')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#dc2626' }} />
-        <span>Hot (&gt; 32)</span>
+        <span>{t('hot')}</span>
       </div>
     </>
   );
 }
 
-export function wildfiresFeedLegend(options?: { firmsEnabled?: boolean }): ReactNode {
-  const firmsEnabled = options?.firmsEnabled ?? false;
+function WildfiresLegend({ firmsEnabled }: { firmsEnabled: boolean }) {
+  const t = useTranslations('maps.feedLegends');
   return (
     <>
       {firmsEnabled ? (
         <div className="maps-legend__row">
           <span className="maps-legend__dot" style={{ background: '#f97316' }} />
-          <span>NASA FIRMS VIIRS active fires (last 24h)</span>
+          <span>{t('firms')}</span>
         </div>
       ) : null}
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#dc2626' }} />
-        <span>EONET named open wildfires (last 7 days)</span>
+        <span>{t('eonet')}</span>
       </div>
     </>
   );
 }
 
-export function conflictFeedLegend(): ReactNode {
+function ConflictLegend() {
+  const t = useTranslations('maps.feedLegends');
   return (
     <>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: CONFLICT_SEVERITY_COLOR.critical }} />
-        <span>Critical</span>
+        <span>{t('critical')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: CONFLICT_SEVERITY_COLOR.high }} />
-        <span>High</span>
+        <span>{t('high')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: CONFLICT_SEVERITY_COLOR.medium }} />
-        <span>Medium</span>
+        <span>{t('medium')}</span>
       </div>
     </>
   );
 }
 
-export function gulfStrikesFeedLegend(): ReactNode {
+function GulfStrikesLegend() {
+  const t = useTranslations('maps.feedLegends');
   return (
     <>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#dc2626' }} />
-        <span>Critical</span>
+        <span>{t('critical')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#ea580c' }} />
-        <span>High</span>
+        <span>{t('high')}</span>
       </div>
       <div className="maps-legend__row">
         <span className="maps-legend__dot" style={{ background: '#ca8a04' }} />
-        <span>Elevated</span>
+        <span>{t('elevated')}</span>
       </div>
     </>
   );
 }
+
+export const earthquakesFeedLegend = (): ReactNode => <EarthquakesLegend />;
+export const temperatureFeedLegend = (): ReactNode => <TemperatureLegend />;
+export const wildfiresFeedLegend = (options?: { firmsEnabled?: boolean }): ReactNode => (
+  <WildfiresLegend firmsEnabled={options?.firmsEnabled ?? false} />
+);
+export const conflictFeedLegend = (): ReactNode => <ConflictLegend />;
+export const gulfStrikesFeedLegend = (): ReactNode => <GulfStrikesLegend />;
 
 export function mapsLayerFeedLegend(
   layerId: string,

@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 
+from naas_abi.apps.nexus.apps.api.app.core.languages import DEFAULT_LANGUAGE
+
 
 @dataclass
 class OrganizationRecord:
@@ -32,6 +34,14 @@ class OrganizationRecord:
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
+    palette_ink: str | None = None
+    palette_background: str | None = None
+    palette_accents: list[str | None] | None = None
+    heading_font: str | None = None
+    body_font: str | None = None
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
     legal_name: str | None = None
     registration_number: str | None = None
     vat_number: str | None = None
@@ -44,6 +54,12 @@ class OrganizationRecord:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086): always one; an organization stored without one
+    # (created before #2186) reads as English.
+    default_language: str = DEFAULT_LANGUAGE
+    # The features its new workspaces start with (migration 0092); None: the configuration's.
+    new_workspace_features: list[str] | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -87,6 +103,10 @@ class OrganizationCreateInput:
     country: str | None = None
     # IANA time zone of the analytics periods (migration 0073).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (migration 0086): always one; an organization stored without one
+    # (created before #2186) reads as English.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -116,6 +136,14 @@ class OrganizationUpdateInput:
     secondary_logo_url: str | None = None
     show_logo_separator: bool | None = None
     default_theme: str | None = None
+    # The deck theme (Slides, migration 0089): None is derived (slides/theme).
+    palette_ink: str | None = None
+    palette_background: str | None = None
+    palette_accents: list[str | None] | None = None
+    heading_font: str | None = None
+    body_font: str | None = None
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
     legal_name: str | None = None
     registration_number: str | None = None
     vat_number: str | None = None
@@ -127,6 +155,8 @@ class OrganizationUpdateInput:
     city: str | None = None
     country: str | None = None
     timezone: str | None = None
+    default_language: str | None = None
+    new_workspace_features: list[str] | None = None
     updated_at: datetime | None = None
     set_fields: set[str] | None = None
 

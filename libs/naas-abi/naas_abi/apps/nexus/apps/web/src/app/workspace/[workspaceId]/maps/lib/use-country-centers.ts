@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { msg, UserError } from '@/i18n/message';
 import type { CountryCenterRow } from '@/app/api/maps/country-centers/centers';
 import { buildCountryCenterIndex, type CountryCenterIndex } from './maps-country-centers';
 
@@ -9,7 +10,7 @@ let indexPromise: Promise<CountryCenterIndex> | null = null;
 function loadIndex(): Promise<CountryCenterIndex> {
   indexPromise ??= fetch('/api/maps/country-centers')
     .then(async (response) => {
-      if (!response.ok) throw new Error('Country centers unavailable');
+      if (!response.ok) throw new UserError(msg('maps.errors.countryCentersUnavailable'));
       const data = (await response.json()) as { countries?: CountryCenterRow[] };
       return buildCountryCenterIndex(data.countries ?? []);
     })

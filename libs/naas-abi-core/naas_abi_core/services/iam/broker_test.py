@@ -429,6 +429,8 @@ def test_a_topic_queue_is_consumed_never_created_or_changed():
         "agent_session.x",
         "notification",
         "notification.usr_1",
+        "nexus",
+        "nexus.coordination",
     ],
 )
 def test_a_topic_under_a_platform_root_grants_nothing(topic):

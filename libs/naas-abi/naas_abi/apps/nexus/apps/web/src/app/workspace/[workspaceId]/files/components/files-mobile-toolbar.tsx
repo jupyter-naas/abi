@@ -1,6 +1,7 @@
 'use client';
 
 import { Grid, List, MoreVertical, Plus, RefreshCw, Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import './files-components.css';
 
 type FilesMobileToolbarProps = {
@@ -29,13 +30,15 @@ export function FilesMobileToolbar({
   menuOpen,
   onMenuToggle,
 }: FilesMobileToolbarProps) {
+  const t = useTranslations('files.toolbar');
+  const tc = useTranslations('common');
   return (
     <div className="files-mobile-toolbar">
       <div className="files-mobile-toolbar-row">
         {!isViewsRoot && (
           <button type="button" onClick={onAddClick} className="files-mobile-toolbar-add">
             <Plus size={18} />
-            Add
+            {tc('add')}
           </button>
         )}
         <button
@@ -43,7 +46,7 @@ export function FilesMobileToolbar({
           onClick={onRefresh}
           disabled={loading}
           className={`files-mobile-toolbar-icon-btn${loading ? ' is-disabled' : ''}`}
-          aria-label="Refresh"
+          aria-label={tc('refresh')}
         >
           <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
         </button>
@@ -53,7 +56,7 @@ export function FilesMobileToolbar({
             type="button"
             onClick={onMenuToggle}
             className="files-mobile-toolbar-icon-btn"
-            aria-label="More actions"
+            aria-label={tc('moreActions')}
           >
             <MoreVertical size={18} />
           </button>
@@ -65,7 +68,7 @@ export function FilesMobileToolbar({
                 className={`files-mobile-toolbar-menu-item${viewMode === 'list' ? ' is-active' : ''}`}
               >
                 <List size={16} />
-                List view
+                {t('listView')}
               </button>
               <button
                 type="button"
@@ -73,7 +76,7 @@ export function FilesMobileToolbar({
                 className={`files-mobile-toolbar-menu-item${viewMode === 'grid' ? ' is-active' : ''}`}
               >
                 <Grid size={16} />
-                Grid view
+                {t('gridView')}
               </button>
             </div>
           )}
@@ -83,10 +86,10 @@ export function FilesMobileToolbar({
         <Search size={16} className="files-mobile-toolbar-search-icon" />
         <input
           type="search"
-          placeholder="Search files..."
+          placeholder={t('searchPlaceholder')}
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          aria-label="Search files"
+          aria-label={t('search')}
         />
       </div>
     </div>

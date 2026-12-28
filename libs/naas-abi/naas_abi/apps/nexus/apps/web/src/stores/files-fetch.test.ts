@@ -100,9 +100,10 @@ describe('fetchFiles stale responses', () => {
 
   it('the current request still reports its own failure', async () => {
     const a = useFilesStore.getState().fetchFiles('A', { workspaceId: 'ws-1' });
-    pending[0].reject(new Error('Failed to fetch files'));
+    pending[0].reject(new Error('ECONNRESET'));
     await a;
-    expect(useFilesStore.getState().error).toBe('Failed to fetch files');
+    // A failure the store did not name shows as the browser or the API said it.
+    expect(useFilesStore.getState().error).toBe('ECONNRESET');
     expect(useFilesStore.getState().loading).toBe(false);
   });
 

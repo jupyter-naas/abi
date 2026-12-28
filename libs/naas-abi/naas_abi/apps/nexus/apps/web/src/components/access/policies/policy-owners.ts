@@ -5,6 +5,7 @@
  * policy is edited at its owner, wherever it is listed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { msg, useText, type Text } from '@/i18n/message';
 import type { IamAdminApi } from '@/lib/iam-admin/api';
 import { readIamAccess } from '@/lib/iam-admin/use-access';
 import { usePermissionRevision, usePermissionSessionKey } from '@/lib/permission-cache';
@@ -18,6 +19,8 @@ export type PolicyOwner = {
   /** "Workspace Alpha (Acme)", "Organization Acme", "Platform": the ids while names are not
    *  known, or when the caller may not list them. */
   label: string;
+  /** "Owned by workspace Alpha (Acme)", "Owned by the platform". */
+  ownedBy: string;
   /** Whether the policy's page at its owner is linked (``ownerHref``): another level's,
    *  where the caller may manage something. */
   opens: boolean;
@@ -33,36 +36,55 @@ function containerAt(steps: ContainerStep[], index: number, scope: string): stri
   return PLATFORM + tokens.slice(0, (index + 1) * 2).join('/');
 }
 
-const KIND: Record<string, string> = { 'nexus:organization': 'Organization', 'nexus:workspace': 'Workspace' };
-
-function stepWords(step: ContainerStep, name: string | undefined): string {
-  const kind = KIND[`${step.service}:${step.type}`] ?? step.type.replace(/_/g, ' ');
-  return `${kind[0].toUpperCase()}${kind.slice(1)} ${name || step.id}`;
-}
-
-/** The owner in words: its container, then what it sits in, in parentheses
- *  (`Workspace Alpha (Acme)`), each named from ``names`` (container → name) or by its id. */
-export function ownerLabel(scope: string | null | undefined, names: Record<string, string> = {}): string {
-  const owner = scope ?? PLATFORM;
+/** The owner's parts, as the messages `access.scope.owner` and `.ownedBy` name them: its
+ *  container's kind and name (from ``names`` or its id), then what it sits in. Null for what is
+ *  not a container (shown as written). */
+function ownerParts(owner: string, names: Record<string, string>) {
   const parsed = parseScope(owner);
-  if (!parsed || parsed.below) return owner;
+  if (!parsed || parsed.below) return null;
   const steps = parsed.containers;
-  if (steps.length === 0) return 'Platform';
+  if (steps.length === 0) return { kind: 'platform', type: '', name: '', above: '' };
   const named = steps.map((step, i) => names[containerAt(steps, i, owner)]);
   const last = steps.length - 1;
-  const own = stepWords(steps[last], named[last]);
-  if (last === 0) return own;
+  const step = steps[last];
+  const kind = step.service === 'nexus' && (step.type === 'organization' || step.type === 'workspace') ? step.type : 'other';
   const above = steps
     .slice(0, last)
-    .map((step, i) => named[i] || step.id)
+    .map((s, i) => named[i] || s.id)
     .reverse()
     .join(', ');
-  return `${own} (${above})`;
+  return { kind, type: step.type.replace(/_/g, ' '), name: named[last] || step.id, above };
 }
 
-/** "Owned by workspace Alpha (Acme)", "Owned by the platform": ``label`` in a sentence. */
-export function ownedBy(label: string): string {
-  return label === 'Platform' ? 'Owned by the platform' : `Owned by ${label[0].toLowerCase()}${label.slice(1)}`;
+/** A scope's words as `access.scope.owner` says them (`Workspace Alpha (Acme)`, ", and all
+ *  below it" with ``below``); what is not a container, as written. */
+export function ownerText(scope: string | null | undefined, names: Record<string, string> = {}, below = false): Text {
+  const owner = scope ?? PLATFORM;
+  const parts = ownerParts(owner, names);
+  if (!parts) return owner;
+  const type = parts.type ? `${parts.type[0].toUpperCase()}${parts.type.slice(1)}` : '';
+  return msg('access.scope.owner', {
+    ...parts,
+    type,
+    hasAbove: parts.above ? 'yes' : 'no',
+    below: below ? 'yes' : 'no',
+  });
+}
+
+/** "Owned by workspace Alpha (Acme)", "Owned by the platform" (`access.scope.ownedBy`). */
+export function ownedByText(scope: string | null | undefined, names: Record<string, string> = {}): Text {
+  const owner = scope ?? PLATFORM;
+  const parts = ownerParts(owner, names);
+  if (!parts) return msg('access.scope.ownedBy', { kind: 'raw', type: '', name: owner, above: '', hasAbove: 'no' });
+  return msg('access.scope.ownedBy', { ...parts, hasAbove: parts.above ? 'yes' : 'no' });
+}
+
+/** The owner in words in the page's language: its container, then what it sits in, in
+ *  parentheses (`Workspace Alpha (Acme)`), each named from ``names`` (container → name) or by
+ *  its id. */
+export function useOwnerLabel(): (scope: string | null | undefined, names?: Record<string, string>) => string {
+  const text = useText();
+  return useCallback((scope: string | null | undefined, names: Record<string, string> = {}) => text(ownerText(scope, names)), [text]);
 }
 
 /** The owner's Policies, on the page of ``policyId``: the platform's, an organization's or a
@@ -165,7 +187,7 @@ function useAnswers<T>(
 
 /**
  * The names of the containers ``scopes`` are made of (container → name), as the caller may
- * list them (`GET /resources` at each): for ``ownerLabel`` and ``levelLabel``. Each container
+ * list them (`GET /resources` at each): for ``ownerText`` and ``levelText``. Each container
  * is asked once; one the caller may not list stays unnamed (its id is shown).
  */
 export function useContainerNames(
@@ -230,6 +252,7 @@ export function usePolicyOwners(
   const owners = useMemo(() => sorted(scopes), [scopes]);
   const names = useContainerNames(api, owners, reload);
   const at = useActionsAt(api, owners, here, can, reload);
+  const text = useText();
 
   return useMemo(() => {
     const found: Record<string, PolicyOwner> = {};
@@ -238,12 +261,13 @@ export function usePolicyOwners(
       const any = owner === here || Object.values(actions).some(Boolean);
       found[owner] = {
         scope: owner,
-        label: ownerLabel(owner, names),
+        label: text(ownerText(owner, names)),
+        ownedBy: text(ownedByText(owner, names)),
         opens: owner !== here && any && ownerHref(owner) !== null,
         canUpdate: !!actions['iam:UpdatePolicy'],
         canDelete: !!actions['iam:DeletePolicy'],
       };
     }
     return found;
-  }, [owners, here, at, names]);
+  }, [owners, here, at, names, text]);
 }

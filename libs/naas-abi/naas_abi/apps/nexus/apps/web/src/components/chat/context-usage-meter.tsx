@@ -1,9 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { cn } from '@/lib/utils';
+import { Ltr } from '@/components/ui/ltr';
 import {
   formatCompactTokens,
+  formatUsagePercent,
   type ContextUsageSnapshot,
   type ContextUsageTone,
 } from '@/lib/chat-context-usage';
@@ -29,42 +33,29 @@ const BUCKET_COLOR: Record<string, string> = {
 };
 
 export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot }) {
+  const t = useTranslations('chat.contextUsage');
+  const format = useFormatter();
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const { ref: rootRef } = useDismiss(open, setOpen);
   const fill = Math.max(0, Math.min(1, snapshot.percent / 100));
   const dashOffset = CIRC * (1 - fill);
   const toneColor = TONE_COLOR[snapshot.tone];
-  const usedLabel = `${snapshot.hasMeasuredUsage ? '' : '~'}${formatCompactTokens(snapshot.usedTokens)}`;
-  const windowLabel = formatCompactTokens(snapshot.windowTokens);
-  const percentLabel = `${Math.round(snapshot.percent)}%`;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  const usedLabel = `${snapshot.hasMeasuredUsage ? '' : '~'}${formatCompactTokens(snapshot.usedTokens, format)}`;
+  const windowLabel = formatCompactTokens(snapshot.windowTokens, format);
+  const percentLabel = formatUsagePercent(snapshot.percent, format);
+  const tooltip = snapshot.heavyTranscript
+    ? t('tooltipHeavy', { percent: percentLabel })
+    : t('tooltip', { percent: percentLabel });
 
   return (
     <div className="relative shrink-0" ref={rootRef}>
       <button
         type="button"
-        className={cn('chat-composer-action', open && 'is-active')}
-        aria-label={`Context usage ${percentLabel}, ${usedLabel} of ${windowLabel} tokens`}
+        className={cn('chat-composer-action chat-context-usage-trigger', open && 'is-active')}
+        aria-label={t('ariaLabel', { percent: percentLabel, used: usedLabel, window: windowLabel })}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={snapshot.tooltip}
+        title={tooltip}
         onClick={() => setOpen((value) => !value)}
       >
         <svg
@@ -96,22 +87,26 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
             transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
           />
         </svg>
+        {/* No hover tooltip on a touch screen: the percent is written next to the ring. */}
+        <span className="chat-context-usage-label" aria-hidden>
+          <Ltr>{percentLabel}</Ltr>
+        </span>
       </button>
 
       {open && (
         <div
           className="chat-context-usage-popover"
           role="dialog"
-          aria-label="Context Usage"
+          aria-label={t('title')}
         >
           <div className="chat-context-usage-popover-head">
-            <span className="chat-context-usage-popover-title">Context Usage</span>
+            <span className="chat-context-usage-popover-title">{t('title')}</span>
             <span className={cn('chat-context-usage-percent', `is-${snapshot.tone}`)}>
-              {percentLabel}
+              <Ltr>{percentLabel}</Ltr>
             </span>
           </div>
           <p className="chat-context-usage-total">
-            {usedLabel} / {windowLabel} tokens
+            {t('total', { used: usedLabel, window: windowLabel })}
           </p>
           <div className="chat-context-usage-bar" aria-hidden>
             {snapshot.buckets
@@ -135,17 +130,21 @@ export function ContextUsageMeter({ snapshot }: { snapshot: ContextUsageSnapshot
                     className="chat-context-usage-swatch"
                     style={{ background: BUCKET_COLOR[bucket.id] ?? '#94a3b8' }}
                   />
-                  {bucket.label}
+                  {t(`buckets.${bucket.id}`)}
                 </span>
                 <span className="chat-context-usage-count">
-                  {bucket.estimated ? '~' : ''}
-                  {formatCompactTokens(bucket.tokens)}
+                  <Ltr>
+                    {bucket.estimated ? '~' : ''}
+                    {formatCompactTokens(bucket.tokens, format)}
+                  </Ltr>
                 </span>
               </li>
             ))}
           </ul>
-          {snapshot.reserveFootnote && (
-            <p className="chat-context-usage-footnote">{snapshot.reserveFootnote}</p>
+          {snapshot.reserveTokens != null && (
+            <p className="chat-context-usage-footnote">
+              {t('reserve', { tokens: formatCompactTokens(snapshot.reserveTokens, format) })}
+            </p>
           )}
         </div>
       )}

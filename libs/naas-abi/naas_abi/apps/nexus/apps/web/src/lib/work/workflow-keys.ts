@@ -11,11 +11,12 @@
  * on a focused button of the panel, Enter stays the button's. A read-only editor keeps the
  * keys that select and the one that closes the panel.
  */
+import { msg, translate } from '@/i18n/message';
 import type { Shortcut } from './shortcuts';
 import type { Arrow } from './workflow-graph';
 
 export const CANVAS_ATTRIBUTE = 'data-workflow-canvas';
-export const KEY_GROUP = 'Workflow editor';
+export const KEY_GROUP = msg('work.editor.keys.group');
 
 export interface WorkflowEditorActions {
   select: (arrow: Arrow) => void;
@@ -37,23 +38,23 @@ export function onCanvas(event: Pick<KeyboardEvent, 'target'>): boolean {
 }
 
 export function workflowEditorShortcuts(actions: WorkflowEditorActions, editable: boolean): Shortcut[] {
-  const group = KEY_GROUP;
+  const group = translate(KEY_GROUP);
   const keys: Shortcut[] = [
-    { keys: ['ArrowLeft'], label: 'Column before', group, when: onCanvas, run: () => actions.select('ArrowLeft') },
-    { keys: ['ArrowRight'], label: 'Column after', group, when: onCanvas, run: () => actions.select('ArrowRight') },
-    { keys: ['ArrowDown'], label: 'Next edge of the column', group, when: onCanvas, run: () => actions.select('ArrowDown') },
-    { keys: ['ArrowUp'], label: 'Edge before, then the column', group, when: onCanvas, run: () => actions.select('ArrowUp') },
-    { keys: ['Enter'], label: 'Edit the selection', group, when: onCanvas, run: () => actions.edit() },
+    { keys: ['ArrowLeft'], label: translate(msg('work.editor.keys.columnBefore')), group, when: onCanvas, run: () => actions.select('ArrowLeft') },
+    { keys: ['ArrowRight'], label: translate(msg('work.editor.keys.columnAfter')), group, when: onCanvas, run: () => actions.select('ArrowRight') },
+    { keys: ['ArrowDown'], label: translate(msg('work.editor.keys.nextEdge')), group, when: onCanvas, run: () => actions.select('ArrowDown') },
+    { keys: ['ArrowUp'], label: translate(msg('work.editor.keys.edgeBefore')), group, when: onCanvas, run: () => actions.select('ArrowUp') },
+    { keys: ['Enter'], label: translate(msg('work.editor.keys.edit')), group, when: onCanvas, run: () => actions.edit() },
   ];
   if (editable) {
     keys.push(
-      { keys: ['Alt+ArrowLeft'], label: 'Move the column left', group, when: onCanvas, run: () => actions.move(-1) },
-      { keys: ['Alt+ArrowRight'], label: 'Move the column right', group, when: onCanvas, run: () => actions.move(1) },
-      { keys: ['c'], label: 'Connect the column', group, when: onCanvas, run: () => actions.connect() },
-      { keys: ['Delete', 'Backspace'], label: 'Remove the selection', group, when: onCanvas, run: () => actions.remove() },
-      { keys: ['Mod+s'], label: 'Save', group, inFields: true, run: () => actions.save() },
+      { keys: ['Alt+ArrowLeft'], label: translate(msg('work.editor.keys.moveLeft')), group, when: onCanvas, run: () => actions.move(-1) },
+      { keys: ['Alt+ArrowRight'], label: translate(msg('work.editor.keys.moveRight')), group, when: onCanvas, run: () => actions.move(1) },
+      { keys: ['c'], label: translate(msg('work.editor.keys.connect')), group, when: onCanvas, run: () => actions.connect() },
+      { keys: ['Delete', 'Backspace'], label: translate(msg('work.editor.keys.remove')), group, when: onCanvas, run: () => actions.remove() },
+      { keys: ['Mod+s'], label: translate(msg('common.save')), group, inFields: true, run: () => actions.save() },
     );
   }
-  keys.push({ keys: ['Escape'], label: 'Close the panel', group, run: () => actions.close() });
+  keys.push({ keys: ['Escape'], label: translate(msg('work.editor.keys.close')), group, run: () => actions.close() });
   return keys;
 }

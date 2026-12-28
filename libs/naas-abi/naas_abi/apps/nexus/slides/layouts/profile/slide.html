@@ -1,0 +1,8 @@
+{#- Profile: the name and role in the title band, the photo and skills on the left,
+    the summary and the experiences on the right. -#}
+{{ slot("title", "title") }}
+{{ slot("role", "lead") }}
+{{ slot("photo", "picture") }}
+{{ slot("skills", "bullets", size="caption") }}
+{{ slot("summary", "text") }}
+{{ slot("experiences", "rows") }}

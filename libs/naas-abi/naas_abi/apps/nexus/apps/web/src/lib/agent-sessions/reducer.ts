@@ -9,6 +9,7 @@
  * did in the agent's TUI come between them as events with `source: "terminal"` (and no
  * turn; the service writes them at the give-back): their items have `fromTerminal`.
  */
+import { msg, translate } from '@/i18n/message';
 import { placementOf, type SessionPlacement } from './run-on';
 import type { SessionEvent, SessionState } from './types';
 
@@ -681,19 +682,19 @@ export function reduceEvents(view: SessionView, events: readonly SessionEvent[])
 export function stopReasonLabel(reason: string): string {
   switch (reason) {
     case 'end_turn':
-      return 'Done';
+      return translate(msg('common.done'));
     case 'cancelled':
-      return 'Stopped';
+      return translate(msg('agentSessions.reasons.stopped'));
     case 'interrupted':
-      return 'Interrupted by a restart';
+      return translate(msg('agentSessions.reasons.restart'));
     case 'error':
-      return 'Error';
+      return translate(msg('common.error'));
     case 'max_tokens':
-      return 'Max tokens';
+      return translate(msg('agentSessions.reasons.maxTokens'));
     case 'max_turn_requests':
-      return 'Max turn requests';
+      return translate(msg('agentSessions.reasons.maxTurns'));
     case 'refusal':
-      return 'Refused';
+      return translate(msg('agentSessions.reasons.refused'));
     default:
       return reason;
   }
@@ -703,17 +704,17 @@ export function stopReasonLabel(reason: string): string {
 export function giveBackReasonLabel(reason: string): string {
   switch (reason) {
     case 'button':
-      return 'given back';
+      return translate(msg('agentSessions.reasons.givenBack'));
     case 'tui_exit':
-      return 'the terminal program exited';
+      return translate(msg('agentSessions.reasons.exited'));
     case 'no_browser':
-      return 'no browser tab was open for a long time';
+      return translate(msg('agentSessions.reasons.noTab'));
     case 'engine_stop':
-      return 'the engine stopped';
+      return translate(msg('agentSessions.reasons.engineStopped'));
     case 'close':
-      return 'the session was closed';
+      return translate(msg('agentSessions.reasons.sessionClosed'));
     case 'error':
-      return 'the terminal failed';
+      return translate(msg('agentSessions.reasons.terminalFailed'));
     default:
       return reason;
   }

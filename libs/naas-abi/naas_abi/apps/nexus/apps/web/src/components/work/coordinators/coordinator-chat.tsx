@@ -10,6 +10,8 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, ArrowLeft, MessagesSquare, Plus, Send, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -36,7 +38,7 @@ import { useCoordinatorChat } from './use-coordinator-chat';
 
 function time(at: string): string {
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? at : date.toLocaleString();
+  return dateTime(formatter(), at) || at;
 }
 
 export function CoordinatorChat({
@@ -61,6 +63,7 @@ export function CoordinatorChat({
   onThread: (threadId: number | null) => void;
   onChanged: (coordinator: Coordinator) => void;
 }) {
+  const tr = useTranslations('work.coordinators.chat');
   const key = coordinator.key;
   const [threads, setThreads] = useState<CoordinatorThread[] | null>(null);
   const [threadsError, setThreadsError] = useState<string | null>(null);
@@ -93,7 +96,7 @@ export function CoordinatorChat({
     setBusy(true);
     try {
       onChanged(await api.wake(workspaceId, key));
-      toast.success('Coordinator woken', title);
+      toast.success(tr('woken'), title);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -106,7 +109,7 @@ export function CoordinatorChat({
     try {
       const closed = await api.closeThread(workspaceId, key, target.id);
       setThreads((list) => (list ?? []).map((t) => (t.id === closed.id ? closed : t)));
-      toast.success('Thread closed', closed.title);
+      toast.success(tr('threadClosed'), closed.title);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -116,10 +119,10 @@ export function CoordinatorChat({
   };
 
   return (
-    <section className="work-coordinator-chat" aria-label={`Chat of ${title}`} data-testid="coordinator-chat">
+    <section className="work-coordinator-chat" aria-label={tr('of', { title })} data-testid="coordinator-chat">
       <header className="work-coordinator-chat-header">
         {thread ? (
-          <Button size="sm" variant="ghost" onClick={() => onThread(null)} aria-label="Back to its chat">
+          <Button size="sm" variant="ghost" onClick={() => onThread(null)} aria-label={tr('back')}>
             <ArrowLeft size={14} aria-hidden="true" />
           </Button>
         ) : null}
@@ -127,8 +130,8 @@ export function CoordinatorChat({
           <h2 className="work-coordinators-title">{thread ? thread.title : title}</h2>
           {thread ? (
             <span className="work-coordinators-meta">
-              Thread of {title}
-              {ended ? ` · ${thread.status === 'wrapped_up' ? 'Wrapped up' : 'Closed'}` : ''}
+              {tr('threadOf', { title })}
+              {ended ? ` · ${thread.status === 'wrapped_up' ? tr('wrappedUp') : tr('closed')}` : ''}
             </span>
           ) : null}
         </div>
@@ -136,13 +139,13 @@ export function CoordinatorChat({
         {!thread && coordinator.enabled && (
           <Button size="sm" variant="secondary" onClick={() => void wake()} disabled={busy} data-testid="coordinator-wake">
             <AlarmClock size={14} aria-hidden="true" />
-            Wake
+            {tr('wake')}
           </Button>
         )}
         {thread && !ended && (
           <Button size="sm" variant="secondary" onClick={() => setClosing(thread)} disabled={busy} data-testid="thread-close">
             <X size={14} aria-hidden="true" />
-            Close thread
+            {tr('closeThread')}
           </Button>
         )}
       </header>
@@ -150,10 +153,10 @@ export function CoordinatorChat({
       {thread && thread.summary && ended && <Notice>{thread.summary}</Notice>}
 
       {!thread && (
-        <div className="work-coordinator-threads" aria-label="Threads">
+        <div className="work-coordinator-threads" aria-label={tr('threads')}>
           <div className="work-coordinator-threads-head">
             <MessagesSquare size={14} aria-hidden="true" />
-            <span>Threads</span>
+            <span>{tr('threads')}</span>
             <Button
               size="sm"
               variant="ghost"
@@ -162,11 +165,11 @@ export function CoordinatorChat({
               data-testid="thread-new"
             >
               <Plus size={14} aria-hidden="true" />
-              New thread
+              {tr('newThread')}
             </Button>
           </div>
           {threadsError && <Notice tone="error">{threadsError}</Notice>}
-          {threads && threads.length === 0 && <p className="work-coordinators-meta">No thread yet.</p>}
+          {threads && threads.length === 0 && <p className="work-coordinators-meta">{tr('noThread')}</p>}
           {[...open, ...done].map((t) => (
             <button
               key={t.id}
@@ -178,7 +181,7 @@ export function CoordinatorChat({
             >
               <span className="truncate">{t.title}</span>
               {t.unread > 0 && <Badge variant="primary">{t.unread}</Badge>}
-              {threadEnded(t) && <Badge variant="outline">Ended</Badge>}
+              {threadEnded(t) && <Badge variant="outline">{tr('ended')}</Badge>}
             </button>
           ))}
         </div>
@@ -207,9 +210,9 @@ export function CoordinatorChat({
       )}
       <ConfirmDialog
         open={closing !== null}
-        title="Close this thread?"
-        description="Its agent stops. The thread stays, to read; nobody writes in it again."
-        confirmLabel="Close thread"
+        title={tr('closeTitle')}
+        description={tr('closeDetail')}
+        confirmLabel={tr('closeThread')}
         busy={busy}
         onConfirm={() => closing && void closeThread(closing)}
         onCancel={() => setClosing(null)}
@@ -235,6 +238,8 @@ function ChatLog({
   readOnly: boolean;
   enabled: boolean;
 }) {
+  const tr = useTranslations('work.coordinators.chat');
+  const tCommon = useTranslations('common');
   const chat = useCoordinatorChat(api, workspaceId, coordinatorKey, threadId, turn);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -270,25 +275,25 @@ function ChatLog({
     <>
       <div ref={log} className="work-coordinator-log" role="log" aria-live="polite" data-testid="coordinator-log">
         {chat.error && <Notice tone="error">{chat.error}</Notice>}
-        {chat.entries === null && !chat.error && <Loading label="Loading the chat…" />}
+        {chat.entries === null && !chat.error && <Loading label={tr('loading')} />}
         {chat.more && (
           <Button size="sm" variant="ghost" onClick={chat.loadOlder} disabled={chat.loadingOlder}>
-            Load older
+            {tr('older')}
           </Button>
         )}
-        {chat.entries?.length === 0 && <p className="work-coordinators-meta">Nothing yet.</p>}
+        {chat.entries?.length === 0 && <p className="work-coordinators-meta">{tr('empty')}</p>}
         {chat.entries?.map((entry) => (
           <Fragment key={entry.id}>
             {entry.id === unreadAt && (
-              <div className="work-coordinator-unread" role="separator" aria-label="New" data-testid="unread-mark">
-                <span>New</span>
+              <div className="work-coordinator-unread" role="separator" aria-label={tCommon('new')} data-testid="unread-mark">
+                <span>{tCommon('new')}</span>
               </div>
             )}
             <article className="work-coordinator-entry" data-kind={entry.kind}>
               <header>
                 <span className="work-coordinator-entry-author">{entryAuthor(entry)}</span>
                 <time dateTime={entry.at}>{time(entry.at)}</time>
-                {entry.task_id !== null && <span className="work-coordinators-meta">Task #{entry.task_id}</span>}
+                {entry.task_id !== null && <span className="work-coordinators-meta">{tr('task', { id: entry.task_id })}</span>}
               </header>
               <p>{entry.text}</p>
             </article>
@@ -296,7 +301,7 @@ function ChatLog({
         ))}
       </div>
       {readOnly ? (
-        <Notice>This thread has ended: you can read it, not write in it.</Notice>
+        <Notice>{tr('threadEnded')}</Notice>
       ) : (
         <form
           className="work-coordinator-composer"
@@ -306,12 +311,12 @@ function ChatLog({
           }}
         >
           <Textarea
-            aria-label="Message"
+            aria-label={tr('message')}
             value={text}
             maxLength={MAX_MESSAGE}
             rows={2}
             disabled={!enabled || sending}
-            placeholder={enabled ? 'Write to your coordinator…' : 'Switch it on to write to it'}
+            placeholder={enabled ? tr('write') : tr('switchOnFirst')}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -323,7 +328,7 @@ function ChatLog({
           />
           <Button type="submit" disabled={!enabled || sending || !text.trim()} data-testid="coordinator-send">
             <Send size={14} aria-hidden="true" />
-            Send
+            {tr('send')}
           </Button>
           {sendError && (
             <p role="alert" className="text-sm text-destructive">
@@ -337,6 +342,8 @@ function ChatLog({
 }
 
 function NewThreadDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (title: string, text: string) => Promise<void> }) {
+  const tr = useTranslations('work.coordinators.chat');
+  const tCommon = useTranslations('common');
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -355,24 +362,24 @@ function NewThreadDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (ti
   };
   return (
     <Dialog
-      title="New thread"
-      description="A thread on one subject, with an agent of its own. Your coordinator keeps its main chat."
+      title={tr('newThread')}
+      description={tr('newThreadDetail')}
       onClose={onClose}
       onSubmit={() => void submit()}
       dismissible={!busy}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={!ready} data-testid="thread-open">
-            Open thread
+            {tr('openThread')}
           </Button>
         </>
       }
     >
       <div className="space-y-3">
-        <Field label="Subject" htmlFor="thread-title">
+        <Field label={tr('subject')} htmlFor="thread-title">
           <Input
             id="thread-title"
             value={title}
@@ -381,7 +388,7 @@ function NewThreadDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (ti
             data-testid="thread-title"
           />
         </Field>
-        <Field label="First message" htmlFor="thread-text">
+        <Field label={tr('firstMessage')} htmlFor="thread-text">
           <Textarea
             id="thread-text"
             rows={4}

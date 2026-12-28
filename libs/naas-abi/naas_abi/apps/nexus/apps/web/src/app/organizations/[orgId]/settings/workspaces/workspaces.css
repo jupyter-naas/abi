@@ -43,8 +43,7 @@
 /* Row selection (bulk edit): checkboxes centred in their column. */
 .org-workspaces-select {
   width: 2.5rem;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
+  padding-inline: 0 !important;
   text-align: center !important;
   vertical-align: middle !important;
 }
@@ -76,7 +75,7 @@
 
 .org-workspaces-feature {
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 16px;
   white-space: nowrap;
   color: var(--foreground-hex, inherit);

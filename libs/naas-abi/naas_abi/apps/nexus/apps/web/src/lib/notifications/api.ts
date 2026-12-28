@@ -7,6 +7,7 @@
  * Each call takes an injectable fetcher (`authFetch` by default), so tests need
  * no network.
  */
+import { msg, TextError, type Message, type Text } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 
 export type NotificationCategory = 'needs_you' | 'agent_finished' | 'mentions' | 'security';
@@ -78,11 +79,11 @@ const BASE = '/api/notifications';
 export const PAGE_SIZE = 50;
 
 /** What the API said went wrong, in words for the user. `off`: the feature is not offered. */
-export class NotificationsError extends Error {
+export class NotificationsError extends TextError {
   readonly status: number;
 
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(text: Text, status: number) {
+    super(text);
     this.name = 'NotificationsError';
     this.status = status;
   }
@@ -92,7 +93,7 @@ export class NotificationsError extends Error {
   }
 }
 
-async function failure(response: Response, fallback: string): Promise<NotificationsError> {
+async function failure(response: Response, fallback: Message): Promise<NotificationsError> {
   let detail = '';
   try {
     const body = await response.json();
@@ -105,7 +106,7 @@ async function failure(response: Response, fallback: string): Promise<Notificati
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-async function read<T>(response: Response, fallback: string): Promise<T> {
+async function read<T>(response: Response, fallback: Message): Promise<T> {
   if (!response.ok) throw await failure(response, fallback);
   return (await response.json()) as T;
 }
@@ -114,7 +115,7 @@ async function read<T>(response: Response, fallback: string): Promise<T> {
 export async function fetchCounts(fetcher: Fetcher = authFetch): Promise<NotificationCounts | null> {
   const response = await fetcher(`${BASE}/counts`, { cache: 'no-store' });
   if (response.status === 404) return null;
-  return read<NotificationCounts>(response, 'Could not load your notifications.');
+  return read<NotificationCounts>(response, msg('shell.notifications.errors.load'));
 }
 
 export async function fetchInboxPage(
@@ -125,7 +126,7 @@ export async function fetchInboxPage(
   const params = new URLSearchParams({ list, limit: String(PAGE_SIZE) });
   if (cursor) params.set('cursor', cursor);
   const response = await fetcher(`${BASE}?${params}`, { cache: 'no-store' });
-  return read<InboxPage>(response, 'Could not load your notifications.');
+  return read<InboxPage>(response, msg('shell.notifications.errors.load'));
 }
 
 export async function markRead(
@@ -137,22 +138,22 @@ export async function markRead(
     headers: JSON_HEADERS,
     body: JSON.stringify(target),
   });
-  return read(response, 'Could not mark the notifications read.');
+  return read(response, msg('shell.notifications.errors.markRead'));
 }
 
 export async function closeWait(id: string, fetcher: Fetcher = authFetch): Promise<NotificationItem> {
   const response = await fetcher(`${BASE}/${encodeURIComponent(id)}/close`, { method: 'POST' });
-  return read(response, 'Could not close this item.');
+  return read(response, msg('shell.notifications.errors.close'));
 }
 
 export async function sendTest(fetcher: Fetcher = authFetch): Promise<NotificationItem> {
   const response = await fetcher(`${BASE}/test`, { method: 'POST' });
-  return read(response, 'Could not send a test notification.');
+  return read(response, msg('account.notifications.devices.errors.test'));
 }
 
 export async function fetchPreferences(fetcher: Fetcher = authFetch): Promise<CategoryPreference[]> {
   const response = await fetcher(`${BASE}/preferences`, { cache: 'no-store' });
-  const body = await read<{ categories: CategoryPreference[] }>(response, 'Could not load your preferences.');
+  const body = await read<{ categories: CategoryPreference[] }>(response, msg('account.notifications.errors.load'));
   return body.categories;
 }
 
@@ -167,7 +168,7 @@ export async function savePreferences(
     headers: JSON_HEADERS,
     body: JSON.stringify({ categories: payload }),
   });
-  const body = await read<{ categories: CategoryPreference[] }>(response, 'Could not save your preferences.');
+  const body = await read<{ categories: CategoryPreference[] }>(response, msg('account.notifications.errors.save'));
   return body.categories;
 }
 
@@ -175,7 +176,7 @@ export async function savePreferences(
 export async function fetchVapidKey(fetcher: Fetcher = authFetch): Promise<string | null> {
   const response = await fetcher(`${BASE}/vapid-public-key`, { cache: 'no-store' });
   if (response.status === 503) return null;
-  const body = await read<{ key: string }>(response, 'Could not read the push key.');
+  const body = await read<{ key: string }>(response, msg('account.notifications.devices.errors.key'));
   return body.key;
 }
 
@@ -186,7 +187,7 @@ export async function fetchDevices(
 ): Promise<PushDevice[]> {
   const query = endpoint ? `?${new URLSearchParams({ endpoint })}` : '';
   const response = await fetcher(`${BASE}/devices${query}`, { cache: 'no-store' });
-  const body = await read<{ devices: PushDevice[] }>(response, 'Could not load your devices.');
+  const body = await read<{ devices: PushDevice[] }>(response, msg('account.notifications.devices.errors.load'));
   return body.devices;
 }
 
@@ -205,10 +206,10 @@ export async function registerDevice(
     headers: JSON_HEADERS,
     body: JSON.stringify(payload),
   });
-  return read(response, 'Could not turn on push for this device.');
+  return read(response, msg('account.notifications.devices.errors.turnOn'));
 }
 
 export async function removeDevice(id: string, fetcher: Fetcher = authFetch): Promise<void> {
   const response = await fetcher(`${BASE}/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  if (!response.ok) throw await failure(response, 'Could not remove the device.');
+  if (!response.ok) throw await failure(response, msg('account.notifications.devices.errors.remove'));
 }

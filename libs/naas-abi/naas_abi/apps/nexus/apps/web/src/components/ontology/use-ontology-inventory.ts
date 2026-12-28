@@ -6,6 +6,7 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import type { DashboardFile } from '@/lib/ontology-dashboard';
 import type { OntologyFileMeta, OntologyFileStats } from '@/lib/ontology-page';
+import { msg, useText, UserError, type Message } from '@/i18n/message';
 
 /** One file of `GET /api/ontology/ontologies`. */
 export type OntologyListItem = {
@@ -16,8 +17,14 @@ export type OntologyListItem = {
   stats?: { types?: number; coverage?: number | null; computed_at?: string } | null;
 };
 type Inventory = {
-  workspaceId: string; revision: number; files: DashboardFile[]; meta: Map<string, OntologyFileMeta>; loading: boolean; error?: string;
+  workspaceId: string; revision: number; files: DashboardFile[]; meta: Map<string, OntologyFileMeta>; loading: boolean;
+  /** What went wrong, in the page's language. */
+  error?: string;
 };
+/** The hook's state: a failure is kept as a catalog message, and shown in the page's language. */
+type InventoryState = Omit<Inventory, 'error'> & { failure?: Message };
+
+const UNREADABLE = msg('shell.sidebar.ontology.inventory.unreadable');
 
 const listKey = (workspaceId: string, revision: number) => JSON.stringify([workspaceId, revision]);
 const listRequests = new Map<string, Promise<OntologyListItem[]>>();
@@ -34,9 +41,9 @@ export function fetchOntologyList(workspaceId: string, revision: number, force =
   if (pending && !force) return pending;
   const request = (async () => {
     const response = await authFetch(`${getApiUrl()}/api/ontology/ontologies?${new URLSearchParams({ workspace_id: workspaceId })}`);
-    if (!response.ok) throw new Error(`Failed to fetch ontology files: ${response.status}`);
+    if (!response.ok) throw new UserError(msg('shell.sidebar.ontology.inventory.fetchFailed', { status: response.status }));
     const data: { items?: OntologyListItem[] } = await response.json();
-    if (!Array.isArray(data.items)) throw new Error('The ontology list could not be read.');
+    if (!Array.isArray(data.items)) throw new UserError(UNREADABLE);
     return data.items;
   })();
   listRequests.set(key, request);
@@ -75,7 +82,8 @@ function publishMeta(inventory: Inventory) {
 
 /** The workspace's ontology files (`GET /api/ontology/ontologies`), with what the list adds to each. */
 export function useOntologyInventory(workspaceId: string | null, revision: number) {
-  const [inventory, setInventory] = useState<Inventory | null>(() => (workspaceId ? inventories.get(listKey(workspaceId, revision)) ?? null : null));
+  const text = useText();
+  const [inventory, setInventory] = useState<InventoryState | null>(() => (workspaceId ? inventories.get(listKey(workspaceId, revision)) ?? null : null));
   const [retry, setRetry] = useState(0);
   const askedRetry = useRef(0);
 
@@ -102,13 +110,20 @@ export function useOntologyInventory(workspaceId: string | null, revision: numbe
         publishMeta(next);
       },
       (error: unknown) => {
-        const unreadable = error instanceof Error && error.message === 'The ontology list could not be read.';
-        if (!cancelled) setInventory({ workspaceId, revision, files: [], meta: new Map(), loading: false, error: unreadable ? error.message : 'Could not load the workspace ontologies.' });
+        const unreadable = error instanceof UserError && error.text.key === UNREADABLE.key;
+        if (!cancelled) setInventory({ workspaceId, revision, files: [], meta: new Map(), loading: false, failure: unreadable ? UNREADABLE : msg('shell.sidebar.ontology.inventory.loadFailed') });
       },
     );
     return () => { cancelled = true; };
   }, [workspaceId, revision, retry]);
 
   const current = inventory?.workspaceId === workspaceId && inventory.revision === revision ? inventory : null;
-  return useMemo(() => ({ inventory: current, reload: () => setRetry(value => value + 1) }), [current]);
+  return useMemo(() => {
+    let shown: Inventory | null = null;
+    if (current) {
+      const { failure, ...rest } = current;
+      shown = failure ? { ...rest, error: text(failure) } : rest;
+    }
+    return { inventory: shown, reload: () => setRetry(value => value + 1) };
+  }, [current, text]);
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { msg, type Text } from '@/i18n/message';
 import type { SearchTopic } from '@/lib/search-topics';
 import { topicsApi } from '@/lib/search-topics-api';
 
@@ -13,7 +14,8 @@ interface SearchTopicsState {
   disabledScopes: string[];
   setDisabledScopes: (ids: string[]) => void;
   loading: boolean;
-  error: string | null;
+  /** The API's message, or ours when it said none: shown with `useText`. */
+  error: Text | null;
   load: (workspaceId: string, force?: boolean) => Promise<void>;
   replace: (topic: SearchTopic) => void;
   remove: (topicId: string) => void;
@@ -44,7 +46,7 @@ export const useSearchTopicsStore = create<SearchTopicsState>((set, get) => ({
         set({ topics: topics.map(normalizeTopic).sort(byOrder), disabledScopes: disabled_scopes ?? [], canEdit: can_edit, loading: false });
       }
     } catch (error) {
-      if (get().workspaceId === workspaceId) set({ loading: false, error: error instanceof Error ? error.message : 'Could not load search topics' });
+      if (get().workspaceId === workspaceId) set({ loading: false, error: error instanceof Error ? error.message : msg('access.searchSources.loadTopicsFailed') });
     }
   },
   replace: (topic) => set(state => ({

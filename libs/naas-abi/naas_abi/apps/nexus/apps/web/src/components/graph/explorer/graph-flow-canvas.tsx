@@ -8,6 +8,7 @@
  * `frameSelection` it hides it and frames the selection with its neighbours.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Controls,
   Handle,
@@ -21,7 +22,10 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import './flow-canvas.css';
 import { getApiUrl } from '@/lib/config';
+import { useFlowCorners } from './flow-corners';
+import { FLOW_PADDING } from './flow-framing';
 import type { Point } from '@/lib/graph-exploration';
 
 export type CanvasNode = {
@@ -65,6 +69,7 @@ function NodeImage({ src, color }: { src: string; color: string }) {
 }
 
 const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
+  const t = useTranslations('graph.flowCanvas');
   return (
     <div
       className={['graph-canvas-card', data.selected && 'is-selected', data.dimmed && 'is-dimmed', data.focus && 'is-focus'].filter(Boolean).join(' ')}
@@ -76,8 +81,8 @@ const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
       <span className="graph-canvas-card-main">
         {data.image ? <NodeImage src={data.image} color={data.color} /> : <span className="graph-canvas-swatch" style={{ background: data.color }} />}
         <span className="graph-canvas-label">{data.label}</span>
-        {data.pinned ? <span className="graph-canvas-flag" title="Pinned">●</span> : null}
-        {data.expanded ? <span className="graph-canvas-flag" title="Neighbours loaded">+</span> : null}
+        {data.pinned ? <span className="graph-canvas-flag" title={t('pinned')}>●</span> : null}
+        {data.expanded ? <span className="graph-canvas-flag" title={t('neighboursLoaded')}>+</span> : null}
       </span>
       {data.detail ? <span className="graph-canvas-detail">{data.detail}</span> : null}
     </div>
@@ -119,7 +124,10 @@ export function GraphFlowCanvas({
   onOpen,
   ariaLabel,
   ctrlWheelZoom = false,
+  minimap = true,
 }: {
+  /** The small map in a corner: left out where the graph always fits (Paths). */
+  minimap?: boolean;
   /** The wheel scrolls the page; Ctrl + wheel (or a pinch) zooms the canvas. */
   ctrlWheelZoom?: boolean;
   nodes: CanvasNode[];
@@ -137,6 +145,7 @@ export function GraphFlowCanvas({
   onOpen?: (id: string) => void;
   ariaLabel: string;
 }) {
+  const corners = useFlowCorners();
   const flow = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const linked = useMemo(() => {
     if (!selectedId) return null;
@@ -194,7 +203,7 @@ export function GraphFlowCanvas({
   );
 
   useEffect(() => {
-    const id = window.setTimeout(() => void flow.current?.fitView({ padding: 0.12, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
+    const id = window.setTimeout(() => void flow.current?.fitView({ padding: FLOW_PADDING.graph, duration: 250, maxZoom: FIT_MAX_ZOOM }), 30);
     return () => window.clearTimeout(id);
   }, [fitKey]);
   // Framed again when its neighbours arrive (an expansion adds them after the click).
@@ -202,21 +211,21 @@ export function GraphFlowCanvas({
   useEffect(() => {
     if (!frameSelection || !linkedKey) return;
     const id = window.setTimeout(
-      () => void flow.current?.fitView({ nodes: linkedKey.split('|').map((node) => ({ id: node })), padding: 0.3, duration: 300, maxZoom: FIT_MAX_ZOOM }),
+      () => void flow.current?.fitView({ nodes: linkedKey.split('|').map((node) => ({ id: node })), padding: FLOW_PADDING.selection, duration: 300, maxZoom: FIT_MAX_ZOOM }),
       60,
     );
     return () => window.clearTimeout(id);
   }, [frameSelection, linkedKey]);
 
   return (
-    <div className="graph-flow-canvas" aria-label={ariaLabel}>
+    <div className="graph-flow-canvas" dir="ltr" aria-label={ariaLabel}>
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}
         onInit={(instance) => {
           flow.current = instance;
-          void instance.fitView({ padding: 0.12, maxZoom: FIT_MAX_ZOOM });
+          void instance.fitView({ padding: FLOW_PADDING.graph, maxZoom: FIT_MAX_ZOOM });
         }}
         onNodeClick={(_, node) => onSelect(node.id === selectedId ? null : node.id)}
         onNodeDoubleClick={onOpen ? (_, node) => onOpen(node.id) : undefined}
@@ -231,8 +240,8 @@ export function GraphFlowCanvas({
         preventScrolling={!ctrlWheelZoom}
         zoomActivationKeyCode={ctrlWheelZoom ? 'Control' : undefined}
       >
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} />
+        <Controls showInteractive={false} position={corners.controls} />
+        {minimap ? <MiniMap position={corners.minimap} pannable zoomable nodeColor={(node) => String((node.data as CardData | undefined)?.color ?? '#9ca3af')} /> : null}
       </ReactFlow>
     </div>
   );

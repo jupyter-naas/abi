@@ -23,7 +23,8 @@
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: var(--space-1);
+  /* The kit's PageHeader (mt-0.5): the content starts at the same height on every settings page. */
+  gap: 2px;
 }
 
 .org-settings-page-header-title {

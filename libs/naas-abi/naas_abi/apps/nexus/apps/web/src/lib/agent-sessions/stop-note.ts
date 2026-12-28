@@ -3,9 +3,10 @@
  * `stopped` status (the runner writes it), and what a new message does then. A session that
  * waits for a usage limit says so first: its header says until when.
  */
+import { msg, translate } from '@/i18n/message';
 import type { SessionView } from './reducer';
 
-export const IDLE_NOTE = 'The agent stopped after a time with no work. A new message starts it again.';
+export const IDLE_NOTE = msg('agentSessions.stopNote.idle');
 
 /** The `detail` of the session's last `stopped` status, or null when the view has none. */
 export function lastStopDetail(view: SessionView): string | null {
@@ -22,20 +23,20 @@ export function lastStopDetail(view: SessionView): string | null {
 
 export function stoppedNote(view: SessionView, usageWaitUntil: string | null | undefined): string {
   if (usageWaitUntil) {
-    return 'The agent waits for the usage limit of your logins and continues by itself at the reset. You can also resume it on another credential.';
+    return translate(msg('agentSessions.stopNote.usageWait'));
   }
   const detail = lastStopDetail(view);
   switch (detail) {
     case null:
     case 'idle':
-      return IDLE_NOTE;
+      return translate(IDLE_NOTE);
     case 'usage limit':
-      return 'The agent stopped at the usage limit of your logins. A new message starts it again when one of them has room.';
+      return translate(msg('agentSessions.stopNote.usageLimit'));
     case 'login removed':
-      return 'The agent stopped because its login was removed or got a new token. A new message starts it again on the first credential of your order that has room.';
+      return translate(msg('agentSessions.stopNote.loginRemoved'));
     case 'login not offered':
-      return 'The agent stopped because this workspace no longer offers your own logins. A new message starts it again on a credential that the workspace offers.';
+      return translate(msg('agentSessions.stopNote.loginNotOffered'));
     default:
-      return 'The agent stopped. A new message starts it again.';
+      return translate(msg('agentSessions.stopNote.stopped'));
   }
 }

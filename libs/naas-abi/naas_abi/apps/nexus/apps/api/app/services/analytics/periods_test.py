@@ -8,11 +8,21 @@ import pytest
 from naas_abi.apps.nexus.apps.api.app.services.analytics.periods import (
     PERIODS,
     resolve_period,
+    resolve_usage_windows,
     valid_timezone,
 )
 
 # Thursday 2026-11-19, 10:30 UTC (11:30 in Paris, 05:30 in New York).
 NOW = datetime(2026, 11, 19, 10, 30, tzinfo=UTC)
+
+
+def test_usage_calendar_contains_the_whole_selected_leap_year() -> None:
+    now = datetime(2024, 12, 31, 12, tzinfo=UTC)
+    selected, calendar = resolve_usage_windows("this_year", "Europe/Paris", now)
+    assert selected.start == calendar.start
+    assert len(calendar.slots) == 366
+    assert calendar.slots[0].label == "2024-01-01"
+    assert calendar.slots[-1].label == "2024-12-31"
 
 
 def test_the_four_periods_are_the_only_ones() -> None:

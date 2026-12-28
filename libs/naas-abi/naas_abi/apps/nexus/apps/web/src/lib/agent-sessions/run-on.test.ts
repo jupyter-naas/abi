@@ -1,7 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { emptyView, reduceEvents } from './reducer';
 import { placementOf, placementText } from './run-on';
 import type { SessionEvent } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function status(seq: number, data: Record<string, unknown>): SessionEvent {
   return { session_id: 's1', seq, at: '2026-12-09T00:00:00Z', kind: 'status', turn_id: null, data };
@@ -32,7 +36,7 @@ describe('the placement of a session on a machine', () => {
       'Runs in a sandbox on an enrolled machine: direct mode was asked, and your organization does not allow direct mode.',
     );
     expect(placementText({ ...base, direct: false, directRefused: ['organisation', 'machine'] })).toContain(
-      "your organization does not allow direct mode; the machine's node does not allow it (abi-node up --allow-direct)",
+      "your organization does not allow direct mode; the machine’s node does not allow it (abi-node up --allow-direct)",
     );
   });
 

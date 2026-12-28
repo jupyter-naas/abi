@@ -10,6 +10,7 @@
  *   flags it on the canvas.
  * - `failed`: any other refusal, in words; the draft stays.
  */
+import { msg, translate } from '@/i18n/message';
 import { errorMessage, isWorkError, type WorkApi } from './api';
 import type { Workflow } from './types';
 import { definitionOf, selectionOfElement, type GraphSelection, type WorkflowGraph } from './workflow-graph';
@@ -21,7 +22,7 @@ export type SaveOutcome =
   | { kind: 'failed'; message: string };
 
 export const CONFLICT_MESSAGE =
-  'Someone else saved this workflow after you opened it. It is read again: make your changes again, then save.';
+  msg('work.editor.conflict');
 
 export async function saveWorkflow(
   api: Pick<WorkApi, 'updateWorkflow'>,
@@ -34,7 +35,7 @@ export async function saveWorkflow(
     const workflow = await api.updateWorkflow(workspaceId, workflowId, definitionOf(graph, workflowId), version);
     return { kind: 'saved', workflow };
   } catch (error) {
-    if (isWorkError(error, 'conflict')) return { kind: 'conflict', message: CONFLICT_MESSAGE, version: error.version };
+    if (isWorkError(error, 'conflict')) return { kind: 'conflict', message: translate(CONFLICT_MESSAGE), version: error.version };
     if (isWorkError(error, 'invalid')) {
       return { kind: 'invalid', message: error.message, at: selectionOfElement(graph, error.element) };
     }

@@ -73,21 +73,34 @@ describe('a live frame', () => {
     expect(next.since).toBe(SUMMARY.since);
   });
 
-  it('moves forward with the clock or a later event: buckets drop off its start', () => {
+  it('moves forward with the clock or a later event, and loses no event of its length', () => {
     const moved = slideSummary(SUMMARY, Date.parse('2026-12-08T12:10:00.000Z'));
-    expect([moved.since, moved.until]).toEqual(['2026-12-08T10:30:00.000Z', '2026-12-08T12:30:00.000Z']);
+    expect([moved.since, moved.until]).toEqual([SUMMARY.since, '2026-12-08T12:10:00.000Z']);
+    expect(moved.timeline).toEqual([...SUMMARY.timeline, { at: '2026-12-08T12:00:00.000Z', counts: {} }]);
+    expect(moved.total).toBe(6);
+    expect(slideSummary(SUMMARY, Date.parse(SUMMARY.until))).toBe(SUMMARY);
+
+    const later = addToSummary(SUMMARY, [event(9, { created_at: '2026-12-08T12:05:00.000Z' })]);
+    expect(later.until).toBe('2026-12-08T12:05:00.000Z');
+    expect(later.timeline.at(-1)?.counts).toEqual({ keyvalue: 1 });
+    expect(later.total).toBe(7);
+  });
+
+  it('drops a bucket off its start once a whole one has passed, one step or several', () => {
+    const end = Date.parse('2026-12-08T12:35:00.000Z');
+    const moved = slideSummary(SUMMARY, end);
+    expect([moved.since, moved.until]).toEqual(['2026-12-08T10:30:00.000Z', '2026-12-08T12:35:00.000Z']);
     expect(moved.timeline.map((b) => [b.at.slice(11, 16), b.counts])).toEqual([
       ['10:30', { bus: 1 }],
       ['11:00', { keyvalue: 1 }],
       ['11:30', { keyvalue: 2 }],
       ['12:00', {}],
+      ['12:30', {}],
     ]);
     expect(moved.total).toBe(4);
-    expect(slideSummary(SUMMARY, Date.parse(SUMMARY.until))).toBe(SUMMARY);
-
-    const later = addToSummary(SUMMARY, [event(9, { created_at: '2026-12-08T12:05:00.000Z' })]);
-    expect(later.until).toBe('2026-12-08T12:30:00.000Z');
-    expect(later.timeline.at(-1)?.counts).toEqual({ keyvalue: 1 });
+    let ticked = SUMMARY;
+    for (let now = Date.parse(SUMMARY.until); now <= end; now += 30_000) ticked = slideSummary(ticked, now);
+    expect(ticked).toEqual(moved);
     // Far later: a whole new frame.
     expect(slideSummary(SUMMARY, Date.parse('2026-12-09T12:00:00.000Z')).total).toBe(0);
   });

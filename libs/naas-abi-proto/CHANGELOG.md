@@ -35,6 +35,36 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-27)
+
+### Features
+
+- **core**: Figures computed in the store for documents and the activity log
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`0fdf7e1`](https://github.com/jupyter-naas/abi/commit/0fdf7e1b17ed502fbb8bb2caf953b67aaf9c7744))
+
+### Refactoring
+
+- **core**: One definition of the index an aggregate names
+  ([#2312](https://github.com/jupyter-naas/abi/pull/2312),
+  [`012ff2c`](https://github.com/jupyter-naas/abi/commit/012ff2cb27a48c5819c3c97dee55efa2e0d0557d))
+
+
+## v0.15.0 (2026-12-23)
+
+### Bug Fixes
+
+- **core**: The moved head travels in error_detail; SDK conditional writes
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`fd22a52`](https://github.com/jupyter-naas/abi/commit/fd22a5201a2442e39a0b679e098698a226acef97))
+
+### Features
+
+- **core**: Source control writes conditional on the branch head
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`2a8f28c`](https://github.com/jupyter-naas/abi/commit/2a8f28cf91817056b1d97ba0604a76f5e4c3ae6a))
+
+
 ## v0.14.0 (2026-12-17)
 
 ### Features
